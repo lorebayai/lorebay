@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
+import { changeSummaryFacts } from "../../../../shell/change-summary-facts";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import {
@@ -47,14 +48,85 @@ export function ProfileDeleteDialog({
   presence: ConfirmationPresence;
 }) {
   const t = useTranslations();
-  const { summary, warning, loses, accessLine } = deletionChangeSummary(
-    t,
-    useFormats(),
-    deletion,
-    { includeWebhooks, exportHref, onFollow },
+  const format = useFormats();
+  const { summary, newlyReadable, agents, totalCounts, phoneCounts } =
+    deletionChangeSummary(t, format, deletion, {
+      includeWebhooks,
+      exportHref,
+      onFollow,
+    });
+  const passes = format.list(
+    (
+      [
+        [
+          "spaces",
+          deletion.organizations.reduce(
+            (sum, org) => sum + (org.spaceOwners?.length ?? 0),
+            0,
+          ),
+        ],
+        [
+          "goals",
+          deletion.organizations.reduce(
+            (sum, org) => sum + (org.passingGoals?.length ?? 0),
+            0,
+          ),
+        ],
+        [
+          "requests",
+          deletion.organizations.reduce(
+            (sum, org) =>
+              sum +
+              (org.passingRequests ?? []).reduce(
+                (count, row) => count + (row.recipient ? row.count : 0),
+                0,
+              ),
+            0,
+          ),
+        ],
+      ] as const
+    ).flatMap(([kind, count]) =>
+      count > 0 ? [t("web.changeSummary.passes", { kind, count })] : [],
+    ),
+    "comma",
   );
+  const work = format.list(
+    [
+      ...(agents.length
+        ? [t("web.changeSummary.agents", { count: agents.length })]
+        : []),
+      ...totalCounts,
+    ],
+    "comma",
+  );
+  const privateWarning = newlyReadable && {
+    label: newlyReadable.space.label,
+    value: t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
+  };
+  const phoneWarning =
+    newlyReadable &&
+    t("web.changeSummary.canReadSpace", {
+      name: `\u2068${newlyReadable.person.name}\u2069`,
+      space: `\u2068${newlyReadable.space.label}\u2069`,
+    });
   const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
   const useSheet = belowPhoneSheet && compact;
+  const timing = t("web.account.profile.delete.timingSentence");
+  const phoneWork = format.list(
+    [
+      ...(agents.length
+        ? [t("web.changeSummary.agentsStop", { count: agents.length })]
+        : []),
+      ...phoneCounts,
+    ],
+    "and",
+  );
+  const phoneEffects = [
+    phoneWarning,
+    phoneWork && t("web.changeSummary.effects", { work: phoneWork }),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const typedRef = useRef("");
   const readOnly = Boolean(refusal);
   const variantProps = readOnly
@@ -72,55 +144,34 @@ export function ProfileDeleteDialog({
       {...variantProps}
       dismissible={!deleting}
       presentation={useSheet ? "sheet" : "dialog"}
-      width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
-      description={t("web.account.profile.delete.timingSentence")}
+      description={
+        useSheet && !readOnly && phoneEffects
+          ? t("web.changeSummary.phoneSummary", {
+              timing,
+              effects: phoneEffects,
+            })
+          : timing
+      }
       facts={
         useSheet || readOnly
           ? undefined
-          : [
-              ...(warning
-                ? [
-                    [
-                      warning,
-                      t("web.account.profile.delete.privateAccess"),
-                    ] as const,
-                  ]
-                : []),
-              ...(loses
-                ? [[loses, t("web.account.profile.delete.effects")] as const]
-                : []),
-              ...(accessLine
-                ? [
-                    [
-                      accessLine,
-                      t("web.account.profile.delete.access"),
-                    ] as const,
-                  ]
-                : []),
-            ]
+          : changeSummaryFacts(
+              privateWarning,
+              { label: passes, value: t("web.changeSummary.passOn") },
+              { label: work, value: t("web.changeSummary.stop") },
+            )
       }
-      consequences={
-        <>
-          {deletionRequiredContent(
-            t,
-            deletion,
-            onFollow,
-            webBase,
-            refusal,
-            refusalOrgs,
-          )}
-          {useSheet && !readOnly && (warning || loses) && (
-            <p>
-              {warning} {loses}
-            </p>
-          )}
-        </>
-      }
-      changes={
-        readOnly ? undefined : <ChangeSummary {...summary} phone={useSheet} />
-      }
+      consequences={deletionRequiredContent(
+        t,
+        deletion,
+        onFollow,
+        webBase,
+        refusal,
+        refusalOrgs,
+      )}
+      changes={readOnly ? undefined : <ChangeSummary {...summary} />}
       notice={
         error && (
           <Notice role="alert" tone="danger">

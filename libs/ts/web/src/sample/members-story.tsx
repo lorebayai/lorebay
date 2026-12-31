@@ -2371,6 +2371,7 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
+              spaceId: "crew-launch",
               spaceName: "Crew launch",
               recipient: recipient.name,
               recipientId: recipient.id,
@@ -2383,6 +2384,7 @@ export function OrgMembersStory({
         ? [
             {
               id: "priya-crew-launch-requests",
+              spaceId: "crew-launch",
               name: "Crew launch",
               count: 1,
               recipient: recipient.name,

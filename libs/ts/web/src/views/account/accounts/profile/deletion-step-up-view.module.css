@@ -25,12 +25,22 @@
   scroll-padding-block: var(--space-md);
 }
 
-.content[data-fade-after] {
+.content:is([data-fade-before], [data-fade-after]) {
   mask-image: linear-gradient(
     to bottom,
-    var(--color-on-surface) calc(100% - var(--space-lg)),
-    transparent
+    transparent 0,
+    currentcolor var(--fade-before, 0px),
+    currentcolor calc(100% - var(--fade-after, 0px)),
+    transparent 100%
   );
+}
+
+.content[data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.content[data-fade-after] {
+  --fade-after: var(--space-lg);
 }
 
 .content {
@@ -63,6 +73,10 @@
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
 @media (width < 600px) {
+  .content {
+    gap: var(--space-xs);
+  }
+
   .actions {
     flex-direction: column-reverse;
   }

@@ -5,15 +5,17 @@ import type { MouseEvent } from "react";
 import type { Formats } from "@lorebay/ui/format";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import {
-  changeAccessLine,
-  changeAccessWarning,
-  changeWorkLines,
   groupChangeRecipients,
-  sumChangeWork,
   type ChangeSummaryItem,
   type ChangeSummaryPerson,
   type ChangeSummaryProps,
 } from "@lorebay/ui/change-summary";
+import {
+  changeAccessLine,
+  changeStops,
+  sumChangeWork,
+  visiblePrivateAccess,
+} from "../../../../shell/change-summary-facts";
 import { routePath } from "../../../../routes";
 import {
   normalizeConfirmationValue,
@@ -104,6 +106,7 @@ function* deletionRecipients(
           {
             id: `${org.id}:space:${space.spaceId}`,
             kind: "space",
+            spaceId: space.spaceId,
             label: space.spaceName,
             isPrivate: space.private,
             gainsAccess:
@@ -118,6 +121,7 @@ function* deletionRecipients(
         {
           id: `${org.id}:goal:${goal.spaceId}:${goal.goalId}`,
           kind: "goal",
+          spaceId: goal.spaceId,
           label: goal.title,
           spaceName: goal.spaceName,
         },
@@ -130,6 +134,7 @@ function* deletionRecipients(
         {
           id: `${org.id}:requests:${group.spaceId ?? "outside"}`,
           kind: "requests",
+          spaceId: group.spaceId ?? undefined,
           label: t("web.account.profile.delete.passingRequests", {
             count: group.count,
           }),
@@ -201,9 +206,10 @@ export function deletionChangeSummary(
   const personalLosses = personalCounts.flatMap(([count, key]) =>
     count ? [t(key, { count })] : [],
   );
+  const stops = changeStops(t, agents, otherWork, summaryCounts, accessLine);
   const summary: ChangeSummaryProps = {
     passesOn: { recipients },
-    stops: { agents, otherWork, summaryCounts, accessLine },
+    stops,
     goneForGood: {
       text: t("web.account.profile.delete.gone", {
         items: format.list(personalLosses, "and"),
@@ -225,16 +231,10 @@ export function deletionChangeSummary(
   };
   return {
     summary,
-    warning: changeAccessWarning(t, recipients),
-    loses: format.list(
-      [
-        ...personalLosses,
-        ...changeWorkLines(t, sumChangeWork([...agents, otherWork])),
-        ...summaryCounts,
-      ],
-      "comma",
-    ),
-    accessLine,
+    newlyReadable: visiblePrivateAccess(recipients),
+    agents,
+    totalCounts: stops.totalCounts,
+    phoneCounts: stops.phoneCounts,
   };
 }
 

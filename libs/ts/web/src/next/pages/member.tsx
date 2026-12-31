@@ -23,6 +23,6 @@ async function MemberPage({
 }
 
 export default withAreas(
-  ["agents", "people", "spaces", "web.passesOn"],
+  ["agents", "people", "spaces", "web.changeSummary"],
   MemberPage,
 );

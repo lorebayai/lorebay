@@ -6,8 +6,8 @@
 
 .summary section {
   display: grid;
-  gap: var(--space-sm);
-  padding-block: var(--space-sm);
+  gap: var(--summary-gap, var(--space-sm));
+  padding-block: var(--summary-gap, var(--space-sm));
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
@@ -20,24 +20,46 @@
 
 .row {
   display: grid;
-  grid-template-columns: minmax(0, var(--change-summary-width)) minmax(0, 1fr);
+  grid-template-columns: var(
+    --summary-columns,
+    minmax(0, var(--change-summary-width)) minmax(0, 1fr)
+  );
   align-items: start;
-  gap: var(--space-xs) var(--space-md);
+  gap: var(--summary-row-gap, var(--space-xs)) var(--space-md);
 }
 
-.identity,
+.identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+}
+
 .item,
-.strip,
-.counts {
+.strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2xs) var(--space-xs);
 }
 
-.counts:empty,
-.identity[hidden] {
-  display: none;
+.strip {
+  gap: var(--space-sm) var(--space-xs);
+  justify-content: var(--summary-agent-alignment, space-between);
+  padding-block-end: var(--space-2xs);
+}
+
+.counts {
+  display: var(--summary-desktop, grid);
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(calc(100% / 3 - var(--space-xs)), 1fr)
+  );
+  gap: var(--space-xs);
+}
+
+.phoneCounts {
+  display: var(--summary-phone, none);
 }
 
 .items {
@@ -46,9 +68,36 @@
   gap: var(--space-3xs);
 }
 
+.identity + .items,
+.indent {
+  padding-inline-start: var(--summary-indent, 0px);
+}
+
+.agentRow {
+  row-gap: var(--summary-agent-gap, var(--space-xs));
+}
+
 .handoff > :last-child {
-  inline-size: min(100%, var(--change-summary-picker-width));
+  --select-width: var(
+    --summary-picker-width,
+    var(--change-summary-picker-width)
+  );
+
+  inline-size: min(100%, var(--select-width));
   justify-self: end;
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  inline-size: var(--avatar-size);
+  block-size: var(--avatar-size);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.access {
+  display: var(--summary-desktop, grid);
 }
 
 .muted {
@@ -68,31 +117,27 @@
 }
 
 @media (pointer: coarse) {
-  .more[data-slot="button"] {
-    min-block-size: var(--space-target-touch);
+  .more[data-slot="button"]::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: max(100%, var(--space-target-touch));
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
   }
 }
 
-.summary[data-phone] .row {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-@media (width < 640px) {
-  .summary section + section {
-    border-block-start: 0;
-    padding-block-start: var(--space-2xs);
-  }
-
-  .row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2xs);
-  }
-
-  .recipient .items {
-    padding-inline-start: calc(var(--avatar-size) + var(--space-xs));
-  }
-
-  .handoff > :last-child {
-    inline-size: 100%;
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Match the confirmation sheet breakpoint. */
+@media (width < 600px) {
+  .summary {
+    --summary-columns: minmax(0, 1fr);
+    --summary-gap: var(--space-2xs);
+    --summary-row-gap: var(--space-2xs);
+    --summary-agent-gap: var(--space-sm);
+    --summary-agent-alignment: start;
+    --summary-indent: calc(var(--avatar-size) + var(--space-xs));
+    --summary-picker-width: 100%;
+    --summary-desktop: none;
+    --summary-phone: block;
   }
 }

@@ -209,7 +209,10 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/new owner can read a private space/iu),
+      dialog.getByText(/can now read .*Customer research/iu),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(/1 planned task and 1 goal need a new agent/u),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
@@ -279,6 +282,9 @@ export const RemoveMember: Story = {
         normalizer: visibleText,
       }),
     ).toBeVisible();
+    await expect(
+      dialog.getByText(/1 planned task and 1 goal need a new agent/u),
+    ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
     );
@@ -286,10 +292,15 @@ export const RemoveMember: Story = {
       dialog.getByText("can now read it", { exact: true }),
     ).toBeVisible();
     await expect(
+      dialog.getByRole("img", { name: "Private space", exact: true }),
+    ).toBeVisible();
+    await expect(
       dialog.getByText(/1 goal in a private space goes to that space’s owner/u),
     ).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Stays" })).toBeVisible();
-    await expect(dialog.queryByText("New access", { exact: true })).toBeNull();
+    await expect(
+      dialog.queryByText(/can read it$/u, { exact: true }),
+    ).toBeNull();
   },
 };
 

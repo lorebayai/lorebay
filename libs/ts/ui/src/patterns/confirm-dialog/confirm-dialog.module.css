@@ -145,6 +145,11 @@
   font: var(--confirm-dialog-fact-typography);
 }
 
+.content[data-changes] .facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+}
+
 .facts dt {
   display: flex;
   align-items: center;
@@ -259,7 +264,8 @@
   overflow-wrap: anywhere;
 }
 
-.sheetDetailsTrigger {
+.sheetDetailsTrigger,
+.changesTrigger {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -277,23 +283,26 @@
   transition: color var(--duration-fast) var(--easing-out);
 }
 
-.sheetDetailsTrigger:disabled {
+:is(.sheetDetailsTrigger, .changesTrigger):disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sheetDetailsTrigger:hover:not(:disabled) {
+  :is(.sheetDetailsTrigger, .changesTrigger):hover:not(:disabled) {
     color: var(--color-on-surface);
   }
 }
 
-.sheetDetailsTrigger:focus-visible {
+:is(.sheetDetailsTrigger, .changesTrigger):focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
-.sheetDetailsTrigger[data-focus-origin="pointer"]:focus-visible {
+:is(
+    .sheetDetailsTrigger,
+    .changesTrigger
+  )[data-focus-origin="pointer"]:focus-visible {
   outline: none;
 }
 
@@ -841,7 +850,7 @@
     .actions,
     .notice,
     .sheetDetailsTrigger,
-    .changesTrigger,
+    .changesFooter,
     .confirmation
   ) {
   flex: none;
@@ -849,36 +858,37 @@
 
 .content[data-changes] > :is(.details, .detailsView) {
   scroll-padding-block: var(--space-lg);
-  background: var(--color-surface-raised);
 }
 
-.scrollFade {
-  position: relative;
-  display: none;
-  flex: none;
-  pointer-events: none;
+.content[data-changes]
+  > :is(.details, .detailsView):is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentcolor var(--fade-before, 0px),
+    currentcolor calc(100% - var(--fade-after, 0px)),
+    transparent 100%
+  );
 }
 
-[data-fade-after]:not([hidden]) + .scrollFade {
-  display: block;
+.content[data-changes] > :is(.details, .detailsView)[data-fade-before] {
+  --fade-before: var(--space-lg);
 }
 
-.scrollFade::before {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
-  block-size: var(--space-xl);
-  background: linear-gradient(transparent, var(--color-surface-raised));
-  content: "";
+.content[data-changes] > :is(.details, .detailsView)[data-fade-after] {
+  --fade-after: var(--space-lg);
+}
+
+.content[data-changes-open] > .changesFooter {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .changesTrigger {
-  composes: sheetDetailsTrigger;
-  justify-content: flex-start;
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: 0;
+  inline-size: auto;
+  margin-inline-start: var(--space-2xs);
+  padding-inline: var(--space-2xs);
 }
 
-.changesTrigger + .confirmation {
+.changesFooter + .confirmation {
   margin-block-start: var(--space-xs);
 }

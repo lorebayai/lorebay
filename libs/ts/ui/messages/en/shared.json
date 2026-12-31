@@ -8,16 +8,10 @@
     "otherOwner": "Another owner",
     "you": "You",
     "canRead": "can now read it",
+    "newAccess": "new access",
     "more": "{count, number} more",
-    "accessWarning": "{count, plural, one {A new owner can read a private space.} other {New owners can read private spaces.}}",
-    "canceled": "{count, plural, one {# task canceled} other {# tasks canceled}}",
-    "withdrawn": "{count, plural, one {# request withdrawn} other {# requests withdrawn}}",
-    "needsAgent": "{tasks, plural, =0 {{goals, plural, one {# goal needs a new agent} other {# goals need a new agent}}} other {{goals, plural, =0 {{tasks, plural, one {# planned task needs a new agent} other {# planned tasks need a new agent}}} other {{tasks, plural, one {# planned task} other {# planned tasks}} and {goals, plural, one {# goal} other {# goals}} need a new agent}}}}",
-    "signIns": "{count, plural, one {# tool sign-in} other {# tool sign-ins}}",
-    "cliSignIns": "{count, plural, one {# command-line sign-in} other {# command-line sign-ins}}",
-    "tokens": "{count, plural, one {# token} other {# tokens}}",
-    "webhooks": "{count, plural, one {# webhook} other {# webhooks}}",
-    "accessEnds": "{total, plural, one {{entries} stops working.} other {{entries} stop working.}}"
+    "privateSpace": "Private space",
+    "countSentence": "{work}."
   },
   "checkPip": {
     "passed": "Passed",

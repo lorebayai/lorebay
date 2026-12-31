@@ -7,15 +7,17 @@ import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
 import {
   ChangeSummary,
-  changeAccessLine,
-  changeAccessWarning,
-  changeWorkLines,
   groupChangeRecipients,
-  sumChangeWork,
   type ChangeSummaryItem,
   type ChangeSummaryPerson,
 } from "@lorebay/ui/change-summary";
 import { useFormats } from "@lorebay/ui/format";
+import {
+  changeAccessLine,
+  changeSummaryFacts,
+  changeStops,
+  visiblePrivateAccess,
+} from "../../../shell/change-summary-facts";
 import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
@@ -38,6 +40,7 @@ function* recipientItems(
         {
           id: `space:${space.id}`,
           kind: "space",
+          spaceId: space.id,
           label: peopleText(t, space.name),
           isPrivate: space.private,
           gainsAccess:
@@ -57,6 +60,7 @@ function* recipientItems(
       {
         id: `goal:${goal.id}`,
         kind: "goal",
+        spaceId: goal.spaceId,
         label: peopleText(t, goal.name),
         spaceName: goal.spaceName && peopleText(t, goal.spaceName),
       },
@@ -74,6 +78,7 @@ function* recipientItems(
       {
         id: `requests:${request.id}`,
         kind: "requests",
+        spaceId: request.spaceId,
         label: t("web.people.memberEffects.requests", {
           count: request.count ?? 1,
         }),
@@ -86,6 +91,7 @@ function* recipientItems(
 export function MemberEffects({
   phone,
   viewerId,
+  viewer,
   name,
   organization,
   impact,
@@ -97,6 +103,7 @@ export function MemberEffects({
 }: {
   phone?: boolean;
   viewerId: string;
+  viewer?: Pick<ChangeSummaryPerson, "name" | "photo">;
   name: string;
   organization: string;
   impact: RemovalImpact;
@@ -125,7 +132,7 @@ export function MemberEffects({
       {
         id: "private-spaces",
         kind: "private_spaces",
-        label: t("web.people.memberEffects.privateYours", {
+        label: t("web.people.memberEffects.privateSpaceCount", {
           count: privateYours,
         }),
         isPrivate: true,
@@ -133,7 +140,11 @@ export function MemberEffects({
       },
     ]);
   }
-  const recipients = groupChangeRecipients(entries);
+  const recipients = groupChangeRecipients(entries).map((recipient) =>
+    recipient.person.isYou && viewer
+      ? { ...recipient, person: { ...recipient.person, ...viewer } }
+      : recipient,
+  );
   const otherOwner = [
     [
       Math.max(0, (impact.privateSpaceOwners?.spaces ?? 0) - privateYours),
@@ -184,46 +195,64 @@ export function MemberEffects({
         ]
       : [];
   const accessLine = changeAccessLine(t, format, impact);
-  const work = sumChangeWork([...agents, otherWork]);
-  const losses = changeWorkLines(t, work);
-  const urgentLosses =
-    work.tasksCanceled || work.requestsWithdrawn
-      ? changeWorkLines(t, {
-          tasksCanceled: work.tasksCanceled,
-          requestsWithdrawn: work.requestsWithdrawn,
-        })
-      : losses;
+  const effects = changeStops(t, agents, otherWork, summaryCounts, accessLine);
   const hasChanges = Boolean(
     recipients.length ||
     privateHandoffs ||
     agents.length ||
-    losses.length ||
-    unassigned ||
+    effects.totalCounts.length ||
     accessLine,
   );
-  const phoneWarning = [
-    changeAccessWarning(t, recipients),
+  const newlyReadable = visiblePrivateAccess(recipients);
+  const privateWarning = newlyReadable
+    ? {
+        label: newlyReadable.space.label,
+        value: newlyReadable.person.isYou
+          ? t("web.changeSummary.youCanRead")
+          : t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
+      }
+    : privateYours
+      ? {
+          label: t("web.people.memberEffects.privateSpaceCount", {
+            count: privateYours,
+          }),
+          value: t("web.changeSummary.youCanRead"),
+        }
+      : undefined;
+  const affected = format.list(effects.totalCounts, "comma");
+  const agentLabel =
+    agents.length === 1
+      ? agents[0]?.name
+      : agents.length > 1
+        ? t("web.changeSummary.agents", { count: agents.length })
+        : undefined;
+  const stops =
+    [agentLabel, affected].filter(Boolean).join(" · ") || accessLine;
+  const phoneWork = format.list(effects.phoneCounts, "and");
+  const phoneEffects = [
+    agentLabel
+      ? t("web.changeSummary.agentAccessEnds", {
+          agents: agents.length,
+          name: isolate(t, agentLabel),
+        })
+      : !phoneWork && accessLine,
+    phoneWork && t("web.changeSummary.effects", { work: phoneWork }),
+    newlyReadable &&
+      t(
+        newlyReadable.person.isYou
+          ? "web.changeSummary.youCanReadSpace"
+          : "web.changeSummary.canReadSpace",
+        {
+          name: isolate(t, newlyReadable.person.name),
+          space: isolate(t, newlyReadable.space.label),
+        },
+      ),
     privateYours > 0 &&
       t("web.people.memberEffects.privateYours", { count: privateYours }),
   ]
     .filter(Boolean)
     .join(" ");
-  const newSpaces =
-    new Set(
-      entries.flatMap(([, item]) =>
-        item.kind === "space" && item.gainsAccess ? [item.id] : [],
-      ),
-    ).size + privateYours;
-  const warning = phone
-    ? phoneWarning
-    : newSpaces > 0
-      ? t("web.people.memberEffects.privatePreview", {
-          count: newSpaces,
-          yours: privateYours,
-        })
-      : undefined;
-  const stops =
-    format.list([...urgentLosses, ...summaryCounts], "comma") || accessLine;
+
   const transfers = format.list(
     (
       [
@@ -249,10 +278,9 @@ export function MemberEffects({
     ).flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : [])),
     "comma",
   );
-  const description =
-    hasChanges || !impact.access
-      ? t("web.people.memberEffects.losesAccess", names)
-      : peopleText(t, impact.access);
+  const description = impact.access
+    ? peopleText(t, impact.access)
+    : t("web.people.memberEffects.losesAccess", names);
   const showFooterNotice = Boolean(
     previewChanged ||
     (outcome && (outcome.kind !== "pending" || outcome.message)),
@@ -273,44 +301,31 @@ export function MemberEffects({
       description={
         impact.refusal && !hasChanges && !impact.access
           ? undefined
-          : description
+          : phone && phoneEffects
+            ? t("web.changeSummary.phoneSummary", {
+                timing: description,
+                effects: phoneEffects,
+              })
+            : description
       }
       facts={
         phone || !hasChanges
           ? undefined
-          : [
-              ...(warning
-                ? [
-                    [
-                      warning,
-                      t("web.people.memberEffects.privateAccess"),
-                    ] as const,
-                  ]
-                : []),
-              ...(transfers
-                ? [[transfers, t("web.people.memberEffects.owners")] as const]
-                : []),
-              ...(stops
-                ? [[stops, t("web.people.memberEffects.stops")] as const]
-                : []),
-            ]
+          : changeSummaryFacts(
+              privateWarning,
+              { label: transfers, value: t("web.people.memberEffects.owners") },
+              {
+                label: stops ?? "",
+                value: t("web.people.memberEffects.stops"),
+              },
+            )
       }
-      consequences={
-        <>
-          {hostLines}
-          {phone && (warning || stops) && (
-            <p className={styles.effectLines}>
-              {warning} {stops}
-            </p>
-          )}
-        </>
-      }
+      consequences={hostLines}
       changes={
         hasChanges ? (
           <ChangeSummary
-            phone={phone}
             passesOn={{ recipients, otherOwner: privateHandoffs }}
-            stops={{ agents, otherWork, summaryCounts, accessLine }}
+            stops={effects}
             stays={t("web.people.memberEffects.stays")}
           />
         ) : undefined

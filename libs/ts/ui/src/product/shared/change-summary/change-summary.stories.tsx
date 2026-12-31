@@ -13,6 +13,7 @@ import {
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
 import { world } from "../../story-data/world";
 import { fixture, phoneViewport } from "../shared-parts.story-harness";
+import { personInitials } from "../person-initials";
 import { ChangeSummary, type ChangeSummaryProps } from "./change-summary";
 
 const meta = {
@@ -21,6 +22,7 @@ const meta = {
   render: (args) => (
     <ConfirmDialog
       defaultOpen
+      tone="danger"
       title="Remove a member?"
       description="Their access ends now."
       confirmLabel="Remove"
@@ -38,7 +40,6 @@ const agents = world.agents
     id,
     name,
     harness,
-    tasksCanceled: 3,
   }));
 
 const firstAgent = fixture(agents[0]);
@@ -52,6 +53,7 @@ const full: ChangeSummaryProps = {
       items: world.spaces.flatMap(({ id, name }) => [
         {
           id,
+          spaceId: id,
           label: name,
           kind: "space",
           isPrivate: id === "research",
@@ -61,6 +63,7 @@ const full: ChangeSummaryProps = {
           id: `${id}-goal`,
           label: firstGoal.name,
           kind: "goal",
+          spaceId: id,
           spaceName: name,
         },
       ]),
@@ -78,9 +81,9 @@ const full: ChangeSummaryProps = {
         ...firstAgent,
         id: "cover",
         name: `${firstAgent.name} Cover`,
-        tasksCanceled: 6,
       },
     ],
+    counts: ["30 tasks canceled", "4 requests withdrawn"],
   },
   stays: "Their work, marked as a former member’s.",
 };
@@ -98,7 +101,10 @@ const openChanges: NonNullable<Story["play"]> = async ({
 };
 
 export const Small: Story = {
-  args: { stops: { agents: agents.slice(0, 1) }, stays: full.stays },
+  args: {
+    stops: { agents: agents.slice(0, 1), agentWork: ["2 tasks canceled"] },
+    stays: full.stays,
+  },
   play: openChanges,
 };
 
@@ -148,7 +154,9 @@ export const Handoff: Story = {
                     owner && (
                       <>
                         <Avatar size="xs" aria-hidden="true">
-                          <AvatarFallback>{owner.initial}</AvatarFallback>
+                          <AvatarFallback>
+                            {personInitials(owner.name)}
+                          </AvatarFallback>
                         </Avatar>{" "}
                         <bdi>{owner.name}</bdi>
                       </>
@@ -172,7 +180,7 @@ export const Handoff: Story = {
         ),
       })),
     },
-    stops: { agents: agents.slice(0, 1) },
+    stops: { agents: agents.slice(0, 1), agentWork: ["2 tasks canceled"] },
     stays: full.stays,
   },
   play: openChanges,

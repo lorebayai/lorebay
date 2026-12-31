@@ -109,7 +109,7 @@ export function deletionSample(
     by: account.email ? "email" : "username",
     freshSignInRequired,
     personal: {
-      spaces: 0,
+      spaces: size === "large" ? 1 : 0,
       goals: 0,
       files: 0,
       agents: 0,
@@ -133,9 +133,15 @@ export function deletionSample(
                   ({ id, name, owners, private: hidden, gainingOwnerIds }) => ({
                     spaceId: id,
                     spaceName: name,
-                    owners,
+                    owners: owners.map((recipient) =>
+                      recipient.id === account.username
+                        ? { id: owner.id, name: owner.name, username: owner.id }
+                        : recipient,
+                    ),
                     private: hidden,
-                    gainingOwnerIds,
+                    gainingOwnerIds: gainingOwnerIds.map((id) =>
+                      id === account.username ? owner.id : id,
+                    ),
                     gainsAccess: gainingOwnerIds.length > 0,
                   }),
                 )

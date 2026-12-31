@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { KeyRound, Lock, UserRound, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   Avatar,
@@ -13,12 +14,7 @@ import { Button } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
 import { personInitials } from "../person-initials";
-import {
-  changeWorkLines,
-  sumChangeWork,
-  type ChangeSummaryRecipient,
-  type ChangeWork,
-} from "./change-summary-data";
+import type { ChangeSummaryRecipient } from "./change-summary-data";
 import styles from "./change-summary.module.css";
 
 type ChangeSummaryHandoffRow = {
@@ -31,8 +27,7 @@ type ChangeSummaryHandoffRow = {
 export type ChangeSummaryAgent = Pick<
   AgentMarkProps,
   "name" | "harness" | "tone"
-> &
-  ChangeWork & { id: string };
+> & { id: string };
 
 export type ChangeSummaryProps = {
   passesOn?: {
@@ -42,20 +37,16 @@ export type ChangeSummaryProps = {
   };
   stops?: {
     agents?: readonly ChangeSummaryAgent[];
-    otherWork?: ChangeWork;
-    summaryCounts?: readonly string[];
+    agentWork?: readonly string[];
+    counts?: readonly string[];
     accessLine?: string;
   };
   goneForGood?: { text: ReactNode; action?: ReactNode };
   stays?: string;
   headingLevel?: "h2" | "h3";
-  layout?: "dialog" | "page";
-  phone?: boolean;
-  className?: string;
 };
 
-const recipientLimit = 3;
-const agentLimit = 4;
+const agentLimit = 5;
 const focusRevealed = (item: HTMLElement | null) => {
   item?.focus();
 };
@@ -64,23 +55,20 @@ const itemOrder = { space: 0, private_spaces: 0, goal: 1, requests: 2 };
 function ExpandableItems<T>({
   items,
   limit,
-  pinned,
   renderItem,
 }: {
   items: readonly T[];
   limit: number;
-  pinned?: (item: T) => boolean | undefined;
   renderItem: (item: T, focus: boolean) => ReactNode;
 }) {
   const t = useTranslations();
   const [expanded, setExpanded] = useState(false);
-  const end = Math.max(limit, items.filter((item) => pinned?.(item)).length);
   return (
     <>
-      {(expanded ? items : items.slice(0, end)).map((item, index) =>
-        renderItem(item, expanded && index === end),
+      {(expanded ? items : items.slice(0, limit)).map((item, index) =>
+        renderItem(item, expanded && index === limit),
       )}
-      {!expanded && items.length > end && (
+      {!expanded && items.length > limit && (
         <Button
           className={styles.more}
           variant="ghost"
@@ -89,7 +77,7 @@ function ExpandableItems<T>({
             setExpanded(true);
           }}
         >
-          {t("ui.shared.changeSummary.more", { count: items.length - end })}
+          {t("ui.shared.changeSummary.more", { count: items.length - limit })}
         </Button>
       )}
     </>
@@ -118,8 +106,17 @@ function Recipient({
       Number(Boolean(b.gainsAccess)) - Number(Boolean(a.gainsAccess)) ||
       itemOrder[a.kind] - itemOrder[b.kind],
   );
+  const personLabel = person.isYou
+    ? t("ui.shared.changeSummary.you")
+    : person.name;
+  const privateSpace = t("ui.shared.changeSummary.privateSpace");
+  const canRead = t("ui.shared.changeSummary.canRead");
+  const newAccess = t("ui.shared.changeSummary.newAccess");
+  const spaces = new Set(
+    items.filter((item) => item.kind === "space").map((item) => item.spaceId),
+  );
   return (
-    <div className={cx(styles.row, styles.recipient)}>
+    <div className={styles.row}>
       <div className={styles.identity}>
         <Avatar aria-hidden="true">
           {person.photo && <AvatarImage src={person.photo} alt="" />}
@@ -131,18 +128,22 @@ function Recipient({
             )}
           </AvatarFallback>
         </Avatar>
-        <bdi>
-          {person.isYou ? t("ui.shared.changeSummary.you") : person.name}
-        </bdi>
-        {!person.isYou && sameName.length > 0 && context && (
-          <bdi className={styles.muted}>({context})</bdi>
-        )}
+        <span>
+          <strong>
+            <bdi>{personLabel}</bdi>
+          </strong>
+          {!person.isYou && sameName.length > 0 && context && (
+            <>
+              {" "}
+              <bdi className={styles.muted}>({context})</bdi>
+            </>
+          )}
+        </span>
       </div>
       <div className={styles.items}>
         <ExpandableItems
           items={ordered}
-          limit={recipientLimit}
-          pinned={(item) => item.gainsAccess}
+          limit={Math.max(3, items.filter((item) => item.gainsAccess).length)}
           renderItem={(item, focus) => (
             <div
               key={item.id}
@@ -153,18 +154,20 @@ function Recipient({
               {item.isPrivate && (
                 <Icon
                   icon={Lock}
+                  label={item.kind === "space" ? privateSpace : undefined}
                   className={item.gainsAccess ? styles.warning : undefined}
                 />
               )}
               <bdi>{item.label}</bdi>
-              {item.gainsAccess && item.kind === "space" && (
+              {item.gainsAccess && (
                 <span className={styles.warning}>
-                  {t("ui.shared.changeSummary.canRead")}
+                  {item.kind === "space" ? canRead : newAccess}
                 </span>
               )}
-              {item.spaceName && (
-                <bdi className={styles.muted}>{item.spaceName}</bdi>
-              )}
+              {item.spaceName &&
+                (!item.spaceId || !spaces.has(item.spaceId)) && (
+                  <bdi className={styles.muted}>{item.spaceName}</bdi>
+                )}
             </div>
           )}
         />
@@ -178,12 +181,10 @@ export function ChangeSummary({
   stops,
   goneForGood,
   stays,
-  phone,
-  layout = "dialog",
-  headingLevel: Heading = layout === "page" ? "h2" : "h3",
-  className,
+  headingLevel: Heading = "h3",
 }: ChangeSummaryProps) {
   const t = useTranslations();
+  const format = useFormats();
   const hasNewAccess = ({ items }: ChangeSummaryRecipient) =>
     items.some((item) => item.kind === "space" && item.gainsAccess);
   const recipients = (passesOn?.recipients ?? []).toSorted(
@@ -191,14 +192,7 @@ export function ChangeSummary({
   );
   const agents = stops?.agents ?? [];
   const [single] = agents;
-  const otherWork = stops?.otherWork ?? {};
-  const counts = [
-    ...changeWorkLines(
-      t,
-      agents.length > 1 ? sumChangeWork([...agents, otherWork]) : otherWork,
-    ),
-    ...(stops?.summaryCounts ?? []),
-  ];
+  const counts = stops?.counts ?? [];
   const mark = ({ name, harness, tone }: ChangeSummaryAgent) => (
     <AgentMark
       name={name}
@@ -208,10 +202,7 @@ export function ChangeSummary({
     />
   );
   return (
-    <div
-      className={cx(styles.summary, className)}
-      data-phone={phone || undefined}
-    >
+    <div className={styles.summary}>
       {(recipients.length > 0 ||
         (passesOn?.handoffs?.length ?? 0) > 0 ||
         passesOn?.otherOwner) && (
@@ -236,10 +227,12 @@ export function ChangeSummary({
           {passesOn?.otherOwner && (
             <div className={cx(styles.row, styles.muted)}>
               <span className={styles.identity}>
-                <Icon icon={Lock} />
+                <span className={styles.mark}>
+                  <Icon icon={Lock} />
+                </span>
                 {t("ui.shared.changeSummary.otherOwner")}
               </span>
-              <span>{passesOn.otherOwner}</span>
+              <span className={styles.indent}>{passesOn.otherOwner}</span>
             </div>
           )}
         </section>
@@ -248,10 +241,10 @@ export function ChangeSummary({
         <section>
           <Heading>{t("ui.shared.changeSummary.stops")}</Heading>
           {agents.length === 1 && single ? (
-            <div className={styles.row}>
+            <div className={cx(styles.row, styles.agentRow)}>
               {mark(single)}
               <div className={styles.items}>
-                {changeWorkLines(t, single).map((line) => (
+                {stops?.agentWork?.map((line) => (
                   <span key={line}>{line}</span>
                 ))}
               </div>
@@ -275,15 +268,26 @@ export function ChangeSummary({
               </div>
             )
           )}
-          <div className={styles.counts}>
-            {counts.map((line) => (
-              <span key={line}>{line}</span>
-            ))}
-          </div>
+          {counts.length > 0 && (
+            <>
+              <div className={styles.counts}>
+                {counts.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </div>
+              <span className={styles.phoneCounts}>
+                {t("ui.shared.changeSummary.countSentence", {
+                  work: format.list(counts, "and"),
+                })}
+              </span>
+            </>
+          )}
           {stops?.accessLine && (
             <div className={cx(styles.row, styles.muted)}>
-              <span className={styles.identity} hidden={phone || undefined}>
-                <Icon icon={KeyRound} />
+              <span className={cx(styles.identity, styles.access)}>
+                <span className={styles.mark}>
+                  <Icon icon={KeyRound} />
+                </span>
                 {t("ui.shared.changeSummary.access")}
               </span>
               <span>{stops.accessLine}</span>

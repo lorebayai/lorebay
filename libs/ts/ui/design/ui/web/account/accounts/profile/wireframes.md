@@ -93,7 +93,8 @@ Storybook: Delete your account · Delete your account on a phone · Delete your
 account, opened · Delete your account, opened on a phone · Delete your account
 with one agent · Delete your account with one agent on a phone · Delete your
 account with many effects · Delete your account with many effects on a phone ·
-Held back by the server's rule · Held back by the server's rule on a phone.
+Delete your account sign-in on a phone · Held back by the server's rule ·
+Held back by the server's rule on a phone.
 
 ## Delete your account from the CLI
 

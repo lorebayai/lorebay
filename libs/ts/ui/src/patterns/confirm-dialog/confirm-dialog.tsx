@@ -760,9 +760,6 @@ function ConfirmDialogBody(
           )}
         </div>
       )}
-      {showDetailsView && changes != null && (
-        <div className={styles.scrollFade} />
-      )}
       <div
         className={styles.details}
         id={desktopChanges ? `${id}-changes` : undefined}
@@ -804,23 +801,24 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
-      {desktopChanges && <div className={styles.scrollFade} />}
       {desktopChanges && (
         <>
-          <button
-            type="button"
-            className={styles.changesTrigger}
-            aria-expanded={desktopOpen}
-            aria-controls={`${id}-changes`}
-            disabled={confirmLoading === true}
-            {...nativeFocusOriginProps}
-            onClick={() => onViewingDetailsChange?.(!desktopOpen)}
-          >
-            {desktopOpen
-              ? t("ui.patterns.confirmDialog.hideChanges")
-              : resolvedDetailsLabel}
-            <Icon icon={desktopOpen ? ChevronUp : ChevronDown} />
-          </button>
+          <div className={styles.changesFooter}>
+            <button
+              type="button"
+              className={styles.changesTrigger}
+              aria-expanded={desktopOpen}
+              aria-controls={`${id}-changes`}
+              disabled={confirmLoading === true}
+              {...nativeFocusOriginProps}
+              onClick={() => onViewingDetailsChange?.(!desktopOpen)}
+            >
+              {desktopOpen
+                ? t("ui.patterns.confirmDialog.hideChanges")
+                : resolvedDetailsLabel}
+              <Icon icon={desktopOpen ? ChevronUp : ChevronDown} />
+            </button>
+          </div>
           {confirmationField}
         </>
       )}

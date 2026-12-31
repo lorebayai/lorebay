@@ -703,16 +703,13 @@
       "confirm": "Delete account",
       "cancel": "Cancel",
       "passingRequests": "{count, plural, one {# open request} other {# open requests}}",
-      "unassigned": "{count, plural, one {# request left unassigned} other {# requests left unassigned}}",
+      "unassigned": "{count, plural, one {# request is left unassigned} other {# requests are left unassigned}}",
       "personalSpaces": "{count, plural, one {# personal space} other {# personal spaces}}",
       "personalGoals": "{count, plural, one {# personal goal} other {# personal goals}}",
       "personalFiles": "{count, plural, one {# personal file} other {# personal files}}",
       "personalAgents": "{count, plural, one {# personal agent} other {# personal agents}}",
       "gone": "{count, plural, =0 {Your Inbox and settings.} other {Your Inbox and settings, plus {items}.}}",
-      "stays": "Your work, marked as a former member’s.",
-      "privateAccess": "Private access",
-      "effects": "Work affected",
-      "access": "Access"
+      "stays": "Your work, marked as a former member’s."
     }
   },
   "notifications": {

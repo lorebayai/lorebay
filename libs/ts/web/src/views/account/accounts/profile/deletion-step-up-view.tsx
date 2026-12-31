@@ -131,12 +131,13 @@ export function DeletionStepUpView({
               deletionRefusal,
               deletionRefusalOrgs,
             )}
-            <ChangeSummary
-              {...deletionChangeSummary(t, format, deletion, { exportHref })
-                .summary}
-              headingLevel="h2"
-              layout="page"
-            />
+            {!deletionRefusal && (
+              <ChangeSummary
+                {...deletionChangeSummary(t, format, deletion, { exportHref })
+                  .summary}
+                headingLevel="h2"
+              />
+            )}
           </>
         )}
       </div>
