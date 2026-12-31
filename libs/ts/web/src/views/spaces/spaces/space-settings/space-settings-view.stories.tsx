@@ -193,6 +193,13 @@ export const ComposingAtNameLimit: Story = {
     ]);
     await expect(name).toHaveValue(prefix + "望");
 
+    await fireEvent.compositionStart(name);
+    await Promise.all([
+      fireEvent.input(name, { target: { value: prefix + "望字" } }),
+      fireEvent.compositionEnd(name, { target: { value: prefix + "望" } }),
+    ]);
+    await expect(name).toHaveValue(prefix + "望");
+
     await fireEvent.input(name, { target: { value: prefix } });
     await fireEvent.compositionStart(name);
     await fireEvent.input(name, { target: { value: prefix + "yanjiusuo" } });

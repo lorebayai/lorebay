@@ -7,32 +7,39 @@ export function useScalarLimit(
   limit: number | undefined,
   commit: (value: string) => void,
 ) {
-  const beforeComposition = useRef<string | null>(null);
+  const activeComposition = useRef<{ baseline: string; draft: string } | null>(
+    null,
+  );
   const completedComposition = useRef<{ raw: string; clipped: string } | null>(
     null,
   );
   return {
-    compositionBaseline: () => beforeComposition.current,
+    compositionBaseline: () => activeComposition.current?.baseline ?? null,
     composition: {
       onCompositionStart() {
-        beforeComposition.current = value;
+        activeComposition.current = { baseline: value, draft: value };
         completedComposition.current = null;
       },
       onCompositionEnd(
         event: CompositionEvent<HTMLInputElement | HTMLTextAreaElement>,
       ) {
-        const previous = beforeComposition.current;
-        beforeComposition.current = null;
-        if (previous === null || limit === undefined) return;
+        const active = activeComposition.current;
+        activeComposition.current = null;
+        if (!active || limit === undefined) return;
         const raw = event.currentTarget.value;
-        const clipped = preserveEdgesWithinLimit(previous, raw, limit);
+        const clipped = preserveEdgesWithinLimit(active.baseline, raw, limit);
         completedComposition.current = { raw, clipped };
-        if (clipped !== raw || clipped !== value) commit(clipped);
+        if (clipped !== raw || clipped !== value || clipped !== active.draft) {
+          commit(clipped);
+        }
       },
     },
     limitChange: (next: string) => {
-      if (limit === undefined || beforeComposition.current !== null)
+      if (limit === undefined) return next;
+      if (activeComposition.current) {
+        activeComposition.current.draft = next;
         return next;
+      }
       // Some browsers send the final input after compositionend.
       const completed = completedComposition.current;
       completedComposition.current = null;
