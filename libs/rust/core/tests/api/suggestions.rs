@@ -1048,6 +1048,84 @@ async fn assert_stepped_in_policy_and_erasure(
 ) {
     assert_stepped_in_policy(f, task, answer).await;
     assert_stepped_in_erasure(f, state).await;
+    assert_stepped_in_expired_hold(f, state).await;
+}
+
+async fn seed_held_task_question(f: &Fixture, state: &LibraryState, task: &CreatedTask) -> String {
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let question: AskQuestion = serde_json::from_value(serde_json::json!({
+        "to": web.person_id(),
+        "question": "Which region?",
+        "task_id": task.task_id.expose(),
+        "wait": false,
+        "options": [{"label": "Europe"}, {"label": "Asia"}],
+    }))
+    .unwrap();
+    let asked = state
+        .run_write(async |write| ask_question(write, &f.agent, SPACE, question).await)
+        .await
+        .unwrap()
+        .request;
+    let words = serde_json::to_value(asked.details.words.as_ref().unwrap()).unwrap();
+    let option_id = words["options"][0]["id"].as_str().unwrap();
+    let answer: lorebay_core::RequestAnswer = serde_json::from_value(serde_json::json!({
+        "option": option_id,
+        "hold": true,
+    }))
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::answer_request(write, &web, SPACE, &asked.details.id, answer).await
+        })
+        .await
+        .unwrap();
+    asked.details.id
+}
+
+async fn assert_stepped_in_expired_hold(f: &Fixture, state: &LibraryState) {
+    let held_task = new_task(state, &f.agent, "Task with expired held answer").await;
+    let request_id = seed_held_task_question(f, state, &held_task).await;
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished before hold settled".into()))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &f.agent,
+                target(&held_task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    super::person_requests::backdate(f, &request_id)
+        .await
+        .unwrap();
+    let read = read_task_by_id(state, &f.person, held_task.task_id.expose(), None)
+        .await
+        .unwrap();
+    let answers = read.task.stepped_in.unwrap().answers;
+    assert_eq!(
+        answers.len(),
+        1,
+        "expired held answer should appear in stepped_in"
+    );
+    let item = answers[0].expect_full();
+    assert_eq!(item.id, request_id);
+    assert_eq!(item.status, lorebay_core::PersonRequestStatus::Resolved);
+    assert_eq!(item.decided_by.as_deref(), Some("alice"));
+    assert_eq!(item.resolution.as_ref().unwrap().outcome, "Europe");
 }
 
 async fn assert_stepped_in_policy(f: &Fixture, task: &CreatedTask, answer: &str) {

@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::people::people_names;
-use super::person_request_list::{RequestProjectionMode, project_requests_at};
+use super::person_request_list::{RequestProjectionMode, effective_requests, project_requests_at};
 use super::person_requests::decided;
 use crate::entity::space_person_request;
 use crate::repository::{PersonRequestRepository, RESULT_BATCH};
@@ -74,11 +74,15 @@ pub(super) async fn task_answers(
         .build()
         .for_tasks(tenant, tasks)
         .await?;
-    let mut rows: Vec<_> = rows
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|row| row.kind != "result")
+        .collect();
+    let mut rows: Vec<_> = effective_requests(handle.transaction(), &rows, now)
+        .await?
         .into_iter()
         .filter(|row| {
-            row.kind != "result"
-                && row.decided_by.is_some()
+            row.decided_by.is_some()
                 && matches!(
                     row.status.as_str(),
                     "approved" | "rejected" | "dismissed" | "resolved"
