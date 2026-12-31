@@ -222,4 +222,5 @@
   block-size: var(--space-icon-sm);
   color: var(--color-on-surface-muted);
   transform: scaleX(var(--inline-direction-sign));
+  pointer-events: none;
 }
