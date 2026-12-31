@@ -48,8 +48,8 @@ use crate::repository::{
 };
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
-    CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
-    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
+    CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, PersonWordPlace,
+    Refs, Refusal, RefusalKind, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
     States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
     lock_tenant_for_write, read_role,
 };
@@ -2902,11 +2902,6 @@ async fn require_sponsored_removal_permission(
     }
     let sentence =
         sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "TODO(#1415): catalog the server's removal words"
-    )]
-    let sentence = Message::verbatim(sentence);
     Err(CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
@@ -2923,23 +2918,48 @@ async fn sponsored_removal_words(
     member: &member::Model,
     sponsor: String,
     space: String,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<Message> {
     let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
     let id = member.space_id.to_string();
     let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
-    Ok(write.state().settings().server_words.render(
-        ServerWordPlace::SponsorOnlyAgentControl,
-        &ServerWordsInput::builder()
-            .agent(member.agent_name.clone().unwrap_or_default())
-            .sponsor(sponsor)
-            .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(member_role.map(|_| space))
-            .action("remove")
-            .build(),
-    ))
+    let input = ServerWordsInput::builder()
+        .agent(member.agent_name.clone().unwrap_or_default())
+        .sponsor(sponsor)
+        .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
+        .space(member_role.map(|_| space))
+        .action("remove")
+        .build();
+    Ok(write
+        .state()
+        .settings()
+        .server_words
+        .render_message(PersonWordPlace::SponsorOnlyAgentControl, &input, || {
+            sponsored_removal_message(&input)
+        })
+        .unwrap_or_default())
+}
+
+fn sponsored_removal_message(input: &ServerWordsInput) -> Message {
+    let agent = MessageValue::Text(input.agent.clone());
+    let sponsor = MessageValue::Text(input.sponsor.clone());
+    match &input.space {
+        Some(space) => message!(
+            messages,
+            "core-sponsor-only-agent-control-in-space",
+            sponsor = sponsor,
+            agent = agent,
+            space = MessageValue::Text(space.clone()),
+        ),
+        None => message!(
+            messages,
+            "core-sponsor-only-agent-control",
+            sponsor = sponsor,
+            agent = agent
+        ),
+    }
 }
 
 async fn end_memberships(
