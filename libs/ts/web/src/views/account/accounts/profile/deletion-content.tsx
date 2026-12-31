@@ -53,23 +53,38 @@ export function deletionAlwaysVisible(
           {refusalOrgs && refusalOrgs.length > 0 && (
             <ul>
               {refusalOrgs.map((org) => {
+                const route = org.only_member
+                  ? "namespace_settings"
+                  : "members";
+                const params = { namespace: org.slug };
                 const href =
-                  basedRouteHref(webBase, "members", {
-                    namespace: org.slug,
-                  }) ?? routePath("members", { namespace: org.slug });
+                  basedRouteHref(webBase, route, params) ??
+                  routePath(route, params);
+                const label = t(
+                  org.only_member
+                    ? "web.account.profile.delete.settingsLabel"
+                    : "web.account.profile.delete.membersLabel",
+                  { name: org.name },
+                );
                 return (
                   <li key={org.id}>
                     <Link
                       href={href}
-                      aria-label={t("web.account.profile.delete.membersLabel", {
-                        name: org.name,
-                      })}
+                      aria-label={label}
                       onClick={(event) => {
                         onFollow(event, href);
                       }}
                     >
-                      {org.name}: {t("web.account.profile.delete.members")}
+                      <bdi>{org.name}</bdi>:{" "}
+                      {t(
+                        org.only_member
+                          ? "web.account.profile.delete.settings"
+                          : "web.account.profile.delete.members",
+                      )}
                     </Link>
+                    {org.only_member && (
+                      <p>{t("web.account.profile.delete.deleteOrgFirst")}</p>
+                    )}
                   </li>
                 );
               })}
