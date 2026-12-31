@@ -3163,11 +3163,7 @@ function KnowledgeWorkspace({
                 hue={
                   levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
                 }
-                initialStep={
-                  phone && resolved.selected !== resolved.currentVersion
-                    ? "detail"
-                    : undefined
-                }
+                initialStep={resolved.hasVersionQuery ? "detail" : undefined}
                 entry={resolved.entry}
                 versions={resolved.versions}
                 currentVersion={resolved.currentVersion}

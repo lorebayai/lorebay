@@ -9,6 +9,7 @@ import {
   PhoneWorkspaceFooter,
 } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { copyText } from "../../../../shell/copy-text";
 import {
   allowedRouteHref,
   isPlainLinkClick,
@@ -316,6 +317,14 @@ export function EntryHistory({
   const [compareNow, setCompareNow] = useState(true);
   const [comparePrevious, setComparePrevious] = useState(false);
   const [phoneStep, setPhoneStep] = useState<"list" | "detail">(initialStep);
+  const [copiedLink, setCopiedLink] = useState<"copied" | "failed" | null>(
+    null,
+  );
+  const [seenSelected, setSeenSelected] = useState(selected);
+  if (selected !== seenSelected) {
+    setSeenSelected(selected);
+    if (initialStep === "detail") setPhoneStep("detail");
+  }
   const columnRef = useRef<HTMLElement>(null);
   const paperRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -373,7 +382,10 @@ export function EntryHistory({
       <Face name={item.person} />
     );
   const renderRowAvatar = (item: EntryVersion) =>
-    item.writer?.forWhom && item.kind === "written" ? (
+    item.writer?.forWhom &&
+    item.kind !== "erased" &&
+    item.kind !== "removed" &&
+    item.kind !== "restored" ? (
       <Agent name={item.writer.name} harness={item.writer.harness} />
     ) : (
       <Face name={item.person} />
@@ -547,7 +559,14 @@ export function EntryHistory({
                 <MenuContent>
                   <MenuItem
                     onSelect={() => {
-                      void navigator.clipboard.writeText(window.location.href);
+                      void copyText(window.location.href).then(
+                        () => {
+                          setCopiedLink("copied");
+                        },
+                        () => {
+                          setCopiedLink("failed");
+                        },
+                      );
                     }}
                   >
                     {t("web.library.history.copyLink")}
@@ -582,6 +601,16 @@ export function EntryHistory({
                 </div>
               </div>
             </div>
+            {copiedLink && (
+              <Notice
+                tone={copiedLink === "copied" ? "success" : "warning"}
+                role="status"
+              >
+                {copiedLink === "copied"
+                  ? t("web.library.view.linkCopied")
+                  : t("web.library.view.copyLinkManually")}
+              </Notice>
+            )}
             {entry.removed && (
               <p className={css.byline}>
                 {t.rich("web.library.history.removedBy", {

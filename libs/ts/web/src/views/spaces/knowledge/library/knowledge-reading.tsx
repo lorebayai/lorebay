@@ -185,7 +185,9 @@ export function KnowledgeReading({
           count: waitingFlag.count ?? 1,
         })
       : undefined;
-  const hasWaitingPrimary = Boolean(showChangeWaiting && changeLink);
+  const hasWaitingPrimary = Boolean(
+    showChangeWaiting && changeLink && changeLink.variant !== "quiet",
+  );
 
   const serverBroken = serverFlags?.find(({ flag }) => flag === "broken_link");
   const serverReviewDue = Boolean(

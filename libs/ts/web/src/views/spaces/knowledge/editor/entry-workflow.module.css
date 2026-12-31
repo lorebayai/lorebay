@@ -73,6 +73,11 @@
 }
 
 .historyColumn {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
   flex: 0 0 276px;
   min-inline-size: 0;
   box-sizing: border-box;
@@ -275,6 +280,11 @@
 }
 
 .historyPaper {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
   display: grid;
   align-content: start;
   flex: 1 1 auto;
@@ -293,11 +303,15 @@
 
 @container knowledge-pane (width >= 1000px) {
   .historyPaper {
-    max-inline-size: min(
-      var(--knowledge-pane-width),
-      calc(var(--knowledge-pane-reading-width) + 2 * var(--space-2xl))
+    max-inline-size: var(--knowledge-pane-width);
+    padding-inline-start: var(--space-2xl);
+    padding-inline-end: max(
+      var(--space-2xl),
+      calc(
+        min(100cqi, var(--knowledge-pane-width)) -
+          var(--knowledge-pane-reading-width) - var(--space-2xl)
+      )
     );
-    padding-inline: var(--space-2xl);
   }
 }
 

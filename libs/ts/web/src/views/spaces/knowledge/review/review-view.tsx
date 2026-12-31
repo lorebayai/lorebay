@@ -281,9 +281,6 @@ function KnowledgeReview({
   const [refusal, setRefusal] = useState<GoalDecisionResult>();
   const pageHeading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (queueRef.current) return observeBlockScrollEdges(queueRef.current);
-  }, []);
-  useLayoutEffect(() => {
     // The refresh after a refusal can remove the row, taking its button and dialog with it.
     if (refusal && document.activeElement === document.body)
       pageHeading.current?.focus();
@@ -367,6 +364,10 @@ function KnowledgeReview({
     </Menu>
   );
   const empty = !queue.length && !current;
+  const hasQueue = queue.length > 0;
+  useLayoutEffect(() => {
+    if (queueRef.current) return observeBlockScrollEdges(queueRef.current);
+  }, [hasQueue, empty]);
   const hasWaiting = queue.some(({ proposal }) => proposal.group === "you");
 
   function rowButtons() {
@@ -527,7 +528,6 @@ function KnowledgeReview({
         className={css.trail}
         data-single={!current || undefined}
         data-empty={empty || undefined}
-        data-no-queue={(!queue.length && Boolean(current)) || undefined}
       >
         {!phone && !empty && (
           <Spine

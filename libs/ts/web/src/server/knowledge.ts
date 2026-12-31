@@ -62,6 +62,7 @@ export interface ResolvedKnowledgeHistory {
   currentVersion: number | undefined;
   versions: readonly EntryVersion[];
   selected: number;
+  hasVersionQuery?: boolean;
   moved?: true;
 }
 
@@ -783,6 +784,7 @@ async function resolveEntryAddress(
           return mapped;
         }),
         selected: chosenItem?.version ?? current.version ?? 1,
+        ...(requestedVersion !== undefined ? { hasVersionQuery: true } : {}),
         ...(moved ? { moved: true } : {}),
       };
     }

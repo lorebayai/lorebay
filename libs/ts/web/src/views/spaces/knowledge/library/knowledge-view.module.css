@@ -75,6 +75,10 @@
   overflow: clip;
 }
 
+.trail:has([data-workflow="history"]:not([data-phone])) {
+  max-block-size: calc(100dvh - 140px);
+}
+
 @container knowledge-page (width < 720px) {
   .page:not([data-phone]) .trail [data-column] {
     flex-basis: 224px;

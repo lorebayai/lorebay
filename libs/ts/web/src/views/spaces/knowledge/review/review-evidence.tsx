@@ -289,6 +289,8 @@ export function ChangeEvidence({
       </p>
     ) : undefined;
 
+  const rendersBodyDiff =
+    !isNew && !change.textUnchanged && (rule || change.before !== after);
   return (
     <div className={css.evidence}>
       <span ref={start} className={css.sentinel} aria-hidden="true" />
@@ -298,7 +300,11 @@ export function ChangeEvidence({
         summary={isNew ? change.summary : undefined}
         why={why}
         facts={facts}
-        sheet={{ rows, underRows }}
+        sheet={{
+          rows,
+          underRows,
+          hideSummary: rendersBodyDiff ? true : undefined,
+        }}
         detailsOpen={detailsOpen}
         end={
           <>
@@ -354,8 +360,7 @@ export function ChangeEvidence({
             variant="review"
           />
         ) : (
-          !change.textUnchanged &&
-          (rule || change.before !== after) && (
+          rendersBodyDiff && (
             <DiffView
               path=""
               title=""

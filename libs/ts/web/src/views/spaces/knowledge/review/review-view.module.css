@@ -50,6 +50,11 @@
 }
 
 .queue {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
   flex: 0 0 276px;
   align-content: start;
   gap: var(--space-md);

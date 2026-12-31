@@ -430,12 +430,12 @@ export function FocusedReview({
   });
   const [formDraft, setFormDraft] = useState<FormDraft>({ focus: true });
   const [keptDecline, setKeptDecline] = useState(false);
-  const activeHeading = useRef<HTMLHeadingElement>(null);
+  const activeHeading = useRef<HTMLElement>(null);
   const paneBody = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!phone && paneBody.current)
       return observeBlockScrollEdges(paneBody.current);
-  }, [phone]);
+  }, [phone, proposal.id]);
   const itemTriggers = useRef(new Map<string, HTMLButtonElement>());
   const editTrigger = useRef<HTMLButtonElement>(null);
   const declineTrigger = useRef<HTMLButtonElement>(null);
@@ -956,7 +956,9 @@ export function FocusedReview({
 
   const Heading = phone ? DialogTitle : "h2";
   const headingProps = {
-    ref: activeHeading,
+    ref: (node: HTMLHeadingElement | null) => {
+      activeHeading.current = node;
+    },
     tabIndex: -1,
     "data-review-heading": "",
     onKeyDown: (event: KeyboardEvent<HTMLHeadingElement>) => {
@@ -1395,17 +1397,41 @@ export function FocusedReview({
     return renderPane(
       <div className={css.emptyPane}>
         <PageListState
-          title={t.rich(
-            erasure.name
-              ? "web.knowledgeReview.focusedReview.erasedTitle"
-              : "web.knowledgeReview.focusedReview.erasedTitleUnknown",
-            {
-              name: erasure.name ?? "",
-              date: erasure.date,
-              person: (name) => <bdi>{name}</bdi>,
-              when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
-            },
-          )}
+          title={
+            <span
+              id={headingProps.id}
+              ref={(node: HTMLSpanElement | null) => {
+                activeHeading.current = node;
+              }}
+              tabIndex={-1}
+              data-review-heading=""
+              className={css.erasedHeading}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== "ArrowLeft" ||
+                  event.target !== event.currentTarget
+                )
+                  return;
+                event.preventDefault();
+                if (confirmation) closeStepUp();
+                else if (backAllowed) leaveReview();
+              }}
+            >
+              {t.rich(
+                erasure.name
+                  ? "web.knowledgeReview.focusedReview.erasedTitle"
+                  : "web.knowledgeReview.focusedReview.erasedTitleUnknown",
+                {
+                  name: erasure.name ?? "",
+                  date: erasure.date,
+                  person: (name) => <bdi>{name}</bdi>,
+                  when: (value) => (
+                    <time dateTime={erasure.isoDate}>{value}</time>
+                  ),
+                },
+              )}
+            </span>
+          }
           line={t("web.knowledgeReview.focusedReview.erasedNote")}
           action={
             backAllowed
@@ -1678,7 +1704,9 @@ export function FocusedReview({
               : proposal.title}
         </Heading>
       )}
-      {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
+      {phone && pending.length === 0 && (
+        <p>{single ? entryTitle : proposal.title}</p>
+      )}
       {secondLine(!single || Boolean(commentsPanel))}
       {closingApproval && relay}
       {notices}
