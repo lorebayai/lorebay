@@ -33,13 +33,6 @@ use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::personal_token::PersonalTokenRepository;
 use crate::routes::personal_tokens::{token_problem, token_records_in};
 
-const TOKEN_ENDED: ErrorCode = ErrorCode {
-    code: "token.ended",
-    status: 409,
-    title: "Token ended",
-    exit_code: 1,
-};
-
 /// The personal-token operations auth owns, assembled before the library is opened.
 pub fn token_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
@@ -54,6 +47,13 @@ pub fn token_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn Con
         Arc::new(RevokeTokenOperation { clock }),
     ])
 }
+
+const TOKEN_ENDED: ErrorCode = ErrorCode {
+    code: "token.ended",
+    status: 409,
+    title: "Token ended",
+    exit_code: 1,
+};
 
 struct CreateTokenOperation {
     clock: Arc<dyn Clock>,
