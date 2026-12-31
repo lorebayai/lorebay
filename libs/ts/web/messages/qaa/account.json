@@ -2,7 +2,6 @@
   "profile": {
     "delete": {
       "members": "[qaa] Members ›",
-      "membersLabel": "[qaa] Members of {name}",
       "inspectAction": "[qaa] See details…",
       "close": "[qaa] Close",
       "confirmUsernameLabel": "[qaa] Type your username",

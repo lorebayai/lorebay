@@ -399,7 +399,7 @@
   color: var(--list-row-selected-text-color);
 }
 
-.indexRow.indexRow[aria-current="page"] .indexSummary {
+.indexRow.indexRow[aria-current="page"] :is(.indexSummary, .waitingTrail) {
   color: var(--list-row-selected-text-color);
 }
 

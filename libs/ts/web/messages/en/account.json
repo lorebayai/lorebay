@@ -698,7 +698,6 @@
       "cliSignInsLabel": "CLI sign-ins",
       "tokensLabel": "Tokens",
       "members": "Members ›",
-      "membersLabel": "Members of {name}",
       "inspectAction": "See details…",
       "close": "Close",
       "confirmLabel": "Your email",

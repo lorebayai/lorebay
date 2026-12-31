@@ -61,9 +61,6 @@ export function deletionAlwaysVisible(
                   <li key={org.id}>
                     <Link
                       href={href}
-                      aria-label={t("web.account.profile.delete.membersLabel", {
-                        name: org.name,
-                      })}
                       onClick={(event) => {
                         onFollow(event, href);
                       }}
