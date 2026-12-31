@@ -1,6 +1,6 @@
 # Review
 
-Review open changes to Knowledge by batch or folder. The opened proposal
+Review open changes to Knowledge one change at a time. The opened change
 is in its pane, with decisions at the foot.
 
 Its states, in [the wireframes](wireframes.md):
