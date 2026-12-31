@@ -208,8 +208,8 @@ Stories in Storybook
 
 Edit goal opens the goal's saved terms in the same form as New goal.
 The existing short name stays until the owner edits it. More settings starts
-closed. On a phone, Next advances from the outcome to the checks and date,
-where Save changes fills the foot. Back preserves changes to either step.
+closed. On a phone, the fields share one full-height screen with Save changes
+at the foot.
 
 Stories in Storybook
 

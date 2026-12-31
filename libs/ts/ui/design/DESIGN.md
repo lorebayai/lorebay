@@ -287,7 +287,7 @@ this section wins.
    phone: main button on top (see Phones below).
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
    sharing both edges. On a phone, a sheet opens from the bottom at full width.
-   New goal and Edit goal use a full-height form in two steps.
+   New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 

@@ -10,6 +10,7 @@ and capped at 40 characters. The pencil opens the name for editing. “How
 will we know?” takes at least one check and offers “Add another check”.
 “Until when?” starts four weeks ahead. Where repeating goals are available,
 “Repeats” opens from the date menu and replaces the date with the period.
+Uncheck “Repeats” to return to the date.
 Cancel and Create goal share the footer equally.
 
 On a phone, the first screen asks only for the outcome, with Next at the

@@ -228,7 +228,6 @@ export function GoalDecisionStory({
           owner={sample.owner}
           members={world.people}
           repeats={Boolean(sample.period)}
-          context={context}
           initial={initial}
           onClose={close}
           onAction={(record, fields) => {

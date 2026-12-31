@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import {
   Dialog,
   DialogBackdrop,
@@ -80,11 +81,11 @@ const periods = {
   month: "month",
 } as const;
 type Period = keyof typeof periods;
-const periodCadences = {
-  day: "Daily",
-  week: "Weekly",
-  two_weeks: "Every two weeks",
-  month: "Monthly",
+const periodKeys = {
+  day: "web.goals.setup.periodDay",
+  week: "web.goals.setup.periodWeek",
+  two_weeks: "web.goals.setup.periodTwoWeeks",
+  month: "web.goals.setup.periodMonth",
 } as const;
 const directionKeys = {
   at_most: "web.goals.setup.directionAtMost",
@@ -463,7 +464,8 @@ export function GoalSetupView({
         initialErrors?.checksGroup,
       ),
   );
-  const outcomeStep = phone && !detailsStep;
+  const twoStep = phone && !initial;
+  const outcomeStep = twoStep && !detailsStep;
   const [lastErrorsVersion, setLastErrorsVersion] =
     useState(serverErrorsVersion);
   if (serverErrorsVersion !== lastErrorsVersion) {
@@ -697,7 +699,7 @@ export function GoalSetupView({
   const title = initial
     ? t("web.goals.setup.editTitle")
     : t("web.goals.setup.newTitle");
-  const phoneDetails = phone && !outcomeStep;
+  const phoneDetails = twoStep && detailsStep;
   const dateLabel = t("web.goals.setup.due");
   const dateText = (value: Due | null) =>
     value
@@ -1078,7 +1080,7 @@ export function GoalSetupView({
                 type="button"
                 disabled={pending}
                 onClick={
-                  outcomeStep
+                  !twoStep || outcomeStep
                     ? onClose
                     : () => {
                         changeStep(false);
@@ -1132,7 +1134,7 @@ export function GoalSetupView({
               </div>
             )}
             {phoneDetails && editingName && nameEditor}
-            {!phone && (name || editingName) && (
+            {!twoStep && (name || editingName) && (
               <div className={layout.shortName}>
                 {editingName ? (
                   nameEditor
@@ -1205,33 +1207,42 @@ export function GoalSetupView({
                   {error("checksGroup")}
                 </fieldset>
                 <div className={css.field}>
-                  <span className={layout.dateHeading}>{dateLabel}</span>
+                  {!repeating && (
+                    <span className={layout.dateHeading}>{dateLabel}</span>
+                  )}
                   {repeating ? (
-                    <div className={css.field}>
-                      <Picker
-                        phone={phone}
-                        label={t("web.goals.setup.repeats")}
-                        value={period}
-                        set={setPeriod}
-                        options={(Object.keys(periods) as Period[]).map(
-                          (value) => ({
-                            value,
-                            label: cadenceWords(t, periodCadences[value]),
-                          }),
-                        )}
-                      />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          setRepeating(false);
-                          requestAnimationFrame(() =>
-                            document.getElementById(`${id}-due`)?.focus(),
-                          );
-                        }}
-                      >
-                        {t("web.goals.setup.pickDate")}
-                      </Button>
+                    <div className={layout.formDates}>
+                      <div className={css.field}>
+                        <span className={css.label}>
+                          {t("web.goals.setup.every")}
+                        </span>
+                        <Picker
+                          phone={phone}
+                          label={t("web.goals.setup.every")}
+                          value={period}
+                          set={setPeriod}
+                          options={(Object.keys(periods) as Period[]).map(
+                            (value) => ({
+                              value,
+                              label: t(periodKeys[value]),
+                            }),
+                          )}
+                        />
+                      </div>
+                      <label className={layout.repeats}>
+                        <Checkbox
+                          checked={repeating}
+                          onCheckedChange={(checked) => {
+                            setRepeating(checked === true);
+                            requestAnimationFrame(() =>
+                              document.getElementById(`${id}-due`)?.focus(),
+                            );
+                          }}
+                        >
+                          <CheckboxIndicator />
+                        </Checkbox>
+                        {t("web.goals.setup.repeats")}
+                      </label>
                     </div>
                   ) : (
                     <DatePicker
