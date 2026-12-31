@@ -53,7 +53,11 @@ const kinds = {
   suggestion: { label: "web.shell.linkNotice.suggestion", icon: Sparkles },
 } as const;
 
-type NoticeObject = { space?: string } & (
+type NoticeObject = {
+  space?: string;
+  /** What a person attached the file to; `proposed` while the change waits. */
+  attachedTo?: { title: string; proposed: boolean };
+} & (
   | {
       kind: Exclude<keyof typeof kinds, "request" | "suggestion">;
       key: string;
@@ -253,8 +257,17 @@ export function LinkNoticeView({
   const kindIcon = kind && (
     <Icon icon={kind.icon} size="sm" className={styles.kindIcon} />
   );
+  const attached =
+    record?.attachedTo &&
+    record.space &&
+    t("web.shell.linkNotice.attached", {
+      on: record.attachedTo.proposed ? "proposal" : "record",
+      target: record.attachedTo.title,
+      space: record.space,
+    });
   const metadata =
-    object?.kind === "namespace"
+    attached ||
+    (object?.kind === "namespace"
       ? t("web.shell.linkNotice.onHost", { host: object.host })
       : kind &&
         (record.space
@@ -262,7 +275,13 @@ export function LinkNoticeView({
               kind: record.kind,
               space: record.space,
             })
-          : t(kind.label));
+          : t(kind.label)));
+  const metadataLine = metadata && (
+    <span className={styles.metadata}>
+      {kindIcon}
+      {metadata}
+    </span>
+  );
   const body = membershipRequired ? (
     <Notice>{t("web.shell.linkNotice.notInSpace")}</Notice>
   ) : object ? (
@@ -274,7 +293,7 @@ export function LinkNoticeView({
       back={back}
       frame={frame}
       recordKey={recordKey}
-      metadata={metadata}
+      metadata={attached ? undefined : metadata}
       kindIcon={kindIcon}
     />
   ) : (
@@ -317,14 +336,7 @@ export function LinkNoticeView({
           )
         }
         title={<h1>{title}</h1>}
-        description={
-          metadata && !showsAgentPrompt ? (
-            <span className={styles.metadata}>
-              {kindIcon}
-              {metadata}
-            </span>
-          ) : undefined
-        }
+        description={attached || !showsAgentPrompt ? metadataLine : undefined}
         primaryAction={action}
         actionLayout="stack"
       >
@@ -348,7 +360,7 @@ export function LinkNoticeView({
           sealPose="not-found"
           headingLevel={2}
           title={title}
-          description={status}
+          description={attached ? metadataLine : status}
         >
           {body}
         </EmptyState>

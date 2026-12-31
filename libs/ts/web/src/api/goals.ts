@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { goalText } from "./decision-review";
 import type { Endpoint } from "./endpoint";
+import { uploadStoreAnswerSchema } from "./files";
 import { checksPassed } from "./objects";
 import { requestDetail } from "./requests";
 import { taskResult, taskStates, taskSummary } from "./tasks";
@@ -50,11 +51,14 @@ const goalFinding = z.object({
       note: z.string().nullable(),
       file: z
         .object({
+          id: z.string(),
+          key: z.string(),
           name: z.string(),
           short_link: z.string().nullable(),
           removed: z.string().nullable(),
         })
         .nullable(),
+      by: person,
     })
     .nullable(),
   recorded_at: time,
@@ -78,6 +82,7 @@ const goalCheck = z.object({
     .nullable(),
   decider: z
     .object({
+      id: z.string(),
       name: z.string(),
       in_place: z.object({ by: person, words: z.string() }).nullable(),
     })
@@ -458,3 +463,50 @@ export const setGoal = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type SetGoalAnswer = z.output<typeof setGoal.answer>;
+
+const goalScope = z.strictObject({
+  namespace: z.string().min(1),
+  space: z.string().min(1),
+});
+const findingDone = z.object({ outcome: z.literal("done") });
+
+export const recordFinding = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/checks/{check}/findings",
+  input: goalScope.extend({
+    goal: z.string(),
+    check: z.string(),
+    wording_version: z.number().int().positive(),
+    verdict: z.enum(["pass", "fail"]).optional(),
+    reading: z.strictObject({ value: z.number(), unit: z.string() }).optional(),
+    evidence: z.string().optional(),
+    note: z.string().optional(),
+    file: z
+      .strictObject({
+        name: z.string().min(1),
+        size: z.number().int().nonnegative(),
+      })
+      .optional(),
+  }),
+  // A store also says `done`, so it is matched first by its open state.
+  answer: z.union([
+    uploadStoreAnswerSchema.omit({ task_id: true }),
+    findingDone,
+  ]),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const reportFindingUpload = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+  queryInput: true,
+  input: goalScope.extend({
+    file: z.string(),
+    store: z.string(),
+    sent: z.number().int().nonnegative(),
+  }),
+  answer: findingDone,
+  surface: "web_uploads",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

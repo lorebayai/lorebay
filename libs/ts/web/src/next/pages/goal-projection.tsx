@@ -326,6 +326,7 @@ export function projectGoalChecks(
   goal: GoalRead,
   locale: string,
   timeZone: string,
+  access: { canCheck?: boolean; reader?: string } = {},
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
   return goal.checks.map((check) => {
@@ -408,6 +409,11 @@ export function projectGoalChecks(
       history: others.length > 0 ? others.map(historyNode) : undefined,
       target,
       decider: check.decider?.in_place?.by.name ?? check.decider?.name,
+      canCheck: access.canCheck === true && goal.state === "active",
+      mayDecide: Boolean(
+        check.decider &&
+        (check.decider.in_place?.by.id ?? check.decider.id) === access.reader,
+      ),
     };
   });
 }

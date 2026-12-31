@@ -194,12 +194,14 @@ export function spaceKnowledgeRoot(space: string): Folder {
         body: "",
         dailyReads: [],
         writtenBy: { name: by, date: updated },
-        attachment: attachment && {
-          href: sampleFileAddress(attachment),
-          name: attachment.name,
-          by: attachment.by,
-          date: attachment.age,
-        },
+        attachments: attachment && [
+          {
+            href: sampleFileAddress(attachment),
+            name: attachment.name,
+            by: attachment.by,
+            date: attachment.age,
+          },
+        ],
       });
     }, root);
 }
@@ -313,8 +315,9 @@ export function hasSpaceKnowledgeFile(
   const owner = /^knowledge\/(.+)\/files$/u.exec(file.directory)?.[1];
   return Boolean(
     owner &&
-    readableSpaceKnowledgeEntry(root, owner)?.attachment?.href ===
-      sampleFileAddress(file),
+    readableSpaceKnowledgeEntry(root, owner)?.attachments?.some(
+      ({ href }) => href === sampleFileAddress(file),
+    ),
   );
 }
 

@@ -43,6 +43,8 @@
     "write": "{brand} couldn’t get the result of this change. Try again.",
     "move": "{brand} couldn’t get the result of this move. Try again.",
     "movedPartial": "{brand} moved the entry, then couldn’t save your text edits.",
+    "movedPartialChanges": "{brand} moved the entry, then couldn’t save your other changes.",
+    "createdPartial": "{brand} saved the entry, then couldn’t attach the file.",
     "restore": "{brand} couldn’t get the result of this restore. Try again.",
     "remove": "{brand} couldn’t get the result of removing this entry. Try again.",
     "erase": "{brand} couldn’t erase this entry. Try again.",

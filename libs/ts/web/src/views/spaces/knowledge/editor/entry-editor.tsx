@@ -707,7 +707,31 @@ export function EntryEditor({
       </Select>
     </div>
   );
-  const extraControls = (canSetReviewDate || draft.attachment || canAttach) && (
+  const removeFileButton = (
+    name: string,
+    remove: Partial<Draft>,
+    key?: string,
+  ) => (
+    <Button
+      key={key}
+      type="button"
+      size={size}
+      className={css.flushGhost}
+      variant="ghost"
+      onClick={() => {
+        update({ ...draft, ...remove });
+      }}
+    >
+      {t.rich("web.library.editor.removeAttachment", {
+        name,
+        file: (chunks) => <bdi>{chunks}</bdi>,
+      })}
+    </Button>
+  );
+  const extraControls = (canSetReviewDate ||
+    Boolean(draft.attachments?.length) ||
+    draft.attachmentFile ||
+    canAttach) && (
     <div className={css.editorExtras}>
       {canSetReviewDate && (
         <DatePicker
@@ -737,27 +761,17 @@ export function EntryEditor({
           }}
         />
       )}
-      {draft.attachment ? (
-        <Button
-          type="button"
-          size={size}
-          className={css.flushGhost}
-          variant="ghost"
-          onClick={() => {
-            update({
-              ...draft,
-              attachment: undefined,
-              attachmentHref: undefined,
-              attachmentFile: undefined,
-              attachedBy: undefined,
-            });
-          }}
-        >
-          {t.rich("web.library.editor.removeAttachment", {
-            name: draft.attachment,
-            file: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </Button>
+      {draft.attachments?.map((file) =>
+        removeFileButton(
+          file.name,
+          { attachments: draft.attachments?.filter((kept) => kept !== file) },
+          file.href,
+        ),
+      )}
+      {draft.attachmentFile ? (
+        removeFileButton(draft.attachmentFile.name, {
+          attachmentFile: undefined,
+        })
       ) : canAttach ? (
         <>
           <input
@@ -767,13 +781,7 @@ export function EntryEditor({
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              update({
-                ...draft,
-                attachment: file.name,
-                attachmentHref: undefined,
-                attachmentFile: file,
-                attachedBy: undefined,
-              });
+              update({ ...draft, attachmentFile: file });
             }}
           />
           <Button

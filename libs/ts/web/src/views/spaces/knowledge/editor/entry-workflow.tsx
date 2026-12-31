@@ -1670,10 +1670,10 @@ export function EntryConfirmation({
       {ruleLimit.max > 0 && (base.rule || target.rule) && (
         <p dir="auto">{impact.text}</p>
       )}
-      {target.attachment && (
+      {target.attachmentFile && (
         <p>
           {t.rich("web.library.confirm.attaches", {
-            name: target.attachment,
+            name: target.attachmentFile.name,
             file: (chunks) => <bdi>{chunks}</bdi>,
           })}
         </p>

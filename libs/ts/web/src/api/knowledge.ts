@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
+import { fileAdderSchema, uploadStoreAnswerSchema } from "./files";
 import { targetWrites } from "./inbox-decisions";
 import {
   asker,
@@ -103,8 +104,20 @@ export const knowledgeProvenance = z.object({
   removed_by: named.optional(),
 });
 
+const knowledgeEntryFile = z.object({
+  id: z.string(),
+  key: z.string(),
+  name: z.string(),
+  short_link: z.string().nullable(),
+  attached_by: fileAdderSchema,
+  attached_at: time,
+});
+
+export type KnowledgeEntryFile = z.output<typeof knowledgeEntryFile>;
+
 const knowledgeEntry = z.object({
   rule: z.boolean(),
+  files: z.array(knowledgeEntryFile).default([]),
   rule_notice: z.string().optional(),
   not_kept_notice: z.string().optional(),
   moved_notice: z.string().optional(),
@@ -261,6 +274,12 @@ export const writeKnowledge = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+// An edit with a new file answers where to send its bytes; the last report lands the edit.
+const knowledgeStores = z.object({
+  outcome: z.literal("done"),
+  stores: z.tuple([uploadStoreAnswerSchema.omit({ task_id: true })]),
+});
+
 export const editKnowledge = {
   method: "PATCH",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}",
@@ -270,9 +289,37 @@ export const editKnowledge = {
     name: z.string().nullable().optional(),
     summary: z.string().optional(),
     content: z.string().optional(),
+    /** The attached files after this edit: kept ones by ID, new ones by name; absent keeps them all. */
+    files: z
+      .array(
+        z.union([
+          z.string(),
+          z.object({
+            name: z.string(),
+            size: z.number().int().positive().optional(),
+            content: z.literal("").optional(),
+            encoding: z.literal("utf-8").optional(),
+          }),
+        ]),
+      )
+      .optional(),
+  }),
+  answer: z.union([knowledgeStores, knowledgeWrite]),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const reportKnowledgeUpload = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+  queryInput: true,
+  input: scope.extend({
+    file: z.string(),
+    store: z.string(),
+    sent: z.number().int().nonnegative(),
   }),
   answer: knowledgeWrite,
-  surface: "web_api",
+  surface: "web_uploads",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

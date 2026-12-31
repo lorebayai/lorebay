@@ -23,7 +23,12 @@ import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
-import { fileSelection, fileVersionParam, getSpaceFile } from "../../api/files";
+import {
+  fileSelection,
+  fileVersionParam,
+  getSpaceFile,
+  type FileAttachment,
+} from "../../api/files";
 import {
   getFile,
   getGoal,
@@ -72,7 +77,7 @@ import { routeIsVisible } from "../../shell/route-navigation";
 import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { MovedAddress } from "../layouts/moved-address";
-import { readCheckFile } from "./notice-files";
+import { isKnowledgeFile } from "./attached-file";
 import { readFileVersion } from "../handlers/file-version";
 import {
   inboxAddress,
@@ -117,13 +122,28 @@ type Found = Omit<Notice, "back"> & {
   switchNamespace?: string;
 };
 
+function noticeAttachment(attached: FileAttachment | null | undefined) {
+  if (!attached) return undefined;
+  const title =
+    attached.kind === "check" ? attached.goal?.title : attached.entry?.name;
+  return title === undefined
+    ? undefined
+    : { title, proposed: attached.kind === "proposal" };
+}
+
 async function fileNotice(
   {
     file,
     notKept,
   }: {
     file:
-      | { key: string; title?: string; name: string; version?: number }
+      | {
+          key: string;
+          title?: string;
+          name: string;
+          version?: number;
+          attached_to?: FileAttachment | null;
+        }
       | GoneFileFields;
     notKept?: string;
   },
@@ -148,6 +168,7 @@ async function fileNotice(
       key: file.key,
       title: file.title ?? file.name,
       space,
+      attachedTo: noticeAttachment(file.attached_to),
     },
     change:
       notKept !== undefined && file.version !== undefined
@@ -340,6 +361,25 @@ async function readObject(
       );
       return fileNotice(result, spaceName);
     }
+  }
+}
+
+// An entry at the whole path wins over a file under its parent.
+async function knowledgePathNotice(
+  scope: Scope,
+  spaceName: string,
+  path: string,
+  query: URLSearchParams,
+): Promise<Found> {
+  try {
+    return await readObject("knowledge", scope, spaceName, path, query);
+  } catch (error) {
+    if (
+      !(error instanceof WebApiError && error.status === 404) ||
+      !isKnowledgeFile(path.split("/"))
+    )
+      throw error;
+    return readObject("file", scope, spaceName, `knowledge/${path}`, query);
   }
 }
 
@@ -541,7 +581,7 @@ async function readScopedNotice(
       return requestNotice(current ?? (await pageNamespace()), read.id, key);
     case "knowledge":
       return path
-        ? readObject("knowledge", scope, read.name, path, query)
+        ? knowledgePathNotice(scope, read.name, path, query)
         : spaceNotice(namespace, read);
     case "file": {
       if (!path) notFound();
@@ -553,10 +593,8 @@ async function readScopedNotice(
     }
     case "goal_check_file": {
       if (!key || !check || !name) notFound();
-      return fileNotice(
-        await readCheckFile(scope, key, check, name, noticeFileVersion(query)),
-        read.name,
-      );
+      const file = `goals/${key}/checks/${check}/files/${name}`;
+      return readObject("file", scope, read.name, file, query);
     }
     default:
       return spaceNotice(namespace, read, leadRequired);

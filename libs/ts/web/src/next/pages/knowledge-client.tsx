@@ -63,6 +63,7 @@ import type {
 } from "../../server/knowledge-review";
 import {
   newIdempotencyKey,
+  draftSignedOutKey,
   refusalText,
   thrownWrite,
 } from "../../shell/action-result";
@@ -160,14 +161,18 @@ import {
   withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
+  reportEntryFileAction,
   notMeKnowledgeAction,
   removeEntryAction,
   restoreEntryAction,
   reviewDateKnowledgeAction,
   upToDateKnowledgeAction,
   writeEntryAction,
+  type KnowledgeActionAnswer,
   type KnowledgeConflict,
+  type LandedEntry,
 } from "../actions/knowledge";
+import { postUploadPart } from "./upload-part";
 import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
@@ -270,6 +275,12 @@ function publishMarker(
     submitted.draft.name,
     submitted.draft.summary,
     submitted.draft.body,
+    submitted.draft.attachments?.map((file) => file.id),
+    submitted.draft.attachmentFile && [
+      submitted.draft.attachmentFile.name,
+      submitted.draft.attachmentFile.size,
+      submitted.draft.attachmentFile.lastModified,
+    ],
   ]);
 }
 
@@ -785,7 +796,14 @@ function KnowledgeWorkspace({
   });
 
   const attemptRef = useRef<
-    { marker: string; keys: Map<string, string>; keptPath?: string } | undefined
+    | {
+        marker: string;
+        keys: Map<string, string>;
+        keptPath?: string;
+        /** How far the new file's store got, so a repeat sends only the rest. */
+        uploaded?: { store: string; received: number };
+      }
+    | undefined
   >(undefined);
   const [unansweredMarker, setUnansweredMarker] = useState<string>();
   const restoreAttemptRef = useRef<
@@ -1270,6 +1288,7 @@ function KnowledgeWorkspace({
       rule: latest.rule,
       folder: folderLabel(resolved.root, folderPath, rootName),
       folderPath,
+      attachments: latest.attachments,
     };
   }
 
@@ -1383,6 +1402,104 @@ function KnowledgeWorkspace({
       return { kind: "refused", message: message ?? fallback };
     }
     return { kind: "unknown", message };
+  }
+
+  /** The answer for a file that failed after its entry was moved or created. */
+  function fileLeftBehind(
+    landed: LandedEntry,
+    detail?: string,
+  ): {
+    ok: true;
+    value: Extract<KnowledgeActionAnswer, { kind: "moved-partial" }>;
+  } {
+    return {
+      ok: true,
+      value: {
+        kind: "moved-partial",
+        ...landed,
+        error: detail,
+        errorKey: detail
+          ? undefined
+          : landed.id
+            ? "web.knowledge.refusal.createdPartial"
+            : "web.knowledge.refusal.movedPartialChanges",
+      },
+    };
+  }
+
+  /** A new entry takes its file once it exists. */
+  async function attachToCreated(
+    result: Awaited<ReturnType<typeof editEntryAction>>,
+    submitted: EditorSession,
+    marker: string,
+  ) {
+    const file = submitted.draft.attachmentFile;
+    if (!submitted.creating || !file) return result;
+    if (!result.ok || result.value.kind !== "entry") return result;
+    const { id, path, version, removed } = result.value;
+    const landed = { id, path, version, removed };
+    const edited = await editEntryAction({
+      reader,
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
+      entry: id,
+      version,
+      files: [{ name: file.name, size: file.size }],
+      idempotencyKey: idempotencyKeyFor(marker, `attach:${id}`),
+    });
+    if (!edited.ok) return fileLeftBehind(landed, edited.detail);
+    if (edited.value.kind === "entry") return edited;
+    if (edited.value.kind !== "upload") return fileLeftBehind(landed);
+    return { ok: true as const, value: { ...edited.value, landed } };
+  }
+
+  /** Sends a new file to its store and reports it, which lands the edit. */
+  async function settleUpload(
+    result: Awaited<ReturnType<typeof editEntryAction>>,
+    submitted: EditorSession,
+    marker: string,
+  ) {
+    if (!result.ok) return result;
+    const answer: KnowledgeActionAnswer = result.value;
+    if (answer.kind !== "upload") return { ok: true as const, value: answer };
+    const { store, landed } = answer;
+    const file = submitted.draft.attachmentFile;
+    const attempt = attemptRef.current;
+    if (!file || !attempt) return { ok: false as const, code: "rejected" };
+    let received =
+      attempt.uploaded?.store === store.storeId ? attempt.uploaded.received : 0;
+    while (received < file.size) {
+      const sent = await postUploadPart(webBase, reader, store, file, received);
+      if (!sent.ok) {
+        if (!sent.retryable) attemptRef.current = undefined;
+        const messageKey = sent.status === 401 ? draftSignedOutKey : undefined;
+        if (landed) return fileLeftBehind(landed, sent.detail);
+        return {
+          ok: false as const,
+          code: "upload_failed",
+          detail: sent.detail,
+          messageKey,
+        };
+      }
+      received = sent.received;
+      attempt.uploaded = { store: store.storeId, received };
+    }
+    const reported = await reportEntryFileAction({
+      reader,
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
+      entry: landed?.id ?? submitted.recordId,
+      version: landed?.version ?? submitted.version,
+      file: store.fileId,
+      store: store.storeId,
+      sent: received,
+      idempotencyKey: idempotencyKeyFor(marker, `report:${store.storeId}`),
+    });
+    // An unanswered report is repeated with the same keys, so it stays unknown.
+    if (landed && !reported.ok && reported.code !== "unavailable") {
+      return fileLeftBehind(landed, reported.detail);
+    }
+    return reported;
   }
 
   const entryRouteHref = (path?: string) =>
@@ -2435,12 +2552,14 @@ function KnowledgeWorkspace({
               : leaf;
           }
 
+          const filesChanged = changed.removedFiles || changed.newFile;
           if (
             !submitted.creating &&
             !changed.name &&
             !changed.summary &&
             !changed.body &&
-            !folderChanged
+            !folderChanged &&
+            !filesChanged
           ) {
             return {
               kind: "refused",
@@ -2454,9 +2573,32 @@ function KnowledgeWorkspace({
               ? { summary: submitted.draft.summary.trim() }
               : {}),
             ...(changed.body ? { content: submitted.draft.body } : {}),
+            ...(filesChanged
+              ? {
+                  files: [
+                    ...(submitted.draft.attachments ?? []).flatMap(
+                      ({ id }) => id ?? [],
+                    ),
+                    ...(submitted.draft.attachmentFile
+                      ? [
+                          {
+                            name: submitted.draft.attachmentFile.name,
+                            size: submitted.draft.attachmentFile.size,
+                          },
+                        ]
+                      : []),
+                  ],
+                }
+              : {}),
           };
+          if (contributor && folderChanged && filesChanged) {
+            return {
+              kind: "refused",
+              message: t("web.library.client.moveAndFilesApart"),
+            };
+          }
 
-          let result: Awaited<ReturnType<typeof writeEntryAction>>;
+          let result: Awaited<ReturnType<typeof editEntryAction>>;
           try {
             result = submitted.creating
               ? await writeEntryAction({
@@ -2543,20 +2685,45 @@ function KnowledgeWorkspace({
             }
           }
 
+          let settled: Awaited<ReturnType<typeof settleUpload>>;
+          try {
+            settled = await settleUpload(
+              await attachToCreated(result, submitted, marker),
+              submitted,
+              marker,
+            );
+          } catch (error) {
+            setUnansweredMarker(marker);
+            throw error;
+          }
+
           setReceipt((shown) => (shown?.refusal ? undefined : shown));
 
-          if (!result.ok) {
+          if (!settled.ok) {
             setUnansweredMarker(
-              result.code === "unavailable" ? marker : undefined,
+              settled.code === "unavailable" ? marker : undefined,
             );
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
             }
-            if (result.code === "knowledge.path_taken" && result.requestKey) {
-              setPublishProposalKey(result.requestKey);
+            // The attempt stays, so publishing again sends the rest of the file.
+            if (settled.code === "upload_failed") {
+              return {
+                kind: "refused",
+                message:
+                  refusalText(t, settled) ??
+                  t("web.library.client.uploadFailed", { brand: t("brand") }),
+              };
+            }
+            if (
+              settled.code === "knowledge.path_taken" &&
+              "requestKey" in settled &&
+              settled.requestKey
+            ) {
+              setPublishProposalKey(settled.requestKey);
             }
             return finishWriteFailure(
-              result,
+              settled,
               t("web.library.client.saveFailed", { brand: t("brand") }),
             );
           }
@@ -2564,19 +2731,23 @@ function KnowledgeWorkspace({
           attemptRef.current = undefined;
           setUnansweredMarker(undefined);
 
-          if (result.value.kind === "moved-partial") {
+          if (settled.value.kind === "moved-partial") {
             const current = latestEditorRef.current;
             if (!current || !isSameSession(current, submitted)) {
               router.refresh();
               return undefined;
             }
-            const { path, version, error, errorKey, conflict } = result.value;
+            const { id, path, version, error, errorKey, conflict } =
+              settled.value;
             const errorText = refusalText(t, {
               detail: error,
               messageKey: errorKey,
             });
             const base = {
-              ...submitted.base,
+              // A new entry holds everything typed but the file.
+              ...(id
+                ? { ...submitted.draft, attachmentFile: undefined }
+                : submitted.base),
               path,
               folder: submitted.draft.folder,
               folderPath: submitted.draft.folderPath,
@@ -2584,7 +2755,13 @@ function KnowledgeWorkspace({
             setEditor((active) =>
               isSameSession(active, submitted) && active
                 ? receiveConflict(
-                    { ...active, version, base },
+                    {
+                      ...active,
+                      creating: false,
+                      recordId: id ?? active.recordId,
+                      version,
+                      base,
+                    },
                     conflict,
                     submitted.draft,
                   )
@@ -2604,13 +2781,13 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (result.value.kind === "removed") {
+          if (settled.value.kind === "removed") {
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
             const removed = {
-              who: result.value.who,
-              date: result.value.date,
+              who: settled.value.who,
+              date: settled.value.date,
             };
             setEditor((active) =>
               isSameSession(active, submitted) && active
@@ -2625,11 +2802,11 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (result.value.kind === "conflict") {
+          if (settled.value.kind === "conflict") {
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
-            const pending = result.value;
+            const pending = settled.value;
             setEditor((active) =>
               isSameSession(active, submitted) && active
                 ? receiveConflict(active, pending, submitted.draft)
@@ -2638,7 +2815,7 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (result.value.kind === "proposed") {
+          if (settled.value.kind === "proposed") {
             const closesEditor = isUnchangedDraft(
               latestEditorRef.current,
               submitted,
@@ -2653,16 +2830,16 @@ function KnowledgeWorkspace({
             const backHref = submitted.creating
               ? folderHref
               : entryRouteHref(submitted.base.path);
-            applyProposedReceipt(result.value, {
+            applyProposedReceipt(settled.value, {
               backHref,
               creating: submitted.creating,
               destination: closesEditor
                 ? submitted.creating
                   ? {
                       href: entryRouteHref(
-                        result.value.entry?.path ?? writePath,
+                        settled.value.entry?.path ?? writePath,
                       ),
-                      entryId: result.value.entry?.id,
+                      entryId: settled.value.entry?.id,
                     }
                   : submitted.base.path
                     ? { href: backHref, entryId: submitted.recordId }
@@ -2675,7 +2852,7 @@ function KnowledgeWorkspace({
           const current = latestEditorRef.current;
           if (!isUnchangedDraft(current, submitted)) {
             if (isSameSession(current, submitted)) {
-              const saved = result.value;
+              const saved = settled.value;
               setEditor((active) =>
                 isSameSession(active, submitted) && active
                   ? {
@@ -2708,7 +2885,7 @@ function KnowledgeWorkspace({
           skipUnloadRef.current = true;
           setEditor(undefined);
           setDialog(undefined);
-          navigateToEntryTarget(result.value);
+          navigateToEntryTarget(settled.value);
           return undefined;
         }}
       />
@@ -3486,8 +3663,12 @@ function KnowledgeWorkspace({
                     creating={editor.creating}
                     contributor={contributor}
                     blocked={blocked}
-                    // TODO(#706): the write actions don't send the file.
-                    canAttach={false}
+                    // A new entry's proposal carries no file.
+                    canAttach={
+                      !(editor.creating && contributor) &&
+                      isReleased("web_uploads", scene.navigation.released) &&
+                      isReleased("uploads", scene.navigation.released)
+                    }
                     canSetReviewDate={false}
                     canMarkRule={false}
                     impact={impact}

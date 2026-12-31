@@ -799,7 +799,7 @@ export async function readKnowledgeReviewData({
   for (const live of liveEntries.values()) {
     nextRoot = mergeEntry(
       nextRoot,
-      projectEntry(t, locale, live, timeZone),
+      projectEntry(t, locale, live, timeZone, { namespace, space }),
     ).root;
   }
   const decisions: Record<string, Decision> = {};
