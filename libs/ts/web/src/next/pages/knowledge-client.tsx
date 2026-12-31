@@ -1468,7 +1468,7 @@ function KnowledgeWorkspace({
       );
       return;
     }
-    // An attached file's row sends its address as the action.
+    // A client push would open the file in a side panel that leaves Knowledge no width.
     const file = allowedRouteHref(
       webBase,
       scene.navigation,
@@ -1476,7 +1476,7 @@ function KnowledgeWorkspace({
       ["file", "file_link"],
       { spaceId: scene.spaceId },
     );
-    if (file) navigate(file);
+    if (file) window.location.assign(file);
   }
 
   const inlineConfirmation =
