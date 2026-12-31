@@ -52,6 +52,25 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
             .await
     }
 
+    pub async fn addressed_for_tasks(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        tasks: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .filter(Column::AddressedAt.is_not_null())
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn for_goal(
         &self,
         tenant: Uuid,

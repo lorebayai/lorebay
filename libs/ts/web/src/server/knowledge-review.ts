@@ -1038,6 +1038,16 @@ export async function readKnowledgeReviewData({
               ),
             }
           : {}),
+        ...(item.status !== "pending" ? { erasable: true } : {}),
+        proposalUuid: item.id,
+        eraseTargetName:
+          item.action === "create"
+            ? item.proposed_title
+            : liveEntries.get(entryRefOf(item))?.name ||
+              item.target.title ||
+              baseEntry?.name ||
+              item.base_name ||
+              item.proposed_title,
         revision: String(item.revision),
         hash: item.hash,
         ...(typeof baseEntry?.content === "string"

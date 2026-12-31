@@ -62,6 +62,17 @@ pub struct SetupLinkGiver {
     pub name: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkSpacesAdded {
+    /// Newly added spaces, with link grants first and each group in input order.
+    #[builder(default = Vec::new())]
+    pub added: Vec<Uuid>,
+    /// Whether a link offer was unavailable, even if a further Open grant added that space.
+    #[builder(default = false)]
+    pub space_unavailable: bool,
+}
+
 /// The tenant's Open spaces, by name, which a person accepting a setup link may choose.
 pub async fn open_space_ids(tx: &DatabaseTransaction, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
     SpaceRepository::builder()
@@ -69,6 +80,30 @@ pub async fn open_space_ids(tx: &DatabaseTransaction, tenant: Uuid) -> Result<Ve
         .build()
         .open_ids_in_tenant(tenant)
         .await
+}
+
+/// Keeps the tenant's active Open spaces in input order, including spaces on a read-only hold.
+pub async fn active_open_space_ids(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let unique: HashSet<_> = ids.iter().copied().collect();
+    let active: HashSet<_> = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .active_open_ids_in_tenant(tenant, unique)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(ids
+        .iter()
+        .copied()
+        .filter(|id| active.contains(id))
+        .collect())
 }
 
 /// Whether every offer names a space of this tenant.
@@ -183,14 +218,84 @@ pub async fn add_setup_link_spaces_in(
     write: &mut Write<'_>,
     offers: &[SetupLinkSpaceOffer],
 ) -> Result<Vec<Uuid>, SpaceMemberError> {
+    Ok(
+        add_setup_link_and_further_spaces_in(write, offers, &[], None)
+            .await?
+            .added,
+    )
+}
+
+/// Adds offered spaces and eligible further Open spaces, subject to the given role ceiling.
+/// Call once per setup-link write after asking the caller policy. An archived sole offer suppresses
+/// further spaces. A further space uses its Open joining role when the link cannot grant it.
+pub async fn add_setup_link_and_further_spaces_in(
+    write: &mut Write<'_>,
+    offers: &[SetupLinkSpaceOffer],
+    further: &[Uuid],
+    ceiling: Option<SpaceRole>,
+) -> Result<SetupLinkSpacesAdded, SpaceMemberError> {
     let caller = write.take_setup_link_joiner()?;
     let pending_returns = write.take_former_owner_returns();
-    if offers.is_empty() {
+    if offers.is_empty() && further.is_empty() {
         emit_pending_returns(write, &caller.tenant_id, pending_returns, &[]).await?;
-        return Ok(Vec::new());
+        return Ok(SetupLinkSpacesAdded::default());
     }
+    let mut all_offers = offers.to_vec();
+    all_offers.extend(further.iter().map(|&space_id| SetupLinkSpaceOffer {
+        space_id,
+        role: SpaceRole::Viewer,
+        given_by: None,
+        given_at: None,
+        ceiling: None,
+    }));
+    let (person, offered) = lock_offers(write.transaction(), &caller, &all_offers).await?;
+    let mut grants = offered.grants(offers)?;
+    let link_grants = grants.len();
+    let only_offer_archived = offered.only_offer_archived(offers);
+    let mut result = SetupLinkSpacesAdded::builder()
+        .space_unavailable(
+            only_offer_archived
+                || offers.iter().any(|offer| {
+                    !offered.in_space(offer.space_id) && !has_grant(&grants, offer.space_id)
+                }),
+        )
+        .build();
+    if !only_offer_archived {
+        let further: Vec<_> = all_offers[offers.len()..]
+            .iter()
+            .filter(|offer| !has_grant(&grants, offer.space_id))
+            .copied()
+            .collect();
+        grants.extend(offered.grants(&further)?);
+    }
+    if grants.is_empty() {
+        emit_pending_returns(write, &caller.tenant_id, pending_returns, &[]).await?;
+        return Ok(result);
+    }
+    write.begin_setup_link_spaces(&caller)?;
+    for (index, mut grant) in grants.into_iter().enumerate() {
+        grant.role = grant.role.capped(ceiling);
+        let lapsed = offered.lapsed.get(&grant.space.id).cloned();
+        if add_to_space(write, &caller, &person, &grant, lapsed).await? {
+            result.added.push(grant.space.id);
+        } else if index < link_grants {
+            result.space_unavailable = true;
+        }
+    }
+    let emitted =
+        emit_pending_returns(write, &caller.tenant_id, pending_returns, &result.added).await?;
+    if result.added.is_empty() && !emitted {
+        write.finish_without_record();
+    }
+    Ok(result)
+}
+
+async fn lock_offers(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<(space_person::Model, Offered), SpaceMemberError> {
     let tenant = Uuid::parse_str(&caller.tenant_id).map_err(anyhow::Error::from)?;
-    let tx = write.transaction();
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
@@ -201,27 +306,10 @@ pub async fn add_setup_link_spaces_in(
     MemberRepository::builder()
         .connection(tx)
         .build()
-        .lock_spaces(&space_ids(offers))
+        .lock_spaces_in_tenant(tenant, &space_ids(offers))
         .await?;
     let offered = Offered::load(tx, tenant, offers, Some(person.id)).await?;
-    let grants = offered.grants(offers)?;
-    if grants.is_empty() {
-        emit_pending_returns(write, &caller.tenant_id, pending_returns, &[]).await?;
-        return Ok(Vec::new());
-    }
-    write.begin_setup_link_spaces(&caller)?;
-    let mut added = Vec::new();
-    for grant in grants {
-        let lapsed = offered.lapsed.get(&grant.space.id).cloned();
-        if add_to_space(write, &caller, &person, &grant, lapsed).await? {
-            added.push(grant.space.id);
-        }
-    }
-    let emitted = emit_pending_returns(write, &caller.tenant_id, pending_returns, &added).await?;
-    if added.is_empty() && !emitted {
-        write.finish_without_record();
-    }
-    Ok(added)
+    Ok((person, offered))
 }
 
 async fn emit_pending_returns(
@@ -336,11 +424,11 @@ impl Offered {
             let Some(space) = self.spaces.get(&offer.space_id) else {
                 continue;
             };
-            let in_it = self
-                .person
-                .is_some_and(|person| self.roles.contains_key(&(space.id, person)));
-            let granted = grants.iter().any(|grant| grant.space.id == space.id);
-            if in_it || granted || space.state == "archived" || self.held.contains(&space.id) {
+            if self.in_space(space.id)
+                || has_grant(&grants, space.id)
+                || space.state == "archived"
+                || self.held.contains(&space.id)
+            {
                 continue;
             }
             if let Some((role, ends_lowered)) = self.role_for(space, offer)? {
@@ -353,6 +441,21 @@ impl Offered {
             }
         }
         Ok(grants)
+    }
+
+    fn in_space(&self, space: Uuid) -> bool {
+        self.person
+            .is_some_and(|person| self.roles.contains_key(&(space, person)))
+    }
+
+    fn only_offer_archived(&self, offers: &[SetupLinkSpaceOffer]) -> bool {
+        offers.first().is_some_and(|first| {
+            offers.iter().all(|offer| offer.space_id == first.space_id)
+                && self
+                    .spaces
+                    .get(&first.space_id)
+                    .is_some_and(|space| space.state == "archived")
+        })
     }
 
     /// The role the offer still gives in a live space, if whoever stands behind it still may.
@@ -433,6 +536,10 @@ impl Offered {
             .given_by(giver)
             .build())
     }
+}
+
+fn has_grant(grants: &[Grant<'_>], space: Uuid) -> bool {
+    grants.iter().any(|grant| grant.space.id == space)
 }
 
 fn space_ids(offers: &[SetupLinkSpaceOffer]) -> Vec<Uuid> {

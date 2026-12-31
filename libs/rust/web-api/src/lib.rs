@@ -7,6 +7,7 @@ pub use feed::feed_routes;
 pub use figures::figure_routes;
 pub use files::{UploadSlots, routes as file_routes};
 pub use home::home_routes;
+pub use knowledge::knowledge_entry_routes;
 pub use live_mode::live_scripts_on;
 pub use messages::*;
 pub use openapi::openapi;

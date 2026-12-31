@@ -764,6 +764,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub(super) goal_change: Option<bool>,
+    /// Projected decision or stale time, used when a caller still holds the pre-projection row.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) decided_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -815,6 +819,12 @@ async fn request_page(
     )
     .await?;
     let now = live_database_now(handle.transaction()).await?;
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Space(space.space.id),
+        now,
+    )
+    .await?;
     let mut rows = PersonRequestRepository::builder()
         .token_space(caller.token_space())
         .connection(handle.transaction())
@@ -830,6 +840,7 @@ async fn request_page(
             keyword,
             after,
             limit: options.page_size + 1,
+            reopened_gates: &reopened,
         })
         .await?;
     let more = rows.len() > options.page_size as usize;
@@ -2345,6 +2356,7 @@ impl RequestProjection<'_> {
             achievement_title: self.achievement_title(row),
             goal_change: matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
                 .then(|| row.kind == "goal_change"),
+            decided_at: row.decided_at.map(wire_time),
         })
     }
 
@@ -4274,12 +4286,19 @@ async fn request_agent_counts(
     if askers.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tenant(&caller.tenant_id, caller.token_space()),
+        now,
+    )
+    .await?;
     Ok(WaitingRequestRepository::builder()
         .token_space(caller.token_space())
         .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
+        .reopened_gates(reopened)
         .build()
         .agent_counts(askers)
         .await?)
@@ -4685,7 +4704,8 @@ pub(super) async fn computed_requests(
         .filter(|row| due(row).is_some_and(|(hold, _)| hold.kind == "not_me"))
         .collect();
     let closing = closing_voids(tx, &voided).await?;
-    let computed = rows
+    let mut reopened_deadlines = Vec::new();
+    let mut computed: Vec<_> = rows
         .iter()
         .map(|row| {
             let mut row = row.clone();
@@ -4698,6 +4718,9 @@ pub(super) async fn computed_requests(
                     close_void(&mut row, hold.holder_person_id);
                 }
                 apply_offer_void_meta(&mut row, deadline, None);
+                if row.status == "pending" && row.kind == "approval" && row.gate.is_some() {
+                    reopened_deadlines.push((row.id, deadline));
+                }
             } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
@@ -4709,6 +4732,14 @@ pub(super) async fn computed_requests(
             row
         })
         .collect();
+    if !reopened_deadlines.is_empty() {
+        let deadlines: HashMap<Uuid, DateTime<Utc>> = reopened_deadlines.into_iter().collect();
+        let mut gate_rows: Vec<_> = computed
+            .iter_mut()
+            .filter_map(|row| deadlines.get(&row.id).map(|&at| (row, at)))
+            .collect();
+        super::goals::project_reopened_gates(tx, &mut gate_rows).await?;
+    }
     Ok(computed)
 }
 

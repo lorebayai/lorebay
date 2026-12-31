@@ -98,6 +98,7 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
+  [/^views\/spaces\/tasks\/tasks-list\/task-fold\./, ["tasks", "shell"]],
   [/^views\/spaces\/tasks\/tasks-board\//, ["tasks", "taskBoard"]],
   [
     /^views\/spaces\/requests\/focused-request\//,
@@ -146,6 +147,7 @@ const owners = [
   [byName("task-offer"), "taskOffer"],
   [/^next\/pages\/task\./, ["tasks", "pageServer"]],
   [byName("task|use-task"), "tasks"],
+  [byName("goal-live"), ["goalOutlines", "goalPages", "goals"]],
   [byName("goal"), ["goalPages", "goals"]],
   [
     byName("request-step-up"),
@@ -352,6 +354,11 @@ function checkRouteMessages() {
     ],
     "libs/ts/web/src/next/pages/task-panel.tsx": [
       "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:StepUpView",
+    ],
+    "libs/ts/web/src/next/pages/goal-live.tsx": [
+      "libs/ts/web/src/views/spaces/outlines/goal-live-view/period-grid-view.tsx:StandingPeriodGrid",
+      "libs/ts/web/src/views/spaces/outlines/goal-live-view/focused-confirmation.tsx:FocusedConfirmation",
+      "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:CapturedStepUpView",
     ],
     "libs/ts/web/src/next/pages/goal.tsx": [
       "libs/ts/ui/src/patterns/bar-series/bar-series.tsx:BarSeries",

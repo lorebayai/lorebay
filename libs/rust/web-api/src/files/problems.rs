@@ -155,6 +155,7 @@ fn goal_refused_problem(code: &str, detail: &Message) -> ApiProblem {
         "goal.state_invalid" => "goal.state_invalid",
         "knowledge.entry_removed" => "knowledge.entry_removed",
         "knowledge.version_changed" => "knowledge.version_changed",
+        "knowledge.rules_limit_reached" => "knowledge.rules_limit_reached",
         "access.role_not_allowed" => "access.role_not_allowed",
         "space.archived" => "space.archived",
         "space.held" => "space.held",
@@ -169,6 +170,7 @@ fn goal_refused_problem(code: &str, detail: &Message) -> ApiProblem {
         | "goal.state_invalid"
         | "knowledge.entry_removed"
         | "knowledge.version_changed"
+        | "knowledge.rules_limit_reached"
         | "space.archived"
         | "space.held" => 409,
         _ => 422,

@@ -2059,44 +2059,60 @@ impl Records {
                 .english(),
                 None => format!("{answer} v{}", request.target_version),
             },
-            "knowledge" => match self.proposal_title(row, request).as_deref() {
-                Some(title) if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} {title}")
-                }
-                Some(title) if answer == "Declined" => format!("Declined {title}"),
-                Some(title) => format!("Declined {title} · {answer}"),
-                None if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} a Knowledge proposal")
-                }
-                None if answer == "Declined" => "Declined a Knowledge proposal".into(),
-                None => format!("Declined a Knowledge proposal · {answer}"),
-            },
+            "knowledge" => self.knowledge_answer_sentence(row, request, &answer),
             "agent_join" => match join_action {
                 Some(action) => format!("{answer} {action}"),
                 None => format!("{answer} a request"),
             },
             "approval" => self.approval_answer_sentence(row, request, prompt),
             "goal_proposal" => self.goal_proposal_answer_sentence(row, request, &answer),
-            _ => {
-                let goal = request
-                    .goal_id
-                    .and_then(|id| self.goals.get(&id))
-                    .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
-                    .map(|goal| goal.title.as_str());
-                let title = if matches!(
-                    request.kind.as_str(),
-                    "ownership" | "goal_proposal" | "goal_change"
-                ) {
-                    goal
-                } else {
-                    goal.or(prompt)
-                };
-                match title {
-                    Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
-                    Some(title) => format!("{answer} {title}"),
-                    None => format!("{answer} a request"),
-                }
+            _ => self.default_answer_sentence(request, &answer, prompt),
+        }
+    }
+
+    fn default_answer_sentence(
+        &self,
+        request: &request::Model,
+        answer: &str,
+        prompt: Option<&str>,
+    ) -> String {
+        let goal = request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
+            .map(|goal| goal.title.as_str());
+        let title = if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
+            goal
+        } else {
+            goal.or(prompt)
+        };
+        match title {
+            Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
+            Some(title) => format!("{answer} {title}"),
+            None => format!("{answer} a request"),
+        }
+    }
+
+    fn knowledge_answer_sentence(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        answer: &str,
+    ) -> String {
+        match self.proposal_title(row, request).as_deref() {
+            Some(title) if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} {title}")
             }
+            Some(title) if answer == "Declined" => format!("Declined {title}"),
+            Some(title) => format!("Declined {title} · {answer}"),
+            None if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} a Knowledge proposal")
+            }
+            None if answer == "Declined" => "Declined a Knowledge proposal".into(),
+            None => format!("Declined a Knowledge proposal · {answer}"),
         }
     }
 

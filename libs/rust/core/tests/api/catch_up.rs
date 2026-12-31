@@ -3715,48 +3715,17 @@ async fn goal_proposal_and_change_feed_omit_prompt_when_goal_title_withheld() {
         f.space().await;
         let (state, juno) = super::person_requests::relays::relay_state(f, Gates::default());
         let (_key, created_ev, resolved_ev) = propose_and_decline(f, &state, &juno).await;
-        let req_id = resolved_ev.refs.record.as_ref().unwrap().id;
-        let decision = resolved_ev.metadata["decision"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        use sea_orm::ExprTrait;
-        let goal_id = Uuid::parse_str(created_ev.metadata["goal_id"].as_str().unwrap()).unwrap();
-        f.database
-            .execute(
-                Query::update()
-                    .table(Alias::new("space_person_request"))
-                    .value(Alias::new("prompt"), "Secret prompt")
-                    .and_where(Expr::col(Alias::new("id")).eq(req_id)),
-            )
+        let voided_ev = withhold_and_void(f, &state, &created_ev, &resolved_ev).await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let base = Utc::now();
+        let batch = [
+            feed_event(&created_ev, base),
+            feed_event(&resolved_ev, base + TimeDelta::seconds(1)),
+            feed_event(&voided_ev, base + TimeDelta::minutes(1)),
+        ];
+        apply_batch(&f.runtime, consumer.after_commit().unwrap(), &batch)
             .await
             .unwrap();
-        mark(
-            f,
-            &created_ev,
-            ErasureScope::builder()
-                .kind(ScopeKind::Record)
-                .id(goal_id)
-                .build(),
-            ErasureCause::Erasure,
-        )
-        .await;
-        void_relayed_decision(f, &state, &req_id.to_string(), decision).await;
-        let voided_ev = latest_event(&f.database, "request.decision_voided").await;
-        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
-        let handler = consumer.after_commit().unwrap();
-        let base = Utc::now();
-        apply_batch(
-            &f.runtime,
-            handler,
-            &[
-                feed_event(&created_ev, base),
-                feed_event(&resolved_ev, base + TimeDelta::seconds(1)),
-                feed_event(&voided_ev, base + TimeDelta::minutes(1)),
-            ],
-        )
-        .await
-        .unwrap();
         let page = list_feed(
             &state,
             &f.person,
@@ -3772,7 +3741,7 @@ async fn goal_proposal_and_change_feed_omit_prompt_when_goal_title_withheld() {
         let texts: Vec<_> = page
             .items
             .iter()
-            .flat_map(|item| item.lines.iter().map(|l| l.text.as_str()))
+            .flat_map(|i| i.lines.iter().map(|l| l.text.as_str()))
             .collect();
         assert!(
             texts.iter().all(|t| !t.contains("Secret prompt")),
@@ -3784,6 +3753,39 @@ async fn goal_proposal_and_change_feed_omit_prompt_when_goal_title_withheld() {
         );
     })
     .await;
+}
+
+async fn withhold_and_void(
+    f: &Fixture,
+    state: &LibraryState,
+    created: &Event,
+    resolved: &Event,
+) -> Event {
+    use sea_orm::ExprTrait;
+    let req_id = resolved.refs.record.as_ref().unwrap().id;
+    let decision = resolved.metadata["decision"].as_str().unwrap().to_owned();
+    let goal_id = Uuid::parse_str(created.metadata["goal_id"].as_str().unwrap()).unwrap();
+    f.database
+        .execute(
+            Query::update()
+                .table(Alias::new("space_person_request"))
+                .value(Alias::new("prompt"), "Secret prompt")
+                .and_where(Expr::col(Alias::new("id")).eq(req_id)),
+        )
+        .await
+        .unwrap();
+    mark(
+        f,
+        created,
+        ErasureScope::builder()
+            .kind(ScopeKind::Record)
+            .id(goal_id)
+            .build(),
+        ErasureCause::Erasure,
+    )
+    .await;
+    void_relayed_decision(f, state, &req_id.to_string(), decision).await;
+    latest_event(&f.database, "request.decision_voided").await
 }
 
 async fn propose_and_decline(

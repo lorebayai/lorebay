@@ -78,11 +78,18 @@ export const FirstVisitPhone: Story = {
 };
 export const FirstSetup: Story = {
   ...story("first-setup"),
-  name: "First visit · Get started",
+  name: "First visit · First steps",
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: "Codex" })).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Home menu" }),
+    ).toBeVisible();
+  },
 };
 export const FirstSetupPhone: Story = {
   ...story("first-setup", true),
-  name: "First visit · Get started on a phone",
+  name: "First visit · First steps on a phone",
 };
 export const Viewer: Story = {
   ...story("viewer"),

@@ -104,9 +104,20 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     }
 
     pub async fn lock_spaces(&self, spaces: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_space_rows(spaces, None).await
+    }
+
+    pub async fn lock_spaces_in_tenant(&self, tenant: Uuid, spaces: &[Uuid]) -> Result<(), DbErr> {
+        self.lock_space_rows(spaces, Some(tenant)).await
+    }
+
+    async fn lock_space_rows(&self, spaces: &[Uuid], tenant: Option<Uuid>) -> Result<(), DbErr> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
             Entity::find()
                 .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+                .apply_if(tenant, |query, tenant| {
+                    query.filter(Column::TenantId.eq(tenant))
+                })
                 .order_by_asc(Column::Id)
                 .lock_exclusive()
                 .all(self.connection)

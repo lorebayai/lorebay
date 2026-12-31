@@ -50,7 +50,7 @@ use crate::text_safety::{
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
     PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem,
-    SanitizedPersonalContext, Write, WriteOperation, space_of_target,
+    SanitizedPersonalContext, TokenIdentity, Write, WriteOperation, space_of_target,
 };
 
 pub use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
@@ -785,7 +785,6 @@ const PROPOSAL_PENDING_CODE: &str = "knowledge.context_proposal_pending";
 const NOT_FOUND_CODE: &str = "not_found.generic";
 const ARCHIVED_CODE: &str = "space.archived";
 const HELD_CODE: &str = "space.held";
-const PERSONAL_TOKEN_CODE: &str = "token.personal_context_not_allowed";
 const VALIDATION_FAILED_CODE: &str = "validation.failed";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -1811,10 +1810,9 @@ async fn verify_personal_context_access(
         PersonalContextAccess::Ineligible(IneligibleReason::Unverified) => {
             Err(PersonalContextError::NotFound)
         }
-        PersonalContextAccess::Ineligible(IneligibleReason::PersonalToken) => Err(rule_refusal(
-            PERSONAL_TOKEN_CODE,
-            message!(messages, "token-personal-context-not-allowed"),
-        )),
+        PersonalContextAccess::Ineligible(IneligibleReason::PersonalToken) => {
+            Err(CallerError::Refused(TokenIdentity::personal_context()).into())
+        }
         PersonalContextAccess::Ineligible(IneligibleReason::AgentAudience) => {
             #[expect(
                 clippy::disallowed_methods,

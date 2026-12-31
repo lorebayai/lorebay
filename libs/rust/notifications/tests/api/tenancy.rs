@@ -770,97 +770,110 @@ fn assert_check_error<T: Debug>(result: Result<T, DbErr>, constraint: &str) {
 }
 
 #[test]
-fn former_owner_returned_and_org_rejoined_render_expected_lines() -> Result<()> {
-    let registry = TypeRegistry::new(core_types())?;
-    let (tenant, actor, person, space) = (
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-    );
-    let mut context = render_context()?;
-    context.web_base = Some(Url::parse("https://lorebay.example.com")?);
-    context
-        .space_paths
-        .insert(space, "acme/annual-plans".into());
-    context.names = BTreeMap::from([
-        (tenant, named("Acme")),
-        (actor, named("Sam")),
-        (person, named("Ana Ruiz")),
-        (space, named("Annual plans")),
-    ]);
-    let returned = registry
+fn former_owner_returned_renders_two_lines_and_members_link() -> Result<()> {
+    let (registry, context, tenant, actor, person, space) = returned_setup()?;
+    let notice = registry
         .types_for("member.former_owner_returned", 1)
-        .context("missing former_owner_returned type")?;
-    let mut event = tenancy_moment(
+        .context("missing")?;
+    let mut ev = tenancy_moment(
         "member.former_owner_returned",
         "AddMember",
         tenant,
         Some(actor),
         json!({}),
     )?;
-    event.refs.space_id = Some(space);
-    event.refs.record = Some(RecordRef::builder().kind("person").id(person).build());
-    event.recipients = vec![actor];
-    let fields = returned.handler.fields(&event).context("missing fields")?;
-    let rendered = in_english(
+    ev.refs.space_id = Some(space);
+    ev.refs.record = Some(RecordRef::builder().kind("person").id(person).build());
+    ev.recipients = vec![actor];
+    let fields = notice.handler.fields(&ev).context("fields")?;
+    let out = in_english(
         registry
-            .render(&returned.key, &fields, &context)
+            .render(&notice.key, &fields, &context)
             .context("render")?,
     );
     assert_eq!(
-        rendered.lines,
-        vec![
+        out.lines,
+        [
             verbatim("Ana Ruiz is back"),
-            verbatim("They owned Annual plans before they left."),
+            verbatim("They owned Annual plans before they left.")
         ]
     );
-    let action = rendered
-        .action
-        .and_then(|a| a.link)
-        .context("missing link")?;
+    let link = out.action.and_then(|a| a.link).context("link")?;
     assert_eq!(
-        action.url.as_str(),
+        link.url.as_str(),
         "https://lorebay.example.com/acme/annual-plans/members"
     );
-    assert_eq!(action.label.english(), "Open Members");
-    assert!(matches!(returned.email, EmailRule::Never));
+    assert_eq!(link.label.english(), "Open Members");
+    assert!(matches!(notice.email, EmailRule::Never));
+    Ok(())
+}
 
-    let added = registry
-        .types_for("person.added", 1)
-        .context("missing person.added")?;
-    let mut rejoined = tenancy_moment(
+#[test]
+fn org_rejoined_uses_generic_line_and_skips_setup_link() -> Result<()> {
+    let (registry, context, tenant, actor, person, _) = returned_setup()?;
+    let added = registry.types_for("person.added", 1).context("missing")?;
+    let mut ev = tenancy_moment(
         "person.added",
         "AddPerson",
         tenant,
         Some(actor),
         json!({"returning": true}),
     )?;
-    rejoined.recipients = vec![person];
-    let rfields = added.handler.fields(&rejoined).context("rejoined fields")?;
+    ev.recipients = vec![person];
+    let fields = added.handler.fields(&ev).context("fields")?;
+    let lines = in_english(
+        registry
+            .render(&added.key, &fields, &context)
+            .context("render")?,
+    )
+    .lines;
     assert_eq!(
-        in_english(
-            registry
-                .render(&added.key, &rfields, &context)
-                .context("rejoin render")?
-        )
-        .lines,
-        vec![
+        lines,
+        [
             verbatim("You were added to Acme by Sam"),
-            verbatim("Owned a private space before? Its Owner can add you back."),
+            verbatim("Owned a private space before? Its Owner can add you back.")
         ]
     );
-    let mut self_rejoin = rejoined;
-    self_rejoin.actor = Some(
+    ev.actor = Some(
         Actor::builder()
             .kind(ActorKind::Person)
             .person_id(person)
             .channel(ActorChannel::WebApi)
             .build(),
     );
-    assert!(
-        added.handler.fields(&self_rejoin).is_none(),
-        "setup-link self-rejoin stays silent"
-    );
+    assert!(added.handler.fields(&ev).is_none());
     Ok(())
+}
+
+fn returned_setup() -> Result<(
+    TypeRegistry,
+    lorebay_notifications::RenderContext,
+    Uuid,
+    Uuid,
+    Uuid,
+    Uuid,
+)> {
+    let (tenant, actor, person, space) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let mut ctx = render_context()?;
+    ctx.web_base = Some(Url::parse("https://lorebay.example.com")?);
+    ctx.space_paths.insert(space, "acme/annual-plans".into());
+    ctx.names = BTreeMap::from([
+        (tenant, named("Acme")),
+        (actor, named("Sam")),
+        (person, named("Ana Ruiz")),
+        (space, named("Annual plans")),
+    ]);
+    Ok((
+        TypeRegistry::new(core_types())?,
+        ctx,
+        tenant,
+        actor,
+        person,
+        space,
+    ))
 }

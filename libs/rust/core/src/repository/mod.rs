@@ -192,7 +192,9 @@ mod tenant_slug;
 
 mod request_assignment;
 mod request_hold;
-pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick, held_void_scope};
+pub(crate) use request_hold::{
+    PickDeadlines, RequestHoldRepository, ResolvedPick, held_void_scope, task_request_scope,
+};
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;

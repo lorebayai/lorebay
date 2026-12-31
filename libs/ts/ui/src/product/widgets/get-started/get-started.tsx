@@ -184,8 +184,6 @@ function SetupBody({
         setAnnouncement(
           t("ui.homeOnlyWidgets.getStarted.toolConnected", {
             tool: `\u2068${data.tool}\u2069`,
-            next: 2,
-            total: 2,
           }),
         );
       }
@@ -294,11 +292,6 @@ function GetStartedFrame({
     visibility?.hide(keyboard, restore);
   }
 
-  const done = step === "connect" ? 0 : step === "join" ? 1 : undefined;
-  const title =
-    setupReady && done !== undefined && !hidden
-      ? words.titleProgress(done)
-      : words.title;
   const frameState: WidgetFrameState = hidden
     ? { kind: "ready" }
     : state.kind === "loading"
@@ -309,7 +302,7 @@ function GetStartedFrame({
   return (
     <WidgetFrame
       {...frame}
-      title={title}
+      title={words.title}
       icon={ListChecks}
       size={size}
       inert={preview}
@@ -321,27 +314,22 @@ function GetStartedFrame({
       menu={preview ? undefined : menu}
       scope={preview ? undefined : scope}
       headerActions={
-        !editing && setupReady ? (
+        !preview && (
           <>
-            {!preview && headerActions}
-            <Button
-              ref={active ? visibility?.hideRef : undefined}
-              variant="ghost"
-              size="sm"
-              className={styles.hide}
-              onClick={
-                active
-                  ? (event) => {
-                      hide(event.detail === 0);
-                    }
-                  : undefined
-              }
-            >
-              {words.hide}
-            </Button>
+            {headerActions}
+            {active && setupReady && !hidden && (
+              <Button
+                ref={visibility?.hideRef}
+                variant="ghost"
+                size="sm"
+                onClick={(event) => {
+                  hide(event.detail === 0);
+                }}
+              >
+                {words.hide}
+              </Button>
+            )}
           </>
-        ) : preview ? undefined : (
-          headerActions
         )
       }
     >

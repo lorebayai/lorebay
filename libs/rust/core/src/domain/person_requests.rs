@@ -1565,7 +1565,8 @@ async fn project_request_result_mode(
 }
 
 /// A request's decider and decision time. A due Not me reads as open before its row says so, so
-/// the row's decision then no longer stands.
+/// the row's decision then no longer stands, and an expired hold that staled a gate uses the
+/// projected timestamp from `details`.
 pub(super) fn decided(
     row: &person_request::Model,
     details: &PersonRequestListItem,
@@ -1579,13 +1580,22 @@ pub(super) fn decided(
         return (None, None);
     }
     let withheld = row.cause.is_some() && details.cause.is_none();
+    let stale_from_hold = details.status == PersonRequestStatus::Stale && row.status == "resolved";
     // Only the asking agent withdraws its request without a cause; the row records its sponsor.
     let agent = details
         .requester_agent_name
         .clone()
         .filter(|_| row.cause.is_none() && details.status == PersonRequestStatus::Withdrawn);
     let decider = decider.map(|person| agent.unwrap_or(person));
-    (decider.filter(|_| !withheld), row.decided_at.map(wire_time))
+    (
+        decider.filter(|_| !withheld && !stale_from_hold),
+        details.decided_at.or_else(|| {
+            (!stale_from_hold)
+                .then_some(row.decided_at)
+                .flatten()
+                .map(wire_time)
+        }),
+    )
 }
 
 async fn submission_space(

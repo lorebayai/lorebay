@@ -200,10 +200,14 @@ fn hint_kinds(event: &Event) -> BTreeSet<String> {
     let mut kinds = BTreeSet::from([hint_kind(event.object()).to_owned()]);
     if matches!(
         event.kind.as_str(),
-        "knowledge.out_of_date"
-            | "knowledge.taken_back"
-            | "knowledge.version_erased"
-            | "knowledge.proposal_erased"
+        "knowledge.erased" | "knowledge.version_erased" | "knowledge.proposal_erased"
+    ) {
+        kinds.insert("feed".to_owned());
+        kinds.insert("pins".to_owned());
+        kinds.insert("requests".to_owned());
+    } else if matches!(
+        event.kind.as_str(),
+        "knowledge.out_of_date" | "knowledge.taken_back"
     ) || (event.kind == TASK_VERDICT_VOIDED.name
         && (event.metadata.contains_key("request")
             || event.metadata.contains_key("request_people")))
