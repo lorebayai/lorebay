@@ -17,10 +17,10 @@ use crate::domain::agent_waiting::waiting_words_input;
 use crate::domain::live::readable_live_tasks;
 use crate::domain::people::people_with_former;
 use crate::domain::person_request_list::{computed_requests, project_picks};
-use crate::domain::space_hold::EffectivePick;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::request_reads::conceals_request_details;
 use crate::domain::space_access::read_operation_allowed;
+use crate::domain::space_hold::EffectivePick;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::task_snapshot;
 use crate::entity::{
@@ -30,9 +30,8 @@ use crate::entity::{
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPeriodRepository, GoalPlanRepository,
-    GoalPursuitRepository, GoalSpendReportRepository, GoalTermCheckRepository,
-    GoalTermsRepository, GoalUpdateRepository, MemberRepository, PersonRequestRepository,
-    TaskRepository, unique_uuids,
+    GoalPursuitRepository, GoalSpendReportRepository, GoalTermCheckRepository, GoalTermsRepository,
+    GoalUpdateRepository, MemberRepository, PersonRequestRepository, TaskRepository, unique_uuids,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, CallerError, LibraryState, RequestAudience,
@@ -394,7 +393,11 @@ impl GoalCache {
                 let id = row.agent_id?;
                 let name = row.agent_name.as_deref()?;
                 let person = (Some(row.account_id) != reader)
-                    .then(|| self.people.get(&row.account_id.to_string()).map(|(n, _)| n.as_str()))
+                    .then(|| {
+                        self.people
+                            .get(&row.account_id.to_string())
+                            .map(|(n, _)| n.as_str())
+                    })
                     .flatten();
                 Some((id, qualified_agent_name(name, person)))
             })
@@ -422,10 +425,9 @@ impl GoalCache {
         agents
             .iter()
             .map(|&id| {
-                let name = names
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| sea_orm::DbErr::Type("Missing agent membership display name".into()))?;
+                let name = names.get(&id).cloned().ok_or_else(|| {
+                    sea_orm::DbErr::Type("Missing agent membership display name".into())
+                })?;
                 let vendor = self
                     .agent_vendor_marks
                     .get(&id)
@@ -472,10 +474,9 @@ impl GoalCache {
         let out = agents
             .iter()
             .map(|&id| {
-                let name = names
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| sea_orm::DbErr::Type("Missing agent membership display name".into()))?;
+                let name = names.get(&id).cloned().ok_or_else(|| {
+                    sea_orm::DbErr::Type("Missing agent membership display name".into())
+                })?;
                 let vendor = marks
                     .get(&id)
                     .map(|mark| mark.vendor_name.clone())
@@ -569,8 +570,11 @@ impl GoalCache {
     pub(super) fn latest_two_pursuit_rows(&self) -> Vec<space_goal_pursuit::Model> {
         let mut rows = self.pursuits.clone();
         rows.sort_by(|a, b| {
-            (b.ended_at.is_none(), b.started_at, b.id)
-                .cmp(&(a.ended_at.is_none(), a.started_at, a.id))
+            (b.ended_at.is_none(), b.started_at, b.id).cmp(&(
+                a.ended_at.is_none(),
+                a.started_at,
+                a.id,
+            ))
         });
         rows.truncate(2);
         rows
@@ -588,8 +592,14 @@ impl GoalCache {
             .max_by_key(|p| (p.ended_at.is_none(), p.ended_at, p.started_at, p.id))
     }
 
-    pub(super) fn latest_achievement(&self) -> Option<&space_person_request::Model> {
-        self.raw_requests
+    pub(super) async fn latest_achievement_with_names(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: &str,
+        names: &mut HashMap<String, (String, bool)>,
+    ) -> Result<Option<&space_person_request::Model>, GoalError> {
+        let Some(req) = self
+            .raw_requests
             .iter()
             .filter(|r| {
                 r.goal_id == Some(self.goal_id)
@@ -597,6 +607,16 @@ impl GoalCache {
                     && matches!(r.status.as_str(), "pending" | "resolved")
             })
             .max_by_key(|r| (r.created_at, r.id))
+        else {
+            return Ok(None);
+        };
+        let ids: Vec<_> = [req.decided_by, req.waits_on]
+            .into_iter()
+            .flatten()
+            .map(|id| id.to_string())
+            .collect();
+        names.extend(self.people_with_former(tx, tenant, &ids).await?);
+        Ok(Some(req))
     }
 
     pub(super) fn gate_approvals_to_stale(&self) -> Vec<space_person_request::Model> {

@@ -524,9 +524,7 @@ async fn load_questions(
     }
     let waits = question_times((tx, state), goals, &questions, (now, through)).await?;
     let hold_due = hold_due_from(
-        resolved
-            .iter()
-            .map(|p| (&p.hold, p.effective.deadline())),
+        resolved.iter().map(|p| (&p.hold, p.effective.deadline())),
         &requests,
         tasks,
         (state.read_time(), db_now),
@@ -565,7 +563,11 @@ fn latest_spend_reports(
         }
     }
     let mut out: Vec<_> = latest.into_values().cloned().collect();
-    out.sort_by(|a, b| a.agent_id.cmp(&b.agent_id).then_with(|| a.unit.cmp(&b.unit)));
+    out.sort_by(|a, b| {
+        a.agent_id
+            .cmp(&b.agent_id)
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
     out
 }
 

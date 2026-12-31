@@ -530,9 +530,14 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
                 pursued.goal.spend.bounds.unwrap().stop_route,
                 bounds.stop_route
             );
-            let outline = get_goal_outline(&state, caller, at("G-1"), GoalOutlineInput::builder().build())
-                .await
-                .unwrap();
+            let outline = get_goal_outline(
+                &state,
+                caller,
+                at("G-1"),
+                GoalOutlineInput::builder().build(),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 outline
                     .header

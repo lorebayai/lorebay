@@ -129,12 +129,15 @@ pub async fn read_goal_outline_text(
         .run_read(caller, "get_goal_outline", target.into(), async |handle| {
             let (goal, space) = bearings::resolve(handle, caller, target).await?;
             let query = Query::parse(&input)?;
-            let cache = GoalCache::load(
-                (handle.transaction(), state, caller),
-                &goal,
+            let cache = GoalCache::load((handle.transaction(), state, caller), &goal).await?;
+            read_loaded(
+                (handle, state, caller),
+                &cache,
+                (&goal, &space),
+                &query,
+                None,
             )
-            .await?;
-            read_loaded((handle, state, caller), &cache, (&goal, &space), &query, None).await
+            .await
         })
         .await
 }
@@ -211,12 +214,9 @@ async fn load_header_subject(
                 None,
             )
             .await?;
-            let plan = super::super::plan::outline_plan(
-                (tx, c.state, c.caller),
-                Some(cache),
-                read.goal,
-            )
-            .await?;
+            let plan =
+                super::super::plan::outline_plan((tx, c.state, c.caller), Some(cache), read.goal)
+                    .await?;
             let dead_ends = bearings::dead_ends(tx, read.goal.id).await?;
             (goal, plan, dead_ends)
         }
@@ -383,15 +383,9 @@ async fn canonical_header(
         p.agent.name.clone_from(name);
     }
     let mut names = cache.people.clone();
-    let answer = cache.latest_achievement();
-    if let Some(req) = answer {
-        let ids: Vec<_> = [req.decided_by, req.waits_on]
-            .into_iter()
-            .flatten()
-            .map(|id| id.to_string())
-            .collect();
-        names.extend(cache.people_with_former(tx, &c.caller.tenant_id, &ids).await?);
-    }
+    let answer = cache
+        .latest_achievement_with_names(tx, &c.caller.tenant_id, &mut names)
+        .await?;
     let (confirmation, _) = confirmation::view(
         read.goal,
         answer,

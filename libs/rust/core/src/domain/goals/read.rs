@@ -252,7 +252,8 @@ pub(super) async fn read_record_with_cache(
     )
     .await?;
     let doing_now = doing_now(tx, state, &row, &goal, cache).await?;
-    let latest_update = super::update_reads::latest((tx, state, caller), &row, &goal, cache).await?;
+    let latest_update =
+        super::update_reads::latest((tx, state, caller), &row, &goal, cache).await?;
     let suggestions = suggestions_for_goal(state, tx, caller, &row, &authorized.slug).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
@@ -273,8 +274,14 @@ async fn render_goal_for_record(
     (version, words): (Option<i64>, Option<&ServerWordsInput>),
 ) -> Result<Goal, GoalError> {
     let Some(version) = version.filter(|_| row.state == "proposed") else {
-        return render_with_words((tx, state, caller), cache, row.clone(), authorized, (version, words))
-            .await;
+        return render_with_words(
+            (tx, state, caller),
+            cache,
+            row.clone(),
+            authorized,
+            (version, words),
+        )
+        .await;
     };
     let requests: Vec<_> = match cache {
         Some(cache) => cache.proposal_requests(),
@@ -290,8 +297,8 @@ async fn render_goal_for_record(
         .at_version_in(&requests, version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    let draft =
-        serde_json::from_value(saved.draft.ok_or(GoalError::NotFound)?).map_err(anyhow::Error::from)?;
+    let draft = serde_json::from_value(saved.draft.ok_or(GoalError::NotFound)?)
+        .map_err(anyhow::Error::from)?;
     let mut goal = render_draft((tx, state, caller), row, (authorized, &draft)).await?;
     if let Some(RequestRead::Full(proposed)) = &mut goal.proposed {
         proposed.version = version;
@@ -406,7 +413,11 @@ fn goal_work_from_cache(
         .filter(|t| t.state == "done")
         .cloned()
         .collect();
-    done.sort_by(|a, b| b.ended_at.cmp(&a.ended_at).then_with(|| b.number.cmp(&a.number)));
+    done.sort_by(|a, b| {
+        b.ended_at
+            .cmp(&a.ended_at)
+            .then_with(|| b.number.cmp(&a.number))
+    });
     done.truncate(usize::try_from(shown).unwrap_or(usize::MAX));
     let active_task_ids: HashSet<Uuid> = cache
         .tasks
@@ -421,7 +432,8 @@ fn goal_work_from_cache(
             r.kind == "question"
                 && r.status == "pending"
                 && (r.from_task_id.is_none() && r.goal_id == Some(goal_id)
-                    || r.from_task_id.is_some_and(|id| active_task_ids.contains(&id)))
+                    || r.from_task_id
+                        .is_some_and(|id| active_task_ids.contains(&id)))
         })
         .take(usize::try_from(shown).unwrap_or(usize::MAX))
         .cloned()
@@ -565,8 +577,13 @@ async fn render_waiting_and_pursuit(
     ),
     GoalError,
 > {
-    let (confirmation, mut waiting) =
-        read_confirmation((tx, caller), cache, (row, names), (words, Some(&space.slug))).await?;
+    let (confirmation, mut waiting) = read_confirmation(
+        (tx, caller),
+        cache,
+        (row, names),
+        (words, Some(&space.slug)),
+    )
+    .await?;
     match cache {
         Some(cache) => {
             let rows = cache.gate_approvals_to_stale();
@@ -588,10 +605,7 @@ async fn terms_at_version(
     version: i64,
 ) -> Result<space_goal_terms::Model, GoalError> {
     match cache {
-        Some(cache) => cache
-            .terms_at(version)
-            .cloned()
-            .ok_or(GoalError::NotFound),
+        Some(cache) => cache.terms_at(version).cloned().ok_or(GoalError::NotFound),
         None => terms_at(tx, goal_id, version).await,
     }
 }
@@ -736,17 +750,9 @@ async fn read_confirmation(
     let owned_answer;
     let answer = match cache {
         Some(cache) => {
-            if let Some(req) = cache.latest_achievement() {
-                let ids: Vec<_> = [req.decided_by, req.waits_on]
-                    .into_iter()
-                    .flatten()
-                    .map(|id| id.to_string())
-                    .collect();
-                names.extend(cache.people_with_former(tx, &caller.tenant_id, &ids).await?);
-                Some(req)
-            } else {
-                None
-            }
+            cache
+                .latest_achievement_with_names(tx, &caller.tenant_id, names)
+                .await?
         }
         None => {
             owned_answer = confirmation::answers(tx, &caller.tenant_id, &[row.id], names)
@@ -818,11 +824,7 @@ async fn goal_board(
             cache,
         )
         .await?;
-        let ids = words::name_ids(
-            (from_ref(row), board.findings()),
-            from_ref(terms),
-            &checks,
-        );
+        let ids = words::name_ids((from_ref(row), board.findings()), from_ref(terms), &checks);
         let names = cache
             .people_with_former(tx, &caller.tenant_id, &ids)
             .await?;
@@ -1446,13 +1448,9 @@ async fn render_health(
 ) -> Result<(GoalHealth, Option<String>), GoalError> {
     let (tx, state, caller) = context;
     let reads = match cache {
-        Some(cache) => super::health_reads::load_from_cache(
-            (state, Some(caller)),
-            row,
-            inputs,
-            cache,
-            true,
-        )?,
+        Some(cache) => {
+            super::health_reads::load_from_cache((state, Some(caller)), row, inputs, cache, true)?
+        }
         None => {
             super::health_reads::load(
                 (tx, state, Some(caller)),

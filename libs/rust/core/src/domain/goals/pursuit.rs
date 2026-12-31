@@ -485,8 +485,9 @@ async fn build_pursued_goal(
     space: &AuthorizedSpace,
 ) -> Result<PursuedGoal, GoalError> {
     let cache = super::cache::GoalCache::load((tx, state, caller), &row).await?;
-    let goal = super::read::render_with_cache((tx, state, caller), Some(&cache), row.clone(), space, None)
-        .await?;
+    let goal =
+        super::read::render_with_cache((tx, state, caller), Some(&cache), row.clone(), space, None)
+            .await?;
     let (current, previous) = latest_two_pursuits_cached(&cache, caller)?;
     let (plan, say) = match current.filter(|c| c.row.ended_at.is_none()) {
         Some(current) => {

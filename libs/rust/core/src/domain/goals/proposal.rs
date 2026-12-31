@@ -219,7 +219,13 @@ pub(super) async fn views_for_requests(
         .chain(goals.iter().map(|g| g.owner_person_id.to_string()))
         .collect();
     let names = people_with_former(tx, &caller.tenant_id, &people).await?;
-    assemble_proposal_views(goals, requests, &agents, &names, (state.read_time(), caller))
+    assemble_proposal_views(
+        goals,
+        requests,
+        &agents,
+        &names,
+        (state.read_time(), caller),
+    )
 }
 
 pub(super) fn views_from_cache(

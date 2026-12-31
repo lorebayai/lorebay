@@ -94,10 +94,7 @@ pub(in crate::domain) async fn load(
     })
 }
 
-pub(super) fn from_cache(
-    row: &space_goal::Model,
-    cache: &super::cache::GoalCache,
-) -> UpdateReads {
+pub(super) fn from_cache(row: &space_goal::Model, cache: &super::cache::GoalCache) -> UpdateReads {
     let periods = [(row.id, cache.periods.clone())].into();
     let updates = cache
         .updates
