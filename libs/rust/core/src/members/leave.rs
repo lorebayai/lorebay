@@ -15,6 +15,7 @@ use super::rules::{
 use super::{SpaceMemberError, parse_role};
 use crate::domain::key::KeyKind;
 use crate::domain::key::parse_key;
+use crate::domain::request_routing::PassingPlan;
 use crate::domain::space_state::space_hold_at;
 use crate::domain::tenant_space;
 use crate::entity::{member, space_goal, space_person};
@@ -195,7 +196,10 @@ pub(crate) async fn leave_preview(
         names,
         RemovalPreviewPlan {
             membership: AgentMembershipEffect::Remove,
-            request_target: resolved.requests,
+            passing: PassingPlan::Automatic {
+                cause: "member_left",
+                preferred: resolved.requests,
+            },
             goal_default: None,
             goal_targets: &resolved.goals,
             approval: None,

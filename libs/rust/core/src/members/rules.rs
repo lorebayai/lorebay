@@ -1408,17 +1408,6 @@ pub(crate) async fn remove_member(
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
-    if confirmation == RemovalConfirmation::Preview {
-        let preview = removal_preview(
-            write,
-            caller,
-            &target,
-            (account.name, space_name),
-            (AgentMembershipEffect::Remove, removing_lead, None),
-        )
-        .await?;
-        return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
-    }
     let remover = removing_lead.map_or(
         Remover::Themself {
             operation: WriteOperation::RemoveMember,
@@ -1430,6 +1419,25 @@ pub(crate) async fn remove_member(
             requests: resolved_requests,
         },
     );
+    if confirmation == RemovalConfirmation::Preview {
+        let empty = BTreeMap::new();
+        let plan = remover_plan(&remover, &empty);
+        let preview = removal_preview_with_targets(
+            write,
+            caller,
+            &target,
+            (account.name, space_name),
+            RemovalPreviewPlan {
+                membership: AgentMembershipEffect::Remove,
+                passing: plan.passing,
+                goal_default: removing_lead,
+                goal_targets: &empty,
+                approval: None,
+            },
+        )
+        .await?;
+        return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
+    }
     apply_member_removal(write, &caller.tenant_id, target, remover).await
 }
 
@@ -2419,7 +2427,7 @@ pub(super) async fn lock_member_person(
 
 pub(super) struct RemovalPreviewPlan<'a> {
     pub(super) membership: AgentMembershipEffect,
-    pub(super) request_target: Option<Uuid>,
+    pub(super) passing: PassingPlan<'a>,
     pub(super) goal_default: Option<Uuid>,
     pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
     pub(super) approval: Option<Uuid>,
@@ -2440,7 +2448,10 @@ pub(crate) async fn removal_preview(
         names,
         RemovalPreviewPlan {
             membership,
-            request_target: removing_lead,
+            passing: PassingPlan::Automatic {
+                cause: "member_removed",
+                preferred: removing_lead,
+            },
             goal_default: removing_lead,
             goal_targets: &empty_goals,
             approval,
@@ -2480,7 +2491,7 @@ pub(super) async fn removal_preview_with_targets(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        (target.account_id, plan.request_target),
+        (target.account_id, plan.passing),
         (
             &withdrawn,
             match plan.membership {

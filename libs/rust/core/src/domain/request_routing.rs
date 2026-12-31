@@ -371,12 +371,8 @@ async fn run_passing_batch(
             continue;
         }
         let hold = ctx.holds.remove(&row.id);
-        let own_routing = matches!(
-            row.kind.as_str(),
-            "agent_join" | "goal_proposal" | "goal_change" | "achievement" | "ownership"
-        ) || row.operation.is_some();
         if let (Some(lead), Some(recipient)) = (named_lead, preferred)
-            && !own_routing
+            && !has_own_departure_routing(&row)
         {
             step_named_removal(
                 write,
@@ -398,6 +394,13 @@ async fn run_passing_batch(
         }
     }
     Ok(batch)
+}
+
+fn has_own_departure_routing(row: &space_person_request::Model) -> bool {
+    matches!(
+        row.kind.as_str(),
+        "agent_join" | "goal_proposal" | "goal_change" | "achievement" | "ownership"
+    ) || row.operation.is_some()
 }
 
 #[derive(Default)]
@@ -448,23 +451,28 @@ async fn step_named_removal(
         (ctx.now, cause, ctx.person),
     )
     .await?;
-    if row.status != "pending" {
-        return Ok(());
-    }
-    if row.take_option_id.is_some() && row.waits_on == Some(ctx.person) {
-        batch.removed_offers.push(row.clone());
-        return Ok(());
-    }
-    if eligible(row, roster, rule_change) {
-        return Ok(());
-    }
-    let assignment = plan_named_removal_assignment(
+    match plan_named_removal(
         write,
         ctx.tenant,
         (row, roster, rule_change),
-        (ctx.person, lead, recipient, cause),
+        (ctx.person, recipient),
     )
-    .await?;
+    .await?
+    {
+        None => return Ok(()),
+        Some(PlannedHandoff::Withdraw) => {
+            batch.removed_offers.push(row.clone());
+            return Ok(());
+        }
+        Some(PlannedHandoff::Pass(_)) => {}
+    }
+    let assignment = assignment_model(
+        row.tenant_id,
+        row.id,
+        (row.waits_on, Some(recipient), Some(lead)),
+        (cause, None),
+    )
+    .map_err(|error| SpaceMemberError::Internal(error.into()))?;
     batch.record(
         row,
         assignment,
@@ -521,12 +529,21 @@ async fn step_automatic_pass(
     .map_err(Into::into)
 }
 
-async fn plan_named_removal_assignment(
+async fn plan_named_removal(
     write: &Write<'_>,
     tenant: &str,
     (row, roster, rule_change): (&space_person_request::Model, &[member::Model], bool),
-    (person, lead, recipient, cause): (Uuid, Uuid, Uuid, &str),
-) -> Result<space_request_assignment::Model, SpaceMemberError> {
+    (person, recipient): (Uuid, Uuid),
+) -> Result<Option<PlannedHandoff>, SpaceMemberError> {
+    if row.status != "pending" {
+        return Ok(None);
+    }
+    if row.take_option_id.is_some() && row.waits_on == Some(person) {
+        return Ok(Some(PlannedHandoff::Withdraw));
+    }
+    if eligible(row, roster, rule_change) {
+        return Ok(None);
+    }
     let mut hypothetical = row.clone();
     hypothetical.waits_on = Some(person);
     let tenant_kind = write
@@ -541,13 +558,7 @@ async fn plan_named_removal_assignment(
             detail: decider_list_message(&candidates),
         });
     }
-    assignment_model(
-        row.tenant_id,
-        row.id,
-        (row.waits_on, Some(recipient), Some(lead)),
-        (cause, None),
-    )
-    .map_err(|error| SpaceMemberError::Internal(error.into()))
+    Ok(Some(PlannedHandoff::Pass(Some(recipient))))
 }
 
 fn record_passing_row(
@@ -1091,13 +1102,13 @@ pub(crate) async fn preview_passing_requests(
     (write, now): (&Write<'_>, DateTime<Utc>),
     tenant: &str,
     space: Uuid,
-    departing: (Uuid, Option<Uuid>),
+    departing: (Uuid, PassingPlan<'_>),
     (withdrawn, change, goals): (
         &BTreeSet<Uuid>,
         PlannedRoster<'_>,
         &[crate::PassingGoalPreview],
     ),
-) -> anyhow::Result<(Vec<crate::PassingRequestsPreview>, u64)> {
+) -> Result<(Vec<crate::PassingRequestsPreview>, u64), SpaceMemberError> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
     let pending = previewed_requests(write.state(), transaction, &[space], departed).await?;
@@ -1124,7 +1135,10 @@ pub(crate) async fn preview_passing_requests(
     );
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
-        if let Some(pass) = routing.plan(row, &roster, departing) {
+        if let Some(pass) = routing
+            .plan_removal(write, row, &roster, (departing.0, &departing.1))
+            .await?
+        {
             counts.record(pass);
         }
     }
@@ -1167,6 +1181,29 @@ struct PreviewRouting {
 }
 
 impl PreviewRouting {
+    async fn plan_removal(
+        &self,
+        write: &Write<'_>,
+        row: &space_person_request::Model,
+        roster: &[member::Model],
+        (person, plan): (Uuid, &PassingPlan<'_>),
+    ) -> Result<Option<PlannedHandoff>, SpaceMemberError> {
+        let preferred = match plan {
+            PassingPlan::Automatic { preferred, .. } => *preferred,
+            PassingPlan::NamedRemoval { recipient, .. } if !has_own_departure_routing(row) => {
+                return plan_named_removal(
+                    write,
+                    &row.tenant_id.to_string(),
+                    (row, roster, self.rule_requests.contains(&row.id)),
+                    (person, *recipient),
+                )
+                .await;
+            }
+            PassingPlan::NamedRemoval { lead, .. } => Some(*lead),
+        };
+        Ok(self.plan(row, roster, (person, preferred)))
+    }
+
     async fn read(
         transaction: &DatabaseTransaction,
         pending: &[space_person_request::Model],

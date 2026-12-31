@@ -858,6 +858,7 @@ async fn remove_member_passes_requests_to_named_person() {
     let achievement_id = pass_goal_for_member(&server, &bob, &agent).await;
     let ownership_id = create_and_offer_goal(&server, &alice, "bob").await;
 
+    assert_named_removal_preview(&server, &alice, &carol_id, &alice_id).await;
     body(
         request(
             &server,
@@ -900,6 +901,42 @@ async fn remove_member_passes_requests_to_named_person() {
     .await;
     assert_eq!(passed["waits_on"]["id"], alice_id);
     server.stop().await;
+}
+
+async fn assert_named_removal_preview(
+    server: &Server,
+    alice: &Value,
+    carol_id: &str,
+    alice_id: &str,
+) {
+    let problem = assert_problem(
+        request(
+            server,
+            alice,
+            Method::DELETE,
+            &format!("{}/members/bob", namespace_space_path("team")),
+            json!({"requests": carol_id}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let items = problem["preview"].as_array().unwrap();
+    for recipient in [carol_id, alice_id] {
+        assert!(
+            items.iter().any(|item| item["kind"] == "requests"
+                && item["recipient"]["id"] == recipient
+                && item["count"] == 1),
+            "{problem}"
+        );
+    }
+    assert!(
+        items
+            .iter()
+            .any(|item| item["kind"] == "withdrawn_requests" && item["count"] == 2),
+        "{problem}"
+    );
 }
 
 async fn offer_task_to(server: &Server, agent: &Value, to: &str) -> String {
@@ -1049,6 +1086,11 @@ async fn remove_member_refuses_viewer_or_non_member_recipient() {
             &alice,
             "erin",
             json!({"confirm": true, "requests": carol_id}),
+        ),
+        (
+            &alice,
+            "erin",
+            json!({"confirm": false, "requests": carol_id}),
         ),
         (&agent, "bob", json!({"requests": carol_id})),
     ] {
