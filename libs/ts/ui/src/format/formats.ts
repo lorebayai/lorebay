@@ -107,6 +107,102 @@ function largestUnit(minutes: number) {
   return [total, "minute"] as const;
 }
 
+type DateOrder = "mdy" | "dmy" | "ymd";
+
+interface LocaleEntryMeta {
+  hourCycle: "12" | "24";
+  dateOrder: DateOrder;
+  dayPeriods: { am: string; pm: string };
+  monthNames: { long: readonly string[]; short: readonly string[] };
+  weekdayNames: { long: readonly string[]; short: readonly string[] };
+  relativeDays: { today: string; tomorrow: string };
+}
+
+const entryMetaCache = new Map<string, LocaleEntryMeta>();
+
+function readEntryMeta(locale: string): LocaleEntryMeta {
+  const cached = entryMetaCache.get(locale);
+  if (cached) return cached;
+
+  const timeOptions = new Intl.DateTimeFormat(locale, {
+    timeStyle: "short",
+  }).resolvedOptions();
+  const hourCycle: "12" | "24" =
+    timeOptions.hourCycle === "h11" ||
+    timeOptions.hourCycle === "h12" ||
+    (timeOptions.hourCycle === undefined && timeOptions.hour12 === true)
+      ? "12"
+      : "24";
+
+  const orderKey = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    timeZone: "UTC",
+  })
+    .formatToParts(new Date(Date.UTC(2026, 10, 21)))
+    .filter(
+      (part) =>
+        part.type === "year" || part.type === "month" || part.type === "day",
+    )
+    .map((part) => part.type[0])
+    .join("");
+  const dateOrder: DateOrder =
+    orderKey === "dmy" || orderKey === "ymd" ? orderKey : "mdy";
+
+  const periodFormat = new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "UTC",
+  });
+  const periodAt = (hour: number) =>
+    periodFormat
+      .formatToParts(Date.UTC(2026, 0, 1, hour, 0))
+      .find((part) => part.type === "dayPeriod")?.value ?? "";
+  const dayPeriods = { am: periodAt(9), pm: periodAt(15) };
+
+  const monthFormat = (month: "long" | "short") => {
+    const formatter = new Intl.DateTimeFormat(locale, {
+      month,
+      timeZone: "UTC",
+    });
+    return Array.from({ length: 12 }, (_, index) =>
+      formatter.format(Date.UTC(2026, index, 15)),
+    );
+  };
+  const weekdayFormat = (weekday: "long" | "short") => {
+    const formatter = new Intl.DateTimeFormat(locale, {
+      weekday,
+      timeZone: "UTC",
+    });
+    // 2026-01-04 is a Sunday, matching JS/date-picker day indices 0..6.
+    return Array.from({ length: 7 }, (_, index) =>
+      formatter.format(Date.UTC(2026, 0, 4 + index)),
+    );
+  };
+
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  const meta: LocaleEntryMeta = {
+    hourCycle,
+    dateOrder,
+    dayPeriods,
+    monthNames: { long: monthFormat("long"), short: monthFormat("short") },
+    weekdayNames: {
+      long: weekdayFormat("long"),
+      short: weekdayFormat("short"),
+    },
+    relativeDays: {
+      today: relative.format(0, "day"),
+      tomorrow: relative.format(1, "day"),
+    },
+  };
+  if (entryMetaCache.size >= 50)
+    entryMetaCache.delete(entryMetaCache.keys().next().value ?? "");
+  entryMetaCache.set(locale, meta);
+  return meta;
+}
+
 function create(tag: string, zone: string) {
   // For a tag it doesn't know, each machine would take its own language.
   const [locale = "en"] = Intl.DateTimeFormat.supportedLocalesOf([tag, "en"]);
@@ -217,6 +313,7 @@ function create(tag: string, zone: string) {
     locale,
     timeZone,
     firstWeekday: firstDayOfWeek(locale),
+    ...readEntryMeta(locale),
     date: (at: DateInput, now: DateInput) =>
       dateTime(at, {
         month: "short",

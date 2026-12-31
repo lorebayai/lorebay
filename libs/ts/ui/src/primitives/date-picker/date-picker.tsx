@@ -127,7 +127,8 @@ export function DatePicker({
   const trackSheet = useCallback((element: HTMLDivElement | null) => {
     setSheetMounted(element !== null);
   }, []);
-  const parsed = text === null ? null : parseDateText(text, today, mode);
+  const parsed =
+    text === null ? null : parseDateText(text, today, mode, locale);
   const preview =
     parsed?.status === "valid" && parsed.date !== selection
       ? parsed.date
@@ -280,6 +281,7 @@ export function DatePicker({
               }
               if (
                 state.presentation === "popover" &&
+                !event.nativeEvent.isComposing &&
                 (event.key === "Enter" || event.key === " ")
               ) {
                 const selected = focusedDay(event.target);
@@ -353,7 +355,7 @@ export function DatePicker({
                     enterKeyHint="done"
                     onChange={(event) => {
                       const raw = event.currentTarget.value;
-                      const result = parseDateText(raw, today, mode);
+                      const result = parseDateText(raw, today, mode, locale);
                       setText(raw);
                       if (result.status === "valid")
                         setMonth(monthOf(result.date));
@@ -393,6 +395,7 @@ export function DatePicker({
                         event.currentTarget.value,
                         today,
                         mode,
+                        locale,
                       );
                       if (
                         result.status === "valid" ||
