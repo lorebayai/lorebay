@@ -2,78 +2,74 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Tag } from "lucide-react";
 import { useState } from "react";
 import { PageHeader } from "../../../patterns/page-header";
-import { AgentMark } from "../../shared/agent-mark";
 import { StateChip } from "../../../primitives/state-chip";
-import {
-  FeedEntry,
-  FeedEntryDetails,
-  type FeedEntryContent,
-} from "./feed-entry";
+import { AgentFace } from "../../widgets/at-work-now";
+import { FeedEntry } from "./feed-entry";
 
 const meta = { title: "Product/Spaces/FeedEntry" } satisfies Meta;
 export default meta;
 type Story = StoryObj;
 
-const change = {
-  id: "result",
-  byline: <AgentMark name="Quill" harness="Codex" nested />,
-  sentence: "Delivered Crew FAQ and emails",
-  figure: <StateChip tone="risk">To review</StateChip>,
-};
-
 function Example({
   unseen,
   long,
-  details,
+  phone,
+  withQuestion,
 }: {
   unseen?: boolean;
   long?: boolean;
-  details?: boolean;
+  phone?: boolean;
+  withQuestion?: boolean;
 }) {
-  const [open, setOpen] = useState(details);
   const [read, setRead] = useState(false);
   const title = long
     ? "Kundendienstvereinbarungsdokumentationsfreigabe · إرشادات الإطلاق العالمية"
-    : "Crew launch";
-  const content: FeedEntryContent = {
-    quote: long
-      ? title
-      : "The FAQ matches the new user limit. The plan sheet check is next.",
-    byline: change.byline,
-    status: <StateChip tone="off">Off track</StateChip>,
-    checks: "0 of 3 checked",
-    changes: [change],
-    folds: [{ id: "changes", label: "1 result", changes: [change] }],
-  };
+    : "Crew FAQ and answers";
   return (
-    <main>
+    <main style={{ maxInlineSize: phone ? "390px" : "640px", margin: "auto" }}>
       <PageHeader title="Feed" />
-      <h2>Today</h2>
-      {open ? (
-        <FeedEntryDetails {...content} decision={<p>Waiting on Elena</p>} />
-      ) : (
-        <FeedEntry
-          {...content}
-          title={title}
-          space="Crew launch"
-          time="25 min ago"
-          icon={Tag}
-          unseen={unseen && !read}
-          actions={{
-            markSeen: () => {
-              setRead(true);
-            },
-          }}
-          onOpen={() => {
-            setOpen(true);
-          }}
-        />
-      )}
+      <FeedEntry
+        title={title}
+        summary="Quill delivered 2 results · Crew launch"
+        phoneSummary="2 results"
+        time="25 min ago"
+        icon={Tag}
+        media={
+          <AgentFace
+            agent={{ name: "Quill", harness: "Codex", tone: "tint-1" }}
+            size="feed"
+          />
+        }
+        status={<StateChip tone="risk">To review</StateChip>}
+        results={[
+          { id: "r1", title: "Crew FAQ", href: "#faq", state: "Accepted" },
+          { id: "r2", title: "Support answers", href: "#support" },
+        ]}
+        question={
+          withQuestion
+            ? { label: "Open question in Inbox", href: "#inbox" }
+            : undefined
+        }
+        targetHref="#task"
+        unseen={unseen && !read}
+        phone={phone}
+        actions={{
+          markSeen: () => {
+            setRead(true);
+          },
+        }}
+      />
     </main>
   );
 }
 
 export const Seen: Story = { render: () => <Example /> };
 export const Unseen: Story = { render: () => <Example unseen /> };
-export const Details: Story = { render: () => <Example details /> };
+export const WithQuestion: Story = {
+  render: () => <Example unseen withQuestion />,
+};
+export const Phone: Story = {
+  render: () => <Example unseen phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
 export const LongLabels: Story = { render: () => <Example long unseen /> };

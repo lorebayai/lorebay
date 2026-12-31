@@ -8,6 +8,10 @@
   --agent-tile-edge: var(--space-2xl);
 }
 
+.face[data-size="feed"] {
+  --agent-tile-edge: var(--space-target-touch);
+}
+
 .face[data-size="roster"] {
   --agent-tile-edge: var(--agent-roster-tile, var(--space-control-lg));
 }
@@ -35,7 +39,8 @@
   color: var(--color-on-surface);
 }
 
-.face[data-size="home"] .harness {
+.face[data-size="home"] .harness,
+.face[data-size="feed"] .harness {
   inset-block-end: -3px;
   inset-inline-end: -4px;
   inline-size: 19px;

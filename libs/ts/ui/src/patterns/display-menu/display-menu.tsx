@@ -53,6 +53,21 @@ export type DisplayFact = {
   shown: boolean;
 };
 
+export type DisplayFilterGroup =
+  | (DisplayChoiceGroup & {
+      id: string;
+      label: string;
+      multiple?: false;
+    })
+  | {
+      id: string;
+      label: string;
+      multiple: true;
+      options: readonly DisplayChoiceOption[];
+      values: readonly string[];
+      onValuesChange: (values: string[]) => void;
+    };
+
 export type DisplayMenuProps = {
   presentation?: "popover" | "sheet";
   open?: boolean;
@@ -65,8 +80,10 @@ export type DisplayMenuProps = {
   alsoShow?: DisplayChoiceGroup;
   facts?: readonly DisplayFact[];
   onFactChange?: (id: string, shown: boolean) => void;
-  filters?: readonly (DisplayChoiceGroup & { id: string; label: string })[];
+  filters?: readonly DisplayFilterGroup[];
   onMarkAllRead?: () => void;
+  markAllLabel?: string;
+  markAllDisabled?: boolean;
   changed?: boolean;
   onReset?: () => void;
   triggerLabel?: string;
@@ -80,6 +97,29 @@ function selectedLabel(group: DisplayChoiceGroup | undefined) {
   return (
     group?.options.find((option) => option.id === group.value)?.label ?? ""
   );
+}
+
+function selectedSummary(
+  section:
+    DisplayFilterGroup | (DisplayChoiceGroup & { id: string; label: string }),
+  allLabel: string,
+) {
+  if ("multiple" in section && section.multiple) {
+    if (section.values.length === 0) return allLabel;
+    const labels = section.values
+      .map((id) => section.options.find((option) => option.id === id)?.label)
+      .filter((label): label is string => Boolean(label));
+    return labels.length > 0 ? labels.join(", ") : allLabel;
+  }
+  return selectedLabel(section);
+}
+
+function toggleValue(values: readonly string[], id: string, checked: boolean) {
+  return checked
+    ? values.includes(id)
+      ? [...values]
+      : [...values, id]
+    : values.filter((value) => value !== id);
 }
 
 function optionText(option: DisplayChoiceOption) {
@@ -102,6 +142,8 @@ export function DisplayMenu({
   onFactChange,
   filters = [],
   onMarkAllRead,
+  markAllLabel,
+  markAllDisabled = false,
   changed = false,
   onReset,
   triggerLabel,
@@ -114,20 +156,26 @@ export function DisplayMenu({
   const doneRef = useRef<HTMLButtonElement>(null);
   const id = useId();
   const title = triggerLabel ?? t("ui.patterns.displayMenu.trigger");
+  const markAllText = markAllLabel ?? t("ui.patterns.displayMenu.markAllRead");
+  const allLabel = t("ui.patterns.displayMenu.all");
   const triggerName =
     iconOnly && changed ? t("ui.patterns.displayMenu.triggerChanged") : title;
   const showViews = Boolean(views && views.options.length >= 2);
   const showAlsoShow = Boolean(alsoShow && alsoShow.options.length > 0);
   const showFacts = Boolean(facts && facts.length > 0);
   const sortSectionId = "display-sort";
-  const sections = [
-    ...filters.map((filter) => ({
-      ...filter,
-      options: [
-        { id: "__all__", label: t("ui.patterns.displayMenu.all") },
-        ...filter.options,
-      ],
-    })),
+  const sections: (
+    | (DisplayChoiceGroup & { id: string; label: string; multiple?: false })
+    | Extract<DisplayFilterGroup, { multiple: true }>
+  )[] = [
+    ...filters.map((filter) =>
+      filter.multiple
+        ? filter
+        : {
+            ...filter,
+            options: [{ id: "__all__", label: allLabel }, ...filter.options],
+          },
+    ),
     ...(groups
       ? [
           {
@@ -233,7 +281,7 @@ export function DisplayMenu({
                     <span>{section.label}</span>
                     <span className={styles.choiceEnd}>
                       <span className={styles.choiceValue}>
-                        {selectedLabel(section)}
+                        {selectedSummary(section, allLabel)}
                       </span>
                       <Icon
                         icon={
@@ -254,25 +302,54 @@ export function DisplayMenu({
                       />
                     </span>
                   </button>
-                  {expanded === section.id && (
-                    <RadioGroup
-                      id={`${id}-${section.id}`}
-                      aria-label={section.label}
-                      size="phone"
-                      value={section.value}
-                      onValueChange={(value) => {
-                        if (typeof value === "string") section.onChange(value);
-                      }}
-                    >
-                      {section.options.map((option) => (
-                        <RadioOption
-                          key={option.id}
-                          value={option.id}
-                          label={optionText(option)}
-                        />
-                      ))}
-                    </RadioGroup>
-                  )}
+                  {expanded === section.id &&
+                    (section.multiple ? (
+                      <div
+                        id={`${id}-${section.id}`}
+                        role="group"
+                        aria-label={section.label}
+                        className={styles.switchList}
+                      >
+                        {section.options.map((option) => (
+                          <SwitchRow
+                            key={option.id}
+                            variant="phone"
+                            label={optionText(option)}
+                            switchProps={{
+                              checked: section.values.includes(option.id),
+                              onCheckedChange: (checked) => {
+                                section.onValuesChange(
+                                  toggleValue(
+                                    section.values,
+                                    option.id,
+                                    checked,
+                                  ),
+                                );
+                              },
+                            }}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <RadioGroup
+                        id={`${id}-${section.id}`}
+                        aria-label={section.label}
+                        size="phone"
+                        value={section.value}
+                        onValueChange={(value) => {
+                          if (typeof value === "string")
+                            section.onChange(value);
+                        }}
+                      >
+                        {section.options.map((option) => (
+                          <RadioOption
+                            key={option.id}
+                            value={option.id}
+                            label={optionText(option)}
+                          />
+                        ))}
+                      </RadioGroup>
+                    ))}
                 </div>
               ))}
               {showAlsoShow && alsoShow && (
@@ -322,10 +399,16 @@ export function DisplayMenu({
               )}
               {onMarkAllRead && (
                 <DrawerClose
-                  render={<Button variant="ghost" size="touch" />}
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="touch"
+                      disabled={markAllDisabled}
+                    />
+                  }
                   onClick={onMarkAllRead}
                 >
-                  {t("ui.patterns.displayMenu.markAllRead")}
+                  {markAllText}
                 </DrawerClose>
               )}
               {changed && onReset && (
@@ -403,7 +486,7 @@ export function DisplayMenu({
               <span>{section.label}</span>
               <span className={styles.choiceEnd}>
                 <span className={styles.choiceValue}>
-                  {selectedLabel(section)}
+                  {selectedSummary(section, allLabel)}
                 </span>
                 <Icon
                   icon={expanded === section.id ? ChevronUp : ChevronDown}
@@ -411,25 +494,46 @@ export function DisplayMenu({
                 />
               </span>
             </MenuItem>
-            {expanded === section.id && (
-              <MenuRadioGroup
-                name={section.id}
-                value={section.value}
-                onValueChange={section.onChange}
-              >
-                {section.options.map((option) => (
-                  <MenuRadioItem
-                    key={option.id}
-                    value={option.id}
-                    closeOnSelect={false}
-                    className={styles.nestedItem}
-                  >
-                    {optionText(option)}
-                    <MenuItemIndicator />
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            )}
+            {expanded === section.id &&
+              (section.multiple ? (
+                <MenuGroup>
+                  {section.options.map((option) => (
+                    <MenuCheckboxItem
+                      key={option.id}
+                      value={option.id}
+                      checked={section.values.includes(option.id)}
+                      closeOnSelect={false}
+                      className={styles.nestedItem}
+                      onCheckedChange={(checked) => {
+                        section.onValuesChange(
+                          toggleValue(section.values, option.id, checked),
+                        );
+                      }}
+                    >
+                      {optionText(option)}
+                      <MenuItemIndicator />
+                    </MenuCheckboxItem>
+                  ))}
+                </MenuGroup>
+              ) : (
+                <MenuRadioGroup
+                  name={section.id}
+                  value={section.value}
+                  onValueChange={section.onChange}
+                >
+                  {section.options.map((option) => (
+                    <MenuRadioItem
+                      key={option.id}
+                      value={option.id}
+                      closeOnSelect={false}
+                      className={styles.nestedItem}
+                    >
+                      {optionText(option)}
+                      <MenuItemIndicator />
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              ))}
           </MenuGroup>
         ))}
         {sections.length > 0 && (showFacts || changed || onMarkAllRead) && (
@@ -455,8 +559,8 @@ export function DisplayMenu({
           </MenuGroup>
         )}
         {onMarkAllRead && (
-          <MenuItem onSelect={onMarkAllRead}>
-            {t("ui.patterns.displayMenu.markAllRead")}
+          <MenuItem disabled={markAllDisabled} onSelect={onMarkAllRead}>
+            {markAllText}
           </MenuItem>
         )}
         {showFacts && changed && onReset && <MenuSeparator />}

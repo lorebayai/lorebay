@@ -27,7 +27,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  attention,
   healthCounts,
   type Health,
   type DirectorySpace as Space,
@@ -191,9 +190,11 @@ export function PeopleFacts({
       )}
       <span className={css.peopleCounts}>
         {!listed && <span>{peopleText}</span>}
-        <span>
-          {t("ui.spaces.directory.agentCount", { count: space.agents })}
-        </span>
+        {space.agents > 0 && (
+          <span>
+            {t("ui.spaces.directory.agentCount", { count: space.agents })}
+          </span>
+        )}
       </span>
     </div>
   );
@@ -228,12 +229,13 @@ export function SpaceHolding({
   className?: string;
 }) {
   const t = useTranslations();
+  if (!space.entries) return null;
   return (
     <div className={[css.holding, className].filter(Boolean).join(" ")}>
       <BookOpen size={24} aria-hidden="true" />
       <p>
         {t.rich("ui.spaces.directory.knowledgeCount", {
-          count: space.entries ?? 0,
+          count: space.entries,
           dot: (chunks) => (
             <span className={css.dot} aria-hidden="true">
               {chunks}
@@ -372,50 +374,72 @@ function HealthBar({ counts }: { counts: ReturnType<typeof healthCounts> }) {
   );
 }
 
-export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
+const helpOrder = [
+  "off-track",
+  "at-risk",
+  "blocked",
+  "update-missing",
+] as const satisfies readonly Health[];
+
+const helpCountKeys = {
+  "off-track": "ui.spaces.directory.helpOffTrack",
+  "at-risk": "ui.spaces.directory.helpAtRisk",
+  blocked: "ui.spaces.directory.helpBlocked",
+  "update-missing": "ui.spaces.directory.helpUpdateMissing",
+} as const satisfies Record<(typeof helpOrder)[number], string>;
+
+export function GoalHelpWords({
+  goals,
+  phone = false,
+  className,
+}: {
+  goals: readonly Health[];
+  phone?: boolean;
+  className?: string;
+}) {
   const t = useTranslations();
-  const goals = spaces.flatMap((space) => space.goals);
-  const total = spaces.reduce(
-    (sum, space) => sum + (space.goalCount ?? space.goals.length),
-    0,
-  );
-  const needsAttention = spaces.filter((space) =>
-    space.goals.some((health) => attention.includes(health)),
-  ).length;
+  const counts = helpOrder
+    .map((health) => ({
+      health,
+      total: goals.filter((goal) => goal === health).length,
+    }))
+    .filter(({ total }) => total > 0);
+  if (counts.length === 0) return null;
+  const shown = phone ? counts.slice(0, 1) : counts;
+  const dotHealth = shown[0]?.health;
   return (
-    <section
-      className={css.overview}
-      aria-label={t("ui.spaces.directory.portfolioLabel")}
+    <span
+      className={[css.helpWords, className].filter(Boolean).join(" ")}
+      data-health={dotHealth}
     >
-      <p
-        className={css.takeaway}
-        data-quiet={(!total && spaces.length > 0) || undefined}
-      >
-        {spaces.length === 0
-          ? t("ui.spaces.directory.noSpacesJoined")
-          : !total
-            ? t("ui.spaces.directory.noGoalsYet")
-            : !goals.length
-              ? t("ui.spaces.directory.noRatedGoals")
-              : needsAttention
-                ? t.rich("ui.spaces.directory.spacesNeedAttention", {
-                    count: needsAttention,
-                    muted: (chunks) => <span>{chunks}</span>,
-                  })
-                : total > goals.length
-                  ? t("ui.spaces.directory.noRatedNeedAttention")
-                  : t("ui.spaces.directory.allOnTrack")}
-      </p>
-      {total > 0 && (
-        <p className={css.scope}>
-          {t("ui.spaces.directory.portfolioScope", {
-            goals: total,
-            spaces: spaces.length,
-          })}
-        </p>
-      )}
-      {goals.length > 0 && <HealthFigure goals={goals} mode="counts" />}
-    </section>
+      <i className={css.helpDot} aria-hidden="true" />
+      <span>
+        {shown
+          .map(({ health, total }) =>
+            t(helpCountKeys[health], { count: total }),
+          )
+          .join(", ")}
+      </span>
+    </span>
+  );
+}
+
+export function WaitingBadge({
+  count,
+  className,
+}: {
+  count: number;
+  className?: string;
+}) {
+  const t = useTranslations();
+  if (count <= 0) return null;
+  return (
+    <span
+      className={[css.waitingBadge, className].filter(Boolean).join(" ")}
+      aria-label={t("ui.spaces.directory.waitingCount", { count })}
+    >
+      {count}
+    </span>
   );
 }
 

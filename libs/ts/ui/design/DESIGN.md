@@ -1346,10 +1346,11 @@ here.
   Their headers scroll with the data. Mark tips open on pointer or focus,
   with inverse colors, and keyboard changes are instant. Stale figures mute
   marks and show their update age in words.
-  On All spaces, each space row stays on one inline line with its name,
-  health bar (14px) and health word; extra counts live in Display or the
-  opened space. On phones, show one flat line with identity, health word and
-  count.
+  On Spaces, each space row stays on one 56px line with its tile, name,
+  lock when private, attention words with a dot for goals that need help
+  (no bar), orange waiting count and chevron; people, agents and about live
+  in Display or the opened space. On phones, show one flat line with tile,
+  name, lock, one attention word, waiting count and chevron.
 - **Home and Overview cards.** On a computer, Home and Space Overview open in a
   1080px column with a 28px `page-title` heading (phone tabs show no title
   under the tab), what waits, and equal-height figure cards with no tray
@@ -1391,8 +1392,35 @@ here.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
   then names in order, each with its count, no bars. Wait counts over a day
   follow in words.
-- **Feed entry.** Space mark, subject and time; unread dot; actor, sentence
-  and optional state per change.
+- **Feed entry.** Centered 640px column (`--page-column-task-width`). One flat
+  bordered card per task or goal with a 44px tile (agent face with tool mark
+  when agent-authored), title, single summary line, optional state words, up
+  to two result links, and a compact link to Inbox when a line carries a
+  request. The whole card links to its task or goal via a stretched overlay
+  link (sibling links and the ⋯ menu sit above it). An unseen dot and ⋯
+  (`Mark this card seen`) sit at the end on unseen cards; scrolling through a
+  card also marks it seen. The Display menu in the title row holds Space,
+  Person, Agent, Kind (multi-select) and Mark all seen. On phones, each card
+  is one flat 56px line with tile, truncated title, short summary word,
+  unseen dot, ⋯ when unseen, and chevron; Display opens as a bottom sheet
+  from ⋯ in the top bar, and space Activity omits the redundant title under
+  its Feed tab.
+- **Spaces.** Centered 880px column (`--settings-layout-list-width`) titled
+  `Spaces`. Flat 56px one-line rows show tile, name, lock when private,
+  goal-help words with a dot (no health bar), orange waiting count, and
+  chevron. Joinable spaces sit in a `You can join` group with `Join` (or
+  `Join as Space owner…` when allowed) on desktop and no button inside the
+  phone row. The Display menu holds `Visibility` (`All`, `Open`, `Private`,
+  `Archived`) and `Show` (`People and agents`, `About`), remembered per
+  person. Over the configured search threshold (or while searching), search
+  starts open in the header; below it, a named search icon opens the field.
+  Zero agent and entry counts are omitted, and no-match uses the centered
+  empty state. On phones, the last row reads `Join or create a space` (a
+  two-choice bottom sheet when both apply, direct action when only one
+  applies, omitted when neither applies). Create a space uses a 460px dialog
+  (`--confirm-dialog-width`) with `Name`, `Who can find it`, and the address
+  behind `Change address`, with equal full-width footer buttons that stack
+  when narrow or at 200% text size and no × button on its phone sheet.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then newest, then stable ID. Unscanned and declined/canceled warnings
@@ -1456,9 +1484,8 @@ here.
 - **StackedBar.** The thin split fits compact cards and phones, with counts
   and words below in bar order. It draws one cell per item through 40
   items, then draws proportional segments with the exact named counts. The
-  All spaces ledger uses one proportional segment per populated health state
-  at every volume. The opened record uses the per-goal treatment through 40
-  goals and proportional segments above 40. The tall split fits wider
+  opened record uses the per-goal treatment through 40 goals and
+  proportional segments above 40. The tall split fits wider
   cards, with counts inside each segment when they fit. Kind labels
   move beneath their segment when space runs out, and state labels have
   a swatch legend. A zero part appears in the legend or table and paints

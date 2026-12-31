@@ -28,13 +28,19 @@ export function AgentFace({
   size = "roster",
 }: {
   agent: AgentIdentity;
-  size?: "roster" | "home" | "compact";
+  size?: "roster" | "home" | "feed" | "compact";
 }) {
   return (
     <span className={styles.face} data-size={size} aria-hidden="true">
       <Tile
         className={styles.tile}
-        size={size === "roster" ? "md" : size === "home" ? "lg" : "sm"}
+        size={
+          size === "roster"
+            ? "md"
+            : size === "home" || size === "feed"
+              ? "lg"
+              : "sm"
+        }
         tone={agent.tone}
         letter={Array.from(agent.name)[0] ?? "?"}
       />
