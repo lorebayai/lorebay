@@ -1602,19 +1602,25 @@ function FileRecordView({
       </FoldRow>
     </div>
   );
+  const sheetFacts = facts.filter(({ label }) =>
+    [
+      t("web.files.fileView.factRole"),
+      t("web.files.fileView.factTask"),
+      t("web.files.fileView.factGoal"),
+      t("web.files.fileView.factRelated"),
+    ].includes(label),
+  );
+  const sheetDetails =
+    versionRows ||
+    sheetFacts.length > 0 ||
+    pinned ||
+    checks?.length ||
+    verifiedChecks.length ||
+    (liveHref && file.live);
   const detailsBody = (
     <>
       {staged ? (
-        <SheetFacts
-          facts={facts.filter(({ label }) =>
-            [
-              t("web.files.fileView.factRole"),
-              t("web.files.fileView.factTask"),
-              t("web.files.fileView.factGoal"),
-              t("web.files.fileView.factRelated"),
-            ].includes(label),
-          )}
-        />
+        sheetFacts.length > 0 && <SheetFacts facts={sheetFacts} />
       ) : (
         <FactList
           variant="detail"
@@ -1718,7 +1724,7 @@ function FileRecordView({
   };
   const downloadButton = opening && onDownload && (
     <Button
-      size={phone ? "page-action" : "sm"}
+      size={phone ? "page-action" : staged ? "md" : "sm"}
       variant={reviewing ? "secondary" : phone ? "primary" : "secondary"}
       leadingIcon={Download}
       onClick={download}
@@ -1728,7 +1734,7 @@ function FileRecordView({
   );
   const primary = opening && (reviewing || onDownload) && (
     <Button
-      size={phone ? "page-action" : "sm"}
+      size={phone ? "page-action" : staged ? "md" : "sm"}
       variant="primary"
       leadingIcon={reviewing ? undefined : Download}
       render={
@@ -2535,10 +2541,12 @@ function FileRecordView({
             },
           ]}
           details={
-            <>
-              {detailsBody}
-              {versionRows}
-            </>
+            Boolean(sheetDetails) && (
+              <>
+                {detailsBody}
+                {versionRows}
+              </>
+            )
           }
           detailsOpen={detailsOpen}
           onDetailsOpenChange={setDetailsOpen}

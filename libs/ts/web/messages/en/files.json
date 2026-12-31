@@ -170,6 +170,8 @@
     "task": "Task",
     "versions": "Versions",
     "backs": "Goal check",
+    "cantOpenYou": "You can’t open this",
+    "cantOpenWithYou": "<reporters></reporters> and you can’t open this",
     "cantOpenNotice": "<reporters></reporters> can’t open this",
     "openInSource": "Open in {source}",
     "sourceKind": "{source} {kind}",

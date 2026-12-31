@@ -403,6 +403,7 @@ function LinkCard({
       ? t("web.files.linkCard.backToFiles")
       : record.task.title);
   const ask = record.sponsor && !record.sponsorFormer;
+  const otherReporters = record.reporters.filter(({ id }) => id !== viewerId);
   const warning = record.reporters.length > 0 && (
     <Notice
       className={css.warning}
@@ -414,15 +415,24 @@ function LinkCard({
         {record.reporters.map(({ id, name }) => (
           <Face key={id} name={name} size="sm" />
         ))}
-        {t.rich("web.files.linkCard.cantOpenNotice", {
-          reporters: () =>
-            format.list(
-              record.reporters.map(({ id, name, former }) => (
-                <bdi key={id}>{linkReportDisplayName(t, { name, former })}</bdi>
-              )),
-              "and",
-            ),
-        })}
+        {reported && !otherReporters.length
+          ? t("web.files.linkCard.cantOpenYou")
+          : t.rich(
+              reported
+                ? "web.files.linkCard.cantOpenWithYou"
+                : "web.files.linkCard.cantOpenNotice",
+              {
+                reporters: () =>
+                  format.list(
+                    otherReporters.map(({ id, name, former }) => (
+                      <bdi key={id}>
+                        {linkReportDisplayName(t, { name, former })}
+                      </bdi>
+                    )),
+                    "and",
+                  ),
+              },
+            )}
       </span>
       {record.reportedOn && <div>{record.reportedOn}</div>}
       {ask && (
@@ -489,7 +499,7 @@ function LinkCard({
     {
       label: t("web.files.linkCard.access"),
       value:
-        !warning &&
+        !(warning && ask) &&
         (record.access && record.accessKind !== "unknown"
           ? record.access
           : ask &&
