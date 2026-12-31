@@ -491,7 +491,7 @@ impl SignIn {
             return Ok(());
         }
         let _guard = cache.refresh_lock.lock().await;
-        {
+        let request_timeout = {
             let mut state = cache.lock_state();
             if state.checked {
                 return Ok(());
@@ -504,8 +504,9 @@ impl SignIn {
                 state.checked = true;
                 return Ok(());
             }
-        }
-        let Ok(http) = Http::default_for(store.env) else {
+            state.resolved.request_timeout
+        };
+        let Ok(http) = Http::with_timeout(store.env, request_timeout) else {
             cache.lock_state().checked = true;
             return Ok(());
         };

@@ -6,6 +6,7 @@ use url::Url;
 
 use crate::agent_shell::{self, AgentShell, Source};
 use crate::args::Page;
+use crate::cli_env::DEFAULT_REQUEST_TIMEOUT;
 use crate::constants::{
     AGENT_DISCONNECTED, AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES,
     SPACE_SPONSOR_REMOVED,
@@ -39,7 +40,10 @@ pub(super) async fn run(store: &Store) -> Result<Outcome> {
     };
     // With no current sign-in among several this is refused here, before any call.
     let sign_in = store.load()?;
-    let discovery = Http::default_for(store.env)?
+    let request_timeout = sign_in
+        .as_ref()
+        .map_or(DEFAULT_REQUEST_TIMEOUT, |s| s.limits().request_timeout);
+    let discovery = Http::with_timeout(store.env, request_timeout)?
         .discover(&current.server)
         .await?;
     let limits = discovery.limits.clone();
