@@ -120,9 +120,7 @@ export const PasswordStep: Story = {
       "Enter your password.",
     );
     await expect(passwordField()).toHaveFocus();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Back", exact: true }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: /^Back$/u }));
     await expect(
       canvas.queryByLabelText("Password", { exact: true }),
     ).toBeNull();
