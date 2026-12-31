@@ -601,6 +601,17 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     </div>
   );
 
+  const writeStatus = (receipt || failure) && (
+    <>
+      {receipt && (
+        <Notice role="status" tone={receipt.tone}>
+          {receipt.message}
+        </Notice>
+      )}
+      <OutcomeLine outcome={failure} />
+    </>
+  );
+
   const actionsForPhone =
     selectedEntry && activeFlag
       ? problemActions(activeFlag.flag, selectedEntry, true)
@@ -654,12 +665,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
         <div ref={paperRef} className={css.paper}>
           <div className={css.paperGrid}>
             <div className={css.mainColumn}>
-              {receipt && (
-                <Notice role="status" tone={receipt.tone}>
-                  {receipt.message}
-                </Notice>
-              )}
-              <OutcomeLine outcome={failure} />
+              {writeStatus}
               {manualCopy && (
                 <ManualCopy
                   value={manualCopy}
@@ -775,15 +781,18 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
         )}
       </div>
     ) : (
-      <div className={css.choosePrompt}>
-        <p>
-          {t(
-            groups.length === 0 && hasMore
-              ? "web.library.health.showMore"
-              : "web.library.health.chooseEntry",
-          )}
-        </p>
-      </div>
+      <>
+        {writeStatus && <div className={css.paneStatus}>{writeStatus}</div>}
+        <div className={css.choosePrompt}>
+          <p>
+            {t(
+              groups.length === 0 && hasMore
+                ? "web.library.health.showMore"
+                : "web.library.health.chooseEntry",
+            )}
+          </p>
+        </div>
+      </>
     );
 
   const showPhoneDetail =
@@ -792,6 +801,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     <>
       <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
       {spaceBanner}
+      {isSpaceEmpty && writeStatus}
       {readOnlyReason && !isSpaceEmpty && (
         <Notice role="status" tone="stale">
           {readOnlyReason}
@@ -862,6 +872,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
               </BulkAction>
             }
           >
+            {writeStatus}
             {filterLine}
             {listGroups}
           </BulkActionBar>
@@ -876,12 +887,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
               {columnMenu(true)}
             </Cover>
             <div className={css.phoneBody}>
-              {receipt && (
-                <Notice role="status" tone={receipt.tone}>
-                  {receipt.message}
-                </Notice>
-              )}
-              <OutcomeLine outcome={failure} />
+              {writeStatus}
               {filterLine}
               {isFilteredEmpty ? (
                 <NoListMatches
@@ -923,14 +929,19 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
           </div>
           <div className={css.pane}>
             {isFilteredEmpty ? (
-              <div className={css.choosePrompt}>
-                <NoListMatches
-                  message={t("web.library.health.noMatches")}
-                  onClear={() => {
-                    onFolderChange(undefined);
-                  }}
-                />
-              </div>
+              <>
+                {writeStatus && (
+                  <div className={css.paneStatus}>{writeStatus}</div>
+                )}
+                <div className={css.choosePrompt}>
+                  <NoListMatches
+                    message={t("web.library.health.noMatches")}
+                    onClear={() => {
+                      onFolderChange(undefined);
+                    }}
+                  />
+                </div>
+              </>
             ) : (
               detail
             )}
@@ -939,7 +950,6 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                 className={css.bulkBar}
                 variant="docked"
                 selectedCount={checked.length}
-                outcome={failure}
                 actions={
                   <>
                     <BulkAction

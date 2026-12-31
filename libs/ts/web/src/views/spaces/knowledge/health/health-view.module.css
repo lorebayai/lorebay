@@ -469,6 +469,20 @@
   cursor: pointer;
 }
 
+.paneStatus {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  max-inline-size: var(--knowledge-pane-width);
+  margin-inline: auto;
+  padding: var(--space-lg) var(--space-xl) 0;
+  box-sizing: border-box;
+}
+
+.page[data-phone] .paneStatus {
+  padding-inline: var(--space-md);
+}
+
 .choosePrompt {
   display: grid;
   place-items: center;
