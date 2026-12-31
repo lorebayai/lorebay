@@ -1466,7 +1466,17 @@ function KnowledgeWorkspace({
           setCopiedMessage(undefined);
         },
       );
+      return;
     }
+    // An attached file's row sends its address as the action.
+    const file = allowedRouteHref(
+      webBase,
+      scene.navigation,
+      action,
+      ["file", "file_link"],
+      { spaceId: scene.spaceId },
+    );
+    if (file) navigate(file);
   }
 
   const inlineConfirmation =
