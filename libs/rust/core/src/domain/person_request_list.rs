@@ -656,10 +656,10 @@ pub struct KnowledgeProposal {
     pub decisions: Vec<RequestDecision>,
     pub created_at: i64,
     /// The files the change attaches and removes, as this reader may see them.
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attached: Vec<KnowledgeProposalEntryFile>,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<KnowledgeProposalEntryFile>,
 }
@@ -3576,6 +3576,10 @@ impl RequestProjection<'_> {
             short_link: self.entry_short_link(entry),
             path: entry.path.clone(),
         });
+        if let Some(difference) = self.differences.get(&child.id) {
+            result.attached.clone_from(&difference.attached);
+            result.removed.clone_from(&difference.removed);
+        }
         result.relayed = self.relayed_proposal(child, row)?;
         if let Some(channel) = direct_proposal_channel(child) {
             result.channel = Some(channel.message().english());
@@ -3678,7 +3682,6 @@ impl RequestProjection<'_> {
             |id: Option<Uuid>| id.and_then(|id| self.agents.get(Some(child.space_id), id).cloned());
         let (decided_by, decided_by_former) = self.proposal_decider(child, row)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
-        let difference = self.differences.get(&child.id);
         Ok(KnowledgeProposal {
             relayed: None,
             channel: None,
@@ -3729,8 +3732,8 @@ impl RequestProjection<'_> {
             decline_duplicate_of: None,
             decisions: self.decisions(child, entry, hash, reverses),
             created_at: wire_time(child.created_at),
-            attached: difference.map_or_else(Vec::new, |found| found.attached.clone()),
-            removed: difference.map_or_else(Vec::new, |found| found.removed.clone()),
+            attached: Vec::new(),
+            removed: Vec::new(),
         })
     }
 
