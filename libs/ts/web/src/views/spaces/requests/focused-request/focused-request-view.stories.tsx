@@ -54,7 +54,7 @@ import {
 
 function InteractiveFocusedRequest({
   initialOutcome,
-  initialReceipt,
+  initialReceipt: receipt,
   initialHoldMs,
   decisionStatus,
   closeWith,
@@ -82,7 +82,6 @@ function InteractiveFocusedRequest({
   const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
-  const [receipt, setReceipt] = useState<Receipt | undefined>(initialReceipt);
   const [takenBack, setTakenBack] = useState(false);
   const [held, setHeld] = useState<HeldPick | undefined>(() =>
     initialHoldMs === undefined

@@ -821,7 +821,11 @@ function TaskPage({
                 key={record.id ?? record.version}
                 record={record}
                 buttonSize={view.buttonSize}
-                onNotMe={view.takeBackVerdict(record.id)}
+                onNotMe={
+                  view.pendingVerdict
+                    ? undefined
+                    : view.takeBackVerdict(record.id)
+                }
                 notMePending={view.pendingTakeBackVerdictId === record.id}
               />
             ))}

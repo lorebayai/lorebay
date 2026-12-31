@@ -620,6 +620,14 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         return false;
     }
     let path = headers.lines().next().unwrap_or_default();
+    if path.starts_with("POST ")
+        && path.contains("/knowledge/proposals/")
+        && path.contains("/approve ")
+        && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL)
+    {
+        state.fault.store(WRITE_IN_PROGRESS_ZERO, Ordering::SeqCst);
+        return true;
+    }
     (headers.starts_with("DELETE ")
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
             || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
@@ -628,9 +636,6 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
-                || (path.contains("/knowledge/proposals/")
-                    && path.contains("/approve ")
-                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))
                 || (path.contains("/goals/")
                     && path.contains("/approve ")
                     && take_fault(&state.fault, LOSE_GOAL_APPROVAL))))
@@ -699,7 +704,8 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
         return Some(format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes());
     }
     let fault = state.fault.load(Ordering::SeqCst);
-    if headers.contains("idempotency-key: ")
+    if (headers.contains("idempotency-key: ")
+        || (fault == WRITE_IN_PROGRESS_ZERO && write_outcome_lookup(headers)))
         && [
             WRITE_IN_PROGRESS,
             WRITE_IN_PROGRESS_DEFAULT,
@@ -842,10 +848,18 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
         .is_ok()
 }
 
+fn write_outcome_lookup(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    path.starts_with("POST ")
+        && path.contains("/write-keys/")
+        && path.ends_with("/outcome HTTP/1.1")
+}
+
 async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
     if record_get
+        || write_outcome_lookup(headers)
         || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
@@ -1289,6 +1303,20 @@ async fn request_approve_checks_an_edited_write_after_a_lost_reply() {
     let lost = server.run(&command).await;
     assert_success(&lost);
     assert_eq!(body(&lost)["state"], "accepted");
+    let requests = proxy.requests.lock().await;
+    let lookups: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request["path"]
+                .as_str()
+                .is_some_and(|path| path.contains("/write-keys/"))
+        })
+        .collect();
+    assert_eq!(lookups.len(), 2);
+    assert_eq!(lookups[0]["status"], 503);
+    assert_eq!(lookups[0]["path"], lookups[1]["path"]);
+    assert!(lookups.iter().all(|request| request["key"] == ""));
+    drop(requests);
     let entry = show_entry(server, &space, "guide.md").await;
     assert_eq!(entry["content"], "Final draft");
     assert_eq!(entry["version"], 1);

@@ -39,16 +39,15 @@ test("web/catch-up/inbox: a lost decision reply asks by key and shows the receip
       !deliveryAction
     ) {
       const prepared = await route.fetch();
-      deliveryAction = /"execute":"\$F([0-9a-f]+)"/u.exec(
-        await prepared.text(),
-      )?.[1];
-      if (deliveryAction) {
-        const reference = new RegExp(
-          `^${deliveryAction}:\\{"id":"([^"]+)"`,
-          "mu",
-        );
-        deliveryAction = reference.exec(await prepared.text())?.[1];
-      }
+      const flight = await prepared.text();
+      // The closure's bound arguments are opaque to the browser.
+      const reference = /"execute":"\$h([0-9a-f]+)"/u.exec(flight)?.[1];
+      deliveryAction = reference
+        ? flight
+            .split("\n")
+            .find((line) => line.startsWith(`${reference}:`))
+            ?.match(/"id":"([^"]+)"/u)?.[1]
+        : undefined;
       key = /,"([0-9a-f-]+)"\]$/u.exec(body)?.[1];
       await route.fulfill({ response: prepared });
       return;

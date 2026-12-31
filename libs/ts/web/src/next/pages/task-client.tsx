@@ -182,7 +182,6 @@ export function TaskClient({
   const [notMePreview, setNotMePreview] = useState<{
     id: string;
     items: string[];
-    key: string;
   }>();
   const [notMePending, setNotMePending] = useState<string>();
   const [notMeError, setNotMeError] = useState<string>();
@@ -728,7 +727,7 @@ export function TaskClient({
       const items =
         result.ok && result.value.kind !== "write" && result.value.items;
       if (items) {
-        setNotMePreview({ id, items, key: newIdempotencyKey() });
+        setNotMePreview({ id, items });
         if (changed)
           setNotMeDialogOutcome({
             kind: "refused",
