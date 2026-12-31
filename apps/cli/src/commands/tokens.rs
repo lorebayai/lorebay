@@ -37,6 +37,9 @@ pub(super) async fn run(command: TokenCommand, store: &Store) -> Result<Outcome>
                     Some(&token),
                 )
                 .await?;
+            if body["outcome"] == "waiting" {
+                return Ok(Outcome::sentence(body, String::new()));
+            }
             let name = required_text(&body, "name")?;
             let line = format!("Token {name} revoked.");
             Ok(Outcome::sentence(body, line))
@@ -64,6 +67,9 @@ async fn create(
     let body = Http::for_session(&session)?
         .authorized_input(&session, (Method::POST, &path), Some(&input), Some(name))
         .await?;
+    if body["outcome"] == "waiting" && body["reason"].is_null() {
+        return Ok(Outcome::sentence(body, String::new()));
+    }
     let mut human = match body["secret"].as_str() {
         Some(secret) => format!(
             "{secret}\nLOREBAY_TOKEN={secret}\nLOREBAY_SERVER={}",

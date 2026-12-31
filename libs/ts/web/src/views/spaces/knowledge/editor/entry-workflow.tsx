@@ -208,6 +208,7 @@ export type EntryHistoryActionsProps = {
   takeBack?: boolean;
   asProposal: boolean;
   disabled?: boolean;
+  notMeDisabled?: boolean;
   onDialog: (dialog: EntryHistoryDialog) => void;
 };
 
@@ -217,6 +218,7 @@ export function EntryHistoryActions({
   takeBack,
   asProposal,
   disabled,
+  notMeDisabled,
   onDialog,
 }: EntryHistoryActionsProps) {
   const t = useTranslations();
@@ -247,6 +249,7 @@ export function EntryHistoryActions({
           size={size}
           variant="secondary"
           data-confirm="not-me"
+          disabled={notMeDisabled}
           onClick={() => {
             onDialog("not-me");
           }}
@@ -287,6 +290,7 @@ export type EntryHistoryProps = SceneNavigation & {
   eraseDisabled?: boolean;
   canVoid: (version: EntryVersion) => boolean;
   disabled?: boolean;
+  notMeDisabled?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   onSelect: (n: number) => void;
   onBack: () => void;
@@ -307,6 +311,7 @@ export function EntryHistory({
   eraseDisabled,
   canVoid,
   disabled,
+  notMeDisabled,
   entryLinks,
   onSelect,
   onBack,
@@ -724,6 +729,7 @@ export function EntryHistory({
                       size="lg"
                       variant="secondary"
                       data-confirm="not-me"
+                      disabled={notMeDisabled}
                       onClick={() => {
                         onDialog("not-me");
                       }}
@@ -812,6 +818,7 @@ export function EntryHistory({
               phone
               asProposal={asProposal}
               disabled={disabled}
+              notMeDisabled={notMeDisabled}
               onDialog={onDialog}
             />
           )}
@@ -1590,6 +1597,7 @@ export function EntryConfirmation({
   );
   const details = (
     <form
+      noValidate
       id={formId}
       className={css.confirmationForm}
       onClick={(event) => {
@@ -1635,6 +1643,7 @@ export function EntryConfirmation({
             })}
           </FieldLabel>
           <Input
+            dir="auto"
             aria-invalid={collision || undefined}
             aria-describedby={collision ? collisionId : undefined}
             value={path}
@@ -1741,7 +1750,11 @@ function InlineConfirmation({
       className={css.confirmation}
       aria-labelledby={id}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          !event.defaultPrevented
+        ) {
           event.stopPropagation();
           onClose?.();
         }

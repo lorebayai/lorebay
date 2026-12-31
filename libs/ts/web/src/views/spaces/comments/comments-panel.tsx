@@ -72,7 +72,11 @@ export interface RecordComments extends Pick<
 }
 
 export function commentCount(record: RecordComments) {
-  if (record.status === "loading" || record.status === "error")
+  if (
+    record.status === "loading" ||
+    record.status === "error" ||
+    (record.status === "offline" && record.totalCount === undefined)
+  )
     return undefined;
   return (
     record.totalCount ??
@@ -459,6 +463,7 @@ export function CommentsPanel({
         if (
           dismissAndClose &&
           event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
           !event.defaultPrevented
         ) {
           event.stopPropagation();

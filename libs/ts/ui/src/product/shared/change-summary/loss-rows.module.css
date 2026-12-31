@@ -1,0 +1,102 @@
+.rows {
+  display: grid;
+  grid-template-columns: minmax(var(--space-2xl), max-content) minmax(0, 1fr);
+  column-gap: var(--space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-inline-size: 0;
+  padding-block: var(--confirm-dialog-loss-before-padding)
+    var(--confirm-dialog-loss-after-padding);
+  color: var(--color-on-surface);
+  font: var(--confirm-dialog-loss-text-typography);
+  overflow-wrap: anywhere;
+}
+
+.row:not(:last-child),
+.rows:has(+ .rows) .row {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.count {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
+  max-inline-size: min(10ch, 45vi);
+  font: var(--confirm-dialog-loss-number-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  font-variant-numeric: tabular-nums;
+}
+
+.row[data-tone="loss"] .count {
+  color: var(--color-danger);
+}
+
+.row[data-tone="warning"] .text {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.text {
+  grid-column: 2;
+}
+
+.face {
+  grid-column: 1;
+  grid-row: 1;
+  display: inline-flex;
+  inline-size: var(--space-xl);
+  block-size: var(--space-xl);
+}
+
+.face > * {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.rows[data-takeover] .row {
+  min-block-size: var(--confirm-dialog-takeover-height);
+}
+
+.rows[data-compact] {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-2xs);
+}
+
+.rows[data-compact] .row {
+  border: 0;
+  padding-block: var(--space-3xs);
+  color: inherit;
+  font: var(--type-body-md);
+}
+
+.rows[data-compact] .count {
+  font: inherit;
+  font-weight: 600;
+}
+
+.rows[data-compact] .row:not([data-counted]) .text {
+  grid-column: 1 / -1;
+}
+
+@container confirm-question (width <= 15rem) {
+  .rows:not([data-compact]) .row {
+    display: block;
+  }
+
+  .rows:not([data-compact]) :is(.count, .face) {
+    margin-inline-end: var(--space-sm);
+  }
+
+  .face > [data-slot="avatar"] {
+    font-size: min(1rem, var(--space-md));
+    white-space: nowrap;
+  }
+}

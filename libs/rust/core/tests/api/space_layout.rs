@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use lorebay_core::{
     ActorChannel, Caller, FEED_SURFACE, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
     RETURNED_FAILED_SURFACE, SUGGESTIONS_SURFACE, SetupCard, SetupCardChange, SpaceLayout,
@@ -322,7 +324,8 @@ async fn set_role(fixture: &Fixture, person: &str, role: SpaceRole) {
     fixture
         .state
         .run_write(async |write| {
-            let to = (role, false);
+            let empty = BTreeMap::new();
+            let to = (role, false, &empty);
             change_space_member_role_in(write, &fixture.person, SPACE, (person, None), to).await
         })
         .await

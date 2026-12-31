@@ -108,15 +108,20 @@ async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
   if (tab) await userEvent.click(tab);
 }
 
+async function openUploadFiles(canvasElement: HTMLElement) {
+  const page = within(canvasElement.ownerDocument.body);
+  const details = page.queryByRole("button", { name: "See details" });
+  if (details) await userEvent.click(details);
+  await userEvent.click(await page.findByRole("button", { name: /^Files\b/u }));
+  return page;
+}
+
 async function showUnknownRow({
   canvasElement,
 }: {
   canvasElement: HTMLElement;
 }) {
-  const page = within(canvasElement.ownerDocument.body);
-  const details = page.queryByRole("button", { name: "See details" });
-  if (details) await userEvent.click(details);
-  await userEvent.click(await page.findByRole("button", { name: /^Files\b/u }));
+  const page = await openUploadFiles(canvasElement);
   await waitFor(async () => {
     await expect(
       page.getByText("Not clear yet whether this was added."),
@@ -198,14 +203,36 @@ export const AddFileSecretRefusalPhone: Story = {
 export const AddFileFailed: Story = {
   name: "Add a file · Connection failure",
   args: { state: "working", adding: taskUploadFailed },
-  play: openFilesTab,
+  play: async ({ canvasElement }) => {
+    const page = await openUploadFiles(canvasElement);
+    const uploads = within(
+      await page.findByRole("list", { name: "Files being added" }),
+    );
+    const row = (name: string) =>
+      within(requiredFixture(uploads.getByText(name).closest("li"), name));
+    await expect(
+      row("signed-catering-quote.pdf").getByRole("button", {
+        name: "Send again",
+      }),
+    ).toBeVisible();
+    await expect(
+      row("launch-venue-floorplan.jpg").getByRole("button", {
+        name: "Try again",
+      }),
+    ).toBeVisible();
+    const refused = row("launch-film.mov");
+    await expect(refused.getByText("Too big")).toBeVisible();
+    await expect(
+      refused.queryByRole("button", { name: /again/u }),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const AddFileFailedPhone: Story = {
   name: "Add a file · Connection failure on a phone",
   args: { state: "working", phone: true, adding: taskUploadFailed },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: AddFileFailed.play,
 };
 
 export const AddFileReportUnknown: Story = {

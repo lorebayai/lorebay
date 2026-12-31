@@ -1137,7 +1137,12 @@ function LiveSurface({
   useEffect(() => {
     if (!selected || phone) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) close();
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !event.defaultPrevented
+      )
+        close();
     };
     window.addEventListener("keydown", escape);
     return () => {
@@ -1284,6 +1289,7 @@ function LiveSurface({
             open({ kind: "plan" });
           }}
           onCopyLink={copy.copy}
+          decisionNotice={spaceBanner}
           notice={
             scene.offlineWithData && (
               <OfflineNotice onRetry={onRetry}>
@@ -1412,7 +1418,7 @@ function LiveSurface({
           }
         />
       )}
-      {!loading && spaceBanner}
+      {!loading && !scene.goalHref && spaceBanner}
       {!loading && copy.manual && (
         <div className={local.copyFallback} data-linked="">
           {copy.manual}

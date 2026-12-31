@@ -1,3 +1,4 @@
+import { personInitials } from "./person-initials";
 import type { Decorator } from "@storybook/react-vite";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -155,7 +156,7 @@ export function WaitingExample({
       ? undefined
       : {
           id: second ? "second" : "first",
-          actor: <Tile size="sm" letter={Array.from(name)[0] ?? ""} />,
+          actor: <Tile size="sm" letter={personInitials(name, 1)} />,
           lead: <>{subject} asks</>,
           title: worst ? longWord : request.title,
           short:

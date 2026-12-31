@@ -1,3 +1,8 @@
+import { personInitials } from "@lorebay/ui/person-initials";
+import {
+  OutcomeLine as WriteLine,
+  type WriteOutcome,
+} from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { followRouteLink } from "../../../shell/route-navigation";
@@ -369,7 +374,7 @@ function AgentFace({
       <Tile
         size={compact ? "xs" : "sm"}
         tone={widgetTint[actor?.tint ?? 1]}
-        letter={Array.from(bareName)[0] ?? ""}
+        letter={personInitials(bareName, 1)}
       />
       <span>
         {asks
@@ -498,6 +503,7 @@ export function WaitingContents({
   actor,
   first,
   refreshing,
+  decisionNotes,
   onAnswer,
   requestInboxHref,
   inboxHref,
@@ -516,6 +522,7 @@ export function WaitingContents({
   actor?: HomeContributor;
   first?: Request;
   refreshing?: ReadonlySet<string>;
+  decisionNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   onAnswer?: (
     request: Request,
     label: string,
@@ -741,6 +748,7 @@ export function WaitingContents({
                     <Icon icon={ChevronRight} />
                   </a>
                 ))}
+              <WriteLine outcome={decisionNotes?.[first.id]} />
               {showError && <p role="alert">{showError}</p>}
             </div>
           ) : (

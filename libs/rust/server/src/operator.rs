@@ -40,7 +40,9 @@ use uuid::Uuid;
 use crate::messages;
 
 mod message;
+mod record;
 pub(crate) use message::*;
+pub(crate) use record::*;
 
 /// Callback returning a Host's own export records for one account.
 /// Runs inside the export's read snapshot: do database-only work, and never include secrets,
@@ -558,50 +560,55 @@ pub(crate) async fn list_acts(
     }
     let lines: Vec<_> = acts
         .into_iter()
-        .map(|act| {
-            let mut line = format!(
-                "{} {} {} account={} by={} reason={}",
-                act.id,
-                act.state,
-                act.command,
-                act.account_id
-                    .map_or_else(|| "-".to_owned(), |id| id.to_string()),
-                act.by_name,
-                act.reason,
-            );
-            if let (Some(one), Some(two)) = (act.proof_one, act.proof_two) {
-                line.push_str(&format!(" proofs=[{one}, {two}]"));
-            }
-            if let Some(hash) = act.message_hash {
-                line.push_str(&message_audience(act.id, &hash, &recipients));
-            }
-            if let Some(org) = act.tenant_id {
-                line.push_str(&format!(" org={org}"));
-            }
-            if let Some(at) = act.wait_started_at {
-                line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
-            }
-            if let Some(at) = act.used_at {
-                line.push_str(&format!(" used_at={}", at.to_rfc3339()));
-            }
-            if let Some(by) = act.decided_by_name {
-                line.push_str(&format!(" decided_by={by}"));
-            }
-            if let Some(reason) = act.decided_reason {
-                line.push_str(&format!(" decided_reason={reason}"));
-            }
-            if let Some(at) = act.decided_at {
-                line.push_str(&format!(" decided_at={}", at.to_rfc3339()));
-            }
-            line.push_str(&format!(
-                " created={} updated={}",
-                act.created_at.to_rfc3339(),
-                act.updated_at.to_rfc3339(),
-            ));
-            line
-        })
+        .map(|act| format_act_line(act, &recipients))
         .collect();
     Ok(lines.join("\n"))
+}
+
+fn format_act_line(act: OperatorAct, recipients: &[OperatorActRecipientRow]) -> String {
+    let mut line = format!(
+        "{} {} {} account={} by={} reason={}",
+        act.id,
+        act.state,
+        act.command,
+        act.account_id
+            .map_or_else(|| "-".to_owned(), |id| id.to_string()),
+        act.by_name,
+        act.reason,
+    );
+    if let (Some(one), Some(two)) = (act.proof_one, act.proof_two) {
+        line.push_str(&format!(" proofs=[{one}, {two}]"));
+    }
+    if let (Some(kind), Some(id), Some(field)) = (act.target_kind, act.target_id, act.field) {
+        line.push_str(&format!(" target={kind}:{id} field={field}"));
+    }
+    if let Some(hash) = act.message_hash {
+        line.push_str(&message_audience(act.id, &hash, recipients));
+    }
+    if let Some(org) = act.tenant_id {
+        line.push_str(&format!(" org={org}"));
+    }
+    if let Some(at) = act.wait_started_at {
+        line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
+    }
+    if let Some(at) = act.used_at {
+        line.push_str(&format!(" used_at={}", at.to_rfc3339()));
+    }
+    if let Some(by) = act.decided_by_name {
+        line.push_str(&format!(" decided_by={by}"));
+    }
+    if let Some(reason) = act.decided_reason {
+        line.push_str(&format!(" decided_reason={reason}"));
+    }
+    if let Some(at) = act.decided_at {
+        line.push_str(&format!(" decided_at={}", at.to_rfc3339()));
+    }
+    line.push_str(&format!(
+        " created={} updated={}",
+        act.created_at.to_rfc3339(),
+        act.updated_at.to_rfc3339(),
+    ));
+    line
 }
 
 pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> Result<String> {

@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { Link2Off } from "lucide-react";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
@@ -117,7 +118,7 @@ function ResultByline({
         aria-hidden="true"
         className={css.resultAgentTile}
         size="sm"
-        letter={Array.from(bareName)[0] ?? ""}
+        letter={personInitials(bareName, 1)}
         tone={record?.tint && widgetTint[record.tint]}
       />
       <span>

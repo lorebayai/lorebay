@@ -159,6 +159,7 @@ export function DeletionStepUpView({
           <Field>
             <FieldLabel>{confirmation.confirmationLabel}</FieldLabel>
             <Input
+              dir={confirmation.inputMode === "email" ? "ltr" : "auto"}
               value={typed}
               onValueChange={setTyped}
               inputMode={confirmation.inputMode}

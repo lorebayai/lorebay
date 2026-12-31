@@ -164,7 +164,11 @@ function DesktopPane({
       className={styles.desktopPane}
       data-connection={variant === "connect" || undefined}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          !event.defaultPrevented
+        ) {
           event.stopPropagation();
           onClose();
         }

@@ -54,7 +54,7 @@ import {
 import { fetchAgentPrompt } from "./agent-prompt-read";
 import { ConnectAi } from "./connect-ai-client";
 import type { Connect } from "./connect-ai-data";
-import { networkResult } from "./network-result";
+import { useDecisionOutcomes } from "./request-held";
 import {
   clientHold,
   decisionIntent,
@@ -247,7 +247,7 @@ function MyAgentsClientInNamespace({
   const holdTimers = useRef(new Map<string, number>());
   const seededDecisions = useRef(new Set<string>());
   const heldDecisions = useRef(new Map<string, string>());
-  const decisionKeys = useRef(new Map<string, { sig: string; key: string }>());
+  const outcomes = useDecisionOutcomes(namespace.id);
   const scheduledHolds = useRef(new Map<string, string>());
   useEffect(
     () => () => {
@@ -582,29 +582,24 @@ function MyAgentsClientInNamespace({
     version: number,
     held?: string,
   ) => {
-    const sig = JSON.stringify({ kind: "undo", version, held });
-    const previous = decisionKeys.current.get(id);
-    const idempotencyKey =
-      previous?.sig === sig ? previous.key : newIdempotencyKey();
-    decisionKeys.current.set(id, { sig, key: idempotencyKey });
-    const undone = await networkResult(() =>
+    const idempotencyKey = newIdempotencyKey();
+    const undone = await outcomes.run(id, idempotencyKey, () =>
       sendDecision(
         model.writeTarget,
         { kind: "undo", version, held },
         idempotencyKey,
       ),
     );
-    if (undone.ok || undone.code !== "unavailable") {
-      decisionKeys.current.delete(id);
-    }
-    if (!undone.ok) {
+    if (undone && undone !== "accepted" && !undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
-    clearHoldTimer(id);
-    scheduledHolds.current.delete(id);
-    clearDecision(id);
+    if (undone === "accepted" || undone?.ok) {
+      clearHoldTimer(id);
+      scheduledHolds.current.delete(id);
+      clearDecision(id);
+    }
     void reloadAll();
   };
 
@@ -665,9 +660,6 @@ function MyAgentsClientInNamespace({
       return changed ? next : current;
     });
     seededDecisions.current = seededIds;
-    for (const id of holdKeys.keys()) {
-      decisionKeys.current.delete(id);
-    }
     for (const [id, key] of holdKeys) {
       if (scheduledHolds.current.get(id) === key) continue;
       const hold = held.get(id);
@@ -703,16 +695,13 @@ function MyAgentsClientInNamespace({
       model.status === "pending" ? heldDecisions.current.get(id) : undefined,
     );
     if (!intent) return;
-    const sig = JSON.stringify(intent);
-    const previous = decisionKeys.current.get(id);
-    const idempotencyKey =
-      previous?.sig === sig ? previous.key : newIdempotencyKey();
-    decisionKeys.current.set(id, { sig, key: idempotencyKey });
-    const result = await networkResult(() =>
+    const idempotencyKey = newIdempotencyKey();
+    const result = await outcomes.run(id, idempotencyKey, () =>
       sendDecision(model.writeTarget, intent, idempotencyKey),
     );
-    if (result.ok || result.code !== "unavailable") {
-      decisionKeys.current.delete(id);
+    if (!result || result === "accepted") {
+      void reloadAll();
+      return;
     }
     if (!result.ok) {
       setReceipt(refusalText(t, result) ?? requestUnavailable(t));
@@ -860,6 +849,8 @@ function MyAgentsClientInNamespace({
       joinFlow={joinFlow}
       canAnswer={canAnswer}
       decisions={decisions}
+      decisionNotes={outcomes.notes}
+      decisionLocks={outcomes.lost}
       onDecision={onDecision}
       onOpenHistory={onOpenHistory}
       actionsFor={(id) => {

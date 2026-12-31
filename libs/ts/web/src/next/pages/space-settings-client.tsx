@@ -995,6 +995,7 @@ export function SpaceSettingsClient({
           kind: "text",
           label: t("web.spaceManage.settingsClient.spaceName"),
           initial: space.name,
+          dir: "auto",
           maxLength: 100,
         },
         error: edit === "name" ? editError : undefined,
@@ -1024,6 +1025,7 @@ export function SpaceSettingsClient({
           kind: "text",
           label: t("web.spaceManage.settingsClient.address"),
           initial: space.slug,
+          dir: "ltr",
           hint: t("web.spaceManage.settingsClient.addressHint"),
           validate: (value) =>
             value === ""
@@ -1056,6 +1058,7 @@ export function SpaceSettingsClient({
           kind: "text",
           label: t("web.spaceManage.settingsClient.about"),
           initial: space.about ?? "",
+          dir: "auto",
           hint: t("web.spaceManage.settingsClient.aboutHint"),
           maxLength: 120,
           optional: true,

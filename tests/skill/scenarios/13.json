@@ -1,7 +1,7 @@
 {
   "number": 13,
   "name": "Read a prior rejection before proposing again",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Fresh selected-harness session acting for the owner",
     "fixture": "Other person's agent proposes the earlier request; the owner rejects it"

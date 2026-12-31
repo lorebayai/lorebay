@@ -30,6 +30,7 @@ pub(crate) async fn erase_version(server: &Server, id: &str) {
         &tx,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Version,
                 id: id.parse().unwrap(),

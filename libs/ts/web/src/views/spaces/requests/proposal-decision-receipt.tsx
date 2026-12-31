@@ -4,7 +4,6 @@ import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import {
   useEffect,
   useEffectEvent,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -52,7 +51,6 @@ export function ProposalDecisionReceipt({
     relay?.attribution ?? undefined,
   );
   const hold = target?.state === "held" ? target.hold : undefined;
-  const until = useRef<number | undefined>(undefined);
   const refresh = useEffectEvent(() => control?.refresh());
   const holdId = hold?.id;
   const remaining = hold
@@ -64,7 +62,6 @@ export function ProposalDecisionReceipt({
   }, [holdId, expired, keepHold]);
   useEffect(() => {
     if (!holdId || remaining === undefined) return;
-    until.current = Date.now() + remaining;
     const timer = setTimeout(
       () => {
         setExpired(holdId);
@@ -101,19 +98,14 @@ export function ProposalDecisionReceipt({
           data-not-me-proposal={proposalId}
           size={phone ? "touch" : "sm"}
           variant="secondary"
-          disabled={offline}
+          disabled={offline || control.locked?.(decision.requestId)}
           loading={pending}
           onClick={async () => {
             setFailure(undefined);
             setPending(true);
             try {
               setFailure(
-                await control.run(
-                  decision.requestId,
-                  proposalId,
-                  target,
-                  hold ? until.current : undefined,
-                ),
+                await control.run(decision.requestId, proposalId, target),
               );
             } finally {
               setPending(false);

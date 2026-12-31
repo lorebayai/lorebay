@@ -369,6 +369,7 @@ function PushPanel({
     if (
       !event.defaultPrevented &&
       event.key === "Escape" &&
+      !event.isComposing &&
       event.target === document.body
     )
       close();
@@ -507,6 +508,7 @@ function PushPanel({
             !open ||
             !inside ||
             event.key !== "Escape" ||
+            event.nativeEvent.isComposing ||
             event.defaultPrevented
           )
             return;

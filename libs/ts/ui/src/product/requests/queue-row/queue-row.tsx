@@ -127,7 +127,7 @@ export function QueueRow({
     variant === "compact" && minutes !== undefined && minutes >= 1440
       ? fmt.age(minutes, "words")
       : when;
-  const tileLetter = actor.initial ?? Array.from(actor.name.trim())[0] ?? "";
+  const tileLetter = actor.initial ?? personInitials(actor.name, 1);
   const content =
     variant === "compact" ? (
       <>

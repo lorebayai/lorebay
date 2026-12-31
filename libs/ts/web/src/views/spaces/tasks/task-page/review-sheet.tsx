@@ -23,9 +23,9 @@ import {
 } from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
-import { Input } from "@lorebay/ui/input";
+import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
@@ -115,6 +115,7 @@ export interface ReviewSheetBodyProps {
   pending?: boolean;
   readOnly?: boolean;
   error?: string;
+  decisionStatus?: WriteOutcome;
   phone?: boolean;
   /** Opened straight from "Ask for changes": show only the reason field and a quiet Decline link. */
   focusedChanges?: boolean;
@@ -176,6 +177,7 @@ export function ReviewSheetBody({
   pending = false,
   readOnly = false,
   error,
+  decisionStatus,
   phone = false,
   focusedChanges = false,
   onSubmit,
@@ -200,6 +202,14 @@ export function ReviewSheetBody({
     changeValue.text.trim() || duplicateKey.trim() || checkDrafts?.length,
   );
   const locked = readOnly || staleShown || Boolean(accepted);
+  function changeReviewText(text: string) {
+    onDraftChange({ ...draft, changes: { ...changeValue, text } });
+  }
+  const { composition, limitChange } = useScalarLimit(
+    changeValue.text,
+    2_000,
+    changeReviewText,
+  );
   const picked = locked
     ? pickedState
     : (pickedState === "accepted" && !mayAccept) ||
@@ -425,7 +435,7 @@ export function ReviewSheetBody({
               form={formId}
               variant={picked === "declined" ? "danger" : "primary"}
               size={phone ? "touch" : "lg"}
-              loading={pending}
+              loading={pending && !decisionStatus}
               disabled={!canSubmit}
               aria-describedby={blockedReason ? blockedId : undefined}
               className={css.submit}
@@ -509,6 +519,7 @@ export function ReviewSheetBody({
           )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
         <form
+          noValidate
           ref={formRef}
           id={formId}
           className={css.choices}
@@ -525,7 +536,7 @@ export function ReviewSheetBody({
                 className={css.phoneChangesTextarea}
                 dir="auto"
                 rows={4}
-                maxLength={2_000}
+                {...composition}
                 disabled={pending}
                 readOnly={locked}
                 aria-label={t("web.tasks.taskReview.whatShouldChange")}
@@ -533,13 +544,7 @@ export function ReviewSheetBody({
                 placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                 value={changeValue.text}
                 onChange={(event) => {
-                  onDraftChange({
-                    ...draft,
-                    changes: {
-                      ...changeValue,
-                      text: event.currentTarget.value,
-                    },
-                  });
+                  changeReviewText(limitChange(event.currentTarget.value));
                 }}
               />
               {smallPhoneChanges && (
@@ -549,7 +554,7 @@ export function ReviewSheetBody({
                     form={formId}
                     variant="primary"
                     size="touch"
-                    loading={pending}
+                    loading={pending && !decisionStatus}
                     disabled={!canSubmit}
                     aria-describedby={blockedReason ? blockedId : undefined}
                   >
@@ -745,8 +750,9 @@ export function ReviewSheetBody({
                             {t("web.tasks.taskReview.duplicateTaskKey")}
                           </FieldLabel>
                           <Input
+                            dir="ltr"
                             id={duplicateId}
-                            required
+                            aria-required
                             disabled={pending}
                             readOnly={locked}
                             placeholder={t(
@@ -773,9 +779,14 @@ export function ReviewSheetBody({
               />
             </RadioGroup>
           )}
-          {error && (
+          {(decisionStatus || error) && (
             <div className={css.error}>
-              <OutcomeLine outcome={{ kind: "refused", message: error }} />
+              <OutcomeLine
+                outcome={
+                  decisionStatus ??
+                  (error ? { kind: "refused", message: error } : undefined)
+                }
+              />
             </div>
           )}
         </form>
@@ -1052,6 +1063,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
       error={view.decisionError}
+      decisionStatus={view.verdictStatus}
       phone={view.phone}
       focusedChanges={view.verdictDialog === "changes"}
       onSubmit={view.decide}

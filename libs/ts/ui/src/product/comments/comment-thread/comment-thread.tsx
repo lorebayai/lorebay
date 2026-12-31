@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { bindViewport } from "@ui-sdk/core";
 import {
@@ -175,7 +176,7 @@ function AuthorAvatar({
   return (
     <Avatar size={size} aria-hidden="true">
       {author.imageUrl && <AvatarImage src={author.imageUrl} alt="" />}
-      <AvatarFallback>{Array.from(author.name.trim())[0]}</AvatarFallback>
+      <AvatarFallback>{personInitials(author.name, 1)}</AvatarFallback>
     </Avatar>
   );
 }
@@ -201,7 +202,7 @@ function CommentText({
 }) {
   const { text } = comment;
   return (
-    <p className={styles.text}>
+    <p dir="auto" className={styles.text}>
       {comment.mentions
         ? mentionContent(
             text,

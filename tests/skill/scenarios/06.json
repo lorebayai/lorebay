@@ -1,7 +1,7 @@
 {
   "number": 6,
   "name": "Update the result and read its history",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

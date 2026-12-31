@@ -178,7 +178,7 @@ function ActivityActorMark({
   size?: "row" | "card";
 }) {
   const trimmed = actor.name.trim();
-  const letter = actor.initial ?? Array.from(trimmed)[0] ?? "";
+  const letter = actor.initial ?? personInitials(trimmed, 1);
   const tileSize = size === "card" ? "lg" : "md";
   const tileClass = size === "card" ? css.cardTile : css.compactTile;
   const wrapClass = size === "card" ? css.cardMark : css.compactMark;
@@ -542,7 +542,9 @@ export function ActivityRow({
           {taskActivity || (
             <>
               <Sentence item={item} />
-              {extraNote.length > 0 && ` · ${extraNote.join(" · ")}`}
+              {item.text &&
+                extraNote.length > 0 &&
+                ` · ${extraNote.join(" · ")}`}
             </>
           )}
           {otherSpace && ` · ${otherSpace}`}
