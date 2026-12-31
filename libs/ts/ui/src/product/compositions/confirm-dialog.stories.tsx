@@ -191,6 +191,12 @@ function sample<T>(entry: T | undefined): T {
 
 const priya = sample(person("priya"));
 const jordan = sample(person("jordan"));
+const miles = sample(person("miles"));
+const largeTakeovers = [
+  jordan,
+  miles,
+  ...world.people.filter(({ id }) => id !== jordan.id && id !== miles.id),
+];
 const quill = sample(
   world.agents.find(({ sponsorId }) => sponsorId === priya.id),
 );
@@ -237,33 +243,42 @@ function Removal({
   example = "normal",
 }: Pick<ConfirmDialogProps, "presentation"> & {
   example?:
-    "normal" | "long" | "zero" | "refused" | "working" | "rtl" | "third-answer";
+    | "normal"
+    | "long"
+    | "large-count"
+    | "zero"
+    | "refused"
+    | "working"
+    | "rtl"
+    | "third-answer";
 }) {
   const narrow = usePhonePreference();
-  const long = example === "long";
+  const large = example === "large-count";
+  const long = example === "long" || large;
   const zero = example === "zero";
   const rtl = example === "rtl";
   const subject = long ? world.worstCase.long : priya;
   const name = rtl ? rtlSubject : subject.name;
   const first = firstName(name);
   const [refusal, setRefusal] = useState(false);
-  const people = (
-    long
-      ? [
-          jordan,
-          sample(person("miles")),
-          ...world.people.filter(
-            ({ id }) => id !== jordan.id && id !== "miles" && id !== subject.id,
-          ),
-        ]
-      : [jordan]
-  ).map(({ id, name }) => ({
+  const namedTakeovers = large
+    ? largeTakeovers
+    : long
+      ? [jordan, miles]
+      : [jordan];
+  const goalCounts = example === "long" ? [9, 3] : [];
+  const people = namedTakeovers.map(({ id, name }, index) => ({
     id,
     face: <Face name={name} />,
     text: rtl
       ? `${rtlRecipient} يتولى هدفين`
-      : `${firstName(name)} takes over 2 goals`,
+      : `${firstName(name)} takes over ${String(goalCounts[index] ?? 2)} goals`,
   }));
+  const extraPeople = large ? people.length - 3 : 2;
+  const extraTakeovers = large
+    ? "more people take over 2 goals each"
+    : "more take over 1 goal each";
+  const tasksCanceled = large ? 1284 : long ? 128 : 2;
   const closed = [
     counted(
       "spaces",
@@ -272,10 +287,18 @@ function Removal({
     ),
     counted(
       "tasks",
-      zero ? 0 : long ? 1284 : 2,
-      rtl ? "مهمات أُلغيت" : `tasks canceled. ${quill.name} stops`,
+      zero ? 0 : tasksCanceled,
+      rtl
+        ? "مهمات أُلغيت"
+        : example === "long"
+          ? "tasks canceled, 12 agents stop"
+          : `tasks canceled, ${quill.name} stops`,
     ),
-    counted("requests", zero ? 0 : 1, rtl ? "طلب سُحب" : "request withdrawn"),
+    counted(
+      "requests",
+      zero || example === "long" ? 0 : 1,
+      rtl ? "طلب سُحب" : "request withdrawn",
+    ),
   ];
   if (long) {
     closed.push({
@@ -304,7 +327,7 @@ function Removal({
           heading: `${quill.name} stops`,
           face: <AgentMark name={quill.name} harness={quill.harness} />,
           items: [
-            counted("tasks", long ? 1284 : 2, "tasks canceled"),
+            counted("tasks", tasksCanceled, "tasks canceled"),
             counted("requests", 1, "request withdrawn"),
             { id: "goal", text: "1 goal needs a new agent" },
           ],
@@ -369,9 +392,9 @@ function Removal({
                 long
                   ? {
                       id: "more",
-                      count: people.length - 3,
-                      text: "more people take over 2 goals each",
-                      sentence: `${String(people.length - 3)} more people take over 2 goals each`,
+                      count: extraPeople,
+                      text: extraTakeovers,
+                      sentence: `${String(extraPeople)} ${extraTakeovers}`,
                     }
                   : undefined
               }
@@ -458,11 +481,28 @@ export const RemovalOpenOnPhone: Story = {
 export const RemovalLongName: Story = {
   ...removal,
   render: () => <Removal example="long" />,
+  play: async ({ canvasElement }) => {
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+      "alertdialog",
+    );
+    await expect(
+      within(dialog).getByText("more take over 1 goal each", { exact: true }),
+    ).toBeVisible();
+  },
 };
 export const RemovalLongNameOnPhone: Story = {
-  ...removal,
+  ...RemovalLongName,
   globals: phone,
   render: () => <Removal presentation="sheet" example="long" />,
+};
+export const RemovalLargeCount: Story = {
+  ...removal,
+  render: () => <Removal example="large-count" />,
+};
+export const RemovalLargeCountOnPhone: Story = {
+  ...removal,
+  globals: phone,
+  render: () => <Removal presentation="sheet" example="large-count" />,
 };
 export const RemovalZero: Story = {
   ...removal,

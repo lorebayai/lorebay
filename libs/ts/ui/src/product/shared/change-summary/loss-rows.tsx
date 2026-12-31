@@ -73,11 +73,11 @@ export function TakeoverRows({
   overflow,
 }: {
   people: readonly TakeoverItem[];
-  /** A complete summary of the people beyond the first three. */
+  /** Counts the people summarized rather than shown individually. */
   overflow?: TakeoverOverflow;
 }) {
   if (!people.length) return null;
-  const remaining = people.length > visibleTakeovers ? overflow : undefined;
+  const remaining = overflow && overflow.count > 0 ? overflow : undefined;
 
   return (
     <ul className={styles.rows} role="list" data-takeover="">
