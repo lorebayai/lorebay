@@ -28,6 +28,7 @@ function Example({
   return (
     <main style={{ maxInlineSize: phone ? "390px" : "640px", margin: "auto" }}>
       <PageHeader title="Feed" />
+      <h2>Today</h2>
       <FeedEntry
         title={title}
         summary="Quill delivered 2 results · Crew launch"
