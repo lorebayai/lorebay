@@ -69,6 +69,7 @@ pub async fn get_goal(
                 let authorized =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let row = GoalRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_space_and_number(authorized.space.id, goal)
@@ -94,6 +95,7 @@ pub async fn get_goal_by_id(
             CallTarget::Object(TargetKind::Goal, id),
             async |handle| {
                 let row = GoalRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_id(id)
@@ -192,6 +194,7 @@ async fn own_goal_spaces(
     Ok(match caller.agent_id() {
         Some(agent) => {
             GoalPursuitRepository::builder()
+                .token_space(caller.token_space())
                 .connection(tx)
                 .build()
                 .namespace_spaces(tenant, person, agent)
@@ -199,6 +202,7 @@ async fn own_goal_spaces(
         }
         None => {
             GoalRepository::builder()
+                .token_space(caller.token_space())
                 .connection(tx)
                 .build()
                 .namespace_spaces(tenant, person)
@@ -332,6 +336,7 @@ async fn goal_work(
     let snapshot =
         TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .snapshot(Some(snapshot))
         .build();
@@ -351,6 +356,7 @@ async fn goal_work(
         })
         .collect();
     let questions = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .open_questions_for_goal(goal.id, db_now, shown)
@@ -619,6 +625,7 @@ async fn no_agent(
         return Ok(None);
     }
     let agents = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .active_agents_for_sponsor(space.space.id, require_stored_id(caller.person_id())?)
@@ -799,6 +806,7 @@ async fn pursuer_filter(
         Reference::Name(_) => {}
     }
     let active: HashSet<Uuid> = GoalPursuitRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .active_agent_ids(spaces)

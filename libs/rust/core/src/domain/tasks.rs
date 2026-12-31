@@ -1282,6 +1282,7 @@ async fn save_checkpoint_and_result(
     active.latest_checkpoint_at = Set(Some(stored_time(time)?));
     active.checkpoint_count = Set(next_count);
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(transaction)
         .build()
         .update(active.reset_all())
@@ -1333,7 +1334,7 @@ pub async fn change_task(
         return task_write_response(write, caller, task, removed).await;
     }
     let old_goal = task.goal_id;
-    let (task, goal_change) = save_changed_task(write, &task, changed).await?;
+    let (task, goal_change) = save_changed_task(write, caller, &task, changed).await?;
     let task = if action == TaskAction::File {
         task
     } else {
@@ -1357,6 +1358,7 @@ pub async fn change_task(
 
 async fn save_changed_task(
     write: &Write<'_>,
+    caller: &Caller,
     before: &task::Model,
     changed: task::Model,
 ) -> Result<(task::Model, BTreeMap<String, serde_json::Value>), TaskError> {
@@ -1371,6 +1373,7 @@ async fn save_changed_task(
     let goal_or_group_changed = (before.goal_id, goal_state_group(&before.state)?)
         != (changed.goal_id, goal_state_group(&changed.state)?);
     let saved = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .update(changed.into_active_model().reset_all())
@@ -1800,12 +1803,9 @@ pub async fn list_namespace_tasks(
     state
         .run_read(caller, LIST_TASKS, CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
-            let agent_id = if caller.is_agent() {
-                Some(require_stored_id(caller.agent()?)?)
-            } else {
-                None
-            };
+            let agent_id = caller.agent_id();
             let query = NamespaceTaskQuery::builder()
+                .token_space(caller.token_space())
                 .tenant_id(caller.tenant_id.as_str())
                 .person_id(caller.person_id())
                 .agent_id(agent_id)
@@ -2314,6 +2314,7 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
         models.push(model);
     }
     let mut tasks = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .insert_many(models)
@@ -2374,7 +2375,7 @@ async fn create_new_task(
     if matches!(creation, TaskCreation::Started(_)) {
         apply_started_lease(&mut model, now, write.task_settings().claim_lease)?;
     }
-    let task = insert_created_task(write, model).await?;
+    let task = insert_created_task(write, caller, model).await?;
     insert_links(write, &task, (&blockers, &entries)).await?;
     write.record(
         creation.operation(),
@@ -2383,19 +2384,19 @@ async fn create_new_task(
     );
     super::goals::refresh_task_goals(write, from_ref(&task)).await?;
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
-    let mut created = CreatedTask::from_model(
-        (task, parent, goal.map(TaskGoal::from)),
-        write.state().settings(),
-    );
+    let goal = goal.map(TaskGoal::from);
+    let mut created = CreatedTask::from_model((task, parent, goal), write.state().settings());
     created.removed = sanitizer.into_removals();
     Ok(created)
 }
 
 async fn insert_created_task(
     write: &Write<'_>,
+    caller: &Caller,
     model: task::ActiveModel,
 ) -> Result<task::Model, TaskError> {
     let task = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .insert(model)
@@ -2588,6 +2589,7 @@ pub(super) async fn parents_for(
         let ids: Vec<_> = missing.into_iter().collect();
         rows.extend(
             TaskRepository::builder()
+                .token_space(caller.and_then(Caller::token_space))
                 .connection(handle.transaction())
                 .build()
                 .by_ids(&ids)
@@ -2756,7 +2758,8 @@ async fn read_full_task(
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
     let goals = goal_references(&goal_rows);
-    let (holding, open_result, latest_offer) = load_full_task_requests(tx, &task, db_now).await?;
+    let (holding, open_result, latest_offer) =
+        load_full_task_requests(tx, caller, &task, db_now).await?;
     let refs = FullTaskRequestRefs::builder()
         .holding(holding.as_slice())
         .open_result(open_result.as_ref())
@@ -2838,6 +2841,7 @@ async fn load_full_task_extras(
 
 async fn load_full_task_requests(
     tx: &DatabaseTransaction,
+    caller: &Caller,
     task: &task::Model,
     db_now: chrono::DateTime<chrono::Utc>,
 ) -> Result<
@@ -2849,6 +2853,7 @@ async fn load_full_task_requests(
     TaskError,
 > {
     let holding = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .effective_open_for_tasks(&[task.id], db_now)
@@ -3809,6 +3814,7 @@ pub(super) async fn namespace_task_spaces(
     query: &NamespaceTaskQuery<'_>,
 ) -> Result<Vec<Uuid>, TaskError> {
     let candidates = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .namespace_spaces(query)
@@ -4116,6 +4122,7 @@ pub(super) async fn settle_task_requests(
         .map_err(anyhow::Error::from)?;
     }
     TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .by_id(&task.id.to_string())

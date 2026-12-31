@@ -44,18 +44,23 @@ export const onlyOwnerOf = [
   },
 ];
 
-export const onlyOwnerOrgs: readonly DeletionRefusalOrg[] = [
-  {
-    id: world.org.id,
-    slug: world.org.slug,
-    name: world.org.name,
-  },
-  {
-    id: "org-demo-northwind",
-    slug: world.worstCase.org.slug,
-    name: world.worstCase.org.name,
-  },
-];
+export const deletionRefusalSample = {
+  sentence: "The server’s rule holds back account deletion.",
+  orgs: [
+    {
+      id: world.org.id,
+      slug: world.org.slug,
+      name: world.org.name,
+      only_member: false,
+    },
+    {
+      id: "org-demo-northwind",
+      slug: world.worstCase.org.slug,
+      name: world.worstCase.org.name,
+      only_member: true,
+    },
+  ] satisfies [DeletionRefusalOrg, DeletionRefusalOrg],
+};
 
 export const changedEmail = "elena.ortiz@rowanfield.example";
 
@@ -164,6 +169,4 @@ export function deletionSample(
 
 export const deletionStepUpSample = {
   mismatch: `Type ${profileAccount.email || profileAccount.username} to delete your account.`,
-  refusal:
-    "Your account comes from this server's users file, so it can't be deleted here.",
 };
