@@ -445,11 +445,13 @@ async fn build_pursued_goal(
         None => (None, None),
     };
     let bearings = bearings((tx, state, caller), &goal).await?;
+    let outline = super::outline::for_pursuit((tx, state, caller), &row, space).await?;
     Ok(PursuedGoal {
         goal,
         plan,
         say,
         bearings,
+        outline,
     })
 }
 

@@ -1466,7 +1466,7 @@ async fn pursuit_write(
         lines.extend(verifier_lines(&body));
     }
     if verb == "pursue" {
-        if let Some(text) = body["bearings"]["text"].as_str() {
+        if let Some(text) = body["outline"]["text"].as_str() {
             lines.extend(text.lines().map(str::to_owned));
         }
         if let Some(progress) = body["plan"]["progress_words"].as_str() {
