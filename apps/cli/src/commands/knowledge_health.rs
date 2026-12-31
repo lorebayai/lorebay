@@ -61,7 +61,7 @@ pub(super) async fn health(
 pub(super) async fn reads(store: &Store, supplied: Option<&str>) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let url = space.path(&[KNOWLEDGE_GROUP, "health", "reads"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &url, None)
         .await?;
     Ok(render_reads(body))
