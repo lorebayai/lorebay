@@ -87,7 +87,8 @@ pub(crate) async fn offer_goals_in(
         false,
     )
     .await?;
-    let (sorted, goal_ids) = sort_unique_offer_goals(offers)?;
+    let sorted = sort_unique_offer_goals(offers)?;
+    let goal_ids: Vec<Uuid> = sorted.iter().map(|(goal_id, _)| *goal_id).collect();
     let goals = load_and_check_offer_goals(write, caller, &space, &goal_ids).await?;
     validate_offer_recipients(write.transaction(), caller, &space, &sorted).await?;
     for &(goal_id, to) in &sorted {
@@ -110,13 +111,10 @@ pub(crate) async fn offer_goals_in(
     open_offers(write, caller, &space, prepared).await
 }
 
-fn sort_unique_offer_goals(
-    offers: &[(Uuid, Uuid)],
-) -> Result<(Vec<(Uuid, Uuid)>, Vec<Uuid>), GoalError> {
+fn sort_unique_offer_goals(offers: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>, GoalError> {
     let mut sorted = offers.to_vec();
     sorted.sort_by_key(|(goal_id, _)| *goal_id);
     let mut seen = HashSet::with_capacity(sorted.len());
-    let mut goal_ids = Vec::with_capacity(sorted.len());
     for &(goal_id, _) in &sorted {
         if !seen.insert(goal_id) {
             return Err(GoalError::OfferNotAllowed(message!(
@@ -124,9 +122,8 @@ fn sort_unique_offer_goals(
                 "goal-offer-already-open"
             )));
         }
-        goal_ids.push(goal_id);
     }
-    Ok((sorted, goal_ids))
+    Ok(sorted)
 }
 
 async fn load_and_check_offer_goals(
