@@ -39,7 +39,7 @@ import {
 } from "../../server/address";
 import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
-import { readFrameTimeZone } from "../../server/frame";
+import { readAllSpaces, readFrameTimeZone } from "../../server/frame";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { inboxNavigation } from "../../server/gate";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
@@ -283,17 +283,23 @@ export async function refreshInbox(
   "use server";
 
   return actionResult(async () => {
-    await authorize(scope);
+    const { namespace } = await authorize(scope);
     const cursor =
       typeof relayedCursor === "string" && relayedCursor
         ? relayedCursor
         : undefined;
-    return readInbox(
-      scope.namespaceId,
-      scope.namespaceId,
-      inboxFilters.parse(filters),
-      cursor,
-    );
+    const [data, spaces] = await Promise.all([
+      readInbox(
+        scope.namespaceId,
+        scope.namespaceId,
+        inboxFilters.parse(filters),
+        cursor,
+      ),
+      namespace.permissions.includes("read_content")
+        ? readAllSpaces(scope.namespaceId)
+        : [],
+    ]);
+    return { ...data, readableSpaces: spaces.map(({ id }) => id) };
   });
 }
 

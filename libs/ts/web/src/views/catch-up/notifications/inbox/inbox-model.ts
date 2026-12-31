@@ -179,6 +179,7 @@ interface InboxContentProps {
   heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   /** Requests where a reply was lost: their written words may be recorded. */
   lostReplies?: ReadonlySet<string>;
+  canReadSpace?: (space: { id: string }) => boolean;
   alsoDecide?: readonly Request[];
   chatHints?: Readonly<Record<string, string | undefined>>;
   management?: Readonly<

@@ -84,7 +84,7 @@ test("web/catch-up/inbox: held Not me rows stay held across reload, selection, a
     await expect(undoButton(requestRow)).toBeHidden();
     await expect(noticeRow).not.toContainText(/taken back/iu);
     await expect(requestRow).not.toContainText(/taken back/iu);
-    await expect(requestRow).toContainText("Ship it");
+    await expect(requestRow).toContainText("Answered");
     await expect(noticeRow).toContainText("recorded your answer");
   });
 
