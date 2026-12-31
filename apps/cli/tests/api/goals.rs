@@ -1425,7 +1425,6 @@ async fn goal_change_proposal_waits_for_request_approval() {
     )
     .await;
     assert_eq!(goal["terms"]["version"], 1);
-    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
     let unseen = goal_command(&server, &space, "approve", &["--json"]).await;
     assert_eq!(unseen.status.code(), Some(2));
     let problem: Value = serde_json::from_slice(&unseen.stderr).unwrap();
@@ -1440,18 +1439,7 @@ async fn goal_change_proposal_waits_for_request_approval() {
         get(&server, &format!("{}/goals/G-1", space_path(&space))).await["terms"]["version"],
         1
     );
-    let mark = problem["preview"]["approval_version"].as_str().unwrap();
-    let approved = server
-        .run(&[
-            "request",
-            "approve",
-            key,
-            "--space",
-            &space,
-            "--version",
-            mark,
-        ])
-        .await;
+    let approved = goal_command(&server, &space, "approve", &[]).await;
     assert_success(&approved);
     let text = String::from_utf8_lossy(&approved.stdout);
     assert!(
@@ -1512,6 +1500,20 @@ async fn goal_approval_refuses_a_replacement_with_the_same_version() {
         get(&server, &format!("{}/goals/G-1", space_path(&space))).await["terms"]["version"],
         1
     );
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    let mark = problem["preview"]["approval_version"].as_str().unwrap();
+    let approved = server
+        .run(&[
+            "request",
+            "approve",
+            id,
+            "--space",
+            &space,
+            "--version",
+            mark,
+        ])
+        .await;
+    assert_success(&approved);
 }
 
 #[tokio::test]
