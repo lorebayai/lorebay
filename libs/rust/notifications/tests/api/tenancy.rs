@@ -4,12 +4,13 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_database::Database;
-use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
+use lorebay_notifications::{EmailRule, TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use crate::delivery::{TEST_ADDRESS, queue_mail};
@@ -766,4 +767,100 @@ fn assert_check_error<T: Debug>(result: Result<T, DbErr>, constraint: &str) {
         matches!(&result, Err(error) if error.to_string().contains(constraint)),
         "expected CHECK constraint {constraint}, got {result:?}"
     );
+}
+
+#[test]
+fn former_owner_returned_and_org_rejoined_render_expected_lines() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let (tenant, actor, person, space) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let mut context = render_context()?;
+    context.web_base = Some(Url::parse("https://lorebay.example.com")?);
+    context
+        .space_paths
+        .insert(space, "acme/annual-plans".into());
+    context.names = BTreeMap::from([
+        (tenant, named("Acme")),
+        (actor, named("Sam")),
+        (person, named("Ana Ruiz")),
+        (space, named("Annual plans")),
+    ]);
+    let returned = registry
+        .types_for("member.former_owner_returned", 1)
+        .context("missing former_owner_returned type")?;
+    let mut event = tenancy_moment(
+        "member.former_owner_returned",
+        "AddMember",
+        tenant,
+        Some(actor),
+        json!({}),
+    )?;
+    event.refs.space_id = Some(space);
+    event.refs.record = Some(RecordRef::builder().kind("person").id(person).build());
+    event.recipients = vec![actor];
+    let fields = returned.handler.fields(&event).context("missing fields")?;
+    let rendered = in_english(
+        registry
+            .render(&returned.key, &fields, &context)
+            .context("render")?,
+    );
+    assert_eq!(
+        rendered.lines,
+        vec![
+            verbatim("Ana Ruiz is back"),
+            verbatim("They owned Annual plans before they left."),
+        ]
+    );
+    let action = rendered
+        .action
+        .and_then(|a| a.link)
+        .context("missing link")?;
+    assert_eq!(
+        action.url.as_str(),
+        "https://lorebay.example.com/acme/annual-plans/members"
+    );
+    assert_eq!(action.label.english(), "Open Members");
+    assert!(matches!(returned.email, EmailRule::Never));
+
+    let added = registry
+        .types_for("person.added", 1)
+        .context("missing person.added")?;
+    let mut rejoined = tenancy_moment(
+        "person.added",
+        "AddPerson",
+        tenant,
+        Some(actor),
+        json!({"returning": true}),
+    )?;
+    rejoined.recipients = vec![person];
+    let rfields = added.handler.fields(&rejoined).context("rejoined fields")?;
+    assert_eq!(
+        in_english(
+            registry
+                .render(&added.key, &rfields, &context)
+                .context("rejoin render")?
+        )
+        .lines,
+        vec![
+            verbatim("You were added to Acme by Sam"),
+            verbatim("Owned a private space before? Its Owner can add you back."),
+        ]
+    );
+    let mut self_rejoin = rejoined;
+    self_rejoin.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(person)
+            .channel(ActorChannel::WebApi)
+            .build(),
+    );
+    assert!(
+        added.handler.fields(&self_rejoin).is_none(),
+        "setup-link self-rejoin stays silent"
+    );
+    Ok(())
 }

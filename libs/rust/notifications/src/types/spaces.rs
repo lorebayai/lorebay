@@ -18,6 +18,7 @@ use crate::zone::zoned_time;
 
 pub(crate) const SPACES_ADDED: &str = "spaces.added";
 pub(crate) const SPACES_ARCHIVED: &str = "spaces.archived";
+pub(crate) const SPACES_FORMER_OWNER_RETURNED: &str = "spaces.former_owner_returned";
 pub(crate) const SPACES_GOALS_RECEIVED: &str = "spaces.goals_received";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
 pub(crate) const SPACES_REQUESTS_RECEIVED: &str = "spaces.requests_received";
@@ -29,13 +30,18 @@ const PASSED_REQUESTS: &str = "passed_requests";
 const PERSON_ID: &str = "person_id";
 const ROLE: &str = "role";
 
-pub(super) fn types() -> [NotificationType; 6] {
+pub(super) fn types() -> [NotificationType; 7] {
     [
         (SPACES_ADDED, &["member.added"][..], SpaceNotice::Added),
         (
             SPACES_ARCHIVED,
             &["space.archived"][..],
             SpaceNotice::Archived,
+        ),
+        (
+            SPACES_FORMER_OWNER_RETURNED,
+            &["member.former_owner_returned"][..],
+            SpaceNotice::FormerOwnerReturned,
         ),
         (
             SPACES_REMOVED,
@@ -108,6 +114,7 @@ enum SpaceNotice {
     Added,
     Archived,
     Changed,
+    FormerOwnerReturned,
     GoalsReceived,
     Removed,
     RequestsReceived,
@@ -145,6 +152,9 @@ impl TypeHandler for SpaceNotice {
         } else if let Some(role) = role {
             fields.insert(ROLE.into(), json!(role));
         }
+        if *self == Self::FormerOwnerReturned {
+            fields.insert(PERSON_ID.into(), json!(moments::person(event)?));
+        }
         if *self == Self::GoalsReceived {
             fields.insert(CAUSE.into(), json!(cause?));
             fields.insert(PERSON_ID.into(), event.metadata.get("from")?.clone());
@@ -175,7 +185,9 @@ impl TypeHandler for SpaceNotice {
                 && person.is_some()
                 && person == moments::actor_person(event))
             .then(BTreeSet::new),
-            Self::Archived | Self::Changed | Self::GoalsReceived => None,
+            Self::Archived | Self::Changed | Self::FormerOwnerReturned | Self::GoalsReceived => {
+                None
+            }
             Self::RequestsReceived => Some(passed_request_recipients(event)),
             Self::Removed => {
                 if event.metadata.get(CAUSE).and_then(Value::as_str) == Some("person_removed") {
@@ -218,6 +230,9 @@ impl TypeHandler for SpaceNotice {
                     space = space,
                 );
                 Some(RenderedText::sentence(words, Action::button(link)))
+            }
+            Self::FormerOwnerReturned => {
+                render_former_owner_returned(fields, context, (space_id, space))
             }
             Self::Removed => render_removed(fields, context, (space_id, space), actor_id),
             Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
@@ -285,6 +300,36 @@ fn changed_role(role: &str, space: MessageValue, actor: Option<MessageValue>) ->
 
 /// An ID and its current display name.
 pub(crate) type Named = (Uuid, MessageValue);
+
+fn render_former_owner_returned(
+    fields: &Fields,
+    context: &RenderContext,
+    (space_id, space): (Uuid, MessageValue),
+) -> Option<RenderedText> {
+    let missing = message!(messages, "notifications-former-member");
+    let person = context.name_or(fields.uuid(PERSON_ID), missing);
+    let subject = message!(
+        messages,
+        "notifications-space-former-owner-returned-subject",
+        person = person,
+    );
+    let detail = message!(
+        messages,
+        "notifications-space-former-owner-returned-line",
+        space = space,
+    );
+    let link = context.space_page(
+        space_id,
+        "/members",
+        message!(messages, "notifications-open-members"),
+    );
+    Some(RenderedText {
+        subject: subject.clone(),
+        preheader: None,
+        lines: vec![subject, detail],
+        action: Action::button(link),
+    })
+}
 
 fn render_goals_received(
     fields: &Fields,
