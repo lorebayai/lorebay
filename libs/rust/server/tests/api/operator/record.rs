@@ -7,7 +7,9 @@ use lorebay_auth::{
     change_account_stop, create_org, erase_operator_record, finish_record_erase_notice,
     operator_act_recipients,
 };
-use lorebay_core::{ActorChannel, TaskTarget, TenantDetails, TenantSlug, delete_task, resolve_operator_record};
+use lorebay_core::{
+    ActorChannel, TaskTarget, TenantDetails, TenantSlug, delete_task, resolve_operator_record,
+};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_testkit::MailStub;
