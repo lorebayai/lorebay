@@ -110,6 +110,7 @@ import {
   customFolderPathSegments,
   draftChanges,
   hasDraftChanges,
+  sameFolderPaths,
   rebaseDraft,
   removeInterruption,
   removeTargetMatches,
@@ -152,6 +153,7 @@ import {
 } from "../../views/spaces/knowledge/library/model";
 import { FocusedReview } from "../../views/spaces/knowledge/review/focused-review";
 import { previewLibrary } from "../../views/spaces/knowledge/review/review-preview";
+import { ruleImpact as proposalRuleImpact } from "../../views/spaces/knowledge/review/rule-confirmation";
 import {
   changeRevision,
   knowledgeRootName,
@@ -429,11 +431,45 @@ function editorFolders(
   { base, proposal }: EditorSession,
 ) {
   const path = base.folderPath;
-  return !proposal ||
-    !path ||
-    options.some((option) => option.path.join("/") === path.join("/"))
-    ? options
-    : [...options, { path, label: base.folder }];
+  if (!proposal || !path) return options;
+  const found = options.findIndex((option) =>
+    sameFolderPaths(option.path, path, true),
+  );
+  if (found < 0) return [...options, { path, label: base.folder }];
+  // Paths differing only in case are one folder; the picker selects by the proposal's spelling.
+  return options.map((option, index) =>
+    index === found ? { ...option, path } : option,
+  );
+}
+
+/** The proposal as approved with the decider's text, for the settled preview. */
+function withEdit(
+  proposal: ReviewProposal,
+  changeId: string,
+  draft: Draft,
+  edit: NonNullable<Parameters<typeof approveProposalAction>[0]["edit"]>,
+): ReviewProposal {
+  const changes = proposal.changes.map((change) =>
+    change.id === changeId
+      ? {
+          ...change,
+          ...(edit.name ? { name: edit.name, title: edit.name } : {}),
+          ...(edit.summary !== undefined ? { summary: edit.summary } : {}),
+          ...(edit.content !== undefined
+            ? {
+                before: change.editable?.inForce.body ?? change.before,
+                after: edit.content,
+                body: edit.content,
+                textUnchanged: undefined,
+              }
+            : {}),
+          ...(edit.path && change.destinationPath
+            ? { destinationPath: draft.folderPath }
+            : {}),
+        }
+      : change,
+  );
+  return { ...proposal, changes };
 }
 
 const maxRecoveryPathAttempts = 10;
@@ -954,6 +990,27 @@ function KnowledgeWorkspace({
     review?.proposals.flatMap((proposal) => proposal.changes) ?? [];
   const proposedChange = proposedChanges.find(
     (change) => change.id === editor?.proposal?.changeId,
+  );
+  const editedBody = editor?.proposal && editor.draft.body;
+  const editedRuleLimit = useMemo(
+    () =>
+      proposedChange && editedBody !== undefined
+        ? proposalRuleImpact(
+            t,
+            format,
+            { entries: availableEntries, ruleLimit: review?.ruleLimit },
+            proposedChange,
+            editedBody,
+          )
+        : undefined,
+    [
+      t,
+      format,
+      availableEntries,
+      review?.ruleLimit,
+      proposedChange,
+      editedBody,
+    ],
   );
   // The proposal as it reads now, when it moved on from the text being edited.
   const revised =
@@ -2147,11 +2204,17 @@ function KnowledgeWorkspace({
     );
     const decided = proposal?.changes.find((change) => change.id === changeId);
     if (proposal && decided) {
-      keepDecided(proposal, changeId, {
-        kind: "approved",
-        edited: changes.edit ? true : undefined,
-        revision: changeRevision(decided),
-      });
+      keepDecided(
+        changes.edit
+          ? withEdit(proposal, changeId, draft, changes.edit)
+          : proposal,
+        changeId,
+        {
+          kind: "approved",
+          edited: changes.edit ? true : undefined,
+          revision: changeRevision(decided),
+        },
+      );
     }
     leaveEditorFor(() => {
       setReceipt(warning);
@@ -2261,10 +2324,11 @@ function KnowledgeWorkspace({
               JSON.stringify(proposalChanges(t, editor.draft, editor.base)),
             ),
             verb: t(
-              editor.draft.rule
+              editor.draft.rule || editor.proposal.inForce.rule
                 ? "web.library.confirm.continueApproval"
                 : "web.library.confirm.approve",
             ),
+            limit: editedRuleLimit,
           }
         }
         version={
@@ -3568,8 +3632,9 @@ function KnowledgeWorkspace({
         decisions={mergedDecisions}
         otherWaits={review.otherWaits}
         phone={phone}
-        initial={focusedRequestKey}
-        initialChangeId={linkedChange?.id}
+        // The editor takes the review's place; closing it comes back to the change that was open.
+        initial={reviewSelection?.proposalId ?? focusedRequestKey}
+        initialChangeId={reviewSelection?.changeId ?? linkedChange?.id}
         onActiveChange={(selection) => {
           leaveProposalComments(selection?.proposalId, selection?.changeId);
           setReviewSelection(selection ?? null);
@@ -3961,6 +4026,7 @@ function KnowledgeWorkspace({
                     creating={editor.creating}
                     contributor={contributor && !editor.proposal}
                     allowUnchanged={editor.proposal?.edited}
+                    focusTitle={Boolean(editor.proposal)}
                     blocked={blocked}
                     // TODO(#706): the write actions don't send the file.
                     canAttach={false}
@@ -3973,7 +4039,7 @@ function KnowledgeWorkspace({
                         ? {
                             latest: revisedRead,
                             date: proposedChange.revisedAt
-                              ? format.date(proposedChange.revisedAt, today)
+                              ? format.monthDay(proposedChange.revisedAt)
                               : "",
                             heading: t("web.library.confirm.proposalChanged"),
                             unchanged: t(

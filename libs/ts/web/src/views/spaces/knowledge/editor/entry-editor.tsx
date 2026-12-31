@@ -960,10 +960,13 @@ export function EntryEditor({
           refuse(t("web.library.editor.chooseFolder"));
           return;
         }
-        const intendedSlug = slugifyKnowledgeSegment(draft.name);
+        // A proposed entry keeps the path it was proposed at, whatever its title.
+        const intendedSlug =
+          initial.path?.split("/").at(-1)?.toLowerCase() ??
+          slugifyKnowledgeSegment(draft.name);
         if (
           !skipDuplicateCheck &&
-          (creating || !sameEntryPath(draft, initial)) &&
+          ((creating && !initial.path) || !sameEntryPath(draft, initial)) &&
           entries.some(({ id, name, slug, canonicalPath }) => {
             if (
               sameEntryPath(

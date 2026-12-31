@@ -937,7 +937,15 @@ export async function readKnowledgeReviewData({
         item.action === "create" ? "" : (baseEntry?.summary ?? "");
       const summary = item.new_summary ?? undefined;
       const content = item.new_content ?? baseEntry?.content;
+      // The read names a proposal's file changes only in its difference lines.
+      const changesFiles = req.words?.proposals
+        ?.find(({ id }) => id === item.id)
+        ?.difference.some((line) =>
+          /^(Attaches|Removes) (?!summary$)/.test(line),
+        );
       const editable =
+        !changesFiles &&
+        !hasOp(item.decisions, "dismiss_knowledge") &&
         item.status === "pending" &&
         !item.outdated &&
         item.hash &&

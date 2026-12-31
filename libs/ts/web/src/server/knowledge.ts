@@ -771,6 +771,11 @@ async function resolveEntryAddress(
             reads,
             item === chosenItem ? deletionFallback : undefined,
           );
+          const editor = item.erased ? undefined : item.provenance.edited_by;
+          if (editor)
+            mapped.editedBy = t("web.knowledgeServer.server.editedBy", {
+              name: editor.name,
+            });
           const info = versionDates[idx];
           if (info && (dateCounts.get(info.day) ?? 0) > 1) {
             const fmt = formats(locale, timeZone);

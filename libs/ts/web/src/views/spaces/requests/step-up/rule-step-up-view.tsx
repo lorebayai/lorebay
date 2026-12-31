@@ -399,7 +399,7 @@ export function RuleStepUpView({
                       <>
                         {t("web.requestStepUp.dialog.heldEditNotice")}{" "}
                         {change.editHref && (
-                          <Link href={change.editHref}>
+                          <Link variant="prose" href={change.editHref}>
                             {t("web.requestStepUp.dialog.changeMyEdits")}
                           </Link>
                         )}

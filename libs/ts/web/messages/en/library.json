@@ -245,6 +245,7 @@
     "openProposal": "Open {request}",
     "close": "Close",
     "reviewEdits": "Review my edits",
+    "ruleChange": "{rule, select, becomes {Becomes a Rule.} other {No longer a Rule.}}",
     "approve": "Approve",
     "continueApproval": "Continue to approval",
     "proposalChanged": "The proposed change changed since you opened it",

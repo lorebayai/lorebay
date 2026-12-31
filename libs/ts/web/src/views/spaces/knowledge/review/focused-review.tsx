@@ -242,15 +242,18 @@ export function FocusedReview({
   const format = useFormats();
   const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
   // An entry edit keeps the revision and can leave a move's words alone; only the hash moves.
+  // A change approved with the reader's own edit reads as they wrote it, without asking.
   const texts = (of: Proposal) =>
     JSON.stringify(
-      of.changes.map((change) => [
-        changeRevision(change),
-        change.hash,
-        change.summary,
-        change.before,
-        change.after,
-      ]),
+      of.changes
+        .filter((change) => !allDecisions[change.id]?.edited)
+        .map((change) => [
+          changeRevision(change),
+          change.hash,
+          change.summary,
+          change.before,
+          change.after,
+        ]),
     );
   const revisedSince = latestProposal.changes
     .flatMap((change) => change.revisedAt ?? [])
@@ -973,7 +976,7 @@ export function FocusedReview({
     }
   }
 
-  const editable =
+  const actionable =
     !!current &&
     pendingIds.has(current.id) &&
     !viewer &&
@@ -982,7 +985,9 @@ export function FocusedReview({
     !reversing &&
     !confirmation &&
     !proposal.erasure &&
-    !(proposal.condition === "revised" && !isViewed(current.id)) &&
+    !(proposal.condition === "revised" && !isViewed(current.id));
+  const editable =
+    actionable &&
     canEditChange(current, {
       editOnApprove,
       ownParty,
@@ -990,11 +995,7 @@ export function FocusedReview({
       folders: context.folders,
     });
   const editInPage =
-    onEditFirst &&
-    current?.editable &&
-    pendingIds.has(current.id) &&
-    !writesClosed &&
-    !confirmation
+    actionable && onEditFirst && current.editable
       ? () => {
           onEditFirst(current.id);
         }
@@ -1734,9 +1735,9 @@ export function FocusedReview({
   const notices = (
     <>
       {current.edited && pendingIds.has(current.id) && (
-        <p className={css.outcome} role="status">
+        <Notice tone="info" role="status">
           {t("web.knowledge.reviewActions.heldEdit")}
-        </p>
+        </Notice>
       )}
       {!held && revisedSince && pending.length > 0 && (
         <p className={css.outcome}>
