@@ -991,7 +991,10 @@ function KnowledgeWorkspace({
   const proposedChange = proposedChanges.find(
     (change) => change.id === editor?.proposal?.changeId,
   );
-  const editedBody = editor?.proposal && editor.draft.body;
+  const editedBody =
+    editor?.proposal && (editor.draft.rule || editor.proposal.inForce.rule)
+      ? editor.draft.body
+      : undefined;
   const editedRuleLimit = useMemo(
     () =>
       proposedChange && editedBody !== undefined
@@ -999,7 +1002,8 @@ function KnowledgeWorkspace({
             t,
             format,
             { entries: availableEntries, ruleLimit: review?.ruleLimit },
-            proposedChange,
+            // A move or rename counts no text, but the lead may have edited this one's.
+            { ...proposedChange, kind: "edit" },
             editedBody,
           )
         : undefined,
