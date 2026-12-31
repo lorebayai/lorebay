@@ -109,17 +109,29 @@ export function buildHealthFixture(scenario: HealthStoryScenario): {
     "A second launch Knowledge entry",
   );
   const phoneSupport = find("phone-support-hours");
-  const annual = requiredFixture(
-    all.find((item) => item.id === "annual-billing") ?? all[2],
-    "An annual billing Knowledge entry",
-  );
   const invoice = requiredFixture(
     all.find((item) => item.id === "invoice-fields") ?? all[3],
     "An invoice fields Knowledge entry",
   );
+  const changedEntry = requiredFixture(
+    all.find(
+      (item) =>
+        item.id !== press.id &&
+        item.id !== mail.id &&
+        item.id !== phoneSupport.id &&
+        item.id !== invoice.id,
+    ) ?? all[2],
+    "A changed Knowledge entry",
+  );
   const taglines = requiredFixture(
-    all.find((item) => item.id.includes("tagline") || item.id !== invoice.id) ??
-      all[4],
+    all.find(
+      (item) =>
+        item.id !== press.id &&
+        item.id !== mail.id &&
+        item.id !== phoneSupport.id &&
+        item.id !== invoice.id &&
+        item.id !== changedEntry.id,
+    ) ?? all[4],
     "A taglines Knowledge entry",
   );
 
@@ -181,7 +193,7 @@ export function buildHealthFixture(scenario: HealthStoryScenario): {
         can_mark: scenario !== "same-party",
       },
     ),
-    toHealthItem(tree, annual, [
+    toHealthItem(tree, changedEntry, [
       {
         flag: "changed_since_marked_up_to_date",
         label: "Changed since the last check",
