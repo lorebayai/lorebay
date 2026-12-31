@@ -8,7 +8,6 @@ import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { modeShows } from "../../server/frame-counts";
-import { requestLocale } from "../../server/request-locale";
 import { sessionRefusalAddress } from "../../server/session";
 import { homeSourceNames, homeWidgets } from "../../widgets";
 import { homeContext, readHomeSource } from "../pages/home-data";
@@ -33,14 +32,13 @@ export function GET(request: Request) {
             widget.source === source && isReleased(widget.surface, released),
         );
         if (!served) return emptyResponse(404);
-        const [found, headerLocale] = await Promise.all([
+        const [found, locale] = await Promise.all([
           call(getNamespace, { namespace }),
-          requestLocale(request.headers),
-        ]);
-        if (!modeShows(discovery, found, headerLocale, "home"))
-          return emptyResponse(404);
-        const [locale, timeZone, t] = await Promise.all([
           getLocale(),
+        ]);
+        if (!modeShows(discovery, found, locale, "home"))
+          return emptyResponse(404);
+        const [timeZone, t] = await Promise.all([
           source === "waiting" || source === "agents" || source === "results"
             ? readFrameTimeZone(released)
             : "UTC",

@@ -1,12 +1,37 @@
+import { host } from "@host";
+import { cookies } from "next/headers";
 import type { z } from "zod";
 
 import type { Discovery, Surface } from "../../api/discovery";
 import { isReleased, releasedSurfaces } from "../../capabilities";
+import { languageHeader } from "../../server/address";
+import { getConfig } from "../../server/config";
 import { readDiscovery } from "../../server/discovery";
+import { offeredLocales } from "../../server/locale";
+import { withRequest } from "../../server/request-scope";
 import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 type ReadSurfaces = Surface | readonly Surface[];
+
+async function withDiscoveryLocale<T>(
+  headers: Headers,
+  discovery: Discovery,
+  read: () => Promise<T>,
+) {
+  if (headers.has(languageHeader)) return read();
+  const locales = offeredLocales(host.locales, getConfig().localeFixture);
+  const preferred = discovery.default_language;
+  const localized = new Headers(headers);
+  localized.set(
+    languageHeader,
+    preferred && locales.includes(preferred) ? preferred : "en",
+  );
+  const values = Object.fromEntries(
+    (await cookies()).getAll().map(({ name, value }) => [name, value]),
+  );
+  return withRequest({ headers: localized, cookies: values }, read);
+}
 
 /** Answers a signed-in browser's read of a surfaced space route, refusing a repeated or invalid parameter. */
 export async function browserRead<Schema extends z.ZodObject>(
@@ -40,10 +65,9 @@ export async function browserRead<Schema extends z.ZodObject>(
         ? isReleased(required, released)
         : required.some((entry) => isReleased(entry, released));
     if (!available) return emptyResponse(404);
-    const answer = await read(query.data, viewer.userId, {
-      discovery,
-      released,
-    });
+    const answer = await withDiscoveryLocale(request.headers, discovery, () =>
+      read(query.data, viewer.userId, { discovery, released }),
+    );
     return answer instanceof Response
       ? answer
       : Response.json(answer, { headers: privateHeaders });
