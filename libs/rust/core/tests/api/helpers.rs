@@ -1567,6 +1567,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             .unwrap();
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         person_id: PERSON_ID.to_owned(),

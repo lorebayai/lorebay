@@ -86,6 +86,9 @@ setup-link-cli-only = Give the setup link from your Lorebay CLI sign-in and conf
 setup-link-person-only = A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
     .title = Person required
 
+personal-token-invalid = Send a valid token { $field }.
+personal-token-name-taken = That token name is already in use.
+personal-token-viewer-read-only = You can only read here, so your token can only read.
 control-approval-label-target = Target
 control-approval-label-person = Person
 control-approval-person = { $name } (@{ $username })

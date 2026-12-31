@@ -10,6 +10,16 @@ use crate::messages;
 use crate::repository::MemberRepository;
 use crate::{ActorChannel, Caller};
 
+pub(super) fn qualified_token_name(token: &str, person: &str) -> String {
+    message!(
+        messages,
+        "goal-token-source",
+        token = MessageValue::Text(token.to_owned()),
+        person = MessageValue::Text(person.to_owned())
+    )
+    .english()
+}
+
 /// Names an agent to a reader, adding the agent's person when they differ.
 pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {
     match person {

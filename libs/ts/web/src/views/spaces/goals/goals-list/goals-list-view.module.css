@@ -266,6 +266,14 @@
   min-inline-size: var(--check-pips-row-width);
   display: flex;
   align-items: center;
+  justify-content: end;
+}
+
+.rowTally {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .rowDate {

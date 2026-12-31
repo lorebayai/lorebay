@@ -56,6 +56,9 @@ export interface GoalListGoal {
   ownerId: string;
   reason: string;
   checks: readonly GoalListCheck[];
+  kind?: "finite" | "standing";
+  checksSummary?: { passed: number; total: number };
+  awaitingConfirmation?: boolean;
   health?: GoalHealth;
   healthWithoutFailedChecks?: { health?: GoalHealth; reason: string };
   deferredReason?: string;
@@ -162,9 +165,12 @@ export function goalUrgencyRank(
 ): number {
   if (goalWaitsOnReader(goal, readerId)) return 0;
   if (goalDaysLate(goal, today, reference) > 0) return 1;
-  if (goal.health === "Off track" || goal.health === "Blocked goal") return 2;
-  if (goal.health === "At risk") return 3;
-  return 4;
+  if (goal.health === "Off track") return 2;
+  if (goal.health === "Blocked goal") return 3;
+  if (goal.health === "At risk") return 4;
+  if (goal.health === "Update missing") return 5;
+  if (goal.health === "Proposed") return 7;
+  return 6;
 }
 
 export function goalLastChange(goal: GoalListGoal): string | undefined {
@@ -221,6 +227,8 @@ export function sortGoals(
     const firstDue = sortDueKey(first, reference);
     const secondDue = sortDueKey(second, reference);
     if (firstDue !== secondDue) return firstDue - secondDue;
+    // Summaries without due dates rely on the server's deadline order.
+    if (sort === "deadline" && firstDue === Number.POSITIVE_INFINITY) return 0;
 
     const titleDiff = compare(first.title, second.title);
     if (titleDiff !== 0) return titleDiff;

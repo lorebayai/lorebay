@@ -96,7 +96,11 @@ pub(crate) async fn csv_export_response(
         }
     };
     context.filter_person_id = pinned_person;
-    let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    let visible = active_member_space_subquery(
+        context.tenant_id,
+        context.caller_person_id,
+        context.token_space,
+    );
     let query = csv_audit_query(&context, &filter, to, &visible, (None, 0));
     let hidden = match count_hidden_audit_entries(&tx, &query).await {
         Ok(hidden) => hidden,
@@ -338,7 +342,11 @@ async fn read_csv_batch(
         )
         .await?;
         context.filter_person_id = state.pinned_person;
-        let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+        let visible = active_member_space_subquery(
+            context.tenant_id,
+            context.caller_person_id,
+            context.token_space,
+        );
         let query = csv_audit_query(
             &context,
             &state.filter,

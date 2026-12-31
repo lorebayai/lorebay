@@ -1,3 +1,4 @@
+use crate::token_policy::space_refusal;
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -17,8 +18,8 @@ use crate::members::{SpaceMemberCounts, may_join_open};
 use crate::operation::OperationAccess;
 use crate::repository::{MemberRepository, OutsideSpaceRow, OutsideSpaces, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, MembershipPosition, OperationHandle, Page, PageOptions,
-    SpaceAccessError, TenantKind,
+    CallTarget, Caller, CallerError, LibraryState, MembershipPosition, OperationHandle, Page,
+    PageOptions, SpaceAccessError, TenantKind,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -109,7 +110,8 @@ pub async fn list_spaces_filtered(
     state
         .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
             let limit = options.page_size;
-            let outside = !caller.is_agent()
+            let outside = caller.token_space().is_none()
+                && !caller.is_agent()
                 && caller.tenant_kind == TenantKind::Org
                 && view == SpaceView::Active;
             if outside || found_position.is_some() {
@@ -118,14 +120,13 @@ pub async fn list_spaces_filtered(
             if found_position.is_some() && !outside {
                 return Err(SpaceError::InvalidCursor);
             }
-            let mut page = if found_position.is_some() {
-                Page {
-                    items: Vec::new(),
-                    next_cursor: None,
-                }
-            } else {
+            let mut page = Page {
+                items: Vec::new(),
+                next_cursor: None,
+            };
+            if found_position.is_none() {
                 let position = space_position(&member_binding, &options)?;
-                let page = space_page_in(
+                let members = space_page_in(
                     state,
                     handle,
                     caller,
@@ -133,11 +134,11 @@ pub async fn list_spaces_filtered(
                     (&member_binding, position),
                 )
                 .await?;
-                Page {
-                    items: page.items.into_iter().map(ListedSpace::Member).collect(),
-                    next_cursor: page.next_cursor,
-                }
-            };
+                page = Page {
+                    items: members.items.into_iter().map(ListedSpace::Member).collect(),
+                    next_cursor: members.next_cursor,
+                };
+            }
             if outside && page.next_cursor.is_none() {
                 let sees_open = state.sees_open_spaces(handle.transaction(), caller).await?;
                 let found = found_space_page(
@@ -200,7 +201,14 @@ pub(in crate::domain) async fn read_directory_space(
         Err(SpaceAccessError::NotFound)
             if !caller.is_agent() && caller.tenant_kind == TenantKind::Org =>
         {
-            read_outside_space(handle, caller, slug, include_summary).await
+            let outside = read_outside_space(handle, caller, slug, include_summary).await?;
+            if let Some(token) = caller.token.as_ref().filter(|token| token.space.is_some()) {
+                return Err(CallerError::Refused(
+                    space_refusal(handle.transaction(), token).await?,
+                )
+                .into());
+            }
+            Ok(outside)
         }
         Err(error) => Err(error.into()),
     }

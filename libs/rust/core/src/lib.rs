@@ -60,5 +60,6 @@ mod server_words;
 mod storage;
 mod text_length;
 mod text_safety;
+mod token_policy;
 mod transaction;
 mod vendors;

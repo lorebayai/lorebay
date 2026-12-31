@@ -2,19 +2,20 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
-use sea_orm::sea_query::{Expr, ExprTrait, IntoColumnRef, OnConflict, SimpleExpr, UnionType};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, OnConflict, SimpleExpr, UnionType};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, JoinType, QueryFilter,
     QuerySelect, QueryTrait, RelationTrait, Select, StreamTrait,
 };
 use uuid::Uuid;
 
 use super::agent_file::{listed_file_condition, live_version_condition};
-use super::knowledge::folded_condition;
+use super::knowledge::contains_pattern;
 use super::{RESULT_BATCH, unique_uuids};
 use crate::entity::{
     space_agent_file as file, space_agent_file_version as version, space_file_text as text,
 };
+use crate::search_text::fold_letters;
 
 pub(crate) struct FileTextRepository<'a, C>(pub &'a C);
 
@@ -62,38 +63,54 @@ impl<C: ConnectionTrait> FileTextRepository<'_, C> {
     pub(crate) async fn matching(
         &self,
         scope: (Uuid, Uuid),
-        ids: &[Uuid],
+        filter_files: Option<&[Uuid]>,
         words: &[String],
         limit: i64,
     ) -> Result<Vec<TextHit>, DbErr> {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let mut matches = Vec::new();
-        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
-            let backend = self.0.get_database_backend();
-            let condition = words.iter().fold(Condition::all(), |all, word| {
-                all.add(folded_condition(
-                    backend,
-                    word,
-                    [(text::Entity, text::Column::TextFolded).into_column_ref()],
-                ))
-            });
-            matches.extend(
-                scoped_text(scope, limit)
-                    .select_only()
-                    .columns([text::Column::VersionId, text::Column::FileId])
-                    .column(version::Column::VersionNumber)
-                    .column(version::Column::CompletedAt)
-                    .column(text::Column::SearchedBytes)
-                    .filter(text::Column::FileId.is_in(ids.iter().copied()))
-                    .filter(condition)
-                    .into_tuple::<TextHit>()
-                    .all(self.0)
-                    .await?,
-            );
+        let backend = self.0.get_database_backend();
+        let Some(condition) = text_words_condition(backend, words) else {
+            return Ok(Vec::new());
+        };
+        match filter_files {
+            None => self.matching_query(scope, limit, condition, None).await,
+            Some([]) => Ok(Vec::new()),
+            Some(ids) => {
+                let mut matches = Vec::new();
+                for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+                    matches.extend(
+                        self.matching_query(scope, limit, condition.clone(), Some(chunk))
+                            .await?,
+                    );
+                }
+                Ok(matches)
+            }
         }
-        Ok(matches)
+    }
+
+    async fn matching_query(
+        &self,
+        scope: (Uuid, Uuid),
+        limit: i64,
+        condition: Condition,
+        ids: Option<&[Uuid]>,
+    ) -> Result<Vec<TextHit>, DbErr> {
+        let mut query = scoped_text(scope, limit)
+            .select_only()
+            .columns([text::Column::VersionId, text::Column::FileId])
+            .column(version::Column::VersionNumber)
+            .column(version::Column::CompletedAt)
+            .column(text::Column::SearchedBytes);
+        if let Some(ids) = ids {
+            query = query.filter(text::Column::FileId.is_in(ids.iter().copied()));
+        }
+        query
+            .filter(condition)
+            .into_tuple::<TextHit>()
+            .all(self.0)
+            .await
     }
 
     pub(crate) async fn snippets(
@@ -169,6 +186,28 @@ pub(super) fn searchable_text() -> SimpleExpr {
         .or(version::Column::TextVisibilityVerified
             .into_expr()
             .eq(Expr::Constant(true.into())))
+}
+
+fn text_words_condition(backend: DbBackend, words: &[String]) -> Option<Condition> {
+    let mut all = Condition::all();
+    for word in words {
+        let folded = fold_letters(word);
+        if folded.trim().is_empty() {
+            return None;
+        }
+        let expr = if backend == DbBackend::Sqlite {
+            Func::cust(Alias::new("instr"))
+                .args([
+                    Expr::col((text::Entity, text::Column::TextFolded)),
+                    Expr::val(folded),
+                ])
+                .gt(0)
+        } else {
+            Expr::col((text::Entity, text::Column::TextFolded)).like(contains_pattern(&folded))
+        };
+        all = all.add(expr);
+    }
+    Some(all)
 }
 
 fn scoped_text((tenant, space): (Uuid, Uuid), limit: i64) -> Select<text::Entity> {
