@@ -1,16 +1,19 @@
 use std::env;
 
 use lorebay_core::{
-    DecisionInput, ExportScope, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskTitle, change_task, erase_record_field,
-    finish_task, read_export_content, read_task_by_id, read_task_outline, resolve_operator_record,
+    CreatedTask, DecisionInput, ExportScope, LibraryState, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
+    TaskTitle, change_task, erase_record_field, finish_task, read_export_content, read_task_by_id,
+    read_task_outline, resolve_operator_record,
 };
 use uuid::Uuid;
 
 use super::Snaps;
 use crate::agent_file_stores::support::StoreFixture;
 use crate::exports::{build_export, fresh_state};
-use crate::helpers::{Gates, SPACE, admit, append, new_task, target, with_local_blob_stores};
+use crate::helpers::{
+    Fixture, Gates, SPACE, admit, append, new_task, target, with_local_blob_stores,
+};
 
 #[tokio::test]
 async fn backup_restore_replays_record_field_without_overwriting_later_edits() {
@@ -73,12 +76,7 @@ async fn scenario_checkpoint_copy(store: &StoreFixture) {
     );
 }
 
-async fn draft_decision(
-    state: &lorebay_core::LibraryState,
-    f: &crate::helpers::Fixture,
-    task: &lorebay_core::CreatedTask,
-    next: Option<&str>,
-) {
+async fn draft_decision(state: &LibraryState, f: &Fixture, task: &CreatedTask, next: Option<&str>) {
     let draft = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .decisions(vec![
@@ -104,11 +102,7 @@ async fn draft_decision(
         .unwrap();
 }
 
-async fn finish_replaced_draft(
-    state: &lorebay_core::LibraryState,
-    f: &crate::helpers::Fixture,
-    task: &lorebay_core::CreatedTask,
-) -> String {
+async fn finish_replaced_draft(state: &LibraryState, f: &Fixture, task: &CreatedTask) -> String {
     let done = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some("Finished".to_owned()))
