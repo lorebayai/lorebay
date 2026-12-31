@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
     PurgeStep, Scope, ScopeKind, StorageError, erase, unjournaled_entries_for_tenant,
@@ -20,6 +21,7 @@ use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{FieldRows, SelectedField, apply_rows, select_field};
 use super::record_field_copies::{copy_rows, rewrite_names};
 use crate::entity::space_task;
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, SpaceRepository, TaskRepository};
 use crate::{
@@ -230,10 +232,12 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     }
     let date = DateTime::<Utc>::from_timestamp_millis(part.erased_at_millis)
         .context("invalid erasure date")?;
-    let text = format!(
-        "Erased by the server's operator · {}",
-        date.format("%b %-d")
-    );
+    let text = message!(
+        messages,
+        "record-field-erased",
+        date = MessageValue::Text(date.format("%b %-d").to_string())
+    )
+    .english();
     for rows in &part.rows {
         apply_rows(tx, part.tenant, rows, &text).await?;
     }
