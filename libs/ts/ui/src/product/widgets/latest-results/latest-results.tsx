@@ -209,6 +209,7 @@ function ResultCard({ result }: { result: LatestResult }) {
         <FileThumbnail
           className={styles.preview}
           preview={fallbackPreview(file)}
+          fit="wide"
         />
       </span>
       <VisuallyHidden>

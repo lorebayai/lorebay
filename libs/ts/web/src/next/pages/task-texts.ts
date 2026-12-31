@@ -51,6 +51,8 @@ export function useTaskFiles(
       result,
       hidden_runs: hiddenRunsRecord,
       hidden_runs_unavailable: hiddenRunsUnavailable,
+      previews_released: previewsReleased,
+      tile_previews: tilePreviews,
     } = (await response.json()) as TaskFilesRead;
     const texts = new Map<string, string>();
     const refused = new Map<string, number>();
@@ -70,6 +72,8 @@ export function useTaskFiles(
         failedFiles,
         hiddenRuns,
         unavailableHidden,
+        previewsReleased,
+        tilePreviews,
       };
 
     const deliverableNames = new Map(
@@ -153,6 +157,8 @@ export function useTaskFiles(
       failedFiles,
       hiddenRuns,
       unavailableHidden,
+      previewsReleased,
+      tilePreviews,
     };
   });
 }

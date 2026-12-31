@@ -12,6 +12,7 @@ import type { ListedAgent } from "../../api/agents";
 import { listAgents } from "../../api/agents";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
 import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
+import type { TilePreviewEntry } from "../../api/previews";
 import {
   feedRequestKind,
   getUnseenCounts,
@@ -23,6 +24,7 @@ import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { call } from "../../server/caller";
 import { getConfig } from "../../server/config";
+import { loadTilePreviewMap } from "../../server/preview-grants";
 import { endSessionOnRefusal } from "../../server/session";
 import { routePath } from "../../routes";
 import type { PageNamespace } from "../../server/namespace";
@@ -75,7 +77,13 @@ type ProjectedAgent = HomeAgent &
     Pick<HomeAgent, "connection" | "recentActivity" | "spaceIds" | "vendor">
   >;
 type ProjectedResult = ResultCard &
-  Required<Pick<ResultCard, "deliveredOn" | "reviewer">>;
+  Required<Pick<ResultCard, "deliveredOn" | "reviewer">> & {
+    fileName: string;
+    fileKindRaw: string;
+    fileSize: string;
+    fileVersionId?: string;
+    tilePreview?: TilePreviewEntry;
+  };
 type ProjectedRow = HomeFeedRow &
   Required<Pick<Activity, "href" | "space" | "unread">>;
 
@@ -503,6 +511,7 @@ const covers: Record<string, ResultCard["cover"]> = {
 function resultCard(
   result: LatestResultAnswer,
   context: HomeContext,
+  tilePreview?: TilePreviewEntry,
 ): ProjectedResult | undefined {
   const [file] = result.files;
   if (!file) return undefined;
@@ -535,6 +544,12 @@ function resultCard(
       result.delivered_at,
     ),
     file: file.title,
+    fileName: file.name,
+    fileKindRaw: file.kind,
+    fileSize:
+      file.size === undefined ? "" : formats(context.locale).size(file.size),
+    fileVersionId: file.version_id,
+    tilePreview,
     version: file.version ? `v${String(file.version)}` : undefined,
     cantOpenNotice: reported?.link
       ? formatLinkReports(
@@ -553,7 +568,32 @@ async function readResults(context: HomeContext) {
     // The 30-day chart counts what this read returns.
     limit: 100,
   });
-  return items.flatMap((item) => resultCard(item, context) ?? []);
+  const previews = await loadTilePreviewMap({
+    namespaceId: context.namespaceId,
+    items: items.flatMap((result) => {
+      const [file] = result.files;
+      return file && file.kind !== "link" && file.version_id
+        ? [
+            {
+              spaceId: result.space.id,
+              fileId: file.id,
+              versionId: file.version_id,
+            },
+          ]
+        : [];
+    }),
+  });
+  return {
+    previewsReleased: previews.previewsReleased,
+    rows: items.flatMap((item) => {
+      const [file] = item.files;
+      const entry =
+        file && file.kind !== "link" && file.version_id
+          ? previews.entries[file.version_id]
+          : undefined;
+      return resultCard(item, context, entry) ?? [];
+    }),
+  };
 }
 
 function doneWeeks(

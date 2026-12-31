@@ -36,8 +36,10 @@ import type { SpaceLayoutAnswer } from "../../api/layouts";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath, type HintKind, type RouteId } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { CurrentPageHints, type PageHint } from "../layouts/current-namespace";
 import { HoldMove } from "../layouts/moved-address";
+import { buildTilePreview } from "./tile-preview-view";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -666,7 +668,33 @@ export function OverviewClient(props: OverviewClientProps) {
         content: {
           type: "results",
           data: {
-            results: answers.results?.rows ?? [],
+            results: (answers.results?.rows ?? []).map((row) => {
+              const previewsReleased =
+                answers.results?.previewsReleased ?? false;
+              const isLink = row.fileKindRaw === "link";
+              const legacyCover = {
+                kind: isLink ? ("link" as const) : fileNameKind(row.fileName),
+              };
+              const preview = buildTilePreview({
+                entry: row.tilePreview,
+                previewsReleased,
+                kind: row.fileKindRaw,
+                name: row.fileName,
+                size: row.file.facts,
+                webBase,
+                namespaceId: props.namespaceId,
+                renderedPx: 240,
+                sizes: "(min-width: 1024px) 240px, 50vw",
+                legacyCover,
+              });
+              return {
+                ...row,
+                file: {
+                  ...row.file,
+                  preview,
+                },
+              };
+            }),
             atLeast: answers.results && !answers.results.complete,
             today,
             arrivals: false,
