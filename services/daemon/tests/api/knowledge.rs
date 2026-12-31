@@ -2,9 +2,13 @@ use crate::comments::{add as add_comment, server_with_comments};
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::previews::ready_state;
 use crate::requests::person_requests::helpers as request_helpers;
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
 use tokio::task::yield_now;
 use tokio::time::{Duration, sleep, timeout};
@@ -12,9 +16,9 @@ use uuid::Uuid;
 
 use crate::tasks::helpers::space_member;
 use api_helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
-    create_space, grant_org_admin, knowledge_key, list, list_page, list_response, login,
-    namespace_path, request, two_people, walk,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    create_password_session_ok, create_space, grant_org_admin, knowledge_key, list, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 use helpers::*;
@@ -23,6 +27,224 @@ mod erase;
 mod health;
 pub(crate) mod helpers;
 mod identification;
+
+#[tokio::test]
+async fn waiting_knowledge_file_preview_stays_out_of_shared_audit() {
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["audit"] = json!(true),
+    )
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    grant_org_admin(&server, &owner, TEST_USERNAME).await;
+    let entry = seed(&server, &owner, "Guide").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor = login(&server, "bob").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let response = request(
+        &server,
+        &contributor,
+        Method::POST,
+        &path,
+        json!({
+            "version":1,"name":"photo.png","encoding":"base64",
+            "content":BASE64_STANDARD.encode(include_bytes!("../fixtures/photo.png")),
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let uploaded: Value = response.json().await.unwrap();
+    let file = &uploaded["file"]["id"];
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let preview = ready_state(&server, &browser, file.as_str().unwrap()).await;
+    assert_eq!(preview["state"], "ready");
+    let later = seed(&server, &owner, "Later guide").await;
+    let audit = audit_page_after(&server, &owner, &later["id"]).await;
+    assert!(audit.iter().all(|event| event["target"]["id"] != *file));
+    server.stop().await;
+}
+
+async fn audit_page_after(server: &Server, reader: &Value, target: &Value) -> Vec<Value> {
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = list_page(
+                server,
+                reader,
+                "/v1/namespaces/team/audit-events",
+                &[("limit", "100")],
+            )
+            .await;
+            let items = page["items"].as_array().unwrap();
+            if items.iter().any(|event| event["target"]["id"] == *target) {
+                return items.clone();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn removing_an_entry_refuses_its_unfinished_upload_and_releases_the_reservation() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &resource(&path, "attach"),
+        json!({"version":1,"name":"note.txt","size":4}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let store: Value = response.json().await.unwrap();
+    api_helpers::upload_ok(&server, &owner, &store, "note").await;
+    let removal = format!("{path}?version=1");
+    let response = request(&server, &owner, Method::DELETE, &removal, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let url = format!("{}&sent=4", store["upload"].as_str().unwrap());
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = server
+            .client
+            .post(&url)
+            .bearer_auth(owner["access_token"].as_str().unwrap())
+            .header("Idempotency-Key", &key)
+            .send()
+            .await
+            .unwrap();
+        assert_problem(response, StatusCode::CONFLICT, "knowledge.entry_removed").await;
+    }
+    // An ended store holds no reservation.
+    let database = server.open_database().await;
+    let store_row = database
+        .query_one(
+            &Query::select()
+                .column(Alias::new("end_code"))
+                .from(Alias::new("space_agent_file_version"))
+                .to_owned(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let code: Option<String> = store_row.try_get("", "end_code").unwrap();
+    assert_eq!(code.as_deref(), Some("knowledge.entry_removed"));
+    database.close().await.unwrap();
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn repeating_an_attach_answers_with_the_version_it_made() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    change(&server, &owner, &path, json!({"content":"Revised"})).await;
+    erase_version(&server, &owner, &path, 2).await;
+    let attach_path = resource(&path, "attach");
+    let key = Uuid::now_v7().to_string();
+    let body = json!({
+        "version":1,"name":"note.txt","encoding":"base64",
+        "content":BASE64_STANDARD.encode("note"),
+    });
+    let attach = async || {
+        let call = (Method::POST, attach_path.as_str(), key.as_str());
+        let response = idempotency::send(&server, &owner, call, body.clone()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        response.json::<Value>().await.unwrap()
+    };
+    assert_eq!(attach().await["version"], 3);
+    assert_eq!(attach().await["version"], 3);
+    erase_version(&server, &owner, &path, 3).await;
+    assert_eq!(attach().await["version"], 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_inline_attach_may_be_larger_than_an_entry_text_body() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let file = "a".repeat(ENTRY_BODY_LIMIT);
+    let body = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":file});
+    let response = request(&server, &owner, Method::POST, &path, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_approval_refused_for_a_taken_name_leaves_the_attached_file_waiting() {
+    let users = [TEST_USERNAME, "bob", "carol"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::configured_with_users(&users, |_| {}).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let entry = seed(&server, &owner, "Guide").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let space = namespace_space_path("team");
+    let member = json!({"person":"carol","role":"viewer"});
+    let members = format!("{space}/members");
+    let response = request(&server, &owner, Method::POST, &members, member).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let storage = format!("{space}/files/storage");
+    let before = list_page(&server, &owner, &storage, &[]).await["total"].clone();
+    let attachment = attach_and_rename(&server, &entry, "Renamed").await;
+    seed(&server, &owner, "Renamed").await;
+    let key = attachment["requests"][0]["key"].as_str().unwrap();
+
+    let waiting = request_helpers::read(&server, &owner, key).await;
+    let proposal = waiting["proposals"][0]["id"].as_str().unwrap();
+    let decision = request_helpers::proposal_path(&server, proposal).await;
+    let decision = format!("{decision}/approve");
+    let call = Uuid::now_v7().to_string();
+    let call = (Method::POST, decision.as_str(), call.as_str());
+    let hash = json!({"hash":waiting["proposals"][0]["hash"]});
+    let response = idempotency::send(&server, &owner, call, hash).await;
+    assert_problem(response, StatusCode::CONFLICT, "knowledge.path_taken").await;
+
+    let viewer = login(&server, "carol").await;
+    let found = read(&server, &viewer, &by_key(entry["key"].as_str().unwrap())).await;
+    assert_eq!(found["files"], json!([]));
+    let file = format!(
+        "{space}/files/{}",
+        attachment["file"]["key"].as_str().unwrap()
+    );
+    let response = request(&server, &viewer, Method::GET, &file, Value::Null).await;
+    assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    request_helpers::reject(&server, &owner, key).await;
+    let after = list_page(&server, &owner, &storage, &[]).await;
+    assert_eq!(after["total"], before);
+    server.stop().await;
+}
+
+/// Bob proposes a file on the entry and renames the entry in the same change.
+async fn attach_and_rename(server: &Server, entry: &Value, name: &str) -> Value {
+    let contributor = login(server, "bob").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let body = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":"Note"});
+    let response = request(server, &contributor, Method::POST, &path, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let attachment: Value = response.json().await.unwrap();
+    let revisions = format!(
+        "{}/requests/{}/revisions",
+        namespace_space_path("team"),
+        attachment["requests"][0]["id"].as_str().unwrap()
+    );
+    let revision = json!({
+        "proposal_id":attachment["requests"][0]["proposals"][0]["id"], "path":name,
+    });
+    let response = request(server, &contributor, Method::POST, &revisions, revision).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    attachment
+}
+
+async fn erase_version(server: &Server, owner: &Value, path: &str, version: i64) {
+    let path = format!("{path}/versions/{version}");
+    let confirmed = json!({"confirm":true,"name":"Guide"});
+    let response = request(server, owner, Method::DELETE, &path, confirmed).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
 
 #[tokio::test]
 async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
@@ -454,7 +676,12 @@ async fn assert_contributor_proposal(
 
 #[tokio::test]
 async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
-    let (server, owner) = setup().await;
+    let server = Server::configured(|config| {
+        config["files"]["advanced"]["inline_upload"] = json!("64KiB");
+    })
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
     seed(&server, &owner, "Guide").await;
     let original = read(&server, &owner, &by_key(&knowledge_key(1))).await;
     for (extra, field, detail) in text_refusals() {
@@ -916,6 +1143,15 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         )
         .await;
     }
+    let attachment = json!({"version":1,"name":"note.txt","content":"Note","encoding":"utf-8"});
+    let body = padded_body(attachment.to_string(), ENTRY_BODY_LIMIT + 1);
+    let path = resource(&by_key(&knowledge_key(1)), "attach");
+    assert_problem(
+        raw(server, owner, Method::POST, &path, body).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
     let body = padded_body(
         json!({"name":"Space"}).to_string(),
         lorebay_http::HttpLimits::default().body_limit + 1,

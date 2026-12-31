@@ -69,6 +69,10 @@ async fn create_version_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
             vec![Version::TenantId, Version::GoalId],
         ),
         (
+            "space_agent_file_version_knowledge_idx",
+            vec![Version::TenantId, Version::KnowledgeId],
+        ),
+        (
             "space_agent_file_version_file_id_idx",
             vec![Version::FileId],
         ),
@@ -168,6 +172,11 @@ fn agent_file() -> TableCreateStatement {
         .col(uuid_null(SpaceAgentFile::GoalId))
         .col(uuid_null(SpaceAgentFile::CheckId))
         .col(text_null(SpaceAgentFile::CheckName))
+        .col(uuid_null(SpaceAgentFile::KnowledgeId))
+        .col(text_null(SpaceAgentFile::KnowledgeName))
+        .col(text_null(SpaceAgentFile::KnowledgeReservedName))
+        .col(uuid_null(SpaceAgentFile::ProposalId))
+        .col(text_null(SpaceAgentFile::ProposalName))
         .col(uuid_null(SpaceAgentFile::AgentId))
         .col(uuid_null(SpaceAgentFile::RecordedForPersonId))
         .col(big_integer(SpaceAgentFile::Number))
@@ -195,6 +204,63 @@ fn agent_file() -> TableCreateStatement {
 fn agent_file_keys(table: &mut TableCreateStatement) {
     agent_file_indexes(table);
     agent_file_fks(table);
+    knowledge_file_keys(table);
+}
+
+fn knowledge_file_keys(table: &mut TableCreateStatement) {
+    use SpaceAgentFile as File;
+    table
+        .index(
+            Index::create()
+                .name("space_agent_file_knowledge_parent_key")
+                .unique()
+                .col(File::TenantId)
+                .col(File::SpaceId)
+                .col(File::KnowledgeId)
+                .col(File::Id),
+        )
+        .index(
+            Index::create()
+                .name("space_agent_file_knowledge_reserved_name_key")
+                .unique()
+                .col(File::TenantId)
+                .col(File::KnowledgeId)
+                .col(File::KnowledgeReservedName),
+        )
+        .index(
+            Index::create()
+                .name("space_agent_file_proposal_name_key")
+                .unique()
+                .col(File::TenantId)
+                .col(File::ProposalId)
+                .col(File::ProposalName),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_knowledge_fkey",
+            File::Table,
+            (File::TenantId, File::SpaceId, File::KnowledgeId),
+            SpaceKnowledge::Table,
+            (
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Id,
+            ),
+        ))
+        .foreign_key(
+            composite_fk(
+                "space_agent_file_proposal_fkey",
+                File::Table,
+                (File::TenantId, File::SpaceId, File::KnowledgeId),
+                SpaceKnowledgeProposal::Table,
+                (
+                    SpaceKnowledgeProposal::TenantId,
+                    SpaceKnowledgeProposal::SpaceId,
+                    SpaceKnowledgeProposal::KnowledgeId,
+                ),
+            )
+            .from_col(File::ProposalId)
+            .to_col(SpaceKnowledgeProposal::Id),
+        );
 }
 
 fn agent_file_indexes(table: &mut TableCreateStatement) {
@@ -331,35 +397,86 @@ fn file_checks(table: &mut TableCreateStatement) {
                 .or(length(SpaceAgentFile::Summary).between(1, LINE_CEILING)),
         ));
     record_and_role_checks(table);
+    knowledge_file_checks(table);
+}
+
+fn knowledge_file_checks(table: &mut TableCreateStatement) {
+    use SpaceAgentFile as File;
+    table
+        .check((
+            "space_agent_file_knowledge_name_check",
+            Expr::col(File::KnowledgeName)
+                .is_null()
+                .or(Expr::col(File::KnowledgeReservedName)
+                    .is_not_null()
+                    .and(Expr::col(File::KnowledgeName).equals(File::KnowledgeReservedName))),
+        ))
+        .check((
+            "space_agent_file_knowledge_reserved_name_check",
+            Expr::col(File::KnowledgeReservedName)
+                .is_null()
+                .or(Expr::col(File::KnowledgeId)
+                    .is_not_null()
+                    .and(length(File::KnowledgeReservedName).between(1, 255))),
+        ))
+        .check((
+            "space_agent_file_proposal_name_check",
+            Expr::col(File::ProposalName)
+                .is_null()
+                .eq(Expr::col(File::ProposalId).is_null())
+                .and(
+                    Expr::col(File::ProposalName)
+                        .is_null()
+                        .or(Expr::col(File::KnowledgeId)
+                            .is_not_null()
+                            .and(length(File::ProposalName).between(1, 255))),
+                ),
+        ));
+}
+
+fn one_file_parent(
+    task: impl IntoColumnRef,
+    goal: impl IntoColumnRef,
+    entry: impl IntoColumnRef,
+) -> Expr {
+    let task = Expr::col(task).is_not_null();
+    let goal = Expr::col(goal).is_not_null();
+    let entry = Expr::col(entry).is_not_null();
+    task.clone()
+        .ne(goal.clone())
+        .and(entry.clone().not())
+        .or(entry.and(task.not()).and(goal.not()))
 }
 
 fn record_and_role_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_agent_file_record_check",
-            Expr::col(SpaceAgentFile::TaskId)
-                .is_not_null()
-                .ne(Expr::col(SpaceAgentFile::GoalId).is_not_null())
-                .and(
-                    Expr::col(SpaceAgentFile::CheckId)
-                        .is_not_null()
-                        .eq(Expr::col(SpaceAgentFile::GoalId).is_not_null()),
-                )
-                .and(
-                    Expr::col(SpaceAgentFile::CheckName)
-                        .is_null()
-                        .or(Expr::col(SpaceAgentFile::CheckId).is_not_null()),
-                )
-                .and(
-                    Expr::col(SpaceAgentFile::LinkAddress)
-                        .is_null()
-                        .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
-                )
-                .and(
-                    Expr::col(SpaceAgentFile::AgentId)
-                        .is_null()
-                        .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
-                ),
+            one_file_parent(
+                SpaceAgentFile::TaskId,
+                SpaceAgentFile::GoalId,
+                SpaceAgentFile::KnowledgeId,
+            )
+            .and(
+                Expr::col(SpaceAgentFile::CheckId)
+                    .is_not_null()
+                    .eq(Expr::col(SpaceAgentFile::GoalId).is_not_null()),
+            )
+            .and(
+                Expr::col(SpaceAgentFile::CheckName)
+                    .is_null()
+                    .or(Expr::col(SpaceAgentFile::CheckId).is_not_null()),
+            )
+            .and(
+                Expr::col(SpaceAgentFile::LinkAddress)
+                    .is_null()
+                    .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
+            )
+            .and(
+                Expr::col(SpaceAgentFile::AgentId)
+                    .is_null()
+                    .or(Expr::col(SpaceAgentFile::TaskId).is_not_null()),
+            ),
         ))
         .check((
             "space_agent_file_role_check",
@@ -506,6 +623,7 @@ fn agent_file_version() -> TableCreateStatement {
         .col(uuid(Version::SpaceId))
         .col(uuid_null(Version::TaskId))
         .col(uuid_null(Version::GoalId))
+        .col(uuid_null(Version::KnowledgeId))
         .col(uuid(Version::FileId))
         .col(big_integer_null(Version::VersionNumber))
         .col(timestamp_with_time_zone_null(Version::ErasedAt))
@@ -529,6 +647,7 @@ fn agent_file_version() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(Version::RefusedAt))
         .to_owned();
     version_keys(&mut table);
+    version_knowledge_keys(&mut table);
     store_columns(&mut table);
     table
         .col(big_integer_null(Version::RestoredFrom))
@@ -615,6 +734,33 @@ fn version_actor_keys(table: &mut TableCreateStatement) {
     }
 }
 
+fn version_knowledge_keys(table: &mut TableCreateStatement) {
+    use SpaceAgentFile as File;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_agent_file_version_knowledge_fkey",
+            Version::Table,
+            (Version::TenantId, Version::SpaceId, Version::KnowledgeId),
+            SpaceKnowledge::Table,
+            (
+                SpaceKnowledge::TenantId,
+                SpaceKnowledge::SpaceId,
+                SpaceKnowledge::Id,
+            ),
+        ))
+        .foreign_key(
+            composite_fk(
+                "space_agent_file_version_knowledge_parent_fkey",
+                Version::Table,
+                (Version::TenantId, Version::SpaceId, Version::KnowledgeId),
+                File::Table,
+                (File::TenantId, File::SpaceId, File::KnowledgeId),
+            )
+            .from_col(Version::FileId)
+            .to_col(File::Id),
+        );
+}
+
 fn version_checks(table: &mut TableCreateStatement) {
     table
         .check((
@@ -650,9 +796,7 @@ fn version_checks(table: &mut TableCreateStatement) {
         )
         .check((
             "space_agent_file_version_record_check",
-            Expr::col(Version::TaskId)
-                .is_not_null()
-                .ne(Expr::col(Version::GoalId).is_not_null()),
+            one_file_parent(Version::TaskId, Version::GoalId, Version::KnowledgeId),
         ))
         .check((
             "space_agent_file_version_erased_check",
@@ -723,6 +867,7 @@ fn erased_version_check() -> Condition {
     ];
     let optional = [
         AgentId,
+        ChosenName,
         PersonSignInId,
         Summary,
         Text,
@@ -807,6 +952,7 @@ fn store_columns(table: &mut TableCreateStatement) {
     let mut text_storage_key = text_null(Version::TextStorageKey);
     text_storage_key.unique_key();
     table
+        .col(text_null(Version::ChosenName))
         .col(boolean_null(Version::Scanned))
         .col(text_storage_key)
         .col(timestamp_with_time_zone_null(Version::TextIndexedAt))
@@ -819,7 +965,24 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(Version::Multipart))
         .col(timestamp_with_time_zone_null(Version::ExpiresAt))
         .col(text_null(Version::EndCode))
-        .col(json_binary_null(Version::EndValues))
+        .col(json_binary_null(Version::EndValues));
+    store_end_checks(table);
+    table
+        .check((
+            "space_agent_file_version_received_check",
+            Expr::col(Version::Received).gte(0),
+        ))
+        .check((
+            "space_agent_file_version_declared_size_check",
+            Expr::col(Version::DeclaredSize)
+                .is_null()
+                .or(Expr::col(Version::DeclaredSize).gte(0)),
+        ));
+    text_checks(table);
+}
+
+fn store_end_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_agent_file_version_end_values_check",
             Expr::col(Version::EndValues)
@@ -838,6 +1001,10 @@ fn store_columns(table: &mut TableCreateStatement) {
                     "goal.check_changed",
                     "goal.check_wording_removed",
                     "goal.state_invalid",
+                    "knowledge.entry_removed",
+                    "knowledge.path_taken",
+                    "knowledge.rules_limit_reached",
+                    "knowledge.version_changed",
                     "validation.failed",
                     "access.role_not_allowed",
                     "space.archived",
@@ -850,22 +1017,17 @@ fn store_columns(table: &mut TableCreateStatement) {
             Expr::col(Version::EndCode)
                 .is_null()
                 .or(Expr::col(Version::RefusedAt).is_not_null()),
-        ))
-        .check((
-            "space_agent_file_version_received_check",
-            Expr::col(Version::Received).gte(0),
-        ))
-        .check((
-            "space_agent_file_version_declared_size_check",
-            Expr::col(Version::DeclaredSize)
-                .is_null()
-                .or(Expr::col(Version::DeclaredSize).gte(0)),
         ));
-    text_checks(table);
 }
 
 fn text_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_agent_file_version_chosen_name_check",
+            Expr::col(Version::ChosenName)
+                .is_null()
+                .or(length(Version::ChosenName).between(1, 255)),
+        ))
         .check((
             "space_agent_file_version_text_columns_check",
             Expr::col(Version::TextStorageKey)
@@ -1034,6 +1196,11 @@ fn finding() -> TableCreateStatement {
         .col(uuid(PersonId))
         .col(uuid_null(AgentId))
         .col(uuid_null(EvidenceAgentId))
+        .col(uuid_null(TokenId))
+        .col(text_null(TokenName))
+        .col(uuid_null(EvidenceTokenId))
+        .col(text_null(EvidenceTokenName))
+        .col(uuid_null(EvidenceTokenPersonId))
         .col(uuid_null(EvidenceVersionId))
         .col(boolean(Independent))
         .col(boolean(SetsState))
@@ -1107,10 +1274,13 @@ fn finding_checks(table: &mut TableCreateStatement) {
     use SpaceGoalFinding::*;
     table.check((
         "space_goal_finding_evidence_agent_check",
-        Cond::any()
-            .add(Expr::col(EvidenceAgentId).is_null())
-            .add(Expr::col(AgentId).is_null()),
+        Cond::any().add(Expr::col(EvidenceAgentId).is_null()).add(
+            Cond::all()
+                .add(Expr::col(AgentId).is_null())
+                .add(Expr::col(TokenId).is_null()),
+        ),
     ));
+    finding_token_checks(table);
     table
         .check((
             "space_goal_finding_verdict_check",
@@ -1138,6 +1308,46 @@ fn finding_checks(table: &mut TableCreateStatement) {
             "space_goal_finding_evidence_note_check",
             length(EvidenceNote).between(1, TEXT_CEILING),
         ));
+}
+
+fn finding_token_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalFinding::*;
+    table.check((
+        "space_goal_finding_token_check",
+        Cond::all()
+            .add(
+                Expr::col(TokenId)
+                    .is_null()
+                    .eq(Expr::col(TokenName).is_null()),
+            )
+            .add(
+                Cond::any()
+                    .add(Expr::col(TokenId).is_null())
+                    .add(Expr::col(AgentId).is_null()),
+            ),
+    ));
+    table.check((
+        "space_goal_finding_evidence_token_check",
+        Cond::all()
+            .add(
+                Expr::col(EvidenceTokenId)
+                    .is_null()
+                    .eq(Expr::col(EvidenceTokenName).is_null()),
+            )
+            .add(
+                Expr::col(EvidenceTokenId)
+                    .is_null()
+                    .eq(Expr::col(EvidenceTokenPersonId).is_null()),
+            )
+            .add(
+                Cond::any().add(Expr::col(EvidenceTokenId).is_null()).add(
+                    Cond::all()
+                        .add(Expr::col(EvidenceAgentId).is_null())
+                        .add(Expr::col(AgentId).is_null())
+                        .add(Expr::col(TokenId).is_null()),
+                ),
+            ),
+    ));
 }
 
 fn agent_file_report() -> TableCreateStatement {

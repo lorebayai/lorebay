@@ -8,6 +8,7 @@ request-channel-chat-relay = in chat, relayed by { $agent }
 request-channel-cli = CLI
 request-channel-cli-device = CLI, { $device }
 request-channel-cli-relay = relayed by { $agent }
+request-channel-form = in a form in { $tool }
 request-channel-relayer = { $agent } ({ $vendor })
 request-channel-step-up = on the step-up page
 request-channel-step-up-tool = on the step-up page, opened from { $tool }
@@ -156,6 +157,7 @@ request-decision-noun = { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -320,6 +322,7 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }
@@ -338,6 +341,7 @@ task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
 
+request-relayed-acknowledgment = Acknowledged
 request-agent-departure-label = Effects
 request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 request-agent-departure-tasks = Tasks canceled

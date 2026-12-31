@@ -21,6 +21,8 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::next_unread_back_suggestion;
+use crate::domain::suggestions::read_back_goal_suggestions;
 use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
 use crate::domain::task_result_sections::DecisionInput;
@@ -71,6 +73,15 @@ pub async fn add_round(
     target: PursuitTarget<'_>,
     input: NewRound,
 ) -> Result<RecordedRound, GoalError> {
+    if !input.read_backs.is_empty()
+        && !write
+            .state()
+            .settings()
+            .released
+            .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        return Err(Box::new(crate::SuggestionError::Unsupported).into());
+    }
     let (space, row) = enter(write, caller, target, WriteOperation::AddRound).await?;
     require_state(write, &row).await?;
     let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Rounds)).await?;
@@ -89,6 +100,7 @@ pub async fn add_round(
     )?;
     let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
     let now = health::now(write)?;
+    apply_round_read_backs(write, caller, &row, input.read_backs, now).await?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
@@ -97,35 +109,73 @@ pub async fn add_round(
         record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     // Refresh once after both inputs so one round emits only one crossing line.
-    let updated = match input.spend {
-        Some(spend) => {
-            super::spend::record(
-                write,
-                caller,
-                (&row, synced.columns),
-                spend,
-                super::spend::SpendSource::Round(round.id),
-            )
-            .await?
-            .1
-        }
-        None => match synced.columns {
-            Some(columns) => {
-                let (facts, active) = columns.apply(&row);
-                super::pursuit::apply_health(write, (&row, active, &facts), Some(&pursuit.row), now)
-                    .await?
-            }
-            None => update_goal(write, &row, Some(&pursuit.row), now).await?,
-        },
-    };
+    let updated = apply_round_health(
+        write,
+        caller,
+        (&row, &pursuit, round.id, synced.columns, now),
+        input.spend,
+    )
+    .await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
+    let next =
+        next_unread_back_suggestion(write.state(), write.transaction(), caller, &updated).await?;
     let rendered = recorded_many(at, caller, updated, &space, findings).await?;
     Ok(RecordedRound {
         id: round.id,
         number: round.number,
         findings: rendered,
+        next,
     })
+}
+
+async fn apply_round_health(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuit, round_id, columns, now): (
+        &space_goal::Model,
+        &Pursuit,
+        Uuid,
+        Option<super::confirmation::ConfirmationColumns>,
+        DateTime<Utc>,
+    ),
+    spend: Option<super::spend::SpendInput>,
+) -> Result<space_goal::Model, GoalError> {
+    match spend {
+        Some(spend) => Ok(super::spend::record(
+            write,
+            caller,
+            (row, columns),
+            spend,
+            super::spend::SpendSource::Round(round_id),
+        )
+        .await?
+        .1),
+        None => match columns {
+            Some(delta) => {
+                let (facts, active) = delta.apply(row);
+                super::pursuit::apply_health(write, (row, active, &facts), Some(&pursuit.row), now)
+                    .await
+            }
+            None => update_goal(write, row, Some(&pursuit.row), now).await,
+        },
+    }
+}
+
+async fn apply_round_read_backs(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    read_backs: Vec<super::NewRoundReadBack>,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    if read_backs.is_empty() {
+        return Ok(());
+    }
+    read_back_goal_suggestions(write, caller, row, read_backs, now.fixed_offset())
+        .await
+        .map_err(Box::new)?;
+    Ok(())
 }
 
 /// Reads a recorded round with its findings as they stand, as a repeated write answers.
@@ -155,11 +205,13 @@ pub async fn read_round(
                     .build()
                     .for_round(round.id)
                     .await?;
+                let next = next_unread_back_suggestion(state, tx, caller, &row).await?;
                 let rendered = recorded_many((tx, state), caller, row, &space, findings).await?;
                 Ok(RecordedRound {
                     id: round.id,
                     number: round.number,
                     findings: rendered,
+                    next,
                 })
             },
         )
@@ -564,6 +616,7 @@ async fn record_findings(
             .map_err(|err| round_finding_error(idx, err))?;
         prepared.push(FindingInput {
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: evidence_version(
                 write,
                 caller,

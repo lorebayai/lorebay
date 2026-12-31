@@ -14,6 +14,7 @@ use lorebay_storage::{
     ByteStream, Location, PurgeClass, StorageError, covering_tombstones, lock_scope_for_publish,
     record_bytes, take_bytes,
 };
+use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -213,7 +214,9 @@ async fn swap_version_text(
         record_bytes(tx, &old_location, PurgeClass::Hour, due).await?;
     }
     let mut active = version.clone().into_active_model();
-    FileTextRepository(tx).delete(&[version.id]).await?;
+    FileTextRepository(tx)
+        .delete(version.tenant_id, &[version.id])
+        .await?;
     active.text_storage_key = Set(Some(prepared.location.as_str().to_owned()));
     active.text_indexed_at = Set(None);
     active.text_visibility_verified = Set(prepared.visibility_verified.then_some(true));
@@ -308,7 +311,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(file) = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .lock_by_id(job.file_id)
+        .in_tenant_by_id((job.tenant_id, job.file_id), Some(LockType::Update))
         .await?
     else {
         return Ok(None);
@@ -316,7 +319,7 @@ async fn lock_for_change(write: &mut Write<'_>, job: &render_job::Model) -> Resu
     let Some(version) = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .by_id(job.version_id, true)
+        .in_tenant_by_id((job.tenant_id, job.version_id), Some(LockType::Update))
         .await?
     else {
         return Ok(None);
@@ -359,6 +362,10 @@ pub(super) async fn version_stands(
 }
 
 fn record_change(write: &mut Write<'_>, locked: &Locked, state: RenditionState) {
+    if locked.file.proposal_id.is_some() && locked.file.knowledge_name.is_none() {
+        write.finish_without_record();
+        return;
+    }
     let mut refs = agent_file_refs(&locked.file);
     refs.version = locked.version.version_number;
     write.record_metadata(

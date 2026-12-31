@@ -189,6 +189,21 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .ok_or_else(|| DbErr::Type("Knowledge version is missing".to_owned()))
     }
 
+    pub(crate) async fn in_tenant_by_number(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+        version: i64,
+    ) -> Result<Model, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::Version.eq(version))
+            .one(self.connection)
+            .await?
+            .ok_or_else(|| DbErr::Type("Knowledge version is missing".to_owned()))
+    }
+
     /// Maps each historical `path_key` left by a moved entry in `spaces` to the newest entry ID that left it.
     pub async fn left_paths_in_spaces(
         &self,

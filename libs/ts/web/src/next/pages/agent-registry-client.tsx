@@ -14,8 +14,11 @@ import type {
 } from "../../api/agents";
 import type { Person } from "../../api/people";
 import { FrameContext } from "../../shell/frame-context";
-import { basedRouteHref } from "../../shell/route-navigation";
-import { routePath } from "../../routes";
+import {
+  basedRouteHref,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
 import { useAppRefresh } from "../../shell/navigation";
@@ -28,7 +31,6 @@ import {
 import {
   agentStatusTask,
   pastRequest,
-  registryCountsFromPage,
   registryPageChoices,
   registryRow,
   toRegistrySearch,
@@ -53,11 +55,14 @@ export function AgentRegistryClient({
   query,
   initialPage,
   initialFacts,
-  initialDisconnectedCount,
+  activePeopleCount,
+  joinSpaceId,
   initialNowMs,
   people,
   spaces,
   agentRegistryTop,
+  membersAction,
+  membersWaiting,
   agentRegistryRowEnd,
 }: {
   namespace: { id: string; slug: string; name: string };
@@ -69,11 +74,14 @@ export function AgentRegistryClient({
   query: RegistryQuery;
   initialPage: AgentListPage;
   initialFacts: AgentPageFacts;
-  initialDisconnectedCount?: number;
+  activePeopleCount: number;
+  joinSpaceId?: string;
   initialNowMs: number;
   people: readonly SponsorPerson[];
   spaces: readonly RegistrySpaceOption[];
   agentRegistryTop?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
   const t = useTranslations();
@@ -89,7 +97,6 @@ export function AgentRegistryClient({
     source,
     initialPage,
     initialFacts,
-    initialDisconnectedCount,
     initialNowMs,
     namespace: namespace.id,
     query,
@@ -187,81 +194,101 @@ export function AgentRegistryClient({
     ...(shown.connection ? { connection: shown.connection } : {}),
   };
 
-  return (
-    <SettingsSection title={t("web.agents.registry.sectionTitle")}>
-      <AgentsRegistryView
-        namespace={{ id: namespace.id, name: namespace.name }}
-        viewerId={viewerId}
-        phone={phone}
-        asOf={roster.nowMs}
-        statusDetails={statusDetails}
-        pastRequests={roster.resolvedRequests?.items.map((item) =>
-          pastRequest(t, item),
-        )}
-        pastRequestsContinuation={{
-          kind: roster.resolvedRequestsContinuationKind,
-          onLoadMore: () => void roster.loadMoreResolvedRequests(),
-        }}
-        availability={roster.offline ? "stale" : "ready"}
-        onRetry={() => {
-          void roster.reloadFirstPage().catch(refresh);
-        }}
-        result={{
-          items: rows,
-          page: {
-            total: roster.total,
-            choices,
-            counts: registryCountsFromPage(
-              roster.counts,
-              roster.disconnectedCount,
-            ),
-            continuation: {
-              kind: roster.continuationKind,
-              onLoadMore: () => void roster.loadMore(),
-            },
-          },
-        }}
-        query={shown.q}
-        onQueryChange={(q) => {
-          changeQuery({ q });
-        }}
-        filters={filters}
-        onFiltersChange={(next) => {
-          changeQuery({
-            sponsor: next.sponsor,
-            vendor: next.vendor as AgentVendorCode | undefined,
-            space: next.space,
-            status: next.status as AgentStatusCode | undefined,
-            connection: next.connection as AgentConnectionCode | undefined,
-          });
-        }}
-        disconnect={disconnect}
-        agentRegistryTop={agentRegistryTop}
-        bringInHref={
-          basedRouteHref(webBase, "my_agents") ?? routePath("my_agents")
-        }
-        agentRegistryRowEnd={agentRegistryRowEnd}
-        navigation={{
+  const navigation: RouteNavigation = {
+    namespace: namespace.slug,
+    released: new Set(released),
+    restrictedTo,
+    permissions: new Set(permissions),
+    spaces:
+      frame?.frame.spaces ??
+      spaces.flatMap(({ id, slug, name }) => {
+        const href = basedRouteHref(webBase, "space", {
           namespace: namespace.slug,
-          released: new Set(released),
-          restrictedTo,
-          permissions: new Set(permissions),
-          spaces:
-            frame?.frame.spaces ??
-            spaces.flatMap(({ id, slug, name }) => {
-              const href = basedRouteHref(webBase, "space", {
-                namespace: namespace.slug,
-                space: slug,
-              });
-              return href ? [{ id, name, href }] : [];
-            }),
-          pageRoutes: frame?.frame.pageRoutes,
-          onNavigate: (href) => {
-            if (frame?.frame.onNavigate) frame.frame.onNavigate(href);
-            else router.push(href);
+          space: slug,
+        });
+        return href ? [{ id, name, href }] : [];
+      }),
+    pageRoutes: frame?.frame.pageRoutes,
+    onNavigate: (href) => {
+      if (frame?.frame.onNavigate) frame.frame.onNavigate(href);
+      else router.push(href);
+    },
+  };
+  const namespaceQuery = new URLSearchParams({ namespace: namespace.slug });
+  const myAgentsHref = routeIsVisible(navigation, "my_agents")
+    ? basedRouteHref(webBase, "my_agents")
+    : undefined;
+  const joinQuery = new URLSearchParams(namespaceQuery);
+  const joinSpace = joinSpaceId;
+  if (joinSpace) joinQuery.set("connect", joinSpace);
+  return (
+    <AgentsRegistryView
+      renderFrame={(body, headerAction) => (
+        <SettingsSection
+          width="list"
+          title={t("web.agents.registry.sectionTitle")}
+          headerAction={headerAction}
+        >
+          {body}
+        </SettingsSection>
+      )}
+      activePeopleCount={activePeopleCount}
+      onOpenAgent={
+        routeIsVisible(navigation, "agent")
+          ? (id) => {
+              const href = basedRouteHref(webBase, "agent", { name: id });
+              if (href) navigation.onNavigate?.(`${href}?${namespaceQuery}`);
+            }
+          : undefined
+      }
+      namespace={namespace}
+      viewerId={viewerId}
+      phone={phone}
+      asOf={roster.nowMs}
+      statusDetails={statusDetails}
+      pastRequests={roster.resolvedRequests?.items.map((item) =>
+        pastRequest(t, item),
+      )}
+      pastRequestsContinuation={{
+        kind: roster.resolvedRequestsContinuationKind,
+        onLoadMore: () => void roster.loadMoreResolvedRequests(),
+      }}
+      availability={roster.offline ? "stale" : "ready"}
+      onRetry={() => {
+        void roster.reloadFirstPage().catch(refresh);
+      }}
+      result={{
+        items: rows,
+        page: {
+          total: roster.total,
+          choices,
+          continuation: {
+            kind: roster.continuationKind,
+            onLoadMore: () => void roster.loadMore(),
           },
-        }}
-      />
-    </SettingsSection>
+        },
+      }}
+      query={shown.q}
+      onQueryChange={(q) => {
+        changeQuery({ q });
+      }}
+      filters={filters}
+      onFiltersChange={(next) => {
+        changeQuery({
+          sponsor: next.sponsor,
+          vendor: next.vendor as AgentVendorCode | undefined,
+          space: next.space,
+          status: next.status as AgentStatusCode | undefined,
+          connection: next.connection as AgentConnectionCode | undefined,
+        });
+      }}
+      disconnect={disconnect}
+      agentRegistryTop={agentRegistryTop}
+      membersAction={membersAction}
+      membersWaiting={membersWaiting}
+      bringInHref={myAgentsHref ? `${myAgentsHref}?${joinQuery}` : undefined}
+      agentRegistryRowEnd={agentRegistryRowEnd}
+      navigation={navigation}
+    />
   );
 }

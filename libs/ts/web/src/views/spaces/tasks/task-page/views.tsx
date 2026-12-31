@@ -620,6 +620,7 @@ export function NowView({
   const t = useTranslations();
   const [live, setLive] = useState(compact);
   const outlineId = useId();
+  const statusHeadingId = useId();
   if (!content && !phoneFull) return null;
   const { scene } = view;
   const isQuiet =
@@ -760,7 +761,9 @@ export function NowView({
                 </>
               ) : (
                 <>
-                  <h2 className={css.phoneStatusHeading}>{statusHeading}</h2>
+                  <h2 id={statusHeadingId} className={css.phoneStatusHeading}>
+                    {statusHeading}
+                  </h2>
                   {statusSub && statusSub !== statusHeading && (
                     <p className={css.phoneMuted}>{statusSub}</p>
                   )}
@@ -768,6 +771,7 @@ export function NowView({
                     <div
                       className={css.phoneProgress}
                       role="progressbar"
+                      aria-labelledby={statusHeadingId}
                       aria-valuenow={progressCurrent}
                       aria-valuemin={0}
                       aria-valuemax={progressTotal}

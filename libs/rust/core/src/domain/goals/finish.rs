@@ -32,7 +32,7 @@ use crate::domain::stored::require_stored_id;
 use crate::domain::task_leases::{
     cascade_walk, finish_canceled_task, has_unlocked_open_children, open_descendant_ids, task_event,
 };
-use crate::domain::task_state::{TaskState, change_state};
+use crate::domain::task_state::{TaskState, change_state, record_goal_states};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository, TaskRepository};
@@ -246,6 +246,7 @@ pub(super) async fn end_goal(
     }
     let cancel = (open, reason);
     cancel_and_notify_open_tasks(write, caller, &updated, cancel, now.timestamp_millis()).await?;
+    super::outline::capture_finished_counts(write, &updated, now).await?;
     Ok(updated)
 }
 
@@ -515,7 +516,8 @@ pub(super) async fn save_canceled_tasks(
         .connection(tx)
         .build()
         .cancel_tasks(&ids, update)
-        .await
+        .await?;
+    record_goal_states(tx, tasks, sample.state_changed_at).await
 }
 
 /// Reopens a finished goal at a new terms version with health derived from now.

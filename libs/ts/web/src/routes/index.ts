@@ -284,6 +284,7 @@ const sharedRoutes = {
       "display",
       "agents",
       "tasks",
+      "files",
     ],
   },
   inbox: {
@@ -480,7 +481,7 @@ const sharedRoutes = {
   goals: {
     path: "/[namespace]/[space]/goals",
     surface: "space_pages",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",

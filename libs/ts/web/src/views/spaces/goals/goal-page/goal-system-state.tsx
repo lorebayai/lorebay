@@ -16,7 +16,12 @@ export function GoalSystemState({
   const t = useTranslations();
   if (state === "loading")
     return (
-      <div role="status" aria-busy="true" className={css.loading}>
+      <div
+        role="status"
+        aria-busy="true"
+        className={css.loading}
+        data-phone-header-pending={phone ? "" : undefined}
+      >
         <VisuallyHidden render={<h1 />}>
           {t("web.goalPages.systemState.loading")}
         </VisuallyHidden>

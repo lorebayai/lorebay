@@ -12,12 +12,12 @@ import { requestLocale } from "../../server/request-locale";
 import {
   agentsQuery,
   apiInput,
-  isRegistryQueryNarrowed,
   registryApiInput,
   registryQuery,
 } from "../pages/agents-data";
 import {
-  countDisconnectedAgents,
+  readRegistryFacts,
+  withRegistryDisconnections,
   readAgentPageFacts,
 } from "../pages/agents-enrichment";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
@@ -62,9 +62,9 @@ export async function GET(request: Request): Promise<Response> {
 
     const requestedSpaces = params.getAll("space");
     const [memberSpaces, people] = await Promise.all([
-      requestedSpaces.length ? readAllSpaces(record.slug) : Promise.resolve([]),
+      requestedSpaces.length ? readAllSpaces(record.id) : Promise.resolve([]),
       registryScope && params.has("sponsor")
-        ? readAllPeople(record.slug)
+        ? readAllPeople(record.id)
         : Promise.resolve([]),
     ]);
     const cursor = params.get("cursor")?.trim() || undefined;
@@ -92,18 +92,18 @@ export async function GET(request: Request): Promise<Response> {
           },
         )
       : undefined;
-    const page = await call(
+    const initialPage = await call(
       listAgents,
       parsedRegistryQuery
         ? registryApiInput(
-            record.slug,
+            record.id,
             parsedRegistryQuery,
             cursor,
             resolvedRequestsCursor,
             resolvedRequestsCursor && !cursor ? 1 : 100,
           )
         : apiInput(
-            record.slug,
+            record.id,
             agentsQuery(
               {
                 status: params.getAll("status"),
@@ -123,25 +123,29 @@ export async function GET(request: Request): Promise<Response> {
     const viewerId = registryScope
       ? (record.person_id ?? "")
       : (record.person_id ?? viewer.userId);
-    const [facts, disconnectedCount] = await Promise.all([
+    const [page, facts] = await Promise.all([
+      parsedRegistryQuery && !cursor && !resolvedRequestsCursor
+        ? withRegistryDisconnections(
+            record.id,
+            initialPage,
+            parsedRegistryQuery,
+          )
+        : cursor &&
+            parsedRegistryQuery &&
+            !parsedRegistryQuery.connection &&
+            initialPage.items.some(({ disconnected }) => disconnected)
+          ? { ...initialPage, next_cursor: null }
+          : initialPage,
       registryScope
-        ? Promise.resolve(undefined)
-        : readAgentPageFacts(record.slug, page.items, viewerId, {
+        ? readRegistryFacts(record.id, initialPage)
+        : readAgentPageFacts(record.id, initialPage.items, viewerId, {
             requests: true,
           }),
-      parsedRegistryQuery && !cursor && !resolvedRequestsCursor
-        ? countDisconnectedAgents(
-            record.slug,
-            page,
-            isRegistryQueryNarrowed(parsedRegistryQuery),
-          )
-        : Promise.resolve(undefined),
     ]);
     return Response.json(
       {
         page,
-        ...(facts ? { facts } : {}),
-        ...(disconnectedCount !== undefined ? { disconnectedCount } : {}),
+        facts,
         nowMs: Date.now(),
       },
       { headers: privateHeaders },

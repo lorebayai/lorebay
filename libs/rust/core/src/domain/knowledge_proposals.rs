@@ -18,6 +18,7 @@ use super::knowledge::{display_name_or_derived, readable_entries, resolved_displ
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before, proposal_difference,
 };
+use super::knowledge_files::{ReviewFiles, file_ids, review_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit::{self as held_edit, HeldEdits};
 use super::knowledge_input::{
@@ -412,6 +413,7 @@ struct HydrateLookups {
     entries: HashMap<Uuid, entry::Model>,
     linkable_entries: HashSet<Uuid>,
     versions: Vec<version::Model>,
+    files: ReviewFiles,
     folders: HashMap<String, Vec<PublishedFolderEntryRow>>,
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
@@ -920,12 +922,12 @@ async fn load_lookups(
     let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
-    let pairs = collect_version_pairs(&proposals, &entries);
-    let versions = KnowledgeVersionRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_pairs(&pairs)
-        .await?;
+    let (versions, files) = load_comparison_material(
+        (transaction, state.settings(), caller),
+        &proposals,
+        &entries,
+    )
+    .await?;
     let (_, current_rule_chars) = knowledge_repo.rules_usage(&space_id.to_string()).await?;
     let folder_rows = knowledge_repo
         .published_in_folders(space_id, &folder_list)
@@ -944,12 +946,34 @@ async fn load_lookups(
         entries,
         linkable_entries,
         versions,
+        files,
         folders: group_folder_rows(folder_rows),
         people,
         agents,
         marks,
         current_rule_chars,
     })
+}
+
+async fn load_comparison_material(
+    (transaction, settings, caller): (&DatabaseTransaction, &LibrarySettings, &Caller),
+    proposals: &HashMap<Uuid, proposal::Model>,
+    entries: &HashMap<Uuid, entry::Model>,
+) -> Result<(Vec<version::Model>, ReviewFiles), PersonRequestError> {
+    let pairs = collect_version_pairs(proposals, entries);
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_pairs(&pairs)
+        .await?;
+    let files = review_files(
+        (transaction, settings, Some(caller)),
+        require_stored_id(&caller.tenant_id)?,
+        proposals.values(),
+        &versions,
+    )
+    .await?;
+    Ok((versions, files))
 }
 
 async fn load_effective_proposals(
@@ -1265,7 +1289,7 @@ fn build_review(
     let change = build_change(
         (child, entry, resolved.dest_path, resolved.after_name),
         change_extra,
-        (&lookups.versions, settings.core.spaces),
+        (&lookups.versions, settings.core.spaces, &lookups.files),
     );
     let rights = approval_rights(row, child, entry, rule_change);
     let reverses = row.meta.reverses_decision;
@@ -1562,7 +1586,7 @@ fn proposal_effects(
 fn build_change(
     (child, entry, dest_path, after_name): (&proposal::Model, &entry::Model, &str, String),
     (after_summary, after_body, hash, folder): (&str, &str, String, Vec<String>),
-    (versions, limits): (&[version::Model], SpaceLimits),
+    (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
 ) -> KnowledgeProposalChange {
     let entry_after = if child.action == "delete" {
         None
@@ -1573,10 +1597,10 @@ fn build_change(
             summary: after_summary.to_owned(),
             body: after_body.to_owned(),
             rule: child.new_rule.unwrap_or(entry.rule),
-            files: Vec::new(),
+            files: files_after(child, entry, versions, files),
         })
     };
-    let diff = proposal_difference(child, entry, (versions, limits));
+    let diff = proposal_difference(child, entry, (versions, limits, files));
     KnowledgeProposalChange {
         hash,
         entry: entry_after,
@@ -1584,6 +1608,29 @@ fn build_change(
         folder,
         text_changed: diff.text_changed,
     }
+}
+
+fn files_after(
+    child: &proposal::Model,
+    entry: &entry::Model,
+    versions: &[version::Model],
+    files: &ReviewFiles,
+) -> Vec<KnowledgeProposalEntryFile> {
+    let current = find_content_version(versions, entry.id, entry.latest_version)
+        .and_then(|version| version.file_ids.as_ref());
+    let removed = file_ids(child.removed_file_ids.as_ref()).unwrap_or_default();
+    file_ids(current)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| !removed.contains(id))
+        .chain(file_ids(child.attached_file_ids.as_ref()).unwrap_or_default())
+        .filter_map(|id| {
+            files
+                .get(&id)
+                .filter(|file| file.live)
+                .map(|file| file.file.clone())
+        })
+        .collect()
 }
 
 enum ApprovalRights {

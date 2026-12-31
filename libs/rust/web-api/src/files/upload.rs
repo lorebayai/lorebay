@@ -6,10 +6,11 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
 use lorebay_core::resolve_caller_namespace as read_namespace;
 use lorebay_core::{
-    AgentFileError, Caller, CompletedUpload, FileAt, LibraryState, RecordedFinding,
-    StartedAgentFile, StorePart, StoreReport, TenantError, complete_upload_in_write, find_repeat,
-    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, resolve_path_target,
-    upload_address_caller,
+    AgentFileError, Caller, CompleteUploadError, CompletedUpload, FileAt, GoalError,
+    KnowledgeError, LibraryState, RecordedFinding, SpaceAccessError, SpaceError, StartedAgentFile,
+    StorePart, StoreReport, TenantError, complete_upload_in_write, find_repeat,
+    prepare_agent_file_report, put_agent_file_part, read_started_agent_file,
+    resolve_upload_report_target, settle_knowledge_report_access_refusal, upload_address_caller,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{AUTH_UNAUTHORIZED, HttpLimits, WriteOutcome, WriteResult, malformed};
@@ -26,6 +27,7 @@ use super::start::FileAnswer;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
+use crate::knowledge::KnowledgeAttachResponse;
 use crate::messages;
 use crate::problems::ApiProblem;
 
@@ -115,6 +117,7 @@ impl<S: WebApiState> FromRequestParts<S> for UploadCaller {
 enum ReportAnswer {
     File(Box<FileAnswer>),
     Finding(Box<WriteResult<RecordedFinding>>),
+    Knowledge(Box<KnowledgeAttachResponse>),
 }
 
 #[utoipa::path(
@@ -145,7 +148,7 @@ enum ReportAnswer {
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; goal.check_changed; goal.check_wording_removed; goal.state_invalid; space.archived; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; goal.check_changed; goal.check_wording_removed; goal.state_invalid; knowledge.entry_removed; knowledge.version_changed; space.archived; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -280,7 +283,8 @@ async fn report<S: WebApiState>(
         .await
         .unwrap_or_else(|never| match never {});
     empty_report(Request::from_parts(parts, body)).await?;
-    let (space, file) = resolve_report_target(state, caller, path, key.is_some()).await?;
+    let (space, file) =
+        resolve_report_target(state, caller, path, &query.store, key.is_some()).await?;
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
@@ -300,12 +304,34 @@ async fn report<S: WebApiState>(
         operation: WriteOperation::CompleteAgentFile,
         target: CallTarget::Object(lorebay_core::TargetKind::File, &file),
     };
+    let report = StoreReport {
+        at: Some(FileAt {
+            space: &space,
+            file: &file,
+        }),
+        store: &query.store,
+        sent,
+    };
     if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), caller, call.operation, call.target)
+        authorize_report_key(state, &call, &report).await?;
+    }
+    let written = finish_report(state, caller, report, call).await?;
+    completed_report_response(state, caller, written).await
+}
+
+async fn authorize_report_key<S: WebApiState>(
+    state: &S,
+    call: &WriteCall<'_>,
+    report: &StoreReport<'_>,
+) -> Result<(), ApiProblem> {
+    let result =
+        lorebay_core::authorize_repeat(state.library(), call.caller, call.operation, call.target)
+            .await;
+    if let Err(SpaceError::Access(ref refusal)) = result {
+        settle_knowledge_report_access_refusal(state.library(), call.caller, report, refusal)
             .await?;
     }
-    let written = finish_report(state, caller, (&space, &file, &query.store, sent), call).await?;
-    completed_report_response(state, caller, written).await
+    result.map_err(Into::into)
 }
 
 async fn completed_report_response<S: WebApiState>(
@@ -324,6 +350,7 @@ async fn completed_report_response<S: WebApiState>(
         {
             StartedAgentFile::Completed(file) => CompletedUpload::Task(file),
             StartedAgentFile::Finding(finding) => CompletedUpload::Finding(finding),
+            StartedAgentFile::Knowledge(upload) => CompletedUpload::Knowledge(upload),
             StartedAgentFile::Open(_) => {
                 return Err(anyhow::anyhow!("Recorded file report is incomplete").into());
             }
@@ -340,6 +367,11 @@ async fn completed_report_response<S: WebApiState>(
             Json(ReportAnswer::Finding(Box::new(WriteResult::done(*finding)))),
         )
             .into_response()),
+        CompletedUpload::Knowledge(upload) => Ok((
+            StatusCode::CREATED,
+            Json(ReportAnswer::Knowledge(Box::new((*upload).try_into()?))),
+        )
+            .into_response()),
     }
 }
 
@@ -347,18 +379,20 @@ async fn resolve_report_target<S: WebApiState>(
     state: &S,
     caller: &Caller,
     path: &FilePath,
+    store: &str,
     keyed: bool,
 ) -> Result<(String, String), ApiProblem> {
     if !keyed {
         return Ok((path.space.clone(), path.file.clone()));
     }
-    Ok(resolve_path_target(
+    Ok(resolve_upload_report_target(
         state.library(),
         caller,
         FileAt {
             space: &path.space,
             file: &path.file,
         },
+        store,
     )
     .await?)
 }
@@ -366,32 +400,37 @@ async fn resolve_report_target<S: WebApiState>(
 async fn finish_report<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (space, file, store, sent): (&str, &str, &str, u64),
+    report: StoreReport<'_>,
     call: WriteCall<'_>,
 ) -> Result<Written<CompletedUpload>, ApiProblem> {
     if let Some(outcome) = find_repeat::<ApiProblem>(state.library(), &call).await? {
         return Ok(Written::Repeated(outcome));
     }
-    let prepared = prepare_agent_file_report(
-        state.library(),
-        state.file_streams(),
-        caller,
-        StoreReport {
-            at: Some(FileAt { space, file }),
-            store,
-            sent,
-        },
-    )
-    .await?;
+    let store = report.store;
+    let prepared =
+        prepare_agent_file_report(state.library(), state.file_streams(), caller, report).await?;
     let store_id = Uuid::parse_str(store).map_err(anyhow::Error::from)?;
     // Complete and claim the idempotency key in one transaction so a reused key cannot publish.
     let written = write_once(state.library(), call, async |write| {
         let result = complete_upload_in_write(write, caller, prepared).await?;
         let status = match &result {
             Ok(_) => 201_u16,
-            Err(lorebay_core::GoalError::NotFound) => 404_u16,
-            Err(lorebay_core::GoalError::RoleNotAllowed(_)) => 403_u16,
-            Err(lorebay_core::GoalError::Validation { .. }) => 422_u16,
+            Err(
+                CompleteUploadError::Goal(GoalError::NotFound)
+                | CompleteUploadError::Knowledge(
+                    KnowledgeError::NotFound | KnowledgeError::Access(SpaceAccessError::NotFound),
+                ),
+            ) => 404_u16,
+            Err(
+                CompleteUploadError::Goal(GoalError::RoleNotAllowed(_))
+                | CompleteUploadError::Knowledge(KnowledgeError::Access(
+                    SpaceAccessError::PermissionRequired,
+                )),
+            ) => 403_u16,
+            Err(
+                CompleteUploadError::Goal(GoalError::Validation { .. })
+                | CompleteUploadError::Knowledge(KnowledgeError::Input(_)),
+            ) => 422_u16,
             Err(_) => 409_u16,
         };
         let outcome = RecordedOutcome {

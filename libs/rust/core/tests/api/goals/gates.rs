@@ -59,6 +59,87 @@ async fn goal(f: &Fixture) -> Goal {
 }
 
 #[tokio::test]
+async fn gate_names_who_decides_in_its_persons_place() {
+    databases(async |f| {
+        let decider = setup(f).await;
+        let before = goal(f).await;
+        let space = lorebay_core::read_space(&f.state, &f.person, SPACE)
+            .await
+            .unwrap()
+            .name;
+        let named = &before.terms.gates[0].person.name;
+        let owner = &before.owner.name;
+        change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        assert_gate_in_place(
+            f,
+            format!("{owner} decides in {named}'s place · {named} became a Viewer of {space}"),
+        )
+        .await;
+        remove_space_member(
+            &f.state,
+            &f.person,
+            SPACE,
+            "morgan",
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+        .unwrap();
+        assert_gate_in_place(
+            f,
+            format!("{owner} decides in {named}'s place · {named} left {space}"),
+        )
+        .await;
+        add_space_member(&f.state, &f.person, SPACE, "morgan", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let back = serde_json::to_value(goal(f).await).unwrap();
+        assert!(back["terms"]["gates"][0]["in_place"].is_null());
+        assert_eq!(back["terms"]["gates"][0]["person"]["id"], decider.person_id);
+        assert_eq!(back["terms"]["version"], before.terms.version);
+    })
+    .await;
+}
+
+async fn assert_gate_in_place(f: &Fixture, words: String) {
+    let read = serde_json::to_value(goal(f).await).unwrap();
+    let gate = &read["terms"]["gates"][0];
+    assert_eq!(gate["in_place"]["words"], words);
+    assert_eq!(gate["in_place"]["by"]["id"], read["owner"]["id"]);
+}
+
+#[tokio::test]
+async fn ask_under_gate_whose_person_left_waits_on_the_reads_decider() {
+    databases(async |f| {
+        setup(f).await;
+        remove_space_member(
+            &f.state,
+            &f.person,
+            SPACE,
+            "morgan",
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+        .unwrap();
+        let read = serde_json::to_value(goal(f).await).unwrap();
+        let deciding = &read["terms"]["gates"][0]["in_place"]["by"]["id"];
+        assert_eq!(deciding, &read["owner"]["id"]);
+        let asked = ask(
+            f,
+            json!({"goal":"G-1", "gate":"1", "action":"Send October print order"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            &asked.request.details.waits_on.as_ref().unwrap().id,
+            deciding
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn ask_approval_under_gate_waits_on_gate_person_with_gate_words() {
     databases(async |f| {
         let decider = setup(f).await;

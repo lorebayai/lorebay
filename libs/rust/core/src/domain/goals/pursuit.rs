@@ -75,11 +75,11 @@ pub struct BoundGoal {
 }
 
 /// A goal's latest pursuit with the names its words need.
-pub(super) struct Pursuit {
-    pub(super) row: space_goal_pursuit::Model,
-    pub(super) agent: GoalAgent,
+pub(in crate::domain) struct Pursuit {
+    pub(in crate::domain) row: space_goal_pursuit::Model,
+    pub(in crate::domain) agent: GoalAgent,
     bare_name: String,
-    pub(super) addressed_name: String,
+    pub(in crate::domain) addressed_name: String,
     sponsor: String,
     sponsor_former: bool,
     other_sponsor: bool,
@@ -348,7 +348,7 @@ pub(super) async fn named_agents_and_sponsors(
     Ok((agents, sponsors))
 }
 
-pub(super) async fn latest_pursuit(
+pub(in crate::domain) async fn latest_pursuit(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     goal: Uuid,
@@ -385,7 +385,10 @@ pub async fn pursue_goal(
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
     let updated = update_goal(write, &row, Some(&started), now).await?;
-    let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
+    let mut metadata = BTreeMap::from([
+        ("agent_id".into(), json!(agent)),
+        ("pursuit_id".into(), json!(started.id)),
+    ]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
     }
@@ -519,7 +522,7 @@ pub(super) async fn begin_goal_operation(
 }
 
 /// Locks the caller's membership and the goal, then refuses callers who can't write here.
-pub(super) async fn lock_and_authorize_goal(
+pub(in crate::domain) async fn lock_and_authorize_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -572,7 +575,7 @@ pub(super) async fn lock_and_authorize_goal(
 }
 
 /// Checks caller policy, locks the caller's membership and the goal, then refuses callers who can't write here.
-pub(super) async fn enter(
+pub(in crate::domain) async fn enter(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -887,7 +890,11 @@ pub(super) async fn end_pursuits(
             tenant,
             (
                 vec![object_refs("goal", row.goal_id, Some(row.space_id))],
-                [("agent_id".into(), json!(row.agent_id))].into(),
+                [
+                    ("agent_id".into(), json!(row.agent_id)),
+                    ("pursuit_id".into(), json!(row.id)),
+                ]
+                .into(),
             ),
         );
     }

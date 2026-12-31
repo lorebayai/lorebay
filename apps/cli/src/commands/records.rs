@@ -340,26 +340,27 @@ async fn resolve_short(
         }
         Ok(path)
     };
-    let (session, link) = if store.agent.is_none() && store.namespace.is_none() {
-        let saved = store.read()?;
-        let sign_ins: Vec<_> = saved.on_current_server().into_iter().cloned().collect();
-        if sign_ins.is_empty() {
-            return Err(Failure::login_required());
-        }
-        read_with_each(store, sign_ins, (group, surfaces), path).await?
-    } else {
-        let session = store.session()?;
-        if !surfaces
-            .iter()
-            .all(|surface| session.sign_in.lists(surface))
-        {
-            return Err(unsupported(&[group.to_owned()]));
-        }
-        let path = path(&session.sign_in)?;
-        let http = Http::new()?;
-        let link = http.authorized(&session, Method::GET, &path, None).await?;
-        (session, link)
-    };
+    let (session, link) =
+        if store.agent.is_none() && store.token.is_none() && store.namespace.is_none() {
+            let saved = store.read()?;
+            let sign_ins: Vec<_> = saved.on_current_server().into_iter().cloned().collect();
+            if sign_ins.is_empty() {
+                return Err(Failure::login_required());
+            }
+            read_with_each(store, sign_ins, (group, surfaces), path).await?
+        } else {
+            let session = store.session()?;
+            if !surfaces
+                .iter()
+                .all(|surface| session.sign_in.lists(surface))
+            {
+                return Err(unsupported(&[group.to_owned()]));
+            }
+            let path = path(&session.sign_in)?;
+            let http = Http::new()?;
+            let link = http.authorized(&session, Method::GET, &path, None).await?;
+            (session, link)
+        };
     if link["kind"] != kind {
         return Err(Failure::not_found());
     }
@@ -434,7 +435,7 @@ async fn named_address(
         | (RecordKind::Entry, Target::Knowledge(item))
         | (RecordKind::File, Target::File(item))
         | (RecordKind::Goal, Target::Goal(item)) => item,
-        (RecordKind::Suggestion, Target::Task(_)) => {
+        (RecordKind::Suggestion, Target::Goal(_) | Target::Task(_)) => {
             let fragment = fragment.ok_or_else(|| kind.wrong_kind())?;
             key_or_uuid(fragment, 'S')?
         }

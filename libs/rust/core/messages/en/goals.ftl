@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = { $token } ({ $person }'s token)
+
 core-access-role-not-allowed-goal-answer = Only { $owner } can answer it.
 core-access-role-not-allowed-goal-confirm = { $goal } isn't confirmed. Only { $owner } can confirm it.
 core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
@@ -86,7 +88,10 @@ goal-check-changed-finding = { $kind ->
    *[other] { $check } changed since you read it. At version { $version } it reads: '{ $wording }'. Read it, then record a pass or a fail again.
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
-goal-confirm-claimed-many = Only { $count } agents report { $keys } { $pass ->
+goal-confirm-claimed-many = Only { $count } { $kind ->
+    [sources] sources
+   *[agents] agents
+} report { $keys } { $pass ->
     [one] passes
    *[other] pass
 }
@@ -456,6 +461,22 @@ goal-history-finished = { $state ->
    *[dropped] Dropped by { $actor }: { $reason }
     }
 core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
+
+goal-ack-future = Give an answer time in the future.
+goal-block-seen = Seen · by { $by }
+
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }
 
 goal-standing-exclusive = Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.

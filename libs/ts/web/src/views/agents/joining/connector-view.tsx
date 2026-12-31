@@ -40,7 +40,6 @@ export function ConnectorView(props: ConnectorViewProps) {
   return (
     <FocusedPage
       fullScreen
-      width="wide"
       brand={<Logo size="lg" />}
       title={<h1>{title}</h1>}
       footer={language ?? undefined}
@@ -69,6 +68,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             settings,
             link: (chunks) => (
               <Link
+                className={styles.settingsLink}
                 href={`https://${settings}`}
                 target="_blank"
                 rel="noreferrer"

@@ -542,7 +542,7 @@ impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, OrgPersonError> {
         let cli_sign_in_id = match &caller.sign_in {
             PersonSignIn::Cli(id) => Some(require_stored_id(id)?),
-            PersonSignIn::Session(_) => None,
+            PersonSignIn::Session(_) | PersonSignIn::Token(_) => None,
         };
         Ok(Self {
             authority: PersonAuthority::Own,

@@ -21,6 +21,7 @@ use super::{
 };
 use crate::domain::id::primary_key;
 use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
 use crate::entity::{
@@ -93,6 +94,8 @@ pub async fn add_goal_update(
         counts,
     )?;
     answer.period = periods::report_number(write.transaction(), row.id, period, now).await?;
+    answer.next =
+        next_unread_back_suggestion(write.state(), write.transaction(), caller, &updated).await?;
     save_answer(write, caller, (&updated, update), (&input, &answer)).await?;
     Ok(answer)
 }
@@ -409,6 +412,7 @@ fn answer(
         );
     }
     Ok(RecordedGoalUpdate {
+        next: None,
         id,
         period: period.number,
         counts,

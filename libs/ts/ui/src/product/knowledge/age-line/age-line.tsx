@@ -1,10 +1,6 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import {
-  ageHistogramParts,
-  countWaitAges,
-} from "../../../patterns/age-histogram";
-import {
   mergeProps,
   renderElement,
   type PartProps,
@@ -31,40 +27,20 @@ export function AgeLine({
   if (!waits.length) return null;
   const age = waits.reduce((oldest, wait) => Math.max(oldest, wait), 0);
   const oldest = formats.age(age < 1 ? Math.round(age * 60) : age * 60);
-  const counts = countWaitAges(waits.map((wait) => wait * 60));
-  const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
-  const [oldestWords, ...bucketWords] = ageHistogramParts(t, counts, oldest);
+  const sentence = t("ui.knowledge.ageLine.summary", {
+    count: waits.length,
+    formatted: formats.number(waits.length),
+    oldest,
+  });
   return renderElement(
     "div",
     mergeProps(
       {
         className: partClassName(css.line, className),
+        "data-phone": phone || undefined,
         role: "group",
-        "aria-label": formats.list(
-          [
-            t("ui.knowledge.ageLine.label"),
-            ...(oldestWords ? [oldestWords] : []),
-            ...bucketWords,
-          ],
-          "comma",
-        ),
-        children: (
-          <>
-            {phone && (
-              <div className={css.bar} aria-hidden="true">
-                {nonEmpty.map(([id, count]) => (
-                  <span key={id} style={{ flexGrow: count }} />
-                ))}
-              </div>
-            )}
-            <div className={css.words} aria-hidden="true">
-              <span>{oldestWords}</span>
-              {bucketWords.map((words) => (
-                <span key={words}>· {words}</span>
-              ))}
-            </div>
-          </>
-        ),
+        "aria-label": t("ui.knowledge.ageLine.label"),
+        children: <p className={css.words}>{sentence}</p>,
       },
       props,
     ),

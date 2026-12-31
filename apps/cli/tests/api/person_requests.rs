@@ -25,7 +25,9 @@ async fn person_request_create_submits_pending_person_request() {
     let (server, space) = knowledge_context().await;
     let content = "# Guide\n\t**source**\r\u{1b}[31m\u{9b}";
     let summary = "Summary\n\t\u{1b}[31m";
-    let person_request = create_person_request(&server, &space, "guide.md", summary, content).await;
+    let mut person_request =
+        create_person_request(&server, &space, "guide.md", summary, content).await;
+    person_request["interval"] = json!(1);
     assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
@@ -146,7 +148,9 @@ async fn assert_delete_request_case(
         while_waiting(expected)
     );
     if mode == "json" {
-        assert_eq!(parent_submission(done_body(&output)), person_request);
+        let mut submitted = parent_submission(done_body(&output));
+        submitted["interval"] = json!(1);
+        assert_eq!(submitted, person_request);
     } else {
         let target = format!("{expected_key} {expected_path}");
         assert_person_request_fields(&output, &person_request, &target);
@@ -416,6 +420,7 @@ async fn assert_pending_entry_link(server: &Server, space: &str, person_request:
     person_request["target"]["short_link"] = entry_link.clone();
     person_request["proposals"][0]["target"]["short_link"] = entry_link.clone();
     person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link.clone();
+    person_request["interval"] = json!(1);
     assert_eq!(shown, *person_request);
 }
 
@@ -504,11 +509,20 @@ async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_st
 )]
 #[tokio::test]
 async fn request_approve_waits_for_the_step_up() {
-    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let (server, space, request) = rule_request(&["first.md", "second.md"]).await;
     let key = request["key"].as_str().unwrap();
+    let proposal = &request["proposals"][1];
     let (opener, marker) = server.browser_opener();
     let child = server
-        .cli(&["request", "approve", key, "--space", &space])
+        .cli(&[
+            "knowledge",
+            "approve",
+            proposal["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--hash",
+            proposal["hash"].as_str().unwrap(),
+        ])
         .env("BROWSER", &opener)
         .spawn()
         .unwrap();
@@ -516,18 +530,16 @@ async fn request_approve_waits_for_the_step_up() {
         server.wait_for_browser_url(&marker).await,
         request["short_link"].as_str().unwrap()
     );
-    approve_on_step_up_page(&server, &space, &request, &request["proposals"][0]).await;
-    let output = timeout(WAIT, child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
+    approve_on_step_up_page(&server, &space, &request, proposal).await;
+    let output = child.wait_with_output().await.unwrap();
     assert_success(&output);
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         step_up_line(&request)
     );
     let receipt = format!(
-        "{key} approved by {} on the step-up page · ",
+        "{key} approved · Knowledge {} revision 1 by {} on the step-up page · ",
+        proposal["target"]["key"].as_str().unwrap(),
         server.username
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -623,6 +635,10 @@ async fn request_show_names_the_agent_that_withdrew_its_request() {
         )
         .await;
 
+    let refused = server
+        .run(&["request", "decline", key, "--space", &space, "--json"])
+        .await;
+    assert_json_error(&refused, 1, "request.already_withdrawn");
     let shown = server
         .run(&["request", "show", key, "--space", &space])
         .await;
@@ -1142,6 +1158,42 @@ async fn request_show_names_the_agent_that_revised() {
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(text.contains("\nRevised by: Harbor\n"), "{text}");
+}
+
+#[tokio::test]
+async fn request_decline_refuses_a_revised_knowledge_proposal() {
+    let (server, space, _, env) = setup_rationale_agent("decline-revised").await;
+    let [create, ..] = rationale_commands(&space, "K-1", "a.md", Some("Why"));
+    assert_success(&run_shell(&server, &env, &create).await);
+    let reviewed = person_request_json(&server, &["show", "R-1", "--space", &space]).await;
+    let proposal = reviewed["proposals"][0]["id"].as_str().unwrap();
+    let revise = [
+        "request",
+        "revise",
+        "R-1",
+        "--proposal-id",
+        proposal,
+        "--content",
+        "C2",
+        "--json",
+    ];
+    assert_success(&run_shell(&server, &env, &revise).await);
+    let refused = server
+        .run(&[
+            "request",
+            "decline",
+            "R-1",
+            "--space",
+            &space,
+            "--reason",
+            "not_needed",
+            "--json",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    let current = show_person_request(&server, &space, "R-1").await;
+    assert_eq!(current["status"], "pending");
+    assert_eq!(current["proposals"][0]["new_content"], "C2");
 }
 
 #[tokio::test]

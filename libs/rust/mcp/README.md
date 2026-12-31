@@ -1,8 +1,8 @@
 # lorebay-mcp
 
-MCP tools, the request card resource, each namespace's MCP address with its
-authorization challenge and protected resource metadata, and `McpTool`, a
-host's own tool registered through the server builder.
+MCP tools, request cards and Question forms with sealed retries on 2026-07-28,
+authorized namespace addresses and protected resource metadata. Hosts register
+their own tools through `McpTool` and the server builder.
 
 ## Usage
 
@@ -65,9 +65,9 @@ accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
 returns whole-space active member counts on every page. The counts and `role`
 filter use the role a person's `space_role_cap` allows. Times are RFC 3339.
 
-On protocol versions with an initialization handshake, `initialize.instructions` introduces Lorebay and
-its rules on requests, decisions, writes and Personal context. On 2026-07-28, each successful
-`get_session_start` result opens with the same introduction as its first text content block.
+`initialize.instructions` introduces Lorebay on handshake versions. Codex 0.180+
+with form support gets 2026-07-28 without it. At 2026-07-28, `get_session_start`
+opens each successful result with that introduction as its first text block.
 An answer to a call that names no `session_id` leaves out `binding.session`, inside `session_start` too, and keeps `binding.connection`.
 
 `get_personal_context`, `set_personal_context` and `propose_personal_context`

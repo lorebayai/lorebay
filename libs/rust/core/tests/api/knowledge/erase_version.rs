@@ -12,6 +12,7 @@ use lorebay_core::{
     submit_person_requests,
 };
 
+use super::files::attach;
 use super::{change, create, target};
 use crate::helpers::{
     Fixture, SPACE, add_test_comment, browser, page, wait_for_events, with_postgres, with_sqlite,
@@ -448,6 +449,31 @@ async fn withdraws_proposals(f: &Fixture) {
         request.details.proposals[0].status,
         PersonRequestStatus::Withdrawn
     );
+}
+
+#[tokio::test]
+async fn erasing_the_attaching_version_keeps_the_file_on_the_entry() {
+    with_sqlite(async |f, _| keeps_attached_file(f).await).await;
+    with_postgres(keeps_attached_file).await;
+}
+
+async fn keeps_attached_file(f: &Fixture) {
+    f.space().await;
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    let attached = attach(f, f.person.clone(), (&entry.id, 1)).await;
+    erase(f, 2).await.unwrap();
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(1));
+    assert_eq!(current.files.len(), 1);
+    assert_eq!(current.files[0].id.to_string(), attached.file.id);
+    let next = change(&f.state, &f.person, Some("Next"), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(next.files.len(), 1);
 }
 
 async fn seed(f: &Fixture) {

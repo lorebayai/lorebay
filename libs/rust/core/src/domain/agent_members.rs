@@ -172,7 +172,7 @@ pub async fn agent_rename_space<C: ConnectionTrait>(
     let spaces = MemberRepository::builder()
         .connection(connection)
         .build()
-        .latest_agent_spaces(tenant, sponsor, agent, 2)
+        .latest_agent_spaces((tenant, sponsor), agent, 2)
         .await?;
     let Some(first) = spaces.first() else {
         return Ok(None);
@@ -2132,6 +2132,8 @@ fn build_host_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: Some(format!("Allow {} to join", identity.name)),
         why: None,
         meanwhile: None,
@@ -2356,6 +2358,8 @@ fn join_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: None,
         why: None,
         meanwhile: None,

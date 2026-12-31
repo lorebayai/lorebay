@@ -313,7 +313,7 @@ pub(crate) async fn authorize_decision_repeat(
     let authorized = check_space(access, caller, &space, READ_ROLES).await?;
     if matches!(
         operation,
-        WriteOperation::AnswerGoal | WriteOperation::AcceptGoal
+        WriteOperation::AckGoal | WriteOperation::AnswerGoal | WriteOperation::AcceptGoal
     ) {
         return authorize_request_repeat(state, handle, caller, (&row, operation)).await;
     }
@@ -419,6 +419,7 @@ async fn authorize_request_repeat(
     (row, operation): (&space_goal::Model, WriteOperation),
 ) -> Result<(), SpaceError> {
     let (kinds, act): (&[&str], _) = match operation {
+        WriteOperation::AckGoal => (&["blocked_goal"], RelayAct::AckGoal),
         WriteOperation::AcceptGoal => (&["ownership"], RelayAct::AcceptGoal),
         WriteOperation::DeclineGoal => (&["ownership"], RelayAct::DeclineGoal),
         _ => (&["blocked_goal"], RelayAct::AnswerGoal),
@@ -752,6 +753,7 @@ async fn record_claimed_passes(
             value: Some(reading.value),
             unit: Some(reading.unit.clone()),
         });
+        let source = &finding.source;
         items.push(FindingInput {
             number: check
                 .check
@@ -771,7 +773,11 @@ async fn record_claimed_passes(
                 wording_version: Some(goal.terms_version),
             },
             round_id: None,
-            evidence_agent_id: Some(finding.source.by.id),
+            evidence_agent_id: source.token.is_none().then_some(source.by.id),
+            evidence_token: source
+                .token
+                .as_ref()
+                .map(|token| (token.id, token.name.clone(), source.by.id)),
             evidence_version_id: check.evidence_version_id,
             evidence_file_id: None,
             has_file: false,
@@ -882,7 +888,8 @@ async fn lock_decision_goals(
 fn owner_decision(operation: WriteOperation) -> bool {
     !matches!(
         operation,
-        WriteOperation::AnswerGoal
+        WriteOperation::AckGoal
+            | WriteOperation::AnswerGoal
             | WriteOperation::BlockGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::RevisePersonRequest
@@ -1288,6 +1295,7 @@ fn claimed_summary(checks: &[StandingCheck]) -> Option<(Message, MessageValue)> 
         many => message!(
             messages,
             "goal-confirm-claimed-many",
+            kind = MessageValue::Text(confirmation::claimant_kind(checks).into()),
             count = MessageValue::Count(i64::try_from(many.len()).unwrap_or(i64::MAX)),
             keys = keys.clone(),
             pass = pass,

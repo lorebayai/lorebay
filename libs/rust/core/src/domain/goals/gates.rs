@@ -8,6 +8,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::change::{goal_key, text_words};
+use super::check_state::{absent_deciders, deciding};
 use super::{
     Goal, GoalError, GoalGateApproval, GoalRequest, GoalWaiting, confirmation, health, words,
 };
@@ -133,12 +134,10 @@ pub(in crate::domain) async fn gate_recipient(
     goal: &space_goal::Model,
     gate: &Value,
 ) -> Result<Uuid, PersonRequestError> {
-    let members = MemberRepository::builder()
-        .connection(tx)
-        .build()
-        .active_in_space(&goal.tenant_id.to_string(), &goal.space_id.to_string())
-        .await?;
-    Ok(gate_recipient_in(&members, goal, gate).map_err(anyhow::Error::from)?)
+    let person: Uuid =
+        serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
+    let absent = absent_deciders(tx, goal.space_id, &[person]).await?;
+    Ok(deciding(person, goal.owner_person_id, &absent))
 }
 
 pub(in crate::domain) async fn lock_gate_approval_tasks(

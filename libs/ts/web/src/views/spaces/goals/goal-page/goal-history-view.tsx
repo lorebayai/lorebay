@@ -78,7 +78,6 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     return (
       <div
         className={css.page}
-        data-page-column="wide"
         data-loading=""
         data-phone-header-pending={props.phone ? "" : undefined}
         aria-busy="true"

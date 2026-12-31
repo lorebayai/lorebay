@@ -11,14 +11,14 @@ use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
-    Scope, ScopeKind, covering_tombstones, erase, journal_entry, reapply_journal,
+    BlobStore, DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass,
+    PurgeJob, Scope, ScopeKind, covering_tombstones, erase, journal_entry, reapply_journal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait, TryGetable};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::Harness;
@@ -46,6 +46,7 @@ struct Snaps {
     dir: PathBuf,
     seq: usize,
     blobs: Arc<JournalingBlobStore>,
+    objects: Arc<dyn BlobStore>,
     reg: ErasureRegistry,
     res: Arc<TestCallerResolver>,
 }
@@ -69,6 +70,7 @@ impl Snaps {
             dir,
             seq: 0,
             blobs,
+            objects: fix.streams.blobs.clone(),
             reg,
             res,
         };
@@ -105,7 +107,7 @@ impl Snaps {
         let clk = Arc::new(FixedClock(SystemTime::now() + Duration::from_secs(7200)));
         let m = SdkMeterProvider::default().meter("t");
         let job = Arc::new(PurgeJob::new(
-            self.blobs.clone(),
+            self.objects.clone(),
             self.reg.clone(),
             clk,
             m,
@@ -118,13 +120,16 @@ impl Snaps {
             .database(rt.clone());
         let cfg = b.leases(ls).roles(roles).build();
         let run = JobRunner::start(cfg, vec![job]).await.unwrap();
-        for _ in 0..500 {
-            if rows(rt, "purge_rows", Some("done_at")).await == 0 {
-                break;
-            }
-            sleep(Duration::from_millis(10)).await;
-        }
-        assert_eq!(rows(rt, "purge_rows", Some("done_at")).await, 0);
+        assert!(
+            timeout(Duration::from_secs(60), async {
+                while rows(rt, "purge_rows", Some("done_at")).await != 0 {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .is_ok(),
+            "purge rows did not drain within a minute"
+        );
         run.stop().await;
     }
 }

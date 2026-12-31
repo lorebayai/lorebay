@@ -38,6 +38,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "connector",
     "feed",
     "figures",
+    "file_search",
     "files_page",
     "focused_view",
     "goal_page",
@@ -79,6 +80,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "space_settings",
     "step_up",
     "suggestions",
+    "tokens",
     "trim",
     "unsubscribe",
     "uploads",
@@ -86,7 +88,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "web_api",
     "web_uploads",
 ];
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments file_search personal_spaces";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from the organization";
 
 #[tokio::test]

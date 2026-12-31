@@ -36,9 +36,10 @@ pub struct Model {
     pub vendor_name: String,
     #[sea_orm(column_type = "Text")]
     pub vendor_strength: String,
-    pub via_chat: bool,
     #[sea_orm(column_type = "Text")]
-    pub quote: String,
+    pub channel: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub quote: Option<String>,
     pub voided_by: Option<Uuid>,
     pub voided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

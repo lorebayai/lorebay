@@ -8,6 +8,14 @@
   --agent-tile-edge: var(--space-2xl);
 }
 
+.face[data-size="feed"] {
+  --agent-tile-edge: var(--space-target-touch);
+}
+
+.face[data-size="feed-phone"] {
+  --agent-tile-edge: var(--space-control-md);
+}
+
 .face[data-size="roster"] {
   --agent-tile-edge: var(--agent-roster-tile, var(--space-control-lg));
 }
@@ -48,11 +56,21 @@
   color: var(--color-on-surface);
 }
 
-.face[data-size="home"] .harness {
+.face[data-size="home"] .harness,
+.face[data-size="feed"] .harness {
   inset-block-end: -3px;
   inset-inline-end: -4px;
   inline-size: 19px;
   block-size: 19px;
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.face[data-size="feed-phone"] .harness {
+  inset-block-end: -2px;
+  inset-inline-end: -3px;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
   border-radius: var(--radius-full);
   box-shadow: 0 0 0 1px var(--color-outline-subtle);
 }
@@ -478,17 +496,26 @@ button.quietRow {
   overflow: hidden;
 }
 
+.quietRow[data-phone] .quietMain {
+  container: quiet-agent-labels / inline-size;
+}
+
 .quietName {
   flex: 0 1 auto;
   min-inline-size: 0;
+  max-inline-size: 100%;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.quietLine {
-  flex: 1 1 0;
+.quietName:has(+ .quietSponsor) {
+  flex-shrink: 0;
+}
+
+.quietLine,
+.quietSponsor {
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
@@ -498,9 +525,19 @@ button.quietRow {
   unicode-bidi: plaintext;
 }
 
+.quietLine {
+  flex: 1 1 0;
+}
+
+.quietSponsor {
+  flex: 0 1 auto;
+}
+
 .quietFacts {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 55%;
   align-items: center;
   gap: var(--space-md);
 }
@@ -516,9 +553,34 @@ button.quietRow {
 }
 
 .quietStatus {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 50%;
   color: var(--color-on-surface-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container quiet-agent-labels (width < 10em) {
+  .quietSponsor {
+    display: none;
+  }
+}
+
+.quietStatus [data-tone] > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quietRow[data-phone] .quietStatus {
+  max-inline-size: clamp(40%, calc(100% - 6em), 55%);
+}
+
+.quietRow[data-phone] .quietStatus [data-tone] > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .quietStatusWithNote {
