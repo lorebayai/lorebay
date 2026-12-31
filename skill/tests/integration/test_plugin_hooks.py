@@ -63,10 +63,20 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         state = self.server.state
         if parsed.path.startswith("/.well-known/oauth-protected-resource"):
+            with state["lock"]:
+                state["oauth_discovery_requests"].append(parsed.path)
             self._send_json(200, {"authorization_servers": [state["api_base"]]})
             return
         if parsed.path == "/v1/discovery":
-            self._send_json(200, {"bases": {"api": state["api_base"]}})
+            with state["lock"]:
+                state["discovery_requests"].append(parsed.path)
+                count = len(state["discovery_requests"])
+            discovery_responder = state.get("discovery_responder")
+            if discovery_responder is not None:
+                status, payload = discovery_responder(state["api_base"], count)
+            else:
+                status, payload = 200, {"bases": {"api": state["api_base"]}}
+            self._send_json(status, payload)
             return
         if parsed.path == "/.well-known/oauth-authorization-server/api":
             endpoint = state.get("token_endpoint") or f"{state['api_base']}/oauth/token"
@@ -201,6 +211,7 @@ def _start_fake_server(
     renewal_token_responder=None,
     claim_renewals_responder=None,
     namespace_responder=None,
+    discovery_responder=None,
 ):
     server = _start_fake_server_base(
         responder,
@@ -209,6 +220,7 @@ def _start_fake_server(
         renewal_token_responder=renewal_token_responder,
         claim_renewals_responder=claim_renewals_responder,
         namespace_responder=namespace_responder,
+        discovery_responder=discovery_responder,
     )
     return server
 
@@ -220,12 +232,15 @@ def _start_fake_server_base(
     renewal_token_responder=None,
     claim_renewals_responder=None,
     namespace_responder=None,
+    discovery_responder=None,
 ):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeLorebayHandler)
     port = server.server_address[1]
     server.state = {
         "api_base": f"http://127.0.0.1:{port}/api",
         "requests": [],
+        "discovery_requests": [],
+        "oauth_discovery_requests": [],
         "user_agents": [],
         "namespace_requests": [],
         "arrivals_requests": [],
@@ -234,6 +249,7 @@ def _start_fake_server_base(
         "claim_renewals_requests": [],
         "oauth_token_requests": [],
         "responder": responder,
+        "discovery_responder": discovery_responder,
         "arrivals_responder": arrivals_responder,
         "mcp_responder": mcp_responder,
         "renewal_token_responder": renewal_token_responder,
@@ -598,6 +614,7 @@ def _fake_server_ctx(
     renewal_token_responder=None,
     claim_renewals_responder=None,
     namespace_responder=None,
+    discovery_responder=None,
 ):
     server = _start_fake_server(
         responder,
@@ -606,6 +623,7 @@ def _fake_server_ctx(
         renewal_token_responder=renewal_token_responder,
         claim_renewals_responder=claim_renewals_responder,
         namespace_responder=namespace_responder,
+        discovery_responder=discovery_responder,
     )
     try:
         yield server
@@ -665,6 +683,14 @@ def _http_handler_ctx(handler_cls):
 
 def _discovery_or_respond(handler, body_fn):
     parsed = urllib.parse.urlsplit(handler.path)
+    if parsed.path == "/v1/discovery":
+        raw = json.dumps({"bases": {"api": f"http://127.0.0.1:{handler.server.server_port}/api"}}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+        return
     if parsed.path.startswith("/.well-known/oauth-protected-resource"):
         raw = json.dumps({"authorization_servers": [f"http://127.0.0.1:{handler.server.server_port}/api"]}).encode()
         handler.send_response(200)
@@ -1691,7 +1717,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             origin = f"http://127.0.0.1:{server.server_address[1]}"
             env, data_dir = _setup_claude_env(Path(tmp) / "home", f"{origin}{ACME_MCP}")
             # A cached address takes the request past discovery, to the session-start call itself.
-            cached = {"api_base": origin, "expires_at": time.time() + 300}
+            cached = {"api_base": origin, "expires_at": time.time() + 300, "limits_checked": True}
             (data_dir / "discovery.json").write_text(json.dumps({"servers": {f"{origin}{ACME_MCP}": cached}}))
             res = _run_hook("session-start", {"session_id": "s1", "cwd": tmp, "source": "startup"}, env)
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -5385,7 +5411,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
             beta = url.replace("acme", "beta")
             env, state_dir = _setup_claude_env(Path(tmp), url)
-            _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"key": "T-1", "state": "working"}})
             # A kept renewal token works without a valid access token, so only the worker's own checks hold it back.
             kept = {"version": 1, "servers": {url: {"token": "lbr_kept", "sign_in_id": "sign-in-1", "generation": 1}}}
             _state_file("claude", state_dir, "renewal").write_text(json.dumps(kept), encoding="utf-8")
@@ -5396,6 +5421,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 ("its own address", {CLAUDE_CONNECTION: url}, CLAUDE_CONNECTION, 1),
             ):
                 with self.subTest(label):
+                    _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"key": "T-1", "state": "working"}})
                     server.state["claim_renewals_requests"].clear()
                     _write_claude_connections(cfg_dir, connections)
                     _write_claude_sign_in(cfg_dir, signed_in, url, "tok-claude-secret")
@@ -7066,6 +7092,267 @@ class PluginUpdateOfferTests(unittest.TestCase):
             raw = cfg.read_bytes()
             self.assertIn(b'ref = "v0.1.4"\r\n', raw)
             self.assertIn(b'other = "kept"\r\n', raw)
+
+
+def _setup_clock_env(root: Path, env: dict[str, str], initial: float):
+    clock_dir = root / "clock_mod"
+    clock_dir.mkdir(parents=True, exist_ok=True)
+    clock_file = root / "clock.txt"
+    (clock_dir / "sitecustomize.py").write_text(
+        "import os, time\n"
+        "_cf = os.environ.get('LOREBAY_TEST_CLOCK_FILE')\n"
+        "if _cf:\n"
+        "    def _fake_time():\n"
+        "        with open(_cf, encoding='utf-8') as fh:\n"
+        "            return float(fh.read().strip())\n"
+        "    time.time = _fake_time\n",
+        encoding="utf-8",
+    )
+
+    def set_clock(now: float) -> None:
+        tmp = clock_file.with_suffix(".tmp")
+        tmp.write_text(repr(now), encoding="utf-8")
+        os.replace(tmp, clock_file)
+
+    set_clock(initial)
+    prev = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{clock_dir}{os.pathsep}{prev}" if prev else str(clock_dir)
+    env["LOREBAY_TEST_CLOCK_FILE"] = str(clock_file)
+    return set_clock
+
+
+class HookLimitsTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    def test_claim_lease_three_minutes_renews_every_30s_for_20_minutes(self):
+        t0 = 2_000_000_000.0
+        mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_3m", "sign_in_id": "sign-in-1", "generation": 1})
+        renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
+        disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": {"claim_lease": "3m"}})
+        with _fake_server_ctx(lambda *_: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew, discovery_responder=disc) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env, state_dir = _setup_claude_env(root / "home", url)
+            set_clock = _setup_clock_env(root, env, t0)
+            sessions_path = _state_file("claude", state_dir, "sessions")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(root), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s1", root, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "state": "working"}), env)
+
+            set_clock(t0 + 25.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            _wait_for_hook_workers()
+            self.assertEqual(len(server.state["claim_renewals_requests"]), 0)
+
+            prev = t0
+            for step in range(30, 1201, 30):
+                now = t0 + step
+                set_clock(now)
+                _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+                self.assertTrue(_wait_until(lambda p=prev: _renewal_settled(sessions_path, "s1", min_last_renewed=p), timeout=60.0), f"missed renewal at +{step}s")
+                self.assertLess(now - prev, 180.0)
+                prev = now
+            self.assertEqual(len(server.state["claim_renewals_requests"]), 40)
+            self.assertIn("t-1", _read_settled_state(sessions_path)["sessions"]["s1"]["tasks"])
+
+    def test_hook_limits_pace_refresh_and_circuit(self):
+        t0 = 2_000_000_000.0
+        fail_mode = [False]
+        limits = {"claim_lease": "30m", "hook": {"reminder_every": "10m", "pause_after_failure": "15s", "refresh_every": "5m"}}
+        disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": limits})
+        resp = lambda *_: (503, {}) if fail_mode[0] else (200, {"agent": {"id": "a1", "name": "Harbor"}})
+        arr = lambda *_: (503, {}) if fail_mode[0] else (200, {"items": []})
+        with _fake_server_ctx(resp, arrivals_responder=arr, discovery_responder=disc) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env, state_dir = _setup_claude_env(root / "home", url)
+            set_clock = _setup_clock_env(root, env, t0)
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(root), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s1", root, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "state": "working"}), env)
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+
+            set_clock(t0 + 240.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            _wait_for_hook_workers()
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+
+            set_clock(t0 + 301.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            _wait_for_hook_workers()
+            self.assertEqual(len(server.state["discovery_requests"]), 2)
+
+            fail_mode[0] = True
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(root), "prompt": "hi"}, env)
+            fail_mode[0] = False
+            arrivals_after_fail = len(server.state["arrivals_requests"])
+            set_clock(t0 + 315.0)
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(root), "prompt": "hi"}, env)
+            self.assertEqual(len(server.state["arrivals_requests"]), arrivals_after_fail)
+            set_clock(t0 + 317.0)
+            _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(root), "prompt": "hi"}, env)
+            self.assertEqual(len(server.state["arrivals_requests"]), arrivals_after_fail + 1)
+
+    def test_hook_limits_pace_stop_and_keep_other_server_cooldown(self):
+        t0 = 2_000_000_000.0
+        limits = {"hook": {"reminder_every": "10m", "pause_after_failure": "15s", "refresh_every": "5m"}}
+        disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": limits})
+        with _fake_server_ctx(lambda *_: (200, {}), discovery_responder=disc) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            other_url = url.replace("acme", "beta")
+            env, state_dir = _setup_claude_env(root / "home", url)
+            set_clock = _setup_clock_env(root, env, t0)
+            sessions_path = _state_file("claude", state_dir, "sessions")
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(root), "source": "startup"}, env)
+            _run_hook("post-tool-use", _post_tool("s1", root, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-1"}), env)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            doc = _read_settled_state(sessions_path)
+            doc["stop_reminders"] = {f"{other_url}|t-other": t0 - 700.0}
+            sessions_path.write_text(json.dumps(doc), encoding="utf-8")
+
+            self.assertEqual(json.loads(_run_hook("stop", _stop_payload("s1", root, False), env).stdout)["decision"], "block")
+            set_clock(t0 + 540.0)
+            self.assertEqual(_run_hook("stop", _stop_payload("s1", root, False), env).stdout, "")
+            set_clock(t0 + 660.0)
+            self.assertEqual(json.loads(_run_hook("stop", _stop_payload("s1", root, False), env).stdout)["decision"], "block")
+            reminders = _read_settled_state(sessions_path)["stop_reminders"]
+            self.assertEqual(reminders.get(f"{other_url}|t-other"), t0 - 700.0)
+
+    def test_legacy_cache_discovery_only_pass(self):
+        t0 = 2_000_000_000.0
+        mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_leg", "sign_in_id": "sign-in-1", "generation": 1})
+        renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
+        release = threading.Event()
+        entered = threading.Event()
+
+        def held_disc(api, _c):
+            entered.set()
+            release.wait(60.0)
+            return 200, {"bases": {"api": api}, "limits": {"claim_lease": "3m"}}
+
+        with _fake_server_ctx(lambda *_: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew, discovery_responder=held_disc) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env, state_dir = _setup_claude_env(root / "home", url)
+            set_clock = _setup_clock_env(root, env, t0)
+            sessions_path = _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"state": "working"}}, last_renewed_at=t0)
+            _state_file("claude", state_dir, "discovery").write_text(json.dumps({"servers": {url: {"api_base": server.state["api_base"], "expires_at": t0 + 3600.0}}}), encoding="utf-8")
+
+            set_clock(t0 + 10.0)
+            try:
+                res = _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+                self.assertEqual((res.returncode, res.stdout), (0, ""))
+                self.assertTrue(entered.wait(60.0), "renew-session worker did not reach /v1/discovery")
+            finally:
+                release.set()
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1"), timeout=60.0), "legacy cache discovery refresh did not settle")
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+            self.assertEqual(len(server.state["claim_renewals_requests"]), 0)
+            self.assertEqual(_read_settled_state(sessions_path)["sessions"]["s1"]["last_renewed_at"], t0)
+
+            set_clock(t0 + 30.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0), timeout=60.0), "renewal at +30s did not settle")
+            self.assertEqual(len(server.state["claim_renewals_requests"]), 1)
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+
+    def test_missing_or_zero_limits_and_oauth_fallback_keep_defaults(self):
+        t0 = 2_000_000_000.0
+        mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_def", "sign_in_id": "sign-in-1", "generation": 1})
+        renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
+        mode = ["none"]
+
+        def disc(api, _c):
+            if mode[0] == "none":
+                return 200, {"bases": {"api": api}}
+            if mode[0] == "zero":
+                return 200, {
+                    "bases": {"api": api},
+                    "limits": {
+                        "claim_lease": "0s",
+                        "hook": {"refresh_every": "18446744073709551615d", "pause_after_failure": "9" * 5000 + "s"},
+                    },
+                }
+            return 404, {}
+
+        with _fake_server_ctx(lambda *_: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew, discovery_responder=disc) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env, state_dir = _setup_claude_env(root / "home", url)
+            set_clock = _setup_clock_env(root, env, t0)
+            _run_hook("session-start", {"session_id": "s1", "cwd": str(root), "source": "startup"}, env)
+            sessions_path = _seed_session("claude", state_dir, "s1", url, tasks={"t-1": {"state": "working"}}, last_renewed_at=t0)
+            cached = json.loads(_state_file("claude", state_dir, "discovery").read_text(encoding="utf-8"))["servers"][url]
+            self.assertEqual((cached["limits_checked"], cached["limits"], cached["expires_at"]), (True, None, t0 + 3600.0))
+
+            set_clock(t0 + 299.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            _wait_for_hook_workers()
+            self.assertEqual((len(server.state["discovery_requests"]), len(server.state["claim_renewals_requests"])), (1, 0))
+
+            set_clock(t0 + 301.0)
+            _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0), timeout=60.0), "default-interval renewal did not settle at +301s")
+            self.assertEqual((len(server.state["discovery_requests"]), len(server.state["claim_renewals_requests"])), (1, 1))
+
+            mode[0] = "zero"
+            set_clock(t0 + 3601.0)
+            _run_hook("session-start", {"session_id": "s2", "cwd": str(root), "source": "startup"}, env)
+            zero_cached = json.loads(_state_file("claude", state_dir, "discovery").read_text(encoding="utf-8"))["servers"][url]
+            self.assertEqual(zero_cached["limits"]["renewal_every"], 300.0)
+            self.assertEqual(zero_cached["limits"]["refresh_every"], 3600.0)
+            self.assertEqual(zero_cached["limits"]["pause_after_failure"], 60.0)
+
+            mode[0] = "404"
+            set_clock(t0 + 7202.0)
+            _run_hook("session-start", {"session_id": "s3", "cwd": str(root), "source": "startup"}, env)
+            self.assertEqual(len(server.state["oauth_discovery_requests"]), 1)
+            fb_cached = json.loads(_state_file("claude", state_dir, "discovery").read_text(encoding="utf-8"))["servers"][url]
+            self.assertEqual((fb_cached["limits_checked"], fb_cached["limits"]), (True, None))
+
+    def test_non_circuit_backoff_and_moved_session_do_not_respawn_without_discovery(self):
+        t0 = 2_000_000_000.0
+        with _fake_server_ctx(lambda *_: (404, {}), discovery_responder=lambda *_: (404, {})) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env_notok, notok_dir = _setup_claude_env(root / "home-notok", url, token=None)
+            set_clock = _setup_clock_env(root, env_notok, t0)
+            notok_sessions = _seed_session("claude", notok_dir, "s-notok", url, tasks={"t-1": {"state": "working"}}, last_renewed_at=t0 - 301.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(notok_sessions, "s-notok", min_last_renewed=t0 - 301.0), timeout=60.0), "tokenless renewal did not settle")
+            first_renewed = _read_settled_state(notok_sessions)["sessions"]["s-notok"]["last_renewed_at"]
+
+            set_clock(t0 + 10.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            _wait_for_hook_workers()
+            self.assertEqual(_read_settled_state(notok_sessions)["sessions"]["s-notok"]["last_renewed_at"], first_renewed)
+            self.assertFalse(_state_file("claude", notok_dir, "circuit").exists())
+
+            set_clock(t0 + 305.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(notok_sessions, "s-notok", min_last_renewed=first_renewed), timeout=60.0), "tokenless renewal did not resume after backoff")
+
+            env_404, dir_404 = _setup_claude_env(root / "home-404", url)
+            _setup_clock_env(root, env_404, t0)
+            sessions_404 = _seed_session("claude", dir_404, "s-404", url, tasks={"t-2": {"state": "working"}}, last_renewed_at=t0 - 301.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_404, "s-404", min_last_renewed=t0 - 301.0), timeout=60.0), "404 discovery renewal did not settle")
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+
+            set_clock(t0 + 10.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            _wait_for_hook_workers()
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+            self.assertFalse(_state_file("claude", dir_404, "circuit").exists())
+
+            doc_404 = _read_settled_state(sessions_404)
+            doc_404["sessions"]["s-404"]["moved"] = True
+            doc_404["sessions"]["s-404"]["last_renewed_at"] = 0
+            sessions_404.write_text(json.dumps(doc_404), encoding="utf-8")
+            set_clock(t0 + 305.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            _wait_for_hook_workers()
+            self.assertEqual(_read_settled_state(sessions_404)["sessions"]["s-404"].get("last_renewed_at"), 0)
 
 
 if __name__ == "__main__":
