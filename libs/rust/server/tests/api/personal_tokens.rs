@@ -181,23 +181,7 @@ async fn waiting_token_departure_notice_names_the_space() {
     .await;
     let input = json!({"name":"ops-bot", "space":"ops"});
     make(internal, &bob, (&input, &Uuid::now_v7().to_string()), 202).await;
-    let preview = json_call(
-        internal,
-        ("DELETE", &format!("{member}/bob")),
-        &alice,
-        json!({"confirm":false}),
-        422,
-    )
-    .await;
-    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
-    json_call(
-        internal,
-        ("DELETE", &format!("{member}/bob")),
-        &alice,
-        json!({"confirm":true, "confirmation":confirmation}),
-        200,
-    )
-    .await;
+    remove_member_confirmed(internal, &format!("{member}/bob"), &alice).await;
     let notice = timeout(Duration::from_secs(60), async {
         loop {
             let inbox = read(internal, &bob, "/inbox", 200).await;
@@ -217,6 +201,19 @@ async fn waiting_token_departure_notice_names_the_space() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn remove_member_confirmed(internal: SocketAddr, path: &str, actor: &str) {
+    let preview = json_call(internal, ("DELETE", path), actor, json!({"confirm":false}), 422).await;
+    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
+    json_call(
+        internal,
+        ("DELETE", path),
+        actor,
+        json!({"confirm":true, "confirmation":confirmation}),
+        200,
+    )
+    .await;
 }
 
 #[tokio::test]
