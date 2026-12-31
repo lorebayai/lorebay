@@ -49,18 +49,17 @@ async fn edit_knowledge_accepts_text_and_inline_files_in_one_version() {
     for _ in 0..2 {
         let response =
             idempotency::send(&server, &owner, (Method::PATCH, &path, &key), body.clone()).await;
-        assert_eq!(
-            response.status(),
-            StatusCode::OK,
-            "{}",
-            response.text().await.unwrap()
-        );
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let edited: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(edited["version"], 3);
+        assert!(edited.get("file").is_none());
     }
     let current = read(&server, &owner, &path).await;
     assert_eq!(current["version"], 3);
     assert_eq!(current["content"], "Updated guide");
     assert_eq!(current["files"].as_array().unwrap().len(), 2);
-    assert!(current.get("file").is_none());
     let sizes =
         lorebay_core::RequestSizes::new(&lorebay_core::Settings::default(), ENTRY_BODY_LIMIT);
     let cap = sizes.knowledge.max(sizes.comment).max(sizes.file_start);
