@@ -47,6 +47,7 @@ pub(super) enum FieldColumn {
     CheckpointId,
     Choice,
     ConfidenceReason,
+    CreatedAt,
     DeadEnds,
     DeclineReason,
     Evidence,
@@ -398,7 +399,15 @@ async fn result_versions(
         return version_zero_results(tx, record, checkpoint_id, include_self).await;
     }
 
-    let mut ids = submitted_results(tx, record, version, include_self).await?;
+    let mut ids = submitted_results(
+        tx,
+        record,
+        SubmittedBound::UpToVersion {
+            version,
+            include_self,
+        },
+    )
+    .await?;
     let snapshot_cps: Vec<Uuid> = checkpoint::Entity::find()
         .select_only()
         .column(checkpoint::Column::Id)
@@ -412,6 +421,12 @@ async fn result_versions(
         ids.extend(checkpoint_snapshot_results(tx, record, &snapshot_cps).await?);
     }
     Ok(ids)
+}
+
+enum SubmittedBound {
+    UpToVersion { version: i64, include_self: bool },
+    BeforeTime(DateTimeWithTimeZone),
+    All,
 }
 
 async fn version_zero_results(
@@ -437,7 +452,9 @@ async fn version_zero_results(
             cps_query.filter(checkpoint::Column::Chapter.lt(cp.chapter))
         };
         let cps: Vec<Uuid> = cps_query.into_tuple().all(tx).await?;
-        return checkpoint_snapshot_results(tx, record, &cps).await;
+        let mut ids = checkpoint_snapshot_results(tx, record, &cps).await?;
+        ids.extend(submitted_results(tx, record, SubmittedBound::BeforeTime(cp.created_at)).await?);
+        return Ok(ids);
     }
     let mut query = select(FieldTable::Result, record.tenant_id);
     query
@@ -446,30 +463,43 @@ async fn version_zero_results(
     if !include_self {
         query.and_where(Expr::col(C::CheckpointId).is_not_null());
     }
-    Ok(tx
+    let mut ids: Vec<Uuid> = tx
         .query_all(&query)
         .await?
         .into_iter()
         .map(|r| r.try_get("", "id"))
-        .collect::<Result<_, _>>()?)
+        .collect::<Result<_, _>>()?;
+    ids.extend(submitted_results(tx, record, SubmittedBound::All).await?);
+    Ok(ids)
 }
 
 async fn submitted_results(
     tx: &DatabaseTransaction,
     record: &OperatorRecord,
-    version: i64,
-    include_self: bool,
+    bound: SubmittedBound,
 ) -> Result<Vec<Uuid>> {
     use FieldColumn as C;
     let mut query = select(FieldTable::Result, record.tenant_id);
     query
         .and_where(Expr::col(C::TaskId).eq(record.outermost_id))
         .and_where(Expr::col(C::Version).gt(0))
-        .and_where(if include_self {
-            Expr::col(C::Version).lte(version)
-        } else {
-            Expr::col(C::Version).lt(version)
-        });
+        .and_where(Expr::col(C::CheckpointId).is_null());
+    match bound {
+        SubmittedBound::UpToVersion {
+            version,
+            include_self,
+        } => {
+            query.and_where(if include_self {
+                Expr::col(C::Version).lte(version)
+            } else {
+                Expr::col(C::Version).lt(version)
+            });
+        }
+        SubmittedBound::BeforeTime(at) => {
+            query.and_where(Expr::col(C::CreatedAt).lt(at));
+        }
+        SubmittedBound::All => {}
+    }
     Ok(tx
         .query_all(&query)
         .await?

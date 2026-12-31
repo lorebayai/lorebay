@@ -53,6 +53,12 @@ async fn erase_returned_draft_headline_clears_cached_task_headline() {
     with_postgres(verify_returned_draft_headline_erasure).await;
 }
 
+#[tokio::test]
+async fn erase_returned_draft_decision_erases_earlier_submitted_matches() {
+    with_sqlite(async |fixture, _| verify_returned_draft_decision_erasure(fixture).await).await;
+    with_postgres(verify_returned_draft_decision_erasure).await;
+}
+
 async fn draft_result_id(fixture: &Fixture, task: &CreatedTask) -> Uuid {
     fixture
         .database
@@ -175,6 +181,26 @@ async fn verify_returned_draft_headline_erasure(fixture: &Fixture) {
         headline.starts_with("Erased by the server's operator"),
         "{headline}"
     );
+}
+
+async fn verify_returned_draft_decision_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let task = setup_returned_task(fixture, "Returned draft decision", result_b()).await;
+    change_result(fixture, &task, between_a_and_b()).await;
+    let draft_id = draft_result_id(fixture, &task).await;
+    erase_result_field(fixture, draft_id, "decisions.1.choice").await;
+    let versions = read_task_results(&fixture.state, &fixture.person, SPACE, &task.key, page())
+        .await
+        .unwrap();
+    let submitted = &versions.items[0].result;
+    assert!(
+        submitted.decisions[0]
+            .choice
+            .starts_with("Erased by the server's operator"),
+        "{}",
+        submitted.decisions[0].choice
+    );
+    assert_eq!(submitted.decisions[1].choice, "Decision B");
 }
 
 async fn setup_returned_task(
