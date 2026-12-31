@@ -286,7 +286,8 @@ this section wins.
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below).
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone: a sheet from the bottom, as wide as the screen.
+   sharing both edges. On a phone, a sheet opens from the bottom at full width.
+   New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -320,8 +321,8 @@ page's question, never a row of numbers.
   questions, approvals, results to check or sheets (arrow or handle instead); foot buttons sit above
   it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
-  and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
-  a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
+  and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
+  a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
@@ -526,6 +527,7 @@ button labels only.
 | `home-sentence` | Unused legacy token. |
 | `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |
+| `task-phone-status` | Status headings and the main question of each phone goal form step. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
 | `body-md` | Interface text. |
@@ -590,8 +592,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
   | Page | Width |
   | --- | --- |
-  | One thing (goal, or task below 1000px) and settings | 640px |
-  | Task page from 1000px (740px + 64px + 304px) | 1108px |
+  | One thing (goal or task below 1000px) and settings | 640px |
+  | Goal and task pages from 1000px (740px + 64px + 304px) | 1108px |
   | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks and Goals lists | Up to 1120px centered |
@@ -1221,6 +1223,8 @@ here.
   list as raised cards (at most two; overflow collapses to a quiet row).
   Disconnected agents sit behind Display (`Disconnected`). Clicking an agent
   opens the 400px panel or its page when the reader may open it.
+  On the Agents side of Members, rows put the sponsor beside the name and
+  offer Work in Display. Select in the overflow menu reveals checkboxes.
 - **People rows.** Face, name and role on one line, sorted by name or role.
   Desktop organization rows are 50px; space rows are 52px with inset
   dividers. The phone row is 56px.
@@ -1299,10 +1303,12 @@ here.
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
-- **Waiting change.** While a change waits, a band in the folder's color,
-  mixed lightly into the sheet, stands above the Byline: the words, then a
-  primary Review at the end for a reader who may review. Review wraps under
-  the words when both don't fit on one line. A Rule's line stays before it.
+- **Waiting change.** While a change waits, a band in the folder's color
+  mixed lightly into the sheet sits above the Byline: the actor's mark and
+  short words (`<name> wants to change this`) when known, then `Review` (or a
+  quiet `See your change` link for the sender) on the same row. It wraps only
+  on very narrow panes or enlarged text, and a quiet line notes that agents
+  read this version. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). At a pane width of 1000px, the prose grows to
@@ -1357,10 +1363,11 @@ here.
   Their headers scroll with the data. Mark tips open on pointer or focus,
   with inverse colors, and keyboard changes are instant. Stale figures mute
   marks and show their update age in words.
-  On All spaces, each space row stays on one inline line with its name,
-  health bar (14px) and health word; extra counts live in Display or the
-  opened space. On phones, show one flat line with identity, health word and
-  count.
+  On Spaces, each space row stays on one 56px line with its tile, name,
+  lock when private, attention words with a dot for goals that need help
+  (no bar), orange waiting count and chevron; people, agents and about live
+  in Display or the opened space. On phones, show one flat line with tile,
+  name, lock, one attention word, waiting count and chevron.
 - **Home and Overview cards.** On a computer, Home and Space Overview open in a
   1080px column with a 28px `page-title` heading (phone tabs show no title
   under the tab), what waits, and equal-height figure cards with no tray
@@ -1373,6 +1380,23 @@ here.
   (`LayoutList` in a popover or phone sheet): toggle a card on or off, drag or
   use arrow keys to reorder, optionally limit Home cards by space, and preview
   ready-made sets before applying. Files has no page of cards before its list.
+- **Phone card rows.** On phones, Home and Space Overview keep only the
+  waiting card raised; every other active card becomes a flat single-line row
+  (`CardSummaryRow` inside `CardSummaryList`) at 56px minimum height
+  (`card-summary-row-height`): a 32px subtle rounded icon tile
+  (`surface-sunken`), one-line label with `dir="auto"` and
+  `unicode-bidi: plaintext`, optional short fact, and navigation chevron
+  mirrored once by `Icon` in RTL. Hairline dividers between rows align to the
+  label edge with no outer top or bottom borders. Hover applies only on fine
+  hover pointers; press shows opacity without tap highlight. Status facts show
+  a 6px dot (`dot-danger` with foreground text for failed, off-track, blocked,
+  or load-failed; `dot-success` with muted text for working or on track); plain
+  counts and at-risk stay muted with no dot. Omit facts the page does not read
+  (and while loading). Failed tasks stay visible at the top as a `Failed tasks`
+  row (`XCircle`) when nothing waits or when no shown `At work now` row covers
+  them. Rows accept an optional `id` for anchor links such as `#my-goals`. At
+  200% text on narrow viewports, the fact and chevron wrap to inline-end with
+  no sideways scroll.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -1402,8 +1426,50 @@ here.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
   then names in order, each with its count, no bars. Wait counts over a day
   follow in words.
-- **Feed entry.** Space mark, subject and time; unread dot; actor, sentence
-  and optional state per change.
+- **Feed entry.** Centered 640px column (`--page-column-task-width`). One flat
+  bordered card per task or goal with a 44px tile (agent face with tool mark
+  when agent-authored), title, single summary line, optional semantic state
+  chip, up to two result links, a compact link to Inbox when a line carries a
+  request, and a trailing chevron. The whole card links to its task or goal
+  via a stretched overlay link (sibling links and the ⋯ menu sit above it).
+  Unseen cards keep the subtle border and show an unseen dot beside ⋯
+  (`Mark this card seen`); scrolling through a card also marks it seen. Exact
+  wall-clock times are omitted from Feed cards. The Display menu in the title
+  row holds Space, Person, Agent, Kind (multi-select) and Mark all seen. On
+  phones, each card is one flat 56px line with a 32px tile, truncated title
+  (`dir="auto"`), short summary word, unseen dot, and chevron (no per-row ⋯
+  menu); failed tasks show their failure explanation beneath the row. Display
+  opens as a bottom sheet from ⋯ in the top bar, and space Activity omits the
+  redundant title under its Feed tab.
+- **Spaces.** Centered 880px column (`--settings-layout-list-width`) titled
+  `Spaces`. On desktop, both joined spaces and `You can join` sit inside
+  raised rounded cards (`surface-raised`, `--radius-lg`, inset dividers) with
+  no visible heading over active joined spaces and a bold `You can join`
+  heading. Flat 56px one-line rows show tile, name (`dir="auto"`, ellipsis),
+  lock when private, goal-help words with a dot (no health bar), orange
+  waiting count, and chevron. Joinable spaces include `Join` (or
+  `Join as Space owner…` when allowed) on desktop and no button inside the
+  phone row. The Display menu holds `Visibility` (`All`, `Open`, `Private`,
+  `Archived`) and `Show` (`People and agents`, `About`), remembered per
+  person. Over the configured search threshold (or while searching), search
+  starts open in the header; below it, no search control renders in the head.
+  Zero agent and entry counts are omitted, and no-match uses the centered
+  empty state. On phones, rows stay flat and one line with a short status
+  word (`Off track`), and the last row is a 56px list row with a `+` tile,
+  `Join or create a space`, and trailing chevron (a two-choice bottom sheet
+  when both apply, direct action when only one applies, omitted when neither
+  applies). Create a space uses a 460px dialog (`--confirm-dialog-width`) with
+  `Name`, `Who can find it`, and the address behind `Change address` (opening
+  automatically with a free suggestion and explanation when the name has no
+  Latin letters or numbers), with
+  equal full-width footer buttons that stack when narrow or at 200% text size
+  and no × button on its phone sheet.
+- **New goal.** The 460px form opens with the outcome, an editable short
+  name derived from its first sentence, checks and a date four weeks ahead.
+  The footer shares its width equally between Cancel and Create goal.
+  The full-height phone form asks for the outcome first, then for checks
+  and a date. It keeps a single full-width action at the foot of each step.
+  Proof and further goal settings open from one disclosure.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then reported links marked `Can’t open`, then newest, then stable ID.
@@ -1468,9 +1534,8 @@ here.
 - **StackedBar.** The thin split fits compact cards and phones, with counts
   and words below in bar order. It draws one cell per item through 40
   items, then draws proportional segments with the exact named counts. The
-  All spaces ledger uses one proportional segment per populated health state
-  at every volume. The opened record uses the per-goal treatment through 40
-  goals and proportional segments above 40. The tall split fits wider
+  opened record uses the per-goal treatment through 40 goals and
+  proportional segments above 40. The tall split fits wider
   cards, with counts inside each segment when they fit. Kind labels
   move beneath their segment when space runs out, and state labels have
   a swatch legend. A zero part appears in the legend or table and paints
@@ -1972,27 +2037,35 @@ here.
   for viewers. Empty Files omits the page title and centers a 112 px seal
   with `No files yet`, one line, and one action (`Connect your AI` for a
   writer without an agent, otherwise `See the tasks`).
-- **Comment threads.** List comments in chronological order and indent
-  replies one level. Only roots take replies, and only an author edits or
-  deletes a comment. Before deleting a comment on the web, ask “Delete this
-  comment?” and say “It can't be brought back.” If live replies remain, say
-  how many stay. The actions are Cancel and Delete. When the
-  author deletes a thread's first comment with live replies, keep its
-  avatar, name and time above “Comment deleted” and keep the replies beneath
-  it. Any other deleted comment leaves the list.
-  A root with more than four replies shows the last three with an
-  earlier-replies disclosure. A folded thread shows the count and speakers
-  under its object. An anchored thread opens with a CommentThreadAnchor:
-  the file and quoted line in a sunken block (exact version lives in Details). Reply focuses the
-  composer, docked below the scrolling thread on a phone, and shows its
-  reply bar.
+- **Comment threads.** List comments in chronological order with a 32px
+  avatar, name, time and body, and indent replies one level. On desktop, entry,
+  file and proposal threads open in a 400px overlay panel over the page so
+  the underlying layout never shifts (and proposal buttons never sit exposed
+  under the composer). Each comment puts its actions in a trailing `⋯` menu
+  (44px on phone): `Reply` (live roots), `Edit`, `Copy link`, `Remove text…`
+  (Owner) and `Delete` (no “Close this thread”). Clicking a root thread picks
+  it with a soft tint as the reply target; the newest thread is never
+  pre-selected. Scrolling lists fade at their clipped edges. Before deleting a
+  comment on the web, ask “Delete this comment?” and say “It can't be brought
+  back.” If live replies remain, say how many stay. The actions are Cancel and
+  Delete. When the author deletes a thread's first comment with live replies,
+  keep its avatar, name and time above “Comment deleted” and keep the replies
+  beneath it. Any other deleted comment leaves the list.
+  On a phone, threads open in a bottom sheet with a handle showing the last two
+  root threads and “See N older” (auto-expanding for a linked, edited or
+  replied target). A root with more than four replies shows the last three with
+  an earlier-replies disclosure. A folded thread shows the count and speakers
+  under its object. An anchored thread opens with a CommentThreadAnchor: the
+  file and quoted line in a sunken block (exact version lives in Details).
 - **Comment composer.** In a comments tray, the field grows with the
-  draft, with the recipient or keyboard hint and Post comment below it. A reply
-  puts “Replying to” and the author's name with Cancel above the field,
-  and the placeholder reads “Reply to” and their first name. On a phone,
-  the composer docks at the bottom and uses 16px editing text. Typing `@`
-  lists eligible people, and the hint names who will be told before
-  sending. Viewers see a lock and a read-only notice.
+  draft, defaulting to “Write a comment” (“Write a reply” while replying). A
+  selected thread shows a compact “Reply to” pill with the author's first name
+  and a small `×` to return to a new thread. Focusing an empty field shows
+  “Type @ to tell someone” inside the field; there is no “Done” button (close
+  via `×` or the sheet handle). On a phone, the composer docks at the bottom
+  and uses 16px editing text. Typing `@` lists eligible people, and the hint
+  names who will be told before sending. Viewers see a lock and a read-only
+  notice.
 - **Inline mentions.** The knowledge comment field inserts one tinted pill
   per accepted mention. The suggestion list opens at `@` with the first
   eligible person ready, and above the composer on phones with up to four
@@ -2010,8 +2083,16 @@ here.
   phone, open when one failed. The main button reads "Read the rest" until
   required text was on the page, then "Looks good" beside "Ask for changes".
 - **Difference view.** Inline redline with every changed paragraph shown whole:
-  old words struck through, new words bold and underlined; no legend. Pictures
-  use a slider between the two versions.
+  old words struck through, new words bold and underlined; no legend. Changed
+  summaries may render inline as the first line in the band. Pictures use a
+  slider between the two versions.
+- **Knowledge versions.** Opens one step deeper in the Knowledge sheet: the
+  folder becomes a spine strip beside the 276px `Versions` column (320px from
+  1600px) with dates, `Now`, and faces or agent marks. The folder-colored head
+  shows the version date and `Show what is different now` (on by default for
+  older versions, comparing against `Now`); `Details` keeps the version number,
+  provenance and an on-demand comparison with the previous version. Phones use
+  a two-step list and detail flow with one bottom action bar.
 - **LinePicker.** Chooses consecutive lines of a text to share. Each line is
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
@@ -2093,6 +2174,7 @@ components:
   overview-page: {width: 1080px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
+  card-summary-row: {height: 56px}
   layout-list: {width: 348px}
   layout-list-scope: {width: 136px}
   layout-list-space-menu: {width: 240px}
@@ -2240,25 +2322,11 @@ components:
   token-input-editor-phone: {height: "{spacing.control-lg}", size: 96px}
   token-input-story: {width: 792px, height: 316px}
   token-input-story-phone: {width: 338px, height: 564px}
-  widget-grid-edit-bar: {width: 260px, rounded: "{spacing.sm}"}
-  widget-grid-conflict: {width: 240px}
-  widget-grid-gap: {size: 1.5px, height: 96px}
-  widget-grid-motion: {size: 200ms}
   widget-grid-enter: {size: 220ms}
-  widget-grid-preview: {width: 136px, size: 92px}
-  widget-grid-preview-icon: {size: 14px}
-  widget-grid-preview-row: {height: 30px, rounded: "{spacing.xs}"}
-  widget-grid-preview-number: {width: 10px}
-  widget-grid-device: {rounded: 18px}
-  widget-grid-device-speaker: {width: 30px}
-  widget-grid-gallery: {width: 340px}
-  widget-grid-feedback: {size: 10000ms}
   widget-grid-reset: {width: 300px}
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  widget-grid-story-shell: {height: 760px}
-  widget-grid-space-mark: {size: 34px}
   widget-gallery: {rounded: 14px, padding: 14px}
   widget-gallery-offset: {size: 92px, height: 110px}
   widget-gallery-gap: {size: 18px}

@@ -170,3 +170,59 @@ export const PhoneAlsoShow: Story = {
     <InteractiveDisplayMenu presentation="sheet" withAlsoShow defaultOpen />
   ),
 };
+
+function MultiFilterDisplayMenu({
+  presentation = "popover",
+  markAllDisabled = false,
+}: {
+  presentation?: "popover" | "sheet";
+  markAllDisabled?: boolean;
+}) {
+  const [kinds, setKinds] = useState<string[]>(["results", "answers"]);
+  const [open, setOpen] = useState(true);
+  return (
+    <DisplayMenu
+      presentation={presentation}
+      open={presentation === "sheet" ? open : undefined}
+      onOpenChange={presentation === "sheet" ? setOpen : undefined}
+      defaultOpen={presentation === "popover" ? true : undefined}
+      filters={[
+        {
+          id: "kind",
+          label: "Kind",
+          multiple: true,
+          options: [
+            { id: "results", label: "Results" },
+            { id: "answers", label: "Requests" },
+            { id: "knowledge", label: "Knowledge" },
+          ],
+          values: kinds,
+          onValuesChange: setKinds,
+        },
+      ]}
+      onMarkAllRead={() => {}}
+      markAllLabel="Mark all seen"
+      markAllDisabled={markAllDisabled}
+      changed={kinds.length > 0}
+      onReset={() => {
+        setKinds([]);
+      }}
+    />
+  );
+}
+
+export const MultiSelectAndMarkAll: Story = {
+  name: "Multi-select filter and mark all",
+  render: () => <MultiFilterDisplayMenu />,
+};
+
+export const MarkAllDisabled: Story = {
+  name: "Mark all disabled",
+  render: () => <MultiFilterDisplayMenu markAllDisabled />,
+};
+
+export const PhoneMultiSelectAndMarkAll: Story = {
+  name: "Phone multi-select filter and mark all",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <MultiFilterDisplayMenu presentation="sheet" />,
+};

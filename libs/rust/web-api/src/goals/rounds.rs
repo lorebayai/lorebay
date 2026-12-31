@@ -3,8 +3,8 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use lorebay_core::{
     CallTarget, DecisionInput, GoalVerdict, NewFinding, NewGoalReading, NewRound, NewRoundFinding,
-    NewRoundFound, NewRoundUsed, PursuitTarget, RecordedRound, TargetKind, WriteCall,
-    WriteOperation,
+    NewRoundFound, NewRoundReadBack, NewRoundUsed, PursuitTarget, RecordedRound, TargetKind,
+    WriteCall, WriteOperation,
 };
 use lorebay_http::{IdempotencyKey, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -49,6 +49,21 @@ pub(crate) struct RoundRequest {
     #[serde(default)]
     #[builder(default = None)]
     plan_read_back: Option<String>,
+    /// Suggestions read back in one line each before starting the round.
+    #[serde(default)]
+    #[builder(default = Vec::new())]
+    read_backs: Vec<RoundReadBackRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RoundReadBackRequest {
+    /// The suggestion's key or ID.
+    suggestion: String,
+    /// One-line restatement of what the suggestion asks for.
+    #[serde(rename = "as")]
+    as_line: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -113,6 +128,16 @@ impl From<RoundRequest> for NewRound {
             findings: value.findings.into_iter().map(Into::into).collect(),
             used: value.used.into_iter().map(Into::into).collect(),
             plan_read_back: value.plan_read_back,
+            read_backs: value.read_backs.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<RoundReadBackRequest> for NewRoundReadBack {
+    fn from(value: RoundReadBackRequest) -> Self {
+        Self {
+            suggestion: value.suggestion,
+            as_line: value.as_line,
         }
     }
 }

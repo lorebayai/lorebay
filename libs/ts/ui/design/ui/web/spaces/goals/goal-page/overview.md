@@ -1,7 +1,13 @@
 # Goal page
 
-One goal's status, the reader's Waiting on you action and its facts.
-Tabs hold checks, updates, work and details.
+One centered column (640px below 1000px; 740px main, 64px gap and 304px side
+rail from 1000px). State chip and date sit under the title; the waiting or
+ready card sits on top; the check bar (or last eight periods) and inline checks
+follow; closed folds hold Tasks (linking to the Tasks list with this goal's
+tasks, no agent map), Activity, Budget, Earlier weeks and Details. On a phone,
+active waits use a centered card with stacked buttons and a "See details" sheet;
+other states show a progress ring or eight-week strip with "See the checks" and
+no bottom dock during waits or sub-views.
 
 Its states, in [the wireframes](wireframes.md):
 

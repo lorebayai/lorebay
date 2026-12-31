@@ -141,8 +141,12 @@ export const EditMovedPhone: Story = {
       name: "Edit layout",
     });
     const grip = await within(dialog).findByRole("button", {
-      name: "Reorder Waiting on you",
+      name: "Reorder \u2068Waiting on you\u2069",
     });
+    // The sheet moves focus in after it opens and would take it off the grip.
+    await waitFor(() =>
+      expect(dialog.contains(dialog.ownerDocument.activeElement)).toBe(true),
+    );
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");
     await expect(dialog).toBeVisible();
@@ -567,15 +571,29 @@ async function attemptHomePin({
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
   const page = within(canvasElement.ownerDocument.body);
-  const goal = requiredFixture(
-    canvas
-      .getAllByRole("link")
-      .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1")),
-    "Pinned Crew launch goal",
-  );
-  await userEvent.click(goal);
+  const existingGoal = canvas
+    .queryAllByRole("link")
+    .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1"));
+  if (existingGoal) {
+    await userEvent.click(existingGoal);
+  } else {
+    const goalsRow = requiredFixture(
+      canvasElement.querySelector<HTMLElement>('[data-layout-kind="goals"]'),
+      "Phone Goals summary row",
+    );
+    await userEvent.click(goalsRow);
+    const panel = await page.findByRole("complementary", { name: "Goals" });
+    const goalButton = await waitFor(() =>
+      requiredFixture(
+        panel.querySelector<HTMLElement>('[data-goal-key="G-1"] button'),
+        "Pinned Crew launch goal",
+      ),
+    );
+    await userEvent.click(goalButton);
+    await userEvent.click(await page.findByRole("link", { name: "View goal" }));
+  }
   await userEvent.click(
-    await canvas.findByRole("button", {
+    await page.findByRole("button", {
       name: "Goal actions",
     }),
   );
@@ -751,6 +769,37 @@ export const AnswerableWithFailedPhone: Story = {
     "Home answerable question with failed agent on phone",
   ),
   render: () => <HomeAnswerStory phone />,
+};
+
+export const EmptyWithFailedPhone: Story = {
+  ...story("empty", true, "Home nothing waiting with failed task on phone"),
+  render: () => (
+    <HomePageView
+      {...homeProps()}
+      phone
+      agents={[
+        ...homeData.agents,
+        {
+          id: "agent-failed-pip",
+          name: "Pip",
+          space: "crew",
+          harness: "claude",
+          tint: 2 as const,
+          state: "Failed" as const,
+          task: {
+            title: "Sync launch sheet",
+            update: "API rate limit reached",
+            step: 2,
+            total: 5,
+          },
+        },
+      ]}
+      canAnswer
+      canEdit
+      layout={homeData.layout}
+      queue={{ requests: [], total: 0 }}
+    />
+  ),
 };
 
 export const AnsweredHomeCard: Story = {
@@ -932,12 +981,15 @@ export const StorageByGoal: Story = {
       homeData.goals.find(({ key }) => key === "G-1"),
       "Crew launch goal",
     );
-    const rows = canvas.getAllByRole("listitem");
-    await expect(rows).toHaveLength(4);
+    const card = requiredFixture(
+      canvas.getByRole("heading", { name: "Storage" }).closest("section"),
+      "Storage card",
+    );
+    const rows = within(card).getAllByRole("listitem");
+    await expect(rows).toHaveLength(3);
     await expect(rows[0]).toHaveTextContent(`${goal.name}26 GB`);
-    await expect(rows[1]).toHaveTextContent("Crew launch webinar16 GB");
-    await expect(rows[2]).toHaveTextContent("Files outside a goal11 GB");
-    await expect(rows[3]).toHaveTextContent("Other spaces147 GB");
+    await expect(rows[1]).toHaveTextContent("2 more27 GB");
+    await expect(rows[2]).toHaveTextContent("Other spaces147 GB");
   },
 };
 
@@ -1028,8 +1080,14 @@ export const HomeCrewResultFiles: Story = {
   render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
+    const heading = await page.findByRole("heading", {
+      name: "Latest results",
+    });
+    const results = within(
+      requiredFixture(heading.closest("section"), "Latest results card"),
+    );
     await userEvent.click(
-      await page.findByRole("button", { name: /Crew FAQ and emails/u }),
+      await results.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
     await expect(
       await page.findByRole("heading", { name: "Files" }),

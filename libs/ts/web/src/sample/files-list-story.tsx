@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { formats } from "@lorebay/ui/format";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
+import { SidePanel } from "@lorebay/ui/side-panel";
 import { world } from "@lorebay/ui/story-data";
 import { sharedFrame } from "./frame";
 import { SampleAppFrame } from "./frame-search";
@@ -200,10 +201,12 @@ export function FilesListStory({
   state = "grid",
   phone = false,
   initialTask,
+  opened,
 }: {
   state?: FilesListStoryState;
   phone?: boolean;
   initialTask?: string;
+  opened?: { content: ReactNode; onClose: () => void };
 }) {
   const [mode, setMode] = useState<"grid" | "list">(
     state === "list" ? "list" : "grid",
@@ -426,7 +429,19 @@ export function FilesListStory({
       onNavigate={() => {}}
       onSignOut={() => {}}
     >
-      {view}
+      {opened ? (
+        <SidePanel
+          pinned
+          open
+          label="File"
+          onOpenChange={opened.onClose}
+          list={view}
+        >
+          {opened.content}
+        </SidePanel>
+      ) : (
+        view
+      )}
     </SampleAppFrame>
   );
 }

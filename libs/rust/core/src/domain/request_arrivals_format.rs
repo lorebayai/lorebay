@@ -75,26 +75,7 @@ pub(super) fn format_suggestion(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     if lookups.audience == RequestAudience::SharedChannel {
-        let task = lookups.tasks.get(&row.task_id?)?;
-        let key = format_key(KeyKind::Task, task.number);
-        let address = task_web_address(lookups, task.space_id, &key);
-        let ended_on_suggestion = row
-            .source_id
-            .and_then(|id| lookups.suggestion_rows.get(&id))
-            .is_some_and(|s| {
-                s.withdrawn_at.is_some() || s.addressed_at.is_some() || s.declined_at.is_some()
-            });
-        let waiting = matches!(task.state.as_str(), "working" | "waiting") && !ended_on_suggestion;
-        return Some(
-            ArrivalItem::builder()
-                .id(row.id.to_string())
-                .kind("suggestion")
-                .task_id(Some(encode_task_id(task.random_id)))
-                .words(Some(generic_suggestion_notice(&address, waiting)))
-                .address(Some(address))
-                .at(ApiTime(row.created_at.to_utc()))
-                .build(),
-        );
+        return format_shared_suggestion(row, lookups);
     }
     let suggestion = lookups.suggestions.get(&row.source_id?)?;
     let relay = suggestion
@@ -103,6 +84,19 @@ pub(super) fn format_suggestion(
         .map_or_else(String::new, |agent| {
             format!(" (relayed by {} ({}))", agent.name, suggestion.author.name)
         });
+    let goal_target = suggestion
+        .goal_id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .and_then(|id| lookups.goals.get(&id))
+        .map_or_else(String::new, |goal| {
+            format!(
+                " on {} (goal ID: {}; suggestion ID: {})",
+                format_key(KeyKind::Goal, goal.number),
+                goal.id,
+                suggestion.id
+            )
+        });
     let anchors = suggestion
         .on
         .iter()
@@ -110,7 +104,7 @@ pub(super) fn format_suggestion(
         .collect::<Vec<_>>()
         .join("; ");
     let words = format!(
-        "Suggestion from {}{relay}: {}{}",
+        "Suggestion from {}{relay}{goal_target}: {}{}",
         suggestion.author.name,
         suggestion.words,
         if anchors.is_empty() {
@@ -123,10 +117,55 @@ pub(super) fn format_suggestion(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("suggestion")
-            .task_id(Some(suggestion.task_id.clone()))
+            .task_id(suggestion.task_id.clone())
             .key(Some(suggestion.key.clone()))
             .short_link(suggestion.short_link.clone())
             .words(Some(words))
+            .at(ApiTime(row.created_at.to_utc()))
+            .build(),
+    )
+}
+
+fn format_shared_suggestion(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let s = row
+        .source_id
+        .and_then(|id| lookups.suggestion_rows.get(&id))?;
+    let ended_on_suggestion =
+        s.withdrawn_at.is_some() || s.addressed_at.is_some() || s.declined_at.is_some();
+    if let Some(task_id) = s.task_id {
+        let task = lookups.tasks.get(&task_id)?;
+        let key = format_key(KeyKind::Task, task.number);
+        let address = task_web_address(lookups, task.space_id, &key);
+        let waiting = matches!(task.state.as_str(), "working" | "waiting") && !ended_on_suggestion;
+        return Some(
+            ArrivalItem::builder()
+                .id(row.id.to_string())
+                .kind("suggestion")
+                .task_id(Some(encode_task_id(task.random_id)))
+                .words(Some(generic_suggestion_notice(&address, waiting)))
+                .address(Some(address))
+                .at(ApiTime(row.created_at.to_utc()))
+                .build(),
+        );
+    }
+    let goal = lookups.goals.get(&s.goal_id?)?;
+    let key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &key);
+    let pursuit_open = s
+        .recipient_pursuit_id
+        .and_then(|id| lookups.pursuits.get(&id))
+        .is_some_and(|p| p.ended_at.is_none());
+    let waiting = goal.state == "active" && pursuit_open && !ended_on_suggestion;
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("suggestion")
+            .task_id(None)
+            .words(Some(generic_suggestion_notice(&address, waiting)))
+            .address(Some(address))
             .at(ApiTime(row.created_at.to_utc()))
             .build(),
     )
@@ -1137,14 +1176,33 @@ pub(super) fn passing_words(
     by: Option<&PersonRequestPerson>,
     (cause, stored_reason): (&str, Option<&str>),
 ) -> String {
-    if cause == "handed_off"
-        && let Some(person) = to
-    {
-        let actor = by
-            .or(from)
-            .map_or("the previous waiter", |person| person.name.as_str());
-        let why = stored_reason.unwrap_or(cause);
-        return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+    if let Some(person) = to {
+        if cause == "handed_off" {
+            let actor = by
+                .or(from)
+                .map_or("the previous waiter", |person| person.name.as_str());
+            let why = stored_reason.unwrap_or(cause);
+            return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+        }
+        if cause == "reassigned" {
+            let actor = by
+                .or(from)
+                .map_or("a space lead", |person| person.name.as_str());
+            let why = stored_reason.unwrap_or(cause);
+            return format!(
+                "{key} was reassigned to {} by {actor}: '{why}'.",
+                person.name
+            );
+        }
+        if cause == "member_removed"
+            && let Some(actor) = by
+        {
+            let removed = from.map_or("the previous waiter", |person| person.name.as_str());
+            return format!(
+                "{key} was reassigned to {} by {}: {removed} was removed from the space.",
+                person.name, actor.name
+            );
+        }
     }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
     let reason =

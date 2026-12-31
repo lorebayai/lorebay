@@ -12,7 +12,10 @@ pub const TOOLS: &[&str] = &[
     "address_suggestion",
     "not_me_task",
     "suggest_task",
+    "suggest_goal",
     "withdraw_suggestion",
+    "read_back_suggestion",
+    "correct_suggestion",
     "decline_suggestion",
     "add_checkpoint",
     "add_finding",
@@ -47,6 +50,7 @@ pub const TOOLS: &[&str] = &[
     "get_goal",
     "get_goal_bearings",
     "get_goal_history",
+    "get_goal_outline",
     "get_goal_dead_ends",
     "get_goal_done_condition",
     "get_knowledge",
@@ -246,9 +250,13 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "list_knowledge"
         | "list_requests" => json!({"space_id":target.space["id"]}),
         "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
-        "suggest_task" | "withdraw_suggestion" | "address_suggestion" | "decline_suggestion" => {
-            suggestion_arguments(name, target)
-        }
+        "suggest_task"
+        | "suggest_goal"
+        | "withdraw_suggestion"
+        | "read_back_suggestion"
+        | "correct_suggestion"
+        | "address_suggestion"
+        | "decline_suggestion" => suggestion_arguments(name, target),
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
@@ -283,7 +291,16 @@ fn suggestion_arguments(name: &str, target: &Target) -> Value {
         "suggest_task" => {
             json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
         }
+        "suggest_goal" => {
+            json!({"goal_id":target.goal["id"],"words":"Consider a smaller change"})
+        }
         "withdraw_suggestion" => json!({"suggestion_id":target.suggestion["id"]}),
+        "read_back_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"as":"Consider a smaller change"})
+        }
+        "correct_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"words":"Clarify the first step"})
+        }
         "address_suggestion" => {
             json!({"suggestion_id":target.suggestion["id"],"by":"01900000-0000-7000-8000-000000000001"})
         }
@@ -298,6 +315,7 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
     Some(match name {
         "get_goal"
         | "get_goal_bearings"
+        | "get_goal_outline"
         | "get_goal_history"
         | "get_goal_dead_ends"
         | "get_goal_done_condition"

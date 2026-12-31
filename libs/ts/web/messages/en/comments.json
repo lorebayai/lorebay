@@ -1,4 +1,5 @@
 {
+  "versionTag": "on v{version, number}",
   "launcher": {
     "bare": "Comments",
     "counted": "Comments{joiner}{count}"
@@ -6,12 +7,19 @@
   "panel": {
     "title": "Comments",
     "close": "Close comments",
+    "sheetHandle": "Comments sheet handle",
     "loading": "Loading comments",
     "empty": "{layout, select, entry {Space members can start a conversation about this entry.} result {Space members can start a conversation about this result.} file {Space members can start a conversation about this file.} other {Space members can start a conversation about this proposal.}}",
     "loadFailed": "Couldn’t load comments.",
     "tryLater": "Try again in a moment.",
     "retry": "Try again",
     "offlineReadOnly": "You can post comments when you’re back online.",
-    "offlineNotice": "You’re offline. This is the last saved copy."
+    "offlineNotice": "You’re offline. This is the last saved copy.",
+    "readOnlyArchived": "This space is archived. You can read along.",
+    "readOnlyHeld": "This space is on hold. You can read along.",
+    "readOnly": "Comments are read-only. You can read along.",
+    "unavailable": "Couldn’t save your comment. Try again.",
+    "unknownRemover": "an owner",
+    "manualLinkLabel": "Comment link to copy by hand"
   }
 }

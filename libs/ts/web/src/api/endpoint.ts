@@ -12,6 +12,8 @@ export interface Endpoint<In extends z.ZodType, Out extends z.ZodType> {
   readonly accept?: string;
   /** Sends a POST or DELETE input as query parameters; otherwise sends a JSON body. */
   readonly queryInput?: true;
+  /** Omits the idempotency key for an operation whose server does not accept one. */
+  readonly noIdempotencyKey?: true;
 }
 
 type WithMethod<
@@ -24,6 +26,9 @@ type WithMethod<
 export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
   spec: WithMethod<In, Out, "GET">,
 ): WithMethod<In, Out, "GET">;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: WithMethod<In, Out, "POST"> & { readonly noIdempotencyKey: true },
+): WithMethod<In, Out, "POST"> & { readonly noIdempotencyKey: true };
 export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
   spec: WithMethod<In, Out, "POST">,
 ): WithMethod<In, Out, "POST">;

@@ -31,6 +31,8 @@ use crate::{
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AuditContext {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub tenant_id: Uuid,
     pub tenant_name: String,
     pub caller_person_id: Uuid,
@@ -127,6 +129,9 @@ pub async fn check_audit_export_write(
     namespace: &str,
     person_filter: Option<&str>,
 ) -> Result<(Caller, AuditContext), SpaceAccessError> {
+    if let Some(token) = &caller.token {
+        return Err(CallerError::Refused(token.control()).into());
+    }
     check_audit_read(state, transaction, caller, namespace, person_filter).await?;
     let refreshed = state
         .refresh_caller(transaction, caller)
@@ -183,7 +188,11 @@ async fn authorize_audit_caller(
 
 /// Tenant-scoped active space membership subquery for `audit_event` visibility and hidden counts.
 #[must_use]
-pub fn active_member_space_subquery(tenant_id: Uuid, person_id: Uuid) -> SelectStatement {
+pub fn active_member_space_subquery(
+    tenant_id: Uuid,
+    person_id: Uuid,
+    token_space: Option<Uuid>,
+) -> SelectStatement {
     let tenant_spaces = space::Entity::find()
         .select_only()
         .column(space::Column::Id)
@@ -196,6 +205,9 @@ pub fn active_member_space_subquery(tenant_id: Uuid, person_id: Uuid) -> SelectS
         .filter(member::Column::AgentId.is_null())
         .filter(member::Column::State.eq("active"))
         .filter(member::Column::SpaceId.in_subquery(tenant_spaces))
+        .filter(token_space.map_or_else(sea_orm::Condition::all, |id| {
+            sea_orm::Condition::all().add(member::Column::SpaceId.eq(id))
+        }))
         .into_query()
 }
 
@@ -331,6 +343,7 @@ async fn build_audit_context(
         None => None,
     };
     Ok(AuditContext {
+        token_space: caller.token_space(),
         tenant_id,
         tenant_name,
         caller_person_id,

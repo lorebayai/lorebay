@@ -324,6 +324,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateAccount
         | AddRun
         | CreateAgentSignIn
+        | CreateToken
+        | RevokeToken
         | CreateCliSignIn
         | DeleteCliSignIn
         | CreateExport
@@ -375,7 +377,10 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
-        SuggestTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
         | WithdrawSuggestion
         | AddressSuggestion
         | DeclineSuggestion
@@ -461,6 +466,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | OkAgent
         | PassPersonRequest
         | HandOffRequest
+        | ReassignRequest
+        | ViewKnowledge
         | MarkRequestOpened
         | RecordSpaceContextDelivery
         | CreateStepUp
@@ -529,6 +536,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CreateAccount
         | AddRun
         | CreateAgentSignIn
+        | CreateToken
+        | RevokeToken
         | CreateCliSignIn
         | DeleteCliSignIn
         | CreateConfirmLink
@@ -584,7 +593,10 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
-        SuggestTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
         | WithdrawSuggestion
         | AddressSuggestion
         | DeclineSuggestion
@@ -663,6 +675,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | OkAgent
         | PassPersonRequest
         | HandOffRequest
+        | ReassignRequest
+        | ViewKnowledge
         | RecordKeyOutcome
         | RecordRequestPickup
         | MarkRequestOpened

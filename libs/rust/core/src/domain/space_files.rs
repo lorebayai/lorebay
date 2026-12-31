@@ -1989,6 +1989,20 @@ impl FileVisibility {
         Self::with_versions(tx, files, versions).await
     }
 
+    pub(super) async fn load_for_space_search(
+        tx: &impl ConnectionTrait,
+        scope: (Uuid, Uuid),
+        files: &[space_agent_file::Model],
+        filter_files: Option<&[Uuid]>,
+    ) -> Result<Self, DbErr> {
+        let versions = AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_for_search(scope, files, filter_files)
+            .await?;
+        Self::with_versions(tx, files, versions).await
+    }
+
     pub(super) async fn load_locked(
         tx: &DatabaseTransaction,
         files: &[space_agent_file::Model],
@@ -2023,17 +2037,15 @@ impl FileVisibility {
     ) -> Result<HashMap<Scope, (&'static str, DateTime<FixedOffset>)>, DbErr> {
         let scopes = scopes.into_iter().collect::<Vec<_>>();
         let mut best: HashMap<Scope, Tombstone> = HashMap::new();
-        for group in scopes.chunks(RESULT_BATCH) {
-            for tombstone in covering_tombstones(tx, group)
-                .await
-                .map_err(tombstone_read_error)?
-            {
-                let replace = best.get(&tombstone.scope).is_none_or(|current| {
-                    tombstone_rank(tombstone.cause) < tombstone_rank(current.cause)
-                });
-                if replace {
-                    best.insert(tombstone.scope, tombstone);
-                }
+        for tombstone in covering_tombstones(tx, &scopes)
+            .await
+            .map_err(tombstone_read_error)?
+        {
+            let replace = best.get(&tombstone.scope).is_none_or(|current| {
+                tombstone_rank(tombstone.cause) < tombstone_rank(current.cause)
+            });
+            if replace {
+                best.insert(tombstone.scope, tombstone);
             }
         }
         Ok(best

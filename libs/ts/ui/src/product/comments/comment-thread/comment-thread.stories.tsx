@@ -612,11 +612,29 @@ export const OwnerConfirmation = ownerStory("confirm");
 export const OwnerConfirmationOnPhone = ownerStory("confirm", true);
 export const OwnerRemoved = ownerStory("removed");
 
+async function openMenuItem(
+  container: HTMLElement,
+  name: string | RegExp,
+  triggerIndex = 0,
+): Promise<HTMLElement> {
+  const scope = within(container);
+  const triggers = await scope.findAllByRole("button", {
+    name: /More for .*’s comment/u,
+  });
+  const trigger =
+    triggerIndex < 0 ? triggers.at(triggerIndex) : triggers[triggerIndex];
+  if (!trigger) throw new Error("Comment menu trigger unavailable");
+  await userEvent.click(trigger);
+  return scope.findByRole("menuitem", { name });
+}
+
 export const DeleteConfirmation: Story = {
   render: () => <FlatSelector initial="Replies" />,
   async play({ canvasElement }) {
     const scope = within(canvasElement.ownerDocument.body);
-    await userEvent.click(scope.getByRole("button", { name: "Delete" }));
+    await userEvent.click(
+      await openMenuItem(canvasElement.ownerDocument.body, "Delete", -1),
+    );
     await waitFor(() =>
       scope.getByRole("alertdialog", { name: "Delete this comment?" }),
     );
@@ -723,14 +741,19 @@ function AuthorActionsWithPostingLocked() {
 export const AuthorActionsWithoutPosting: Story = {
   render: () => <AuthorActionsWithPostingLocked />,
   async play({ canvasElement }) {
-    const scope = within(canvasElement);
+    const scope = within(canvasElement.ownerDocument.body);
     await scope.findByText("Viewers can't comment.");
-    await scope.findByRole("button", { name: /^Delete$/u });
     if (scope.queryByRole("button", { name: /^(Reply|Post comment)$/u }))
       throw new Error("Posting actions rendered without a send handler");
-    await userEvent.click(
-      await scope.findByRole("button", { name: /^Edit$/u }),
+    const editItem = await openMenuItem(
+      canvasElement.ownerDocument.body,
+      /^Edit$/u,
+      -1,
     );
+    await scope.findByRole("menuitem", { name: /^Delete$/u });
+    if (scope.queryByRole("menuitem", { name: /^Reply$/u }))
+      throw new Error("Reply rendered without a send handler");
+    await userEvent.click(editItem);
     const field = await scope.findByRole("textbox", {
       name: "Edit your comment",
     });
@@ -768,10 +791,11 @@ export const DeleteRemovedComment: Story = {
         element?.tagName === "P" &&
         element.textContent === "removed by Dana · Nov 19",
     );
-    if (scope.queryByRole("button", { name: "Edit" }))
-      throw new Error("Removed text cannot be edited");
-    await userEvent.click(scope.getByRole("button", { name: /^Delete$/u }));
-    await scope.findByRole("alertdialog", { name: "Delete this comment?" });
+    if (
+      scope.queryByRole("button", { name: /^More for /u }) ||
+      scope.queryByRole("menuitem", { name: /^(Edit|Delete)$/u })
+    )
+      throw new Error("Removed text cannot be edited or deleted");
   },
 };
 
@@ -997,14 +1021,14 @@ export const WriteEndedWithComposerDraft: Story = {
   async play({ canvasElement }) {
     const scope = within(canvasElement);
     const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     });
     const draft = "Draft comment kept across archive.";
     await userEvent.click(field);
     await userEvent.paste(draft);
     await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
     const lockedField = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     });
     if (lockedField.value !== draft)
       throw new Error("Composer draft vanished when writing ended");
@@ -1023,9 +1047,9 @@ export const WriteEndedWithComposerDraft: Story = {
 export const WriteEndedWithEditDraft: Story = {
   render: () => <WriteEndedThread />,
   async play({ canvasElement }) {
-    const scope = within(canvasElement);
+    const scope = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await scope.findByRole("button", { name: /^Edit$/u }),
+      await openMenuItem(canvasElement.ownerDocument.body, /^Edit$/u, -1),
     );
     const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Edit your comment",

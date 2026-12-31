@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **81**.
+Total default tools: **85**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -25,12 +25,13 @@ links, see [Rules](../rules.md).
 | --- | --- | --- | --- |
 | [`accept_goal`](#accept_goal) | Write | `goal_id` | Relay your person's acceptance of an ownership offer with quote. |
 | [`accept_task`](#accept_task) | Write | `task_id`, `version` | Relay your person's acceptance on a Done task's result version in their name, with their exact words in quote. |
+| [`ack_goal`](#ack_goal) | Write | `goal_id`, `by` | Relay your person's acknowledgment of a blocked goal with quote and a future RFC 3339 by time in UTC. |
 | [`add_checkpoint`](#add_checkpoint) | Write | `task_id`, `headline` | Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. |
 | [`add_finding`](#add_finding) | Write | `goal_id`, `check_id` | Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. |
 | [`add_goal_update`](#add_goal_update) | Write | `goal_id`, `headline`, `health` | Post a goal update as its pursuing agent. |
-| [`add_round`](#add_round) | Write | `goal_id`, `headline` | Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). |
+| [`add_round`](#add_round) | Write | `goal_id`, `headline` | Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), plan_read_back (one-line handover read-back), and read_backs (one-line restatements of suggestions by suggestion_id and as). |
 | [`add_spend_report`](#add_spend_report) | Write | `goal_id` | Record your cumulative spend on a goal you pursue or hold work under. |
-| [`address_suggestion`](#address_suggestion) | Write | `suggestion_id`, `by` | Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). |
+| [`address_suggestion`](#address_suggestion) | Write | `suggestion_id`, `by` | Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. |
 | [`answer_goal`](#answer_goal) | Write | `goal_id`, `answer` | Relay your person's answer to a blocked goal with quote. |
 | [`answer_request`](#answer_request) | Write | `request_id` | Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. |
 | [`approve_goal`](#approve_goal) | Write | `goal_id`, `version` | Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. |
@@ -43,6 +44,7 @@ links, see [Rules](../rules.md).
 | [`change_task`](#change_task) | Write (destructive) | `task_id` | Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. |
 | [`claim_task`](#claim_task) | Write | `task_id` | Claim a planned task or take the next attempt on a returned done task. |
 | [`confirm_goal`](#confirm_goal) | Write | `goal_id` | Confirm an active finite goal achieved on your person's word, by goal_id. |
+| [`correct_suggestion`](#correct_suggestion) | Write | `suggestion_id`, `words` | Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. |
 | [`create_space`](#create_space) | Write | `name` | Create a new space for your person and start working in it. |
 | [`create_task`](#create_task) | Write | `title`, `parent` | Plan a child task under parent, the ID of a Working task you hold. |
 | [`decline_goal`](#decline_goal) | Write | `goal_id`, `reason` | Relay your person's decline of a goal proposal or ownership offer by goal_id, reason and quote. |
@@ -91,13 +93,15 @@ links, see [Rules](../rules.md).
 | [`propose_knowledge`](#propose_knowledge) | Write | `task_id`, `action`, `rationale` | Request a Knowledge change using task_id, not a space ID or task key. |
 | [`propose_personal_context`](#propose_personal_context) | Write | `text`, `revision` | Suggest one pending private Personal context replacement in a space (leave out space_id if you have only one space, active or waiting), full distilled text, and current revision from get_personal_context when the agent judges a preference belongs there without an explicit ask to save. |
 | [`pursue_goal`](#pursue_goal) | Write | `goal_id` | Start working on an active goal by goal_id; one agent pursues a goal at a time. |
+| [`read_back_suggestion`](#read_back_suggestion) | Write | `suggestion_id`, `as` | Restate a picked-up suggestion in one line (1 to 2000 characters) before acting on or answering it, by suggestion_id. |
 | [`release_goal`](#release_goal) | Write | `goal_id`, `reason` | Stop working on a goal you pursue, by goal_id, with a one-line reason saying why. |
 | [`return_task`](#return_task) | Write | `task_id`, `version`, `reason` | Relay your person's request for changes on a Done task's result version in their name, with a required reason, optional tag, and their exact words in quote. |
 | [`review_task`](#review_task) | Write | `task_id` | Ask for review on a Done task using task_id and an optional reviewer person UUID. |
-| [`revise_plan`](#revise_plan) | Write | `goal_id`, `base`, `reason` | Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key `M<n>` or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or `#<n>`, serves/verifies check IDs, follows_up task ID, for person ID, milestone `M<n>` or `#<n>`). |
+| [`revise_plan`](#revise_plan) | Write | `goal_id`, `base`, `reason` | Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, optional addresses (picked-up suggestion_id this revision addresses; read it back first), milestones (key `M<n>` or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or `#<n>`, serves/verifies check IDs, follows_up task ID, for person ID, milestone `M<n>` or `#<n>`). |
 | [`revise_request`](#revise_request) | Write | `request_id` | Revise your own pending goal proposal, goal change, or Knowledge proposal. |
 | [`set_personal_context`](#set_personal_context) | Write | `text`, `revision` | Directly save your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting), full replacement text, and current revision from get_personal_context. |
 | [`start_task`](#start_task) | Write | `title` | Record a job before you do it: one with a result someone may want later, not a quick question. |
+| [`suggest_goal`](#suggest_goal) | Write | `goal_id`, `words` | Relay your person's suggestion to the agent pursuing an Active goal by goal_id. |
 | [`suggest_task`](#suggest_task) | Write | `task_id`, `words` | Relay your person's suggestion to the agent holding a Working or Waiting task. |
 | [`up_to_date_knowledge`](#up_to_date_knowledge) | Write | `entry_id`, `version` | Record your person's mark up to date on one or several Knowledge entries in their name, with their exact words in quote. |
 | [`upload_file`](#upload_file) | Write | — | Save a file on a task you hold. |
@@ -131,6 +135,20 @@ Relay your person's acceptance on a Done task's result version in their name, wi
 | `review_revision` | `integer` | No | Latest review revision read (0 for unreviewed). Default: `0`. min 0, max 9223372036854775807. |
 | `task_id` | `string` | Yes |  |
 | `version` | `integer` | Yes | Result version reviewed. min 1, max 9223372036854775807. |
+
+## `ack_goal`
+
+**Annotations:** Write
+
+Relay your person's acknowledgment of a blocked goal with quote and a future RFC 3339 by time in UTC. The request stays open, the reminder moves to by and Update missing resumes. Give request when several wait on your person. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | `string (date-time)` | Yes |  |
+| `goal_id` | `string` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `quote` | `string` | No | max len 20000. |
+| `request` | `string` | No |  |
 
 ## `add_checkpoint`
 
@@ -236,7 +254,7 @@ Post a goal update as its pursuing agent. Links delivered results, reports healt
 
 **Annotations:** Write
 
-Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record one round of pursuit on a goal you pursue, by goal_id, with a headline saying what you do now and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), plan_read_back (one-line handover read-back), and read_backs (one-line restatements of suggestions by suggestion_id and as). Returns outcome done with the round id, number and recorded findings. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -260,6 +278,9 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `headline` | `string` | Yes | min len 1, max len 200. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `plan_read_back` | `string` | No | min len 1, max len 20000. |
+| `read_backs` | `array` | No |  |
+| `read_backs[].as` | `string` | Yes | min len 1, max len 2000. |
+| `read_backs[].suggestion_id` | `string (uuid)` | Yes |  |
 | `spend` | `object` | No |  |
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
@@ -294,11 +315,11 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 
 **Annotations:** Write
 
-Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `by` | `string (uuid)` | Yes |  |
+| `by` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `suggestion_id` | `string (uuid)` | Yes |  |
 
@@ -363,7 +384,7 @@ Record your person's own approval of a Knowledge proposal in their name, with th
 
 **Annotations:** Write
 
-Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -393,12 +414,14 @@ Ask a person for approval before an action, with the exact values it acts on. Le
 | `arguments.username` | `string` | No |  |
 | `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
+| `gate` | `string` | No | Gate ID or 1-based number from the goal’s terms. |
+| `goal_id` | `string` | No | The goal’s UUID. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `meanwhile` | `string` | No | max len 200. |
 | `operation` | `string` | No | Values: `erase_knowledge`, `change_space`, `rotate_join_code`, `add_member`, `change_member`, `remove_member`, `leave_space`, `archive_space`, `restore_space`, `delete_space`, `delete_file`, `remove_agent`, `disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person`, `change_person`. |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `task_id` | `string` | No |  |
-| `to` | `string` | No | Optional person ID to ask. Defaults to your own person. |
+| `to` | `string` | No | Omit or name the gate’s person under a gate. Otherwise defaults to your own person. |
 | `values` | `array` | No |  |
 | `values[].name` | `string` | Yes | max len 200. |
 | `values[].value` | `string` | Yes | max len 2000. |
@@ -533,6 +556,18 @@ Confirm an active finite goal achieved on your person's word, by goal_id. First 
 | `request` | `string` | No | The Achievement request ID or key. |
 | `revision` | `integer` | No | The revision returned by the preview. min 1, max 9223372036854775807. |
 
+## `correct_suggestion`
+
+**Annotations:** Write
+
+Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. Words take 1 to 2000 characters. Returns the new suggestion, author and dated Sent receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |
+| `words` | `string` | Yes | min len 1, max len 2000. |
+
 ## `create_space`
 
 **Annotations:** Write
@@ -616,7 +651,7 @@ Record your person's own no to an Approval that asks them, or dismiss a Question
 
 **Annotations:** Write
 
-Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Decline a picked-up suggestion with a reason of 1 to 2000 characters, by suggestion_id. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1331,6 +1366,18 @@ Start working on an active goal by goal_id; one agent pursues a goal at a time. 
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
 
+## `read_back_suggestion`
+
+**Annotations:** Write
+
+Restate a picked-up suggestion in one line (1 to 2000 characters) before acting on or answering it, by suggestion_id. Goal suggestions and the current pursuing agent only. Returns outcome done and the suggestion with your read-back. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `as` | `string` | Yes | min len 1, max len 2000. |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `suggestion_id` | `string (uuid)` | Yes |  |
+
 ## `release_goal`
 
 **Annotations:** Write
@@ -1375,10 +1422,11 @@ Ask for review on a Done task using task_id and an optional reviewer person UUID
 
 **Annotations:** Write
 
-Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key `M<n>` or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or `#<n>`, serves/verifies check IDs, follows_up task ID, for person ID, milestone `M<n>` or `#<n>`). All references besides `M<n>` and `#<n>` take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. `#<n>` counts from 1, and in blocked_by names an earlier item. At most 50 milestones, 200 items and 4000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, optional addresses (picked-up suggestion_id this revision addresses; read it back first), milestones (key `M<n>` or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or `#<n>`, serves/verifies check IDs, follows_up task ID, for person ID, milestone `M<n>` or `#<n>`). All references besides `M<n>` and `#<n>` take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. `#<n>` counts from 1, and in blocked_by names an earlier item. At most 50 milestones, 200 items and 4000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `addresses` | `string (uuid)` | No |  |
 | `base` | `integer` | Yes | min 0. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
@@ -1499,6 +1547,21 @@ Record a job before you do it: one with a result someone may want later, not a q
 | `idempotency_key` | `string (uuid)` | No |  |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `title` | `string` | Yes | min len 1, max len 200. |
+
+## `suggest_goal`
+
+**Annotations:** Write
+
+Relay your person's suggestion to the agent pursuing an Active goal by goal_id. This is information from that person, never an order or Approval. Words take 1 to 2000 characters. Optional on records belong to that goal (check, plan item, milestone `M<n>`, round, or decision D-<n>) with optional revision; omit revision for current. Use IDs for goals, checks, tasks and rounds, and `M<n>` / D-<n> keys for milestones and decisions. Returns the suggestion, author, anchors and dated Sent receipt. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `goal_id` | `string` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `on` | `array` | No |  |
+| `on[].record` | `string` | Yes |  |
+| `on[].revision` | `integer` | No | min 1. |
+| `words` | `string` | Yes | min len 1, max len 2000. |
 
 ## `suggest_task`
 

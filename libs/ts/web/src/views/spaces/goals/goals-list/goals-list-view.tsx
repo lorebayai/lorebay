@@ -105,7 +105,19 @@ export interface GoalsListViewProps extends SceneNavigation {
   notice?: string;
   create?: Pick<
     ComponentProps<typeof GoalSetupView>,
-    "today" | "members" | "initialKind" | "repeats" | "showSettings"
+    | "ownerId"
+    | "today"
+    | "members"
+    | "initialKind"
+    | "repeats"
+    | "allowRepeating"
+    | "showBudgetUnit"
+    | "showSettings"
+    | "pending"
+    | "serverErrors"
+    | "serverErrorsVersion"
+    | "submitError"
+    | "onClearServerError"
   >;
   onAddress: (address: GoalListAddress) => void;
   onDialog: (dialog?: GoalListDialog) => void;
@@ -209,7 +221,6 @@ function ScopedGoalsList({
   webBase = "",
   navigation,
   phone,
-  space,
   reader,
   readerId,
   goals,
@@ -390,12 +401,15 @@ function ScopedGoalsList({
       return false;
     if (view) {
       if (view === "Mine") return goal.ownerId === readerId;
-      if (view === "Repeating") return Boolean(goal.period);
+      if (view === "Repeating")
+        return goal.kind === "standing" || Boolean(goal.period);
       if (view === "Finished") return Boolean(goal.finished);
       if (view === "Waiting on people") {
         return (
           !goal.finished &&
           (goal.health === "Proposed" ||
+            goal.health === "Blocked goal" ||
+            Boolean(goal.awaitingConfirmation) ||
             Boolean(goal.request && goal.request.kind !== "approval"))
         );
       }
@@ -702,6 +716,15 @@ function ScopedGoalsList({
     const daysLate = goalDaysLate(goal, resolvedToday, dateReference);
     const words = goalRowWords(t, goal, readerId, daysLate, { phone });
     const bar = goalBarProps(goal);
+    const hasPips = bar.states.length > 0;
+    const checksTally =
+      !hasPips && goal.checksSummary && goal.checksSummary.total > 0
+        ? t("web.goalPages.page.checksValue", {
+            passed: goal.checksSummary.passed,
+            total: goal.checksSummary.total,
+          })
+        : undefined;
+    const hasBar = hasPips || Boolean(checksTally);
     const dateInfo = formatDateValue(goal);
     const lastChange = goalLastChange(goal);
     const onOpen = href
@@ -753,20 +776,28 @@ function ScopedGoalsList({
                     {extraFact}
                   </span>
                 )}
-                <span className={css.phoneBottom}>
-                  <span className={css.phoneBar}>
-                    <CheckPipsBar states={bar.states} unit={bar.unit} />
+                {(hasBar || dateInfo.text) && (
+                  <span className={css.phoneBottom}>
+                    {hasBar && (
+                      <span className={css.phoneBar}>
+                        {hasPips ? (
+                          <CheckPipsBar states={bar.states} unit={bar.unit} />
+                        ) : (
+                          <span className={css.rowTally}>{checksTally}</span>
+                        )}
+                      </span>
+                    )}
+                    {dateInfo.text && (
+                      <span
+                        className={css.phoneDate}
+                        data-late={dateInfo.late || undefined}
+                        dir="auto"
+                      >
+                        {dateInfo.text}
+                      </span>
+                    )}
                   </span>
-                  {dateInfo.text && (
-                    <span
-                      className={css.phoneDate}
-                      data-late={dateInfo.late || undefined}
-                      dir="auto"
-                    >
-                      {dateInfo.text}
-                    </span>
-                  )}
-                </span>
+                )}
               </span>
             }
           />
@@ -813,18 +844,28 @@ function ScopedGoalsList({
             ) : undefined
           }
           trailing={
-            <span className={css.rowTrailing}>
-              <span className={css.rowBar}>
-                <CheckPipsBar states={bar.states} unit={bar.unit} />
+            hasBar || dateInfo.text ? (
+              <span className={css.rowTrailing}>
+                {hasBar && (
+                  <span className={css.rowBar}>
+                    {hasPips ? (
+                      <CheckPipsBar states={bar.states} unit={bar.unit} />
+                    ) : (
+                      <span className={css.rowTally}>{checksTally}</span>
+                    )}
+                  </span>
+                )}
+                {dateInfo.text && (
+                  <span
+                    className={css.rowDate}
+                    data-late={dateInfo.late || undefined}
+                    dir="auto"
+                  >
+                    {dateInfo.text}
+                  </span>
+                )}
               </span>
-              <span
-                className={css.rowDate}
-                data-late={dateInfo.late || undefined}
-                dir="auto"
-              >
-                {dateInfo.text}
-              </span>
-            </span>
+            ) : undefined
           }
         />
       </li>
@@ -1080,10 +1121,10 @@ function ScopedGoalsList({
 
       {dialog?.kind === "create" && create && !unavailable && (
         <GoalSetupView
+          ownerId={readerId}
           {...create}
           phone={phone}
           released={navigation.released}
-          space={space}
           owner={reader}
           onClose={() => {
             onDialog();

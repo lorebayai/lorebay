@@ -812,6 +812,7 @@ pub(super) async fn open_auth_state(
         (OrgTenant::default(), path),
     )
     .await?;
+    parts.insert(Arc::new(AllowAll) as Arc<dyn lorebay_core::CallerPolicy>);
     let verifier = lorebay_auth::token_verifier(&parts)?;
     parts.insert(verifier);
     lorebay_auth::state(&parts)
@@ -840,6 +841,7 @@ async fn inbox_auth(
         (org, path),
     )
     .await?;
+    parts.insert(policy.clone());
     let server = lorebay_auth::token_verifier(&parts)?;
     parts.insert(Arc::new(InboxTokens {
         host: verifier.clone(),
@@ -891,6 +893,7 @@ async fn auth_parts(
         .concat(),
         Vec::new(),
     )?);
+    parts.insert(library.settings().released.clone());
     parts.insert(library);
     let storage = StorageConfig::builder().path(path.join("blobs")).build();
     parts.insert(default_blob_store(&storage, &StorageSettings::default()).await?);

@@ -2,26 +2,22 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::resolve_caller_namespace;
-use lorebay_database::cursor_timestamp;
 use lorebay_http::{
     ApiTime, IdempotencyKey, OutcomeResponse, Page, PageQuery, ProblemResponse, WriteResult,
-    invalid_cursor,
 };
 use lorebay_problem::ProblemDocument;
-use lorebay_types::{CursorBinding, SortKey};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::PersonAccount;
-use crate::domain::access::PersonSignIn;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_sign_in;
 use crate::domain::stored::stored_id;
 use crate::entity::person_sign_in::Model;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, not_found_problem, person_only, tenant_problem};
+use crate::problem::{AuthProblem, not_found_problem};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -36,6 +32,7 @@ pub(crate) struct CliSignInRecord {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TokenListKind {
     CliSignIn,
+    Token,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -119,7 +116,7 @@ pub(crate) async fn delete_cli_sign_in(
     operation_id = "list_tokens",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), PageQuery),
     responses(
-        (status = 200, body = Page<CliSignInListItem>),
+        (status = 200, body = Page<super::personal_tokens::TokenListItem>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -138,43 +135,5 @@ pub(crate) async fn list_tokens(
     Path(namespace): Path<String>,
     query: Result<PageQuery, ProblemResponse>,
 ) -> Result<Response, ProblemResponse> {
-    let tenant = resolve_caller_namespace(&state.library, &caller.library_caller(), &namespace)
-        .await
-        .map_err(tenant_problem)?;
-    let person = caller.person().map_err(|_| person_only())?;
-    let query = query?;
-    let binding = CursorBinding::builder()
-        .list("tokens")
-        .caller(format!("{}:{}", person.account_id, tenant.id))
-        .version(1_u16)
-        .build();
-    let after = query
-        .position(&binding)?
-        .map(|position| match position.sort_key {
-            SortKey::Time(at) => cursor_timestamp(at)
-                .map(|at| (at.fixed_offset(), position.id))
-                .ok_or_else(invalid_cursor),
-            _ => Err(invalid_cursor()),
-        })
-        .transpose()?;
-    let owner = (person.account_id.as_str(), tenant.id.as_str());
-    let (rows, next) = person_sign_in::list_cli_sign_ins(&state, owner, after, query.limit())
-        .await
-        .map_err(|error| AuthProblem::from(error).into_problem())?;
-    let items = rows
-        .into_iter()
-        .map(|row| {
-            let id = row.id.to_string();
-            CliSignInListItem::builder()
-                .kind(TokenListKind::CliSignIn)
-                .current(matches!(&person.sign_in, PersonSignIn::Cli(current) if *current == id))
-                .sign_in(row)
-                .build()
-        })
-        .collect();
-    Ok((
-        no_store_headers(),
-        Json(Page::new(items, next.as_ref(), &binding)),
-    )
-        .into_response())
+    super::personal_tokens::list(&state, &caller, &namespace, query?).await
 }

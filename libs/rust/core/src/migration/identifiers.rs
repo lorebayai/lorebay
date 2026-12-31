@@ -112,6 +112,7 @@ pub(super) enum SpaceAgentFileReport {
 pub(super) enum SpaceAgentFileVersion {
     AgentId,
     AttachCall,
+    ChosenName,
     CompletedAt,
     ContentHash,
     CreatedAt,
@@ -555,6 +556,18 @@ pub(super) enum SpaceKnowledgeProposalRevision {
     Table,
     TenantId,
     WrittenAt,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceKnowledgeProposalView {
+    CreatedAt,
+    Id,
+    PersonId,
+    ProposalHash,
+    ProposalId,
+    Table,
+    TenantId,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]
@@ -1129,6 +1142,9 @@ pub(super) enum SpaceGoalFinding {
     EvidenceFileId,
     EvidenceLink,
     EvidenceNote,
+    EvidenceTokenId,
+    EvidenceTokenName,
+    EvidenceTokenPersonId,
     EvidenceVersionId,
     FailingSince,
     Failures,
@@ -1145,6 +1161,8 @@ pub(super) enum SpaceGoalFinding {
     StateFindingId,
     Table,
     TenantId,
+    TokenId,
+    TokenName,
     Verdict,
     WordingVersion,
 }
@@ -1474,21 +1492,27 @@ pub(super) enum SpaceGoalUpdateResult {
     Version,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceMemberSuggestion {
     AddressedAt,
     AddressedById,
     AddressedByKind,
     AddressedByNumber,
+    AnsweringAgentId,
     AuthorPersonId,
+    CorrectsId,
     CreatedAt,
     DeclineReason,
     DeclinedAt,
+    GoalId,
     Id,
     LinkToken,
     Number,
     PickedUpAt,
+    ReadBackAt,
+    ReadBackLine,
     RecipientAgentId,
+    RecipientPursuitId,
     RelayedByAgentId,
     SentAt,
     SpaceId,

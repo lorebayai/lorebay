@@ -10,7 +10,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
+    AcceptTaskInput, AllowAll, AskApproval, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, ConfirmGoalOutcome, CreatedTask, DecisionInput, DeclineReason,
     DeclineTaskInput, DisplayNameChange, Export, ExportError, ExportRead, ExportScope,
     ExportScopeKind, ExportState, FileStreams, FreshAsk, Goal, GoalDecline, GoalDrop,
@@ -20,20 +20,21 @@ use lorebay_core::{
     NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
     NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, ProposedGoalChange,
-    PursuitTarget, RequestAnswer, RequestRead, RequestWords, SpaceRole, SpendInput,
-    TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskTitle, TenantKind, VerifiedAgentOutcome,
-    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update,
-    add_person, add_round, add_space_member, add_spend_report, answer_request,
-    approve_person_request, ask_question, bind_goal, change_goal_health, change_knowledge_entry,
-    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, create_task,
-    decline_goal, decline_task, decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals,
-    drop_goal, export_location_owners, export_purge_functions, finish_task, get_export, join_goal,
-    leave_person, link_agent_file, list_person_requests, not_yet_goal, plan_task,
-    propose_goal_change, pursue_goal, read_export_content, read_plan_revision, read_task,
-    reject_person_request, release_goal, remove_person, remove_person_as, revise_plan,
-    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
-    withdraw_person_request,
+    PursuitTarget, RequestAnswer, RequestDecline, RequestRead, RequestWords, ReturnTaskInput,
+    ReviewTaskInput, ReviewerRef, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, TokenGrant, TokenIdentity, VerifiedAgentOutcome, VerifiedItemInput,
+    VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update, add_person, add_round,
+    add_space_member, add_spend_report, answer_request, approve_person_request, ask_approval,
+    ask_question, bind_goal, change_goal_health, change_knowledge_entry, change_lapsed_claims,
+    claim_task, create_export_in, create_knowledge_entry, create_task, decline_goal,
+    decline_request, decline_task, decode_task_id, delete_knowledge_entry,
+    deliver_ordinary_arrivals, drop_goal, export_location_owners, export_purge_functions,
+    finish_task, get_export, join_goal, leave_person, link_agent_file, list_person_requests,
+    not_yet_goal, plan_task, propose_goal_change, pursue_goal, read_export_content,
+    read_plan_revision, read_task, reject_person_request, release_goal, remove_person,
+    remove_person_as, return_task, review_task, revise_plan, roll_back_knowledge_entry,
+    savable_exports_in, set_goal, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -72,7 +73,12 @@ use super::helpers::{
     new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
+use super::knowledge::erase_proposal::erase_text;
 use super::person_requests::backdate;
+use super::person_requests::relays::{
+    decision, decline, relay_approval, relay_state, take_back_approval, void,
+};
+use super::person_requests::verdict_relays::{relay_return, void_decision};
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -1016,6 +1022,7 @@ async fn record_goal_evidence(
 
 async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
     let rev1 = NewPlanRevision {
+        addresses: None,
         base: 0,
         reason: "Initial rollout plan".into(),
         round_cap: Some(4),
@@ -1048,6 +1055,7 @@ async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: Pursuit
         .unwrap();
     let kept = recorded.plan.items[0].key.clone();
     let rev2 = NewPlanRevision {
+        addresses: None,
         base: 1,
         reason: "Drop redundant check".into(),
         round_cap: Some(4),
@@ -1333,6 +1341,118 @@ async fn space_export_names_the_verdict_on_a_review_request() {
     .await;
 }
 
+#[tokio::test]
+async fn space_export_keeps_return_reason_on_a_review_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task_read = read_task(&state, &owner, SPACE, &task.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task_read.review_request else {
+            panic!("expected a review request");
+        };
+        let reason = "Include the migration notes.";
+        state
+            .run_write(async |write| {
+                return_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    ReturnTaskInput::builder()
+                        .version(1)
+                        .reason(TaskReason::try_from(reason.to_owned()).unwrap())
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_exported_verdict(store, &state, &owner, &review.id, ("Returned", reason)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_marks_taken_back_verdict_without_standing_decision() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task =
+            super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
+                .await;
+        let task_read = read_task(&state, &owner, SPACE, &task.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task_read.review_request else {
+            panic!("expected a review request");
+        };
+        let returned = relay_return(
+            &state,
+            &agent,
+            task.task_id.expose(),
+            0,
+            Some("Return this result for another pass."),
+        )
+        .await;
+        state
+            .run_write(async |write| {
+                accept_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    AcceptTaskInput::builder()
+                        .version(1)
+                        .review_revision(returned.review_revision)
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        void_decision(&state, &owner, &review.id, &returned.verdict.id).await;
+        let state = fresh_state(store, Gates::default());
+        let (data, markdown) =
+            export_request_files(store, &state, &owner, ExportScope::Space(SPACE), &review.id)
+                .await;
+        assert_eq!(data["status"], "resolved");
+        assert_taken_back_decision(&data["taken_back_decisions"], &owner.person_id, "Returned");
+        assert_eq!(
+            data["taken_back_decisions"][0]["reason"],
+            "Needs another pass."
+        );
+        assert!(
+            markdown.contains("Returned · taken back by alice (Not me) — Needs another pass."),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("Decision: Returned"), "{markdown}");
+    })
+    .await;
+}
+
+async fn assert_exported_verdict(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    id: &str,
+    (decision, reason): (&str, &str),
+) {
+    let (data, markdown) =
+        export_request_files(store, state, owner, ExportScope::Space(SPACE), id).await;
+    assert_eq!(data["reason"], reason);
+    assert!(
+        markdown.contains(&format!("Decision: {decision} — {reason}\n")),
+        "{markdown}"
+    );
+}
+
 async fn export_task_markdown(
     store: &StoreFixture,
     state: &LibraryState,
@@ -1360,7 +1480,9 @@ async fn space_export_task_markdown_shows_declined_failed_and_unchecked_claim() 
         let state = fresh_state(store, Gates::default());
         let owner = browser(&store.fixture.person);
         let url = "https://example.com/deliverable";
-        let claimed_task = seed_declined_claim_task(&state, &store.fixture, &owner, url).await;
+        let (claimed_task, review) =
+            seed_declined_claim_task(&state, &store.fixture, &owner, url).await;
+        assert_exported_verdict(store, &state, &owner, &review, ("Declined", "not needed")).await;
         let failed_task = seed_failed_task(&state, &store.fixture).await;
 
         let declined_md = export_task_markdown(
@@ -1416,7 +1538,7 @@ async fn seed_declined_claim_task(
     fixture: &Fixture,
     owner: &Caller,
     url: &str,
-) -> CreatedTask {
+) -> (CreatedTask, String) {
     let task = fixture.task("Deliverable check").await;
     let link = NewAgentFileLink::builder()
         .address(LinkAddress::try_from(url.to_owned()).unwrap())
@@ -1454,6 +1576,7 @@ async fn seed_declined_claim_task(
         .run_write(async |write| finish_task(write, &fixture.agent, target(&task), ending).await)
         .await
         .unwrap();
+    let review = ask_export_review(state, &fixture.agent, owner, &task).await;
     let decline = DeclineTaskInput::builder()
         .version(1)
         .reason(TaskDeclineReason::NotNeeded)
@@ -1462,7 +1585,35 @@ async fn seed_declined_claim_task(
         .run_write(async |write| decline_task(write, owner, target(&task), decline).await)
         .await
         .unwrap();
-    task
+    (task, review)
+}
+
+async fn ask_export_review(
+    state: &LibraryState,
+    agent: &Caller,
+    owner: &Caller,
+    task: &CreatedTask,
+) -> String {
+    let review = state
+        .run_write(async |write| {
+            review_task(
+                write,
+                agent,
+                target(task),
+                ReviewTaskInput {
+                    reviewer: Some(ReviewerRef::IdOrUsername(owner.person_id.clone())),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .unwrap();
+    let RequestRead::Full(review) = review else {
+        panic!("expected a review request");
+    };
+    review.details.id
 }
 
 async fn seed_failed_task(state: &LibraryState, fixture: &Fixture) -> CreatedTask {
@@ -1708,6 +1859,16 @@ pub(super) async fn export_request_markdown(
     scope: ExportScope<'_>,
     id: &str,
 ) -> String {
+    export_request_files(store, state, owner, scope, id).await.1
+}
+
+async fn export_request_files(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+    scope: ExportScope<'_>,
+    id: &str,
+) -> (Value, String) {
     let export = build_export(store, state, owner, scope).await;
     let content = read_export_content(state, &store.streams, owner, &export.id.to_string(), None)
         .await
@@ -1718,7 +1879,9 @@ pub(super) async fn export_request_markdown(
         .unwrap()
         .read_to_string(&mut markdown)
         .unwrap();
-    markdown
+    let data =
+        serde_json::from_reader(zip.by_name(&format!("requests/{id}.json")).unwrap()).unwrap();
+    (data, markdown)
 }
 
 #[tokio::test]
@@ -1803,7 +1966,7 @@ async fn space_export_omits_erased_proposal_name_from_erase_approval() {
             },
         );
         let owner = browser(&store.fixture.person);
-        let id = approved_proposal_erase_id(&state, &store.fixture.agent, &owner).await;
+        let (id, pending) = approved_proposal_erase_id(&state, &store.fixture.agent, &owner).await;
         let markdown =
             export_request_markdown(store, &state, &owner, ExportScope::Space(SPACE), &id).await;
         assert!(
@@ -1811,6 +1974,12 @@ async fn space_export_omits_erased_proposal_name_from_erase_approval() {
             "{markdown}"
         );
         assert!(!markdown.contains("Milk"), "{markdown}");
+        let (data, markdown) =
+            export_request_files(store, &state, &owner, ExportScope::Space(SPACE), &pending).await;
+        for text in [data.to_string(), markdown] {
+            assert!(!text.contains("Proposed"), "{text}");
+            assert!(!text.contains("Milk"), "{text}");
+        }
     })
     .await;
 }
@@ -1819,7 +1988,7 @@ async fn approved_proposal_erase_id(
     state: &LibraryState,
     agent: &Caller,
     owner: &Caller,
-) -> String {
+) -> (String, String) {
     let pending = state
         .run_write(async |write| {
             lorebay_core::submit_person_request(
@@ -1858,7 +2027,161 @@ async fn approved_proposal_erase_id(
     super::person_requests::control_changes::approve(state, owner, &id)
         .await
         .unwrap();
-    id
+    (id, pending.details.id)
+}
+
+#[tokio::test]
+async fn space_export_omits_voider_of_erased_proposal() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let bob = person(&store.fixture, "bob").await.unwrap();
+        member(&store.fixture, "bob", SpaceRole::Owner)
+            .await
+            .unwrap();
+        let relayer = Caller {
+            agent_sign_in_id: agent.agent_sign_in_id.clone(),
+            channel: agent.channel,
+            ..store.fixture.agent_named(&bob, "Bob relay").await
+        };
+        let pending = propose_knowledge_batch(&state, &agent).await;
+        let id = &pending.details.id;
+        decline(&state, &relayer, SPACE, id).await;
+        let declined = decision(&store.fixture, id).await;
+        void(&state, &bob, id, declined).await;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, &agent, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+        let child = &pending.details.proposals[0];
+        erase_text(&state, &owner, (&child.id, &child.proposed_title))
+            .await
+            .unwrap();
+        let state = fresh_state(store, Gates::default());
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let data = zip_json(&mut zip, &format!("requests/{id}.json"));
+        let manifest = zip_json(&mut zip, "manifest.json");
+        assert_eq!(data["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(data["proposals"][0]["id"], pending.details.proposals[1].id);
+        for people in [&data["people"], &manifest["people"]] {
+            assert!(
+                people
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p["id"] != bob.person_id),
+                "{people}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_keeps_a_taken_back_knowledge_approval() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let proposer = store.fixture.agent_named(&owner, "Harbor").await;
+        let pending = propose_knowledge_batch(&state, &proposer).await;
+        let approved = relay_approval(&state, &agent, &pending, 0).await;
+        take_back_approval(&state, &owner, &approved.details.proposals[0].target.id, 1).await;
+        let id = &pending.details.id;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, &proposer, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+        let state = fresh_state(store, Gates::default());
+        let (data, markdown) =
+            export_request_files(store, &state, &owner, ExportScope::Space(SPACE), id).await;
+        let proposal = data["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == pending.details.proposals[0].id)
+            .unwrap();
+        assert_eq!(proposal["new_content"], "Body");
+        assert_eq!(proposal["status"], "withdrawn");
+        assert_eq!(proposal["decision"], Value::Null);
+        assert_taken_back_decision(
+            &proposal["taken_back_decisions"],
+            &owner.person_id,
+            "Approved",
+        );
+        assert!(
+            markdown.contains("Approved · taken back by alice (Not me)"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("Withdrawn by Harbor at "), "{markdown}");
+        assert!(!markdown.contains("Decision: Approved"), "{markdown}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn space_export_keeps_a_taken_back_approval_request() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let task = store.fixture.task("Prepare the release").await;
+        let input = AskApproval::builder()
+            .to(owner.person_id.clone())
+            .action("Publish the guide")
+            .task_id(Some(task.task_id.clone()))
+            .build();
+        let asked = state
+            .run_write(async |write| ask_approval(write, &agent, SPACE, input).await)
+            .await
+            .unwrap()
+            .request;
+        let id = &asked.details.id;
+        let input = RequestDecline::builder()
+            .quote(Some("Do not publish the guide.".to_owned()))
+            .build();
+        state
+            .run_write(async |write| decline_request(write, &agent, SPACE, id, input).await)
+            .await
+            .unwrap();
+        let decision = decision(&store.fixture, id).await;
+        void(&state, &owner, id, decision).await;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, &agent, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+        let state = fresh_state(store, Gates::default());
+        let (data, markdown) =
+            export_request_files(store, &state, &owner, ExportScope::Space(SPACE), id).await;
+        assert_taken_back_decision(&data["taken_back_decisions"], &owner.person_id, "Declined");
+        assert!(
+            markdown.contains("Declined · taken back by alice (Not me)"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("Withdrawn by research at "), "{markdown}");
+    })
+    .await;
+}
+
+fn assert_taken_back_decision(decisions: &Value, owner: &str, outcome: &str) {
+    let decisions = decisions.as_array().unwrap();
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0]["outcome"], outcome);
+    assert_eq!(decisions[0]["voided_by"]["id"], owner);
+    assert_eq!(decisions[0]["voided_by"]["name"], "alice");
+    assert!(Uuid::parse_str(decisions[0]["id"].as_str().unwrap()).is_ok());
 }
 
 #[tokio::test]
@@ -2121,6 +2444,12 @@ fn assert_knowledge_decisions(
     assert!(markdown.contains("# Knowledge proposals\n"));
     assert!(markdown.contains("Requested by research at "));
     assert!(markdown.contains("Rationale: Improve the guide\n"));
+    assert_eq!(
+        markdown
+            .matches("Proposed text:\n\n```\nBody\n```\n")
+            .count(),
+        2
+    );
     let duplicate = format!("Duplicate of Release: {note}");
     for (proposal, (code, outcome, reason)) in proposals.into_iter().zip([
         ("decline_knowledge", "Declined", Some(duplicate.as_str())),
@@ -2130,6 +2459,9 @@ fn assert_knowledge_decisions(
             .iter()
             .find(|item| item["id"] == proposal.id)
             .unwrap();
+        assert_eq!(decision["new_content"], "Body");
+        assert_eq!(decision["new_summary"], "Summary");
+        assert_eq!(decision["rationale"], "Improve the guide");
         assert_eq!(decision["decision"], code);
         assert_eq!(decision["reason"].as_str(), reason);
         assert_eq!(decision["entry_id"], proposal.target.id);
@@ -2467,6 +2799,28 @@ async fn read_export_content_gives_nothing_to_starter_who_lost_permission() {
         };
         let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
         assert!(matches!(refused, Err(ExportError::NotFound)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_for_a_personal_token() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+        let mut token_caller = person.clone();
+        token_caller.token = Some(
+            TokenIdentity::builder()
+                .id(Uuid::now_v7().to_string())
+                .name("release-bot")
+                .space(None)
+                .can(TokenGrant::ReadWrite)
+                .build(),
+        );
+        assert!(!savable(store, &token_caller, export.id).await);
     })
     .await;
 }

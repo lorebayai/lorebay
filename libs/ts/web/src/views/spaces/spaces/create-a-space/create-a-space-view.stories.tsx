@@ -145,9 +145,19 @@ export const SuggestAddressFromName: Story = {
     await expect(form.getByText(/grossbackerei/u)).toBeVisible();
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "東京チーム");
-    await userEvent.click(form.getByRole("button", { name: "Edit address" }));
     const addressInput = form.getByRole("textbox", { name: "Address" });
+    await expect(addressInput).toBeVisible();
     await expect(addressInput).toHaveValue("space");
     await expect(addressInput).toBeEnabled();
+    await expect(
+      form.getByText(
+        "Choose a web address. This name has no Latin letters or numbers.",
+      ),
+    ).toBeVisible();
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Field research");
+    await expect(
+      form.getByRole("button", { name: "Change address" }),
+    ).toBeVisible();
   },
 };

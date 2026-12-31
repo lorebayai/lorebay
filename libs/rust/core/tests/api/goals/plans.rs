@@ -149,6 +149,7 @@ async fn first_plan_creates_milestones_tasks_and_blockers() {
                 base: 0,
                 reason: "Initial rollout".into(),
                 round_cap: None,
+                addresses: None,
                 milestones: vec![NewPlanMilestone {
                     key: None,
                     name: "Launch".into(),
@@ -242,6 +243,7 @@ fn reorder_rev2(k1: &str, k2: &str) -> NewPlanRevision {
         base: 1,
         reason: "Reorder and trim".into(),
         round_cap: Some(4),
+        addresses: None,
         milestones: vec![
             NewPlanMilestone {
                 key: Some("M1".into()),
@@ -271,6 +273,7 @@ async fn seed_three_item_plan(t: &Team) -> RecordedPlanRevision {
             base: 0,
             reason: "Initial".into(),
             round_cap: None,
+            addresses: None,
             milestones: vec![
                 NewPlanMilestone {
                     key: None,

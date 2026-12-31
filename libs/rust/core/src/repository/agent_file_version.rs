@@ -213,35 +213,64 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub(crate) async fn visit_search_renditions(
         &self,
         (tenant, space): (Uuid, Uuid),
-        ids: &[Uuid],
+        filter_files: Option<&[Uuid]>,
         mut visit: impl FnMut(SearchRendition),
     ) -> Result<(), DbErr>
     where
         C: StreamTrait + Send,
     {
-        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
-            let mut rows = Entity::find()
-                .select_only()
-                .columns([
-                    Column::Id,
-                    Column::FileId,
-                    Column::VersionNumber,
-                    Column::CompletedAt,
-                    Column::Text,
-                ])
-                .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
-                .filter(Column::TenantId.eq(tenant))
-                .filter(Column::SpaceId.eq(space))
-                .filter(Column::FileId.is_in(ids.iter().copied()))
-                .filter(Column::Text.is_not_null())
-                .filter(live_version_condition())
-                .filter(listed_file_condition())
-                .into_tuple::<SearchRendition>()
-                .stream(self.connection)
-                .await?;
-            while let Some(row) = rows.try_next().await? {
-                visit(row);
+        match filter_files {
+            None => {
+                self.stream_search_renditions((tenant, space), None, &mut visit)
+                    .await
             }
+            Some([]) => Ok(()),
+            Some(ids) => {
+                for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+                    self.stream_search_renditions((tenant, space), Some(chunk), &mut visit)
+                        .await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    async fn stream_search_renditions(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        ids: Option<&[Uuid]>,
+        visit: &mut impl FnMut(SearchRendition),
+    ) -> Result<(), DbErr>
+    where
+        C: StreamTrait + Send,
+    {
+        let mut query = Entity::find()
+            .select_only()
+            .columns([
+                Column::Id,
+                Column::FileId,
+                Column::VersionNumber,
+                Column::CompletedAt,
+                Column::Text,
+            ])
+            .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(file::Column::TenantId.eq(tenant))
+            .filter(file::Column::SpaceId.eq(space))
+            .filter(file::Column::TaskId.is_not_null())
+            .filter(Column::Text.is_not_null())
+            .filter(live_version_condition())
+            .filter(listed_file_condition());
+        if let Some(ids) = ids {
+            query = query.filter(Column::FileId.is_in(ids.iter().copied()));
+        }
+        let mut rows = query
+            .into_tuple::<SearchRendition>()
+            .stream(self.connection)
+            .await?;
+        while let Some(row) = rows.try_next().await? {
+            visit(row);
         }
         Ok(())
     }
@@ -406,11 +435,80 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         &self,
         files: &[file::Model],
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
-        let query = Entity::find()
-            .select_only()
-            .columns(Column::iter().filter(|column| !matches!(column, Column::Text)))
-            .expr_as(Expr::val(None::<String>), Column::Text);
-        self.latest_matching(files, query).await
+        self.latest_matching(files, without_renditions_select())
+            .await
+    }
+
+    pub(crate) async fn latest_for_search(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        files: &[file::Model],
+        filter_files: Option<&[Uuid]>,
+    ) -> Result<HashMap<Uuid, Model>, DbErr> {
+        if files.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut current = HashMap::new();
+        match filter_files {
+            None => {
+                let wanted: HashSet<Uuid> = files.iter().map(|file| file.id).collect();
+                let rows = self.latest_for_search_query(tenant, space, None).await?;
+                current.extend(
+                    rows.into_iter()
+                        .filter(|row| wanted.contains(&row.file_id))
+                        .map(|row| (row.file_id, row)),
+                );
+            }
+            Some([]) => {}
+            Some(ids) => {
+                for chunk in unique_uuids(ids).chunks(RESULT_BATCH) {
+                    let rows = self
+                        .latest_for_search_query(tenant, space, Some(chunk))
+                        .await?;
+                    current.extend(rows.into_iter().map(|row| (row.file_id, row)));
+                }
+            }
+        }
+        let missing: Vec<Uuid> = files
+            .iter()
+            .filter(|file| file.link_address.is_none() && !current.contains_key(&file.id))
+            .map(|file| file.id)
+            .collect();
+        if !missing.is_empty() {
+            self.extend_latest_fallback(
+                tenant,
+                &missing,
+                without_renditions_select().filter(Column::TenantId.eq(tenant)),
+                &mut current,
+            )
+            .await?;
+        }
+        Ok(current)
+    }
+
+    async fn latest_for_search_query(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        ids: Option<&[Uuid]>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = without_renditions_select()
+            .join(JoinType::InnerJoin, Relation::SpaceAgentFile1.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.is_not_null())
+            .filter(file::Column::TenantId.eq(tenant))
+            .filter(file::Column::SpaceId.eq(space))
+            .filter(file::Column::TaskId.is_not_null())
+            .filter(
+                Expr::col((Entity, Column::VersionNumber))
+                    .equals((file::Entity, file::Column::LatestVersion)),
+            )
+            .filter(live_version_condition());
+        if let Some(ids) = ids {
+            query = query.filter(Column::FileId.is_in(ids.iter().copied()));
+        }
+        query.all(self.connection).await
     }
 
     async fn latest_matching(
@@ -458,10 +556,23 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         query: Select<Entity>,
     ) -> Result<HashMap<Uuid, Model>, DbErr> {
         let mut current = HashMap::new();
-        for chunk in files.chunks(super::RESULT_BATCH) {
+        let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
+        self.extend_latest_fallback(tenant, &ids, query, &mut current)
+            .await?;
+        Ok(current)
+    }
+
+    async fn extend_latest_fallback(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        query: Select<Entity>,
+        current: &mut HashMap<Uuid, Model>,
+    ) -> Result<(), DbErr> {
+        for chunk in ids.chunks(RESULT_BATCH) {
             let newest = live_versions()
                 .filter(Column::TenantId.eq(tenant))
-                .filter(Column::FileId.is_in(chunk.iter().map(|file| file.id)))
+                .filter(Column::FileId.is_in(chunk.iter().copied()))
                 .filter(
                     scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not(),
                 )
@@ -480,7 +591,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
                 .await?;
             current.extend(rows.into_iter().map(|row| (row.file_id, row)));
         }
-        Ok(current)
+        Ok(())
     }
 
     pub async fn by_file_and_numbers(
@@ -881,6 +992,28 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn scrub_erased_many(
+        &self,
+        (tenant, ids): (Uuid, &[Uuid]),
+        (at, tombstone_code): (DateTime<FixedOffset>, &str),
+        removed_by: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        let ids = unique_uuids(ids);
+        FileTextRepository(self.connection)
+            .delete(tenant, &ids)
+            .await?;
+        let row = erased_values(Default::default(), at, tombstone_code.into(), removed_by);
+        for ids in ids.chunks(RESULT_BATCH) {
+            Entity::update_many()
+                .set(row.clone())
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn scrub_deleted(
         &self,
         (tenant, ids): (Uuid, &[Uuid]),
@@ -1062,6 +1195,13 @@ pub(crate) fn live_versions() -> Select<Entity> {
         .filter(Column::CompletedAt.is_not_null())
 }
 
+fn without_renditions_select() -> Select<Entity> {
+    Entity::find()
+        .select_only()
+        .columns(Column::iter().filter(|column| !matches!(column, Column::Text)))
+        .expr_as(Expr::val(None::<String>), Column::Text)
+}
+
 fn erased_values(
     mut row: ActiveModel,
     at: DateTime<FixedOffset>,
@@ -1072,6 +1212,7 @@ fn erased_values(
     row.tombstone_code = sea_orm::Set(Some(tombstone_code));
     row.removed_by = sea_orm::Set(removed_by);
     row.attach_call = sea_orm::Set(None);
+    row.chosen_name = sea_orm::Set(None);
     row.agent_id = sea_orm::Set(None);
     row.person_id = sea_orm::Set(None);
     row.person_sign_in_id = sea_orm::Set(None);

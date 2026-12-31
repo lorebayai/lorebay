@@ -24,7 +24,7 @@ use super::check_state::{Board, CLAIMED_PASS, PASSED};
 use super::words::{self, Names};
 use super::{GoalConfirmation, GoalError, GoalFinding, GoalNotYet, GoalRequest, GoalWaiting};
 use crate::domain::agent_members::and_list;
-use crate::domain::agent_names::qualified_agent_name;
+use crate::domain::agent_names::{qualified_agent_name, qualified_token_name};
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -204,11 +204,20 @@ impl StandingCheck {
     }
 
     /// The agent whose claim alone passes the check.
-    pub fn claimant(&self) -> Option<(Uuid, &str)> {
+    pub fn claimant(&self) -> Option<(Uuid, String)> {
         self.setter
             .as_ref()
             .filter(|_| self.check.state == CLAIMED_PASS)
-            .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
+            .map(|finding| {
+                (
+                    finding
+                        .source
+                        .token
+                        .as_ref()
+                        .map_or(finding.source.by.id, |t| t.id),
+                    self.reader_source(),
+                )
+            })
     }
 
     /// The agent whose claim alone passes the check, always named with its person.
@@ -216,7 +225,16 @@ impl StandingCheck {
         self.setter
             .as_ref()
             .filter(|_| self.check.state == CLAIMED_PASS)
-            .map(|finding| (finding.source.by.id, self.source()))
+            .map(|finding| {
+                (
+                    finding
+                        .source
+                        .token
+                        .as_ref()
+                        .map_or(finding.source.by.id, |t| t.id),
+                    self.source(),
+                )
+            })
     }
 
     /// The setting finding's source formatted without a reader (always `"Sam's Quill"`).
@@ -224,6 +242,9 @@ impl StandingCheck {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
             return String::new();
         };
+        if let Some(token) = &source.token {
+            return qualified_token_name(&token.name, &source.by.name);
+        }
         let Some(sponsor) = &source.sponsor else {
             return source.by.name.clone();
         };
@@ -234,7 +255,12 @@ impl StandingCheck {
     pub fn reader_source(&self) -> String {
         self.setter
             .as_ref()
-            .map(|finding| finding.source.by.name.clone())
+            .map(|finding| {
+                finding.source.token.as_ref().map_or_else(
+                    || finding.source.by.name.clone(),
+                    |token| qualified_token_name(&token.name, &finding.source.by.name),
+                )
+            })
             .unwrap_or_default()
     }
 
@@ -245,8 +271,14 @@ impl StandingCheck {
         let Some(evidence) = &finding.evidence else {
             return Vec::new();
         };
-        let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
-            .then(|| format_attached(&evidence.by.name, evidence.at.0.fixed_offset()));
+        let attached = (finding.source.sponsor.is_none()
+            && evidence.by.id
+                == finding
+                    .source
+                    .token
+                    .as_ref()
+                    .map_or(finding.source.by.id, |token| token.id))
+        .then(|| format_attached(&evidence.by.name, evidence.at.0.fixed_offset()));
         let link = evidence
             .link
             .iter()
@@ -305,6 +337,23 @@ pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
     unique_claimant_names(items)
 }
 
+pub(super) fn claimant_kind(checks: &[StandingCheck]) -> &'static str {
+    if checks.iter().any(|c| {
+        c.check.state == CLAIMED_PASS && c.setter.as_ref().is_some_and(|f| f.source.token.is_some())
+    }) {
+        "sources"
+    } else {
+        "agents"
+    }
+}
+
+fn stored_claimants(checks: &[StandingCheck]) -> String {
+    format_claimants(
+        checks.iter().filter_map(StandingCheck::claimant_source),
+        claimant_kind(checks),
+    )
+}
+
 fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec<String> {
     let mut ids = Vec::new();
     let mut names = Vec::new();
@@ -315,6 +364,15 @@ fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec
         }
     }
     names
+}
+
+fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>, kind: &str) -> String {
+    let names = unique_claimant_names(items);
+    match names.len() {
+        1 => format!("{} says", names[0]),
+        2 => format!("{} report", and_list(&names)),
+        count => format!("{count} {kind} report"),
+    }
 }
 
 /// The goal's checks at its current terms, with the finding that sets each one's state.
@@ -334,10 +392,11 @@ pub(super) async fn standing_checks_for(
     reader_person: Option<&str>,
 ) -> Result<Vec<StandingCheck>, GoalError> {
     let tx = write.transaction();
+    let version = goal.terms_version;
     let rows = GoalTermCheckRepository::builder()
         .connection(tx)
         .build()
-        .at_version(goal.id, goal.terms_version)
+        .at_version(goal.id, version)
         .await?;
     let identities = GoalCheckRepository::builder()
         .connection(tx)
@@ -351,7 +410,8 @@ pub(super) async fn standing_checks_for(
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let mut board = Board::load(at, goal, space_name, (&rows, goal.terms_version), &claims).await?;
+    let checks_at = (&rows[..], version, Vec::new());
+    let mut board = Board::load(at, goal, space_name, checks_at, &claims).await?;
     let tenant = goal.tenant_id.to_string();
     if let Some(reader) = reader_person {
         board
@@ -1123,7 +1183,16 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
         .filter(|check| check.claimant().is_some())
         .count();
     let names = unique_claimant_names(checks.iter().filter_map(StandingCheck::claimant_source));
-    let head = achievement_head(checks.len(), claimed, (names.len(), &names));
+    let head = if claimant_kind(checks) == "sources" {
+        let who = stored_claimants(checks);
+        if claimed == 1 {
+            format!("{who} 1 check passes")
+        } else {
+            format!("{who} {claimed} checks pass")
+        }
+    } else {
+        achievement_head(checks.len(), claimed, (names.len(), &names))
+    };
     AchievementValues {
         checks: checks.iter().map(StandingCheck::listed).collect(),
         head,
@@ -1377,6 +1446,11 @@ pub(super) async fn save(
     };
     let (refs, mut metadata) = event_parts(row, before);
     if kind == REQUEST_RESOLVED
+        && let Some(resolution) = &row.resolution_decision
+    {
+        metadata.insert("resolution".into(), json!(resolution));
+    }
+    if kind == REQUEST_RESOLVED
         && row.decided_channel.as_deref() == Some("relay")
         && let Some(decider) = row.decided_by
     {
@@ -1384,4 +1458,72 @@ pub(super) async fn save(
     }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::check_state::FAILED;
+    use super::super::{GoalCheck, GoalCheckKind, GoalFindingSource, GoalText};
+    use super::*;
+    use crate::PersonRef;
+    use chrono::Utc;
+    use lorebay_http::ApiTime;
+
+    fn standing(state: &str, token: Option<&str>) -> StandingCheck {
+        let id = Uuid::now_v7();
+        StandingCheck::builder()
+            .check(GoalCheck {
+                id,
+                key: "C-1".into(),
+                wording: GoalText { parts: Vec::new() },
+                wording_version: 1,
+                evidence_needed: None,
+                kind: GoalCheckKind::PassFail,
+                target: None,
+                decider: None,
+                state: state.into(),
+                state_line: String::new(),
+                state_finding: None,
+                reset: None,
+                findings: Vec::new(),
+            })
+            .setter(Some(GoalFinding {
+                id,
+                goal: id,
+                check: id,
+                wording_version: 1,
+                source: GoalFindingSource {
+                    by: PersonRef::builder().id(id).name("Agent").build(),
+                    vendor: None,
+                    sponsor: None,
+                    token: token.map(|name| PersonRef::builder().id(id).name(name).build()),
+                },
+                independent: false,
+                verdict: "passed".into(),
+                reading: None,
+                sets_state: true,
+                evidence: None,
+                recorded_at: ApiTime(Utc::now()),
+                words: String::new(),
+            }))
+            .evidence_version_id(None)
+            .corroboration(None)
+            .build()
+    }
+
+    #[test]
+    fn claimant_kind_counts_only_claimed_pass_token_checks() {
+        let checks = vec![
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, None),
+            standing(FAILED, Some("ci-bot")),
+        ];
+        assert_eq!(claimant_kind(&checks), "agents");
+        let with_token_claim = vec![
+            standing(CLAIMED_PASS, None),
+            standing(CLAIMED_PASS, Some("ci-bot")),
+        ];
+        assert_eq!(claimant_kind(&with_token_claim), "sources");
+    }
 }

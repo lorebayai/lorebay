@@ -1,7 +1,7 @@
 "use client";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { MessageSquare } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
@@ -196,7 +196,7 @@ const firstAuthor = world.comments[0]?.by;
 function openMentionAtEnd(canvasElement: HTMLElement) {
   const field = within(canvasElement).getByRole<HTMLTextAreaElement>(
     "textbox",
-    { name: "Add a comment" },
+    { name: "Write a comment" },
   );
   field.focus({ preventScroll: true });
   field.setSelectionRange(field.value.length, field.value.length);
@@ -355,28 +355,6 @@ export const EditMention: Story = {
   },
 };
 
-function DismissibleComposer() {
-  const [open, setOpen] = useState(true);
-  return open ? (
-    <Specimen
-      members={people}
-      onDone={() => {
-        setOpen(false);
-      }}
-    />
-  ) : (
-    <Button
-      onClick={() => {
-        setOpen(true);
-      }}
-    >
-      Open comments
-    </Button>
-  );
-}
-
-export const WithDone: Story = { render: () => <DismissibleComposer /> };
-
 function ControlledPendingComposer() {
   const [draft, setDraft] = useState<CommentComposerDraft>({
     text: "@Dana Please check this.",
@@ -488,7 +466,139 @@ export const AliasAndHandle: Story = {
   args: {
     members: [
       { id: "dana", name: "Dana Brooks", role: "Contributor" },
-      { id: "imani", name: "Imani Reed", role: "Contributor", handle: "dana" },
+      {
+        id: "imani",
+        name: "Imani Reed",
+        role: "Contributor",
+        username: "dana",
+      },
     ],
   },
+};
+
+async function editAcceptedMentionToLowercase(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement);
+  const field = canvas.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Write a comment",
+  });
+  await userEvent.click(field);
+  await userEvent.type(field, "@Dana");
+  openMentionAtEnd(canvasElement);
+  const listbox = await canvas.findByRole("listbox", {
+    name: "People to tell",
+  });
+  const option = await within(listbox).findByRole("option", {
+    name: /Dana Brooks/u,
+  });
+  await userEvent.click(option);
+  await expect(
+    await canvas.findByText(
+      (_, element) =>
+        element?.tagName === "P" && element.textContent === "Dana will be told",
+    ),
+  ).toBeVisible();
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(1, 2);
+  await userEvent.keyboard("d");
+}
+
+export const EditedMentionMatchesUsername: Story = {
+  args: {
+    members: [
+      { id: "dana", name: "Dana Brooks", role: "Contributor" },
+      {
+        id: "imani",
+        name: "Imani Reed",
+        role: "Contributor",
+        username: "dana",
+      },
+    ],
+  },
+  async play({ canvas, canvasElement }) {
+    await editAcceptedMentionToLowercase(canvasElement);
+    await expect(
+      await canvas.findByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "Imani will be told",
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const EditedMentionWithoutUsername: Story = {
+  args: {
+    members: [{ id: "dana", name: "Dana Brooks", role: "Contributor" }],
+  },
+  async play({ canvas, canvasElement }) {
+    await editAcceptedMentionToLowercase(canvasElement);
+    await expect(
+      canvas.queryByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent.includes("will be told"),
+      ),
+    ).not.toBeInTheDocument();
+  },
+};
+
+const pickedDanaDraft: CommentComposerDraft = {
+  text: told,
+  mentions: [{ id: "dana", start: 0, end: 5 }],
+};
+
+export const PeopleLoading: Story = {
+  args: {
+    members: undefined,
+    draft: pickedDanaDraft,
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByRole("button", { name: "Loading people…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(canvas.getByText("Loading people…")).toBeVisible();
+    await expect(canvas.queryByText(/will be told/u)).not.toBeInTheDocument();
+  },
+};
+
+export const PeopleLoadingOnPhone: Story = {
+  ...Phone,
+  args: {
+    ...Phone.args,
+    members: undefined,
+    draft: pickedDanaDraft,
+  },
+  play: PeopleLoading.play,
+};
+
+export const PeopleFailed: Story = {
+  args: {
+    members: undefined,
+    membersFailed: true,
+    draft: pickedDanaDraft,
+    onRetryMembers: () => {},
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByText("Couldn’t load the people here."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Post comment" }),
+    ).toHaveAttribute("aria-disabled", "true");
+  },
+};
+
+export const PeopleFailedOnPhone: Story = {
+  ...Phone,
+  args: {
+    ...Phone.args,
+    members: undefined,
+    membersFailed: true,
+    draft: pickedDanaDraft,
+    onRetryMembers: () => {},
+  },
+  play: PeopleFailed.play,
 };

@@ -21,6 +21,10 @@ export class KnowledgePage {
     await expect(
       this.page.getByRole("heading", { name: "Knowledge", exact: true }),
     ).toBeVisible();
+    // The loading skeleton draws this heading too, without any controls.
+    await expect(
+      this.page.locator('[data-page="knowledge-entry"][aria-busy="true"]'),
+    ).toHaveCount(0);
   }
 
   async openFolder(name: string, expectedSlug: string): Promise<void> {
@@ -81,6 +85,9 @@ export class KnowledgePage {
 
   async editEntry(entryName: string): Promise<void> {
     const edit = this.page.getByRole("button", { name: "Edit", exact: true });
+    await expect(
+      edit.or(this.entryMoreButton(entryName)).first(),
+    ).toBeVisible();
     if (await edit.isVisible()) await edit.click();
     else await this.openEntryAction(entryName, "Edit");
   }
@@ -107,11 +114,11 @@ export class KnowledgePage {
       name: "New entry",
       exact: true,
     });
+    const more = this.page.getByRole("button", { name: "More for Knowledge" });
+    await expect(create.or(more).first()).toBeVisible();
     if (await create.isVisible()) await create.click();
     else {
-      await this.page
-        .getByRole("button", { name: "More for Knowledge" })
-        .click();
+      await more.click();
       await this.page
         .getByRole("menuitem", { name: "New entry", exact: true })
         .click();
@@ -168,11 +175,14 @@ export class KnowledgePage {
     const versions = this.page.getByRole("button", {
       name: /^Versions( [\d,]+)?$/,
     });
+    await expect(
+      versions.or(this.entryMoreButton(entryName)).first(),
+    ).toBeVisible();
     if (await versions.isVisible()) await versions.click();
     else await this.openEntryAction(entryName, "History");
     await expect(this.page).toHaveURL(/\/history$/);
     await expect(
-      this.page.getByRole("button", { name: /^v1\b/ }),
+      this.page.getByText("Versions", { exact: true }).first(),
     ).toBeVisible();
   }
 
@@ -240,10 +250,10 @@ export class KnowledgePage {
   async restoreFromHistory(entryName: string, version: number): Promise<void> {
     await this.openHistory(entryName);
     await this.page
-      .getByRole("button", { name: new RegExp(`^v${String(version)}\\b`) })
+      .getByRole("button", { name: new RegExp(`\\bv${String(version)}\\b`) })
       .click();
     await this.page
-      .getByRole("button", { name: "Restore", exact: true })
+      .getByRole("button", { name: /^(Use this version again|Restore)$/ })
       .click();
     const confirm = this.page
       .getByRole("region", { name: "Restore this version?", exact: true })

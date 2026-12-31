@@ -72,8 +72,11 @@ pub use propose_change::{
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
-pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
+pub(in crate::domain) use pursuit::{
+    Pursuit, end_departed_pursuits, enter as enter_goal_pursuit, latest_pursuit,
+    lock_and_authorize_goal, named_agents, refresh_goals, refresh_request_goals,
+    refresh_task_goals,
+};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
@@ -96,10 +99,12 @@ mod ack;
 mod bearings;
 mod block;
 mod change;
+pub(in crate::domain) use change::require_state as require_goal_state;
 mod outline;
 pub use outline::{
     GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
-    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, GoalOutlineText, GoalOutlineTextChapter,
+    GoalOutlineTextInput, get_goal_outline, read_goal_outline_text,
 };
 mod gates;
 pub(in crate::domain) use gates::{
@@ -223,8 +228,11 @@ pub struct GoalGate {
     pub id: Uuid,
     /// The words describing what this check or gate requires.
     pub wording: GoalText,
-    /// The active, non-Viewer person who decides this gate.
+    /// The person the gate names.
     pub person: PersonRef,
+    /// Who decides while the named person can't, or null.
+    #[schema(required = true)]
+    pub in_place: Option<GoalInPlace>,
     /// Newest approved asks first, capped and filled only by `get_goal`.
     #[builder(default = Vec::new())]
     pub approvals: Vec<RequestRead<GoalGateApproval>>,
@@ -397,7 +405,7 @@ pub struct GoalDecider {
     pub in_place: Option<GoalInPlace>,
 }
 
-/// Who decides a judgment check in its named decider's place.
+/// Who decides a judgment check or gate in its named person's place.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalInPlace {
@@ -461,6 +469,10 @@ pub struct RecordedFinding {
     pub check: GoalCheck,
     /// What the finding means, in a sentence for this caller.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// One round recorded by the agent pursuing a goal.
@@ -493,6 +505,22 @@ pub struct NewRound {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub used: Vec<NewRoundUsed>,
+    /// Goal suggestions read back in one line during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub read_backs: Vec<NewRoundReadBack>,
+}
+
+/// One suggestion read-back inside a round.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct NewRoundReadBack {
+    /// Suggestion key or ID (MCP takes the suggestion ID).
+    pub suggestion: String,
+    /// One-line restatement of what the suggestion asks for.
+    #[serde(rename = "as")]
+    pub as_line: String,
 }
 
 /// Something found during a round, with an optional evidence link.
@@ -539,6 +567,10 @@ pub struct RecordedRound {
     pub number: i64,
     /// Each finding recorded in this round, in input order.
     pub findings: Vec<RecordedFinding>,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// A full plan revision submitted by the pursuing agent.
@@ -561,6 +593,10 @@ pub struct NewPlanRevision {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub items: Vec<NewPlanItem>,
+    /// Picked-up goal suggestion this revision addresses.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub addresses: Option<String>,
 }
 
 /// One milestone in a plan revision.
@@ -767,6 +803,10 @@ pub struct RecordedPlanRevision {
     pub diff: PlanRevisionDiff,
     /// Summary sentence for this revision.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// The answer to `pursue_goal`, carrying the goal, its plan and any handover instruction.
@@ -790,6 +830,9 @@ pub struct PursuedGoal {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalFindingSource {
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub token: Option<PersonRef>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// The agent's vendor mark.
@@ -1565,6 +1608,8 @@ pub struct GoalRead {
     /// The pursuing agent's current work and its age, or null.
     #[schema(required = true)]
     pub doing_now: Option<GoalDoingNow>,
+    /// Suggestions sent to the pursuing agent.
+    pub suggestions: Vec<RequestRead<crate::Suggestion>>,
 }
 
 /// The attributed parts of a goal text field.
@@ -1759,6 +1804,8 @@ pub enum GoalError {
         detail: Message,
     },
     #[error(transparent)]
+    Suggestion(#[from] Box<crate::SuggestionError>),
+    #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
     UnitMismatch {
@@ -1802,6 +1849,7 @@ impl GoalError {
             Self::ChangeStale { goal, current } => change_stale_message(goal, *current),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::RoundFinding { source, .. } => source.message(),
+            Self::Suggestion(error) => error.message(),
             Self::Tenant(error) => error.message(),
             _ => Message::default(),
         }

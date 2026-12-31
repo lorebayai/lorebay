@@ -29,7 +29,7 @@ use crate::entity::{
     space_knowledge_version as version, space_person as person, space_person_request as request,
     space_task as task, space_task_result as result,
 };
-use crate::repository::{agent_active_spaces, current_identity_query, reader_active_spaces};
+use crate::repository::{agent_active_spaces, current_identity_query, reader_spaces_within};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, NamespaceIdentity,
     OperationHandle, TargetKind, decode_task_id, encode_task_id,
@@ -168,7 +168,7 @@ impl FeedAccess<'_> {
 
     pub fn membership_filter(&self) -> Result<SelectStatement, FeedError> {
         let reader = require_stored_id(self.caller.person_id())?;
-        let mut memberships = reader_active_spaces(reader);
+        let mut memberships = reader_spaces_within(reader, self.caller.token_space());
         memberships.and_where(member::Column::TenantId.eq(self.tenant));
         if self.caller.is_agent() {
             let agent = require_stored_id(self.caller.agent()?)?;
@@ -218,7 +218,7 @@ impl FeedAccess<'_> {
             )))
             .filter(condition)
             .expr_as(
-                membership_join_time(reader, self.tenant, operation),
+                membership_join_time(reader, self.tenant, operation, self.caller.token_space()),
                 "joined_at",
             )
             .order_by_desc(space::Column::Id)
@@ -277,11 +277,16 @@ impl FeedAccess<'_> {
     }
 }
 
-fn membership_join_time(reader: Uuid, tenant: Uuid, operation: &str) -> Expr {
+fn membership_join_time(
+    reader: Uuid,
+    tenant: Uuid,
+    operation: &str,
+    token_space: Option<Uuid>,
+) -> Expr {
     if operation == LIST_FEED {
         return Expr::val(Option::<DateTimeWithTimeZone>::None);
     }
-    let membership = reader_active_spaces(reader)
+    let membership = reader_spaces_within(reader, token_space)
         .clear_selects()
         .column(member::Column::CreatedAt)
         .and_where(col(member::Column::SpaceId).eq(col(space::Column::Id)))
@@ -539,9 +544,15 @@ fn space_cards(
 ) -> Select<card::Entity> {
     let mut cards = live_cards(tenant).filter(D::SpaceId.eq(space.identity.id));
     if let Some(goal) = space.goal {
-        cards = cards
-            .filter(D::AnchorKind.eq("goal"))
-            .filter(D::AnchorId.eq(goal));
+        cards = cards.filter(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(D::AnchorKind.eq("goal"))
+                        .add(D::AnchorId.eq(goal)),
+                )
+                .add(D::AnchorKind.eq("space")),
+        );
     }
     if let Some(ids) = requested {
         cards = cards.filter(

@@ -79,6 +79,7 @@ export function FocusedPageActions({
     <div
       ref={actions}
       className={styles.actions}
+      data-slot="focused-page-actions"
       data-layout={stacked ? "stack" : "row"}
     >
       {stacked ? slots.reverse() : slots}

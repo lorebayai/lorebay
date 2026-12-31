@@ -1,15 +1,18 @@
+use std::env;
+
 use reqwest::Method;
 use uuid::Uuid;
 
 use crate::addressing::Space;
-use crate::agent_shell;
-use crate::args::{Command, OutputMode};
-use crate::constants::{FEATURE_UNSUPPORTED, NOT_FOUND_EXIT};
+use crate::agent_shell::{self, Source};
+use crate::args::{Command, OutputMode, SpaceCommand};
+use crate::constants::{CALLER_PERSON_ONLY, CLI_USAGE, FEATURE_UNSUPPORTED, NOT_FOUND_EXIT};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
 use crate::http::{Http, required_text};
 use crate::output::Outcome;
+use crate::personal_token::{self, TOKEN_ENV};
 use crate::writes::WriteKey;
 
 mod account;
@@ -23,6 +26,7 @@ mod exports;
 mod feed;
 mod file_trim;
 mod goals;
+mod inbox;
 mod knowledge;
 mod knowledge_erase;
 mod knowledge_health;
@@ -47,6 +51,7 @@ mod spaces;
 mod spend;
 mod status;
 mod tasks;
+mod tokens;
 mod uploads;
 mod users;
 
@@ -62,17 +67,14 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
-    let mut store = Store::from_environment()?;
-    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
-    if store.agent.is_some() {
-        pages::use_agent_clocks();
-    }
+    let store = selected_store(&command, namespace).await?;
     let mode = if json {
         OutputMode::Json
     } else {
         OutputMode::Human
     };
     match command {
+        Command::Token { command } => tokens::run(command, &store).await,
         Command::Account { command } => account::run(command, &store).await,
         Command::Audit { command } => audit::run(command, &store, json).await,
         Command::Comment { command } => comments::run(command, &store, mode).await,
@@ -83,11 +85,10 @@ pub(crate) async fn run(
         }
         Command::Feed { command } => feed::run(command, &store).await,
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
+        Command::Inbox { command } => inbox::run(command, &store).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {
-            server,
-            no_browser,
-            device: _,
+            server, no_browser, ..
         } => {
             if let Some(agent) = &store.agent {
                 return agent_shell::refuse_login(&store, agent).await;
@@ -119,6 +120,53 @@ pub(crate) async fn run(
             logout::current_device(&store).await
         }
         Command::Agent { command } => agents::run(command, &store, mode).await,
+    }
+}
+
+async fn selected_store(command: &Command, namespace: Option<String>) -> Result<Store> {
+    let mut store = Store::from_environment()?;
+    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
+    if store.agent.is_some() {
+        pages::use_agent_clocks();
+    }
+    if let Some(value) = env::var_os(TOKEN_ENV) {
+        match store.agent.as_ref().map(|a| &a.source) {
+            Some(Source::Run(_)) => {}
+            Some(Source::Shell(_)) => {
+                return Err(Failure::local(
+                    CALLER_PERSON_ONLY,
+                    "Agents don't use personal tokens; each agent signs in as itself.",
+                ));
+            }
+            None => {
+                if let Some(name) = device_local_command(command) {
+                    return Err(Failure::local(
+                        CLI_USAGE,
+                        format!(
+                            "LOREBAY_TOKEN is set, so `lorebay {name}` won't change saved sign-ins. Unset LOREBAY_TOKEN and try again."
+                        ),
+                    ));
+                }
+                store.token = Some(personal_token::sign_in(&value).await?);
+            }
+        }
+    }
+    if store.token.is_some()
+        && let Some(namespace) = &store.namespace
+    {
+        personal_token::check_namespace(&store.session()?, namespace).await?;
+    }
+    Ok(store)
+}
+
+fn device_local_command(command: &Command) -> Option<&'static str> {
+    match command {
+        Command::Login { .. } => Some("login"),
+        Command::Logout { device: None } => Some("logout"),
+        Command::Space {
+            command: SpaceCommand::Use { .. },
+        } => Some("space use"),
+        _ => None,
     }
 }
 

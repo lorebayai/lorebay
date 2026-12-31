@@ -4,17 +4,17 @@ use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAccept, GoalAcknowledgement,
     GoalAnswer, GoalBlock, GoalConfirm, GoalError, GoalNotYetAnswer, GoalOffer, GoalQuery,
     LibraryState, NewFinding, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
-    NewRoundFinding, NewRoundFound, NewRoundUsed, PursuitTarget, TargetKind, Write, WriteOperation,
-    accept_goal, ack_goal, answer_goal, block_goal, confirm_goal, get_goal_bearings,
-    get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal, list_goals,
-    list_namespace_goals, not_yet_goal, offer_goal, pursue_goal, read_finding, read_plan_revision,
-    read_pursuit, read_round, release_goal,
+    NewRoundFinding, NewRoundFound, NewRoundReadBack, NewRoundUsed, PursuitTarget, TargetKind,
+    Write, WriteOperation, accept_goal, ack_goal, answer_goal, block_goal, confirm_goal,
+    get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal,
+    list_goals, list_namespace_goals, not_yet_goal, offer_goal, pursue_goal, read_finding,
+    read_plan_revision, read_pursuit, read_round, release_goal,
 };
 use lorebay_http::{ApiTime, WriteResult};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Arguments, ToolError, Written, first_id, recorded, value, write_once};
+use super::{Arguments, ToolError, Written, first_id, record_id, recorded, value, write_once};
 use crate::arguments::{goal_field_ids, id_only, task_id_only};
 
 pub(super) async fn list(
@@ -207,6 +207,15 @@ struct RoundArguments {
     used: Vec<RoundUsedArguments>,
     #[serde(default)]
     plan_read_back: Option<String>,
+    #[serde(default)]
+    read_backs: Vec<RoundReadBackArguments>,
+}
+
+#[derive(Deserialize)]
+struct RoundReadBackArguments {
+    suggestion_id: String,
+    #[serde(rename = "as")]
+    as_line: String,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +260,14 @@ pub(super) async fn add_round(
             })
             .collect(),
         plan_read_back: parsed.plan_read_back,
+        read_backs: parsed
+            .read_backs
+            .into_iter()
+            .map(|item| NewRoundReadBack {
+                suggestion: id_only(item.suggestion_id),
+                as_line: item.as_line,
+            })
+            .collect(),
     };
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, WriteOperation::AddRound, target);
@@ -279,6 +296,8 @@ struct PlanRevisionArguments {
     reason: String,
     #[serde(default)]
     round_cap: Option<i64>,
+    #[serde(default)]
+    addresses: Option<String>,
     #[serde(default)]
     milestones: Vec<PlanMilestoneArguments>,
     #[serde(default)]
@@ -322,6 +341,7 @@ fn plan_input(args: &Arguments) -> Result<NewPlanRevision, ToolError> {
         base: parsed.base,
         reason: parsed.reason,
         round_cap: parsed.round_cap,
+        addresses: parsed.addresses.map(id_only),
         milestones: parsed
             .milestones
             .into_iter()
@@ -389,6 +409,49 @@ pub(super) async fn revise_plan(
     };
     let revision = read_plan_revision(state, caller, &goal_id, id).await?;
     value(WriteResult::done(revision))
+}
+
+pub(super) async fn suggest(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.goal_id()?;
+    let input = args.goal_suggestion()?;
+    let target = CallTarget::Object(TargetKind::Goal, &goal_id);
+    let call = args.write_call(caller, WriteOperation::SuggestGoal, target);
+    let written = write_once(state, call, async |write| {
+        let goal = PursuitTarget {
+            path_space: None,
+            goal_id: &goal_id,
+        };
+        let sent = lorebay_core::suggest_goal(write, caller, goal, input).await?;
+        let id = record_id(&sent.id)?;
+        Ok::<_, ToolError>((sent, recorded(id)))
+    })
+    .await?;
+    let sent = match written {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?.to_string();
+            match lorebay_core::read_suggestion(
+                state,
+                caller,
+                lorebay_core::SuggestionTarget {
+                    path_space: None,
+                    suggestion_id: &id,
+                },
+            )
+            .await?
+            {
+                lorebay_core::RequestRead::Full(sent) => sent,
+                lorebay_core::RequestRead::Waiting { .. } => return Err(ToolError::internal()),
+            }
+        }
+    };
+    let mut response = value(sent)?;
+    response["outcome"] = json!("done");
+    Ok(response)
 }
 
 pub(super) async fn not_yet(
@@ -723,6 +786,22 @@ pub(super) async fn history(
             args.goal_history(),
         )
         .await?,
+    )
+}
+
+pub(super) async fn outline(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let goal_id = args.id("goal_id")?;
+    let target = PursuitTarget {
+        path_space: None,
+        goal_id: &goal_id,
+    };
+    value(
+        lorebay_core::read_goal_outline_text(state, caller, target, args.goal_outline_text())
+            .await?,
     )
 }
 

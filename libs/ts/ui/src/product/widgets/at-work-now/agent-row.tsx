@@ -29,16 +29,17 @@ export function AgentFace({
   size = "roster",
 }: {
   agent: AgentIdentity;
-  size?: "roster" | "home" | "compact" | "quiet" | "large";
+  size?:
+    "roster" | "home" | "feed" | "feed-phone" | "compact" | "quiet" | "large";
 }) {
   return (
     <span className={styles.face} data-size={size} aria-hidden="true">
       <Tile
         className={styles.tile}
         size={
-          size === "roster" || size === "quiet"
+          size === "roster" || size === "quiet" || size === "feed-phone"
             ? "md"
-            : size === "home" || size === "large"
+            : size === "home" || size === "feed" || size === "large"
               ? "lg"
               : "sm"
         }
@@ -107,7 +108,7 @@ function Writes({ points, max }: AgentActivity) {
 
 type AgentRowProps = {
   agent: AgentIdentity;
-  status?: { label: string; tone?: AgentStatusTone };
+  status?: { label: ReactNode; tone?: AgentStatusTone };
   onOpen?: () => void;
 } & (
   | { variant: "home"; work?: ReactNode }
@@ -130,6 +131,8 @@ type AgentRowProps = {
       action?: ReactNode;
       statusNote?: string;
       linkedStatus?: ReactNode;
+      trailing?: ReactNode;
+      selection?: ReactNode;
     }
 );
 
@@ -212,10 +215,13 @@ export function AgentRow(props: AgentRowProps) {
     action,
     statusNote,
     linkedStatus,
+    trailing,
+    selection,
   } = props;
   if (quiet) {
     const quietStatus =
       linkedStatus ??
+      trailing ??
       (statusLabel && statusNote ? (
         <span className={styles.quietStatusWithNote}>
           {statusLabel}
@@ -226,11 +232,22 @@ export function AgentRow(props: AgentRowProps) {
       ));
     const quietBody = (
       <>
+        {selection}
         <AgentFace agent={agent} size="quiet" />
         <span className={styles.quietMain}>
           <span className={styles.quietName} dir="auto">
             {linkedStatus ? <span id={nameId}>{agent.name}</span> : agent.name}
           </span>
+          {sponsor && (
+            <span
+              className={styles.quietSponsor}
+              id={`${nameId}-sponsor`}
+              dir="auto"
+              title={sponsor}
+            >
+              {sponsor}
+            </span>
+          )}
           {!phone && line && (
             <span className={styles.quietLine} title={line}>
               {line}
@@ -280,7 +297,7 @@ export function AgentRow(props: AgentRowProps) {
         vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
           ? vendor
           : undefined,
-      "aria-expanded": requestOpen ?? selected ?? false,
+      "aria-expanded": requestOpen ?? selected,
       onClick: onOpen,
     };
     return linkedStatus ? (
@@ -290,7 +307,7 @@ export function AgentRow(props: AgentRowProps) {
           {...nativeFocusOriginProps}
           {...quietOpener}
           className={styles.rowOpener}
-          aria-labelledby={nameId}
+          aria-labelledby={sponsor ? `${nameId} ${nameId}-sponsor` : nameId}
           title={line}
         />
       </div>

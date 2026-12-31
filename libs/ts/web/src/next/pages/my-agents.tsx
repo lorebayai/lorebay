@@ -332,7 +332,7 @@ export default withAreas(
     "agents",
     "web.connectAi",
     "ui.files",
-    "goals",
+    "ui.goals",
     "web.requestReview",
     "web.requestProjection",
     "requests",

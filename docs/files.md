@@ -34,6 +34,6 @@ File search is for people only. Searches from agents are refused.
 
 ## Operators
 
-File search is gated by `release.file_search` (currently off by default; set
-`release.file_search = true` to enable it). After it is turned on, existing
-eligible files have their text indexed in the background.
+File search is gated by `release.file_search` (on by default; set
+`release.file_search = false` to disable it). Existing eligible files have
+their text indexed in the background while `file_search` is enabled.

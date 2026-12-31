@@ -57,6 +57,11 @@ pub(super) const PERSON_WRITES: &[(&str, &str, &str)] = &[
         "POST",
         "/knowledge/proposals/{proposal}/dismiss",
     ),
+    (
+        "ViewKnowledge",
+        "POST",
+        "/knowledge/proposals/{proposal}/view",
+    ),
     ("SubmitPersonRequest", "POST", "/knowledge/propose"),
     ("AddPin", "POST", "/pins"),
     ("MakeGoalStanding", "POST", "/goals/{goal}/make-standing"),
@@ -135,7 +140,10 @@ const AGENT_WRITES: &[&str] = &[
     "decline_request",
     "verify_task",
     "suggest_task",
+    "suggest_goal",
     "withdraw_suggestion",
+    "read_back_suggestion",
+    "correct_suggestion",
     "address_suggestion",
     "decline_suggestion",
     "add_checkpoint",
@@ -407,6 +415,12 @@ async fn refused_decisions(
             json!({"to": target.person_id, "reason": "Someone else"}),
         ),
         (
+            "ReassignRequest",
+            "reassign",
+            question,
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+        (
             "NotMeRequest",
             "not-me",
             person_request,
@@ -575,6 +589,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "RejectPersonRequest" => {
             json!({"hash":target.request["proposals"][0]["hash"],"reason":"not_needed"})
         }
+        "ViewKnowledge" => json!({"hash":target.request["proposals"][0]["hash"]}),
         _ => json!({}),
     }
 }
@@ -819,7 +834,10 @@ macro_rules! __archived_write_cases {
             AcceptTask => Refused(Case("archived_accept_task")),
             AddAccountEvent => Unscoped("operates outside a single space"),
             SuggestTask => Refused(Case("archived_suggest_task")); held,
+            SuggestGoal => Refused(Case("archived_suggest_goal")); held,
             WithdrawSuggestion => Refused(Case("archived_withdraw_suggestion")); held,
+            ReadBackSuggestion => Refused(Case("archived_read_back_suggestion")); held,
+            CorrectSuggestion => Refused(Case("archived_correct_suggestion")); held,
             AddressSuggestion => Refused(Case("archived_address_suggestion")); held,
             DeclineSuggestion => Refused(Case("archived_decline_suggestion")); held,
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
@@ -905,6 +923,7 @@ macro_rules! __archived_write_cases {
             CreateStepUp => Refused(Library("tenants archive scenario")),
             CreateTask => Refused(Case("archived_create_task")),
             CreateTenant => Unscoped("operates outside a single space"),
+            CreateToken => Unscoped("operates outside a single space"),
             DeclineAgent => Refused(Case("archived_DeclineAgent")),
             DeclinePersonalContextProposal => Allowed(Case("archived_DeclinePersonalContextProposal")),
             DeclineRequest => Refused(Case("archived_DeclineRequest")),
@@ -932,6 +951,7 @@ macro_rules! __archived_write_cases {
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
             HandOffRequest => Refused(Case("archived_HandOffRequest")); held,
+            ReassignRequest => Refused(Case("archived_ReassignRequest")); held,
             JoinOrg => Unscoped("org joins name no space"),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),
@@ -965,6 +985,7 @@ macro_rules! __archived_write_cases {
             NotMeKnowledge => Refused(Case("archived_NotMeKnowledge")); held,
             UpToDateKnowledge => Refused(Case("archived_UpToDateKnowledge")); held,
             DismissKnowledge => Refused(Case("archived_DismissKnowledge")); held,
+            ViewKnowledge => Refused(Case("archived_ViewKnowledge")); held,
             NotMeRequest => Refused(Case("archived_NotMeRequest")); held,
             NotMeTask => Refused(Case("archived_not_me_task")); held,
             RejectPersonRequest => Refused(Case("archived_RejectPersonRequest")); held,
@@ -985,6 +1006,7 @@ macro_rules! __archived_write_cases {
             ReviewDateKnowledge => Refused(Case("archived_ReviewDateKnowledge")),
             ReviewTask => Refused(Case("archived_review_task")),
             RevokeExports => Unscoped("revokes exports across spaces and namespaces"),
+            RevokeToken => Unscoped("operates outside a single space"),
             RevisePersonRequest => Refused(Case("archived_revise_request")),
             RollBackKnowledgeEntry => Refused(Case("archived_RollBackKnowledgeEntry")),
             RotateJoinCode => Refused(Case("archived_RotateJoinCode")); held,

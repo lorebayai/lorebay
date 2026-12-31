@@ -33,6 +33,10 @@ pub(crate) struct PlanRevisionRequest {
     #[serde(default)]
     #[builder(default = None)]
     round_cap: Option<i64>,
+    /// Optional suggestion key or ID this revision addresses.
+    #[serde(default)]
+    #[builder(default = None)]
+    addresses: Option<String>,
     /// Ordered milestones, up to 50 unless the server sets a lower number.
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -107,6 +111,7 @@ impl From<PlanRevisionRequest> for NewPlanRevision {
             base: value.base,
             reason: value.reason,
             round_cap: value.round_cap,
+            addresses: value.addresses,
             milestones: value.milestones.into_iter().map(Into::into).collect(),
             items: value.items.into_iter().map(Into::into).collect(),
         }

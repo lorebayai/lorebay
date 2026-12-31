@@ -90,6 +90,7 @@ pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
     MemberRepository, agent_active_spaces, readable_spaces_subquery, reader_active_spaces,
+    reader_spaces_within,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
@@ -145,11 +146,13 @@ mod knowledge;
 mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
+mod knowledge_proposal_view;
 mod knowledge_read;
 pub(crate) use knowledge_proposal::{
     KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
 };
 pub(crate) use knowledge_proposal_revision::KnowledgeProposalRevisionRepository;
+pub(crate) use knowledge_proposal_view::KnowledgeProposalViewRepository;
 mod knowledge_version;
 mod member;
 mod person;

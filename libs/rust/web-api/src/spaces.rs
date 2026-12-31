@@ -1490,6 +1490,8 @@ pub(crate) struct AgentEffectsResponse {
 pub(crate) struct AgentEffectKeyResponse {
     space_id: String,
     key: String,
+    /// The task's, request's or goal's title; given only where the caller may read it.
+    title: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1513,6 +1515,7 @@ impl From<AgentDepartureKey> for AgentEffectKeyResponse {
         Self {
             space_id: value.space_id,
             key: value.key,
+            title: value.title,
         }
     }
 }

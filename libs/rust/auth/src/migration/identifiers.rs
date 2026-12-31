@@ -274,6 +274,8 @@ pub(super) enum Session {
     Method,
     NewDevice,
     OutsideSession,
+    ProvedAt,
+    ProvedMethod,
     QualifyingMethod,
     QualifyingSignedInAt,
     RecoveryExpiresAt,
@@ -442,5 +444,27 @@ pub(crate) enum AccountLink {
     Purpose,
     SignUpHash,
     Table,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum PersonalToken {
+    AccountId,
+    Can,
+    CreatedAt,
+    EndState,
+    EndedAt,
+    ExpiresAt,
+    Id,
+    LastUsedAt,
+    Name,
+    PersonId,
+    ReasonCode,
+    ReasonName,
+    RequestId,
+    SecretHash,
+    SpaceId,
+    Table,
+    TenantId,
     UpdatedAt,
 }

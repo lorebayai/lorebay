@@ -19,6 +19,7 @@ mod registry;
 mod relay;
 mod requests;
 mod retention;
+mod smtp;
 mod tenancy;
 mod types;
 mod unsubscribe;

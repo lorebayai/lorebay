@@ -108,6 +108,9 @@ pub(crate) struct JoinDecision {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OkAgentWaitingResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval: Option<u64>,
     outcome: WriteOutcome,
     waiting_on: String,
     destination: String,
@@ -288,6 +291,8 @@ pub(crate) struct AgentEffectsResponse {
 pub(crate) struct AgentEffectKeyResponse {
     space_id: String,
     key: String,
+    /// The task's, request's or goal's title; given only where the caller may read it.
+    title: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -309,6 +314,7 @@ impl From<AgentDepartureKey> for AgentEffectKeyResponse {
         Self {
             space_id: value.space_id,
             key: value.key,
+            title: value.title,
         }
     }
 }
@@ -2163,6 +2169,7 @@ async fn ok_pending(
             .await
             .map_err(|error| named_problem(error.into()))?;
         return Ok(OkDecision::Waiting(OkAgentWaitingResponse {
+            interval: Some(lorebay_core::APPROVAL_POLL_INTERVAL_SECONDS),
             outcome: WriteOutcome::Waiting,
             waiting_on: handoff.waiting_on,
             destination: handoff.destination,

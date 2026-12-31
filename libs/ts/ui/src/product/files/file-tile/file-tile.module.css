@@ -51,6 +51,8 @@
   max-block-size: 2.7em;
   overflow: hidden;
   overflow-wrap: anywhere;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .meta,

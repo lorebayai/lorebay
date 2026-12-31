@@ -53,6 +53,7 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { useOverflowProps } from "../../../styles/overflow";
 import { partClassName } from "../../../styles/part-class-name";
+import { observeBlockScrollEdges } from "../../../styles/scroll-edges";
 import {
   CommentComposer,
   ComposerForm,
@@ -122,10 +123,21 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   mentionNames?: readonly string[];
   /** People the built-in composer can tell. Their names are mentions too. */
   members?: readonly CommentComposerMember[];
+  /** Whether loading the eligible people list failed. */
+  membersFailed?: boolean;
+  /** Retries loading the eligible people list when membersFailed is true. */
+  onRetryMembers?: () => void;
   /** The quoted source above the comments, usually a CommentThreadAnchor. */
   anchor?: ReactNode;
   context?: ReactNode;
   defaultEditingId?: string;
+  /** Preserved draft text and mentions for inline comment edits across remounts. */
+  editDrafts?: ReadonlyMap<string, CommentComposerDraft>;
+  onEditDraftChange?: (
+    id: string,
+    draft: CommentComposerDraft | undefined,
+  ) => void;
+  onEditingChange?: (id: string | undefined) => void;
   /**
    * Locks posting and author actions when supplied with a reason.
    * An empty string shows the Viewer notice and locks posting only.
@@ -145,6 +157,8 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   ) => void | Promise<void>;
   /** Commit the deletion before returning or resolving. Throw or reject to allow retry. */
   onDelete?: (id: string) => void | Promise<void>;
+  /** Copy a link to the comment. */
+  onCopyLink?: (id: string) => void | Promise<void>;
   recordLabel?: string;
   onRemoveText?: (id: string) => void | Promise<void>;
   highlightedCommentId?: string;
@@ -153,10 +167,10 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
 
 function AuthorAvatar({
   author,
-  size,
+  size = "md",
 }: {
   author: CommentAuthor;
-  size: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
 }) {
   return (
     <Avatar size={size} aria-hidden="true">
@@ -213,7 +227,11 @@ function CommentText({
 
 function CommentEditor({
   comment,
+  savedDraft,
+  onDraftSave,
   members,
+  membersFailed,
+  onRetryMembers,
   phone,
   blocked,
   onSave,
@@ -221,7 +239,11 @@ function CommentEditor({
   onDirtyChange,
 }: {
   comment: CommentMessage;
-  members: readonly CommentComposerMember[];
+  savedDraft?: CommentComposerDraft;
+  onDraftSave?: (draft: CommentComposerDraft) => void;
+  members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   phone: boolean;
   blocked?: string;
   onSave?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -229,10 +251,13 @@ function CommentEditor({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = useTranslations();
-  const [draft, setDraft] = useState<CommentComposerDraft>(() => ({
-    text: comment.text,
-    mentions: comment.mentions ?? [],
-  }));
+  const [draft, setDraft] = useState<CommentComposerDraft>(
+    () =>
+      savedDraft ?? {
+        text: comment.text,
+        mentions: comment.mentions ?? [],
+      },
+  );
   const field = useRef<HTMLTextAreaElement | null>(null);
   const setField = useCallback((node: HTMLTextAreaElement | null) => {
     field.current = node;
@@ -257,6 +282,8 @@ function CommentEditor({
     <ComposerForm
       className={styles.editor}
       members={members}
+      membersFailed={membersFailed}
+      onRetryMembers={onRetryMembers}
       variant={phone ? "docked" : "inline"}
       placeholder={t("ui.comments.thread.editPlaceholder")}
       purpose="edit"
@@ -264,7 +291,10 @@ function CommentEditor({
       previousRecipientIds={comment.mentions?.flatMap(({ id }) =>
         id ? [id] : [],
       )}
-      onDraftChange={setDraft}
+      onDraftChange={(next) => {
+        setDraft(next);
+        onDraftSave?.(next);
+      }}
       textareaRef={setField}
       blocked={blocked}
       onSend={blocked === undefined ? onSave : undefined}
@@ -273,26 +303,71 @@ function CommentEditor({
   );
 }
 
-function OwnerActions({
+type MenuAction = "reply" | "edit" | "copy-link" | "remove" | "delete";
+
+function CommentActionsMenu({
   name,
   phone,
+  triggerRef,
+  onReply,
+  onEdit,
+  onCopyLink,
   onRemove,
+  onDelete,
 }: {
   name: string;
   phone: boolean;
-  onRemove: (trigger: HTMLElement | null) => void;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  onReply?: () => void;
+  onEdit?: () => void;
+  onCopyLink?: () => void;
+  onRemove?: (trigger: HTMLElement | null) => void;
+  onDelete?: (trigger: HTMLElement | null) => void;
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const removeAfterClose = useRef(false);
+  const pendingAction = useRef<MenuAction | undefined>(undefined);
+
+  function run(action: MenuAction) {
+    if (action === "reply") onReply?.();
+    else if (action === "edit") onEdit?.();
+    else if (action === "copy-link") onCopyLink?.();
+    else if (action === "remove") onRemove?.(triggerRef.current);
+    else onDelete?.(triggerRef.current);
+  }
+
+  const items: { id: MenuAction; label: string }[] = [
+    ...(onReply
+      ? [{ id: "reply" as const, label: t("ui.comments.thread.reply") }]
+      : []),
+    ...(onEdit
+      ? [{ id: "edit" as const, label: t("ui.comments.thread.edit") }]
+      : []),
+    ...(onCopyLink
+      ? [{ id: "copy-link" as const, label: t("ui.comments.thread.copyLink") }]
+      : []),
+    ...(onRemove
+      ? [
+          {
+            id: "remove" as const,
+            label: t("ui.comments.thread.removeTextMenu"),
+          },
+        ]
+      : []),
+    ...(onDelete
+      ? [{ id: "delete" as const, label: t("ui.comments.thread.delete") }]
+      : []),
+  ];
+
+  if (items.length === 0) return null;
+
   const trigger = (
     <IconButton
       ref={triggerRef}
       className={styles.more}
       icon={Ellipsis}
       variant="ghost"
-      size={phone ? "touch" : "md"}
+      size="sm"
       label={t("ui.comments.thread.moreFor", { name })}
     />
   );
@@ -302,13 +377,16 @@ function OwnerActions({
       <Menu presentation="popover">
         <MenuTrigger render={trigger} />
         <MenuContent align="end" variant="compact">
-          <MenuItem
-            onSelect={() => {
-              onRemove(triggerRef.current);
-            }}
-          >
-            {t("ui.comments.thread.removeTextMenu")}
-          </MenuItem>
+          {items.map((item) => (
+            <MenuItem
+              key={item.id}
+              onSelect={() => {
+                run(item.id);
+              }}
+            >
+              {item.label}
+            </MenuItem>
+          ))}
         </MenuContent>
       </Menu>
     );
@@ -320,10 +398,11 @@ function OwnerActions({
       driver="pointer"
       open={open}
       onOpenChange={setOpen}
-      onOpenChangeComplete={(open) => {
-        if (!open && removeAfterClose.current) {
-          removeAfterClose.current = false;
-          onRemove(triggerRef.current);
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && pendingAction.current) {
+          const action = pendingAction.current;
+          pendingAction.current = undefined;
+          run(action);
         }
       }}
     >
@@ -332,18 +411,21 @@ function OwnerActions({
         <VisuallyHidden render={<DrawerTitle render={<h1 />} />}>
           {t("ui.comments.thread.actionsFor", { name })}
         </VisuallyHidden>
-        <Button
-          variant="ghost"
-          size="page-action"
-          className={styles.ownerAction}
-          data-drawer-no-drag=""
-          onClick={() => {
-            removeAfterClose.current = true;
-            setOpen(false);
-          }}
-        >
-          {t("ui.comments.thread.removeTextMenu")}
-        </Button>
+        {items.map((item) => (
+          <Button
+            key={item.id}
+            variant="ghost"
+            size="page-action"
+            className={styles.ownerAction}
+            data-drawer-no-drag=""
+            onClick={() => {
+              pendingAction.current = item.id;
+              setOpen(false);
+            }}
+          >
+            {item.label}
+          </Button>
+        ))}
       </PointerSheetSurface>
     </Drawer>
   );
@@ -352,11 +434,15 @@ function OwnerActions({
 interface CommentItemProps {
   comment: CommentMessage;
   editing: boolean;
+  savedDraft?: CommentComposerDraft;
+  onDraftSave?: (draft: CommentComposerDraft) => void;
   arriving: boolean;
   highlighted: boolean;
   own: boolean;
   phone: boolean;
-  members: readonly CommentComposerMember[];
+  members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   mentions: RegExp | undefined;
   onReply?: () => void;
   onEdit?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -365,8 +451,11 @@ interface CommentItemProps {
   onRequestCancelEdit: (close: () => void) => void;
   onStartEdit: () => void;
   onCloseEdit: () => void;
-  onDelete?: (trigger: HTMLElement) => void;
+  onDelete?: (trigger: HTMLElement | null) => void;
   onRemove?: (trigger: HTMLElement | null) => void;
+  onCopyLink?: () => void;
+  selected?: boolean;
+  onSelectThread?: () => void;
   children?: ReactNode;
 }
 
@@ -421,11 +510,15 @@ function revealModalComment(
 function CommentItem({
   comment,
   editing,
+  savedDraft,
+  onDraftSave,
   arriving,
   highlighted,
   own,
   phone,
   members,
+  membersFailed,
+  onRetryMembers,
   mentions,
   onReply,
   onEdit,
@@ -436,11 +529,14 @@ function CommentItem({
   onCloseEdit,
   onDelete,
   onRemove,
+  onCopyLink,
+  selected,
+  onSelectThread,
   children,
 }: CommentItemProps) {
   const t = useTranslations();
   const item = useRef<HTMLLIElement>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const live = !comment.deleted && !comment.removedText;
 
@@ -498,7 +594,7 @@ function CommentItem({
   useLayoutEffect(() => {
     if (editing || !restoreEditFocus.current) return;
     restoreEditFocus.current = false;
-    editButton.current?.focus({ preventScroll: true });
+    menuTrigger.current?.focus({ preventScroll: true });
   }, [editing]);
 
   function closeEditor() {
@@ -515,9 +611,28 @@ function CommentItem({
       data-comment-id={comment.id}
       data-arriving={arriving || undefined}
       data-highlighted={highlighted || undefined}
+      data-selected={selected || undefined}
+      data-selectable={onSelectThread && !editing ? "" : undefined}
       tabIndex={-1}
+      onClick={
+        onSelectThread && !editing
+          ? (event) => {
+              const target = event.target;
+              if (
+                !(target instanceof Element) ||
+                target.closest(
+                  'button, a, input, textarea, form, [role="menuitem"], [role="menu"]',
+                )
+              ) {
+                return;
+              }
+              if (window.getSelection()?.toString()) return;
+              onSelectThread();
+            }
+          : undefined
+      }
     >
-      <AuthorAvatar author={comment.author} size="sm" />
+      <AuthorAvatar author={comment.author} size="md" />
       <div className={styles.main}>
         <div className={styles.meta}>
           <div className={styles.byline}>
@@ -540,20 +655,27 @@ function CommentItem({
               </span>
             )}
           </div>
-          {live && onRemove && (
-            <OwnerActions
-              name={comment.author.name}
-              phone={phone}
-              onRemove={onRemove}
-            />
-          )}
+          <CommentActionsMenu
+            name={comment.author.name}
+            phone={phone}
+            triggerRef={menuTrigger}
+            onReply={live ? onReply : undefined}
+            onEdit={live && onEdit ? onStartEdit : undefined}
+            onCopyLink={onCopyLink}
+            onRemove={live ? onRemove : undefined}
+            onDelete={live ? onDelete : undefined}
+          />
         </div>
         {comment.deleted ? (
           <p className={styles.notice}>{t("ui.comments.thread.deleted")}</p>
         ) : live && editing ? (
           <CommentEditor
             comment={comment}
+            savedDraft={savedDraft}
+            onDraftSave={onDraftSave}
             members={members}
+            membersFailed={membersFailed}
+            onRetryMembers={onRetryMembers}
             phone={phone}
             blocked={onEdit ? undefined : editBlocked}
             onSave={
@@ -584,43 +706,6 @@ function CommentItem({
             {live && own && comment.sanitizationNotice && (
               <p className={styles.notice}>{comment.sanitizationNotice}</p>
             )}
-            {((live && (onReply || onEdit)) || onDelete) && (
-              <div className={styles.actions}>
-                {live && onReply && (
-                  <Button
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={onReply}
-                  >
-                    {t("ui.comments.thread.reply")}
-                  </Button>
-                )}
-                {live && onEdit && (
-                  <Button
-                    ref={editButton}
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={onStartEdit}
-                  >
-                    {t("ui.comments.thread.edit")}
-                  </Button>
-                )}
-                {onDelete && (
-                  <Button
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={(event) => {
-                      onDelete(event.currentTarget);
-                    }}
-                  >
-                    {t("ui.comments.thread.delete")}
-                  </Button>
-                )}
-              </div>
-            )}
           </>
         )}
         {children}
@@ -633,6 +718,7 @@ const noMentions: readonly string[] = [];
 const noMembers: readonly CommentComposerMember[] = [];
 const visibleReplyCount = 3;
 const maximumUnfoldedReplies = 4;
+const phoneVisibleThreads = 2;
 
 type Decision = {
   kind: "delete" | "remove";
@@ -669,14 +755,20 @@ export function CommentThread({
   variant = "flat",
   mentionNames = noMentions,
   members,
+  membersFailed,
+  onRetryMembers,
   anchor,
   context,
   defaultEditingId,
+  editDrafts,
+  onEditDraftChange,
+  onEditingChange,
   readOnlyReason,
   renderComposer,
   onSend: sendComment,
   onEdit: editComment,
   onDelete: deleteComment,
+  onCopyLink,
   recordLabel,
   onRemoveText,
   highlightedCommentId,
@@ -691,6 +783,10 @@ export function CommentThread({
   const onEdit = readOnlyReason ? undefined : editComment;
   const onDelete = readOnlyReason ? undefined : deleteComment;
   const [editingId, setEditingId] = useState(defaultEditingId);
+  const editingIdRef = useRef(editingId);
+  useLayoutEffect(() => {
+    editingIdRef.current = editingId;
+  }, [editingId]);
   const [pendingDiscard, setPendingDiscard] = useState<
     { kind: "close"; close: () => void } | { kind: "switch"; id: string }
   >();
@@ -706,6 +802,9 @@ export function CommentThread({
   const [openReplies, setOpenReplies] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [olderExpanded, setOlderExpanded] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  const revealOlderFocus = useRef(false);
   const [arrivingId, setArrivingId] = useState<string>();
   const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
   const [decision, setDecision] = useState<Decision>();
@@ -737,7 +836,7 @@ export function CommentThread({
         ? target.author.id !== viewerId && !target.removedText && recordLabel
           ? onRemoveText
           : undefined
-        : target.author.id === viewerId
+        : target.author.id === viewerId && !target.removedText
           ? onDelete
           : undefined
       : undefined;
@@ -814,9 +913,24 @@ export function CommentThread({
     composerTarget.current?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
+    const element = streamRef.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
+  useLayoutEffect(() => {
     const thread = streamRef.current?.parentElement;
     if (phone && recordLabel && thread) return bindViewport(thread);
   }, [phone, recordLabel]);
+  useLayoutEffect(() => {
+    if (olderExpanded && revealOlderFocus.current) {
+      revealOlderFocus.current = false;
+      listRef.current
+        ?.querySelector<HTMLElement>("li[data-comment-id]")
+        ?.focus({
+          preventScroll: true,
+        });
+    }
+  }, [olderExpanded]);
   const canCompose = Boolean(onSend && (renderComposer ?? members));
   const showBuiltInComposer = Boolean(
     !renderComposer && members && (onSend || builtInDraft.text),
@@ -872,8 +986,16 @@ export function CommentThread({
       mentions,
       own,
       phone,
-      members: eligible,
+      members,
+      membersFailed,
+      onRetryMembers,
       editing: editingId === comment.id,
+      savedDraft: editDrafts?.get(comment.id),
+      onDraftSave: onEditDraftChange
+        ? (draft) => {
+            onEditDraftChange(comment.id, draft);
+          }
+        : undefined,
       arriving: arrivingId === comment.id,
       highlighted: highlightedCommentId === comment.id,
       onStartEdit() {
@@ -881,12 +1003,18 @@ export function CommentThread({
           setPendingDiscard({ kind: "switch", id: comment.id });
           return;
         }
+        if (editingId && editingId !== comment.id) {
+          onEditDraftChange?.(editingId, undefined);
+        }
         setEditingId(comment.id);
+        onEditingChange?.(comment.id);
       },
       onCloseEdit() {
+        onEditDraftChange?.(comment.id, undefined);
         setEditingId((current) =>
           current === comment.id ? undefined : current,
         );
+        if (editingIdRef.current === comment.id) onEditingChange?.(undefined);
       },
       onEditDirtyChange: setEditingDirty,
       onRequestCancelEdit(close) {
@@ -901,6 +1029,7 @@ export function CommentThread({
         own && onEdit
           ? async ({ text, ...metadata }) => {
               await onEdit(comment.id, text, metadata);
+              onEditDraftChange?.(comment.id, undefined);
               announce(t("ui.comments.thread.editedStatus"));
             }
           : undefined,
@@ -916,8 +1045,39 @@ export function CommentThread({
               ask("remove", comment.id, trigger);
             }
           : undefined,
+      onCopyLink: onCopyLink
+        ? () => {
+            void Promise.resolve(onCopyLink(comment.id)).then(
+              () => {
+                announce(t("ui.comments.thread.linkCopied"));
+              },
+              () => undefined,
+            );
+          }
+        : undefined,
     };
   }
+
+  const olderTarget =
+    phone &&
+    comments.length > phoneVisibleThreads &&
+    comments
+      .slice(0, -phoneVisibleThreads)
+      .some((root) =>
+        [root, ...(root.replies ?? [])].some(
+          ({ id }) =>
+            id === highlightedCommentId || id === editingId || id === replyToId,
+        ),
+      );
+  const threadsFolded =
+    phone &&
+    comments.length > phoneVisibleThreads &&
+    !olderExpanded &&
+    !olderTarget;
+  const shownComments = threadsFolded
+    ? comments.slice(-phoneVisibleThreads)
+    : comments;
+  const olderCount = comments.length - shownComments.length;
 
   const count = totalCount ?? all.length;
   const stream = (
@@ -931,6 +1091,7 @@ export function CommentThread({
       {anchor}
       {comments.length === 0 && recordLabel && context ? null : context}
       <ul
+        ref={listRef}
         className={styles.list}
         aria-label={t("ui.comments.thread.listLabel")}
       >
@@ -944,37 +1105,59 @@ export function CommentThread({
             )}
           </li>
         )}
-        {comments.map((comment) => (
-          <CommentItem
-            key={comment.id}
-            {...itemProps(comment)}
-            onReply={
-              canCompose
-                ? () => {
-                    replyFocus.current = true;
-                    setReplyToId(comment.id);
-                    composerTarget.current?.focus({ preventScroll: phone });
-                  }
-                : undefined
-            }
-          >
-            {comment.replies && comment.replies.length > 0 && (
-              <CommentReplies
-                replies={comment.replies}
-                expanded={
-                  openReplies.has(comment.id) ||
-                  comment.replies.some(
-                    ({ id }) => id === highlightedCommentId || id === editingId,
-                  )
+        {threadsFolded && (
+          <li className={styles.earlierRow}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="page-action"
+              className={styles.earlier}
+              onClick={() => {
+                revealOlderFocus.current = true;
+                setOlderExpanded(true);
+              }}
+            >
+              {t("ui.comments.thread.seeOlder", { count: olderCount })}
+            </Button>
+          </li>
+        )}
+        {shownComments.map((comment) => {
+          const liveRoot = !comment.deleted && !comment.removedText;
+          const selectThread =
+            canCompose && liveRoot
+              ? () => {
+                  replyFocus.current = true;
+                  setReplyToId(comment.id);
+                  composerTarget.current?.focus({ preventScroll: phone });
                 }
-                onExpand={() => {
-                  openEarlierReplies(comment.id);
-                }}
-                itemProps={itemProps}
-              />
-            )}
-          </CommentItem>
-        ))}
+              : undefined;
+          return (
+            <CommentItem
+              key={comment.id}
+              {...itemProps(comment)}
+              selected={replyTo?.id === comment.id}
+              onSelectThread={selectThread}
+              onReply={selectThread}
+            >
+              {comment.replies && comment.replies.length > 0 && (
+                <CommentReplies
+                  replies={comment.replies}
+                  expanded={
+                    openReplies.has(comment.id) ||
+                    comment.replies.some(
+                      ({ id }) =>
+                        id === highlightedCommentId || id === editingId,
+                    )
+                  }
+                  onExpand={() => {
+                    openEarlierReplies(comment.id);
+                  }}
+                  itemProps={itemProps}
+                />
+              )}
+            </CommentItem>
+          );
+        })}
       </ul>
       {onReadMore && totalCount !== undefined && all.length < totalCount && (
         <LoadMore
@@ -1106,6 +1289,13 @@ export function CommentThread({
             );
             try {
               await mutate(decision.id);
+              onEditDraftChange?.(decision.id, undefined);
+              setEditingId((current) =>
+                current === decision.id ? undefined : current,
+              );
+              if (editingIdRef.current === decision.id) {
+                onEditingChange?.(undefined);
+              }
               setReplyToId((current) =>
                 current === decision.id ? undefined : current,
               );
@@ -1153,8 +1343,11 @@ export function CommentThread({
             const action = pendingDiscard;
             setPendingDiscard(undefined);
             editingDirtyRef.current = false;
-            if (action.kind === "switch") setEditingId(action.id);
-            else action.close();
+            if (action.kind === "switch") {
+              if (editingId) onEditDraftChange?.(editingId, undefined);
+              setEditingId(action.id);
+              onEditingChange?.(action.id);
+            } else action.close();
           }}
         />
       )}

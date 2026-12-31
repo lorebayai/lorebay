@@ -50,6 +50,8 @@ import { History, X } from "lucide-react";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { RecordPinState } from "../../server/record-pin-read";
+import type { KnowledgeHealthSummary } from "../../server/knowledge-health";
+import { knowledgeAddress } from "../../views/spaces/knowledge/health/health-model";
 import type {
   KnowledgeReviewData,
   readWayToChange,
@@ -107,9 +109,7 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
   EntryRemovalNotice,
-  historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
 } from "../../views/spaces/knowledge/editor/entry-workflow";
@@ -192,6 +192,8 @@ export interface KnowledgeClientProps {
   reader: string;
   review?: KnowledgeReviewData;
   wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
+  healthSummary?: KnowledgeHealthSummary;
+  startEditing?: boolean;
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
@@ -486,6 +488,8 @@ function KnowledgeWorkspace({
   reader,
   review,
   wayToChange,
+  healthSummary,
+  startEditing,
   reviewMode,
   focusedRequestKey,
   today,
@@ -923,6 +927,35 @@ function KnowledgeWorkspace({
     });
   }
 
+  const autoEditedRef = useRef(false);
+  const openEditRef = useRef(openEditEditor);
+  useEffect(() => {
+    openEditRef.current = openEditEditor;
+  });
+  useEffect(() => {
+    if (
+      !startEditing ||
+      autoEditedRef.current ||
+      !canEditHere ||
+      resolved.mode !== "entry" ||
+      editor ||
+      resolved.entry.removed ||
+      resolved.entry.proposed
+    )
+      return;
+    autoEditedRef.current = true;
+    openEditRef.current();
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("edit")) {
+      url.searchParams.delete("edit");
+      window.history.replaceState(
+        null,
+        "",
+        url.pathname + url.search + url.hash,
+      );
+    }
+  }, [canEditHere, editor, resolved, startEditing]);
+
   function idempotencyKeyFor(marker: string, part = "key"): string {
     if (attemptRef.current?.marker !== marker) {
       attemptRef.current = { marker, keys: new Map() };
@@ -966,15 +999,21 @@ function KnowledgeWorkspace({
 
   const waitingChanges =
     wayToChange?.entryId === currentEntry?.id ? wayToChange : undefined;
-  const changeHref = waitingChanges?.link
-    ? waitingChanges.link.request && entryHref
-      ? `${entryHref}?request=${encodeURIComponent(waitingChanges.link.request)}`
+  const waitingTarget = waitingChanges?.link ?? waitingChanges?.ownLink;
+  const changeHref = waitingTarget
+    ? waitingTarget.request && entryHref
+      ? `${entryHref}?request=${encodeURIComponent(waitingTarget.request)}`
       : `${knowledgeBase}?view=review`
     : undefined;
   const changeLink = changeHref
     ? {
-        label: t("web.library.client.review"),
+        label: waitingChanges?.link
+          ? t("web.library.client.review")
+          : t("web.library.client.seeYourChange"),
         href: changeHref,
+        variant: waitingChanges?.link
+          ? ("primary" as const)
+          : ("quiet" as const),
         open: () => {
           leaveWithConfirm(changeHref);
         },
@@ -1111,15 +1150,6 @@ function KnowledgeWorkspace({
   const historySelection =
     resolved.mode === "history"
       ? resolved.versions.find((item) => item.n === resolved.selected)
-      : undefined;
-  const historyActions =
-    phone && resolved.mode === "history" && entryHref && !dialog
-      ? historyActionsFor(
-          historySelection ?? resolved.versions[0],
-          resolved.currentVersion,
-          canWrite,
-          (version) => Boolean(version.mayTakeBack),
-        )
       : undefined;
   const confirmationBaseDraft: Draft | undefined =
     editor?.base ??
@@ -2896,7 +2926,8 @@ function KnowledgeWorkspace({
         search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
-        waiting={review?.waiting}
+        waiting={resolved.mode === "entry" ? undefined : review?.waiting}
+        waitingActor={waitingChanges?.actor}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
         versionCount={resolved.mode === "entry" ? resolved.version : undefined}
@@ -2977,6 +3008,11 @@ function KnowledgeWorkspace({
           );
         }}
         activity={false}
+        healthSummary={healthSummary}
+        onHealth={() => {
+          const href = knowledgeAddress({ ...scene, webBase }, "health");
+          if (href) navigate(href);
+        }}
         empty={isEmpty && !editor}
         onConnectTool={
           agents
@@ -3164,6 +3200,10 @@ function KnowledgeWorkspace({
               <EntryHistory
                 {...scene}
                 webBase={webBase}
+                hue={
+                  levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
+                }
+                initialStep={resolved.hasVersionQuery ? "detail" : undefined}
                 entry={resolved.entry}
                 versions={resolved.versions}
                 currentVersion={resolved.currentVersion}
@@ -3178,7 +3218,7 @@ function KnowledgeWorkspace({
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(
-                    version === resolved.currentVersion
+                    !phone && version === resolved.currentVersion
                       ? base
                       : `${base}?r=${String(version)}`,
                   );
@@ -3188,15 +3228,6 @@ function KnowledgeWorkspace({
                 }}
                 onDialog={handleHistoryDialog}
               />
-              {historyActions && (
-                <EntryHistoryActions
-                  {...historyActions}
-                  phone
-                  asProposal={contributor}
-                  disabled={!canWrite}
-                  onDialog={handleHistoryDialog}
-                />
-              )}
             </>
           ) : undefined
         }

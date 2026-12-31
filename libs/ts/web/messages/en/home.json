@@ -55,7 +55,7 @@
         "description": "The latest results across your spaces."
       },
       "agents": {
-        "title": "My agents",
+        "title": "At work now",
         "description": "What your agents are doing and who needs an answer."
       },
       "live": {
@@ -218,7 +218,6 @@
     "phoneMoreInInbox": "{count, plural, one {# more in your Inbox} other {# more in your Inbox}}",
     "greeting": "Hello, <person>{name}</person>.",
     "waitingEmpty": "Nothing is waiting on you, <person>{name}</person>.",
-    "thisGoal": "This goal",
     "changes": "{count, plural, one {# change since you looked} other {# changes since you looked}}",
     "waiting": "{count, plural, =0 {Nothing is waiting on you} =1 {One thing is waiting on you} =2 {Two things are waiting on you} =3 {Three things are waiting on you} =4 {Four things are waiting on you} =5 {Five things are waiting on you} =6 {Six things are waiting on you} =7 {Seven things are waiting on you} =8 {Eight things are waiting on you} =9 {Nine things are waiting on you} other {# things are waiting on you}}",
     "goalsOn": "All goals are on track",
@@ -241,27 +240,11 @@
     "range": "<r>range</r> of <t>total</t>"
   },
   "edit": {
-    "templates": "Templates",
     "layoutChanged": "Your Home changed on another device. Look it over and save again.",
     "pinnedItems": "Pinned items",
     "nothingPinned": "Nothing pinned yet.",
     "pinOrderLabel": "Home pin order",
-    "templateItem": "{title} {size}",
-    "inUse": "In use",
-    "limitNotice": "Home holds up to {limit} widgets. Remove one to add another.",
-    "widgetGroups": "Widget groups",
-    "gallerySpace": "Gallery space",
-    "allSpaces": "All spaces",
-    "addTitle": "Add {title}",
-    "addedTitle": "{title} added",
-    "done": "Done",
-    "closeGallery": "Close the gallery",
-    "closeTemplates": "Close templates",
-    "editWidget": "Edit {name}",
-    "resized": "{name}, size {size}.",
-    "removed": "{name} removed.",
-    "moveInstructions": "Press Space or Enter to lift. Use the arrow keys to move. Press Space or Enter to drop, or Escape to cancel.",
-    "numbered": "{title} {position}"
+    "limitNotice": "Home holds up to {limit} widgets. Remove one to add another."
   },
   "secondary": {
     "feedEmpty": "Updates from people and agents will appear here.",
@@ -345,6 +328,7 @@
   },
   "view": {
     "title": "Home",
+    "homeMenu": "Home menu",
     "editLayout": "Edit layout",
     "saveError": "Couldn’t save this change. Try again.",
     "retrySave": "Retry",
@@ -380,6 +364,15 @@
     "browseSpaces": "Browse <spaceMark>{space}</spaceMark>’s spaces",
     "loading": "Loading Home",
     "waitingHeading": "Waiting on you",
-    "close": "Close"
+    "close": "Close",
+    "phoneFailedTasks": "Failed tasks",
+    "phoneFailedCount": "{count, plural, one {# failed} other {# failed}}",
+    "phoneWorkingCount": "{count, plural, one {# working} other {# working}}",
+    "phoneOffTrackCount": "{count, plural, one {# off track} other {# off track}}",
+    "phoneBlockedCount": "{count, plural, one {# blocked} other {# blocked}}",
+    "phoneAtRiskCount": "{count, plural, one {# at risk} other {# at risk}}",
+    "phoneMissingCount": "{count, plural, one {# update missing} other {# update missing}}",
+    "phoneOnTrack": "On track",
+    "phoneLoadFailed": "Couldn’t load"
   }
 }

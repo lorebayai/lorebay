@@ -462,6 +462,9 @@ pub(crate) async fn merge_sponsored_agents(
                 planned_tasks_returned: 0,
                 requests_withdrawn: 0,
                 goals_released: 0,
+                canceled_tasks: Vec::new(),
+                returned_tasks: Vec::new(),
+                withdrawn_requests: Vec::new(),
             });
         entry.agent_name = agent.name;
     }
@@ -542,7 +545,7 @@ impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, OrgPersonError> {
         let cli_sign_in_id = match &caller.sign_in {
             PersonSignIn::Cli(id) => Some(require_stored_id(id)?),
-            PersonSignIn::Session(_) => None,
+            PersonSignIn::Session(_) | PersonSignIn::Token(_) => None,
         };
         Ok(Self {
             authority: PersonAuthority::Own,

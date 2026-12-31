@@ -468,8 +468,11 @@
   min-inline-size: 0;
 }
 
-.joinedTitle {
+.joinedTitle.joinedTitle {
+  flex-shrink: 1;
+  min-inline-size: 0;
   margin: 0;
+  padding-inline-end: 0;
   font: var(--confirm-dialog-title-typography);
   overflow-wrap: anywhere;
 }

@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { CheckPip } from "@lorebay/ui/check-pips";
 import { CheckListRow, CheckPage } from "@lorebay/ui/check-row";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
@@ -365,6 +366,7 @@ function CheckRow({
   proofHref,
   phone,
   appearance,
+  inlineMode = false,
 }: {
   check: GoalCheck;
   expanded: boolean;
@@ -373,6 +375,7 @@ function CheckRow({
   proofHref?: string;
   phone: boolean;
   appearance?: ChecksTabProps["appearance"];
+  inlineMode?: boolean;
 }) {
   const t = useTranslations();
   const [earlier, setEarlier] = useState(false);
@@ -392,16 +395,43 @@ function CheckRow({
         ? "passed"
         : "unchecked";
   const { finding, summary } = checkWords(t, check);
-  return (
-    <li className={css.item}>
-      <button
-        type="button"
-        className={css.row}
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={onToggle}
-      >
-        <span className={css.mark} data-state={check.state}>
+  const inlineSummary =
+    inlineMode && check.state === "unchecked" && check.defaultSummary
+      ? check.mayDecide
+        ? t("web.goals.checksTab.waitingOnYou")
+        : ""
+      : inlineMode && check.state === "failed"
+        ? t("web.goals.checksTab.failedBare")
+        : inlineMode &&
+            (check.state === "claimed" || check.state === "says") &&
+            check.badge?.name &&
+            !summary.startsWith(check.badge.name)
+          ? `${check.badge.name} ${summary}`
+          : summary;
+  const failedLead =
+    inlineMode && check.state === "failed" && (author || check.observedOn)
+      ? author && finding.startsWith(`${author}:`)
+        ? check.observedOn
+          ? finding.replace(`${author}:`, `${author}, ${check.observedOn}:`)
+          : finding
+        : [[author, check.observedOn].filter(Boolean).join(", "), finding]
+            .filter(Boolean)
+            .join(": ")
+      : finding;
+  const isSays = check.state === "claimed" || check.state === "says";
+  const trigger = (
+    <button
+      type="button"
+      className={css.row}
+      data-inline={inlineMode || undefined}
+      aria-expanded={expanded}
+      aria-controls={id}
+      onClick={onToggle}
+    >
+      <span className={css.mark} data-state={check.state}>
+        {inlineMode && isSays ? (
+          <CheckPip state="says" size="sm" />
+        ) : (
           <Icon
             icon={
               check.state === "failed"
@@ -411,39 +441,48 @@ function CheckRow({
                   : Circle
             }
           />
-        </span>
-        <span className={css.rowTitle}>{check.title}</span>
-        <VisuallyHidden>
-          {finding}
-          {compactHuman && author ? ` · ${author}` : ""}
-        </VisuallyHidden>
-        <span className={css.meta}>
-          {compactHuman || fileFinding ? (
+        )}
+      </span>
+      <span className={css.rowTitle}>{check.title}</span>
+      <VisuallyHidden>
+        {finding}
+        {compactHuman && author ? ` · ${author}` : ""}
+      </VisuallyHidden>
+      <span
+        className={css.meta}
+        data-failed={(inlineMode && check.state === "failed") || undefined}
+      >
+        {!inlineMode &&
+          (compactHuman || fileFinding ? (
             <CheckBadge check={check} />
           ) : (
             <CheckAuthor check={check} />
-          )}
-          {fileFinding ? (
-            <span>
-              {t.rich("web.goals.checksTab.checkedBy", {
-                state,
-                dated: date ? "yes" : "no",
-                author,
-                date: date ?? "",
-                v: (chunks) => <bdi>{chunks}</bdi>,
-              })}
-            </span>
-          ) : (
-            summary
-          )}
-        </span>
-        <Icon className={css.disclosure} icon={ChevronDown} />
-      </button>
+          ))}
+        {fileFinding ? (
+          <span>
+            {t.rich("web.goals.checksTab.checkedBy", {
+              state,
+              dated: date ? "yes" : "no",
+              author,
+              date: date ?? "",
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
+        ) : (
+          inlineSummary
+        )}
+      </span>
+      <Icon className={css.disclosure} icon={ChevronDown} />
+    </button>
+  );
+  return (
+    <li className={css.item} data-inline={inlineMode || undefined}>
+      {trigger}
       <div id={id} className={css.evidence} hidden={!expanded}>
         {expanded && (
           <CheckEvidence
             check={check}
-            finding={finding}
+            finding={failedLead}
             earlier={earlier}
             onEarlier={() => {
               setEarlier(!earlier);
@@ -489,6 +528,7 @@ export interface ChecksTabProps {
   evidenceHref?: (check: GoalCheck) => string | undefined;
   finalStep?: ReactNode;
   appearance?: "record" | "file";
+  inlineMode?: boolean;
 }
 
 export function ChecksTab({
@@ -500,20 +540,52 @@ export function ChecksTab({
   finalStep,
   phone,
   appearance,
+  inlineMode = false,
 }: ChecksTabProps) {
   const t = useTranslations();
   const formats = useFormats();
+  const [prevOpenCheck, setPrevOpenCheck] = useState(openCheck);
+  const [expandedOverrides, setExpandedOverrides] = useState<
+    ReadonlyMap<string, boolean>
+  >(() => new Map());
+  if (prevOpenCheck !== openCheck) {
+    setPrevOpenCheck(openCheck);
+    if (openCheck && expandedOverrides.get(openCheck) === false) {
+      setExpandedOverrides((current) => {
+        const updated = new Map(current);
+        updated.delete(openCheck);
+        return updated;
+      });
+    }
+  }
   const left = remainingChecks(checks);
   const passed = checks.filter(({ state }) => state === "passed");
+  const isInlineExpanded = (check: GoalCheck) => {
+    const override = expandedOverrides.get(check.id);
+    if (override !== undefined) return override;
+    if (openCheck === check.id) return true;
+    return check.state === "failed";
+  };
+  const toggleInline = (check: GoalCheck) => {
+    const next = !isInlineExpanded(check);
+    setExpandedOverrides((current) => {
+      const updated = new Map(current);
+      updated.set(check.id, next);
+      return updated;
+    });
+    if (!next && openCheck === check.id) onOpenCheck(undefined);
+  };
   const computerRow = (check: GoalCheck) => (
     <CheckRow
       key={check.id}
       check={check}
       phone={phone}
       appearance={appearance}
-      expanded={openCheck === check.id}
+      inlineMode={inlineMode}
+      expanded={inlineMode ? isInlineExpanded(check) : openCheck === check.id}
       onToggle={() => {
-        onOpenCheck(openCheck === check.id ? undefined : check.id);
+        if (inlineMode) toggleInline(check);
+        else onOpenCheck(openCheck === check.id ? undefined : check.id);
       }}
       onCheck={
         onCheck
@@ -527,20 +599,91 @@ export function ChecksTab({
   );
   if (evidenceHref)
     return <ul className={css.rows}>{checks.map(computerRow)}</ul>;
-  const phoneRow = (check: GoalCheck) => (
-    <li key={check.id}>
-      <CheckListRow
-        data-check-row={check.id}
-        state={check.state === "claimed" ? "says" : check.state}
-        title={check.title}
-        line={checkLine(t, formats, check)}
-        onClick={() => {
-          onOpenCheck(check.id);
-        }}
-      />
-    </li>
-  );
+  const phoneRow = (check: GoalCheck) => {
+    if (inlineMode) {
+      const pipState = check.state === "claimed" ? "says" : check.state;
+      const isFailed = check.state === "failed";
+      const isWaiting = Boolean(check.mayDecide && check.state === "unchecked");
+      const shortMeta = isFailed
+        ? t("web.goals.checksTab.failedBare")
+        : isWaiting
+          ? t("web.goals.checksTab.waitingOnYou")
+          : check.state === "claimed" || check.state === "says"
+            ? t("web.goals.checksTab.claimedBare")
+            : undefined;
+      return (
+        <li key={check.id}>
+          <button
+            type="button"
+            className={css.phoneFlatRow}
+            data-check-row={check.id}
+            onClick={() => {
+              onOpenCheck(check.id);
+            }}
+          >
+            <span className={css.mark} data-state={check.state}>
+              {pipState === "says" ? (
+                <CheckPip state="says" size="sm" />
+              ) : (
+                <Icon
+                  icon={
+                    isFailed ? X : check.state === "passed" ? Check : Circle
+                  }
+                />
+              )}
+            </span>
+            <span className={css.phoneFlatTitle}>{check.title}</span>
+            {shortMeta && (
+              <span
+                className={css.phoneFlatMeta}
+                data-failed={isFailed || undefined}
+                data-waiting={isWaiting || undefined}
+              >
+                {shortMeta}
+              </span>
+            )}
+          </button>
+        </li>
+      );
+    }
+    return (
+      <li key={check.id}>
+        <CheckListRow
+          data-check-row={check.id}
+          state={check.state === "claimed" ? "says" : check.state}
+          title={check.title}
+          line={checkLine(t, formats, check)}
+          onClick={() => {
+            onOpenCheck(check.id);
+          }}
+        />
+      </li>
+    );
+  };
   const row = phone ? phoneRow : computerRow;
+  if (inlineMode) {
+    return (
+      <ul className={css.rows} data-inline={phone ? undefined : ""}>
+        {left.map(row)}
+        {passed.map(row)}
+        {!phone && finalStep && (
+          <li className={css.item} data-inline="">
+            <div className={css.row} data-inline="">
+              <span className={css.mark}>
+                <Icon icon={Flag} />
+              </span>
+              <span className={css.rowTitle}>
+                {t("web.goals.confirmAchieved.title")}
+              </span>
+              <span className={css.meta}>
+                <span>{finalStep}</span>
+              </span>
+            </div>
+          </li>
+        )}
+      </ul>
+    );
+  }
   return (
     <ul className={css.rows}>
       {left.map(row)}

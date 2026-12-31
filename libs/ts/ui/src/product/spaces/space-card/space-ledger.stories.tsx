@@ -82,10 +82,9 @@ function LedgerFixture({
     <section style={{ inlineSize: phone ? "min(100%, 320px)" : undefined }}>
       <SpaceLedger
         title="Your spaces"
-        portfolio={records}
         spaces={narrowed ? records.slice(0, 1) : records}
-        showOverview={!narrowed}
         loading={loading}
+        phone={phone}
         onOpen={(space) => {
           setOpened(space.name);
         }}

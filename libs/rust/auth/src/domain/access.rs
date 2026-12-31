@@ -81,6 +81,7 @@ pub struct AgentCaller {
 pub enum PersonSignIn {
     Cli(String),
     Session(String),
+    Token(lorebay_core::TokenIdentity),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -625,6 +626,7 @@ pub(crate) async fn signed_in_person(
             .sign_in_device(device)
             .channel(lookup.channel)
             .build(),
+        PersonSignIn::Token(_) => return Ok(None),
     };
     person_caller.channel = lookup.channel;
     caller = VerifiedCaller::Person(person_caller).library_caller();

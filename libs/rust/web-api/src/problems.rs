@@ -162,31 +162,6 @@ pub(crate) const TASK_CANCELED: ErrorCode = ErrorCode {
     title: "Task canceled",
     exit_code: 1,
 };
-pub(crate) const SUGGESTION_ALREADY_PICKED_UP: ErrorCode = ErrorCode {
-    code: "suggestion.already_picked_up",
-    status: 409,
-    title: "Suggestion already picked up",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_NOT_RECIPIENT: ErrorCode = ErrorCode {
-    code: "suggestion.not_recipient",
-    status: 403,
-    title: "Not the suggestion's recipient",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_STATE_INVALID: ErrorCode = ErrorCode {
-    code: "suggestion.state_invalid",
-    status: 409,
-    title: "Wrong suggestion state",
-    exit_code: 1,
-};
-pub(crate) const SUGGESTION_TOO_MANY: ErrorCode = ErrorCode {
-    code: "suggestion.too_many",
-    status: 429,
-    title: "Too many suggestions",
-    exit_code: 1,
-};
-
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -1103,7 +1078,7 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
 fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
     let person = |person: lorebay_core::PreviewPerson| {
         let (id, username, name) = (person.id, person.username, person.name);
-        serde_json::json!({"id": id, "username": username, "name": name})
+        json!({"id": id, "username": username, "name": name})
     };
     let mut items: Vec<_> = preview
         .goals
@@ -1113,25 +1088,19 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     items.extend(preview.agents.into_iter().map(|agent| {
         PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("agent")),
-                ("agent_id".into(), serde_json::json!(agent.agent_id)),
-                ("agent_name".into(), serde_json::json!(agent.agent_name)),
-                (
-                    "tasks_canceled".into(),
-                    serde_json::json!(agent.tasks_canceled),
-                ),
+                ("kind".into(), json!("agent")),
+                ("agent_id".into(), json!(agent.agent_id)),
+                ("agent_name".into(), json!(agent.agent_name)),
+                ("tasks_canceled".into(), json!(agent.tasks_canceled)),
                 (
                     "planned_tasks_returned".into(),
-                    serde_json::json!(agent.planned_tasks_returned),
+                    json!(agent.planned_tasks_returned),
                 ),
-                (
-                    "requests_withdrawn".into(),
-                    serde_json::json!(agent.requests_withdrawn),
-                ),
-                (
-                    "goals_released".into(),
-                    serde_json::json!(agent.goals_released),
-                ),
+                ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
+                ("goals_released".into(), json!(agent.goals_released)),
+                ("canceled_tasks".into(), json!(agent.canceled_tasks)),
+                ("returned_tasks".into(), json!(agent.returned_tasks)),
+                ("withdrawn_requests".into(), json!(agent.withdrawn_requests)),
             ]
             .into(),
         )
@@ -1139,8 +1108,8 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     items.extend(preview.requests.into_iter().map(|group| {
         PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("requests")),
-                ("count".into(), serde_json::json!(group.count)),
+                ("kind".into(), json!("requests")),
+                ("count".into(), json!(group.count)),
                 ("recipient".into(), person(group.recipient)),
             ]
             .into(),
@@ -1149,11 +1118,8 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     if preview.requests_withdrawn > 0 {
         items.push(PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("withdrawn_requests")),
-                (
-                    "count".into(),
-                    serde_json::json!(preview.requests_withdrawn),
-                ),
+                ("kind".into(), json!("withdrawn_requests")),
+                ("count".into(), json!(preview.requests_withdrawn)),
             ]
             .into(),
         ));
@@ -1171,6 +1137,7 @@ impl From<lorebay_core::GoalError> for ApiProblem {
                 Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
             lorebay_core::GoalError::File(file_error) => file_error.into(),
+            lorebay_core::GoalError::Suggestion(error) => (*error).into(),
             _ => error
                 .problem()
                 .map_or_else(|| Self::internal(&error), Into::into),
@@ -1201,32 +1168,13 @@ impl From<lorebay_core::SuggestionError> for ApiProblem {
     fn from(error: lorebay_core::SuggestionError) -> Self {
         use lorebay_core::SuggestionError;
         match error {
+            SuggestionError::Goal(error) => error.into(),
             SuggestionError::Task(error) => error.into(),
             SuggestionError::Access(error) => error.into(),
             SuggestionError::Caller(error) => error.into(),
-            SuggestionError::AlreadyPickedUp(detail) => {
-                Self::new(SUGGESTION_ALREADY_PICKED_UP, detail)
-            }
-            SuggestionError::NotFound => Self::not_found(),
-            SuggestionError::NotRecipient(detail) => Self::new(SUGGESTION_NOT_RECIPIENT, detail),
-            SuggestionError::StateInvalid(detail) => Self::new(SUGGESTION_STATE_INVALID, detail),
-            error @ SuggestionError::TooMany { retry_at, .. } => {
-                let mut problem = Problem::builder()
-                    .code(SUGGESTION_TOO_MANY)
-                    .detail(error.message())
-                    .build();
-                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
-                    "retry_at".into(),
-                    serde_json::json!(retry_at),
-                )])) {
-                    problem.members = members;
-                }
-                problem.into()
-            }
-            error @ SuggestionError::Unsupported => {
-                Self::new(lorebay_http::SERVER_FEATURE_UNSUPPORTED, error.message())
-            }
-            error => Self::internal(&error),
+            _ => error
+                .problem()
+                .map_or_else(|| Self::internal(&error), Into::into),
         }
     }
 }

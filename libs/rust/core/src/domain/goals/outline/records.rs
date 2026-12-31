@@ -48,14 +48,19 @@ impl Checks {
             .build()
             .for_goal(read.goal.id)
             .await?;
-        let board = Board::load(
-            (tx, c.state, Some(c.caller)),
+        let mut board = Board::load(
+            (tx, c.state, (!read.text).then_some(c.caller)),
             read.goal,
             &read.space.space.name,
-            (&worded, read.goal.terms_version),
+            (&worded, read.goal.terms_version, Vec::new()),
             &records.findings,
         )
         .await?;
+        if read.text {
+            board
+                .qualify_agents_for(tx, (&c.caller.tenant_id, read.goal.space_id), "")
+                .await?;
+        }
         let names = words::names(
             tx,
             &c.caller.tenant_id,

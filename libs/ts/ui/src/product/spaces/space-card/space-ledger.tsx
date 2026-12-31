@@ -1,134 +1,68 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Card } from "../../../primitives/card";
-import { Skeleton } from "../../../primitives/skeleton";
+import { ChevronRight, LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
+import { Skeleton } from "../../../primitives/skeleton";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import type { DirectorySpace } from "./space-directory-model";
-
-export interface SpaceLedgerProps {
-  spaces: readonly DirectorySpace[];
-  portfolio: readonly DirectorySpace[];
-  loading?: boolean;
-  showOverview?: boolean;
-  showFilters?: boolean;
-  showPeopleFaces?: boolean;
-  /** False where Goals aren't shown: the ledger then says nothing about them. */
-  showGoals?: boolean;
-  controls?: ReactNode;
-  pager?: ReactNode;
-  title: string;
-  onOpen: (space: DirectorySpace) => void;
-}
 import {
-  HealthFigure,
+  ArchiveCredit,
+  GoalHelpWords,
   PeopleFacts,
-  PortfolioFigure,
-  SpaceHolding,
-  SpaceIdentity,
-  SpaceSignal,
+  SpaceTile,
+  WaitingBadge,
 } from "./space-directory-parts";
 import css from "./space-ledger.module.css";
 
-function LedgerHeadings({
-  hasHealth,
-  hasKnowledge,
-}: {
-  hasHealth: boolean;
-  hasKnowledge: boolean;
-}) {
-  const t = useTranslations();
-  return (
-    <div className={css.headings} aria-hidden="true">
-      <span>{t("ui.spaces.ledger.space")}</span>
-      <span>
-        {hasHealth
-          ? hasKnowledge
-            ? t("ui.spaces.ledger.goalsAndKnowledge")
-            : t("ui.spaces.ledger.goalHealth")
-          : t("ui.spaces.ledger.knowledge")}
-      </span>
-      <span>{t("ui.spaces.ledger.peopleAndAgents")}</span>
-    </div>
-  );
+export interface SpaceLedgerShownFacts {
+  peopleAndAgents?: boolean;
+  about?: boolean;
+}
+
+export interface SpaceLedgerProps {
+  spaces: readonly DirectorySpace[];
+  loading?: boolean;
+  /** False where Goals aren't shown: the ledger then says nothing about them. */
+  showGoals?: boolean;
+  shownFacts?: SpaceLedgerShownFacts;
+  phone?: boolean;
+  hideTitle?: boolean;
+  controls?: ReactNode;
+  pager?: ReactNode;
+  trailingRow?: ReactNode;
+  title: string;
+  onOpen: (space: DirectorySpace) => void;
 }
 
 function LoadingLedger({
   title,
-  showOverview = true,
-  showFilters = true,
-  showFaces = true,
-  showGoals = true,
-}: Pick<SpaceLedgerProps, "title" | "showOverview" | "showGoals"> & {
-  showFilters?: boolean;
-  showFaces?: boolean;
-}) {
+  hideTitle,
+  phone,
+}: Pick<SpaceLedgerProps, "title" | "hideTitle" | "phone">) {
   return (
-    <div className={css.layout} aria-busy="true">
-      {showOverview &&
-        showGoals &&
-        (showFilters ? (
-          <div className={css.loadingOverview} aria-hidden="true">
-            <div className={css.loadingLines}>
-              <Skeleton className={css.loadingTakeaway} />
-              <Skeleton className={css.loadingSummary} />
-            </div>
-          </div>
-        ) : (
-          <div className={css.loadingOverview} data-solo="" aria-hidden="true">
-            <div className={css.loadingLines}>
-              <Skeleton className={css.loadingTakeaway} />
-              <Skeleton className={css.loadingTakeawaySecondLine} />
-            </div>
-          </div>
-        ))}
-      <div className={css.loadingControls} aria-hidden="true">
-        <Skeleton
-          className={css.loadingSearch}
-          shape="block"
-          data-solo={!showFilters || undefined}
-        />
-        {showFilters && (
-          <Skeleton className={css.loadingFilters} shape="block" />
-        )}
-      </div>
+    <div
+      className={css.layout}
+      data-phone={phone || undefined}
+      aria-busy="true"
+    >
       <section className={css.section} aria-label={title}>
-        <h2 className={css.title}>{title}</h2>
-        <Card size="tight">
-          <LedgerHeadings hasHealth={showGoals} hasKnowledge={!showGoals} />
-          <div aria-hidden="true">
-            {["first", "second", "third"].map((row) => (
-              <div className={css.row} key={row}>
-                <div className={css.loadingIdentity}>
-                  <Skeleton className={css.loadingTile} shape="block" />
-                  <div className={css.loadingLines}>
-                    <Skeleton className={css.loadingName} />
-                    <Skeleton />
-                  </div>
-                </div>
-                <div className={css.loadingLines}>
-                  {showFilters && (
-                    <Skeleton className={css.loadingBar} shape="block" />
-                  )}
-                  <Skeleton className={css.loadingShortLine} />
-                </div>
-                <div
-                  className={css.loadingPeople}
-                  data-solo={!showFaces || undefined}
-                >
-                  {showFaces && (
-                    <>
-                      <Skeleton shape="circle" />
-                      <Skeleton shape="circle" />
-                      <Skeleton shape="circle" />
-                    </>
-                  )}
-                  <Skeleton className={css.loadingPeopleCount} />
-                </div>
+        {hideTitle ? (
+          <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
+        ) : (
+          <h2 className={css.title}>{title}</h2>
+        )}
+        <div className={css.list} aria-hidden="true">
+          {["first", "second", "third"].map((row) => (
+            <div className={css.row} key={row}>
+              <div className={css.main}>
+                <Skeleton className={css.loadingTile} shape="block" />
+                <Skeleton className={css.loadingName} />
               </div>
-            ))}
-          </div>
-        </Card>
+              <Skeleton className={css.loadingEnd} />
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   );
@@ -136,65 +70,94 @@ function LoadingLedger({
 
 export function SpaceLedger({
   spaces,
-  portfolio,
   loading,
-  showOverview,
-  showFilters = true,
-  showPeopleFaces = true,
   showGoals = true,
+  shownFacts,
+  phone = false,
+  hideTitle = false,
   controls,
   pager,
+  trailingRow,
   title,
   onOpen,
 }: SpaceLedgerProps) {
+  const t = useTranslations();
   if (loading)
-    return (
-      <LoadingLedger
-        title={title}
-        showOverview={showOverview}
-        showFilters={showFilters}
-        showFaces={showPeopleFaces}
-        showGoals={showGoals}
-      />
-    );
+    return <LoadingLedger title={title} hideTitle={hideTitle} phone={phone} />;
 
-  const showsHealth = (space: DirectorySpace) =>
-    showGoals && (space.goalCount ?? space.goals.length) > 0;
+  const showPeople = !phone && Boolean(shownFacts?.peopleAndAgents);
+  const showAbout = !phone && Boolean(shownFacts?.about);
+  const hasRows = spaces.length > 0 || Boolean(trailingRow);
+
   return (
-    <div className={css.layout}>
-      {showOverview && showGoals && <PortfolioFigure spaces={portfolio} />}
+    <div className={css.layout} data-phone={phone || undefined}>
       {controls}
-      {spaces.length > 0 && (
+      {hasRows && (
         <section className={css.section} aria-label={title}>
-          <h2 className={css.title}>{title}</h2>
-          <Card size="tight">
-            <LedgerHeadings
-              hasHealth={spaces.some(showsHealth)}
-              hasKnowledge={spaces.some((space) => !showsHealth(space))}
-            />
-            <ul className={css.rows} role="list">
-              {spaces.map((space) => (
-                <li className={css.row} key={space.id}>
-                  <div className={css.identity}>
-                    <SpaceIdentity space={space} onOpen={onOpen} />
-                    <SpaceSignal space={space} />
-                  </div>
-                  <div className={css.health}>
-                    {showsHealth(space) ? (
-                      <HealthFigure
-                        goals={space.goals}
-                        total={space.goalCount}
-                        mode="bar"
-                      />
-                    ) : (
-                      <SpaceHolding space={space} />
+          {hideTitle ? (
+            <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
+          ) : (
+            <h2 className={css.title}>{title}</h2>
+          )}
+          <ul className={css.list} role="list">
+            {spaces.map((space) => (
+              <li className={css.row} key={space.id}>
+                <div className={css.main}>
+                  <SpaceTile space={space} />
+                  <div className={css.nameBlock}>
+                    <div className={css.nameLine}>
+                      <h3 className={css.heading} dir="auto">
+                        <a
+                          className={css.name}
+                          href={space.href}
+                          onClick={(event) => {
+                            if (
+                              event.metaKey ||
+                              event.altKey ||
+                              event.shiftKey ||
+                              event.ctrlKey
+                            )
+                              return;
+                            event.preventDefault();
+                            onOpen(space);
+                          }}
+                        >
+                          {space.name}
+                        </a>
+                      </h3>
+                      {space.visibility === "Private" && !space.archived && (
+                        <LockKeyhole
+                          className={css.lock}
+                          size={14}
+                          role="img"
+                          aria-label={t("ui.spaces.directory.private")}
+                        />
+                      )}
+                    </div>
+                    {!phone && space.archived && (
+                      <ArchiveCredit space={space} />
+                    )}
+                    {showAbout && space.about && (
+                      <p className={css.about} dir="auto">
+                        {space.about}
+                      </p>
                     )}
                   </div>
-                  <PeopleFacts space={space} faces className={css.people} />
-                </li>
-              ))}
-            </ul>
-          </Card>
+                </div>
+                <div className={css.end}>
+                  {showGoals && (
+                    <GoalHelpWords goals={space.goals} phone={phone} />
+                  )}
+                  {showPeople && (
+                    <PeopleFacts space={space} className={css.people} />
+                  )}
+                  <WaitingBadge count={space.waiting} />
+                  <ChevronRight className={css.chevron} aria-hidden="true" />
+                </div>
+              </li>
+            ))}
+            {trailingRow}
+          </ul>
           {pager}
         </section>
       )}

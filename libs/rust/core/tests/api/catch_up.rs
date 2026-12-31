@@ -244,7 +244,7 @@ fn version(event: &Event) -> Uuid {
         .unwrap()
 }
 
-pub(super) async fn mark(
+pub(crate) async fn mark(
     fixture: &Fixture,
     event: &Event,
     scope: ErasureScope,
@@ -1748,7 +1748,7 @@ fn seen_key() -> lorebay_types::HashKey {
     lorebay_types::HashKey::from_hex(&"a".repeat(64)).unwrap()
 }
 
-pub(super) fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
+pub(crate) fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
     fixture.state_with(Gates {
         clock: Some(Arc::new(FixedClock(at.into()))),
         seen_state: true,
@@ -1757,7 +1757,7 @@ pub(super) fn seen_at(fixture: &Fixture, at: DateTime<Utc>) -> LibraryState {
     })
 }
 
-pub(super) async fn index_change_at(
+pub(crate) async fn index_change_at(
     fixture: &Fixture,
     event: &Event,
     at: DateTime<Utc>,
@@ -1801,7 +1801,7 @@ fn changed_spaces() -> SeenRead {
     }
 }
 
-pub(super) async fn read_seen(
+pub(crate) async fn read_seen(
     state: &lorebay_core::LibraryState,
     caller: &lorebay_core::Caller,
     read: SeenRead,
@@ -2196,7 +2196,7 @@ fn seen_cards(space: Option<&str>, limit: Option<usize>) -> SeenRead {
     }
 }
 
-async fn send_mark(
+pub(crate) async fn send_mark(
     state: &LibraryState,
     caller: &lorebay_core::Caller,
     space: Option<&str>,
@@ -3236,7 +3236,7 @@ fn feed_goal_at(key: &str) -> PursuitTarget<'_> {
     }
 }
 
-fn goal_filter(key: &str) -> FeedFilters {
+pub(crate) fn goal_filter(key: &str) -> FeedFilters {
     FeedFilters {
         space: Some(SPACE.into()),
         goal: Some(key.into()),
@@ -3304,7 +3304,7 @@ async fn feed_plan_result(f: &Fixture, goal: &str) -> String {
     task.task.task_id.expose().clone()
 }
 
-async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
+pub(crate) async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
     wait_for_events(&f.database, minimum, |event| event.kind == last_kind)
         .await
         .unwrap();
@@ -3369,7 +3369,7 @@ async fn feed_open_goal(f: &Fixture) -> Goal {
     feed_goal(f, terms).await
 }
 
-fn goal_live(key: &str) -> SeenRead {
+pub(crate) fn goal_live(key: &str) -> SeenRead {
     SeenRead::LiveView {
         space: SPACE.into(),
         goal: Some(key.into()),
