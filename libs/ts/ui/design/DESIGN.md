@@ -1212,11 +1212,15 @@ here.
   A quoted selection uses a sunken block with up to three visible lines.
   Chips fade and shrink on removal. Quoted blocks and reduced-motion chips
   leave immediately.
-- **Agent rows.** Mark (with tool logo), name and one state when something
-  waits, failed or is blocked. Rows stay quiet by default; Work (and Working
-  or Idle) and Former members sit in Display. What waits on you stands above
-  the list. Clicking an agent opens the 400px panel, whose name links to the
-  agent's page when the reader may open it.
+- **Agent rows.** 50px desktop / 56px phone quiet single-line rows: 32px
+  mark with a 16px corner tool logo, medium name, muted inline current work on
+  desktop (omitted on phone), optional Display fact columns (`Space`, `Tool`,
+  `Last seen`), single 7px dot with state word (green working, orange waiting
+  on you, red failed, gray everything else including waiting on another
+  person), and chevron. Waiting questions and failed tasks stand above the
+  list as raised cards (at most two; overflow collapses to a quiet row).
+  Disconnected agents sit behind Display (`Disconnected`). Clicking an agent
+  opens the 400px panel or its page when the reader may open it.
 - **People rows.** Face, name and role on one line, sorted by name or role.
   Desktop organization rows are 50px; space rows are 52px with inset
   dividers. The phone row is 56px.
@@ -1224,8 +1228,15 @@ here.
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
-- **Audit rows.** One sentence says who did what. Dates are headings; Details
-  inside the opened row holds keys and addresses.
+- **Audit rows.** One sentence says who did what, with the actor in medium
+  weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
+  card under calendar day headings (`Today`, `Yesterday`, then the date); a
+  32px actor mark (pale avatar for former members, square tile with a 16px
+  corner tool logo for agents, landmark icon for system actions) leads the row.
+  Opening a row reveals a sunken detail band holding the target (with its key
+  and link), space, sponsor, and exact time last. Phone rows are flat 56px
+  single lines that truncate with `…` and open a dedicated `One entry` screen
+  with the full sentence and a settings card of details.
 - **Supporting files.** The FileTile composition opens and closes its
   supporting rows with a `duration-slow` height fold and a 200ms fade.
   Both directions keep these durations. Reduced motion shows or hides the
@@ -1423,8 +1434,9 @@ here.
   when narrow or at 200% text size and no × button on its phone sheet.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
-  first, then newest, then stable ID. Unscanned and declined/canceled warnings
-  stay visible on both desktop and phone even when Display facts are off.
+  first, then reported links marked `Can’t open`, then newest, then stable ID.
+  Reported-link, unscanned and declined/canceled warnings stay visible on both
+  desktop and phone even when Display facts are off.
   Up to 20 files without `?q=`, a named search icon opens the field in place;
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a
@@ -1786,9 +1798,10 @@ here.
   48px on the phone sheet. I saved them is available as soon as the codes
   appear, so the person can acknowledge a manual save. The settings row
   marks the new codes after acknowledgement.
-- **AccessRecordRow.** Use the same selectable row for a personal token
-  or a command-line sign-in. Keep the name and scope beside its key or
-  terminal mark, with the status and chevron together on the trailing edge.
+- **AccessRecordRow.** Use the same selectable row for a personal token,
+  a command-line sign-in, or an agent's space or tool sign-in row. Keep the
+  name and one fact beside its mark, with the status/summary and chevron on
+  the trailing edge; extra details sit inside the opened row.
 - **Steps.** A numbered rail puts each action in place with done, current,
   and pending markers.
 - **Filters and search.** Filters apply at once (no Apply button); search
@@ -2898,6 +2911,12 @@ components:
   agent-row-small-icon: {size: 14px}
   agent-row-activity-bar: {width: 4px, height: 18px}
   agent-row-undo-timer: {width: "{spacing.target-touch}", height: 3px}
+  agent-face-quiet: {size: 32px}
+  agent-face-quiet-badge: {size: 16px}
+  agent-face-large: {size: 56px, typography: "600 1.375rem/1 var(--font-instrument-sans)"}
+  agent-face-large-badge: {size: 22px}
+  agent-row-quiet: {height: 50px}
+  agent-row-quiet-phone: {height: 56px}
   harness-logo-claude: {textColor: "#d97757"}
   harness-logo-gemini: {textColor: "#8e75b2"}
   harness-logo-antigravity: {textColor: "#121317"}
@@ -2982,7 +3001,10 @@ components:
   figure-tip-value: {size: 0.875rem}
   figure-column-plot: {height: 116px, padding: 22px}
   organization-settings: {width: 1104px}
-  audit-row: {height: 68px}
+  audit-row: {height: 50px}
+  audit-row-phone: {height: 56px}
+  audit-row-badge: {size: 16px}
+  audit-row-detail-label: {width: 88px}
   vendor-bar: {height: 10px}
   track-record-cell: {width: 14px, padding: 3px, rounded: 3px}
   track-record-draft: {width: 1.5px}

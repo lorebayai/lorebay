@@ -3539,7 +3539,7 @@ def _apply_task_lease_change(
             if state in HELD_TASK_STATES:
                 task_rec["state"] = state
         elif bare_name in {"ask_question", "ask_approval"} and result:
-            if result.get("blocking") is True:
+            if result.get("blocking") is True and result.get("status") == "pending":
                 task_rec["state"] = "waiting"
 
         if "acquired_at" not in task_rec:

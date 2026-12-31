@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
@@ -43,6 +44,7 @@ pub(super) enum Absence {
 }
 
 /// A goal's findings, with what their checks and words need.
+#[derive(Clone, Debug)]
 pub(super) struct Board {
     /// The last finding of each check on each wording.
     latest: Vec<space_goal_finding::Model>,
@@ -58,6 +60,7 @@ pub(super) struct Board {
     owner: Uuid,
     space: String,
     today: NaiveDate,
+    as_of: Option<DateTime<FixedOffset>>,
 }
 
 impl Board {
@@ -70,9 +73,14 @@ impl Board {
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
-        let latest = repository.latest_by_wording(row.id).await?;
+        let bounds = super::periods::finding_bounds(tx, &[row.id], state.read_time()).await?;
+        let bound = bounds.get(&row.id).copied();
+        let latest = repository.latest_by_wording(row.id, bound).await?;
         let shown = state.settings().core.check_findings_shown;
-        let recent = repository.recent(row.id, version, shown).await?;
+        let mut recent = repository.recent(row.id, version, shown).await?;
+        recent.retain(|r| {
+            bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at))
+        });
         let ids: Vec<_> = latest
             .iter()
             .filter_map(|finding| finding.state_finding_id)
@@ -120,7 +128,60 @@ impl Board {
             owner: row.owner_person_id,
             space: space_name.to_owned(),
             today: state.read_time().date_naive(),
+            as_of: None,
         })
+    }
+
+    pub(super) fn at(
+        &self,
+        rows: &[space_goal_finding::Model],
+        (from, at): (Option<DateTime<FixedOffset>>, DateTime<FixedOffset>),
+        version: i64,
+        shown: usize,
+    ) -> Self {
+        let mut board = self.clone();
+        let rows = rows
+            .iter()
+            .filter(|r| {
+                from.is_none_or(|from| r.created_at >= from)
+                    && r.created_at <= at
+                    && r.wording_version <= version
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut latest = HashMap::new();
+        for row in &rows {
+            let key = (row.check_id, row.wording_version);
+            let previous: &mut space_goal_finding::Model =
+                latest.entry(key).or_insert_with(|| row.clone());
+            if row.number > previous.number {
+                *previous = row.clone();
+            }
+        }
+        board.latest = latest.into_values().collect();
+        board.setters = rows.iter().map(|r| (r.id, r.clone())).collect();
+        board.recent = rows
+            .iter()
+            .filter(|row| {
+                !rows.iter().any(|next| {
+                    next.check_id == row.check_id
+                        && next.number == row.number + 1
+                        && next.failures > 1
+                })
+            })
+            .cloned()
+            .collect();
+        board.recent.sort_by_key(|r| Reverse(r.number));
+        let mut counts = HashMap::new();
+        board.recent.retain(|r| {
+            let n = counts.entry(r.check_id).or_insert(0);
+            *n += 1;
+            *n <= shown
+        });
+        board.absent.clear();
+        board.today = at.date_naive();
+        board.as_of = Some(at);
+        board
     }
 
     /// Renames loaded agents for `reader_person`, adding another person's name.
@@ -197,9 +258,10 @@ impl Board {
             .decider_person_id
             .map(|named| self.decider(named, names))
             .transpose()?;
-        check.state_line = match current.filter(|finding| finding.state != NOT_CHECKED) {
-            Some(finding) => {
-                let setter = self.setter(finding)?;
+        let setter = self.setter_of(row)?;
+        check.state_finding = setter.map(|finding| finding.id);
+        check.state_line = match setter {
+            Some(setter) => {
                 let author = self.author(setter, names)?;
                 let checker = self.checker(setter, names)?;
                 state_words(
@@ -218,6 +280,9 @@ impl Board {
             .recent
             .iter()
             .filter(on)
+            .chain(
+                setter.filter(|setter| !self.recent.iter().any(|finding| finding.id == setter.id)),
+            )
             .map(|finding| self.finding(finding, names))
             .collect::<Result<_, _>>()?;
         Ok(())
@@ -302,7 +367,7 @@ impl Board {
     ) -> Result<String, GoalError> {
         let mut words = if let Some(since) = row.failing_since.filter(|_| row.failures > 1) {
             let since = since.to_utc().date_naive();
-            let format = if (self.today - since).num_days() < WEEKDAY_DAYS {
+            let format = if self.as_of.is_none() && (self.today - since).num_days() < WEEKDAY_DAYS {
                 "%a"
             } else {
                 "%b %-d"

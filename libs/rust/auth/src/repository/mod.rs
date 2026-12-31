@@ -43,6 +43,7 @@ pub(crate) mod device;
 pub(crate) mod device_sign_in_request;
 pub(crate) mod oauth_code;
 pub(crate) mod operator_act;
+pub(crate) mod operator_act_recipient;
 pub(crate) mod person_sign_in;
 pub(crate) mod refresh_token_history;
 pub(crate) mod session;

@@ -331,6 +331,7 @@ async fn refresh_deletion(
                 SPACE,
                 &parent.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal.to_owned(),
                     changes: None,
                     rationale: None,
@@ -471,7 +472,7 @@ mod control_agents;
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]
-mod control_changes;
+pub(crate) mod control_changes;
 
 #[expect(
     clippy::expect_used,

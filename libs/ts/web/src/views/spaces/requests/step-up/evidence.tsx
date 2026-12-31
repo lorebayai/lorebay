@@ -142,6 +142,7 @@ export function Provenance({
   showRequestKey = true,
   showTargetKey = true,
   compactRule = false,
+  hideAskerPrefix = false,
   inboxHref,
   navigation,
 }: {
@@ -153,6 +154,8 @@ export function Provenance({
   showTargetKey?: boolean;
   /** Draws the compact Rule approval asker header, moving key, link and age into Details. */
   compactRule?: boolean;
+  /** Omits "{asker} asks" for reversing changes where the server note replaces the proposer. */
+  hideAskerPrefix?: boolean;
   inboxHref?: string;
   navigation: RouteNavigation;
 }) {
@@ -218,22 +221,23 @@ export function Provenance({
   return (
     <div className={css.who}>
       <p className={css.context}>
-        {t.rich("web.requestReview.shared.asks", {
-          who: () => identity,
-        })}
-        {showRequestKey && requestKey && (
-          <>
-            {" · "}
-            <LtrValue>{requestKey}</LtrValue>
-          </>
-        )}
+        {!hideAskerPrefix &&
+          t.rich("web.requestReview.shared.asks", {
+            who: () => identity,
+          })}
+        {!hideAskerPrefix && showRequestKey && requestKey && " · "}
+        {showRequestKey && requestKey && <LtrValue>{requestKey}</LtrValue>}
+        {(!hideAskerPrefix || (showRequestKey && requestKey)) &&
+          target.space &&
+          target.space !== target.title &&
+          " · "}
         {target.space && target.space !== target.title && (
-          <>
-            {" · "}
-            <bdi>{target.space}</bdi>
-          </>
-        )}{" "}
-        ·{" "}
+          <bdi>{target.space}</bdi>
+        )}
+        {(!hideAskerPrefix ||
+          (showRequestKey && requestKey) ||
+          (target.space && target.space !== target.title)) &&
+          " · "}
         <TargetLink
           target={target}
           showKey={showTargetKey}
@@ -568,16 +572,8 @@ export function Evidence({
           </div>
           <div>
             <h2>{t("web.stepUpView.stepUpView.whoTakesOver")}</h2>
-            <p className={css.successor}>
-              <PersonMark person={subject.successor} />
-              <span>
-                {format.list(
-                  [subject.successor.name, subject.succession],
-                  "dot",
-                )}
-              </span>
-            </p>
             <Rows rows={subject.takesOver} />
+            <p className={css.policy}>{subject.succession}</p>
           </div>
           {last}
         </>

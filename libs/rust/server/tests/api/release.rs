@@ -38,6 +38,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "connector",
     "feed",
     "figures",
+    "file_search",
     "files_page",
     "focused_view",
     "goal_page",
@@ -79,39 +80,32 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "space_settings",
     "step_up",
     "suggestions",
+    "trim",
     "unsubscribe",
     "uploads",
     "web",
     "web_api",
     "web_uploads",
 ];
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments file_search personal_spaces";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from the organization";
 
 #[tokio::test]
 async fn unreleased_surface_answers_not_released() {
     let mut fixture = Fixture::new().await;
     let token = sign_in(&mut fixture).await;
-    for name in ["mcp", "audit_log", "sign_in_security", "social_sign_in"] {
+    for name in [
+        "mcp",
+        "audit_log",
+        "sign_in_security",
+        "social_sign_in",
+        "trim",
+    ] {
         fixture.config.release.insert(name.into(), false);
     }
-    let host = HostRoute::builder()
-        .listener(Listener::Public)
-        .path("/v1/ref")
-        .surface(Some(Surface("personal_spaces")))
-        .limits(
-            RouteLimits::builder()
-                .body_limit(1_usize)
-                .media_types(vec!["application/octet-stream"])
-                .build(),
-        )
-        .router(Router::new().route(
-            "/closed",
-            post(|Json(body): Json<Value>| async { Json(body) }),
-        ))
-        .build();
+
     let router = Server::builder(fixture.config.clone())
-        .routes(vec![host])
+        .routes(vec![unreleased_host_route()])
         .build()
         .await
         .unwrap();
@@ -122,6 +116,11 @@ async fn unreleased_surface_answers_not_released() {
             "mcp",
         ),
         ("GET", "/api/v1/ref/closed", "personal_spaces"),
+        (
+            "DELETE",
+            "/api/v1/namespaces/team/spaces/team/files/versions?superseded=true",
+            "trim",
+        ),
         ("GET", "/api/v1/namespaces/team/audit-events", "audit_log"),
     ] {
         let response = call(&router, method, path, None).await;
@@ -147,6 +146,24 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
     fixture.close().await;
+}
+
+fn unreleased_host_route() -> HostRoute {
+    HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/ref")
+        .surface(Some(Surface("personal_spaces")))
+        .limits(
+            RouteLimits::builder()
+                .body_limit(1_usize)
+                .media_types(vec!["application/octet-stream"])
+                .build(),
+        )
+        .router(Router::new().route(
+            "/closed",
+            post(|Json(body): Json<Value>| async { Json(body) }),
+        ))
+        .build()
 }
 
 #[tokio::test]

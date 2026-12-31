@@ -15,6 +15,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::operator_org::{OrgObjectorsHook, org_objectors_in};
 use crate::domain::access::AccessError;
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_deleted_account;
@@ -43,9 +44,11 @@ pub const OPERATOR_ACT_METADATA_KEY: &str = "operator_act";
 pub struct OperatorAct {
     pub id: Uuid,
     pub command: String,
-    pub account_id: Uuid,
-    pub proof_one: String,
-    pub proof_two: String,
+    pub account_id: Option<Uuid>,
+    pub tenant_id: Option<Uuid>,
+    pub proof_one: Option<String>,
+    pub proof_two: Option<String>,
+    pub message_hash: Option<String>,
     pub by_name: String,
     pub reason: String,
     pub state: String,
@@ -285,9 +288,13 @@ pub async fn record_export(
             .insert(operator_act::ActiveModel {
                 id: Set(id),
                 command: Set(OperatorCommand::AccountExport.to_value()),
-                account_id: Set(account.id),
-                proof_one: Set(input.proof_one),
-                proof_two: Set(input.proof_two),
+                account_id: Set(Some(account.id)),
+                proof_one: Set(Some(input.proof_one)),
+                proof_two: Set(Some(input.proof_two)),
+                message_hash: Set(None),
+                lease_id: Set(None),
+                lease_until: Set(None),
+                tenant_id: Set(None),
                 by_name: Set(input.by_name),
                 reason: Set(input.reason),
                 state: Set(OperatorActState::Started.to_value()),
@@ -416,7 +423,7 @@ pub async fn finish_export(
             .await?
             .ok_or_else(|| anyhow!("operator act no longer exists"))?;
         ensure!(
-            row.account_id == input.binding.account_id,
+            row.account_id == Some(input.binding.account_id),
             "operator act belongs to a different account"
         );
         let started = OperatorActState::Started.to_value();
@@ -524,9 +531,13 @@ async fn insert_waiting_close(
     acts.insert(operator_act::ActiveModel {
         id: Set(Uuid::now_v7()),
         command: Set(OperatorCommand::AccountClose.to_value()),
-        account_id: Set(account_id),
-        proof_one: Set(input.proof_one),
-        proof_two: Set(input.proof_two),
+        account_id: Set(Some(account_id)),
+        proof_one: Set(Some(input.proof_one)),
+        proof_two: Set(Some(input.proof_two)),
+        message_hash: Set(None),
+        lease_id: Set(None),
+        lease_until: Set(None),
+        tenant_id: Set(None),
         by_name: Set(input.by_name),
         reason: Set(input.reason),
         state: Set(OperatorActState::Waiting.to_value()),
@@ -625,9 +636,9 @@ pub async fn cancel_waiting_operator_acts_in(
         .await
 }
 
-/// Cancels waiting close acts after an email address change, preserving the original `email_key`.
+/// Cancels waiting account and org-owner acts after an email address change, preserving the original `email_key`.
 /// Caller must hold an `account` row lock first.
-pub(crate) async fn invalidate_waiting_close_in(
+pub(crate) async fn invalidate_waiting_acts_in(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     now: SystemTime,
@@ -641,12 +652,13 @@ pub(crate) async fn invalidate_waiting_close_in(
     Ok(())
 }
 
-/// Commits the waiting-close use marker before accepting a session or CLI use.
+/// Commits waiting-act use markers before accepting a session or CLI use.
 /// Fails on lock timeout or write error so an unrecorded use cannot allow deletion.
-pub(crate) async fn record_close_use(
+pub(crate) async fn record_act_use(
     database: &Database,
     account_id: Uuid,
     now: SystemTime,
+    org_objectors: Option<&OrgObjectorsHook>,
 ) -> Result<(), AccessError> {
     let tx = database.begin_write().await?;
     let outcome = async {
@@ -659,7 +671,7 @@ pub(crate) async fn record_close_use(
             return Err(AccessError::AccountDeleted);
         }
         refuse_deleted_account(&tx, account_id).await?;
-        mark_waiting_close_used_in(&tx, account_id, now).await?;
+        mark_waiting_acts_used_in(&tx, account_id, now, org_objectors).await?;
         Ok::<_, AccessError>(())
     }
     .await;
@@ -675,31 +687,40 @@ pub(crate) async fn record_close_use(
     }
 }
 
-/// Marks waiting close acts for `account_id` as used. Caller must hold an `account` row lock first.
-pub(crate) async fn mark_waiting_close_used_in(
+/// Marks waiting acts objected to by `account_id` as used. Caller must hold an `account` row lock first.
+pub(crate) async fn mark_waiting_acts_used_in(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     now: SystemTime,
+    hook: Option<&OrgObjectorsHook>,
 ) -> Result<(), DbErr> {
     let now = DateTime::<Utc>::from(now).fixed_offset();
-    OperatorActRepository::builder()
-        .connection(tx)
-        .build()
-        .mark_waiting_close_used(account_id, now)
-        .await?;
+    let acts = OperatorActRepository::builder().connection(tx).build();
+    acts.mark_waiting_close_used(account_id, now).await?;
+    for act in acts.unmarked_org_acts(account_id).await? {
+        if let Some(tenant) = act.tenant_id {
+            // Host objectors depend on its own role rows, so each act needs its hook read.
+            let objectors = org_objectors_in(hook, tx, OperatorCommand::OrgOwner, tenant)
+                .await
+                .map_err(|error| DbErr::Custom(error.to_string()))?;
+            if objectors.contains(&account_id) {
+                acts.mark_org_act_used(act.id, now).await?;
+            }
+        }
+    }
     Ok(())
 }
 
-/// Checks whether `account_id` has a waiting close act whose `used_at` is still unset.
-pub(crate) async fn has_unmarked_waiting_close_in<C: ConnectionTrait>(
+/// Avoids a tracking write when no unmarked account or linked-org act exists.
+pub(crate) async fn has_unmarked_waiting_act_in<C: ConnectionTrait>(
     connection: &C,
     account_id: Uuid,
 ) -> Result<bool, DbErr> {
-    OperatorActRepository::builder()
+    let acts = OperatorActRepository::builder()
         .connection(connection)
-        .build()
-        .has_unmarked_waiting_close(account_id)
-        .await
+        .build();
+    Ok(acts.has_unmarked_waiting_close(account_id).await?
+        || !acts.unmarked_org_acts(account_id).await?.is_empty())
 }
 
 /// Lists all recorded operator acts in ID order.
@@ -712,13 +733,15 @@ pub async fn list_operator_acts(database: &Database) -> Result<Vec<OperatorAct>>
     Ok(rows.into_iter().map(map_act).collect())
 }
 
-fn map_act(row: operator_act::Model) -> OperatorAct {
+pub(super) fn map_act(row: operator_act::Model) -> OperatorAct {
     OperatorAct {
         id: row.id,
         command: row.command,
         account_id: row.account_id,
+        tenant_id: row.tenant_id,
         proof_one: row.proof_one,
         proof_two: row.proof_two,
+        message_hash: row.message_hash,
         by_name: row.by_name,
         reason: row.reason,
         state: row.state,
@@ -732,7 +755,7 @@ fn map_act(row: operator_act::Model) -> OperatorAct {
     }
 }
 
-fn account_language(account: &account::Model) -> AccountLanguage {
+pub(super) fn account_language(account: &account::Model) -> AccountLanguage {
     AccountLanguage {
         language: account.language.as_deref().and_then(Locale::from_tag),
         language_detected: account
@@ -800,21 +823,12 @@ async fn lock_account_for_operator(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or_else(|| anyhow!("account does not exist"))?;
-    let changes = AccountChangeRepository::builder()
-        .connection(tx)
-        .build()
-        .lock_by_account(account_id)
-        .await?;
-    let deletion = AccountChangeKind::Deletion.to_value();
-    ensure!(
-        !changes.iter().any(|change| change.kind == deletion),
-        "account is being deleted"
-    );
+    refuse_deleting_account_in(tx, account_id).await?;
     check_eligibility(&account, command, expected_email_key, binding)?;
     Ok(account)
 }
 
-fn check_eligibility(
+pub(super) fn check_eligibility(
     account: &account::Model,
     command: OperatorCommand,
     expected_email_key: Option<&str>,
@@ -841,7 +855,7 @@ fn check_eligibility(
     Ok(())
 }
 
-fn verified_email(account: &account::Model) -> Result<(String, String)> {
+pub(super) fn verified_email(account: &account::Model) -> Result<(String, String)> {
     ensure!(
         account.email_verified_at.is_some(),
         "account has no verified email address"
@@ -1095,4 +1109,21 @@ fn map_orgs(
             }
         })
         .collect()
+}
+
+pub(super) async fn refuse_deleting_account_in(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<()> {
+    let changes = AccountChangeRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_account(account_id)
+        .await?;
+    let deletion = AccountChangeKind::Deletion.to_value();
+    ensure!(
+        !changes.iter().any(|change| change.kind == deletion),
+        "account is being deleted"
+    );
+    Ok(())
 }

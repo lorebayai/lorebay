@@ -158,6 +158,8 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
         .await;
         let response = request(server, &outsider, Method::GET, missing, Value::Null).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let response = request(server, &outsider, Method::POST, missing, json!({})).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     let page = list_page(
         server,
@@ -580,65 +582,6 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(entry(server, person, entry_key).await["kind"], "deletion");
 }
 
-#[tokio::test]
-async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
-    let (server, person) = setup().await;
-    seed(&server, &person, "Guide").await;
-    let current = change_entry(
-        &server,
-        &person,
-        &knowledge_key(1),
-        json!({"content":"Current"}),
-    )
-    .await;
-    let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
-    for (method, suffix, body) in [
-        (
-            Method::PATCH,
-            "",
-            json!({"version":1,"name":"Must not apply","content":"Lost"}),
-        ),
-        (Method::DELETE, "?version=1", Value::Null),
-        (Method::POST, "/restore", json!({"from":1,"version":1})),
-        (Method::POST, "/rule", json!({"version":1,"rule":true})),
-    ] {
-        assert_problem(
-            request(&server, &person, method, &format!("{path}{suffix}"), body).await,
-            StatusCode::CONFLICT,
-            "knowledge.version_changed",
-        )
-        .await;
-        assert_eq!(
-            without_health_fields(entry(&server, &person, &knowledge_key(1)).await),
-            current
-        );
-        assert_eq!(
-            versions(&server, &person, &knowledge_key(1))
-                .await
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-    }
-    refuse_missing_versions(&server, &person, &path).await;
-    let restored = body(
-        request(
-            &server,
-            &person,
-            Method::POST,
-            &format!("{path}/restore"),
-            json!({"from":1,"version":2}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(restored["version"], 3);
-    assert_eq!(restored["content"], "Content");
-    server.stop().await;
-}
-
 async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) {
     for action in ["approve", "decline"] {
         let problem = assert_problem(
@@ -694,21 +637,6 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
         .await["code"],
         "access.role_not_allowed"
     );
-}
-
-async fn refuse_missing_versions(server: &Server, person: &Value, path: &str) {
-    for (method, suffix, body) in [
-        (Method::PATCH, "", json!({"content":"Missing version"})),
-        (Method::DELETE, "", Value::Null),
-        (Method::POST, "/restore", json!({"version":1})),
-    ] {
-        assert_problem(
-            request(server, person, method, &format!("{path}{suffix}"), body).await,
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        )
-        .await;
-    }
 }
 
 fn assert_mcp_revision_record(

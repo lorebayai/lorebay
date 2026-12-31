@@ -588,6 +588,7 @@ pub(super) fn void_input(decision: &str) -> NotMeRequestInput {
         quote: None,
         hold: None,
         undo: None,
+        held: None,
         confirm: None,
         preview: None,
     }
@@ -1415,12 +1416,10 @@ async fn confirm_keeps_claimed_evidence_version() {
             confirm(&t, &owner, input).await.unwrap(),
             ConfirmGoalOutcome::Done(_)
         ));
-        assert_eq!(
-            preview_delete(&f.state, &f.person, &file.key, 2)
-                .await
-                .checks,
-            vec![json!({"goal":"G-1", "check":"C-1"})]
-        );
+        let used = preview_delete(&f.state, &f.person, &file.key, 2).await;
+        assert_eq!(used.checks.len(), 1);
+        assert_eq!(used.checks[0]["goal"], "G-1");
+        assert_eq!(used.checks[0]["check"], "C-1");
         assert!(
             preview_delete(&f.state, &f.person, &file.key, 3)
                 .await

@@ -8,15 +8,18 @@ restore marks).
 ## Proof and recording rules
 
 - Every command requires `--by <name>` and `--reason <text>`, both non-blank.
-- `account export` and `account close` also require `--proof <text>` twice,
-  distinct and non-blank. One proof is a way to reach the requester known before
+- `account export`, `account close` and `org owner` require `--proof <text>`
+  twice, distinct and non-blank. One proof is a way to reach the requester known
+  before
   the request and learned without the mailbox or account. The sign-in mailbox
   counts once at most, and an export requires it.
 - Do not put an email address or anyone's content in `--by`, `--reason` or either
   `--proof`.
-- Every act is stored permanently in `operator_act` with its ID, command, target
-  account ID, proofs, `--by`, `--reason`, state and timestamps. No retention or
-  account deletion removes it.
+- Every act is stored permanently in `operator_act` with its ID, command,
+  `--by`, `--reason`, state and timestamps. Account and org acts also keep the
+  account ID, org ID when present and proofs; a message keeps its hash and fixed
+  recipient IDs and delivery marks in `operator_act_recipient`. No retention or
+  account deletion removes these records.
 
 ## Commands
 
@@ -77,6 +80,39 @@ Replies sent to `help_email` do not stop the close automatically. Monitor
 `help_email`, check it before running `act finish`, and run `act cancel` on any
 reply from the person.
 
+### Give an org a new owner
+
+```bash
+lorebayd org owner <org> <account> --by <name> --reason <text> --proof <text> --proof <text> --config /etc/lorebay/lorebayd.json
+```
+
+`<org>` accepts a UUID or a current or kept slug; `<account>` accepts a UUID or
+verified email address. A Personal namespace, an unverified, stopped or deleting
+target account, or a held database is refused. Security email and `help_email`
+are required before any database write.
+
+The command records a waiting act, prints its org and account IDs, and mails
+the target, admins and additional Host objectors, once per account. Stopped
+admins receive notices too. The wait begins after the notifier has
+answered every recipient and accepted at least one notice. Refused deliveries
+print `unmailed=<address>`; admins or objectors without a verified address, or
+Host objectors outside the org, print `unmailed=<account_id>`. Running the start
+again returns the same waiting act and sends no second email.
+
+The org's active admins stop the act by signing in or using a session. A Host
+may supply its own objectors through `OperatorHooks::org_objectors`; this hook
+only reads and takes no locks. Replies to `help_email` require the operator to
+cancel the act, as for account close.
+
+Finish refuses before the wait ends, after an objector's use, after a target
+address change, or while any current objector was not mailed successfully.
+Otherwise it adds or restores the target if needed, past Host member limits,
+and makes them an admin. `OperatorHooks::org_owner` may assign the Host's owner
+role in the same write; the hook must finish the write and stamp any events it
+adds with `metadata.operator_act`. The org's current admins other than the new
+one receive the done notice; delivery failures are printed. Core events name
+the server's operator in the audit log.
+
 ### Finish or cancel a waiting act
 
 ```bash
@@ -89,8 +125,8 @@ name, reason and time.
 
 Before running `act finish`, confirm no reply arrived at `help_email`; if one
 did, run `act cancel` instead. `act finish` checks and marks the act `finished`
-in the same write that starts account deletion (with no step-up). It refuses if
-the act is missing, not an `account_close`, not `waiting`, not mailed, earlier
+in the write that carries it out (with no step-up). An account close refuses if
+the act is missing, not `waiting`, not mailed, earlier
 than `wait_started_at + operator_wait`, used since start, or if the account's
 verified address changed, or wherever the person's own deletion would be
 refused (users file, Host preview refusal, Host
@@ -98,10 +134,50 @@ refused (users file, Host preview refusal, Host
 the close carry `metadata.operator_act`, and each organization's audit log
 shows actor `operator` with the operator's name and reason.
 
+### Send a message to every account
+
+```bash
+lorebayd message send --subject <text> --body <file> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+lorebayd message send --subject <text> --body <file> --by <name> --reason <text> --confirm <count> --config /etc/lorebay/lorebayd.json
+```
+
+The first form prints `recipients=<n>` and sends nothing. Confirm that count
+to fix the recipients by account ID and send each one a plain-text message.
+The audience includes stopped accounts with verified addresses and excludes
+unverified accounts and accounts being deleted. An account created afterwards
+is never added. An address that becomes unverified, or an account being deleted
+before its send, is skipped. Transactional email and `help_email` are required;
+replies go to `help_email`.
+
+The subject is one non-empty line within `operator.text_limit`, with no control
+characters. The body file must be non-empty UTF-8, within `operator.body_limit`
+(100,000 characters by default).
+Its paragraphs are kept in both the plain-text and HTML mail. Each recipient's
+footer explains why this email is always sent.
+
+Run the same trimmed subject and exact body again to resume. A preview of an
+existing message prints `act=<id> recipients=<fixed n> left=<pending n>`.
+Confirmation must match that fixed count. Only pending recipients are sent:
+each is marked before calling the provider, so stopping a run cannot cause a
+second send to an address whose first send might have been accepted.
+
+`not_sent=<account-id>` means a definite provider refusal; that recipient stays
+pending. Rate limits or credential refusals stop the run and release its lease
+so it can resume immediately. `possibly_sent=<account-id>` means the provider's
+answer was uncertain, including a timeout, and that recipient is never retried.
+`skipped=<account-id>` identifies an ineligible recipient. The final line is
+`act=<id> sent=<n> possibly_sent=<n> skipped=<n> left=<n>`.
+
+Two runs cannot send the same message concurrently. If a crashed run holds its
+lease, wait until the printed time: a lease lasts the provider timeout plus
+60 seconds and is renewed before every send. A completed message prints its
+final counts without taking a lease or sending again.
+
 ### Restoring a database
 
 Before releasing a restored database, copy operator act records and message
-marks from the replaced database whenever it survives. If the replaced database
+marks (`operator_act` and `operator_act_recipient`, preserving their IDs) from
+the replaced database whenever it survives. If the replaced database
 is lost, do not re-run any message started before the restore.
 
 ### List operator acts
@@ -111,4 +187,6 @@ lorebayd act list --by <name> --reason <text> --config /etc/lorebay/lorebayd.jso
 ```
 
 Lists every recorded operator act in ID order with its state, command, account
-ID, operator name, reason, proofs and timestamps.
+ID, org ID when present, operator name, reason, proofs and timestamps. Messages
+show `account=-`, their hash, fixed recipient count, and recipient account IDs
+and delivery states.

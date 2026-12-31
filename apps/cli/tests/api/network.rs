@@ -52,22 +52,23 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::write(&path, &original).unwrap();
     assert_context_refusals(&proxy, &space, &agent).await;
-    for (group, verb) in [
-        ("knowledge", "show"),
-        ("request", "show"),
-        ("file", "download"),
+    for (group, verb, target, expected_calls) in [
+        ("knowledge", "show", "missing /?&%+é", 1),
+        ("request", "show", "missing /?&%+é", 1),
+        ("file", "download", "missing ?&%+é", 1),
+        ("file", "download", "missing /?&%+é", 0),
     ] {
         let before = proxy.calls.load(Ordering::SeqCst);
         let refused = proxy
             .server
-            .run(&[group, verb, "missing /?&%+é", "--space", &space, "--json"])
+            .run(&[group, verb, target, "--space", &space, "--json"])
             .await;
         assert_eq!(refused.status.code(), Some(4));
         assert_eq!(
             serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
             "not_found.generic"
         );
-        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + 1);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + expected_calls);
     }
 
     let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
@@ -384,6 +385,8 @@ pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
 pub(super) const DROP_TASK_NOT_ME: u8 = 76;
 const LOSE_PROPOSAL_APPROVAL: u8 = 77;
 pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
+pub(super) const LOSE_FILE_TRIM: u8 = 83;
+pub(super) const REFUSE_ENCODED_SLASH: u8 = 85;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -572,6 +575,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if let Some(response) = write_outcome_response(&state, &headers)
         .or_else(|| request_fault_response(&state, &headers, refresh))
         .or_else(|| file_delete_without_preview(&state, &headers))
+        .or_else(|| refuse_encoded_slash(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -618,7 +622,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
     let path = headers.lines().next().unwrap_or_default();
     (headers.starts_with("DELETE ")
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
-            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))))
+            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
+            || (path.contains("/files/versions?superseded=true")
+                && take_fault(&state.fault, LOSE_FILE_TRIM))))
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
@@ -1548,6 +1554,17 @@ async fn request_answer_prints_repeat_notice() {
         String::from_utf8_lossy(&output.stdout),
         format!("{NOTICE_SAY}\n")
     );
+}
+
+fn refuse_encoded_slash(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    let path = headers.split_whitespace().nth(1)?.split('?').next()?;
+    if state.fault.load(Ordering::SeqCst) != REFUSE_ENCODED_SLASH
+        || !(path.contains("%2F") || path.contains("%2f"))
+    {
+        return None;
+    }
+    let body = "<html>Not Found</html>";
+    Some(format!("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
 fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {

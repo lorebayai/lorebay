@@ -199,7 +199,7 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -217,7 +217,7 @@ jobs:
         uses: $/.github/actions/setup-rust
       - name: Run Unit Tests
         if: steps.rust.outputs.affected == 'true'
-        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry
+        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-http -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry
 
   integration-shard:
     name: integration (${{ matrix.shard }})

@@ -66,13 +66,10 @@ function nextAttemptAsk(
     });
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
-  const reason = (task.review_reason ?? standing?.reason)?.trim();
   const text = t("web.tasks.taskReview.returnedPrompt", {
     target,
     hasTag: tag ? "yes" : "no",
     tag: tag ?? "",
-    hasReason: reason ? "yes" : "no",
-    reason: reason ?? "",
   });
   return {
     taskId: task.task_id,
@@ -97,7 +94,7 @@ function nextAttemptAsk(
       text:
         task.agent_active === false && task.sponsor_can_rework
           ? t("web.tasks.taskReview.returnedPromptForSponsor", {
-              sponsor: task.person,
+              sponsor: task.person_id,
               prompt: text,
             })
           : text,

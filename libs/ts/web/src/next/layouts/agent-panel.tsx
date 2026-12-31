@@ -15,6 +15,7 @@ import {
 } from "react";
 
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
+import styles from "./agent-panel.module.css";
 
 /** Extracts the intercepted agent route segment from `@panel` layout segments, if active. */
 export function agentPanelRecord(
@@ -64,6 +65,7 @@ export function AgentPanel({
         {children}
       </FileViewActivity>
       <SidePanel
+        className={styles.panel}
         variant="record"
         open={record !== undefined}
         label={label ?? t("web.shell.agentPanel.title")}

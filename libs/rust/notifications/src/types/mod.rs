@@ -230,6 +230,9 @@ pub struct Fields(pub BTreeMap<String, Value>);
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RenderContext {
+    /// Set for email subjects and headings; Inbox and digest rows keep titles whole.
+    #[builder(default = None)]
+    pub cut_title: Option<usize>,
     /// The reader's profile time zone, or UTC when unknown.
     pub zone: TimeZone,
     /// The server's HTTPS web origin (HTTP on localhost is allowed), with an optional path prefix.

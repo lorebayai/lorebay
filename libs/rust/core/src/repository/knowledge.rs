@@ -118,6 +118,18 @@ pub(crate) struct PublishedFolderEntryRow {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub(crate) async fn in_space_by_id(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
@@ -125,7 +137,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
-    pub async fn live_in_spaces_by_ids(
+    pub async fn published_in_spaces_by_ids(
         &self,
         tenant_id: Uuid,
         space_ids: &[Uuid],
@@ -144,7 +156,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                         .filter(Column::TenantId.eq(tenant_id))
                         .filter(Column::SpaceId.is_in(space_chunk.iter().copied()))
                         .filter(Column::Id.is_in(id_chunk.iter().copied()))
-                        .filter(Column::DeletedAt.is_null())
+                        .filter(Column::LatestVersion.is_not_null())
                         .all(self.connection)
                         .await?,
                 );
@@ -858,7 +870,7 @@ pub(crate) fn folded_words_condition(
     })
 }
 
-fn contains_pattern(text: &str) -> LikeExpr {
+pub(super) fn contains_pattern(text: &str) -> LikeExpr {
     let escaped = text
         .replace('\\', "\\\\")
         .replace('%', "\\%")

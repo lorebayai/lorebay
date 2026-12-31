@@ -132,6 +132,7 @@ import {
   type SettledProposals,
 } from "./inbox-projection";
 import { answerResult, useHeldNotes } from "./request-held";
+import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
 import {
   closedCardFor,
@@ -142,14 +143,6 @@ import { watchReadReturn } from "./use-fresh-read";
 
 const phoneMedia = "(width <= 760px)";
 const empty = {};
-const handOffReasonKeys = {
-  goal_accepted: "web.catchUp.inbox.reasonGoalOwnership",
-  role_changed: "web.catchUp.inbox.reasonRoleChanged",
-  member_removed: "web.catchUp.inbox.reasonMemberRemoved",
-  member_left: "web.catchUp.inbox.reasonMemberLeft",
-  person_removed: "web.catchUp.inbox.reasonPersonRemoved",
-  person_left: "web.catchUp.inbox.reasonPersonLeft",
-} as const;
 type Older = "idle" | "loading" | "error" | "done";
 type ClientText =
   | {
@@ -159,6 +152,7 @@ type ClientText =
       fieldErrors?: readonly { field: string; detail: string }[];
       fallback: WebMessageKey;
       brand?: boolean;
+      short?: WebMessageKey;
     }
   | {
       kind: "unavailable";
@@ -365,6 +359,7 @@ function requestRowsOf(source: {
 }
 
 type HoldRecord = {
+  id?: string;
   state: "held" | "expired";
   requestId: string;
   deadline: string;
@@ -397,6 +392,7 @@ const nmHold = (
   const nm = heldNotMe(v);
   return (
     nm && {
+      id: nm.hold.id,
       state: "held",
       requestId: nm.request.id,
       deadline: nm.hold.deadline,
@@ -414,6 +410,7 @@ const rowHold = (
 ): HoldRecord | undefined =>
   r.state === "open" && r.hold?.kind === "pick" && r.hold.state === "held"
     ? {
+        id: r.hold.id,
         state: "held",
         requestId: r.id,
         deadline: r.hold.deadline,
@@ -593,6 +590,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
+        left.held === right.held &&
         sameReversal(left.target, right.target) &&
         samePayload(left.preview, right.preview)
       );
@@ -603,6 +601,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.targetId === right.targetId &&
         Boolean(left.undo) === Boolean(right.undo) &&
         left.deadline === right.deadline &&
+        left.held === right.held &&
         samePayload(left.bound, right.bound) &&
         samePayload(left.fields, right.fields)
       );
@@ -645,7 +644,10 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
     !earlier.undo &&
     next.operation === earlier.operation &&
     next.targetId === earlier.targetId &&
-    samePayload(next.bound, earlier.bound)
+    samePayload(
+      { ...next.bound, preview: undefined },
+      { ...earlier.bound, preview: undefined },
+    )
   );
 }
 
@@ -1382,19 +1384,23 @@ export function InboxClient({
       until: number;
       undo: InboxDecisionBinding;
       deadline?: string;
+      holdId?: string;
     }
   >();
   const lapsed = new Map<string, Outcome>();
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
-    const serverHold =
+    const rawServerHold =
       row.hold?.kind === "pick" && row.hold.state === "held"
         ? row.hold
         : undefined;
-    const record = serverHold
-      ? holdOf(holds, row.id, serverHold.deadline)
-      : latestHold(row.id);
+    const serverRecord = rawServerHold
+      ? holdOf(holds, row.id, rawServerHold.deadline)
+      : undefined;
+    const serverHold =
+      serverRecord?.state === "undone" ? undefined : rawServerHold;
+    const record = serverHold ? serverRecord : latestHold(row.id);
     if (!record || record.state === "undone") continue;
     if (!serverHold && isPickEnded(row, record.deadline)) continue;
     const outcome: Outcome | undefined = serverHold
@@ -1414,6 +1420,7 @@ export function InboxClient({
       until: record.until,
       undo: binding,
       deadline: record.deadline,
+      holdId: record.id ?? serverHold?.id,
     });
   }
 
@@ -1848,6 +1855,10 @@ export function InboxClient({
             "fieldErrors" in response ? response.fieldErrors : undefined,
           fallback: "web.catchUp.inbox.saveFailed",
           brand: true,
+          short:
+            response.code === "request.preview_changed"
+              ? "web.catchUp.inbox.nothingApplied"
+              : undefined,
         };
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });
@@ -2007,6 +2018,7 @@ export function InboxClient({
     fields: Extract<InboxIntent, { kind: "decision" }>["fields"],
     undo?: boolean,
     deadline?: string,
+    held?: string,
   ) {
     const focusedMatches = focusedRequest?.row.id === subject.id;
     const row = focusedMatches
@@ -2032,6 +2044,7 @@ export function InboxClient({
       fields,
       undo,
       deadline,
+      ...(held !== undefined && { held }),
     };
   }
 
@@ -2229,7 +2242,20 @@ export function InboxClient({
       default:
         fields = { reason: raw };
     }
-    const intent = decisionIntent(subject, binding, fields);
+    const heldForDecision =
+      (binding.operation === "answer_request" &&
+        details?.pickedOptionId === undefined) ||
+      binding.operation === "decline_request"
+        ? heldEntries.get(subject.id)?.holdId
+        : undefined;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      fields,
+      undefined,
+      undefined,
+      heldForDecision,
+    );
     if (!intent) return;
     if (intent.operation === "confirm_goal") {
       const { request, bound } = intent;
@@ -2307,6 +2333,7 @@ export function InboxClient({
         const until = deadlineOf(hold);
         applied = { outcome, held: { until }, undo: binding };
         setHold(subject.id, hold.deadline, {
+          id: hold.id,
           state: "held",
           requestId: subject.id,
           deadline: hold.deadline,
@@ -2394,10 +2421,19 @@ export function InboxClient({
     next: Omit<Preview, "items" | "changed">,
     phase: "preview" | "confirm" | "hold" | "undo",
     items?: unknown[],
+    held?: string,
   ) {
     const { row, target, source, space } = next;
     return accept(
-      { kind: "not-me", source, target, space, phase, preview: items },
+      {
+        kind: "not-me",
+        source,
+        target,
+        space,
+        phase,
+        preview: items,
+        ...(held !== undefined && { held }),
+      },
       row,
       (result) => {
         if (result.kind === "preview" || result.kind === "preview-changed") {
@@ -2464,7 +2500,12 @@ export function InboxClient({
     ) {
       if (!scoped(subject, subject.id, listed.space?.id)) return;
       const { focus: src, target, space } = listed;
-      return reverse({ source: src, target, space, row: subject.id }, "undo");
+      return reverse(
+        { source: src, target, space, row: subject.id },
+        "undo",
+        undefined,
+        listed.id ?? target.hold.id,
+      );
     }
     const space =
       detail?.kind === "request"
@@ -2519,6 +2560,12 @@ export function InboxClient({
       exact.targetId !== binding.targetId
     )
       return;
+    const held =
+      undo && target.operation === "not_me_request" && target.state === "held"
+        ? active?.state === "held" && active.id
+          ? active.id
+          : target.hold.id
+        : undefined;
     return reverse(
       {
         source: readFocus(selected),
@@ -2531,6 +2578,8 @@ export function InboxClient({
         : target.operation === "not_me_request" && target.mode === "hold"
           ? "hold"
           : "preview",
+      undefined,
+      held,
     );
   }
 
@@ -2563,8 +2612,16 @@ export function InboxClient({
   }
 
   async function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
-    const deadline = heldEntries.get(subject.id)?.deadline;
-    const intent = decisionIntent(subject, binding, {}, true, deadline);
+    const entry = heldEntries.get(subject.id);
+    const deadline = entry?.deadline;
+    const intent = decisionIntent(
+      subject,
+      binding,
+      {},
+      true,
+      deadline,
+      entry?.holdId,
+    );
     if (!intent) throw new Error("The held choice is unavailable");
     const ok = await accept(intent, subject.id, () => {
       answeredHere.current.delete(subject.id);
@@ -2783,44 +2840,31 @@ export function InboxClient({
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
     : [];
+  const latestMoveIndex =
+    focusedRow &&
+    focusedRow.state === "open" &&
+    focusedRow.hand_offs.length > 0 &&
+    focusedRow.hand_offs.at(-1)?.not_me === null &&
+    movedReasonForRequest(t, true, focusedRow.hand_offs, reader) !== undefined
+      ? focusedRow.hand_offs.length - 1
+      : -1;
   const history =
     focusedRow &&
     [
-      ...focusedRow.hand_offs.map((entry) => {
-        const reason =
-          entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
-            ? t(
-                handOffReasonKeys[
-                  entry.reason as keyof typeof handOffReasonKeys
-                ],
-              )
-            : entry.reason;
-        const from = entry.from?.name;
-        const to = entry.to?.name;
-        const text =
-          from && to && reason
-            ? t("web.catchUp.inbox.handOffChangeReason", { from, to, reason })
-            : from && to
-              ? t("web.catchUp.inbox.handOffChange", { from, to })
-              : from && reason
-                ? t("web.catchUp.inbox.handOffFromReason", { from, reason })
-                : to && reason
-                  ? t("web.catchUp.inbox.handOffToReason", { to, reason })
-                  : ([from, to, reason].find(Boolean) ?? "");
-        return {
-          at: entry.at,
-          label:
-            entry.kind === "hand_off"
-              ? t("web.catchUp.inbox.handedOff")
-              : entry.kind === "reassigned"
-                ? t("web.catchUp.inbox.reassigned")
-                : t("web.catchUp.inbox.passedOn"),
-          actor: entry.by?.name,
-          text,
-          channel: undefined,
-          target: entry.not_me,
-        };
-      }),
+      ...focusedRow.hand_offs
+        .map((entry, index) => ({ entry, index }))
+        .filter(({ index }) => index !== latestMoveIndex)
+        .map(({ entry }) => {
+          const { label, actor, text } = handOffHistoryEntry(t, entry);
+          return {
+            at: entry.at,
+            label,
+            actor,
+            text,
+            channel: undefined,
+            target: entry.not_me,
+          };
+        }),
       ...(focusedRow.acknowledged
         ? [
             {
@@ -2989,10 +3033,16 @@ export function InboxClient({
     focusedRow.state !== "open"
       ? focusedRow.id
       : undefined;
+  const liveErrors = Object.entries(errorRows).filter(
+    ([id, text]) => id !== closed || text.intent !== "decision",
+  );
   const shownErrors = Object.fromEntries(
-    Object.entries(errorRows)
-      .filter(([id, text]) => id !== closed || text.intent !== "decision")
-      .map(([id, text]) => [id, showText(t, text)]),
+    liveErrors.map(([id, text]) => [id, showText(t, text)]),
+  );
+  const shortErrors = Object.fromEntries(
+    liveErrors.flatMap(([id, text]) =>
+      text.kind === "refusal" && text.short ? [[id, t(text.short)]] : [],
+    ),
   );
   const shownReceipt =
     receipt && (receipt.row !== closed || receipt.message.intent !== "decision")
@@ -3309,6 +3359,7 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      shortErrors={shortErrors}
       heldNotes={Object.fromEntries(
         Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
       )}

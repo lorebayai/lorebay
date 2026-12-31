@@ -74,3 +74,18 @@ export const taskUploadFailed: TaskFileAdding = {
     },
   ],
 };
+
+export const taskUploadReportUnknown: TaskFileAdding = {
+  ...taskUploadAddOnly,
+  onRetry: noop,
+  rows: [
+    {
+      key: "row-unknown",
+      name: "q4-board-update.pptx",
+      size: 4_200_000,
+      phase: "failed",
+      received: 4_200_000,
+      code: "report.unknown",
+    },
+  ],
+};

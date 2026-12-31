@@ -19,20 +19,60 @@ pub struct Model {
     pub number: i64,
     #[sea_orm(column_type = "Text", unique)]
     pub link_token: String,
-    pub task_id: Uuid,
+    pub task_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     pub author_person_id: Uuid,
     pub relayed_by_agent_id: Option<Uuid>,
     pub recipient_agent_id: Option<Uuid>,
+    pub recipient_pursuit_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub words: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub sent_at: DateTimeWithTimeZone,
     pub picked_up_at: Option<DateTimeWithTimeZone>,
+    pub withdrawn_at: Option<DateTimeWithTimeZone>,
+    pub read_back_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub read_back_line: Option<String>,
+    pub corrects_id: Option<Uuid>,
+    pub addressed_at: Option<DateTimeWithTimeZone>,
+    pub answering_agent_id: Option<Uuid>,
+    pub declined_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub addressed_by_kind: Option<String>,
+    pub addressed_by_id: Option<Uuid>,
+    pub addressed_by_number: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decline_reason: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_goal::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::GoalId)",
+        to = "(super::space_goal::Column::TenantId, super::space_goal::Column::SpaceId, super::space_goal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoal,
+    #[sea_orm(
+        belongs_to = "super::space_goal_pursuit::Entity",
+        from = "(Column::TenantId, Column::RecipientPursuitId)",
+        to = "(super::space_goal_pursuit::Column::TenantId, super::space_goal_pursuit::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceGoalPursuit,
+    #[sea_orm(
+        belongs_to = "Entity",
+        from = "(Column::TenantId, Column::CorrectsId)",
+        to = "(Column::TenantId, Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SelfRef,
     #[sea_orm(has_many = "super::space_member_suggestion_anchor::Entity")]
     SpaceMemberSuggestionAnchor,
     #[sea_orm(
@@ -51,6 +91,18 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTask,
+}
+
+impl Related<super::space_goal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoal.def()
+    }
+}
+
+impl Related<super::space_goal_pursuit::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPursuit.def()
+    }
 }
 
 impl Related<super::space_member_suggestion_anchor::Entity> for Entity {

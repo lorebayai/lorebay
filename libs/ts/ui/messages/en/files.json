@@ -103,6 +103,9 @@
     "you": "You",
     "namesAndYou": "{names} and you",
     "dateRange": "{start} to {end}",
+    "today": "today",
+    "cantOpenNotice": "{reporters} can't open this · {when}",
+    "cantOpenNoticeMultiple": "{reporters} can't open this · reported {when}",
     "notice": "<who></who> can't open this · reported {when}"
   },
   "storageBar": {

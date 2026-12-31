@@ -31,6 +31,8 @@ pub struct AdvancedTextsConfig {
     pub link: LinkTextsConfig,
     pub passage: Option<i64>,
     pub unit: Option<i64>,
+    pub search: Option<i64>,
+    pub cut: CutTextsConfig,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
@@ -39,6 +41,14 @@ pub struct AdvancedTextsConfig {
 pub struct LinkTextsConfig {
     pub address: Option<SizeText>,
     pub detail: Option<SizeText>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct CutTextsConfig {
+    pub title: Option<i64>,
+    pub label: Option<i64>,
 }
 
 /// Length limits applied after cleaning text, only when it changes.
@@ -79,6 +89,12 @@ pub struct TextSettings {
     pub passage: usize,
     #[builder(default = 32)]
     pub unit: usize,
+    #[builder(default = 200)]
+    pub search: usize,
+    #[builder(default = 200)]
+    pub cut_title: usize,
+    #[builder(default = 60)]
+    pub cut_label: usize,
 }
 
 impl Default for TextSettings {
@@ -90,8 +106,9 @@ impl Default for TextSettings {
 impl TextsConfig {
     pub fn check(&self, group: &mut Group<'_>) -> (TextSettings, Checked<usize>) {
         let mut settings = TextSettings::default();
+        let title = group.count("title", self.title, settings.title, 20..=1_000);
+        settings.title = title.value;
         group.counts([
-            ("title", self.title, &mut settings.title, 20..=1_000),
             ("note", self.note, &mut settings.note, 20..=100_000),
             (
                 "knowledge_entry",
@@ -103,6 +120,27 @@ impl TextsConfig {
         ]);
         let mut advanced = group.group("advanced");
         let name = self.check_advanced(&mut advanced, &mut settings);
+        advanced.counts([(
+            "search",
+            self.advanced.search,
+            &mut settings.search,
+            20..=1_000,
+        )]);
+        let mut cut = advanced.group("cut");
+        let cut_title = cut.count(
+            "title",
+            self.advanced.cut.title,
+            200.min(title.value),
+            20..=1_000,
+        );
+        cut.at_most(&cut_title, &title);
+        settings.cut_title = cut_title.value;
+        cut.counts([(
+            "label",
+            self.advanced.cut.label,
+            &mut settings.cut_label,
+            20..=1_000,
+        )]);
         (settings, name)
     }
 
@@ -199,5 +237,42 @@ impl TextsConfig {
             )
             .value;
         settings.link_detail = usize::try_from(detail).unwrap_or(settings.link_detail);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lorebay_config::Checks;
+
+    use super::TextsConfig;
+
+    #[test]
+    fn title_cut_follows_valid_title_limit() {
+        for (title, cut, expected) in [
+            (100, None, Some(100)),
+            (100, Some(101), None),
+            (400, Some(50), Some(50)),
+        ] {
+            let mut config = TextsConfig {
+                title: Some(title),
+                ..Default::default()
+            };
+            config.advanced.cut.title = cut;
+            let mut checks = Checks::new(Vec::new());
+            let settings = config.check(&mut checks.root().group("texts")).0;
+            match expected {
+                Some(expected) => {
+                    checks.finish().unwrap();
+                    assert_eq!(settings.cut_title, expected);
+                }
+                None => assert!(
+                    checks
+                        .finish()
+                        .unwrap_err()
+                        .to_string()
+                        .contains("texts.advanced.cut.title")
+                ),
+            }
+        }
     }
 }

@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::goals::{not_me_ack, not_me_goal};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -93,6 +94,37 @@ pub struct NotMe {
     pub hold: Option<Box<RequestHold>>,
 }
 
+pub(super) fn not_me_command(namespace: Uuid, space: Uuid, state: &NotMe) -> Option<String> {
+    if state.state != "available" {
+        return None;
+    }
+    let (kind, id, flag, selector) = match state.operation.as_str() {
+        "not_me_request" => (
+            "request",
+            &state.request.as_ref()?.id,
+            "decision",
+            state.decision.clone()?,
+        ),
+        "not_me_task" => (
+            "task",
+            &state.task.as_ref()?.task_id,
+            "decision",
+            state.decision.clone()?,
+        ),
+        "not_me_knowledge" => {
+            let (flag, selector) = match &state.mark {
+                Some(mark) => ("mark", mark.clone()),
+                None => ("version", state.version?.to_string()),
+            };
+            ("knowledge", &state.entry.as_ref()?.id, flag, selector)
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "lorebay {kind} not-me {id} --{flag} {selector} --space {namespace}/{space}"
+    ))
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct NotMeRequest {
     pub id: String,
@@ -145,16 +177,16 @@ impl Askers {
             }
         } else if let Some(task) = row.from_task_id {
             let task = self.tasks.get(&task);
-            let after_done = row.kind == "question"
+            let after_ending = row.kind == "question"
                 && task.is_some_and(|task| {
-                    task.state == "done"
+                    matches!(task.state.as_str(), "done" | "failed")
                         && (dismissed_question
                             || row
                                 .decided_at
                                 .zip(task.ended_at)
                                 .is_some_and(|(decided, ended)| decided > ended))
                 });
-            if !after_done
+            if !after_ending
                 && task.is_none_or(|task| {
                     // A returned task's new attempt did not ask what an earlier one was answered.
                     task.ended_at.is_some()
@@ -798,6 +830,7 @@ impl NotMeReadContext {
         }
         state.state = "held".into();
         state.hold = Some(Box::new(RequestHold {
+            id: pick.hold.id.to_string(),
             kind: pick.hold.kind.clone(),
             option: None,
             decision: state.decision.clone(),
@@ -978,6 +1011,7 @@ fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
         || matches!(
             operation,
             "accept_task"
+                | "ack_goal"
                 | "return_task"
                 | "decline_task"
                 | "confirm_goal"
@@ -1022,22 +1056,33 @@ async fn not_me_entries(
         .collect())
 }
 
-#[derive(Clone, Debug, serde::Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, serde::Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct NotMeRequestInput {
     #[serde(default)]
+    #[builder(default = None)]
     pub decision: Option<String>,
     #[serde(default)]
+    #[builder(default = None)]
     pub quote: Option<String>,
     /// From the web: count down before the decision is taken back, ten seconds unless the server sets another time.
     #[serde(default)]
+    #[builder(default = None)]
     pub hold: Option<bool>,
     /// From the web: keep the decision by ending the held Not me.
     #[serde(default)]
+    #[builder(default = None)]
     pub undo: Option<bool>,
+    /// The ID of the caller's held Not me this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
     #[serde(default)]
+    #[builder(default = None)]
     pub confirm: Option<bool>,
     #[serde(default)]
+    #[builder(default = None)]
     pub preview: Option<Vec<String>>,
 }
 
@@ -1073,13 +1118,24 @@ pub async fn not_me_request(
         ))
         .await;
     }
+    dispatch_not_me(write, caller, target, (&observed, &relay, step, input))
+        .boxed()
+        .await
+}
+
+async fn dispatch_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (observed, relay, step, input): (&request::Model, &relay::Model, NotMeStep, NotMeRequestInput),
+) -> Result<super::DecidedRequest, PersonRequestError> {
     if observed.kind == "goal_proposal"
         && matches!(relay.operation.as_str(), "approve_goal" | "decline_goal")
     {
         return Box::pin(super::goals::not_me_goal_proposal(
             write,
             caller,
-            (&observed, &relay, step, input),
+            (observed, relay, step, input),
         ))
         .await;
     }
@@ -1087,30 +1143,39 @@ pub async fn not_me_request(
         return Box::pin(super::goals::not_me_goal_change(
             write,
             caller,
-            (&observed, &relay, step, input),
+            (observed, relay, step, input),
         ))
         .await;
     }
     if observed.kind == "result" {
-        return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
+        return super::verdict_not_me::not_me_verdict(write, caller, target, (relay, step, input))
             .await;
     }
+    if relay.operation == "ack_goal" {
+        return Box::pin(not_me_ack(write, caller, target, (relay, step, input))).await;
+    }
     if relay.operation == "confirm_goal" {
-        return Box::pin(super::goals::not_me_goal(
+        return Box::pin(not_me_goal(write, caller, target, (relay, step, input))).await;
+    }
+    if observed.take_option_id.is_some() {
+        return not_me_offer(write, caller, target, (relay, step, input)).await;
+    }
+    if observed.kind != "knowledge" {
+        return not_me_decision(
             write,
             caller,
             target,
-            (&relay, step, input),
-        ))
+            (relay, step, input.quote, input.held.as_deref()),
+        )
         .await;
     }
-    if observed.take_option_id.is_some() {
-        return not_me_offer(write, caller, target, (&relay, step, input)).await;
-    }
-    if observed.kind != "knowledge" {
-        return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
-    }
-    not_me_proposal(write, caller, &observed, (&relay, step, input.quote)).await
+    not_me_proposal(
+        write,
+        caller,
+        observed,
+        (relay, step, input.quote, input.held.as_deref()),
+    )
+    .await
 }
 
 async fn selected_not_me(
@@ -1126,6 +1191,12 @@ async fn selected_not_me(
         .map(parse_decision_id)
         .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
+    if !caller.is_agent() && step != NotMeStep::Undo && decision.is_none() {
+        return Err(super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-decision-id"),
+        ));
+    }
     let relay = match decision {
         Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
         None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
@@ -1142,7 +1213,23 @@ fn not_me_step(
     if caller.is_agent() {
         caller.agent()?;
     }
+    if input
+        .held
+        .as_deref()
+        .is_some_and(|id| stored_id(id).is_none())
+    {
+        return Err(super::request_ask::invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
     let (hold, undo) = (input.hold == Some(true), input.undo == Some(true));
+    if hold && input.held.is_some() {
+        return Err(super::request_ask::invalid(
+            "held",
+            message!(messages, "core-validation-failed-hold-and-held"),
+        ));
+    }
     if !hold && !undo {
         return Ok(NotMeStep::Void);
     }
@@ -1173,10 +1260,11 @@ async fn not_me_proposal(
     write: &mut crate::Write<'_>,
     caller: &crate::Caller,
     observed: &request::Model,
-    (recorded, step, quote): (&relay::Model, NotMeStep, Option<String>),
+    (recorded, step, quote, held): (&relay::Model, NotMeStep, Option<String>, Option<&str>),
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let mut locked = lock_not_me_target(write, caller, observed, recorded).await?;
-    let hold = settle_for_not_me(write, &mut locked.parent, (recorded.id, step)).await?;
+    let hold =
+        settle_for_not_me(write, caller, &mut locked.parent, (recorded.id, step, held)).await?;
     if step == NotMeStep::Undo {
         return judge_undo(write, caller, &locked.parent, (hold, recorded)).await;
     }
@@ -1229,28 +1317,139 @@ async fn base_version_erased(
 }
 
 /// Settles a due hold, and takes back the one still counting on this decision for an Undo or a
-/// plain Not me.
+/// plain Not me when the caller's `held` precondition matches.
 async fn settle_for_not_me(
     write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
     row: &mut request::Model,
-    (decision, step): (Uuid, NotMeStep),
+    (decision, step, held): (Uuid, NotMeStep, Option<&str>),
 ) -> Result<Option<space_request_hold::Model>, PersonRequestError> {
-    let Some(hold) = RequestHoldRepository::builder()
+    let sent = held.and_then(stored_id);
+    if !caller.is_agent() && step == NotMeStep::Undo && sent.is_none() {
+        return Err(super::request_ask::invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    let person = stored_id(caller.person_id());
+    let repo = RequestHoldRepository::builder()
         .connection(write.transaction())
-        .build()
-        .active(row.id)
-        .await?
-    else {
+        .build();
+    let Some(hold) = repo.active(row.id).await? else {
+        return check_missing_not_me_hold(write, row, (step, sent, person)).await;
+    };
+    let own = !caller.is_agent() && hold.kind == "not_me" && Some(hold.holder_person_id) == person;
+    let action = not_me_hold_action(&hold, (decision, step, sent, own));
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let settled = settle_or_take_back_hold(write, row, now, action, hold).await?;
+    check_settled_not_me_hold(write, caller, row, (&settled, step, sent, own)).await?;
+    Ok(Some(settled))
+}
+
+fn not_me_hold_action(
+    hold: &space_request_hold::Model,
+    (decision, step, sent, own): (Uuid, NotMeStep, Option<Uuid>, bool),
+) -> HoldAction {
+    if step == NotMeStep::Hold || hold.decision_id != Some(decision) {
+        return HoldAction::Keep;
+    }
+    match sent {
+        Some(id) if own && hold.id == id => HoldAction::TakeBack,
+        Some(_) => HoldAction::Keep,
+        None if own && step == NotMeStep::Void => HoldAction::Keep,
+        None => HoldAction::TakeBack,
+    }
+}
+
+async fn check_missing_not_me_hold(
+    write: &crate::Write<'_>,
+    row: &request::Model,
+    (step, sent, person): (NotMeStep, Option<Uuid>, Option<Uuid>),
+) -> Result<Option<space_request_hold::Model>, PersonRequestError> {
+    let Some(id) = sent else {
         return Ok(None);
     };
-    let action = if step != NotMeStep::Hold && hold.decision_id == Some(decision) {
-        HoldAction::TakeBack
-    } else {
-        HoldAction::Keep
-    };
-    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    Ok(Some(
-        settle_or_take_back_hold(write, row, now, action, hold).await?,
+    if step == NotMeStep::Undo && has_settled_not_me_hold(write, row.id, id, person).await? {
+        return Ok(None);
+    }
+    Err(held_changed_none(row))
+}
+
+async fn check_settled_not_me_hold(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    row: &request::Model,
+    (settled, step, sent, own): (&space_request_hold::Model, NotMeStep, Option<Uuid>, bool),
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    match step {
+        NotMeStep::Hold if own && settled.state == "held" => Err(held_changed_not_me(row)),
+        NotMeStep::Void if own && settled.state == "held" => Err(held_changed_not_me(row)),
+        NotMeStep::Void
+            if sent
+                .is_some_and(|id| !(own && settled.id == id && settled.state == "taken_back")) =>
+        {
+            Err(if own && settled.state == "held" {
+                held_changed_not_me(row)
+            } else {
+                held_changed_none(row)
+            })
+        }
+        NotMeStep::Undo
+            if sent
+                .is_some_and(|id| !(own && settled.id == id && settled.state == "taken_back")) =>
+        {
+            let id = sent.unwrap_or_default();
+            if settled.state != "held"
+                && has_settled_not_me_hold(write, row.id, id, stored_id(caller.person_id())).await?
+            {
+                return Ok(());
+            }
+            Err(if own && settled.state == "held" {
+                held_changed_not_me(row)
+            } else {
+                held_changed_none(row)
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn has_settled_not_me_hold(
+    write: &crate::Write<'_>,
+    request_id: Uuid,
+    hold_id: Uuid,
+    person: Option<Uuid>,
+) -> Result<bool, PersonRequestError> {
+    Ok(RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_requests(&[request_id])
+        .await?
+        .into_iter()
+        .any(|hold| {
+            hold.id == hold_id
+                && hold.kind == "not_me"
+                && hold.state == "settled"
+                && Some(hold.holder_person_id) == person
+        }))
+}
+
+fn held_changed_not_me(row: &request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-not-me",
+        request = named_request(row, "the")
+    ))
+}
+
+fn held_changed_none(row: &request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-none",
+        request = named_request(row, "the")
     ))
 }
 
@@ -1386,11 +1585,11 @@ async fn not_me_decision(
     write: &mut crate::Write<'_>,
     caller: &crate::Caller,
     target: super::PersonRequestTarget<'_>,
-    (recorded, step, quote): (&relay::Model, NotMeStep, Option<String>),
+    (recorded, step, quote, held): (&relay::Model, NotMeStep, Option<String>, Option<&str>),
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let (mut row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
-    let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
+    let hold = settle_for_not_me(write, caller, &mut row, (recorded.id, step, held)).await?;
     if step == NotMeStep::Undo {
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
@@ -1881,7 +2080,7 @@ pub(super) async fn locked_relay(
     request: Uuid,
     observed: &relay::Model,
 ) -> Result<relay::Model, PersonRequestError> {
-    RequestRelayRepository::builder()
+    let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
         .locked(request, observed.id)
@@ -1889,9 +2088,15 @@ pub(super) async fn locked_relay(
         .filter(|row| {
             row.person_id == observed.person_id
                 && Some(row.person_id) == stored_id(caller.person_id())
-                && row.voided_at.is_none()
         })
-        .ok_or(PersonRequestError::NotFound)
+        .ok_or(PersonRequestError::NotFound)?;
+    if relay.voided_at.is_some() {
+        return Err(PersonRequestError::AlreadyDecided(message!(
+            messages,
+            "request-already-decided"
+        )));
+    }
+    Ok(relay)
 }
 
 /// What a decision is called where Not me names it.
@@ -2199,6 +2404,7 @@ async fn reopen_request(
         .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
+    super::goals::stale_reopened_gate(write, &mut row).await?;
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {

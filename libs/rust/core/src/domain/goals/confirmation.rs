@@ -448,6 +448,7 @@ pub(super) fn view(
                     .unwrap_or_default(),
             },
             needs: None,
+            seen: None,
             kind: request_wire_kind(request).into(),
             waits_on: words::person(names, request.waits_on.unwrap_or(goal.owner_person_id))?,
             since: words::api_time(request.created_at),
@@ -773,7 +774,7 @@ async fn is_standing_setter(
     Ok(GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?
         .iter()
         .any(|latest| {
@@ -1092,7 +1093,7 @@ pub(super) async fn not_yet_stands(
     let findings = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .latest_by_wording(goal)
+        .latest_by_wording(goal, None)
         .await?;
     Ok(!findings.iter().any(|finding| finding.created_at > at))
 }
@@ -1271,6 +1272,7 @@ fn achievement_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: Some(goal.id),
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -1306,6 +1308,8 @@ fn achievement_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         host_kind: None,
         host_target: None,
         host_target_kind: None,

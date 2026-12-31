@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer, TenantError};
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, IDEMPOTENCY_IN_PROGRESS,
-    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
-    SERVER_INTERNAL, VALIDATION_FAILED,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
+    NOT_FOUND_GENERIC, SERVER_INTERNAL, VALIDATION_FAILED,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Secret;
@@ -172,6 +172,7 @@ impl SetupLinkError {
             Self::Idempotency(IdempotencyError::InProgress) => IDEMPOTENCY_IN_PROGRESS.code,
             Self::Idempotency(IdempotencyError::KeyExpired(_)) => IDEMPOTENCY_KEY_EXPIRED.code,
             Self::Idempotency(IdempotencyError::KeyReused) => IDEMPOTENCY_KEY_REUSED.code,
+            Self::Idempotency(IdempotencyError::NotRecorded) => IDEMPOTENCY_NOT_RECORDED.code,
             Self::Idempotency(IdempotencyError::Database(_)) | Self::Internal(_) => {
                 SERVER_INTERNAL.code
             }

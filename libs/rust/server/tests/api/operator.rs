@@ -70,6 +70,8 @@ const CLI_HASH: &str = "cli-refresh-hash-must-not-export";
 const AGENT_HASH: &str = "agent-refresh-hash-must-not-export";
 const SESSION_HASH: &str = "session-refresh-hash-must-not-export";
 
+mod message;
+
 #[tokio::test]
 async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -> Result<()> {
     let mut fixture = Fixture::new().await;
@@ -1031,7 +1033,7 @@ async fn latest_close_act(db: &Database, account: Uuid) -> Result<lorebay_auth::
         .await?
         .into_iter()
         .rev()
-        .find(|a| a.account_id == account && a.command == "account_close")
+        .find(|a| a.account_id == Some(account) && a.command == "account_close")
         .context("missing account_close act")
 }
 
@@ -1178,7 +1180,7 @@ async fn assert_postgres_close_race(auth: &AuthState, clock: &TestClock) -> Resu
     let count = list_operator_acts(&auth.database)
         .await?
         .into_iter()
-        .filter(|act| act.account_id == carol && act.command == "account_close")
+        .filter(|act| act.account_id == Some(carol) && act.command == "account_close")
         .count();
     assert_eq!(count, 1);
     Ok(())
@@ -1733,4 +1735,187 @@ async fn session_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Resu
         .await
         .map_err(|error| anyhow::anyhow!("session refused: {error:?}"))?
         .library_caller())
+}
+
+#[tokio::test]
+async fn org_owner_finish_refused_early_and_after_admin_sign_in() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.org.bootstrap = false;
+    cfg.help_email = Some("help@example.com".to_owned());
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    configure_security_email(&mut cfg, &stub)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let (org, target) = seed_org_owner(&auth).await?;
+    run_cmd_clock(cfg.clone(), owner_cmd(org, target)?, &clock).await?;
+    let act = owner_act(&auth, org).await?;
+    let mails = stub.wait_for_messages(2, Duration::from_secs(60)).await?;
+    for address in ["alice@example.com", "bob@example.com"] {
+        assert!(mails.iter().any(|mail| mail.to.as_deref() == Some(address)));
+    }
+    let early = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "early"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{early:#}").contains("wait"), "{early:#}");
+    let _bob = browser_session(internal, "bob@example.com").await;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    let used = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "elapsed"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{used:#}").contains("used"), "{used:#}");
+    serving.abort();
+    let _ = serving.await;
+    let listed = run_act_list(&fixture, &cfg)?;
+    for expected in ["waiting org_owner", "by=ops", REASON, &format!("org={org}")] {
+        assert!(listed.contains(expected), "{listed}");
+    }
+    fixture.close().await;
+    Ok(())
+}
+
+fn owner_cmd(org: Uuid, account: Uuid) -> Result<ServerCommand> {
+    Ok(ServerCommand::try_parse_from([
+        "lorebayd",
+        "org",
+        "owner",
+        &org.to_string(),
+        &account.to_string(),
+        "--by",
+        "ops",
+        "--reason",
+        REASON,
+        "--proof",
+        "prior contract",
+        "--proof",
+        "phone verification",
+    ])?)
+}
+
+async fn seed_org_owner(auth: &AuthState) -> Result<(Uuid, Uuid)> {
+    let target = create_db_account(auth, "alice", "alice@example.com").await?;
+    let admin = create_db_account(auth, "bob", "bob@example.com").await?;
+    let created = create_org(
+        auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Acme".to_owned(),
+                TenantSlug::try_from("acme".to_owned())?,
+            )?)
+            .creator(admin)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    Ok((Uuid::parse_str(&created.tenant.id)?, target))
+}
+
+async fn owner_act(auth: &AuthState, org: Uuid) -> Result<Uuid> {
+    list_operator_acts(&auth.database)
+        .await?
+        .into_iter()
+        .find(|act| act.command == "org_owner" && act.tenant_id == Some(org))
+        .map(|act| act.id)
+        .with_context(|| format!("missing owner act for {org}"))
+}
+
+#[tokio::test]
+async fn org_owner_finish_makes_account_admin_and_tells_admins() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.org.bootstrap = false;
+    cfg.help_email = Some("help@example.com".to_owned());
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    configure_security_email(&mut cfg, &stub)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let (org, target) = seed_org_owner(&auth).await?;
+    run_cmd_clock(cfg.clone(), owner_cmd(org, target)?, &clock).await?;
+    let act = owner_act(&auth, org).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(act, "finisher", "elapsed"), &clock).await?;
+    let token = browser_session(internal, "alice@example.com").await;
+    let body: Value = Client::new()
+        .get(format!("http://{internal}/v1/namespaces/acme/people"))
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        body["items"]
+            .as_array()
+            .context("missing people")?
+            .iter()
+            .any(|person| person["username"] == "alice" && person["role"] == "admin"),
+        "{body}"
+    );
+    let mails = stub.wait_for_messages(3, Duration::from_secs(60)).await?;
+    assert_eq!(
+        mails.last().and_then(|mail| mail.to.as_deref()),
+        Some("bob@example.com")
+    );
+    assert!(
+        mails
+            .last()
+            .and_then(|mail| mail.text.as_deref())
+            .context("missing done mail")?
+            .contains("gave Acme a new admin")
+    );
+    serving.abort();
+    let _ = serving.await;
+    let listed = run_act_list(&fixture, &cfg)?;
+    assert!(listed.contains("finished org_owner"), "{listed}");
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn org_owner_finish_refused_when_admin_not_mailed() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.org.bootstrap = false;
+    cfg.help_email = Some("help@example.com".to_owned());
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    configure_security_email(&mut cfg, &stub)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let (org, target) = seed_org_owner(&auth).await?;
+    let token = browser_session(internal, "bob@example.com").await;
+    let caller = session_caller(&auth, &token, "acme").await?;
+    let admin = create_db_account(&auth, "carol", "carol@example.com").await?;
+    run_cmd_clock(cfg.clone(), owner_cmd(org, target)?, &clock).await?;
+    let act = owner_act(&auth, org).await?;
+    add_org_person(
+        &auth,
+        OrgPersonJoin::builder()
+            .tenant_id(org)
+            .actor_account_id(account_id(&auth, "bob").await?)
+            .target_account_id(admin)
+            .username("carol")
+            .name("Carol")
+            .role(OrgRole::Admin)
+            .caller(caller)
+            .build(),
+    )
+    .await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    let err = run_cmd_clock(cfg, finish_cmd(act, "ops", "elapsed"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("not mailed"), "{err:#}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
 }

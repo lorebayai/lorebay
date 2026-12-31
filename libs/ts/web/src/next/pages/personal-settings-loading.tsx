@@ -25,7 +25,7 @@ export default function PersonalSettingsLoadingPage() {
         switch (routeId) {
           case "settings":
           case "settings_profile":
-            return <ProfileLoading rows={compact ? 3 : 4} />;
+            return <ProfileLoading rows={compact ? 4 : 5} />;
           case "settings_security":
             return (
               <AccountSkeleton

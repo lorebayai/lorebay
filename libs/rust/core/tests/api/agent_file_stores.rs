@@ -67,6 +67,7 @@ mod office_extract;
 mod previews;
 mod restore;
 pub(crate) mod support;
+mod trim;
 
 const MIB: usize = 1024 * 1024;
 
@@ -128,6 +129,29 @@ async fn search_files_finds_visible_text_and_omits_hidden_runs() {
         let hidden = search(&state, &fixture.person, "secretmarker").await;
         assert!(hidden.items.is_empty());
         assert!(hidden.matches.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_matches_literal_sql_wildcards() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Wildcard text").await;
+        uploaded_named(store, &task, "plain.txt", b"growth 100X and fooAbar").await;
+        let exact =
+            uploaded_named(store, &task, "symbols.txt", b"growth 100% and foo_bar a\\b").await;
+        let state = indexed_search_state(store, 2).await;
+        for needle in ["100%", "foo_bar", "a\\b"] {
+            let page = search(&state, &fixture.person, needle).await;
+            assert_eq!(page.matches.len(), 1, "{needle}");
+            assert_eq!(page.matches[0].count, 1, "{needle}");
+            assert_eq!(
+                page.items[0].files[0].file.file.id, exact.file_id,
+                "{needle}"
+            );
+        }
     })
     .await;
 }
@@ -710,7 +734,7 @@ pub(super) async fn run_jobs(
     run_jobs_with(store, job_parts(store, state), jobs).await
 }
 
-fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
+pub(super) fn job_parts(store: &StoreFixture, state: &LibraryState) -> Parts {
     let mut parts = Parts::default();
     parts.insert(state.clone());
     parts.insert(state.settings().core.clone());
@@ -2219,6 +2243,52 @@ async fn search_files_marks_older_agent_version_declined_after_restore() {
         assert_eq!(page.items.len(), 1);
         let hit = &page.items[0].files[0];
         assert_eq!(hit.found.version, Some(2));
+        assert_eq!(hit.found.state, Some(FileVersionState::Declined));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn search_files_marks_declined_link_hit() {
+    with_local_blob_stores(async |store| {
+        use lorebay_core::{DeclineTaskInput, FileVersionState, TaskDeclineReason, decline_task};
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let task = fixture.task("Declined link work").await;
+        let input = NewAgentFileLink::builder()
+            .address(
+                LinkAddress::try_from("https://declined.example.test/brief".to_owned()).unwrap(),
+            )
+            .title(LinkText::try_from("Declined checklist".to_owned()).unwrap())
+            .summary(AgentFileSummary::try_from("Declined link summary".to_owned()).unwrap())
+            .build();
+        let linked = fixture
+            .state
+            .run_write(async |write| {
+                link_agent_file(write, &fixture.agent, target(&task), input).await
+            })
+            .await
+            .unwrap();
+        finish_for_review(fixture, &task).await;
+        let person = signed_in_person(fixture);
+        let decline = DeclineTaskInput::builder()
+            .version(1)
+            .reason(TaskDeclineReason::NotNeeded)
+            .build();
+        fixture
+            .state
+            .run_write(async |write| decline_task(write, &person, target(&task), decline).await)
+            .await
+            .unwrap();
+        let state = fixture.state_with(Gates {
+            surfaces: vec![FILE_SEARCH_SURFACE],
+            ..Default::default()
+        });
+        let page = search(&state, &person, "Declined checklist").await;
+        assert_eq!(page.items.len(), 1);
+        let hit = &page.items[0].files[0];
+        assert_eq!(hit.file.file.id, linked.file.id);
+        assert_eq!(hit.file.file.state, Some(FileVersionState::Declined));
         assert_eq!(hit.found.state, Some(FileVersionState::Declined));
     })
     .await;

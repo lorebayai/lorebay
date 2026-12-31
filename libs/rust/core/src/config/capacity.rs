@@ -10,6 +10,7 @@ use crate::Settings;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub trim: Option<DurationText>,
     pub lapse_batch: Option<i64>,
     pub export_batch: Option<i64>,
     pub export_index_batch: Option<i64>,
@@ -53,6 +54,8 @@ pub struct CapacityConfig {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Paces {
+    #[builder(default = Duration::from_secs(1))]
+    pub trim: Duration,
     #[builder(default = Duration::from_secs(15))]
     pub task_times: Duration,
     #[builder(default = Duration::from_secs(15))]
@@ -151,6 +154,12 @@ const EXPORTS_AT_ONCE_MAX: usize = 16;
 impl CapacityConfig {
     fn check_paces(&self, advanced: &mut Group<'_>, settings: &mut Settings) -> Checked<Duration> {
         advanced.group("paces").durations([
+            (
+                "trim",
+                self.trim.as_ref(),
+                &mut settings.paces.trim,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
             (
                 "task_times",
                 self.task_times.as_ref(),

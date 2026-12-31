@@ -1,6 +1,7 @@
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { expect, within } from "storybook/test";
+import { focusedPassedOnQuestion } from "../../../../sample/focused-request";
 import {
   handoffSupportRecipient as first,
   handoffOperationsRecipient as second,
@@ -221,4 +222,22 @@ export const HandOffRecipientIdentity: Story = {
     );
     await expect(canvas.getByRole("textbox", { name: "Why" })).toHaveValue("");
   },
+};
+
+export const PassedOnAfterDeparture: Story = {
+  name: "Passed on after departure",
+  args: {
+    state: "default",
+    request: { movedReason: focusedPassedOnQuestion.movedReason },
+  },
+};
+
+export const PassedOnAfterDeparturePhone: Story = {
+  name: "Passed on after departure on a phone",
+  args: {
+    state: "default",
+    phone: true,
+    request: { movedReason: focusedPassedOnQuestion.movedReason },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

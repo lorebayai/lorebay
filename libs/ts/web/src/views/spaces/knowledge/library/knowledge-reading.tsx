@@ -4,10 +4,16 @@ import {
   markdownLinks,
   resolveMarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
+import {
+  Reading,
+  type ReadingDetailRow,
+  type ReadingFixAction,
+} from "@lorebay/ui/reading";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
-import { Reading } from "@lorebay/ui/reading";
 import {
+  availableMarkNotMe,
+  displayCalendarDate,
   displayDate,
   entryFlag,
   knowledgeBacklinks,
@@ -32,9 +38,17 @@ export function KnowledgeReading({
   phone,
   activity,
   canFix,
+  canEdit = false,
+  canWrite = false,
+  liveEntry = true,
+  role,
   onEntry,
   onAction,
   onFix,
+  onMarkUpToDate,
+  onReviewDate,
+  onNotMeMark,
+  markPending = false,
   waiting,
   baseHref,
   destination,
@@ -52,9 +66,17 @@ export function KnowledgeReading({
   phone: boolean;
   activity: boolean;
   canFix: boolean;
+  canEdit?: boolean;
+  canWrite?: boolean;
+  liveEntry?: boolean;
+  role?: "owner" | "admin" | "contributor" | "viewer" | null;
   onEntry: (id: string) => void;
   onAction: (action: string) => void;
   onFix: (entry: Entry) => void;
+  onMarkUpToDate?: (entry: Entry) => void;
+  onReviewDate?: (entry: Entry) => void;
+  onNotMeMark?: (entry: Entry, mark: string) => void;
+  markPending?: boolean;
   waiting?: Waiting;
   baseHref: string;
   destination: { base: string; navigation: RouteNavigation };
@@ -118,34 +140,101 @@ export function KnowledgeReading({
     entryId: entryId && visibleIds.has(entryId) ? entryId : undefined,
   }));
   const approved = entry.approver;
-  const flag = entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const isLive = liveEntry && !entry.proposed && !entry.removed;
+  const canMarkNow = isLive && canWrite && entry.canMark === true;
+  const showOwnPartyNote =
+    isLive && canWrite && role === "contributor" && entry.canMark === false;
+  const canSetReviewDate =
+    isLive && canWrite && (role === "owner" || role === "admin");
+  const notMeMark = isLive && canWrite ? availableMarkNotMe(entry) : undefined;
+  const serverFlags = entry.flags;
+  const waitingFlag = serverFlags?.find(
+    ({ flag }) => flag === "change_waiting",
+  );
+  const showChangeWaiting =
+    !entry.proposed &&
+    (entry.changeWaiting ??
+      (Boolean(entry.waitingChanges) || Boolean(waitingFlag)));
+  const changeWaitingText =
+    showChangeWaiting && waitingFlag
+      ? t("web.library.reading.changeWaitingCount", {
+          count: waitingFlag.count ?? 1,
+        })
+      : undefined;
+  const hasWaitingPrimary = Boolean(showChangeWaiting && changeLink);
+
+  const serverBroken = serverFlags?.find(({ flag }) => flag === "broken_link");
+  const serverReviewDue = Boolean(
+    serverFlags?.some(({ flag }) => flag === "review_date_passed"),
+  );
+  const fallbackFlag = serverFlags
+    ? undefined
+    : entryFlag({ ...entry, linksTo: outgoing }, asOf);
+  const hasBrokenLinks =
+    Boolean(serverBroken) || fallbackFlag === "broken-links";
+  const hasReviewDue =
+    !hasBrokenLinks && (serverReviewDue || fallbackFlag === "review-due");
   const broken =
-    entry.brokenLinkCount ?? outgoing.filter(({ entryId }) => !entryId).length;
-  const fix = flag
-    ? {
-        text:
-          flag === "broken-links"
-            ? t("web.library.reading.linksBroken", { count: broken })
-            : t("web.library.reading.reviewDatePassed", {
-                hasDate: entry.reviewBy ? "yes" : "no",
-                date: entry.reviewBy
-                  ? displayDate(locale, entry.reviewBy).replaceAll(
-                      " ",
-                      "\u00a0",
-                    )
-                  : "",
-              }),
-        action:
-          flag === "broken-links"
-            ? t("web.library.reading.fixLinks")
-            : t("web.library.reading.markUpToDate"),
-        onFix: canFix
-          ? () => {
-              onFix({ ...entry, flag });
-            }
-          : undefined,
+    serverBroken?.count ??
+    entry.brokenLinkCount ??
+    outgoing.filter(({ entryId }) => !entryId).length;
+
+  let fix:
+    | {
+        text: string;
+        actions?: readonly ReadingFixAction[];
       }
-    : undefined;
+    | undefined;
+  if (hasBrokenLinks) {
+    fix = {
+      text: t("web.library.reading.linksBroken", { count: broken }),
+      actions: canFix
+        ? [
+            {
+              label: t("web.library.reading.fixLinks"),
+              variant: hasWaitingPrimary ? "secondary" : "primary",
+              onClick: () => {
+                onFix({ ...entry, flag: "broken-links" });
+              },
+            },
+          ]
+        : undefined,
+    };
+  } else if (hasReviewDue) {
+    const actions: ReadingFixAction[] = [];
+    if (canEdit && canWrite && isLive) {
+      actions.push({
+        label: t("web.library.reading.editEntry"),
+        variant: "secondary",
+        onClick: () => {
+          onAction("/edit");
+        },
+      });
+    }
+    if (canMarkNow && onMarkUpToDate) {
+      actions.push({
+        label: t("web.library.reading.markUpToDate"),
+        variant: hasWaitingPrimary ? "secondary" : "primary",
+        disabled: markPending,
+        onClick: () => {
+          onMarkUpToDate(entry);
+        },
+      });
+    } else if (!canMarkNow && !showOwnPartyNote && canFix && !canEdit) {
+      actions.push({
+        label: t("web.library.reading.markUpToDate"),
+        variant: hasWaitingPrimary ? "secondary" : "primary",
+        onClick: () => {
+          onFix({ ...entry, flag: "review-due" });
+        },
+      });
+    }
+    fix = {
+      text: t("web.library.reading.isStillRight"),
+      actions: actions.length > 0 ? actions : undefined,
+    };
+  }
+
   const summary =
     entry.proposed && entry.summary === entry.body ? undefined : entry.summary;
   const attachment = attachmentHref ? entry.attachment : undefined;
@@ -161,6 +250,62 @@ export function KnowledgeReading({
           date: displayDate(locale, entry.putBack.date),
         })
     : undefined;
+  const markedLabel = t("web.library.provenance.markedUpToDateBy");
+  const provenanceRows = provenanceFor(t, locale, entry, putBack).map((row) =>
+    row.label === markedLabel && notMeMark && onNotMeMark
+      ? {
+          ...row,
+          action: {
+            label: t("web.library.reading.notMe"),
+            onClick: () => {
+              onNotMeMark(entry, notMeMark);
+            },
+          },
+        }
+      : row,
+  );
+  const detailRows: ReadingDetailRow[] = [];
+  if (entry.reviewBy || canSetReviewDate) {
+    detailRows.push({
+      label: t("web.library.reading.reviewDateLabel"),
+      value: entry.reviewBy
+        ? displayCalendarDate(locale, entry.reviewBy, true)
+        : t("web.library.reading.noReviewDate"),
+      action:
+        canSetReviewDate && onReviewDate
+          ? {
+              label: entry.reviewBy
+                ? t("web.library.reading.changeReviewDate")
+                : t("web.library.reading.setReviewDateAction"),
+              onClick: () => {
+                onReviewDate(entry);
+              },
+            }
+          : undefined,
+    });
+  }
+  if (entry.agentReads && entry.agentReads.reads > 0) {
+    detailRows.push({
+      label: t("web.library.reading.agentReadsLabel"),
+      value: t("web.library.reading.agentReadsValue", {
+        reads: entry.agentReads.reads,
+        tasks: entry.agentReads.tasks,
+        days: entry.agentReads.days,
+      }),
+    });
+  }
+  if (entry.version !== undefined) {
+    detailRows.push({
+      label: t("web.library.reading.versionLabel"),
+      value: format.number(entry.version),
+    });
+  }
+  if (entry.key) {
+    detailRows.push({
+      label: t("web.library.reading.keyLabel"),
+      value: <bdi>{entry.key}</bdi>,
+    });
+  }
   return (
     <Reading
       id={entry.id}
@@ -195,7 +340,7 @@ export function KnowledgeReading({
           date: displayDate(locale, approved.isoDate ?? approved.date),
         },
         putBack,
-        provenance: provenanceFor(t, locale, entry, putBack),
+        provenance: provenanceRows,
         defaultProvenanceOpen: provenanceOpen,
         activity:
           activity && !entry.proposed
@@ -220,38 +365,15 @@ export function KnowledgeReading({
               onAction("/history");
             }
       }
-      details={
-        <>
-          {entry.agentReads && (
-            <p>
-              {t("web.library.reading.readsDetails", {
-                reads: format.number(entry.agentReads.reads),
-                tasks: format.number(entry.agentReads.tasks),
-                days: format.number(entry.agentReads.days),
-              })}
-            </p>
-          )}
-          {entry.version !== undefined && (
-            <p>
-              {t("web.library.reading.viewedVersion", {
-                version: format.number(entry.version),
-              })}
-            </p>
-          )}
-          {entry.key && (
-            <p>
-              <bdi>{entry.key}</bdi>
-            </p>
-          )}
-        </>
+      detailRows={detailRows.length > 0 ? detailRows : undefined}
+      detailsNote={
+        showOwnPartyNote ? t("web.library.reading.ownPartyRefusal") : undefined
       }
       entries={markdown}
       rule={entry.rule && !entry.proposed}
       spaceName={spaceName}
-      changeWaiting={
-        !entry.proposed &&
-        (entry.changeWaiting ?? Boolean(entry.waitingChanges))
-      }
+      changeWaiting={showChangeWaiting}
+      changeWaitingText={changeWaitingText}
       changeLink={
         changeLink && { label: changeLink.label, href: changeLink.href }
       }
