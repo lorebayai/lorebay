@@ -488,7 +488,7 @@ export function EntryEditor({
         .filter(({ id, proposed, canonicalPath }) => {
           if (proposed) return false;
           if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPaths(canonicalPath, draft.folderPath);
+            return sameFolderPaths(canonicalPath, draft.folderPath, true);
           }
           return folderOf(id) === draft.folder;
         })

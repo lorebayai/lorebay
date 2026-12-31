@@ -995,7 +995,7 @@ export function FocusedReview({
       folders: context.folders,
     });
   const editInPage =
-    actionable && onEditFirst && current.editable
+    actionable && !decisionsSuspended && onEditFirst && current.editable
       ? () => {
           onEditFirst(current.id);
         }
