@@ -2,7 +2,7 @@ const shortNameLimit = 40;
 const trailingPunctuation = /[.!?,;:。！？、，；：]+$/u;
 
 export function deriveGoalShortName(outcome: string): string {
-  const text = outcome.trim();
+  const text = outcome.trim().replace(/\s+/gu, " ");
   const sentence = text.split(/[.!?](?=\s|$)|[。！？]/u, 1)[0] ?? "";
   const name = sentence.trimEnd().replace(trailingPunctuation, "") || text;
   const characters = Array.from(name);

@@ -659,6 +659,10 @@ export function GoalSetupView({
   }
 
   function editName() {
+    if (editingName) {
+      finishNameEdit();
+      return;
+    }
     setEditingName(true);
     requestAnimationFrame(() => nameRef.current?.focus());
   }
@@ -701,7 +705,7 @@ export function GoalSetupView({
       : t("web.goals.setup.chooseDueDate");
   const canRepeat = allowRepeating && !requireFutureDue;
   const nameEditor = (
-    <div className={css.field}>
+    <div className={`${css.field} ${layout.nameEditor}`}>
       <Input
         ref={nameRef}
         aria-label={t("web.goals.setup.titleLabel")}
@@ -710,7 +714,6 @@ export function GoalSetupView({
           setNameOverride(value);
           clearField("name");
         }}
-        onBlur={finishNameEdit}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
@@ -733,6 +736,7 @@ export function GoalSetupView({
       label={t("web.goals.setup.editShortName")}
       type="button"
       data-edit-short-name=""
+      aria-expanded={editingName}
       onClick={editName}
       disabled={pending}
     />
@@ -1070,6 +1074,7 @@ export function GoalSetupView({
               <IconButton
                 icon={ArrowLeft}
                 label={t("web.goals.setup.back")}
+                className={layout.back}
                 type="button"
                 disabled={pending}
                 onClick={
@@ -1127,12 +1132,11 @@ export function GoalSetupView({
               </div>
             )}
             {phoneDetails && editingName && nameEditor}
-            {!phone &&
-              (name || editingName) &&
-              (editingName ? (
-                nameEditor
-              ) : (
-                <div className={layout.shortName}>
+            {!phone && (name || editingName) && (
+              <div className={layout.shortName}>
+                {editingName ? (
+                  nameEditor
+                ) : (
                   <span>
                     {t.rich("web.goals.setup.shortNameDisplay", {
                       value: name,
@@ -1143,9 +1147,10 @@ export function GoalSetupView({
                       ),
                     })}
                   </span>
-                  {editNameButton}
-                </div>
-              ))}
+                )}
+                {editNameButton}
+              </div>
+            )}
             {!outcomeStep && (
               <>
                 <fieldset className={css.fields}>
@@ -1295,12 +1300,12 @@ export function GoalSetupView({
             )}
           </form>
         </DialogBody>
+        {submitError && (
+          <p className={layout.submitError} role="alert">
+            {submitError}
+          </p>
+        )}
         <DialogFooter className={layout.footer}>
-          {submitError && (
-            <p className={css.error} role="alert">
-              {submitError}
-            </p>
-          )}
           {!phone && (
             <Button
               type="button"

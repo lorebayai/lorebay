@@ -5,15 +5,15 @@
 
 .dialog > .header[data-slot] {
   grid-template-columns: minmax(0, 1fr);
+  border-block-end: 0;
 }
 
 .dialog[data-layout="divided"] > .header[data-slot] {
-  border-block-end: 0;
   padding-block-end: 0;
 }
 
 .titleRow {
-  display: grid;
+  display: flex;
   align-items: center;
   gap: var(--space-xs);
 }
@@ -38,10 +38,17 @@
 .shortName {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--space-2xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.shortName > :first-child {
+  min-inline-size: 0;
+}
+
+.shortName > .nameEditor {
+  flex: 1;
 }
 
 .shortName strong {
@@ -49,6 +56,9 @@
 }
 
 .addCheck {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+
   justify-self: start;
   margin-inline-start: calc(-1 * var(--button-padding));
 }
@@ -91,14 +101,27 @@
   color: var(--color-on-surface-muted);
 }
 
-.dialog[data-layout="divided"] > .goalForm:not([data-overflowing]) + .footer {
-  border-block-start: 0;
-  padding-block-start: 0;
+.dialog[data-layout="divided"] > .goalForm {
+  padding-block-end: var(--space-xs);
 }
 
-.footer > [role="alert"] {
-  flex-basis: 100%;
+.dialog > .goalForm:not([data-overflowing]) + .footer,
+.dialog[data-layout] > .submitError + .footer {
+  border-block-start-color: transparent;
+}
+
+.submitError {
+  flex-shrink: 0;
   margin: 0;
+  border-block-start: var(--space-border) solid transparent;
+  padding: var(--space-sm) var(--dialog-section-right) 0
+    var(--dialog-section-left);
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.goalForm[data-overflowing] + .submitError {
+  border-block-start-color: var(--color-outline-subtle);
 }
 
 .dialog[data-layout="full"] {
@@ -106,18 +129,23 @@
   background: var(--color-surface);
 }
 
-.dialog[data-layout="full"] .titleRow {
-  grid-template-columns:
-    var(--space-target-touch) minmax(0, 1fr)
-    var(--space-target-touch);
+.back {
+  margin-inline-start: calc(-1 * var(--space-2xs));
 }
 
 .dialog[data-layout="full"] .title {
   display: -webkit-box;
+  flex: 1;
+  min-inline-size: 0;
   overflow: hidden;
   text-align: start;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.dialog[data-layout="full"] .addCheck {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-md);
 }
 
 .dialog[data-layout="full"] .question {
