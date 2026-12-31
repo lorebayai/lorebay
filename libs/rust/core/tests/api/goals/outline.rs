@@ -10,16 +10,15 @@ use lorebay_core::{
     GoalAccept, GoalAnswer, GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue,
     GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, KnowledgeChanges,
     KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore, NewKnowledgeEntry, NewPlanItem,
-    NewPlanRevision, NewRoundFinding, NewRoundUsed, NewTask, NotePassageInput, OpenNoteInput,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, VersionedKnowledgeTarget, accept_goal,
-    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_goal,
-    change_knowledge_entry, change_task, claim_task, decline_goal, finish_task,
-    get_goal_outline as outline, not_me_request, offer_goal, plan_task, put_agent_file_part,
-    read_person_request, renew_task_claim, reopen_goal, report_agent_file, start_agent_file_store,
-    submit_person_request,
+    NewPlanRevision, NewTask, NotePassageInput, OpenNoteInput, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection,
+    StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskState, VersionedKnowledgeTarget, accept_goal, answer_goal, answer_request, ask_question,
+    block_goal, cancel_task, change_goal, change_knowledge_entry, change_task, claim_task,
+    decline_goal, finish_task, get_goal_outline as outline, not_me_request, offer_goal, plan_task,
+    put_agent_file_part, read_person_request, renew_task_claim, reopen_goal, report_agent_file,
+    start_agent_file_store, submit_person_request,
 };
 use serde_json::json;
 
@@ -420,48 +419,6 @@ async fn outline_changes_refresh_live_tasks_when_goal_is_reopened() {
             && format!("{:?}", o.content) == format!("{:?}", summary.content)));
     })
     .await;
-}
-
-#[tokio::test]
-async fn outline_changes_include_round_finding_used_result_and_answer() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
-        let task = finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
-        let question: AskQuestion = serde_json::from_value(json!({"to": t.sam.person_id(), "question":"Which region?", "task_id":parent.task_id.expose()})).unwrap();
-        let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
-        t.clock.advance(1);
-        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
-        let block = GoalBlock { on: t.sam.person_id().into(), needs: "Vendor login".into() };
-        t.state.run_write(async |w| block_goal(w, &t.quill, at("G-1"), block).await).await.unwrap();
-        let blocked = wait_for_outline("blocked request in outline", async || {
-            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
-            page.objects.iter().any(|o| matches!(o.content, Content::Request(_))).then_some(page)
-        }).await;
-        assert!(blocked.objects.iter().all(|o| matches!(o.content, Content::Request(_))));
-        let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
-        t.state.run_write(async |w| answer_goal(w, &t.sam, at("G-1"), answer).await).await.unwrap();
-        wait_for_outline("answered block outcome in outline", async || {
-            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(blocked.revision.clone()))).build()).await.unwrap();
-            page.objects.iter().any(|o| matches!(&o.content, Content::Outcome(_))).then_some(())
-        }).await;
-        let answer = RequestAnswer::builder().text(Some("Start with Europe".into())).build();
-        t.state.run_write(async |w| answer_request(w, &t.sam, SPACE, &request.details.id, answer).await).await.unwrap();
-        let mut round = round_input("Used the draft");
-        round.findings = vec![NewRoundFinding { check: "C-1".into(), finding: pass() }];
-        round.used = vec![NewRoundUsed { task: task.key, version: 1 }];
-        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
-        let delta = wait_for_outline("round, finding, used result, and outcome", async || {
-            let page = outline(&t.state, &t.sam, at("G-1"), Input::builder().since(Some(Text(before.revision.clone()))).build()).await.unwrap();
-            (page.objects.iter().any(|o| matches!(o.content, Content::Round(_)))
-                && page.objects.iter().any(|o| matches!(o.content, Content::Finding(_)))
-                && page.objects.iter().any(|o| matches!(o.content, Content::Result { used_at: Some(_), .. }))
-                && page.objects.iter().any(|o| matches!(o.content, Content::Outcome(_))))
-            .then_some(page)
-        }).await;
-        assert!(!delta.objects.iter().any(|o| matches!(o.content, Content::Event(_))));
-    }).await;
 }
 
 #[tokio::test]

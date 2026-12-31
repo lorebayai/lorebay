@@ -351,6 +351,13 @@ reports "impossible" or hits its budget, post a stopped update with the reason,
 what holds you up and the next useful step. When you stop for another reason,
 call `release_goal` with it.
 
+When a goal suggestion arrives (never an order, Approval or your own
+person's words), restate it in one line first with `read_back_suggestion` (or
+in `read_backs` on `add_round`), then act on it in `revise_plan` (`addresses`)
+or `address_suggestion` (by a plan revision ID or `D-<n>`), or decline it with
+`decline_suggestion` and a reason. Use `suggest_goal` only to relay your own
+person's suggestion, and `correct_suggestion` for a correcting follow-up.
+
 If your person starts your tool's goal mode with a goal's done condition, take
 up the pursuit first if you don't hold it, then call `bind_goal` with the goal
 mode. Before goal mode ends with "met", record your own passes or target

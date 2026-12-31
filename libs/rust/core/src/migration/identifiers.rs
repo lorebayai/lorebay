@@ -1486,21 +1486,27 @@ pub(super) enum SpaceGoalUpdateResult {
     Version,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceMemberSuggestion {
     AddressedAt,
     AddressedById,
     AddressedByKind,
     AddressedByNumber,
+    AnsweringAgentId,
     AuthorPersonId,
+    CorrectsId,
     CreatedAt,
     DeclineReason,
     DeclinedAt,
+    GoalId,
     Id,
     LinkToken,
     Number,
     PickedUpAt,
+    ReadBackAt,
+    ReadBackLine,
     RecipientAgentId,
+    RecipientPursuitId,
     RelayedByAgentId,
     SentAt,
     SpaceId,

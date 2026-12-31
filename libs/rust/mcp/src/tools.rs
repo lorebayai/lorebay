@@ -67,6 +67,7 @@ pub(super) async fn call(
         }
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
         ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
+        ToolName::SuggestGoal => Box::pin(goals::suggest(state, caller, &arguments)).await,
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
         ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
         ToolName::ProposeGoalChange => {
@@ -88,6 +89,12 @@ pub(super) async fn call(
             return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
         }
         ToolName::SuggestTask => Box::pin(suggest(state, caller, &arguments)).await,
+        ToolName::ReadBackSuggestion => {
+            Box::pin(read_back_suggestion(state, caller, &arguments)).await
+        }
+        ToolName::CorrectSuggestion => {
+            Box::pin(correct_suggestion(state, caller, &arguments)).await
+        }
         ToolName::WithdrawSuggestion => {
             Box::pin(withdraw_suggestion(state, caller, &arguments)).await
         }
@@ -930,6 +937,7 @@ async fn suggest(
 enum SuggestionAction {
     Address(String),
     Decline(String),
+    ReadBack(String),
     Withdraw,
 }
 
@@ -938,9 +946,113 @@ impl SuggestionAction {
         match self {
             Self::Address(_) => WriteOperation::AddressSuggestion,
             Self::Decline(_) => WriteOperation::DeclineSuggestion,
+            Self::ReadBack(_) => WriteOperation::ReadBackSuggestion,
             Self::Withdraw => WriteOperation::WithdrawSuggestion,
         }
     }
+
+    async fn apply(
+        self,
+        write: &mut lorebay_core::Write<'_>,
+        caller: &Caller,
+        target: lorebay_core::SuggestionTarget<'_>,
+    ) -> Result<lorebay_core::RequestRead<lorebay_core::Suggestion>, ToolError> {
+        Ok(match self {
+            Self::Withdraw => lorebay_core::withdraw_suggestion(write, caller, target).await?,
+            Self::Address(by) => {
+                lorebay_core::address_suggestion(
+                    write,
+                    caller,
+                    target,
+                    lorebay_core::AddressSuggestionInput { by },
+                )
+                .await?
+            }
+            Self::Decline(reason) => {
+                lorebay_core::decline_suggestion(
+                    write,
+                    caller,
+                    target,
+                    lorebay_core::DeclineSuggestionInput { reason },
+                )
+                .await?
+            }
+            Self::ReadBack(as_line) => {
+                lorebay_core::read_back_suggestion(
+                    write,
+                    caller,
+                    target,
+                    lorebay_core::ReadBackSuggestionInput { as_line },
+                )
+                .await?
+            }
+        })
+    }
+}
+
+async fn read_back_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let suggestion_id = arguments.string("suggestion_id")?;
+    let as_line = arguments.string("as")?;
+    run_suggestion_tool(
+        state,
+        caller,
+        arguments,
+        &suggestion_id,
+        SuggestionAction::ReadBack(as_line),
+    )
+    .await
+}
+
+async fn correct_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let suggestion_id = arguments.string("suggestion_id")?;
+    let words = arguments.string("words")?;
+    let target = lorebay_core::SuggestionTarget {
+        path_space: None,
+        suggestion_id: &suggestion_id,
+    };
+    let call = arguments.write_call(caller, WriteOperation::CorrectSuggestion, target);
+    let written = write_once(state, call, async |write| {
+        let sent = lorebay_core::correct_suggestion(
+            write,
+            caller,
+            target,
+            lorebay_core::CorrectSuggestionInput { words },
+        )
+        .await?;
+        let id = record_id(&sent.id)?;
+        Ok::<_, ToolError>((sent, recorded(id)))
+    })
+    .await?;
+    let sent = match written {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?.to_string();
+            match lorebay_core::read_suggestion(
+                state,
+                caller,
+                lorebay_core::SuggestionTarget {
+                    path_space: None,
+                    suggestion_id: &id,
+                },
+            )
+            .await?
+            {
+                lorebay_core::RequestRead::Full(sent) => sent,
+                lorebay_core::RequestRead::Waiting { .. } => return Err(ToolError::internal()),
+            }
+        }
+    };
+    let mut response = value(sent)?;
+    response["outcome"] = json!("done");
+    Ok(response)
 }
 
 async fn withdraw_suggestion(
@@ -1006,29 +1118,7 @@ async fn run_suggestion_tool(
     };
     let call = arguments.write_call(caller, action.operation(), target);
     let written = write_once(state, call, async |write| {
-        let updated = match action.clone() {
-            SuggestionAction::Withdraw => {
-                lorebay_core::withdraw_suggestion(write, caller, target).await?
-            }
-            SuggestionAction::Address(by) => {
-                lorebay_core::address_suggestion(
-                    write,
-                    caller,
-                    target,
-                    lorebay_core::AddressSuggestionInput { by },
-                )
-                .await?
-            }
-            SuggestionAction::Decline(reason) => {
-                lorebay_core::decline_suggestion(
-                    write,
-                    caller,
-                    target,
-                    lorebay_core::DeclineSuggestionInput { reason },
-                )
-                .await?
-            }
-        };
+        let updated = action.clone().apply(write, caller, target).await?;
         let id = record_id(suggestion_id)?;
         Ok::<_, ToolError>((updated, recorded(id)))
     })

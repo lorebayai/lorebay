@@ -757,22 +757,46 @@ async fn purge_goal_updates(
 
 async fn purge_suggestions(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
     // Space-scope purges sweep the anchors before their suggestions, keeping persisted step numbers.
-    for delete in [
-        delete_batch(
+    let anchors = tx
+        .execute(&delete_batch(
             suggestion_anchor::Entity,
             suggestion_anchor::Column::SpaceId.eq(id),
             limit,
-        ),
-        delete_batch(
+        ))
+        .await?
+        .rows_affected();
+    if anchors != 0 {
+        return Ok(anchors);
+    }
+    let scope = suggestion::Column::SpaceId
+        .eq(id)
+        .and(suggestion::Column::CorrectsId.is_not_null());
+    let cleared = suggestion::Entity::update_many()
+        .filter(scope.clone())
+        .filter(
+            suggestion::Column::Id.in_subquery(
+                ids(suggestion::Entity, suggestion::Column::Id, scope)
+                    .order_by(suggestion::Column::Id, Order::Asc)
+                    .limit(limit)
+                    .to_owned(),
+            ),
+        )
+        .col_expr(
+            suggestion::Column::CorrectsId,
+            Expr::value(Option::<Uuid>::None),
+        )
+        .exec(tx)
+        .await?
+        .rows_affected;
+    if cleared != 0 {
+        return Ok(cleared);
+    }
+    Ok(tx
+        .execute(&delete_batch(
             suggestion::Entity,
             suggestion::Column::SpaceId.eq(id),
             limit,
-        ),
-    ] {
-        let removed = tx.execute(&delete).await?.rows_affected();
-        if removed != 0 {
-            return Ok(removed);
-        }
-    }
-    Ok(0)
+        ))
+        .await?
+        .rows_affected())
 }

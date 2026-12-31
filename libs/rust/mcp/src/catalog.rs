@@ -43,6 +43,7 @@ pub(crate) enum ToolName {
     ChangeTask,
     ClaimTask,
     ConfirmGoal,
+    CorrectSuggestion,
     CreateTask,
     DeclineGoal,
     DeclineKnowledge,
@@ -87,6 +88,7 @@ pub(crate) enum ToolName {
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
+    ReadBackSuggestion,
     ReleaseGoal,
     ReturnTask,
     ReviewTask,
@@ -94,6 +96,7 @@ pub(crate) enum ToolName {
     RevisePlan,
     SetPersonalContext,
     StartTask,
+    SuggestGoal,
     SuggestTask,
     UpToDateKnowledge,
     UploadAgentFile,
@@ -131,6 +134,7 @@ impl ToolName {
             Self::ProposeGoal => "propose_goal",
             Self::ProposeGoalChange => "propose_goal_change",
             Self::ConfirmGoal => "confirm_goal",
+            Self::CorrectSuggestion => "correct_suggestion",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
@@ -175,6 +179,7 @@ impl ToolName {
             Self::ProposeKnowledge => "propose_knowledge",
             Self::ProposePersonalContext => "propose_personal_context",
             Self::PursueGoal => "pursue_goal",
+            Self::ReadBackSuggestion => "read_back_suggestion",
             Self::ReleaseGoal => "release_goal",
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
@@ -182,6 +187,7 @@ impl ToolName {
             Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
+            Self::SuggestGoal => "suggest_goal",
             Self::SuggestTask => "suggest_task",
             Self::UploadAgentFile => "upload_file",
             Self::VerifyTask => "verify_task",
@@ -244,7 +250,8 @@ pub(crate) fn tool_target(
         | ToolName::ProposeGoalChange
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal
-        | ToolName::RevisePlan => {
+        | ToolName::RevisePlan
+        | ToolName::SuggestGoal => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -310,7 +317,9 @@ pub(crate) fn tool_target(
         }
         ToolName::WithdrawSuggestion
         | ToolName::AddressSuggestion
-        | ToolName::DeclineSuggestion => {
+        | ToolName::DeclineSuggestion
+        | ToolName::ReadBackSuggestion
+        | ToolName::CorrectSuggestion => {
             arg("suggestion_id").map(|id| OwnedCallTarget::Object(TargetKind::Suggestion, id))
         }
         ToolName::ListPeople
@@ -437,6 +446,17 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
     tools
 }
 
+fn task_suggestion_tools(texts: &TextSettings) -> [(ToolName, Tool); 6] {
+    [
+        suggest_task(texts),
+        read_back_suggestion(texts),
+        correct_suggestion(texts),
+        withdraw_suggestion(),
+        address_suggestion(),
+        decline_suggestion(texts),
+    ]
+}
+
 /// Writes the server's page sizes into the `limit` a tool takes.
 fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
     let default = if matches!(name, ToolName::ListTasks) {
@@ -474,10 +494,9 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_task(core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
-        suggest_task(texts),
-        withdraw_suggestion(),
-        address_suggestion(),
-        decline_suggestion(texts),
+    ];
+    tools.extend(task_suggestion_tools(texts));
+    tools.extend([
         add_checkpoint(texts),
         claim_task(),
         verify_task(texts),
@@ -492,7 +511,7 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_file(core.files.scanned_text),
         get_agent_file_url(),
         knowledge::list_knowledge(texts),
-    ];
+    ]);
     tools.extend(goals::tools(&core.tasks, texts));
     tools.extend([
         knowledge::get_knowledge(),
@@ -1151,11 +1170,37 @@ fn withdraw_suggestion() -> (ToolName, Tool) {
     )
 }
 
+fn read_back_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::ReadBackSuggestion,
+        format!(
+            "Restate a picked-up suggestion in one line (1 to {} characters) before acting on or answering it, by suggestion_id. Goal suggestions and the current pursuing agent only. Returns outcome done and the suggestion with your read-back.",
+            texts.suggestion
+        ),
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"as":{"type":"string","minLength":1,"maxLength":texts.suggestion}}),
+        &["suggestion_id", "as"],
+        false,
+    )
+}
+
+fn correct_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
+    tool(
+        ToolName::CorrectSuggestion,
+        format!(
+            "Send a correcting follow-up to an unanswered goal suggestion already read back, by suggestion_id. Words take 1 to {} characters. Returns the new suggestion, author and dated Sent receipt.",
+            texts.suggestion
+        ),
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"words":{"type":"string","minLength":1,"maxLength":texts.suggestion}}),
+        &["suggestion_id", "words"],
+        false,
+    )
+}
+
 fn address_suggestion() -> (ToolName, Tool) {
     tool(
         ToolName::AddressSuggestion,
-        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, by suggestion_id and by (the checkpoint or result decision ID). Task holder agent only. Returns outcome done and the suggestion with its Addressed receipt.",
-        json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string","format":"uuid"}}),
+        "Record that a picked-up suggestion was addressed by a checkpoint or result decision of its task, or by a plan revision ID or D-<n> round decision of its goal, by suggestion_id and by. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Addressed receipt.",
+        json!({"suggestion_id":{"type":"string","format":"uuid"},"by":{"type":"string"}}),
         &["suggestion_id", "by"],
         false,
     )
@@ -1165,7 +1210,7 @@ fn decline_suggestion(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::DeclineSuggestion,
         format!(
-            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Task holder agent only. Returns outcome done and the suggestion with its Declined receipt.",
+            "Decline a picked-up suggestion with a reason of 1 to {} characters, by suggestion_id. Read goal suggestions back first. Task holder or goal pursuer agent only. Returns outcome done and the suggestion with its Declined receipt.",
             texts.reason
         ),
         json!({"suggestion_id":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":texts.reason}}),
