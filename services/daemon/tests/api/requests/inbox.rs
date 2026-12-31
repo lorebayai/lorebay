@@ -12,7 +12,7 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
-use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts};
+use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, call,
@@ -573,40 +573,16 @@ async fn assert_deletion_preview_and_delete(
             .any(|g| g["key"] == "G-1" && g["space_id"] == space_id),
         "{org_item}"
     );
-    confirm_fresh_deletion(server, ren_token).await
+    confirm_fresh_deletion(server).await
 }
 
-async fn confirm_fresh_deletion(server: &Server, ren_token: &str) -> Result<()> {
-    let key = Uuid::now_v7().to_string();
-    let challenge_body: Value = server
-        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
-        .bearer_auth(ren_token)
-        .header("Idempotency-Key", &key)
-        .json(&json!({"confirm": "ren@example.com"}))
-        .send()
-        .await?
-        .json()
-        .await?;
-    let challenge = challenge_body["challenge"].as_str().context("challenge")?;
-    let fresh: Value = server
-        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
-        .header("Lorebay-Device", DEVICE_A)
-        .json(&json!({
-            "method": "password",
-            "login": "ren",
-            "password": "password for the fixture",
-            "fresh_challenge": challenge,
-        }))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+async fn confirm_fresh_deletion(server: &Server) -> Result<()> {
+    let fresh: Value = sign_in_ren(server).await.error_for_status()?.json().await?;
     let fresh_token = fresh["access_token"].as_str().context("fresh token")?;
     server
         .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
         .bearer_auth(fresh_token)
-        .header("Idempotency-Key", &key)
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
         .json(&json!({"confirm": "ren@example.com"}))
         .send()
         .await?

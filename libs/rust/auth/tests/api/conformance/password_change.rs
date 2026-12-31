@@ -5,8 +5,8 @@ use axum::http::{Method, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::{
-    FlowMode, NewOrg, create_org, delete_account, deleting_accounts_in, give_server_admin_link,
-    keyed_hash,
+    AuthState, FlowMode, NewOrg, create_org, delete_account, deleting_accounts_in,
+    give_server_admin_link, keyed_hash,
 };
 use lorebay_core::{ActorChannel, Event, TenantDetails, TenantSlug};
 use lorebay_http::{ApiTime, IdempotencyKey};
@@ -441,14 +441,13 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
 }
 
 async fn patch_settings_password(
-    driver: &IdentityDriver,
+    state: &AuthState,
     bearer: &str,
     body: Value,
     key: IdempotencyKey,
 ) -> Result<Response> {
-    let state = driver.state_releasing(&["sign_in_security"])?;
     auth_request_with_headers(
-        &state,
+        state,
         (Method::PATCH, "/me/password"),
         body,
         Some(bearer),
@@ -458,13 +457,13 @@ async fn patch_settings_password(
 }
 
 async fn fresh_settings_session(
-    driver: &IdentityDriver,
+    state: &AuthState,
     initial_bearer: &str,
     key: IdempotencyKey,
     password: &str,
 ) -> Result<Value> {
     let body = json!({"password": password});
-    let refused = patch_settings_password(driver, initial_bearer, body, key).await?;
+    let refused = patch_settings_password(state, initial_bearer, body, key).await?;
     let problem = assert_refused(
         refused,
         StatusCode::FORBIDDEN,
@@ -473,7 +472,7 @@ async fn fresh_settings_session(
     .await?;
     let challenge = problem["challenge"].as_str().context("fresh challenge")?;
     auth_json(
-        driver.state(),
+        state,
         (Method::POST, "/me/sessions"),
         json!({
             "method": "password",
@@ -496,12 +495,14 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         let other = create_browser_session(driver.state(), "alice").await?;
         let (cli, agent) = driver.credentials("alice").await?;
         let key = new_key();
-        let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
+        let mut state = driver.state_releasing(&["sign_in_security"])?;
+        state.settings.fresh_sign_in_for = Duration::ZERO;
+        let current = fresh_settings_session(&state, token(&other)?, key, PASSWORD).await?;
         driver.take_events();
 
         let body = json!({"password": PASSWORD});
         let done = response_json(
-            patch_settings_password(&driver, token(&current)?, body.clone(), key).await?,
+            patch_settings_password(&state, token(&current)?, body.clone(), key).await?,
             StatusCode::OK,
         )
         .await?;
@@ -525,12 +526,41 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
             auth_json(driver.state(), request, Value::Null, Some(bearer), status).await?;
         }
         // Repeating the same key replays without another event or fresh challenge.
-        let repeat = patch_settings_password(&driver, token(&current)?, body.clone(), key).await?;
+        let repeat = patch_settings_password(&state, token(&current)?, body.clone(), key).await?;
         assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
         let after_repeat = wait_for_events(database, 1, changed).await?;
         assert_eq!(after_repeat.len(), 1);
         // A different key needs a fresh sign-in again when the window is zero.
-        let next = patch_settings_password(&driver, token(&current)?, body, new_key()).await?;
+        let next = patch_settings_password(&state, token(&current)?, body, new_key()).await?;
+        assert_refused(
+            next,
+            StatusCode::FORBIDDEN,
+            "session.fresh_sign_in_required",
+        )
+        .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_clears_proof_on_kept_session() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let state = driver.state_releasing(&["sign_in_security"])?;
+        let session = create_browser_session(&state, "alice").await?;
+        let bearer = token(&session)?;
+        let changed =
+            patch_settings_password(&state, bearer, json!({"password":PASSWORD}), new_key())
+                .await?;
+        response_json(changed, StatusCode::OK).await?;
+        let next = patch_settings_password(
+            &state,
+            bearer,
+            json!({"password":"another-new-password"}),
+            new_key(),
+        )
+        .await?;
         assert_refused(
             next,
             StatusCode::FORBIDDEN,

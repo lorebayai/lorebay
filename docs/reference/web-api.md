@@ -80,7 +80,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/me/sign-in-requests/authorize` | `get_sign_in_request` | Bearer | Internal | 200, 401, 403, 404, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/me/sign-in-requests/{request}` | `get_hand_off_request` | Bearer | Internal | 200, 403, 409 | — |
 | `POST` | `/v1/me/username/accept` | `accept_username` | Bearer | Internal | 200, 400, 401, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/step-ups` | `create_step_up` | Bearer | Internal | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | `Idempotency-Key` required without password confirmation |
+| `POST` | `/v1/namespaces/{namespace}/step-ups` | `create_step_up` | Bearer | Internal | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | Accepts recent browser proof under `sign_in.fresh_for` (default `1h`). `Idempotency-Key` required for accounts without a password. |
 | `GET` | `/v1/namespaces/{namespace}/tokens` | `list_tokens` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/tokens` | `create_token` | Bearer | Public | 201, 202, 401, 403, 409, 422, 501 | — |
 | `DELETE` | `/v1/sign-in` | `log_out` | Bearer | Public | 200, 401, 422, 503 | — |
