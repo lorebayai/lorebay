@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::super::{
     GoalError, PursuitTarget, bearings, confirmation, health_inputs::RuleInputs, health_reads,
-    history, update_reads, words,
+    history, read, update_reads, words,
 };
 use super::{
     GoalOutlineChapter, GoalOutlineHeader, Objects, Read, Records, from_task, records, work,
@@ -243,11 +243,10 @@ async fn canonical_header(
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let goal = &mut header.goal.goal;
-    if let Some(p) = &mut goal.pursuer {
-        p.agent.name = agents
-            .get(&p.agent.id)
-            .cloned()
-            .unwrap_or_else(|| p.agent.name.clone());
+    if let Some(p) = &mut goal.pursuer
+        && let Some(name) = agents.get(&p.agent.id)
+    {
+        p.agent.name.clone_from(name);
     }
     let mut names = words::names(
         tx,
@@ -259,11 +258,12 @@ async fn canonical_header(
     .await?;
     let answers =
         confirmation::answers(tx, &c.caller.tenant_id, &[read.goal.id], &mut names).await?;
+    let request_words = read::request_words((c.state, tx), c.caller).await?;
     let (confirmation, _) = confirmation::view(
         read.goal,
         answers.get(&read.goal.id),
         (&names, ""),
-        (None, None),
+        (request_words.as_ref(), Some(&read.space.slug)),
     )?;
     let instead = match confirmation {
         Some(super::super::GoalConfirmation::Label { label }) => Some(label),

@@ -200,6 +200,11 @@ async fn shared_outline_hides_request_details(
     .unwrap()
     .text;
     assert!(text.contains("A request is waiting · open in Lorebay:"));
+    let health = text
+        .lines()
+        .find(|line| line.starts_with("Health: "))
+        .unwrap();
+    assert!(health.contains(&header.goal.goal.health.reason), "{text}");
     assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
 }
 
