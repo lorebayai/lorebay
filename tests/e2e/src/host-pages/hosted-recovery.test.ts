@@ -267,6 +267,31 @@ test("web/account/accounts: Carry an unknown save outcome to sign-in", async ({
   ).toBeVisible();
 });
 
+test("web/account/accounts: Save no other account's password from an open reset page", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(/second-step/u);
+  await page.goto(web + "/forgot-password/new-password");
+
+  const tab = await page.context().newPage();
+  await tab.goto(`${web}/auth/confirm?code=reset-other&kind=recovery`);
+  await save(tab, "held-at-second-step");
+  await expect(tab).toHaveURL(/second-step/u);
+  const sent = changes(hostRun.backend.calls).length;
+
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByText("Your password wasn’t saved.", { exact: false }),
+  ).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(sent);
+  expect(await signIns(page)).not.toEqual([]);
+});
+
 test("web/account/accounts: Say a reset page without its proof has ended", async ({
   page,
   discovery,

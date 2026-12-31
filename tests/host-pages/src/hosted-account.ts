@@ -53,8 +53,8 @@ const refusals: Partial<Record<string, typeof dead>> = {
 };
 
 /** What the account store answers a confirmed link's code with. */
-function linkTokens() {
-  const subject = Buffer.from(JSON.stringify({ sub: "viewer" }));
+function linkTokens(sub = "viewer") {
+  const subject = Buffer.from(JSON.stringify({ sub }));
   return {
     accessToken: `e30.${subject.toString("base64url")}.signature`,
     refreshToken: "refresh",
@@ -63,8 +63,8 @@ function linkTokens() {
 }
 
 /** Opens a confirmed recovery link's session and keeps its reference. */
-async function confirmRecovery() {
-  const tokens = linkTokens();
+async function confirmRecovery(account?: string) {
+  const tokens = linkTokens(account);
   const linkEnd = new Date(Date.now() + 600_000).toISOString();
   // This is the token's first request, and nothing later extends the end it sends.
   const proof = await call(
@@ -154,6 +154,7 @@ export const hostedAccountAuth: WebAuth = {
       };
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
     if (form.code === "reset") return confirmRecovery();
+    if (form.code === "reset-other") return confirmRecovery("another");
     if (form.code === "joined")
       return {
         kind: "signed_in",

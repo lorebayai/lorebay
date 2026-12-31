@@ -61,21 +61,30 @@ export type NewPasswordResult = AuthState<AuthFlow> & {
 };
 
 export async function newPasswordAction(
+  viewerId: string,
   previous: NewPasswordResult | null,
   form: FormData,
 ): Promise<NewPasswordResult> {
   const unconfirmed = mayHaveSaved(previous);
   const mode = await readAuthPreamble(async () => {
     // Asked before the gate, whose redirect to sign-in says nothing about the save.
-    if (!(await getAcceptedViewer())) {
+    const viewer = await getAcceptedViewer();
+    if (!viewer) {
       if (await isDeletedSignIn())
         redirect(webAddress(host.bases, routePath("account_deleted")).href);
       return "ended" as const;
     }
+    // Another tab's reset link replaces the sign-in and the proof together.
+    if (viewer.userId !== viewerId) return "switched" as const;
     if (await authAccess("new_password", true))
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
   if (mode === "ended") return leaveForPasswordRefusal(unconfirmed);
+  if (mode === "switched")
+    return carried(
+      { ok: false, code: "session.fresh_sign_in_required" },
+      unconfirmed,
+    );
   if (!mode)
     return carried(
       { ok: false, code: "unavailable", key: previous?.key },
