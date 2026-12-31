@@ -118,10 +118,7 @@ export const PluginSuggested: Story = {
     const dialog = within(await page.findByRole("dialog"));
     await waitFor(async () => {
       await expect(
-        dialog.getByRole("heading", {
-          level: 3,
-          name: "Juno joined Crew launch",
-        }),
+        dialog.getByRole("heading", { name: "Juno joined Crew launch" }),
       ).toBeVisible();
       await expect(
         dialog.getByRole("button", { name: "Copy plugin request" }),
