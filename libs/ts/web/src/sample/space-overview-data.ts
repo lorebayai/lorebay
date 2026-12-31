@@ -1,7 +1,7 @@
 import {
   Activity,
-  BookOpen,
   Coins,
+  Flag,
   Folder,
   Hand,
   Hourglass,
@@ -78,8 +78,8 @@ export const widgets = {
   knowledge: [
     "Knowledge health",
     "Knowledge",
-    "How many entries are ready and what needs a fix.",
-    BookOpen,
+    "Flags that need a look in this space’s Knowledge.",
+    Flag,
   ],
   pinned: [
     "Pinned",

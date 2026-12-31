@@ -1,5 +1,6 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../api/proposal-decision";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
@@ -27,6 +28,7 @@ import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
 import { leaveBackStep } from "../../shell/back-step";
 import {
+  inboxKnowledgeProposals,
   requiresInboxHandoff,
   type InboxOperation,
   type InboxRequest,
@@ -426,7 +428,14 @@ const rowHold = (
         undo: decisionActions(r).inline?.Answered,
         space: r.space,
       }
-    : nmHold(r.resolution?.not_me, r.space, focus ?? readFocus({ row: r }), at);
+    : r.proposals.length < 2
+      ? nmHold(
+          r.resolution?.not_me,
+          r.space,
+          focus ?? readFocus({ row: r }),
+          at,
+        )
+      : undefined;
 const detailHold = (
   d: InboxDetail | undefined,
   focus: InboxFocus | undefined,
@@ -555,7 +564,8 @@ function decidedOn(item: InboxItem) {
     return [id, space.id, not_me?.state, heldNotMe(not_me)?.hold.deadline];
   }
   if (!("row" in item)) return [item.update.id];
-  const { id, state, space, target, hold, decisions, resolution } = item.row;
+  const { id, state, space, target, hold, decisions, resolution, proposals } =
+    item.row;
   // A held or taken-back answer leaves the choices as they were.
   // Dimming them while the record is read again loses a quick press.
   const outcome =
@@ -576,6 +586,23 @@ function decidedOn(item: InboxItem) {
     ]),
     resolution?.version,
     resolution?.not_me?.state,
+    inboxKnowledgeProposals
+      .safeParse(proposals)
+      .data?.map(({ id, status, erased, taken_back_by, relayed }) => {
+        const target = relayed?.not_me;
+        const hold = heldNotMe(target)?.hold;
+        return [
+          id,
+          status,
+          erased?.at,
+          taken_back_by,
+          target?.state,
+          target ? reversalBinding(target) : undefined,
+          target?.operation === "not_me_request" ? target.mode : undefined,
+          hold?.id,
+          hold?.deadline,
+        ];
+      }),
   ];
 }
 
@@ -619,6 +646,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
+        left.proposalId === right.proposalId &&
         left.held === right.held &&
         sameReversal(left.target, right.target) &&
         samePayload(left.preview, right.preview)
@@ -683,6 +711,7 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
 type Preview = {
   source: InboxFocus;
   target: NotMe;
+  proposalId?: string;
   space: Extract<InboxIntent, { kind: "not-me" }>["space"];
   row: string;
   items: unknown[];
@@ -1814,6 +1843,7 @@ export function InboxClient({
           });
           setPreview(undefined);
           setGoalConsent(undefined);
+          if (intent.kind === "not-me" && intent.proposalId) rerunFocus();
         }
         void refresh(latest.current.filters);
         return false;
@@ -2483,12 +2513,13 @@ export function InboxClient({
     items?: unknown[],
     held?: string,
   ) {
-    const { row, target, source, space } = next;
+    const { row, target, source, space, proposalId } = next;
     return accept(
       {
         kind: "not-me",
         source,
         target,
+        proposalId,
         space,
         phase,
         preview: items,
@@ -2510,6 +2541,11 @@ export function InboxClient({
         } else if (result.kind === "write" && result.value.outcome === "done") {
           const hold = result.value.hold;
           setPreview(undefined);
+          if (proposalId) {
+            rerunFocus();
+            void refresh(latest.current.filters);
+            return;
+          }
           if (
             hold?.kind === "not_me" &&
             hold.state === "held" &&
@@ -2802,10 +2838,13 @@ export function InboxClient({
   function showRequest(row: InboxRequest) {
     const actual = actualRow(row);
     const isFocused = focusedRequest?.row.id === row.id;
-    const hold = notMeHoldFor(
-      row.resolution?.not_me,
-      isFocused ? focusedRequest.row.resolution?.not_me : undefined,
-    );
+    const hold =
+      actual.proposals.length < 2
+        ? notMeHoldFor(
+            row.resolution?.not_me,
+            isFocused ? focusedRequest.row.resolution?.not_me : undefined,
+          )
+        : undefined;
     const canReverse = isFocused
       ? focusedRequest.canDecide
       : hold?.state === "held";
@@ -3168,6 +3207,16 @@ export function InboxClient({
               effects={preview.items.filter((item) => typeof item === "string")}
               phone={phone}
               pending={sendingPreview}
+              confirmDisabled={errorRows[preview.row]?.intent === "not-me"}
+              finalFocus={
+                preview.proposalId
+                  ? () =>
+                      document.querySelector<HTMLButtonElement>(
+                        `button[data-not-me-proposal="${CSS.escape(preview.proposalId ?? "")}"]:not(:disabled)`,
+                      ) ??
+                      document.querySelector<HTMLElement>("[data-pane-heading]")
+                  : undefined
+              }
               outcome={reversalOutcome}
               onConfirm={() => {
                 setSendingPreview(true);
@@ -3276,6 +3325,44 @@ export function InboxClient({
       (lostBanner ?? inboxBanner)
     );
 
+  const childNotMe: ProposalNotMeControl | undefined =
+    focusedRequest?.canDecide &&
+    !focusedRequest.navigation?.writesClosed &&
+    selected &&
+    "request" in readFocus(selected)
+      ? {
+          refresh: () => {
+            rerunFocus();
+            void refresh(latest.current.filters);
+          },
+          keepHold: holdMove,
+          async run(requestId, proposalId, target) {
+            if (
+              !navigator.onLine ||
+              focusedRequest.row.id !== requestId ||
+              itemId(selected) !== requestId
+            )
+              return;
+            const phase =
+              target.state === "held"
+                ? "undo"
+                : target.operation === "not_me_request" &&
+                    target.mode === "hold"
+                  ? "hold"
+                  : "preview";
+            await reverse(
+              {
+                source: readFocus(selected),
+                target,
+                space: focusedRequest.row.space,
+                row: requestId,
+                proposalId,
+              },
+              phase,
+            );
+          },
+        }
+      : undefined;
   const view = (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -3404,6 +3491,7 @@ export function InboxClient({
           evictRow(id);
       }}
       recordDialog={recordDialog}
+      proposalNotMe={childNotMe}
       detailNavigation={
         selectedId
           ? {

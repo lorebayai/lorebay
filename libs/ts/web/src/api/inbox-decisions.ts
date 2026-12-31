@@ -22,6 +22,21 @@ const approvalEdit = z.strictObject({
 const goal = space.extend({ goal: id, request: id });
 const reason = z.string().optional();
 
+export const writeKeyOutcome = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/write-keys/{write_key}/outcome",
+  input: namespace.extend({ write_key: id }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    namespace_id: id,
+    key: id,
+    state: z.enum(["accepted", "not_received", "refused"]),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+  noIdempotencyKey: true,
+});
+
 export const requestWriteResult = z.looseObject({
   outcome: z.enum(["done", "waiting", "partly_done"]),
   hold: requestHold.nullish(),
@@ -44,21 +59,6 @@ function write<Input extends z.ZodType>(path: string, input: Input) {
 }
 
 const namespacePath = "/v1/namespaces/{namespace}";
-export const writeKeyOutcome = endpoint({
-  method: "POST",
-  path: namespacePath + "/write-keys/{key}/outcome",
-  input: z.strictObject({ namespace: id, key: id }),
-  answer: z.object({
-    outcome: z.literal("done"),
-    namespace_id: id,
-    key: id,
-    state: z.enum(["accepted", "refused", "not_received"]),
-  }),
-  surface: "inbox",
-  caller: "web_session",
-  noIdempotencyKey: true,
-});
-
 const spacePath = namespacePath + "/spaces/{space}";
 const taskPath = spacePath + "/tasks/{task}";
 const proposalPath = spacePath + "/knowledge/proposals/{proposal}";

@@ -1,5 +1,9 @@
 import { useTranslations } from "#translator";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import {
+  approvalQuote,
+  sampleProposalNotMe,
+} from "../../../../sample/proposal-decisions";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type ComponentProps } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
@@ -9,6 +13,9 @@ import {
   focusedHarbor,
   focusedBatchWithRefusal,
   focusedKnowledgeBatch,
+  focusedPendingRelayBatch,
+  focusedResolvedRelayBatch,
+  focusedRelayBatchOutcome,
   focusedLongKnowledgeBatch,
   lastKnowledgeChange,
   lateKnowledgeChange,
@@ -1113,4 +1120,61 @@ export const KnowledgeBatchDeclineThenApproved: Story = {
     await expect(stopped).toHaveTextContent(approved.title);
     await expect(stopped).not.toHaveTextContent("Still waiting:");
   },
+};
+
+export const RelayBatchPending: Story = {
+  ...ResolvedPage,
+  name: "A pending batch with a relayed approval",
+  tags: ["rtl"],
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ResolvedPage.args,
+    request: focusedPendingRelayBatch,
+    initialOutcome: undefined,
+    initialReceipt: undefined,
+    proposalNotMe: sampleProposalNotMe,
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Not me$/u })).toBeVisible();
+  },
+};
+
+export const RelayBatchPendingPhone: Story = {
+  ...RelayBatchPending,
+  tags: ["rtl"],
+  name: "A pending batch with a relayed approval on a phone",
+  args: { ...RelayBatchPending.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RelayBatchResolved: Story = {
+  ...RelayBatchPending,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat",
+  args: {
+    ...RelayBatchPending.args,
+    request: focusedResolvedRelayBatch,
+    initialOutcome: focusedRelayBatchOutcome,
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getAllByRole("button", { name: /^Not me$/u }),
+    ).toHaveLength(2);
+  },
+};
+
+export const RelayBatchResolvedPhone: Story = {
+  ...RelayBatchResolved,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat on a phone",
+  args: { ...RelayBatchResolved.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

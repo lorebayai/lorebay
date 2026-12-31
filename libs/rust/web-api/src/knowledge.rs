@@ -60,7 +60,9 @@ mod not_me;
 pub(crate) use health::{
     __path_health, __path_reads, AgentReadsResponse, KnowledgeFlagResponse, health, reads,
 };
-pub(crate) use marks::{__path_review_date, __path_up_to_date, review_date, up_to_date};
+pub(crate) use marks::{
+    __path_review_date, __path_up_to_date, ApiUpToDateOutcome, review_date, up_to_date,
+};
 pub(crate) use not_me::{__path_not_me, not_me};
 
 pub(crate) use proposals::{__path_list_proposals, list_proposals};

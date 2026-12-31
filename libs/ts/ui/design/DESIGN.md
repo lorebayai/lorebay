@@ -2423,12 +2423,8 @@ components:
   asked-by-you-story-phone-narrow: {width: 278px}
   asked-by-you-story-case: {width: 860px}
   asked-by-you-compact-state: {height: 230px}
-  knowledge-health-column: {width: 260px}
-  knowledge-health-pending: {height: 249px}
-  knowledge-health-story-medium: {width: 770px}
   knowledge-health-story-phone: {width: 346px}
   knowledge-health-story-phone-narrow: {width: 278px}
-  knowledge-health-story-case: {width: 860px}
   latest-results-shelf: {width: 164px, padding: 18px}
   latest-results-card: {rounded: "{spacing.xs}", size: 5px}
   latest-results-preview: {height: 104px}

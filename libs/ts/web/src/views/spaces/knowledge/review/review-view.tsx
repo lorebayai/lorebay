@@ -1,5 +1,7 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
@@ -48,7 +50,6 @@ import {
   type ReviewEntryIntent,
   type ReviewOpening,
   type ReviewProposal,
-  type StartReviewNotMe,
 } from "./review-model";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
@@ -76,7 +77,7 @@ export interface ReviewViewProps extends SceneNavigation {
   decisionStatus?: (proposal: ReviewProposal) => WriteOutcome | undefined;
   decisionLocked?: (proposal: ReviewProposal) => boolean;
   onTakeBack?: TakeBackChange;
-  onNotMe?: StartReviewNotMe;
+  onNotMe?: ProposalNotMeControl;
   completedAction?: ReactNode;
   proposalActions?: (proposal: ReviewProposal) => ReactNode;
   renderChangeAction?: (change: ReviewChange) => ReactNode;

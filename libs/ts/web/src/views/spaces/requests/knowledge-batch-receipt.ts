@@ -1,10 +1,12 @@
 import type { Translate } from "@lorebay/ui/messages";
+import { legacyProposalId } from "../../../api/proposal-decision";
 import {
   inboxKnowledgeProposals,
   type InboxRequest,
 } from "../../../api/requests";
 import { erasedProposalName } from "../../../tables/request-name";
 import { isKnowledgeProposal } from "../../../tables/request-notice";
+import { projectProposalDecision } from "./proposal-decision";
 
 type DecisionCounts = {
   approved: number;
@@ -59,6 +61,7 @@ export function proposalDifference(
 }
 
 type KnowledgeBatchRow = {
+  id: string;
   kind: string;
   target: { kind: string } | null;
   proposals: readonly unknown[];
@@ -67,16 +70,21 @@ type KnowledgeBatchRow = {
 
 function batchProposals(row: KnowledgeBatchRow) {
   if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
-  return inboxKnowledgeProposals.safeParse(row.proposals).data;
+  const proposals = inboxKnowledgeProposals.safeParse(row.proposals).data;
+  return (
+    proposals && [...new Map(proposals.map((item) => [item.id, item])).values()]
+  );
 }
 
 function proposalOutcomes(
   t: Translate,
-  words: KnowledgeBatchRow["words"],
+  row: KnowledgeBatchRow,
   proposals: NonNullable<ReturnType<typeof batchProposals>>,
+  resolution?: InboxRequest["resolution"],
 ) {
+  const legacyId = legacyProposalId(proposals, resolution);
   return proposals.map((proposal) => {
-    const difference = proposalDifference(words, proposal.id);
+    const difference = proposalDifference(row.words, proposal.id);
     return {
       id: proposal.id,
       words: t("web.requests.resolved.knowledgeChangeOutcome", {
@@ -86,8 +94,17 @@ function proposalOutcomes(
           ? `\u2068${proposal.taken_back_by}\u2069`
           : "",
       }),
-      actor: proposal.decided_by,
+      actor: proposal.taken_back_by ? null : proposal.decided_by,
       reason: proposal.reject_reason,
+      decision:
+        resolution !== undefined
+          ? projectProposalDecision(
+              t,
+              row.id,
+              proposal,
+              legacyId === proposal.id ? resolution : undefined,
+            )
+          : undefined,
       ...(difference ? { difference } : {}),
     };
   });
@@ -95,16 +112,13 @@ function proposalOutcomes(
 
 export function withdrawnBatchDecisions(t: Translate, row: KnowledgeBatchRow) {
   const proposals = batchProposals(row);
-  return proposals && proposalOutcomes(t, row.words, proposals);
+  return proposals && proposalOutcomes(t, row, proposals);
 }
 
 export function knowledgeBatchOutcome(
   t: Translate,
   row: KnowledgeBatchRow,
-  resolution: Pick<
-    NonNullable<InboxRequest["resolution"]>,
-    "bound" | "decision" | "not_me" | "outcome_names_take_back"
-  >,
+  resolution: NonNullable<InboxRequest["resolution"]>,
 ) {
   const proposals = batchProposals(row);
   if (!proposals) return;
@@ -160,6 +174,6 @@ export function knowledgeBatchOutcome(
           : "none",
       name: takenBackBy ? `\u2068${takenBackBy}\u2069` : "",
     }),
-    decisions: proposalOutcomes(t, row.words, proposals),
+    decisions: proposalOutcomes(t, row, proposals, resolution),
   };
 }

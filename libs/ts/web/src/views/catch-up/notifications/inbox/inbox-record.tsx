@@ -622,6 +622,7 @@ export function InboxRecord({
         error={knowledgeRefusal ? undefined : refusal}
         phone={phone}
         offline={view.offline}
+        proposalNotMe={actionsLocked ? undefined : view.proposalNotMe}
         recovery={
           (heldNote || knowledgeRefusal || Boolean(writeRetries?.length)) && (
             <>

@@ -5484,14 +5484,23 @@ async fn erase_check_file_version(
 }
 
 pub(super) async fn erase_person_file_version(
-    write: &mut Write<'_>,
+    write: &Write<'_>,
+    row: &version::Model,
+    person_id: Uuid,
+) -> Result<RemovalErasure, AgentFileError> {
+    erase_person_file_version_in(write.transaction(), write, row, person_id).await
+}
+
+pub(super) async fn erase_person_file_version_in(
+    tx: &DatabaseTransaction,
+    write: &Write<'_>,
     row: &version::Model,
     person_id: Uuid,
 ) -> Result<RemovalErasure, AgentFileError> {
     let removed_at_millis = now_millis()?;
     let at = stored_time(removed_at_millis)?;
     cleanup_file_versions(
-        write.transaction(),
+        tx,
         write.entitlements(),
         from_ref(row),
         PurgeClass::Hour,
@@ -5499,7 +5508,7 @@ pub(super) async fn erase_person_file_version(
     )
     .await?;
     AgentFileVersionRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .scrub_erased_with_actor(
             row.clone(),
@@ -5526,10 +5535,9 @@ pub(super) async fn erase_person_file_version(
     };
     let parts = BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]);
     let journal = write.personal_context_erasure()?;
-    let record =
-        lorebay_storage::erase(write.transaction(), journal.registry(), &[erasure], &parts)
-            .await
-            .map_err(anyhow::Error::from)?;
+    let record = lorebay_storage::erase(tx, journal.registry(), &[erasure], &parts)
+        .await
+        .map_err(anyhow::Error::from)?;
     Ok((Some(at), Some(person_id), Some(record)))
 }
 

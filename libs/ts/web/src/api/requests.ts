@@ -243,6 +243,18 @@ export const requestRelay = z.object({
 });
 export type RequestRelay = z.output<typeof requestRelay>;
 
+export const proposalDecisionFields = {
+  ...decisionChannel,
+  channel: decisionChannel.channel.nullish(),
+  relayed: z
+    .object({
+      ...decisionChannel,
+      relay: requestRelay,
+      not_me: notMe.nullish(),
+    })
+    .nullish(),
+};
+
 const resolution = z.object({
   by: named.nullable(),
   resolved_at: time,
@@ -646,6 +658,7 @@ const requestStepUp = z.object({
 });
 
 const requestKnowledgeProposal = z.object({
+  ...proposalDecisionFields,
   erased: knowledgeErasure.optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
@@ -703,21 +716,24 @@ export type RequestKnowledgeProposal = z.output<
   typeof requestKnowledgeProposal
 >;
 
-export const inboxKnowledgeProposals = z.array(
-  requestKnowledgeProposal.pick({
-    erased: true,
-    id: true,
-    taken_back_by: true,
-    action: true,
-    status: true,
-    target: true,
-    proposed_title: true,
-    decided_by: true,
-    decided_at: true,
-    edited: true,
-    reject_reason: true,
-  }),
-);
+export const inboxKnowledgeProposal = requestKnowledgeProposal.pick({
+  erased: true,
+  id: true,
+  taken_back_by: true,
+  action: true,
+  status: true,
+  target: true,
+  proposed_title: true,
+  decided_by: true,
+  decided_at: true,
+  edited: true,
+  reject_reason: true,
+  channel: true,
+  channel_code: true,
+  channel_values: true,
+  relayed: true,
+});
+export const inboxKnowledgeProposals = z.array(inboxKnowledgeProposal);
 
 export function approvedRemovals(row: {
   state: string;

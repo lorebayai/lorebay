@@ -1,6 +1,8 @@
 "use client";
 
 import type { WritesClosed } from "../../api/space-settings";
+import { useProposalNotMe } from "./proposal-not-me";
+
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -290,6 +292,15 @@ export function FocusedRequestClient({
       clearTimeout(timer);
     };
   }, [notMeHold, refresh]);
+
+  const proposalNotMe = useProposalNotMe({
+    namespace: model?.writeTarget.namespace,
+    space: model?.writeTarget.space,
+    selection: model?.id,
+    enabled: !closed && !busy && !leaving && !closedCard,
+    phone,
+    refresh,
+  });
 
   const closeDrawer = useCallback(() => {
     startLeaving(() => {
@@ -813,6 +824,7 @@ export function FocusedRequestClient({
       onClose={variant === "drawer" ? closeDrawer : undefined}
       request={request}
       knowledgeReview={knowledgeReview}
+      proposalNotMe={proposalNotMe.control}
       actor={currentModel.actor}
       space={currentModel.space}
       provenance={currentModel.provenance}
@@ -870,6 +882,7 @@ export function FocusedRequestClient({
         />
       )}
       {view}
+      {proposalNotMe.dialog}
       {notMePreview && (
         <TakeBackDialog
           effects={notMePreview.items.filter(

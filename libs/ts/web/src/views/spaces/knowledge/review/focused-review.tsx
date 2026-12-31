@@ -2,6 +2,9 @@
 
 import { erasedKnowledgeName } from "../../../../tables/request-name";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+import { ProposalDecisionReceipt } from "../../requests/proposal-decision-receipt";
+
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import {
@@ -113,7 +116,6 @@ import {
   type ReviewEntryIntent,
   type ReviewEdits,
   type ReviewOpening,
-  type StartReviewNotMe,
 } from "./review-model";
 import {
   RuleConfirmation,
@@ -144,78 +146,6 @@ function RecordedOutcome({ decision }: { decision: Decision }) {
         </span>
       )}
     </p>
-  );
-}
-
-function ApprovalRelay({
-  relay,
-  phone,
-  closingApproval = false,
-  startNotMe,
-}: {
-  relay: NonNullable<Proposal["approvalRelay"]>;
-  phone: boolean;
-  closingApproval?: boolean;
-  startNotMe?: StartReviewNotMe;
-}) {
-  const t = useTranslations();
-  const words = useNotMeMessages();
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  const target = relay.notMe;
-  return (
-    <div className={css.outcomes}>
-      <ProvenanceLine
-        segments={[
-          ...(closingApproval
-            ? [
-                {
-                  kind: "text" as const,
-                  text: t("web.knowledgeReview.focusedReview.closingApproval"),
-                },
-              ]
-            : []),
-          { kind: "channel", text: relay.channel },
-          ...(relay.takenBackBy !== undefined
-            ? [
-                {
-                  kind: "text" as const,
-                  text: words.takenBackBy(relay.takenBackBy),
-                },
-              ]
-            : []),
-          ...(relay.quote
-            ? [
-                {
-                  kind: "text" as const,
-                  text: words.said(relay.sponsor, relay.quote),
-                },
-              ]
-            : []),
-        ]}
-      />
-      {target && startNotMe && (
-        <div className={phone ? css.phoneStack : css.outcome}>
-          <Button
-            data-confirm="review-not-me"
-            size={phone ? "touch" : "sm"}
-            variant="ghost"
-            loading={pending}
-            onClick={async () => {
-              setFailure(undefined);
-              setPending(true);
-              setFailure(await startNotMe(target));
-              setPending(false);
-            }}
-          >
-            {words.notMe}
-          </Button>
-        </div>
-      )}
-      {failure && (
-        <OutcomeLine outcome={{ kind: "failed", message: failure }} />
-      )}
-    </div>
   );
 }
 
@@ -278,7 +208,7 @@ export function FocusedReview({
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
   onTakeBack?: TakeBackChange;
-  onNotMe?: StartReviewNotMe;
+  onNotMe?: ProposalNotMeControl;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
@@ -1323,47 +1253,36 @@ export function FocusedReview({
 
   function changeFoot(change: Change) {
     const foot = changeActions(change);
-    const shownInRelay =
-      relay &&
-      proposal.approvalRelay?.changeId === change.id &&
-      proposal.approvalRelay.takenBackBy === change.takenBackBy;
-    return change.takenBackBy && !shownInRelay ? (
+    if (!change.takenBackBy && !change.decision) return foot;
+    return (
       <div className={css.outcomes}>
-        <ProvenanceLine
-          segments={[
-            { kind: "text", text: notMeWords.takenBackBy(change.takenBackBy) },
-          ]}
-        />
         {foot}
+        {change.takenBackBy ? (
+          <ProvenanceLine
+            segments={[
+              {
+                kind: "text",
+                text: notMeWords.takenBackBy(change.takenBackBy),
+              },
+            ]}
+          />
+        ) : (
+          change.decision && (
+            <ProposalDecisionReceipt
+              decision={change.decision}
+              proposalId={change.id}
+              phone={phone}
+              control={writesClosed || decisionLocked ? undefined : onNotMe}
+            />
+          )
+        )}
       </div>
-    ) : (
-      foot
     );
   }
 
   function changeActions(change: Change) {
-    if (change.takenBackBy && decisions[change.id])
-      return proposal.approvalRelay?.changeId === change.id ? relay : undefined;
+    if (change.takenBackBy && decisions[change.id]) return;
     const textKey = changeKeys[change.id];
-    if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
-      return (
-        <div className={css.outcomes}>
-          <ReviewChangeActions
-            change={change}
-            textKey={textKey}
-            onShowRest={
-              commentsOpen
-                ? () => {
-                    showRestFromComments(change.id);
-                  }
-                : undefined
-            }
-            {...actions}
-          />
-          {relay}
-        </div>
-      );
-    }
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
@@ -1663,20 +1582,6 @@ export function FocusedReview({
   const rationale = quoted(proposal.rationale);
   const whyOf = (change: Change) =>
     change.rationale || proposal.rationale || undefined;
-  const closingApproval = !single && !proposal.approvalRelay?.changeId;
-  const relay = proposal.approvalRelay && (
-    <ApprovalRelay
-      key={viewStateKey(
-        proposal.approvalRelay.channel,
-        proposal.approvalRelay.sponsor,
-        proposal.approvalRelay.quote,
-      )}
-      relay={proposal.approvalRelay}
-      phone={phone}
-      closingApproval={closingApproval}
-      startNotMe={decisionsSuspended ? undefined : onNotMe}
-    />
-  );
   const header = (
     <header className={css.requestHead}>
       <Heading {...headingProps}>
@@ -1688,7 +1593,6 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(!single)}
-      {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
