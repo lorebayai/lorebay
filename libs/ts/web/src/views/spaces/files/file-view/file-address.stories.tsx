@@ -314,6 +314,13 @@ function CatalogueAddress({
   );
 }
 
+function shownVersion(file: {
+  getByRole: (role: string, options: { name: string }) => HTMLElement;
+}) {
+  const versions = file.getByRole("region", { name: "Versions" });
+  return within(versions).getByRole("button", { current: true });
+}
+
 export const CatalogueFileOnly: Story = {
   name: "The Crew FAQ remains readable with only File admitted",
   render: () => <CatalogueAddress />,
@@ -322,7 +329,7 @@ export const CatalogueFileOnly: Story = {
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
     await openDisclosure(file, /^Versions\b/u, userEvent);
-    await expect(file.getByText("File v2", { exact: true })).toBeVisible();
+    await expect(shownVersion(file)).toHaveTextContent("File v2 ·");
     await expect(
       file.queryByRole("link", { name: "Crew FAQ and emails" }),
     ).not.toBeInTheDocument();
@@ -377,7 +384,7 @@ export const CatalogueTaskRetires: Story = {
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
     await openDisclosure(current, /^Versions\b/u, userEvent);
-    await expect(current.getByText("File v2", { exact: true })).toBeVisible();
+    await expect(shownVersion(current)).toHaveTextContent("File v2 ·");
     await expect(
       current.queryByRole("link", { name: "Crew FAQ and emails" }),
     ).not.toBeInTheDocument();
@@ -393,11 +400,11 @@ export const CataloguePhysicalVersions: Story = {
       await canvas.findByRole("article", { name: "Crew FAQ" }),
     );
     await openDisclosure(historical, /^Versions\b/u, userEvent);
-    await expect(
-      historical.getByText("File v1", { exact: true }),
-    ).toBeVisible();
+    await expect(shownVersion(historical)).toHaveTextContent("File v1 ·");
     const returns = canvas.getByLabelText("Catalogue origin returns");
-    await userEvent.click(canvas.getByRole("button", { name: /^Close$/u }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Close the panel" }),
+    );
     await waitFor(async () => {
       await expect(
         canvas.queryByRole("article", { name: "Crew FAQ" }),
@@ -437,7 +444,9 @@ export const CataloguePhysicalVersions: Story = {
 
     await userEvent.click(canvas.getByRole("button", { name: "Unknown file" }));
     await expect(await canvas.findByText(unavailableFile)).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: /^Close$/u }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Close the panel" }),
+    );
     await expect(
       await canvas.findByRole("heading", { name: /^Files$/u }),
     ).toBeVisible();

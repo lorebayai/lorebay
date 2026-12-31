@@ -19,7 +19,8 @@ when unchanged. A `users_file` needs `users_file_accounts` without a custom `acc
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
 `run()` parses `serve`, `allowlist add|remove <address>`,
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
-`account export|close`, `message send`, `org owner` or `act finish|cancel|list`
+`account export|close`, `email test --to <address>`, `message send`,
+`org owner` or `act finish|cancel|list`
 ([operator commands](../../../docs/operator.md)) unless
 `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 `sign_in.advanced.operator_wait` sets the wait for every waiting operator act.

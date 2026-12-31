@@ -349,7 +349,7 @@ request-agent-departure-tasks = Tasks canceled
 request-agent-departure-planned = Planned tasks returned
 request-agent-departure-requests = Requests withdrawn
 request-agent-departure-goals = Goals released
-request-agent-departure-key = { $key } in { $space }
+request-agent-departure-key = { $work } in { $space }
 
 core-validation-failed-gate-needs-goal = Name the goal when naming a gate.
 core-validation-failed-gate-task-goal = The task belongs to another goal.

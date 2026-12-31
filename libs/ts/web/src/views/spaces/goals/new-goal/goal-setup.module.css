@@ -1,7 +1,96 @@
+.dialog[data-layout="divided"][data-presentation] {
+  --dialog-width: var(--confirm-dialog-width);
+  --button-touch-height: var(--space-control-lg);
+}
+
+.dialog > .header[data-slot] {
+  grid-template-columns: minmax(0, 1fr);
+  border-block-end: 0;
+}
+
+.dialog[data-layout="divided"] > .header[data-slot] {
+  padding-block-end: 0;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.titleRow .title {
+  padding: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
 .goalForm {
   --select-width: 100%;
 
   container: goal-form / inline-size;
+}
+
+.question,
+.dateHeading {
+  font: var(--type-label-md);
+}
+
+.shortName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.shortName > :first-child {
+  min-inline-size: 0;
+}
+
+.shortName > .nameEditor {
+  flex: 1;
+}
+
+.shortName strong {
+  color: var(--color-on-surface);
+}
+
+.addCheck {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--button-padding));
+}
+
+.dateTrigger {
+  inline-size: 100%;
+  justify-items: stretch;
+  font: var(--type-body-lg);
+  text-align: start;
+}
+
+.dateValue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+}
+
+.formDates {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+}
+
+.repeats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  font: var(--type-body-md);
 }
 
 .checkFields {
@@ -17,25 +106,75 @@
   }
 }
 
-.repeats {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
-  font: var(--type-body-md);
+.checkCaption {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
-.checkDraft {
-  display: grid;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-}
-.formDates {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: var(--space-md);
-}
 .optional {
   color: var(--color-on-surface-muted);
+}
+
+.dialog[data-layout="divided"] > .goalForm {
+  padding-block-end: var(--space-xs);
+}
+
+.dialog > .goalForm:not([data-overflowing]) + .footer,
+.dialog[data-layout] > .submitError + .footer {
+  border-block-start-color: transparent;
+}
+
+.submitError {
+  flex-shrink: 0;
+  margin: 0;
+  border-block-start: var(--space-border) solid transparent;
+  padding: var(--space-sm) var(--dialog-section-right) 0
+    var(--dialog-section-left);
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.goalForm[data-overflowing] + .submitError {
+  border-block-start-color: var(--color-outline-subtle);
+}
+
+.dialog[data-layout="full"] {
+  border: 0;
+  background: var(--color-surface);
+}
+
+.back {
+  margin-inline-start: calc(-1 * var(--space-2xs));
+}
+
+.dialog[data-layout="full"] .title {
+  display: -webkit-box;
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: start;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.dialog[data-layout="full"] .addCheck {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-md);
+}
+
+.dialog[data-layout="full"] .question {
+  font: var(--type-task-phone-status);
+  font-variation-settings: var(--type-task-phone-status-variation);
+  letter-spacing: var(--type-task-phone-status-tracking);
+}
+
+.dialog[data-layout="full"] .dateHeading {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.dialog [data-slot="input"] {
+  min-block-size: var(--button-touch-height);
+  font: var(--type-body-lg);
 }

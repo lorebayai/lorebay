@@ -19,8 +19,8 @@ use lorebay_core::{
     WriteCall, WriteOperation, Written, approval_words, approve_knowledge_batch,
     approve_person_request_with_edit, authorize_repeat, list_agent_waiting_requests,
     present_person_request, read_knowledge_batch_approval_run, read_request_step_up,
-    read_viewed_knowledge, record_step_up_opener, view_knowledge, write_once,
-    write_once_or_refuse, write_once_or_release_or_refuse,
+    read_viewed_knowledge, record_step_up_opener, view_knowledge, write_once, write_once_or_refuse,
+    write_once_or_release_or_refuse,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -1919,16 +1919,21 @@ pub(crate) async fn approve<S: WebApiState>(
     if request.all == Some(true) {
         return Box::pin(approve_all(state, caller, path, key, request)).await;
     }
+    Box::pin(approve_single(state, caller, path, key, request)).await
+}
+
+async fn approve_single<S: WebApiState>(
+    state: S,
+    caller: Caller,
+    path: ProposalPath,
+    key: Option<IdempotencyKey>,
+    request: DecisionRequest,
+) -> Result<Response, ApiProblem> {
     let hash = request.hash.clone().unwrap_or_default();
     if hash.trim().is_empty() || hash.contains('\0') {
         return Err(PersonRequestError::InvalidHash.into());
     }
-    let space = if key.is_some() {
-        let space = read_space(state.library(), &caller, &path.space).await?;
-        space.id
-    } else {
-        path.space.clone()
-    };
+    let space = resolve_approve_space(&state, &caller, key.is_some(), &path.space).await?;
     let keyed = keyed_approve(&caller, key, &space, &path.proposal, &request)?;
     let call = WriteCall {
         caller: &caller,
@@ -1944,9 +1949,8 @@ pub(crate) async fn approve<S: WebApiState>(
     let input = (hash, request.quote, edit);
     let has_edit = input.2.is_some();
     let proposal_uuid = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
-    let records_refusal = !caller.is_agent();
     let refusal = |exit: &ProposalApproveExit| match exit {
-        ProposalApproveExit::Problem(problem) if records_refusal => {
+        ProposalApproveExit::Problem(problem) if !caller.is_agent() => {
             recorded_refusal_status(problem)
         }
         _ => None,
@@ -1981,6 +1985,19 @@ pub(crate) async fn approve<S: WebApiState>(
     }
 }
 
+async fn resolve_approve_space<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    has_key: bool,
+    space: &str,
+) -> Result<String, ApiProblem> {
+    if has_key {
+        Ok(read_space(state.library(), caller, space).await?.id)
+    } else {
+        Ok(space.to_owned())
+    }
+}
+
 async fn approve_all<S: WebApiState>(
     state: S,
     caller: Caller,
@@ -1990,11 +2007,7 @@ async fn approve_all<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     caller.person()?;
     validate_approve_all_request(&request)?;
-    let space = if key.is_some() {
-        read_space(state.library(), &caller, &path.space).await?.id
-    } else {
-        path.space.clone()
-    };
+    let space = resolve_approve_space(&state, &caller, key.is_some(), &path.space).await?;
     let keyed = keyed_approve(&caller, key, &space, &path.proposal, &request)?;
     let call = WriteCall {
         caller: &caller,
@@ -2075,7 +2088,6 @@ fn validate_approve_all_request(request: &DecisionRequest) -> Result<(), ApiProb
         }
     }
     Ok(())
-}
 }
 
 fn approve_once_outcome(

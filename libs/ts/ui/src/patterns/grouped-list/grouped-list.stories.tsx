@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { Button } from "../../primitives/button";
 import { GroupedList, GroupedListRow } from "./grouped-list";
 import styles from "./grouped-list-stories.module.css";
 
@@ -139,7 +140,11 @@ export const Sheet: Story = {
         rows: sampleSheetTitles.map((title) => (
           <GroupedListRow key={title} title={title} reason="Asks a question" />
         )),
-        footer: <button type="button">Show more</button>,
+        footer: (
+          <Button variant="ghost" size="sm">
+            Show more
+          </Button>
+        ),
       },
       {
         id: "planned",

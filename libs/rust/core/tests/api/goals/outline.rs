@@ -8,17 +8,18 @@ use lorebay_core::{
     ActorChannel, AgentFileName, AgentFileSummary, AllowAll, Allowance, AskQuestion, CallContext,
     CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, DisplayNameChange, FileAt,
     GoalAccept, GoalAnswer, GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue,
-    GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, KnowledgeChanges,
-    KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore, NewKnowledgeEntry, NewPlanItem,
-    NewPlanRevision, NewTask, NotePassageInput, OpenNoteInput, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection,
-    StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskState, VersionedKnowledgeTarget, accept_goal, answer_goal, answer_request, ask_question,
-    block_goal, cancel_task, change_goal, change_knowledge_entry, change_task, claim_task,
-    decline_goal, finish_task, get_goal_outline as outline, not_me_request, offer_goal, plan_task,
-    put_agent_file_part, read_person_request, renew_task_claim, reopen_goal, report_agent_file,
-    start_agent_file_store, submit_person_request,
+    GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, GoalOutlineTextInput,
+    KnowledgeChanges, KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore,
+    NewKnowledgeEntry, NewPlanItem, NewPlanRevision, NewTask, NotePassageInput, OpenNoteInput,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, VersionedKnowledgeTarget, accept_goal,
+    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_goal,
+    change_knowledge_entry, change_task, claim_task, decline_goal, finish_task,
+    get_goal_outline as outline, not_me_request, offer_goal, plan_task, put_agent_file_part,
+    read_goal_outline_text as text_outline, read_person_request, renew_task_claim, reopen_goal,
+    report_agent_file, start_agent_file_store, submit_person_request,
 };
 use serde_json::json;
 
@@ -170,6 +171,10 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
             }
             let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
             assert!(!format!("{hidden:?}").contains("Vendor login"), "{hidden:?}");
+            for (state, visible) in [(&t.state, true), (&denied, false)] {
+                let text = text_outline(state, &t.sam, at("G-1"), GoalOutlineTextInput::default()).await.unwrap();
+                assert_eq!(text.text.contains("Vendor login"), visible, "{}", text.text);
+            }
             assert!(!full.objects.iter().any(|o| matches!(&o.content, Content::Event(e) if matches!(e.kind.as_str(), "blocked" | "unblocked"))));
         }
         let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
@@ -713,7 +718,7 @@ async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
     .await;
 }
 
-async fn upload_goal_file(
+pub(super) async fn upload_goal_file(
     f: &Fixture,
     (state, agent): (&LibraryState, &Caller),
     task: &CreatedTask,

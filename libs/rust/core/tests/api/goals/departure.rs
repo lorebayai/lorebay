@@ -191,6 +191,7 @@ async fn change_cap(
                 &person.tenant_id,
                 TenantKind::Org,
                 person.person_id(),
+                None,
                 SpaceRoleCapInput::new(Some(role), "Team policy").unwrap(),
                 confirm,
             )

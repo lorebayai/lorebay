@@ -15,6 +15,15 @@ use crate::{ActorKind, COMMENT_REMOVED, Event, FILE_TEXT_ADDED, RecordRef};
 
 use super::grouping::{Anchor, LIVE_INSTANCE};
 
+const OWNER_CHANGE_CAUSES: &[&str] = &[
+    "accepted",
+    "member_left",
+    "member_removed",
+    "person_left",
+    "person_removed",
+    "role_changed",
+];
+
 const IGNORED: &[&str] = &[
     "agent.declined",
     "agent.joined",
@@ -45,8 +54,6 @@ const IGNORED: &[&str] = &[
     "goal.period_ended",
     "goal.verifier_joined",
     "goal.goal_mode_bound",
-    "goal.owner_changed",
-    "goal.set",
     "goal.proposed",
     "goal_change.proposed",
     "goal_change.declined",
@@ -128,6 +135,8 @@ fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match kind {
         "spend_report.added" => ("goal_updates", "spend_passed_budget"),
         "goal_update.added" => ("goal_updates", "goal_update"),
+        "goal.set" => ("goal_updates", "goal_set"),
+        "goal.owner_changed" => ("goal_updates", "goal_passed_on"),
         "goal.health_changed" => ("goal_updates", "goal_health_changed"),
         "goal.achieved" => ("goal_updates", "goal_achieved"),
         "goal.dropped" => ("goal_updates", "goal_dropped"),
@@ -169,20 +178,25 @@ fn classification(event: &Event) -> Option<(&'static str, &'static str)> {
     let states = event.states.as_ref();
     let before = states.and_then(|states| states.before.as_deref());
     let after = states.and_then(|states| states.after.as_deref());
+    let metadata = &event.metadata;
     let applies = match event.kind.as_str() {
         "spend_report.added" => {
-            event.metadata.get("passed_budget").and_then(Value::as_bool) == Some(true)
-                && event
-                    .metadata
-                    .get("health_changed")
-                    .and_then(Value::as_bool)
-                    == Some(false)
+            metadata.get("passed_budget").and_then(Value::as_bool) == Some(true)
+                && metadata.get("health_changed").and_then(Value::as_bool) == Some(false)
+        }
+        "goal.owner_changed" => metadata
+            .get("cause")
+            .and_then(Value::as_str)
+            .is_some_and(|cause| OWNER_CHANGE_CAUSES.contains(&cause)),
+        "request.resolved" => {
+            !(metadata.get("kind").and_then(Value::as_str) == Some("ownership")
+                && metadata.get("resolution").and_then(Value::as_str) == Some("accept_goal"))
         }
         "finding.added" => {
-            if event.metadata.get("kind").and_then(Value::as_str) == Some("target") {
+            if metadata.get("kind").and_then(Value::as_str) == Some("target") {
                 return Some((kind, "check_reading"));
             }
-            event.metadata.get("from") != event.metadata.get("to")
+            metadata.get("from") != metadata.get("to")
         }
         "task.finished" if after == Some("failed") => return Some((kind, "task_failed")),
         "task.finished" => after == Some("done"),
@@ -190,31 +204,27 @@ fn classification(event: &Event) -> Option<(&'static str, &'static str)> {
         "task.unclaimed" => {
             matches!(before, Some("working" | "waiting")) && after == Some("planned")
         }
-        "knowledge.approved" => {
-            event.metadata.get("action").and_then(Value::as_str) != Some("delete")
-        }
-        "member.joined" => {
-            event.metadata.get("member_state").and_then(Value::as_str) != Some("pending")
-        }
+        "knowledge.approved" => metadata.get("action").and_then(Value::as_str) != Some("delete"),
+        "member.joined" => metadata.get("member_state").and_then(Value::as_str) != Some("pending"),
         "member.changed" => {
             membership_state(event, "before") == Some("pending")
                 && membership_state(event, "after") == Some("active")
         }
         "member.left" | "member.removed" | "agent.removed_from_space" => {
-            membership_state(event, "before")
-                .or_else(|| event.metadata.get("before_state").and_then(Value::as_str))
-                .map_or_else(
-                    || {
-                        event.kind == "member.removed"
-                            && event.operation == "RemoveMember"
-                            && event
-                                .refs
-                                .record
-                                .as_ref()
-                                .is_some_and(|record| record.kind == "person")
-                    },
-                    |state| state == "active",
-                )
+            match membership_state(event, "before")
+                .or_else(|| metadata.get("before_state").and_then(Value::as_str))
+            {
+                Some(state) => state == "active",
+                None => {
+                    event.kind == "member.removed"
+                        && event.operation == "RemoveMember"
+                        && event
+                            .refs
+                            .record
+                            .as_ref()
+                            .is_some_and(|record| record.kind == "person")
+                }
+            }
         }
         _ => true,
     };
@@ -635,6 +645,7 @@ fn anchor_task(event: &Event, record: &RecordRef, tasks: &RequestTargets) -> Opt
 fn change_values(event: &Event) -> Value {
     let mut values: serde_json::Map<String, Value> = [
         "action",
+        "cause",
         "decision",
         "edited",
         "kind",
@@ -662,10 +673,26 @@ fn change_values(event: &Event) -> Value {
     if event.kind == "member.left" {
         values.insert("left".into(), json!(true));
     }
+    if event.kind == "goal.owner_changed" {
+        if let Some(owner) = id(event, "to") {
+            values.insert("owner".into(), json!(owner));
+        }
+        if let Some(previous) = id(event, "from") {
+            values.insert("previous_owner".into(), json!(previous));
+        }
+    }
     Value::Object(values)
 }
 
 pub(super) fn anchor(change: &indexed_change::Model) -> Anchor {
+    if change.subkind == "goal_passed_on"
+        && matches!(
+            change.values.get("cause").and_then(Value::as_str),
+            Some("member_left" | "member_removed" | "person_left" | "person_removed")
+        )
+    {
+        return ("space", change.space_id);
+    }
     change
         .goal_id
         .map(|id| ("goal", id))
@@ -693,6 +720,11 @@ fn change_value(event: &Event, field: &str) -> Option<Value> {
             json!(id(event, field)?)
         }
         "headline" => json!(input.as_str()?),
+        "cause" => json!(
+            input
+                .as_str()
+                .filter(|cause| OWNER_CHANGE_CAUSES.contains(cause))?
+        ),
         "to_version" => json!(input.as_i64()?),
         "health" | "stated_health" => json!(input.as_str().filter(|value| matches!(
             *value,

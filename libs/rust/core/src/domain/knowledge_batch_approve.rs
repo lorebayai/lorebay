@@ -18,9 +18,9 @@ use super::knowledge_proposals::{proposal_allowed, proposal_viewable};
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::is_rule_change;
 use super::person_request_apply::{
-    apply_person_request, close_if_decided, entries_batches, finish_applied_side_effects,
-    lock_delete_proposal_pins, persist_approval, prepare_bound_target, record_resolved_decision,
-    reload_entry, reload_proposal,
+    AppliedEntry, apply_entry_files, apply_person_request, close_if_decided, entries_batches,
+    finish_applied_side_effects, lock_delete_proposal_pins, persist_approval, prepare_bound_target,
+    record_resolved_decision, reload_entry, reload_proposal,
 };
 use super::person_request_list::proposal_outdated;
 use super::person_request_withdraw::withdrawn_error;
@@ -652,6 +652,7 @@ async fn apply_candidate_savepoint(
             return Ok(());
         }
     };
+    let published = apply_entry_files(write, caller, &target, &applied_entry).await?;
     finish_applied_side_effects(
         write,
         caller,
@@ -660,15 +661,15 @@ async fn apply_candidate_savepoint(
         before_rule,
     )
     .await?;
-    let (decision, _, _) = persist_approval(
-        write,
-        caller,
-        (parent, target),
-        (&applied_entry, before_rule),
-        (None, false),
-    )
-    .await?;
-    state.touched_entries.insert(applied_entry.id);
+    let entry_id = applied_entry.id;
+    let applied = AppliedEntry::builder()
+        .entry(applied_entry)
+        .before_rule(before_rule)
+        .published_attachment(published)
+        .build();
+    let (decision, _, _) =
+        persist_approval(write, caller, (parent, target), &applied, (None, false)).await?;
+    state.touched_entries.insert(entry_id);
     state.approved.push(child_id.to_string());
     state.outcomes.push((child_id, None));
     state.last_decision = Some(decision);

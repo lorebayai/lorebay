@@ -226,7 +226,12 @@ async fn erase_knowledge_removes_entry_after_batch_approval() {
         "{}",
         erased.text().await.unwrap()
     );
-    assert_missing(&server, &owner, &path).await;
+    assert_problem(
+        request(&server, &owner, Method::GET, &path, Value::Null).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     server.stop().await;
 }
 

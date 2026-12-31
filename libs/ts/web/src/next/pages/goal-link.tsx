@@ -33,11 +33,17 @@ async function GoalLinkPage({
       return { kind: "notice" } as const;
     const { token } = await params;
     const namespace = await pageNamespace();
+    const canJoin =
+      isReleased("namespace_page", released) ||
+      isReleased("space_pages", released);
     const link = await call(getLink, {
       namespace: namespace.id,
       token,
       expect: "g",
+      offer_join: canJoin ? true : undefined,
     });
+    if (link.kind === "space" && link.join_offer)
+      return { kind: "notice" } as const;
     if (link.kind !== "goal" || !link.space) notFound();
     const space = await readSpaceAddress(
       link.namespace.id,

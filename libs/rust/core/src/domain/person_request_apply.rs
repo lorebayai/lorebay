@@ -1456,10 +1456,10 @@ enum BoundProposalApply {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AppliedEntry {
-    entry: entry::Model,
-    before_rule: bool,
-    published_attachment: bool,
+pub(super) struct AppliedEntry {
+    pub(super) entry: entry::Model,
+    pub(super) before_rule: bool,
+    pub(super) published_attachment: bool,
 }
 
 pub(super) async fn waiting_person_name(
@@ -1618,6 +1618,24 @@ async fn hold_after_click(
     Ok(wait)
 }
 
+pub(super) async fn apply_entry_files(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<bool, PersonRequestError> {
+    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
+    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
+    super::knowledge_files::remove_entry_files(write, caller, entry, &removed)
+        .await
+        .map_err(KnowledgeError::from)?;
+    Ok(
+        super::knowledge_files::publish_entry_files(write, entry, &attached)
+            .await
+            .map_err(KnowledgeError::from)?,
+    )
+}
+
 async fn apply_target_and_effects(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1626,14 +1644,7 @@ async fn apply_target_and_effects(
 ) -> Result<AppliedEntry, PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
-    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
-    super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
-        .await
-        .map_err(KnowledgeError::from)?;
-    let published = super::knowledge_files::publish_entry_files(write, &entry, &attached)
-        .await
-        .map_err(KnowledgeError::from)?;
+    let published = apply_entry_files(write, caller, target, &entry).await?;
     let rules_limit = write.state().settings().core.texts.rules as u64;
     let entry = apply_person_request(
         write.transaction(),

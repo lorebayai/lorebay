@@ -2,13 +2,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::mem::take;
 
 use jiff::tz::TimeZone;
-use lorebay_messages::message;
+use lorebay_messages::{TimeStyle, message};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use self::fit::{OutlineMeta, fit_single_chapter, fit_whole_outline};
-use self::marked::Marked;
+use self::fit::fit_whole_outline;
 use self::render::{
     AgentForms, format_end_line, format_task_line, pre_start_text, render_chapters,
 };
@@ -25,13 +24,14 @@ use super::{
     assign_chapter_states, can_read_live_task, encode_task_id, format_key, readable_task,
     task_in_space,
 };
+use crate::domain::outline_text::fit::{OutlineMeta, fit_single_chapter};
+use crate::domain::outline_text::marked::Marked;
 use crate::{
     CallTarget, Caller, Checkpoint, KnowledgeProposal, LibraryState, PersonRequestPerson,
     PersonRequestStatus, TaskState, messages,
 };
 
 mod fit;
-mod marked;
 pub(in crate::domain) use self::render::ordinal;
 mod render;
 mod revision;
@@ -225,6 +225,7 @@ async fn serve_outline_text(
         viewer: viewer_id.as_deref(),
         cut_title: read.state.settings().core.texts.cut_title,
         zone,
+        time_style: TimeStyle::Offset,
     };
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
@@ -293,7 +294,7 @@ fn build_started_text(
                 .into_iter()
                 .find(|ch| ch.number == target_ch)
                 .ok_or_else(|| invalid("chapter"))?;
-            fit_single_chapter(meta, selected.whole, query.part)
+            fit_single_chapter(meta, selected.whole, query.part, "chapter")
         }
         None => fit_whole_outline(
             meta,

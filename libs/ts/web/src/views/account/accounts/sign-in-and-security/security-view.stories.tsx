@@ -341,6 +341,9 @@ export const SetupKeyCopyRefused: Story = {
   beforeEach: refuseClipboard,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Can’t scan it?" }),
+    );
     const copy = await page.findByRole("button", { name: "Copy setup key" });
     await userEvent.click(copy);
     await waitFor(async () => {

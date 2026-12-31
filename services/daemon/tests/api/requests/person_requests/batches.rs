@@ -15,11 +15,12 @@ use crate::knowledge::helpers::{by_key as knowledge_by_key, seed};
 use crate::tasks::helpers::space_member;
 
 use super::helpers::{
-    body, by_key, change_entry, entry, knowledge_path, read, setup, setup_team, submit, submit_path,
-    with_task,
+    body, by_key, change_entry, entry, knowledge_path, read, setup, setup_team, submit,
+    submit_path, with_task,
 };
 use super::step_ups::web_post_with;
 
+#[tokio::test]
 async fn entry_removal_settles_only_parents_with_no_pending_proposals() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Batch writer").await;
@@ -1085,6 +1086,10 @@ async fn assert_added_request_schema(server: &Server) {
             "{schema}.{field}"
         );
     }
+    assert_approve_all_schema(schemas);
+}
+
+fn assert_approve_all_schema(schemas: &Value) {
     let decision_req = &schemas["KnowledgeProposalDecisionRequest"];
     assert!(decision_req["properties"]["all"].is_object());
     assert!(

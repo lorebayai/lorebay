@@ -171,6 +171,7 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   feed: ["feed"],
+  home: ["files"],
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
   members: ["members", "agents"],

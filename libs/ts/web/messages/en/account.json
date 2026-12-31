@@ -202,7 +202,8 @@
     "emailConfirmedTitle": "Your email is confirmed",
     "confirmOtherAddress": "Confirmed. Now open the link we sent to your other email address.",
     "newEmailSaved": "Your new email address is saved.",
-    "expiredTitle": "This link expired, or was used already",
+    "expiredTitle": "This link has ended",
+    "expiredLead": "It works once, for a short time.",
     "newerEmail": "If a newer email from us arrived, use its link.",
     "setupLinkAgain": "If you signed up with a setup link, open it again.",
     "continue": "Continue",
@@ -258,7 +259,7 @@
     "skippedSpaces": "You weren’t added to {spaces}.",
     "alreadyIn": "<name></name> is already in <org></org>.",
     "openOrg": "Open <org></org>",
-    "signIn": "Sign in",
+    "signIn": "Go to sign in",
     "loading": "Loading the setup link…"
   },
   "unsubscribe": {

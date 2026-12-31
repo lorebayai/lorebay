@@ -22,8 +22,8 @@ account. The directory resolves recipients, Personal namespaces and kept facts.
 Released Inbox types with fields write updates and account hints together.
 
 `EmailsConfig::check` turns `emails` into `EmailSettings`. `default_notifier`
-builds `MailgunNotifier` when `notifier.adapter` is `"mailgun"` (falling back to
-`NoNotifier` if its HTTP client fails to build) and `NoNotifier` for `"none"`.
+builds `MailgunNotifier` for `"mailgun"` or `SmtpNotifier` for `"smtp"`, falling
+back to `NoNotifier` on a client build error, and `NoNotifier` for `"none"`.
 `consumers(registry, settings, instances)` builds one `NotificationConsumer` per
 active or building generation instance, and `jobs(registry, settings, bus)`
 registers `DeliveryWorker`, `RelayCopyJob`, `DigestJob` and
@@ -62,7 +62,7 @@ characters (`parse_update_code` normalizes whitespace, optional prefix, case and
 by `NotificationHistory`, clears read state, removes auth's previous addresses
 after active intake, and registers `retention_rules` and `purge_functions`.
 
-Run the checks from the repository root; Postgres integration needs Docker. The
+Run checks from the repository root; Mailpit and Postgres need Docker. The
 last two commands regenerate and check `entity-tables.txt`'s entities after
 schema edits, applying the ordered OSS migrations to disposable Postgres.
 
@@ -83,8 +83,8 @@ See [Email](../../../docs/configuration.md#email) for `notifier.*` and
 [Everyday settings](../../../docs/configuration.md#everyday-settings) for
 `emails.*`.
 
-Mailgun logs an error and leaves a class Inbox-only if its address or key
-is missing. Email requires a valid API URL and at least one usable sender.
+Both adapters log missing or invalid key names and disable the affected class.
+Mailgun requires its class keys; SMTP uses one credential pair for all classes.
 
 ## Invariants
 
