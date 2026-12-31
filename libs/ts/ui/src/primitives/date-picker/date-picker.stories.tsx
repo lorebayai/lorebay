@@ -105,7 +105,7 @@ export const RequiredDate: Story = {
     const field = await page.findByRole("textbox");
     await userEvent.clear(field);
     await userEvent.keyboard("{Enter}");
-    await expect(field).toHaveValue(/Dec 12$/u);
+    await expect(field).toHaveValue("Sat, Dec 12");
     await expect(
       page.queryByRole("button", { name: "No deadline" }),
     ).not.toBeInTheDocument();

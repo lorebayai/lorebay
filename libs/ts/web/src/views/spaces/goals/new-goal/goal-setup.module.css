@@ -103,7 +103,7 @@
   color: var(--color-on-surface-muted);
 }
 
-.dialog[data-layout="divided"] > .footer[data-slot] {
+.dialog[data-layout="divided"] > .goalForm:not([data-overflowing]) + .footer {
   border-block-start: 0;
   padding-block-start: 0;
 }
