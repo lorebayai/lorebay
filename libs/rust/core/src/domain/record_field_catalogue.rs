@@ -530,7 +530,10 @@ async fn writer(
         T::Checkpoint => Ok((None, row.try_get("", "agent_id")?)),
         T::Suggestion => {
             if matches!(column, FieldColumn::DeclineReason) {
-                Ok((None, row.try_get("", "recipient_agent_id")?))
+                let agent = row
+                    .try_get::<Option<Uuid>>("", "answering_agent_id")?
+                    .or(row.try_get("", "recipient_agent_id")?);
+                Ok((None, agent))
             } else {
                 Ok((row.try_get("", "author_person_id")?, None))
             }
