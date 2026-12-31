@@ -409,6 +409,12 @@ const mixedProposals = mixedBatch.review.proposals.map((proposal, index) => ({
 
 export const focusedPendingRelayBatch: Request = {
   ...mixedBatch,
+  changes: mixedProposals.map(({ id, title, previousBody, change }) => ({
+    id,
+    title,
+    before: previousBody ?? "",
+    after: change.entry.body,
+  })),
   review: {
     kind: "knowledge",
     proposals: mixedProposals.map((proposal, index) =>

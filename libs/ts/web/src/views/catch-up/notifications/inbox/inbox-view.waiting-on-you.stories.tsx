@@ -1163,6 +1163,7 @@ export const RelayBatchPending: Story = {
     state: "knowledge-review",
     request: {
       question: focusedPendingRelayBatch.question,
+      changes: focusedPendingRelayBatch.changes,
       review: focusedPendingRelayBatch.review,
     },
   },
