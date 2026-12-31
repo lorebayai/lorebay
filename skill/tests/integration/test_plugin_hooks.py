@@ -7281,6 +7281,50 @@ class HookLimitsTest(unittest.TestCase):
             fb_cached = json.loads(_state_file("claude", state_dir, "discovery").read_text(encoding="utf-8"))["servers"][url]
             self.assertEqual((fb_cached["limits_checked"], fb_cached["limits"]), (True, None))
 
+    def test_non_circuit_backoff_and_moved_session_do_not_respawn_without_discovery(self):
+        t0 = 2_000_000_000.0
+        with _fake_server_ctx(lambda *_: (404, {}), discovery_responder=lambda *_: (404, {})) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            env_notok, notok_dir = _setup_claude_env(root / "home-notok", url, token=None)
+            set_clock = _setup_clock_env(root, env_notok, t0)
+            notok_sessions = _seed_session("claude", notok_dir, "s-notok", url, tasks={"t-1": {"state": "working"}}, last_renewed_at=t0 - 301.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(notok_sessions, "s-notok", min_last_renewed=t0 - 301.0), timeout=60.0), "tokenless renewal did not settle")
+            first_renewed = _read_settled_state(notok_sessions)["sessions"]["s-notok"]["last_renewed_at"]
+
+            set_clock(t0 + 10.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            _wait_for_hook_workers()
+            self.assertEqual(_read_settled_state(notok_sessions)["sessions"]["s-notok"]["last_renewed_at"], first_renewed)
+            self.assertFalse(_state_file("claude", notok_dir, "circuit").exists())
+
+            set_clock(t0 + 305.0)
+            _run_hook("post-tool-use", _post_tool("s-notok", root, "Read"), env_notok)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(notok_sessions, "s-notok", min_last_renewed=first_renewed), timeout=60.0), "tokenless renewal did not resume after backoff")
+
+            env_404, dir_404 = _setup_claude_env(root / "home-404", url)
+            _setup_clock_env(root, env_404, t0)
+            sessions_404 = _seed_session("claude", dir_404, "s-404", url, tasks={"t-2": {"state": "working"}}, last_renewed_at=t0 - 301.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_404, "s-404", min_last_renewed=t0 - 301.0), timeout=60.0), "404 discovery renewal did not settle")
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+
+            set_clock(t0 + 10.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            _wait_for_hook_workers()
+            self.assertEqual(len(server.state["discovery_requests"]), 1)
+            self.assertFalse(_state_file("claude", dir_404, "circuit").exists())
+
+            doc_404 = _read_settled_state(sessions_404)
+            doc_404["sessions"]["s-404"]["moved"] = True
+            doc_404["sessions"]["s-404"]["last_renewed_at"] = 0
+            sessions_404.write_text(json.dumps(doc_404), encoding="utf-8")
+            set_clock(t0 + 305.0)
+            _run_hook("post-tool-use", _post_tool("s-404", root, "Read"), env_404)
+            _wait_for_hook_workers()
+            self.assertEqual(_read_settled_state(sessions_404)["sessions"]["s-404"].get("last_renewed_at"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

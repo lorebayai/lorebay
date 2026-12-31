@@ -203,6 +203,7 @@ SERVER_SCOPED_FIELDS = (
     "tasks",
     "last_renewed_at",
     "renewal_in_flight_until",
+    "discovery_backoff_until",
     "renewal_cursor",
     "last_seen_arrival_id",
     "told_arrival_ids",
@@ -3912,8 +3913,13 @@ def _renewal_due(entry: Any, now: float, interval: float = RENEWAL_INTERVAL_SECO
     return True
 
 
+def _discovery_backed_off(entry: Any, now: float) -> bool:
+    until = entry.get("discovery_backoff_until") if isinstance(entry, dict) else None
+    return isinstance(until, (int, float)) and not isinstance(until, bool) and now < float(until)
+
+
 def _can_spawn_renewal(entry: Any, mcp_url: str, now: float) -> bool:
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or entry.get("moved"):
         return False
     if not _same_organization(entry.get("server"), mcp_url):
         return False
@@ -3932,6 +3938,7 @@ def _finish_renewal(
     mcp_url: str,
     *,
     advance_last_renewed: bool = False,
+    discovery_backoff_until: float | None = None,
     pruned: set[str] | None = None,
     task_updates: dict[str, dict[str, Any]] | None = None,
     worker_started_at: float = 0.0,
@@ -3998,6 +4005,10 @@ def _finish_renewal(
             if updated.get("last_renewed_at") != 0:
                 updated["last_renewed_at"] = now
             updated["updated_at"] = now
+        if discovery_backoff_until is not None:
+            updated["discovery_backoff_until"] = discovery_backoff_until
+        else:
+            updated.pop("discovery_backoff_until", None)
         current[session_id] = updated
         return _sessions_doc(doc, current)
 
@@ -4014,7 +4025,8 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
     if _circuit_open(paths["circuit"], mcp_url):
         return
     interval = _read_hook_limits(paths["discovery"], mcp_url)["renewal_every"]
-    if not (_discovery_needs_refresh(paths["discovery"], mcp_url, now) or _renewal_due(entry, now, interval)):
+    needs_refresh = not _discovery_backed_off(entry, now) and _discovery_needs_refresh(paths["discovery"], mcp_url, now)
+    if not (needs_refresh or _renewal_due(entry, now, interval)):
         return
 
     claimed = {"ok": False}
@@ -4025,10 +4037,10 @@ def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, 
         claim_now = time.time()
         if not _can_spawn_renewal(cur_entry, mcp_url, claim_now):
             return doc
-        if not (
-            _discovery_needs_refresh(paths["discovery"], mcp_url, claim_now)
-            or _renewal_due(cur_entry, claim_now, interval)
-        ):
+        claim_needs_refresh = not _discovery_backed_off(cur_entry, claim_now) and _discovery_needs_refresh(
+            paths["discovery"], mcp_url, claim_now
+        )
+        if not (claim_needs_refresh or _renewal_due(cur_entry, claim_now, interval)):
             return doc
         updated = dict(cur_entry)
         updated["renewal_in_flight_until"] = claim_now + RENEWAL_IN_FLIGHT_SECONDS
@@ -4365,7 +4377,14 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     access_token = read_access_token(harness, mcp_url)
     # A kept renewal token outlives its sign-in: without one stored for this connection, send nothing.
     if harness in ("claude", "codex") and not access_token:
-        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=True)
+        backoff_until = time.time() + _read_hook_limits(paths["discovery"], mcp_url)["renewal_every"]
+        _finish_renewal(
+            paths["sessions"],
+            session_id,
+            mcp_url,
+            advance_last_renewed=True,
+            discovery_backoff_until=backoff_until,
+        )
         return 0
 
     pass_deadline = _PROCESS_START + RENEWAL_IN_FLIGHT_SECONDS
@@ -4379,9 +4398,18 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     except _DeadlineExceeded:
         discovery_failed = True
     if not api_base:
+        backoff_until = None
         if discovery_failed:
             _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
-        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not discovery_failed)
+        else:
+            backoff_until = time.time() + _read_hook_limits(paths["discovery"], mcp_url)["renewal_every"]
+        _finish_renewal(
+            paths["sessions"],
+            session_id,
+            mcp_url,
+            advance_last_renewed=not discovery_failed,
+            discovery_backoff_until=backoff_until,
+        )
         return 0
 
     latest_sessions = read_json(paths["sessions"]).get("sessions")
