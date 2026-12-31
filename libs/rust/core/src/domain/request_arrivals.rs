@@ -2591,11 +2591,11 @@ async fn load_suggestion_reads(
             })
         })
         .collect();
-    hydrate_suggestion_reads((state, caller), write, lookups, delivered).await
+    hydrate_suggestion_reads(state, write, lookups, delivered).await
 }
 
 async fn hydrate_suggestion_reads(
-    (state, caller): (&LibraryState, &Caller),
+    state: &LibraryState,
     write: &mut Write<'_>,
     lookups: &mut LoadedLookups,
     delivered: Vec<space_member_suggestion::Model>,
@@ -2613,7 +2613,6 @@ async fn hydrate_suggestion_reads(
     let reads = super::suggestions::hydrate_suggestions(
         state,
         write.transaction(),
-        caller,
         (&tasks, &goals),
         delivered,
     )

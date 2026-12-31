@@ -414,7 +414,7 @@ async fn complete_start<S: WebApiState>(
             )
                 .into_response());
         }
-        StartedAgentFile::Knowledge(_) => {
+        StartedAgentFile::Knowledge(_) | StartedAgentFile::Staged(_) => {
             return Err(anyhow::anyhow!("Expected a task file store").into());
         }
         StartedAgentFile::Open(store) => store,

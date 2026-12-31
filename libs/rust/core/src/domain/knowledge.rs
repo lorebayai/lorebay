@@ -287,7 +287,7 @@ async fn change_direct_entry(
     }))
 }
 
-async fn prepare_entry_changes(
+pub(super) async fn prepare_entry_changes(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
     version: i64,
@@ -1447,7 +1447,7 @@ pub(super) enum SpaceWriteLock {
     SharePins,
 }
 
-async fn lock_changed_entry(
+pub(super) async fn lock_changed_entry(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,

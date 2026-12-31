@@ -97,6 +97,7 @@
     "declineRemaining": "{count, plural, one {Decline # change} other {Decline # changes}}",
     "declinedBeforeRefusal": "{count, plural, one {# change was declined.} other {# changes were declined.}}",
     "alreadyApproved": "Already approved: {titles}.",
+    "declineRevisedWaiting": "Revised and still waiting: {titles}.",
     "declineWaiting": "Still waiting: {titles}.",
     "viewed": "Viewed",
     "notViewed": "Not viewed",
