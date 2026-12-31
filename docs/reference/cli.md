@@ -1649,7 +1649,7 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | `--decided-by <decided-by>` | No | Person deciding the preceding check |
 | `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
-| `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
+| `--version <VERSION>` | No | Approval version printed by request show for a proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
