@@ -227,6 +227,7 @@ async fn run_code_is_refused_for_another_resource_or_vendor_and_stays_good() {
 async fn add_run_is_refused() {
     let server = Server::configured(|config| {
         config["agents"]["sign_ins_per_person"] = json!(3);
+        config["sign_in"]["fresh_for"] = json!("0s");
     })
     .await;
     let sponsor = sponsor_on(server).await;

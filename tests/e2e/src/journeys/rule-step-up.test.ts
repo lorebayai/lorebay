@@ -249,17 +249,9 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
     );
     const first = page.getByRole("group", { name: /\bfirst\b/i });
     const second = page.getByRole("group", { name: /\bsecond\b/i });
-    await first.getByRole("button", { name: "Approve", exact: true }).click();
-    const password = first.getByLabel("Your password", { exact: true });
-    await expect(password).toBeVisible();
-    await expect(first.getByText("Updated for review.")).toBeVisible();
-    await password.fill("definitely-wrong-password");
-    await first.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(
-      first.getByText("Nothing was sent. This request is still open."),
-    ).toBeVisible();
-
-    await password.fill(lead.password);
+      first.getByLabel("Your password", { exact: true }),
+    ).toHaveCount(0);
     await first.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(page.getByText("Approved", { exact: true })).toBeVisible();
     await expect(page.getByText(/on the step-up page/)).toHaveCount(0);

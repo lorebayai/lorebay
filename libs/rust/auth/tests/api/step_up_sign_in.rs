@@ -22,8 +22,7 @@ lorebay_testkit::identity_fixture!();
 
 use identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 
-/// A genuinely passwordless hosted account with a mapped provider identity and a Rule change.
-struct Passwordless {
+struct HostedStepUp {
     harness: AuthHarness,
     issuer: FakeIssuer,
     guard: IssuerGuard,
@@ -35,7 +34,7 @@ struct Passwordless {
     signed_in_at: u64,
 }
 
-impl Passwordless {
+impl HostedStepUp {
     async fn issue(&self, now: u64, amr: Value, auth_time: Option<u64>) -> Result<Secret<String>> {
         let mut claims = json!({
             "iss": self.issuer.url,
@@ -104,14 +103,14 @@ async fn start_hosted(
     Ok((harness, issuer, guard, key, store))
 }
 
-async fn create_passwordless_identity(store: &FakeHostedStore) -> Result<String> {
+async fn create_hosted_identity(store: &FakeHostedStore, password: Option<&str>) -> Result<String> {
     let account_id = store
         .create(
             None,
             NewAccount::builder()
                 .username("carol")
                 .email(Some("carol@example.com".to_owned()))
-                .password(None)
+                .password(password.map(|value| Secret::from(value.to_owned())))
                 .build(),
         )
         .await?;
@@ -123,24 +122,21 @@ async fn create_passwordless_identity(store: &FakeHostedStore) -> Result<String>
         )
         .await?;
     let ways = store.ways_to_sign_in(&account_id).await?;
-    assert!(ways.password.is_none());
+    assert_eq!(ways.password.is_some(), password.is_some());
     assert_eq!(ways.identities.len(), 1);
     assert_eq!(ways.identities[0].provider, "google");
     Ok(subject)
 }
 
-async fn passwordless(db: &TestDatabase, claims: ClaimsConfig) -> Result<Passwordless> {
-    let string_methods = claims.fresh_auth_time;
-    let (harness, issuer, guard, key, store) = start_hosted(db, claims).await?;
-    let subject = create_passwordless_identity(&store).await?;
+async fn hosted_step_up(db: &TestDatabase, password: Option<&str>) -> Result<HostedStepUp> {
+    let (harness, issuer, guard, key, store) = start_hosted(db, string_claims()).await?;
+    let subject = create_hosted_identity(&store, password).await?;
     let signed_in_at = harness.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
     harness
         .clock
         .set(UNIX_EPOCH + Duration::from_secs(signed_in_at));
-    let mut auth = harness.with_personal_step_up(&harness.state)?;
-    // A window this wide would take the sign-in just made; a step-up must not.
-    auth.settings.fresh_sign_in_for = Duration::from_secs(600);
-    let setup = Passwordless {
+    let auth = harness.with_personal_step_up(&harness.state)?;
+    let setup = HostedStepUp {
         harness,
         issuer,
         guard,
@@ -151,17 +147,12 @@ async fn passwordless(db: &TestDatabase, claims: ClaimsConfig) -> Result<Passwor
         body: Value::Null,
         signed_in_at,
     };
-    let amr = if string_methods {
-        json!(["social"])
-    } else {
-        timed_amr(signed_in_at)
-    };
     let bearer = setup
-        .issue(signed_in_at, amr, string_methods.then_some(signed_in_at))
+        .issue(signed_in_at, json!(["social"]), Some(signed_in_at))
         .await?;
     register_browser(&setup.harness.state, bearer.expose()).await?;
     let body = rule_step_up_body(&setup.auth, bearer.expose(), "carol").await?;
-    Ok(Passwordless {
+    Ok(HostedStepUp {
         bearer,
         body,
         ..setup
@@ -169,7 +160,7 @@ async fn passwordless(db: &TestDatabase, claims: ClaimsConfig) -> Result<Passwor
 }
 
 async fn step_up(
-    setup: &Passwordless,
+    setup: &HostedStepUp,
     bearer: &Secret<String>,
     key: Uuid,
     status: StatusCode,
@@ -187,7 +178,7 @@ async fn step_up(
 }
 
 async fn sign_in_again(
-    setup: &Passwordless,
+    setup: &HostedStepUp,
     refusal: &Value,
     amr: Value,
     auth_time: Option<u64>,
@@ -215,7 +206,8 @@ async fn sign_in_again(
 #[tokio::test]
 async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Result<()> {
     with_database(async |db| {
-        let setup = passwordless(db, string_claims()).await?;
+        let mut setup = hosted_step_up(db, None).await?;
+        setup.auth.settings.fresh_sign_in_for = Duration::ZERO;
         let key = Uuid::now_v7();
         let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
         assert_eq!(refusal["code"], "session.fresh_sign_in_required");
@@ -237,7 +229,8 @@ async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Resu
 #[tokio::test]
 async fn create_step_up_asks_again_when_token_has_no_auth_time() -> Result<()> {
     with_database(async |db| {
-        let setup = passwordless(db, string_claims()).await?;
+        let mut setup = hosted_step_up(db, None).await?;
+        setup.auth.settings.fresh_sign_in_for = Duration::ZERO;
         let key = Uuid::now_v7();
         let refusal = step_up(&setup, &setup.bearer, key, StatusCode::FORBIDDEN).await?;
 
@@ -246,6 +239,51 @@ async fn create_step_up_asks_again_when_token_has_no_auth_time() -> Result<()> {
 
         let again = step_up(&setup, &bearer, key, StatusCode::FORBIDDEN).await?;
         assert_eq!(again["code"], "session.fresh_sign_in_required");
+        setup.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_step_up_accepts_vouched_hosted_sign_in() -> Result<()> {
+    for password in [None, Some("test-password")] {
+        with_database(async |db| {
+            let setup = hosted_step_up(db, password).await?;
+            step_up(&setup, &setup.bearer, Uuid::now_v7(), StatusCode::CREATED).await?;
+            setup.guard.finish().await
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_step_up_refuses_hosted_session_without_vouched_time() -> Result<()> {
+    with_database(async |db| {
+        let setup = hosted_step_up(db, None).await?;
+        let bearer = setup
+            .issue(setup.signed_in_at, json!(["social"]), None)
+            .await?;
+        register_browser(&setup.auth, bearer.expose()).await?;
+        let refusal = step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
+        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
+        assert!(refusal.get("challenge").is_none());
+        setup.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_step_up_does_not_extend_hosted_proof() -> Result<()> {
+    with_database(async |db| {
+        let mut setup = hosted_step_up(db, None).await?;
+        setup.auth.settings.fresh_sign_in_for = Duration::from_secs(60);
+        let at = |seconds| UNIX_EPOCH + Duration::from_secs(setup.signed_in_at + seconds);
+        setup.harness.clock.set(at(30));
+        step_up(&setup, &setup.bearer, Uuid::now_v7(), StatusCode::CREATED).await?;
+        setup.harness.clock.set(at(61));
+        let refusal = step_up(&setup, &setup.bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
+        assert_eq!(refusal["code"], "session.fresh_sign_in_required");
         setup.guard.finish().await
     })
     .await
