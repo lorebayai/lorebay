@@ -34,7 +34,7 @@ use super::rounds::{
 use super::updates::{report, send};
 use crate::agent_file_stores::support::body;
 use crate::declined_duplicates::RefuseReadTarget;
-use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target, title};
+use crate::helpers::{Fixture, Gates, RefuseRead, SPACE, target, title, wait_for_events};
 use crate::knowledge::create as create_entry;
 use crate::person_requests::backdate;
 use crate::person_requests::relays::relay_state;
@@ -431,6 +431,9 @@ async fn outline_changes_return_only_pursuit_end_at_same_timestamp() {
     databases(async |f| {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
+        wait_for_events(&f.database, 1, |event| event.kind == "goal.pursuit_started")
+            .await
+            .unwrap();
         let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
         super::pursuit::release(&t.state, &t.quill, "G-1", "Handing over").await.unwrap();
         let delta = wait_for_outline("pursuit_ended event in outline", async || {
@@ -457,6 +460,9 @@ async fn outline_changes_refresh_records_when_chapter_closes() {
                 "to": t.sam.person_id(), "question": "Which region?", "task_id": parent.task_id.expose()
             })).unwrap();
             t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
+            wait_for_events(&f.database, 1, |event| event.kind == "request.created")
+                .await
+                .unwrap();
             let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
             assert!(before.objects.iter().any(|o| matches!(o.content, Content::Request(_))));
             assert!(before.objects.iter().any(|o| matches!(o.content, Content::Result { .. })));
@@ -473,7 +479,10 @@ async fn outline_changes_refresh_records_when_chapter_closes() {
                     Input::builder().since(Some(Text(before.revision.clone()))).build(),
                 ).await.unwrap();
                 (page.chapters.len() == 2
-                    && (!missed || page.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_)))))
+                    && page.objects.iter().any(|o| matches!(
+                        (missed, o.chapter, &o.content),
+                        (true, 2, Content::Round(_)) | (false, 1, Content::Update { .. })
+                    )))
                 .then_some(page)
             }).await;
             assert_eq!(delta.chapters.iter().map(|c| c.heading.number).collect::<Vec<_>>(), vec![1, 2]);
