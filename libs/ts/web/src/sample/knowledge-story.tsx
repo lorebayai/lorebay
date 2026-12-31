@@ -334,7 +334,21 @@ function KnowledgeScenario({
     commentScenario ?? "populated",
     1,
     1,
-    commentRecord,
+    commentRecord?.primary,
+  );
+  const { record: beforeComments } = useCommentsStory(
+    "proposal",
+    "empty",
+    1,
+    1,
+    commentRecord?.before,
+  );
+  const { record: afterComments } = useCommentsStory(
+    "proposal",
+    "empty",
+    1,
+    1,
+    commentRecord?.after,
   );
   const { record: entryDiscussion } = useCommentsStory("entry", "closed", 2, 2);
   const reader = proposalComments.viewer;
@@ -641,6 +655,7 @@ function KnowledgeScenario({
           : undefined
       }
       initial={target}
+      initialChangeId={commentRecord?.primary?.id}
       otherWaits={review.others.map(({ hours }) => hours)}
       phone={phone}
       opening={target === review.initial ? review.opening : { viewed: [] }}
@@ -657,10 +672,13 @@ function KnowledgeScenario({
       }}
       commentsFor={
         commentScenario
-          ? (proposal) =>
-              proposal.id === commentRecord?.id
-                ? proposalComments.record
-                : undefined
+          ? (proposal, change) => {
+              if (proposal.id !== commentRecord?.proposalId) return undefined;
+              if (change.id === commentRecord.primary?.id)
+                return proposalComments.record;
+              if (change.id === commentRecord.before?.id) return beforeComments;
+              if (change.id === commentRecord.after?.id) return afterComments;
+            }
           : undefined
       }
     />

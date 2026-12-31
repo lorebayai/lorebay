@@ -49,6 +49,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -179,6 +180,7 @@ export function FocusedReview({
   renderChangeAction,
   paneRef,
   comments: recordComments,
+  onCommentsOpenChange,
   editOnApprove = true,
   approveAll = true,
   outcome,
@@ -213,6 +215,7 @@ export function FocusedReview({
   renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
+  onCommentsOpenChange?: (open: boolean) => void;
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
@@ -261,13 +264,6 @@ export function FocusedReview({
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
-  const comments =
-    !proposal.erasure &&
-    !proposal.erasedAt &&
-    !proposal.changes.every((change) => change.erasure) &&
-    isReleased("comments", navigation.released)
-      ? recordComments
-      : undefined;
   const back = allowedRouteHref(base, navigation, backHref, "knowledge");
   const backAllowed = !!(back || (!backHref && onBack));
   function leaveReview() {
@@ -371,17 +367,45 @@ export function FocusedReview({
   const focusNext = useRef(focusOnOpen);
   const focusReady = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef(false);
-  const [commentsOpen, setCommentsShown] = useState(false);
+  const [openCommentsFor, setOpenCommentsFor] = useState<string>();
+  const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
   const commentsButton = useRef<HTMLButtonElement>(null);
   const restoreComments = useRef(false);
   const sheetFoot = useRef<HTMLDivElement>(null);
   const sheetReturn = useRef<"launcher" | "heading">("launcher");
   const settleFocus = useRef<"sheet" | "heading" | null>(null);
   const paneFoot = useRef<HTMLElement>(null);
-  const commentsSheet = phone && commentsOpen && comments;
   const single = changes.length === 1;
   const rule = single ? ruleChanges[0] : undefined;
   const current = changes.find(({ id }) => id === open) ?? changes[0];
+  const decidedElsewhere = proposal.condition === "decided";
+  // A decided proposal has no end screen, so its changes and menu stay on screen.
+  const atEnd = phone && phoneEnd && !decidedElsewhere;
+  const comments =
+    current &&
+    !current.erasure &&
+    !proposal.erasure &&
+    !proposal.erasedAt &&
+    isReleased("comments", navigation.released)
+      ? recordComments
+      : undefined;
+  const linkedComment = comments?.linkedCommentId;
+  const linkKey = linkedComment && `${comments.recordId}:${linkedComment}`;
+  if (openCommentsFor !== undefined && openCommentsFor !== current?.id)
+    setOpenCommentsFor(undefined);
+  const commentsOpen = Boolean(
+    !atEnd &&
+    comments &&
+    (openCommentsFor === current?.id ||
+      (linkKey && dismissedCommentLink !== linkKey)),
+  );
+  const commentsSheet = phone && commentsOpen && comments;
+  const reportCommentsOpen = useEffectEvent((open: boolean) => {
+    onCommentsOpenChange?.(open);
+  });
+  useEffect(() => {
+    reportCommentsOpen(commentsOpen);
+  }, [commentsOpen]);
   // A confirmation belongs to the change on screen; picking another closes it.
   if (
     confirmation !== null &&
@@ -446,7 +470,6 @@ export function FocusedReview({
   }, [form, typedDecline, onDeclineDraftChange]);
   const actionSize = phone ? "touch" : "lg";
   const ownParty = proposal.condition === "own-party";
-  const decidedElsewhere = proposal.condition === "decided";
   const viewer = proposal.condition === "viewer";
   const pending = decidedElsewhere
     ? []
@@ -680,7 +703,8 @@ export function FocusedReview({
 
   function showComments(open: boolean) {
     setFormDraft((draft) => (draft.focus ? { ...draft, focus: false } : draft));
-    setCommentsShown(open);
+    setOpenCommentsFor(open ? current?.id : undefined);
+    if (!open && linkKey) setDismissedCommentLink(linkKey);
   }
 
   function leaveComments() {
@@ -889,8 +913,6 @@ export function FocusedReview({
     current?.folderPath?.[0] ??
     current?.destinationPath?.[0] ??
     proposal.folder;
-  // A decided proposal has no end screen, so its changes and menu stay on screen.
-  const atEnd = phone && phoneEnd && !decidedElsewhere;
   const hue =
     atEnd ||
     (current && ruleIds.has(current.id)) ||
@@ -1145,7 +1167,12 @@ export function FocusedReview({
         </section>
       </div>
     );
-    const commentsOverlay = commentsOpen && comments ? comments : undefined;
+    const commentsOverlay =
+      commentsOpen && comments
+        ? linkKey && dismissedCommentLink === linkKey
+          ? { ...comments, linkedCommentId: undefined }
+          : comments
+        : undefined;
     const overlay = (
       <OverlayPresence
         selection={commentsOverlay}
@@ -1163,30 +1190,28 @@ export function FocusedReview({
           record.recordId === comments.recordId
         }
       >
-        {(_, lifecycle) =>
-          comments && (
-            <CommentsPanel
-              {...lifecycle}
-              record={comments}
-              layout="proposal"
-              phone={phone}
-              autoFocus={!phone}
-              footer={
-                phone &&
-                lifecycle.open &&
-                pinned && (
-                  <div ref={sheetFoot} className={css.sheetFoot}>
-                    {pinned}
-                  </div>
-                )
-              }
-              onClose={() => {
-                showComments(false);
-              }}
-              finalFocus={sheetFinalFocus}
-            />
-          )
-        }
+        {(record, lifecycle) => (
+          <CommentsPanel
+            {...lifecycle}
+            record={record}
+            layout="proposal"
+            phone={phone}
+            autoFocus={!phone}
+            footer={
+              phone &&
+              lifecycle.open &&
+              pinned && (
+                <div ref={sheetFoot} className={css.sheetFoot}>
+                  {pinned}
+                </div>
+              )
+            }
+            onClose={() => {
+              showComments(false);
+            }}
+            finalFocus={sheetFinalFocus}
+          />
+        )}
       </OverlayPresence>
     );
     if (!phone) {
