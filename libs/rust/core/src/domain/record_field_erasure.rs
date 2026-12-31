@@ -109,6 +109,14 @@ pub async fn erase_record_field(
         people.extend(writer_person);
     }
     record_tombstone(write, &part).await?;
+    record_erased_event(write, &task, act, field);
+    Ok(ErasedRecordField {
+        people,
+        writer_agent,
+    })
+}
+
+fn record_erased_event(write: &mut Write<'_>, task: &space_task::Model, act: Uuid, field: &str) {
     let metadata = BTreeMap::from([
         ("operator_act".into(), json!(act)),
         ("field".into(), json!(field)),
@@ -125,13 +133,9 @@ pub async fn erase_record_field(
     write.record_kind_metadata(
         WriteOperation::EraseRecordField,
         RECORD_FIELD_ERASED,
-        &record.tenant_id.to_string(),
+        &task.tenant_id.to_string(),
         (vec![reference], metadata),
     );
-    Ok(ErasedRecordField {
-        people,
-        writer_agent,
-    })
 }
 
 /// The purge is deliberately a no-op; only journal replay may rewrite a later-restored backup.
