@@ -19,10 +19,7 @@ import {
   type InboxWriteResult,
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
-import {
-  currentProposalNotMe,
-  matchesProposalNotMe,
-} from "../../api/proposal-decision";
+import { currentProposalNotMe } from "../../api/proposal-decision";
 import {
   inboxKnowledgeProposals,
   notMe,
@@ -56,6 +53,7 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import { answerAction } from "./answer-action";
+import { proposalReversalTarget } from "./proposal-reversal";
 import {
   inboxCursor,
   inboxFilters,
@@ -1227,6 +1225,7 @@ function sameTarget(left: NotMe, right: NotMe) {
 async function prepareReversal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "not-me" }>,
+  key: string,
 ): Promise<PreparedWrite> {
   const { source, target, phase, space, preview, proposalId } = intent;
   if (proposalId && !("request" in source)) changed();
@@ -1259,15 +1258,22 @@ async function prepareReversal(
     if ((row.space?.id ?? null) !== (space?.id ?? null)) changed();
     if (proposalId) {
       const proposals = inboxKnowledgeProposals.safeParse(row.proposals).data;
-      if (!proposals || (row.state !== "open" && row.state !== "resolved"))
-        changed();
-      const child = currentProposalNotMe(
-        proposals,
-        row.id,
-        proposalId,
-        row.resolution,
-      );
-      if (!matchesProposalNotMe(child, target)) changed();
+      const child = await proposalReversalTarget({
+        namespace: scope.namespaceId,
+        request: row.id,
+        phase,
+        key,
+        target,
+        current:
+          proposals && (row.state === "open" || row.state === "resolved")
+            ? currentProposalNotMe(
+                proposals,
+                row.id,
+                proposalId,
+                row.resolution,
+              )
+            : undefined,
+      });
       candidates = [child];
     } else {
       candidates = [
@@ -1447,7 +1453,7 @@ export async function deliverInboxSubmission(
     await currentWriteScope(scope, intentSpace(intent));
     const prepared =
       intent.kind === "not-me" && intent.proposalId
-        ? await prepareReversal(scope, intent)
+        ? await prepareReversal(scope, intent, key)
         : admitted;
     if (!prepared) throw new Error("Missing prepared Inbox operation");
     const endpoint = endpoints.find(({ path }) => path === prepared.path);
@@ -1606,7 +1612,8 @@ export async function prepareInboxSubmission(
           );
           break;
         case "not-me":
-          if (!write.proposalId) prepared = await prepareReversal(scope, write);
+          if (!write.proposalId)
+            prepared = await prepareReversal(scope, write, acceptedKey);
           break;
         case "goal-preview":
         case "goal-confirm":

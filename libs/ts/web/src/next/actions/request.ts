@@ -7,10 +7,7 @@ import {
   targetWrites,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
-import {
-  currentProposalNotMe,
-  matchesProposalNotMe,
-} from "../../api/proposal-decision";
+import { currentProposalNotMe } from "../../api/proposal-decision";
 import { getPersonRequest, notMe } from "../../api/requests";
 import { notMeTask, taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
@@ -21,6 +18,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
+import { proposalReversalTarget } from "./proposal-reversal";
 
 const requestRef = z.union([z.uuidv7(), z.string().regex(/^R-[1-9][0-9]*$/u)]);
 
@@ -124,28 +122,30 @@ async function runNotMe(
           space,
           request: input.request,
         });
-        const exact = currentProposalNotMe(
-          row.proposals,
-          row.id,
-          input.proposal,
-          row.resolution,
-        );
-        if (
-          !exact ||
-          row.id !== input.request ||
-          row.space?.id !== space ||
-          !["pending", "approved", "resolved", "rejected"].includes(
-            row.status,
-          ) ||
-          !matchesProposalNotMe(exact, input.target) ||
-          exact.state !== (phase === "undo" ? "held" : "available") ||
-          (exact.operation === "not_me_request" &&
-            (exact.mode === "hold") !==
-              (phase === "hold" || phase === "undo")) ||
-          (exact.operation === "not_me_knowledge" &&
-            phase !== "preview" &&
-            phase !== "confirm")
-        ) {
+        const exact =
+          row.id === input.request && row.space?.id === space
+            ? await proposalReversalTarget({
+                namespace,
+                request: row.id,
+                phase,
+                key: idempotencyKey,
+                target: input.target,
+                current: [
+                  "pending",
+                  "approved",
+                  "resolved",
+                  "rejected",
+                ].includes(row.status)
+                  ? currentProposalNotMe(
+                      row.proposals,
+                      row.id,
+                      input.proposal,
+                      row.resolution,
+                    )
+                  : undefined,
+              })
+            : undefined;
+        if (!exact) {
           const error = new WebApiError(
             409,
             "request.version_changed",
