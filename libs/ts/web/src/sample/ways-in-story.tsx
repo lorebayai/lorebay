@@ -298,6 +298,8 @@ const formScreens = new Set<Screen>([
   "forgot-password:offline",
   "forgot-password:worst-case",
   "new-password:default",
+  "new-password:for-account",
+  "new-password:switch-account",
   "new-password:weak",
   "new-password:unchanged",
   "new-password:slow",
@@ -317,6 +319,8 @@ function possibleOutcomes(screen: Screen): readonly Outcome[] {
   if (
     screen === "sign-up:confirm" ||
     screen === "new-password:confirm" ||
+    screen === "new-password:confirm-for-account" ||
+    screen === "new-password:confirm-switch-account" ||
     screen === "sign-up:email-change" ||
     cliConfirmationScreens.has(screen)
   )
@@ -952,9 +956,15 @@ function WaysInScenario({
           />
         );
       case "new-password:confirm":
+      case "new-password:confirm-for-account":
+      case "new-password:confirm-switch-account":
         return (
           <ConfirmEmailLinkView
             kind="recovery"
+            accountEmail={
+              screen === "new-password:confirm" ? undefined : cast.email
+            }
+            switchesBrowser={screen === "new-password:confirm-switch-account"}
             busy={Boolean(busy)}
             offline={offline}
             onConfirm={() => {
@@ -1148,6 +1158,17 @@ function WaysInScenario({
       return (
         <NewPasswordView
           key={formKey}
+          accountEmail={
+            screen === "new-password:for-account" ||
+            screen === "new-password:switch-account" ||
+            screen === "new-password:worst-case"
+              ? cast.email
+              : undefined
+          }
+          switchesBrowser={
+            screen === "new-password:switch-account" ||
+            screen === "new-password:worst-case"
+          }
           initialPassword={
             screen === "new-password:weak" && !filled ? "ledger" : password
           }

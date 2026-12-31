@@ -361,6 +361,23 @@ export const createRecoveryLink = {
   caller: "signed_out",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const getRecoveryLinkState = {
+  method: "POST",
+  path: "/v1/me/recovery-links/state",
+  input: z.object({ code: z.string() }),
+  answer: z.discriminatedUnion("state", [
+    z.object({
+      state: z.literal("live"),
+      email: z.string(),
+      account_id: z.string(),
+    }),
+    z.object({ state: z.literal("ended") }),
+  ]),
+  surface: "recovery",
+  caller: "signed_out",
+  noIdempotencyKey: true,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const createSignInLink = {
   method: "POST",
   path: "/v1/me/sign-in-links",

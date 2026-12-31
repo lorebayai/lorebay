@@ -6,6 +6,7 @@ import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { sessionRevisionCookie } from "../../live/session-revision";
 import { routePath, type RouteId } from "../../routes";
 import {
@@ -20,6 +21,7 @@ import type {
 } from "../../server/auth";
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
+import { readReleasedSurfaces } from "../../server/discovery";
 import {
   clearFreshChallenge,
   isFreshReturn,
@@ -417,6 +419,42 @@ export async function readCookies(): Promise<SessionCookies> {
   );
 }
 
+export type ExpectedAccount = { email: string; accountId?: string };
+
+export const expectedAccountSchema = z.object({
+  email: z.string().min(1),
+  accountId: z.string().min(1).optional(),
+});
+
+export function liveCookies(changes: readonly CookieChange[]): SessionCookies {
+  return Object.fromEntries(
+    changes
+      .filter(({ maxAge }) => maxAge > 0)
+      .map(({ name, value }) => [name, value]),
+  );
+}
+
+/** Verifies an opened session matches the account the reset page named without installing cookies. */
+export async function matchesExpectedAccount(
+  opened: readonly CookieChange[],
+  expected: ExpectedAccount,
+): Promise<boolean> {
+  const session = await host.session.read(liveCookies(opened));
+  if (session.kind !== "signed_in") return false;
+  if (expected.accountId) return session.userId === expected.accountId;
+  if (!isReleased("profile", await readReleasedSurfaces())) return false;
+  try {
+    const profile = await call(getProfile, {}, { token: session.accessToken });
+    return (
+      profile.email !== null &&
+      profile.email.toLowerCase() === expected.email.toLowerCase()
+    );
+  } catch (error) {
+    if (error instanceof WebApiError) return false;
+    throw error;
+  }
+}
+
 export async function localAuthAction(
   run: () => Promise<RecoveryAnswer>,
   options: {
@@ -426,6 +464,8 @@ export async function localAuthAction(
     signedInNext?: string;
     /** Set when the built-in minimum-length rule applies, to flag a server minimum refusal without comparing words. */
     builtInPassword?: string;
+    /** Rejects an opened session before replacing the current browser session or writing cookies. */
+    verifySession?: (cookies: readonly CookieChange[]) => Promise<boolean>;
   } = {},
 ): Promise<AuthState<AuthFlow> & { signUp?: string }> {
   let answer: RecoveryAnswer;
@@ -470,6 +510,17 @@ export async function localAuthAction(
       !opaqueCode.safeParse(result.signUp).success
     )
       return { ok: false, code: "unavailable" };
+
+    if (
+      options.verifySession &&
+      result.kind === "signed_in" &&
+      !(await options.verifySession(result.changes.cookies))
+    ) {
+      await host.auth
+        .signOut(liveCookies(result.changes.cookies))
+        .catch(() => undefined);
+      return { ok: false, code: "sign_in.failed" };
+    }
 
     const replaced =
       !options.keepSession && setsSession(result)

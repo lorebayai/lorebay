@@ -18,7 +18,11 @@ import {
   getAcceptedViewer,
   isDeletedSignIn,
 } from "../../server/gate";
-import { heldRecovery, holdRecovery } from "../../server/held-recovery";
+import {
+  forgetRecovery,
+  heldRecovery,
+  holdRecovery,
+} from "../../server/held-recovery";
 import {
   passwordRefusalAddress,
   sessionRefusalAddress,
@@ -37,8 +41,11 @@ import {
 import {
   authAccess,
   endReplacedSession,
+  expectedAccountSchema,
   formText,
+  liveCookies,
   localAuthAction,
+  matchesExpectedAccount,
   mergeCookieChanges,
   opaqueCode,
   readAuthPreamble,
@@ -47,6 +54,7 @@ import {
   validationFailure,
   type AuthFlow,
   type AuthState,
+  type ExpectedAccount,
 } from "../auth/auth-action";
 import { deadLink, endedRecovery } from "../auth/recovery-refusals";
 import { submissionKey } from "../auth/setup-link-submission";
@@ -117,11 +125,18 @@ export async function newPasswordAction(
 /** Saves a password from a hosted recovery link's page, using the link only then. */
 export async function recoveryLinkAction(
   code: string,
+  expected: ExpectedAccount | undefined,
   previous: NewPasswordResult | null,
   form: FormData,
 ): Promise<NewPasswordResult> {
   const link = opaqueCode.safeParse(code);
   if (!link.success) return { ok: false, code: "link.invalid" };
+  const parsedExpected =
+    expected === undefined
+      ? undefined
+      : expectedAccountSchema.safeParse(expected);
+  if (parsedExpected && !parsedExpected.success)
+    return { ok: false, code: "link.invalid" };
   const unconfirmed = mayHaveSaved(previous);
   const mode = await readAuthPreamble(async () => {
     const access = await gateConfirmation("recovery");
@@ -145,10 +160,23 @@ export async function recoveryLinkAction(
     await readCookies(),
     link.data,
   );
+  const fromHeld = opened !== undefined;
   if (!opened) {
     const used = await openRecoveryLink(link.data);
     if ("failure" in used) return carried(used.failure, unconfirmed);
     opened = used.opened;
+  }
+  if (
+    parsedExpected?.success &&
+    !(await matchesExpectedAccount(opened, parsedExpected.data))
+  ) {
+    await host.auth.signOut(liveCookies(opened)).catch(() => undefined);
+    if (fromHeld) {
+      const store = await cookies();
+      for (const cookie of forgetRecovery(await readCookies()))
+        store.set(cookie);
+    }
+    return carried({ ok: false, code: "sign_in.failed" }, unconfirmed);
   }
   // Dated before the save: dating it afterwards would outlast the proof's own end.
   const held = holdRecovery(link.data, opened);

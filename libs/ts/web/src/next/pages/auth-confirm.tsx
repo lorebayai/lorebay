@@ -2,7 +2,13 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import type { ReactNode } from "react";
 
-import { releasedSurfaces, signUpOffered } from "../../capabilities";
+import { getProfile } from "../../api/accounts";
+import {
+  isReleased,
+  releasedSurfaces,
+  signUpOffered,
+} from "../../capabilities";
+import { call, WebApiError } from "../../server/caller";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import { slotContext } from "../../slots";
@@ -26,7 +32,11 @@ import {
 } from "../auth/auth-page";
 import { SignedOutLanguage } from "../auth/signed-out-language";
 import { withAreas } from "../messages";
-import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
+import {
+  AuthConfirmClient,
+  EndedAuthLink,
+  InvalidAuthLink,
+} from "./auth-confirm-client";
 import { NewPasswordClient } from "./new-password-client";
 
 export const generateMetadata = authPageMetadata("auth_confirm");
@@ -62,17 +72,56 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
     );
   }
   const link = { code: code.data, kind: kind.data };
+  const recoveryMode = discovery.capabilities.flow_modes.recovery;
+  const recoveryState =
+    kind.data === "recovery"
+      ? await host.auth.readRecoveryLink?.(code.data)
+      : undefined;
+  if (recoveryState?.kind === "ended") {
+    return wrap(
+      <EndedAuthLink
+        href={forgotPassword}
+        newerEmail={recoveryMode === "hosted"}
+        signInHref={access.viewer ? undefined : signInHref}
+      />,
+    );
+  }
+  const liveRecovery =
+    recoveryState?.kind === "live" ? recoveryState : undefined;
+  let switchesBrowser = false;
+  if (liveRecovery && access.viewer) {
+    if (liveRecovery.accountId) {
+      switchesBrowser = access.viewer.userId !== liveRecovery.accountId;
+    } else if (isReleased("profile", released)) {
+      const viewerEmail = await call(getProfile, {})
+        .then((profile) => profile.email)
+        .catch((error: unknown) => {
+          if (error instanceof WebApiError) return null;
+          throw error;
+        });
+      switchesBrowser =
+        viewerEmail === null ||
+        viewerEmail.toLowerCase() !== liveRecovery.email.toLowerCase();
+    } else {
+      switchesBrowser = true;
+    }
+  }
+  const expected = liveRecovery
+    ? {
+        email: liveRecovery.email,
+        ...(liveRecovery.accountId && { accountId: liveRecovery.accountId }),
+      }
+    : undefined;
   // A hosted reset is one form, and saving it uses the link.
-  if (
-    kind.data === "recovery" &&
-    discovery.capabilities.flow_modes.recovery === "hosted"
-  ) {
+  if (kind.data === "recovery" && recoveryMode === "hosted") {
     const locale = await getLocale();
     return wrap(
       <NewPasswordClient
-        action={recoveryLinkAction.bind(null, code.data)}
+        action={recoveryLinkAction.bind(null, code.data, expected)}
         passwordRule={host.passwordRule?.(locale).sentence}
         signInHref={signInHref}
+        accountEmail={liveRecovery?.email}
+        switchesBrowser={switchesBrowser}
         recovery={{
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: true,
@@ -98,11 +147,13 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
         : undefined;
     return wrap(
       <AuthConfirmClient
-        action={confirmAuthAction.bind(null, link)}
+        action={confirmAuthAction.bind(null, { ...link, expected })}
         kind={kind.data}
         newLinkHref={kind.data === "recovery" ? forgotPassword : signInHref}
         signInHref={signInTarget}
         profileHref={profileHref}
+        accountEmail={liveRecovery?.email}
+        switchesBrowser={switchesBrowser}
       />,
     );
   }

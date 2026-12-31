@@ -33,6 +33,24 @@ export const DefaultPhone: Story = {
   name: "Set a new password on a phone",
 };
 
+export const ForAccount: Story = {
+  ...story("new-password:for-account"),
+  name: "Set a new password for an account",
+};
+export const ForAccountPhone: Story = {
+  ...story("new-password:for-account", true),
+  name: "Set a new password for an account on a phone",
+};
+
+export const SwitchAccount: Story = {
+  ...story("new-password:switch-account"),
+  name: "Set a new password switching account",
+};
+export const SwitchAccountPhone: Story = {
+  ...story("new-password:switch-account", true),
+  name: "Set a new password switching account on a phone",
+};
+
 export const Confirm: Story = {
   ...story("new-password:confirm"),
   name: "Confirm the recovery link",
@@ -40,6 +58,24 @@ export const Confirm: Story = {
 export const ConfirmPhone: Story = {
   ...story("new-password:confirm", true),
   name: "Confirm the recovery link on a phone",
+};
+
+export const ConfirmForAccount: Story = {
+  ...story("new-password:confirm-for-account"),
+  name: "Confirm the recovery link for an account",
+};
+export const ConfirmForAccountPhone: Story = {
+  ...story("new-password:confirm-for-account", true),
+  name: "Confirm the recovery link for an account on a phone",
+};
+
+export const ConfirmSwitchAccount: Story = {
+  ...story("new-password:confirm-switch-account"),
+  name: "Confirm the recovery link switching account",
+};
+export const ConfirmSwitchAccountPhone: Story = {
+  ...story("new-password:confirm-switch-account", true),
+  name: "Confirm the recovery link switching account on a phone",
 };
 
 export const Weak: Story = { ...story("new-password:weak"), name: "Too short" };
