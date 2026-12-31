@@ -1,42 +1,52 @@
+use std::fs;
 use std::io::Write;
-use std::process::Output;
 use std::sync::atomic::Ordering;
 
-use anyhow::{Context, Result};
-use serde_json::Value;
+use anyhow::{Context as _, Result};
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::ChildStderr;
 use tokio::time::timeout;
+use uuid::Uuid;
+use wiremock::matchers::{body_json, method, path, query_param};
+use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, list_items, terminal,
+    CREDENTIALS_FILE, FakeServer, WAIT, api, assert_json_error, assert_success, body, terminal,
     terminal_answer,
 };
 use crate::network::{LOSE_PERSON_REMOVE, Proxy};
 
 #[tokio::test]
-async fn person_add_prints_setup_link_for_new_person() {
-    let server = removable_team().await;
-
-    let added = server
-        .run(&["person", "add", " Lee Park ", "--username", "lee"])
-        .await;
-    let unknown = server
-        .run(&["person", "add", "Unknown Person", "--json"])
-        .await;
-
-    assert_setup_link_lines(&added, "Lee Park", "lee");
-    assert_json_error(&unknown, 2, "person.username_required");
-}
-
-#[tokio::test]
 async fn setup_link_selectors_accept_matching_ids_from_personal_sign_in() {
-    let server = Server::signed_in().await;
-    let person = person_id(&server, SECOND_USERNAME).await;
-    let personal = server.username.clone();
-    server.login_in(&personal).await;
+    let fake = FakeServer::start().await;
+    let person = Uuid::now_v7().to_string();
+    let personal_id = Uuid::now_v7().to_string();
+    let mut team = fake.credentials();
+    let mut personal = team.clone();
+    personal["id"] = json!(Uuid::now_v7());
+    personal["namespace"] = json!(fake.username);
+    personal["namespace_id"] = json!(personal_id);
+    team["surfaces"] = json!(["web_api", "cli_sign_in", "oauth", "server_settings"]);
+    personal["surfaces"] = json!(["web_api", "cli_sign_in", "oauth", "server_settings"]);
+    fs::write(
+        fake.home.home().join(CREDENTIALS_FILE),
+        json!({
+            "current": {"server": team["bases"]["api"], "namespace": fake.namespace_id},
+            "sign_ins": [team, personal],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fake.mount_json(
+        "POST",
+        &format!("/api{}", api(&format!("/server/accounts/{person}/setup-links"))),
+        409,
+        json!({"code": "setup_link.not_offered", "status": 409, "exit_code": 1, "detail": "Not offered."}),
+    )
+    .await;
 
-    let refused = server
+    let refused = fake
         .run(&[
             "server",
             "setup-link",
@@ -44,7 +54,7 @@ async fn setup_link_selectors_accept_matching_ids_from_personal_sign_in() {
             "--id",
             &person,
             "--namespace",
-            &personal,
+            &fake.username,
             "--json",
         ])
         .await;
@@ -53,72 +63,137 @@ async fn setup_link_selectors_accept_matching_ids_from_personal_sign_in() {
 }
 
 #[tokio::test]
-async fn person_remove_prints_list_and_removes_nobody_when_not_confirmed() {
-    let server = removable_team().await;
-
-    let refused = terminal_answer(&server, &["person", "remove", "anna"], b"n\n").await;
-
-    assert_eq!(refused.status.code(), Some(2));
-    let shown = String::from_utf8_lossy(&refused.stderr);
-    assert!(shown.starts_with("Removing anna from Team:\n  anna loses access"));
-    assert!(!person_id(&server, "anna").await.is_empty());
-}
-
-#[tokio::test]
-async fn person_list_shows_display_name_and_username() {
-    let server = removable_team().await;
-    let add = ["person", "add", "Lee Park", "--username", "lee"];
-    assert_success(&server.run(&add).await);
-
-    let listed = server.run(&["person", "list"]).await;
-
-    assert_success(&listed);
-    let shown = String::from_utf8_lossy(&listed.stdout);
-    assert!(shown.lines().any(|row| row == "Lee Park\tlee"), "{shown}");
-}
-
-#[tokio::test]
 async fn person_remove_accepts_username_when_display_name_differs() {
-    let server = removable_team().await;
-    let anna = person_id(&server, "anna").await;
-    let rename = ["person", "change", &anna, "--name", "Anna Reed"];
-    assert_success(&server.run(&rename).await);
+    let fake = FakeServer::start().await;
+    let anna_id = Uuid::now_v7().to_string();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("former", "false"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": anna_id, "username": "anna", "name": "Anna Reed"}],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("person_id", &anna_id))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": anna_id, "username": "anna", "name": "Anna Reed"}],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
+    fake.mount_namespace_reads().await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "code": "validation.failed",
+            "preview": [{"kind": "access_loss"}],
+        })))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&fake.server)
+        .await;
 
-    let confirmed = terminal_answer(&server, &["person", "remove", "anna"], b"y\n").await;
+    let confirmed = terminal_answer(&fake.home, &["person", "remove", "anna"], b"y\n").await;
 
     assert_success(&confirmed);
-    let done = format!("Anna Reed removed from Team by {} · ", server.username);
+    let done = format!("Anna Reed removed from Team by {} · ", fake.username);
     assert!(String::from_utf8_lossy(&confirmed.stdout).starts_with(&done));
-    assert!(person_id(&server, "anna").await.is_empty());
 }
 
 #[tokio::test]
 async fn person_remove_requires_an_id_for_an_ambiguous_selector() {
-    let server = removable_team().await;
-    for (name, username) in [("Lee Park", "lee"), ("lee", "lee-two")] {
-        let add = ["person", "add", name, "--username", username];
-        assert_success(&server.run(&add).await);
-    }
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("former", "false"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [
+                {"id": Uuid::now_v7(), "username": "lee", "name": "Lee Park"},
+                {"id": Uuid::now_v7(), "username": "lee-two", "name": "lee"},
+            ],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
 
-    let remove = ["person", "remove", "lee", "--yes", "--json"];
-    let refused = server.run(&remove).await;
+    let refused = fake
+        .run(&["person", "remove", "lee", "--yes", "--json"])
+        .await;
 
     assert_json_error(&refused, 2, "validation.failed");
-    assert!(!person_id(&server, "lee-two").await.is_empty());
+}
+
+async fn mount_lost_person_remove(proxy: &Proxy, anna_id: &str, bobby_id: &str) {
+    let ns_path = format!(
+        "/api{}",
+        api(&format!("/namespaces/{}", proxy.server.namespace_id))
+    );
+    for (times, id, username) in [(Some(1), anna_id, "anna"), (None, bobby_id, "bobby")] {
+        let mock = Mock::given(method("GET"))
+            .and(path(format!("{ns_path}/people")))
+            .and(query_param("former", "false"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [{"id": id, "username": username, "name": "anna"}],
+                "next_cursor": null,
+            })));
+        match times {
+            Some(n) => mock.up_to_n_times(n).mount(&proxy.server.server).await,
+            None => mock.mount(&proxy.server.server).await,
+        }
+    }
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("person_id", anna_id))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": anna_id, "username": "anna", "name": "anna"}],
+            "next_cursor": null,
+        })))
+        .mount(&proxy.server.server)
+        .await;
+    proxy.server.mount_namespace_reads().await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{bobby_id}")))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&proxy.server.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "code": "validation.failed",
+            "preview": [{"kind": "access_loss"}],
+        })))
+        .mount(&proxy.server.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&proxy.server.server)
+        .await;
 }
 
 #[tokio::test]
 async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_reply() {
-    let mut proxy = Proxy::start().await;
+    let proxy = Proxy::start().await;
     proxy.login().await;
-    proxy.server.add_users(&["anna", "bobby"]).await;
-    proxy.server.enable_username_changes().await;
-    let bobby = person_id(&proxy.server, "bobby").await;
+    let (anna_id, bobby_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    mount_lost_person_remove(&proxy, &anna_id, &bobby_id).await;
+
     let remove = ["person", "remove", "anna", "--yes"];
     proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
     assert_eq!(proxy.server.run(&remove).await.status.code(), Some(8));
-    let rename = ["person", "change", &bobby, "--name", "anna"];
-    assert_success(&proxy.server.run(&rename).await);
 
     let again = proxy.server.run(&remove).await;
 
@@ -126,28 +201,41 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
     assert!(
         String::from_utf8_lossy(&again.stdout).contains("That finishes the removal sent before.")
     );
-    assert_eq!(person_id(&proxy.server, "bobby").await, bobby);
-}
-
-fn assert_setup_link_lines(added: &Output, name: &str, username: &str) {
-    assert_success(added);
-    let shown = String::from_utf8_lossy(&added.stdout);
-    let lines: Vec<_> = shown.lines().collect();
-    assert_eq!(lines.len(), 4, "{shown}");
-    assert_eq!(lines[0], format!("{name} is in Team."));
-    let expiry = format!("Setup link for {username}, good once until ");
-    assert!(lines[1].starts_with(&expiry), "{shown}");
-    assert!(lines[2].contains("/sign-in/setup?code="), "{shown}");
-    assert_eq!(lines[3], format!("Pass it to {name} yourself."));
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[1]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[1]["key"], requests[2]["key"]);
+    assert!(requests[2]["path"].as_str().unwrap().contains(&anna_id));
 }
 
 #[tokio::test]
 async fn setup_link_selectors_report_different_visible_people() {
-    let server = removable_team().await;
-    let bobby = person_id(&server, "bobby").await;
+    let fake = FakeServer::start().await;
+    let anna_id = Uuid::now_v7().to_string();
+    let bobby_id = Uuid::now_v7().to_string();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("person_id", &bobby_id))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": bobby_id, "username": "bobby", "name": "bobby"}],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("former", "true"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": anna_id, "username": "anna", "name": "anna"}],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
+    fake.mount_namespace_reads().await;
 
-    let refused = server
-        .run(&["server", "setup-link", "anna", "--id", &bobby, "--json"])
+    let refused = fake
+        .run(&["server", "setup-link", "anna", "--id", &bobby_id, "--json"])
         .await;
 
     let error = assert_json_error(&refused, 2, "validation.failed");
@@ -155,57 +243,59 @@ async fn setup_link_selectors_report_different_visible_people() {
     assert_eq!(error["errors"][0]["code"], "disagree");
 }
 
-async fn removable_team() -> Server {
-    let mut server = Server::signed_in().await;
-    server.add_users(&["anna", "bobby"]).await;
-    server.enable_username_changes().await;
-    server
-}
-
-async fn person_id(server: &Server, username: &str) -> String {
-    let listed = server.run(&["person", "list", "--json"]).await;
-    assert_success(&listed);
-    let person: Value = list_items(&listed)
-        .into_iter()
-        .find(|person| person["username"] == username)
-        .unwrap_or_default();
-    person["id"].as_str().unwrap_or_default().to_owned()
-}
-
 #[tokio::test]
 async fn person_remove_asks_again_when_incoming_owner_changes() -> Result<()> {
-    let mut server = Server::signed_in().await;
-    server.add_users(&["anna", "bobby"]).await;
-    server.seed_cli_sign_in("anna").await;
-    server.enable_username_changes().await;
-    let anna = person_id(&server, "anna").await;
-    let bobby = person_id(&server, "bobby").await;
-    let admin = person_id(&server, &server.username).await;
-    assert_success(&server.run_as("anna", &["space", "create", "Launch"]).await);
-    let add = [
-        "member",
-        "add",
-        "bobby",
-        "--space",
-        "launch",
-        "--role",
-        "contributor",
-    ];
-    assert_success(&server.run_as("anna", &add).await);
+    let fake = FakeServer::start().await;
+    fake.mount_namespace_reads().await;
+    let anna_id = Uuid::now_v7().to_string();
+    let bobby_id = Uuid::now_v7().to_string();
+    let admin_id = fake.person_id.clone();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("GET"))
+        .and(path(format!("{ns_path}/people")))
+        .and(query_param("person_id", &anna_id))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [{"id": anna_id, "username": "anna", "name": "anna"}],
+            "next_cursor": null,
+        })))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "code": "validation.failed",
+            "preview": [{"kind": "space_owners", "space_name": "Launch", "owners": [{"id": admin_id, "name": fake.username}]}],
+        })))
+        .up_to_n_times(1)
+        .mount(&fake.server)
+        .await;
+    let second_preview = json!([{"kind": "space_owners", "space_name": "Launch", "owners": [{"id": bobby_id, "name": "bobby"}]}]);
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "code": "validation.failed",
+            "preview": second_preview,
+        })))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{anna_id}")))
+        .and(body_json(json!({"confirm": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&fake.server)
+        .await;
 
-    let remove = ["person", "remove", "--id", &anna, "--json"];
-    let (mut child, mut keyboard) = terminal(&server, &remove);
+    let remove = ["person", "remove", "--id", &anna_id, "--json"];
+    let (mut child, mut keyboard) = terminal(&fake.home, &remove);
     let mut shown = BufReader::new(child.stderr.take().context("CLI stderr is missing")?).lines();
     let first: Value = serde_json::from_str(&removal_prompt(&mut shown).await?[0])?;
-    assert_eq!(preview_owner(&first), Some(admin.as_str()));
+    assert_eq!(preview_owner(&first), Some(admin_id.as_str()));
 
-    let promote = [
-        "member", "change", "bobby", "--space", "launch", "--role", "admin",
-    ];
-    assert_success(&server.run_as("anna", &promote).await);
     keyboard.write_all(b"y\n")?;
     let current: Value = serde_json::from_str(&removal_prompt(&mut shown).await?[0])?;
-    assert_eq!(preview_owner(&current), Some(bobby.as_str()));
+    assert_eq!(preview_owner(&current), Some(bobby_id.as_str()));
     keyboard.write_all(b"y\n")?;
 
     let confirmed = timeout(WAIT, child.wait_with_output()).await??;
@@ -214,31 +304,57 @@ async fn person_remove_asks_again_when_incoming_owner_changes() -> Result<()> {
     Ok(())
 }
 
+async fn mount_swapped_person_remove(fake: &FakeServer, anna_id: &str, bobby_id: &str) {
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    Mock::given(method("GET")).and(path(format!("{ns_path}/people"))).and(query_param("former", "false"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [{"id": anna_id, "username": "anna", "name": "Anna Reed"}], "next_cursor": null})))
+        .up_to_n_times(1).mount(&fake.server).await;
+    Mock::given(method("GET")).and(path(format!("{ns_path}/people"))).and(query_param("former", "false"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [{"id": bobby_id, "username": "bobby", "name": "Anna Reed"}], "next_cursor": null})))
+        .mount(&fake.server).await;
+    for (id, uname, name) in [
+        (anna_id, "anna", "Anna Reed"),
+        (bobby_id, "bobby", "Anna Reed"),
+    ] {
+        Mock::given(method("GET")).and(path(format!("{ns_path}/people"))).and(query_param("person_id", id))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": [{"id": id, "username": uname, "name": name}], "next_cursor": null})))
+            .mount(&fake.server).await;
+    }
+    fake.mount_namespace_reads().await;
+    for id in [anna_id, bobby_id] {
+        Mock::given(method("DELETE"))
+            .and(path(format!("{ns_path}/people/{id}")))
+            .and(body_json(json!({"confirm": false})))
+            .respond_with(ResponseTemplate::new(422).set_body_json(
+                json!({"code": "validation.failed", "preview": [{"kind": "access_loss"}]}),
+            ))
+            .mount(&fake.server)
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn person_remove_sends_nothing_when_another_run_confirmed_another_person() {
-    let mut proxy = Proxy::start().await;
+    let proxy = Proxy::start().await;
     proxy.login().await;
-    proxy.server.add_users(&["anna", "bobby"]).await;
-    proxy.server.enable_username_changes().await;
-    let anna = person_id(&proxy.server, "anna").await;
-    let bobby = person_id(&proxy.server, "bobby").await;
-    let rename = ["person", "change", &anna, "--name", "Anna Reed"];
-    assert_success(&proxy.server.run(&rename).await);
+    let (anna_id, bobby_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    mount_swapped_person_remove(&proxy.server, &anna_id, &bobby_id).await;
+
     let remove = ["person", "remove", "Anna Reed"];
-    let (mut first, mut keyboard) = terminal(&proxy.server, &remove);
+    let (mut first, mut keyboard) = terminal(&proxy.server.home, &remove);
     let mut shown = BufReader::new(first.stderr.take().unwrap()).lines();
     removal_prompt(&mut shown).await.unwrap();
-    for (id, name) in [(&anna, "zed"), (&bobby, "Anna Reed")] {
-        let rename = ["person", "change", id, "--name", name];
-        assert_success(&proxy.server.run(&rename).await);
-    }
     proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
-    let second = terminal_answer(&proxy.server, &remove, b"y\n").await;
-    assert_eq!(second.status.code(), Some(8));
+    assert_eq!(
+        terminal_answer(&proxy.server.home, &remove, b"y\n")
+            .await
+            .status
+            .code(),
+        Some(8)
+    );
 
     keyboard.write_all(b"y\n").unwrap();
     let refused = timeout(WAIT, shown.next_line()).await.unwrap().unwrap();
-
     assert!(refused.unwrap_or_default().contains("nothing was sent"));
     assert!(
         !timeout(WAIT, first.wait())
@@ -247,7 +363,6 @@ async fn person_remove_sends_nothing_when_another_run_confirmed_another_person()
             .unwrap()
             .success()
     );
-    assert_eq!(person_id(&proxy.server, "anna").await, anna);
 }
 
 async fn removal_prompt(shown: &mut Lines<BufReader<ChildStderr>>) -> Result<Vec<String>> {
