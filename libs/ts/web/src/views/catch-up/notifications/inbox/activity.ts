@@ -198,6 +198,11 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
     ? updateKinds[update.kind as keyof typeof updateKinds]
     : undefined;
   const account = update.account && !update.org && !update.space;
+  const newline = update.text.indexOf("\n");
+  const split =
+    !update.record_title &&
+    (update.kind === "space" || update.kind === "org") &&
+    newline !== -1;
   return {
     id: update.id,
     updateId: update.id,
@@ -205,10 +210,14 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
     actorType: update.agent ? "agent" : update.org ? "org" : undefined,
     account: account || undefined,
     by: update.agent?.name,
-    text: update.text,
+    text: split ? update.text.slice(0, newline) : update.text,
     title: update.record_title ?? undefined,
     taskActivity: update.task_activity || undefined,
-    note: update.record_title ? update.text : "",
+    note: update.record_title
+      ? update.text
+      : split
+        ? update.text.slice(newline + 1).replaceAll("\n", " · ")
+        : "",
     kind: known?.[0],
     group:
       known?.[1] ??

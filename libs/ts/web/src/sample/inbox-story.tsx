@@ -1,3 +1,4 @@
+import { sampleProposalNotMe } from "./proposal-decisions";
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { WebMessageKey } from "../../messages";
@@ -137,6 +138,7 @@ function InboxPeoplePanel(props: ComponentProps<typeof PeoplePanel>) {
 }
 
 export type Scenario = {
+  proposalOutcome?: Outcome;
   state: InboxStoryState;
 
   phone?: boolean;
@@ -399,6 +401,7 @@ export function InboxStory({
   linkedFrame,
   linkedQueue,
   onRoutedNavigate,
+  proposalOutcome,
   withdraw,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
@@ -448,7 +451,7 @@ export function InboxStory({
     section:
       preset.all || openAll
         ? "all"
-        : isRelayedState || preset.receipt
+        : isRelayedState || preset.receipt || proposalOutcome
           ? "resolved"
           : "queue",
   });
@@ -490,7 +493,11 @@ export function InboxStory({
     linkedQueue?.requests ??
     storySource.flatMap((request) => readerQueue(request, reader));
   const [storyOutcomes, setOutcomes] = useState(() =>
-    demo?.outcome ? { [preset.target]: demo.outcome } : initialOutcomes(state),
+    proposalOutcome
+      ? { [preset.target]: proposalOutcome }
+      : demo?.outcome
+        ? { [preset.target]: demo.outcome }
+        : initialOutcomes(state),
   );
   const [settled, setSettled] = useState<Readonly<Record<string, Settled>>>(
     () => (demo?.settled ? { [preset.target]: demo.settled } : {}),
@@ -1298,6 +1305,7 @@ export function InboxStory({
         onSingleKeyShortcutsChange={onSingleKeyShortcutsChange}
         requests={visibleRequests}
         outcomes={outcomes}
+        proposalNotMe={sampleProposalNotMe}
         heldPicks={held}
         recentOutcomes={recentOutcomes}
         settledChanges={settled}

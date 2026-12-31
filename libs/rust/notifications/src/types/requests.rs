@@ -27,6 +27,7 @@ const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
 const ACHIEVEMENT: &str = "achievement";
+const OWNERSHIP: &str = "ownership";
 const PROPOSAL: &str = "proposal";
 
 /// The key of the type that emails a request waiting on its reader.
@@ -543,11 +544,12 @@ impl<'a> View<'a> {
 
     fn asked_headline(&self) -> Headline {
         let words = cut(&self.request.words, self.quote.line);
-        let holds_words = words == one_line(&self.request.words);
+        let holds_words = self.kind != OWNERSHIP && words == one_line(&self.request.words);
         let words = MessageValue::Text(words);
         let (subject, heading) = match (self.kind, self.title()) {
             (QUESTION, title) => self.question(words, title),
             (APPROVAL | PROPOSAL, title) => self.approval(words, title),
+            (OWNERSHIP, title) => self.ownership(title),
             (_, Some(title)) => self.unblock_target(words, title),
             (_, None) => {
                 let whole = message!(
@@ -631,6 +633,31 @@ impl<'a> View<'a> {
         (subject, heading)
     }
 
+    /// The subject and heading of an ownership offer.
+    fn ownership(&self, title: Option<MessageValue>) -> (Message, Message) {
+        let subject = match title {
+            Some(title) => message!(
+                messages,
+                "notifications-request-ownership-target-place",
+                asker = self.asker.clone(),
+                title = title,
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-ownership-place",
+                asker = self.asker.clone(),
+                place = self.place.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-ownership",
+            asker = self.asker.clone(),
+        );
+        (subject, heading)
+    }
+
     /// The subject and heading of a new request that blocks its target.
     fn unblock_target(&self, words: MessageValue, title: MessageValue) -> (Message, Message) {
         let subject = message!(
@@ -689,6 +716,14 @@ impl<'a> View<'a> {
 
     fn quoted_words(&self) -> Message {
         let words = &self.request.words;
+        if self.kind == OWNERSHIP {
+            let words = MessageValue::Text(format_email_quote(&one_line(words), self.quote.text));
+            return message!(
+                messages,
+                "notifications-request-ownership-words",
+                words = words
+            );
+        }
         if self.kind != ACHIEVEMENT {
             let words = MessageValue::Quote(format_email_quote(words, self.quote.text));
             return message!(messages, "notifications-request-words", words = words);

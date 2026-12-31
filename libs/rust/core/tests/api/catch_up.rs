@@ -3709,6 +3709,82 @@ async fn declined_proposal_and_take_back_show_on_feed() {
     .await;
 }
 
+#[tokio::test]
+async fn goal_proposal_and_change_feed_omit_prompt_when_goal_title_withheld() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let (state, juno) = super::person_requests::relays::relay_state(f, Gates::default());
+        let (_key, created_ev, resolved_ev) = propose_and_decline(f, &state, &juno).await;
+        let voided_ev = withhold_and_void(f, &state, &created_ev, &resolved_ev).await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let base = Utc::now();
+        let batch = [
+            feed_event(&created_ev, base),
+            feed_event(&resolved_ev, base + TimeDelta::seconds(1)),
+            feed_event(&voided_ev, base + TimeDelta::minutes(1)),
+        ];
+        apply_batch(&f.runtime, consumer.after_commit().unwrap(), &batch)
+            .await
+            .unwrap();
+        let page = list_feed(
+            &state,
+            &f.person,
+            "team",
+            FeedFilters {
+                space: Some(SPACE.into()),
+                ..Default::default()
+            },
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        let texts: Vec<_> = page
+            .items
+            .iter()
+            .flat_map(|i| i.lines.iter().map(|l| l.text.as_str()))
+            .collect();
+        assert!(
+            texts.iter().all(|t| !t.contains("Secret prompt")),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"Took back decline (Not me)"), "{texts:?}");
+    })
+    .await;
+}
+
+async fn withhold_and_void(
+    f: &Fixture,
+    state: &LibraryState,
+    created: &Event,
+    resolved: &Event,
+) -> Event {
+    use sea_orm::ExprTrait;
+    let req_id = resolved.refs.record.as_ref().unwrap().id;
+    let decision = resolved.metadata["decision"].as_str().unwrap().to_owned();
+    let goal_id = Uuid::parse_str(created.metadata["goal_id"].as_str().unwrap()).unwrap();
+    f.database
+        .execute(
+            Query::update()
+                .table(Alias::new("space_person_request"))
+                .value(Alias::new("prompt"), "Secret prompt")
+                .and_where(Expr::col(Alias::new("id")).eq(req_id)),
+        )
+        .await
+        .unwrap();
+    mark(
+        f,
+        created,
+        ErasureScope::builder()
+            .kind(ScopeKind::Record)
+            .id(goal_id)
+            .build(),
+        ErasureCause::Erasure,
+    )
+    .await;
+    void_relayed_decision(f, state, &req_id.to_string(), decision).await;
+    latest_event(&f.database, "request.decision_voided").await
+}
+
 async fn propose_and_decline(
     f: &Fixture,
     state: &LibraryState,

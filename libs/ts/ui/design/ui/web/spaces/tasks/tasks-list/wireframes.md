@@ -41,6 +41,8 @@ Stories in Storybook
 
 - Tasks list
 - Every group
+- One group
+- One group on a phone
 - Tasks list on a phone
 - Large text on a phone
 - Read-only space

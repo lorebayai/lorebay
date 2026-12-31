@@ -1,6 +1,9 @@
 import { isKnowledgeProposal } from "../tables/request-notice";
 import "server-only";
 
+import { legacyProposalId } from "../api/proposal-decision";
+import { projectProposalDecision } from "../views/spaces/requests/proposal-decision";
+
 import { agentName } from "../agent-name";
 import {
   erasedKnowledgeName,
@@ -23,7 +26,6 @@ import {
   type SpaceRequestDetail,
 } from "../api/knowledge";
 import { initials } from "../views/people/members/model";
-import { channelWords } from "../views/spaces/requests/goal-outcome";
 import {
   deriveFolderName,
   entriesIn,
@@ -266,38 +268,6 @@ function mapDecision(
           },
         }
       : {}),
-  };
-}
-
-function approvalRelay(
-  t: Translate,
-  { resolution, proposals }: SpaceRequestDetail,
-): ReviewProposal["approvalRelay"] {
-  if (resolution?.decision !== "approve_knowledge" || !resolution.relay)
-    return undefined;
-  const target = resolution.not_me;
-  const marked = proposals.find(({ id }) => id === resolution.bound.proposal);
-  const matching = proposals.filter(
-    (proposal) =>
-      proposal.status === "approved" &&
-      target?.operation === "not_me_knowledge" &&
-      proposal.target.id === target.entry.id,
-  );
-  return {
-    channel: channelWords(t, resolution),
-    sponsor: resolution.relay.sponsor.name,
-    quote: resolution.relay.quote,
-    changeId:
-      marked?.id ?? (matching.length === 1 ? matching[0]?.id : undefined),
-    takenBackBy:
-      marked?.taken_back_by ??
-      (target?.state === "voided" ? target.voided_by.name : undefined),
-    notMe:
-      target?.state === "available" &&
-      target.operation === "not_me_knowledge" &&
-      target.version !== undefined
-        ? { entryId: target.entry.id, version: target.version }
-        : undefined,
   };
 }
 
@@ -868,6 +838,7 @@ export async function readKnowledgeReviewData({
         open: item.status === "pending",
         approves: canApproveProposal(item),
       });
+    const legacyId = legacyProposalId(req.proposals, req.resolution);
     const changes: ReviewChange[] = req.proposals.map((item) => {
       if (item.erased) {
         const decision = mapDecision(t, locale, item, req, timeZone, nowMs);
@@ -967,6 +938,14 @@ export async function readKnowledgeReviewData({
       return {
         id: item.id,
         takenBackBy: item.taken_back_by,
+        decision: withdrawn
+          ? undefined
+          : projectProposalDecision(
+              t,
+              req.id,
+              item,
+              item.id === legacyId ? req.resolution : undefined,
+            ),
         title: newName,
         entryId: item.target.id || item.target.key || item.target.path,
         kind,
@@ -1117,7 +1096,6 @@ export async function readKnowledgeReviewData({
       ...(req.proposals.length === 0 && req.words?.erased_at
         ? { erasedAt: req.words.erased_at }
         : {}),
-      approvalRelay: approvalRelay(t, req),
       ...(condition ? { condition } : {}),
       ...(withdrawal ? { withdrawal } : {}),
     };

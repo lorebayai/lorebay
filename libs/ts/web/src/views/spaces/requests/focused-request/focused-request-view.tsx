@@ -1,5 +1,7 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
@@ -63,6 +65,7 @@ export interface FocusedRequestViewProps {
   back?: { href: string; label: string };
   readOnlyHint?: string;
   shortcutsEnabled?: boolean;
+  proposalNotMe?: ProposalNotMeControl;
   knowledgeReview?: KnowledgeReviewActions;
   settled?: Settled;
   /** A selector for where the drawer returns focus, if not to what had it. */
@@ -274,6 +277,7 @@ export function FocusedRequestView({
   readOnlyHint,
   shortcutsEnabled,
   knowledgeReview,
+  proposalNotMe,
   settled = emptySettled,
   finalFocus,
   closedQuestion,
@@ -328,6 +332,7 @@ export function FocusedRequestView({
       recovery={recovery}
       readOnlyHint={readOnlyHint}
       knowledgeReview={knowledgeReview}
+      proposalNotMe={proposalNotMe}
       restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}
     />

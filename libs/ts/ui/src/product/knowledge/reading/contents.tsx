@@ -11,6 +11,7 @@ import {
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { useFormats } from "../../../format";
+import { observeBlockScrollEdges } from "../../../styles/scroll-edges";
 import styles from "./reading.module.css";
 
 export function ReadingFold({
@@ -68,6 +69,17 @@ export function Contents({
   const endLabel = t("ui.knowledge.reading.end");
   const [sections, setSections] = useState<readonly Section[]>([]);
   const [current, setCurrent] = useState<HTMLElement>();
+  const [list, setList] = useState<HTMLUListElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (wide || !list) return;
+    const unobserve = observeBlockScrollEdges(list);
+    return () => {
+      unobserve();
+      list.removeAttribute("data-fade-before");
+      list.removeAttribute("data-fade-after");
+    };
+  }, [list, wide]);
 
   useLayoutEffect(() => {
     const element = body.current;
@@ -132,7 +144,7 @@ export function Contents({
                 })
           }
         >
-          <ul className={styles.contents}>
+          <ul ref={setList} className={styles.contents}>
             {sections.map(({ target, label }, index) => (
               <li key={index}>
                 <Button

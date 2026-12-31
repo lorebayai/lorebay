@@ -1,5 +1,6 @@
 "use client";
 
+import { useProposalNotMe } from "./proposal-not-me";
 import type { WritesClosed } from "../../api/space-settings";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
@@ -146,7 +147,6 @@ import {
   type Decisions,
   type ReviewChange,
   type ReviewContext,
-  type ReviewNotMeTarget,
   type ReviewProposal,
 } from "../../views/spaces/knowledge/review/review-model";
 import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
@@ -281,14 +281,11 @@ type TakeBackSession = {
   space: string;
   entryId: string;
   entryPath: string;
-  inReview: boolean;
   reader: string;
   target: NotMeTarget;
   confirmKey: string;
   effects: readonly string[];
   pending: boolean;
-  confirmDisabled?: boolean;
-  closing?: boolean;
   outcome?: WriteOutcome;
 };
 
@@ -819,6 +816,16 @@ function KnowledgeWorkspace({
     scene.navigation.permissions?.has("write_content") === true &&
     role !== null &&
     role !== "viewer";
+  const proposalNotMe = useProposalNotMe({
+    namespace: scene.namespaceId,
+    space: scene.spaceId,
+    selection: focusedRequestKey,
+    enabled: canWrite,
+    phone,
+    refresh: () => {
+      router.refresh();
+    },
+  });
   const blocked =
     editor && !canWrite
       ? (readOnlyReason ?? t("web.library.client.writeLost"))
@@ -1590,7 +1597,6 @@ function KnowledgeWorkspace({
     entryId: string,
     target: NotMeTarget,
     entryPath: string,
-    inReview = false,
   ) {
     if (takeBackRef.current) return undefined;
     takeBackRef.current = true;
@@ -1611,7 +1617,7 @@ function KnowledgeWorkspace({
           true,
         );
         const message = failure?.message ?? notMeMessages.unavailable;
-        if (!inReview && result.code !== "unavailable") {
+        if (result.code !== "unavailable") {
           pendingReceipt = {
             target: currentReceiptTarget,
             value: { tone: "warning", title: message },
@@ -1634,7 +1640,6 @@ function KnowledgeWorkspace({
         space: scene.spaceId,
         entryId,
         entryPath,
-        inReview,
         reader,
         target,
         confirmKey,
@@ -1652,7 +1657,6 @@ function KnowledgeWorkspace({
   async function confirmNotMe() {
     if (
       !takeBackDialog ||
-      takeBackDialog.confirmDisabled ||
       takeBackRef.current ||
       (takeBackDialog.target.kind === "mark" &&
         (!canEditHere || notKeptVersion))
@@ -1691,20 +1695,6 @@ function KnowledgeWorkspace({
           return;
         }
         attemptRef.current = undefined;
-        if (current.inReview) {
-          setTakeBackDialog((state) =>
-            state?.confirmKey === current.confirmKey
-              ? {
-                  ...state,
-                  pending: false,
-                  confirmDisabled: true,
-                  outcome: { kind: "refused", message },
-                }
-              : state,
-          );
-          router.refresh();
-          return;
-        }
         setTakeBackDialog(undefined);
         pendingReceipt = {
           target: currentReceiptTarget,
@@ -3104,49 +3094,16 @@ function KnowledgeWorkspace({
     !reviewMode && focusedRequestKey
       ? mergedProposals.find((p) => p.id === focusedRequestKey)
       : undefined;
-  function reviewNotMe(target: ReviewNotMeTarget) {
-    const entry = availableEntries.find(({ id }) => id === target.entryId);
-    const path = entry?.slug
-      ? [...(entry.canonicalPath ?? []), entry.slug].join("/")
-      : "";
-    return startNotMe(
-      target.entryId,
-      { kind: "version", version: target.version },
-      path,
-      true,
-    );
-  }
-
   const notMeDialog = takeBackDialog && (
     <TakeBackDialog
       effects={takeBackDialog.effects}
       phone={phone}
-      open={!takeBackDialog.closing}
       pending={takeBackDialog.pending}
-      confirmDisabled={takeBackDialog.confirmDisabled}
       outcome={takeBackDialog.outcome}
-      finalFocus={
-        takeBackDialog.inReview
-          ? () =>
-              (!takeBackDialog.confirmDisabled &&
-                document.querySelector<HTMLButtonElement>(
-                  'button[data-confirm="review-not-me"]:not(:disabled)',
-                )) ||
-              document.querySelector<HTMLElement>("[data-review-heading]")
-          : undefined
-      }
-      onOpenChangeComplete={(open) => {
-        if (!open)
-          setTakeBackDialog((state) => (state?.closing ? undefined : state));
-      }}
       onConfirm={() => {
         void confirmNotMe();
       }}
       onClose={() => {
-        if (takeBackDialog.inReview) {
-          setTakeBackDialog({ ...takeBackDialog, closing: true });
-          return;
-        }
         setTakeBackDialog(undefined);
         focusConfirmTrigger("not-me");
       }}
@@ -3187,7 +3144,7 @@ function KnowledgeWorkspace({
         }}
         onSettle={settleProposal}
         onTakeBack={canWrite ? takeBack : undefined}
-        onNotMe={canWrite ? reviewNotMe : undefined}
+        onNotMe={proposalNotMe.control}
         proposalActions={hasEraseAuthority ? proposalEraseAction : undefined}
         renderChangeAction={hasEraseAuthority ? changeEraseAction : undefined}
       />
@@ -3249,7 +3206,7 @@ function KnowledgeWorkspace({
           });
       }}
       onApproveAll={() => {}}
-      onNotMe={canWrite ? reviewNotMe : undefined}
+      onNotMe={proposalNotMe.control}
       completedAction={
         hasEraseAuthority ? proposalEraseAction(focusedProposal) : undefined
       }
@@ -3799,6 +3756,7 @@ function KnowledgeWorkspace({
         </Dialog>
       )}
       {!goneView && notMeDialog}
+      {!goneView && proposalNotMe.dialog}
       {!goneView && recordPin.toaster}
     </>
   );

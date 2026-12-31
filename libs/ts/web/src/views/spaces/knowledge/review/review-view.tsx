@@ -1,5 +1,7 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -49,7 +51,6 @@ import {
   type ReviewEntryIntent,
   type ReviewOpening,
   type ReviewProposal,
-  type StartReviewNotMe,
 } from "./review-model";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
@@ -76,7 +77,7 @@ export interface ReviewViewProps extends SceneNavigation {
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onTakeBack?: TakeBackChange;
-  onNotMe?: StartReviewNotMe;
+  onNotMe?: ProposalNotMeControl;
   completedAction?: ReactNode;
   proposalActions?: (proposal: ReviewProposal) => ReactNode;
   renderChangeAction?: (change: ReviewChange) => ReactNode;

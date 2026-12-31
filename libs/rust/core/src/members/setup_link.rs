@@ -9,7 +9,9 @@ use uuid::Uuid;
 use super::person_roles::returning_role;
 use super::rules::save_person_member;
 use super::{PersonMemberRoles, SpaceMemberError, check_space_member_add_role, parse_role};
-use crate::domain::{stored_adders, stored_joining_role, stored_visibility};
+use crate::domain::{
+    emit_former_owner_returns, stored_adders, stored_joining_role, stored_visibility,
+};
 use crate::entity::{member, space, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
@@ -233,7 +235,9 @@ pub async fn add_setup_link_and_further_spaces_in(
     ceiling: Option<SpaceRole>,
 ) -> Result<SetupLinkSpacesAdded, SpaceMemberError> {
     let caller = write.take_setup_link_joiner()?;
+    let pending_returns = write.take_former_owner_returns();
     if offers.is_empty() && further.is_empty() {
+        emit_pending_returns(write, &caller.tenant_id, pending_returns, &[]).await?;
         return Ok(SetupLinkSpacesAdded::default());
     }
     let mut all_offers = offers.to_vec();
@@ -265,6 +269,7 @@ pub async fn add_setup_link_and_further_spaces_in(
         grants.extend(offered.grants(&further)?);
     }
     if grants.is_empty() {
+        emit_pending_returns(write, &caller.tenant_id, pending_returns, &[]).await?;
         return Ok(result);
     }
     write.begin_setup_link_spaces(&caller)?;
@@ -277,7 +282,9 @@ pub async fn add_setup_link_and_further_spaces_in(
             result.space_unavailable = true;
         }
     }
-    if result.added.is_empty() {
+    let emitted =
+        emit_pending_returns(write, &caller.tenant_id, pending_returns, &result.added).await?;
+    if result.added.is_empty() && !emitted {
         write.finish_without_record();
     }
     Ok(result)
@@ -303,6 +310,19 @@ async fn lock_offers(
         .await?;
     let offered = Offered::load(tx, tenant, offers, Some(person.id)).await?;
     Ok((person, offered))
+}
+
+async fn emit_pending_returns(
+    write: &mut Write<'_>,
+    _tenant: &str,
+    pending: Option<(String, Uuid, Vec<Uuid>)>,
+    added: &[Uuid],
+) -> Result<bool, DbErr> {
+    let Some((tenant, person_id, mut spaces)) = pending else {
+        return Ok(false);
+    };
+    spaces.retain(|space_id| !added.contains(space_id));
+    emit_former_owner_returns(write, &tenant, person_id, &spaces).await
 }
 
 /// An offered space the person isn't in and may be given.

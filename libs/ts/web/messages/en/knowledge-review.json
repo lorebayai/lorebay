@@ -38,7 +38,6 @@
     "approveOne": "Approve 1",
     "needsRedoing": "Needs redoing",
     "reviewComplete": "Review complete",
-    "closingApproval": "Closing approval",
     "reviewRuleTitle": "Review the Rule change to {title}.",
     "reviewProposedChanges": "{count, plural, one {Review # proposed change.} other {Review # proposed changes.}}",
     "reviewChangeTo": "Review {count} change to {title}.",
