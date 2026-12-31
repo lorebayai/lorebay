@@ -337,7 +337,9 @@ impl GoalCache {
     }
 
     pub(super) fn standing_clock_at(&self, at: DateTime<Utc>) -> Option<StandingClock> {
-        for terms in self.terms.iter().filter(|t| t.period.is_some()) {
+        let mut standing: Vec<_> = self.terms.iter().filter(|t| t.period.is_some()).collect();
+        standing.sort_by_key(|t| t.version);
+        for terms in standing {
             if let Ok(Some(clock)) = super::periods::standing_clock(terms, &self.periods, at) {
                 return Some(clock);
             }
