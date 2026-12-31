@@ -535,6 +535,8 @@ async fn converted_standing_outline_since_keeps_period_end_and_omits_finite_chap
     databases(async |f| {
         f.space().await;
         let (state, clock) = clocked(f);
+        // Place the goal timeline ahead of wall clock so period matching cannot compare clock domains.
+        clock.advance(30 * 365 * DAY);
         let mut finite = input();
         finite.cadence = Some("daily".into());
         state
