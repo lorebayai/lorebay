@@ -169,11 +169,11 @@ async fn setup_link_is_consumed_once_with_further_spaces() -> Result<()> {
                 }
             }
             let second = team.accept_on(second_tx, request);
+            let waiting = wait_for_database_lock_waiters(observer, 1, |queries| {
+                queries[0].contains("FOR NO KEY UPDATE") && queries[0].contains("\"account\"")
+            });
             let release = async {
-                let waiting = wait_for_database_lock_waiters(observer, 1, |queries| {
-                    queries[0].contains("FOR NO KEY UPDATE") && queries[0].contains("\"account\"")
-                })
-                .await;
+                let waiting = waiting.await;
                 let _ = resume.send(());
                 waiting
             };
