@@ -705,7 +705,7 @@ export function GoalSetupView({
       : t("web.goals.setup.chooseDueDate");
   const canRepeat = allowRepeating && !requireFutureDue;
   const nameEditor = (
-    <div className={`${css.field} ${layout.nameEditor}`}>
+    <div className={[css.field, layout.nameEditor].filter(Boolean).join(" ")}>
       <Input
         ref={nameRef}
         aria-label={t("web.goals.setup.titleLabel")}
