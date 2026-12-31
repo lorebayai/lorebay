@@ -16,8 +16,9 @@ per-tool tables below):
 Tools marked with a surface (such as `feed`) are enabled by default
 and gated by that `release.<surface>` server setting. Tools that list
 `idempotency_key` in their arguments accept an optional UUID so retries
-with the same key apply once. For roles, task states, keys, and short
-links, see [Rules](rules.md).
+with the same key apply once. For task states, keys, and short links,
+see [Rules](rules.md); for roles, see
+[What each role may do](../../use/team/roles.md).
 
 ## Tool summary
 

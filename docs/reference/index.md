@@ -2,8 +2,8 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Exact command flags, HTTP endpoints, MCP tools, and authorization rules for
-scripts and agent builders.
+Exact command flags, HTTP endpoints, MCP tools, task and search rules, and
+server settings.
 
 ## For scripts
 

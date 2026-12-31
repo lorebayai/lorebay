@@ -1,7 +1,7 @@
 # Rules
 
-Rules Lorebay enforces for roles, task states, keys, references, and short
-links. For namespace and space roles, see
+Rules Lorebay enforces for task states, keys, references, and short links.
+For namespace and space roles, see
 [What each role may do](../../use/team/roles.md).
 
 ## Task states

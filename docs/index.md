@@ -21,5 +21,5 @@ running your own server.
   optional plugin.
 - [Run your own server](server/index.md): install, configure, secure, back
   up, and operate a self-hosted server.
-- [Reference](reference/index.md): command-line, Web API, MCP tool, and
-  access rules.
+- [Reference](reference/index.md): command-line, Web API, MCP tools, task and
+  search rules, and all settings.
