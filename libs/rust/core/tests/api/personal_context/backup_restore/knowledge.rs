@@ -2,14 +2,16 @@ use std::env;
 
 use lorebay_core::{
     ActorChannel, Caller, CommentRecordRef, CommentTarget, DeclineReason, DisplayNameChange,
-    EraseKnowledgeInput, KnowledgeChanges, KnowledgeMarkTarget, KnowledgeTarget, LibraryState,
-    NewKnowledgeEntry, PersonRequest, PersonRequestContent, PersonRequestRejection,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestWords, SpaceRole,
-    SubmittedPersonRequest, VersionedKnowledgeTarget, add_pin, approve_person_request,
-    erase_knowledge, mark_knowledge_up_to_date, not_me_request, read_person_request,
-    reject_person_request, submit_person_requests,
+    EraseKnowledgeInput, FileAt, FileDetailBody, FileVersion, KnowledgeChanges,
+    KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
+    PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, RequestWords, SpaceRole, SubmittedPersonRequest,
+    VersionedKnowledgeTarget, add_pin, approve_person_request, change_knowledge_entry,
+    erase_knowledge, get_file_storage, mark_knowledge_up_to_date, not_me_request,
+    read_person_request, read_space_file_detail, reject_person_request, submit_person_requests,
 };
-use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
+use lorebay_database::Database as RuntimeDatabase;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 
 use chrono::{Duration, Utc};
 use sea_orm::ConnectionTrait;
@@ -21,6 +23,8 @@ use super::Snaps;
 use crate::helpers::{Fixture, SPACE, add_test_comment, page, with_postgres, with_sqlite};
 use crate::knowledge::create;
 use crate::knowledge::erase_proposal::erase_text;
+use crate::knowledge::files::attach_using_streams;
+use crate::person_requests::approve;
 use crate::person_requests::relays::{decline, relay_state};
 use crate::person_requests::writes::{self, member, person};
 
@@ -391,46 +395,38 @@ async fn backup_restore_erased_version_restores_current_and_withdraws_proposal()
         f.space().await;
         let (_, mut snaps) = Snaps::setup(f);
         let target = revised_guide(f).await;
-        let mut content = change("K-1");
-        if let PersonRequestContent::Change { target, .. } = &mut content {
-            *target = VersionedKnowledgeTarget::new(
-                KnowledgeTarget::from_reference("K-1".into()).unwrap(),
-                2,
-            )
-            .unwrap();
-        }
-        let pending = submit(f, vec![content]).await;
+        let editor = person(f, "editor").await.unwrap();
+        member(f, "editor", SpaceRole::Contributor).await.unwrap();
+        let upload = attach_using_streams(f, &f.streams, editor, ("K-1", 2)).await;
+        let KnowledgeWriteOutcome::Proposed(pending) = upload.outcome else {
+            panic!("expected a proposal");
+        };
         let (restored, state) = snaps.take(&f.database).await;
         let eraser = writes::person(f, "dana").await.unwrap();
         writes::member(f, "dana", SpaceRole::Owner).await.unwrap();
+        let edits = KnowledgeChanges::edit_with_files(
+            DisplayNameChange::Keep,
+            Some("Rebased summary".into()),
+            None,
+            None,
+        )
+        .unwrap();
         f.state
             .run_write(async |w| {
-                erase_knowledge(
+                change_knowledge_entry(
                     w,
-                    &eraser,
+                    &f.person,
                     SPACE,
-                    EraseKnowledgeInput {
-                        target: Some(target.clone()),
-                        proposal: None,
-                        version: Some(2),
-                        confirm: true,
-                        name: Some("Guide".into()),
-                    },
+                    VersionedKnowledgeTarget::new(target.clone(), 2).unwrap(),
+                    edits,
                 )
                 .await
             })
             .await
             .unwrap();
+        erase_restored_version(f, &eraser, target.clone()).await;
         assert_eq!(snaps.replay(&restored).await, 1);
-        erased_history_without_name(&state, &f.person, target.clone()).await;
-        let current = lorebay_core::read_knowledge_version(&state, &f.person, SPACE, target, 2)
-            .await
-            .unwrap();
-        assert_eq!(
-            (current.version, current.content.as_deref()),
-            (Some(1), Some("Original"))
-        );
-        assert!(current.not_kept_notice.is_some());
+        erased_history_without_name(&state, &f.person, target).await;
         let after =
             read_person_request(&state, &f.person, SPACE, &pending.person_request.details.id)
                 .await
@@ -440,9 +436,34 @@ async fn backup_restore_erased_version_restores_current_and_withdraws_proposal()
             after.details.proposals[0].status,
             PersonRequestStatus::Withdrawn
         );
+        let storage = get_file_storage(&state, &f.person, SPACE).await.unwrap();
+        assert_eq!(storage.total, 0);
         assert_eq!(snaps.replay(&restored).await, 0);
+        let storage = get_file_storage(&state, &f.person, SPACE).await.unwrap();
+        assert_eq!(storage.total, 0);
     })
     .await;
+}
+
+async fn erase_restored_version(f: &Fixture, eraser: &Caller, target: KnowledgeTarget) {
+    f.state
+        .run_write(async |w| {
+            erase_knowledge(
+                w,
+                eraser,
+                SPACE,
+                EraseKnowledgeInput {
+                    target: Some(target),
+                    proposal: None,
+                    version: Some(2),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }
 
 async fn revised_guide(f: &Fixture) -> KnowledgeTarget {
@@ -479,12 +500,21 @@ async fn erased_history_without_name(
     person: &Caller,
     target: KnowledgeTarget,
 ) {
-    let history = lorebay_core::list_knowledge_versions(state, person, SPACE, target, page())
-        .await
-        .unwrap();
+    let history =
+        lorebay_core::list_knowledge_versions(state, person, SPACE, target.clone(), page())
+            .await
+            .unwrap();
     let erased = history.items[0].erased.as_ref().unwrap();
     assert!(erased.at > 0);
     assert!(erased.by.is_none());
+    let current = lorebay_core::read_knowledge_version(state, person, SPACE, target, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        (current.version, current.content.as_deref()),
+        (Some(1), Some("Original"))
+    );
+    assert!(current.not_kept_notice.is_some());
 }
 
 #[tokio::test]
@@ -566,42 +596,49 @@ async fn backup_restore_version_erasure_erases_pre_approval_proposal() {
         let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
             .await
             .unwrap();
-        let pending = submit(f, vec![change(&entry.key)]).await;
+        let editor = person(f, "editor").await.unwrap();
+        member(f, "editor", SpaceRole::Contributor).await.unwrap();
+        let upload = attach_using_streams(f, &f.streams, editor, (&entry.key, 1)).await;
+        let at = FileAt {
+            space: SPACE,
+            file: &upload.file.id,
+        };
+        let FileDetailBody::Live(detail) = read_space_file_detail(&f.state, &f.person, at, None)
+            .await
+            .unwrap()
+        else {
+            panic!("expected a live file");
+        };
+        let KnowledgeWriteOutcome::Proposed(pending) = upload.outcome else {
+            panic!("expected a proposal");
+        };
         let request = &pending.person_request.details.id;
         let child = &pending.person_request.details.proposals[0];
         let (restored, state) = snaps.take(&f.database).await;
-        f.state
-            .run_write(async |w| {
-                approve_person_request(w, &f.person, SPACE, &child.id, (child.hash.clone(), None))
-                    .await
-            })
+        approve(&f.state, &f.person, &child.id, child.hash.clone())
             .await
             .unwrap();
-        f.state
-            .run_write(async |w| {
-                erase_knowledge(
-                    w,
-                    &f.person,
-                    SPACE,
-                    EraseKnowledgeInput {
-                        target: Some(KnowledgeTarget::from_reference(entry.key).unwrap()),
-                        proposal: None,
-                        version: Some(2),
-                        confirm: true,
-                        name: Some("Guide".into()),
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        erase_restored_version(
+            f,
+            &f.person,
+            KnowledgeTarget::from_reference(entry.key).unwrap(),
+        )
+        .await;
         assert_eq!(snaps.replay(&restored).await, 1);
         let after = read_person_request(&state, &f.person, SPACE, request)
             .await
             .unwrap();
         assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
         assert!(after.details.proposals[0].erased.is_some());
-        assert!(!serde_json::to_string(&after).unwrap().contains("Changed"));
+        assert!(
+            !serde_json::to_string(&after)
+                .unwrap()
+                .contains("evidence.txt")
+        );
+        let FileVersion::Live { id, .. } = &detail.versions[0] else {
+            panic!("expected a live version");
+        };
+        assert_replayed_attachment_removed(&snaps, &restored, &state, (&f.person, id)).await;
     })
     .await;
 }
@@ -700,4 +737,29 @@ async fn revise_and_erase_v1(f: &Fixture, target: KnowledgeTarget) {
         })
         .await
         .unwrap();
+}
+
+async fn assert_replayed_attachment_removed(
+    snaps: &Snaps,
+    restored: &RuntimeDatabase,
+    state: &LibraryState,
+    (person, id): (&Caller, &str),
+) {
+    let scope = Scope {
+        kind: ScopeKind::Version,
+        id: Uuid::parse_str(id).unwrap(),
+    };
+    let storage = get_file_storage(state, person, SPACE).await.unwrap();
+    assert_eq!(storage.total, 0);
+    let tombstones = covering_tombstones(restored.connection(), &[scope])
+        .await
+        .unwrap();
+    assert_eq!(tombstones.len(), 1);
+    assert_eq!(tombstones[0].cause, ErasureCause::Removal);
+    snaps.drain(restored).await;
+    let storage = get_file_storage(state, person, SPACE).await.unwrap();
+    assert_eq!(storage.total, 0);
+    assert_eq!(snaps.replay(restored).await, 0);
+    let storage = get_file_storage(state, person, SPACE).await.unwrap();
+    assert_eq!(storage.total, 0);
 }

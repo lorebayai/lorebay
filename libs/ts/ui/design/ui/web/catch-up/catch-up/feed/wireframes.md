@@ -6,16 +6,19 @@ The Feed screen's states, one state per heading. [Catch-up screens](../overview.
 
 Story: Feed.
 
-The Feed's unseen group cards, newest activity first, ending at "You're
-caught up". Each change sits in one card: its goal's, else its task's, else
-its space's, and one agent's changes fold into one line inside it. A card is
-its title, one line naming who did what, and its state. An empty preview
-isn't drawn, and a count shows once. A card counts as seen once the reader
-scrolls through all of it, or chooses Mark this card seen in its ⋯ menu,
-which also holds Mute. New activity waits behind "3 new · Show", beside Mark
-all seen. Earlier opens the cards the reader has seen, a batch at a time. A
-space's Activity uses the same cards and seen state with the space filter
-fixed.
+The Feed renders in a centered 640px column of flat cards, newest activity
+first, ending at "You're caught up" and "Earlier". One card groups each task,
+goal or space with a 44px tile (agent face with tool mark when
+agent-authored), title, single summary line, optional state words, up to two
+result links, and a compact Inbox link when a line carries a request. The
+whole card opens its task or goal directly. A card counts as seen once the
+reader scrolls through all of it, or chooses Mark this card seen in its ⋯
+menu. The Display menu in the title row holds Space, Person, Agent, Kind and
+Mark all seen (on phones, inside ⋯ in the top bar). New activity waits
+behind "3 new · Show". On phones, each card is one flat 56px line with a 32px tile,
+truncated title, short word ("2 results", "Done"), unseen dot,
+and chevron; failed tasks keep their failure explanation below the row. A space's Activity uses the same cards and seen state with the
+space filter fixed.
 
 ## More than 50 unseen cards
 

@@ -325,7 +325,6 @@ export const ProposedDecisionPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Review" }));
     await expect(
       await page.findByRole("button", { name: "Approve" }),
     ).toBeInTheDocument();
@@ -344,7 +343,6 @@ export const ProposedEditPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Review" }));
     await userEvent.click(await page.findByRole("button", { name: "Edit" }));
     await expect(
       await page.findByRole("dialog", { name: "Edit goal" }),

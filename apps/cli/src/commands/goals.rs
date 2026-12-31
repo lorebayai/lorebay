@@ -167,11 +167,19 @@ pub(super) fn gate_lines(body: &Value) -> Vec<String> {
         .flatten()
         .enumerate()
         .flat_map(|(index, gate)| {
+            let decider = gate["in_place"]["words"].as_str().map_or_else(
+                || {
+                    format!(
+                        "asks {}",
+                        person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+                    )
+                },
+                str::to_owned,
+            );
             let mut lines = vec![format!(
-                "{}. {} · asks {}",
+                "{}. {} · {decider}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )];
             lines.extend(
                 gate["approvals"]
@@ -345,7 +353,7 @@ async fn decline_named(
         .await?;
     let person = match &space.session.sign_in.credential {
         Credential::Person(person) if person.person_id.is_some() => person.person_id.clone(),
-        Credential::Person(_) => {
+        Credential::Person(_) | Credential::Token(_) => {
             super::status::run(&space.session.store).await?.body["sign_in"]["person"]["id"]
                 .as_str()
                 .map(str::to_owned)

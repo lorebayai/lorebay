@@ -23,18 +23,18 @@ use lorebay_core::{
     PursuitTarget, RequestAnswer, RequestDecline, RequestRead, RequestWords, ReturnTaskInput,
     ReviewTaskInput, ReviewerRef, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
     TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
-    accept_task, add_finding, add_goal_update, add_person, add_round, add_space_member,
-    add_spend_report, answer_request, approve_person_request, ask_approval, ask_question,
-    bind_goal, change_goal_health, change_knowledge_entry, change_lapsed_claims, claim_task,
-    create_export_in, create_knowledge_entry, create_task, decline_goal, decline_request,
-    decline_task, decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals, drop_goal,
-    export_location_owners, export_purge_functions, finish_task, get_export, join_goal,
-    leave_person, link_agent_file, list_person_requests, not_yet_goal, plan_task,
-    propose_goal_change, pursue_goal, read_export_content, read_plan_revision, read_task,
-    reject_person_request, release_goal, remove_person, remove_person_as, return_task, review_task,
-    revise_plan, roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
-    withdraw_person_request,
+    TaskTitle, TenantKind, TokenGrant, TokenIdentity, VerifiedAgentOutcome, VerifiedItemInput,
+    VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update, add_person, add_round,
+    add_space_member, add_spend_report, answer_request, approve_person_request, ask_approval,
+    ask_question, bind_goal, change_goal_health, change_knowledge_entry, change_lapsed_claims,
+    claim_task, create_export_in, create_knowledge_entry, create_task, decline_goal,
+    decline_request, decline_task, decode_task_id, delete_knowledge_entry,
+    deliver_ordinary_arrivals, drop_goal, export_location_owners, export_purge_functions,
+    finish_task, get_export, join_goal, leave_person, link_agent_file, list_person_requests,
+    not_yet_goal, plan_task, propose_goal_change, pursue_goal, read_export_content,
+    read_plan_revision, read_task, reject_person_request, release_goal, remove_person,
+    remove_person_as, return_task, review_task, revise_plan, roll_back_knowledge_entry,
+    savable_exports_in, set_goal, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -2799,6 +2799,28 @@ async fn read_export_content_gives_nothing_to_starter_who_lost_permission() {
         };
         let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
         assert!(matches!(refused, Err(ExportError::NotFound)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn savable_exports_leaves_out_export_for_a_personal_token() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        assert!(savable(store, person, export.id).await);
+        let mut token_caller = person.clone();
+        token_caller.token = Some(
+            TokenIdentity::builder()
+                .id(Uuid::now_v7().to_string())
+                .name("release-bot")
+                .space(None)
+                .can(TokenGrant::ReadWrite)
+                .build(),
+        );
+        assert!(!savable(store, &token_caller, export.id).await);
     })
     .await;
 }

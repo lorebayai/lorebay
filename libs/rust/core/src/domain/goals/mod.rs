@@ -227,8 +227,11 @@ pub struct GoalGate {
     pub id: Uuid,
     /// The words describing what this check or gate requires.
     pub wording: GoalText,
-    /// The active, non-Viewer person who decides this gate.
+    /// The person the gate names.
     pub person: PersonRef,
+    /// Who decides while the named person can't, or null.
+    #[schema(required = true)]
+    pub in_place: Option<GoalInPlace>,
     /// Newest approved asks first, capped and filled only by `get_goal`.
     #[builder(default = Vec::new())]
     pub approvals: Vec<RequestRead<GoalGateApproval>>,
@@ -401,7 +404,7 @@ pub struct GoalDecider {
     pub in_place: Option<GoalInPlace>,
 }
 
-/// Who decides a judgment check in its named decider's place.
+/// Who decides a judgment check or gate in its named person's place.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalInPlace {
@@ -814,6 +817,9 @@ pub struct PursuedGoal {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalFindingSource {
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub token: Option<PersonRef>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// The agent's vendor mark.

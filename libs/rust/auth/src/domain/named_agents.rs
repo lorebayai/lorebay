@@ -3703,6 +3703,7 @@ fn hand_off_agent_caller(
     let channel = person.channel.unwrap_or(match person.sign_in {
         PersonSignIn::Session(_) => ActorChannel::Web,
         PersonSignIn::Cli(_) => ActorChannel::Cli,
+        PersonSignIn::Token(_) => ActorChannel::WebApi,
     });
     AgentCaller::builder()
         .tenant_id(person.tenant_id.clone())

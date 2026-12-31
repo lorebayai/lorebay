@@ -150,6 +150,7 @@ pub async fn list_inbox_requests(
                 )
             })?;
             let repository = WaitingRequestRepository::builder()
+                .token_space(caller.token_space())
                 .now(db_now)
                 .connection(handle.transaction())
                 .tenant(caller.tenant_id.as_str())

@@ -27,6 +27,8 @@ pub enum Relation {
     Account,
     #[sea_orm(has_many = "super::person_sign_in::Entity")]
     PersonSignIn,
+    #[sea_orm(has_many = "super::personal_token::Entity")]
+    PersonalToken,
 }
 
 impl Related<super::account::Entity> for Entity {
@@ -38,6 +40,12 @@ impl Related<super::account::Entity> for Entity {
 impl Related<super::person_sign_in::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::PersonSignIn.def()
+    }
+}
+
+impl Related<super::personal_token::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PersonalToken.def()
     }
 }
 

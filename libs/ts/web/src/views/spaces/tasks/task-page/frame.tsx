@@ -320,11 +320,24 @@ export function TaskLink({
   href: address,
   onClick,
   render,
+  "aria-label": label,
+  "aria-labelledby": labelledBy,
   ...props
 }: LinkProps) {
   const scope = useContext(TaskNavigation);
-  if (!address)
-    return <Link {...props} render={render ?? <span />} onClick={onClick} />;
+  if (!address) {
+    return render ? (
+      <Link
+        {...props}
+        render={render}
+        onClick={onClick}
+        aria-label={label}
+        aria-labelledby={labelledBy}
+      />
+    ) : (
+      <Link {...props} render={<span />} onClick={onClick} />
+    );
+  }
   const href =
     scope &&
     allowedRouteHref(
@@ -340,6 +353,8 @@ export function TaskLink({
       {...props}
       render={render}
       href={href}
+      aria-label={label}
+      aria-labelledby={labelledBy}
       onClick={(event) => {
         onClick?.(event);
         followRouteLink(event, href, scope.navigation.onNavigate);

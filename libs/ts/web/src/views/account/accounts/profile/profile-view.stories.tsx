@@ -6,6 +6,7 @@ import { useState } from "react";
 import { expect, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
+  deletionRefusalSample,
   deletionSample,
   profileAccount,
   worstProfile,
@@ -215,8 +216,25 @@ export const DeleteYourAccountPhone: Story = {
 export const OnlyOwner: Story = {
   ...story("only-owner"),
   name: "Held back by the server's rule",
+  play: async () => {
+    const [otherMembers, onlyMember] = deletionRefusalSample.orgs;
+    const page = within(document.body);
+    await expect(
+      await page.findByRole("link", { name: `${onlyMember.name}: Settings ›` }),
+    ).toHaveAttribute("href", `${sampleBases.web}/${onlyMember.slug}/settings`);
+    await expect(
+      page.getByRole("link", { name: `${otherMembers.name}: Members ›` }),
+    ).toHaveAttribute(
+      "href",
+      `${sampleBases.web}/${otherMembers.slug}/settings/members`,
+    );
+    await expect(
+      page.getByRole("button", { name: "Continue to sign in" }),
+    ).toBeDisabled();
+  },
 };
 export const OnlyOwnerPhone: Story = {
+  ...OnlyOwner,
   ...story("only-owner", true),
   name: "Held back by the server's rule on a phone",
 };

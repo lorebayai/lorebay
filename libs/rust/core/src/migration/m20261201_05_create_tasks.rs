@@ -781,7 +781,7 @@ fn task_verdict() -> TableCreateStatement {
         .col(text(SpaceTaskVerdict::DecidedChannel))
         .check((
             "space_task_verdict_decided_channel_check",
-            Expr::col(SpaceTaskVerdict::DecidedChannel).is_in(["web", "cli", "relay"]),
+            Expr::col(SpaceTaskVerdict::DecidedChannel).is_in(["web", "cli", "cli_token", "relay"]),
         ))
         .col(text_null(SpaceTaskVerdict::DecidedDevice))
         .check((

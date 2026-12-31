@@ -560,6 +560,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `identity.hash_key` | Required | `64` lowercase hex characters | Shared HMAC key for token and email hashes; must match across processes. |
 | `identity.sign_up` | `invite_only` | `open`, `invite_only`, `allowlist`, `closed` | Who may create an account without an existing invite. |
 | `identity.client_metadata_documents` | `true` | `true` or `false` | Allows OAuth apps to use an HTTPS client metadata document URL as their client ID. |
+| `identity.token_name_length` | `64` | `1` to `64` | Maximum personal token name length in bytes. |
 | `identity.issuers[].issuer` | Required when listed | Unique HTTPS or loopback HTTP URL without query or fragment | Exact `iss` claim accepted from an external OIDC issuer. |
 | `identity.issuers[].jwks_uri` | Required when listed | HTTPS or loopback HTTP URL | JWKS endpoint URL for verifying the issuer's signing keys. |
 | `identity.issuers[].audience` | Required when listed | Nonempty string | Required `aud` claim on tokens from this issuer. |
@@ -640,7 +641,7 @@ entry logs an error and disables category unsubscribes.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
 
 ### TLS
 

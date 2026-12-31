@@ -228,8 +228,8 @@
 
 .waiting {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs) var(--space-md);
+  flex-wrap: nowrap;
+  gap: var(--space-xs) var(--space-sm);
   align-items: center;
   justify-content: space-between;
   margin-block-end: var(--space-xs);
@@ -238,21 +238,69 @@
   border-radius: var(--radius-md);
   background: color-mix(
     in oklab,
-    var(--topic-bar) 18%,
+    var(--cover) 16%,
     var(--color-surface-raised)
   );
+  color: var(--color-on-surface);
+}
+
+.waitingQuietLink {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .waitingQuietLink:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+.waitingActor {
+  flex: none;
+  display: inline-flex;
 }
 
 .waiting p {
-  flex: 1 1 12rem;
+  flex: 1 1 auto;
   min-inline-size: 0;
   margin: 0;
   font: var(--type-body-md);
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .waiting > :is(a, button) {
   flex: none;
+  min-block-size: var(--space-control-lg);
+}
+
+.reading[data-phone] .waiting > :is(a, button) {
+  min-block-size: var(--space-control-lg);
+}
+
+@media (pointer: coarse) {
+  .waiting > :is(a, button),
+  .reading[data-phone] .waiting > :is(a, button) {
+    position: relative;
+    min-block-size: var(--space-target-touch);
+  }
+
+  .waitingQuietLink {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@container (inline-size < 19rem) {
+  .waiting {
+    flex-wrap: wrap;
+  }
 }
 
 .entryTools {

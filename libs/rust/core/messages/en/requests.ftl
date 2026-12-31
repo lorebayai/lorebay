@@ -322,6 +322,7 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }

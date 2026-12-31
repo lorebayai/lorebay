@@ -11,8 +11,6 @@
     "noChanges": "No changes",
     "versionStep": "{before} to {after}",
     "changeStep": "Change {position} of {total}",
-    "addedLabel": "Added",
-    "removedLabel": "Removed",
     "versions": "Versions",
     "earlierChange": "Earlier change",
     "laterChange": "Later change",
