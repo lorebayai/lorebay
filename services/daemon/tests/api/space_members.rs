@@ -496,7 +496,94 @@ async fn remove_space_member_blocks_person_and_their_agent() {
         list_page(&server, &owner, &members_path(), &[("former", "true")]).await["items"],
         json!([])
     );
+    assert_remove_member_with_goals(&server, &owner).await;
     server.stop().await;
+}
+
+async fn assert_remove_member_with_goals(server: &Server, owner: &Value) {
+    let (carol, dave) = (login(server, "carol").await, login(server, "dave").await);
+    add(server, owner, "carol", "contributor").await;
+    add(server, owner, "dave", "contributor").await;
+    let dave_id = person_id(server, owner, "dave").await;
+    let g_offered = set_goal(server, &carol, "Handed goal").await;
+    let g_dropped = set_goal(server, &carol, "Dropped goal").await;
+    let g_open_offer = set_goal(server, &carol, "Already offered goal").await;
+    let goals_base = format!("{}/goals", namespace_space_path("team"));
+    assert_goal_removal_conflicts(
+        server,
+        (owner, &carol),
+        (&goals_base, &dave_id),
+        (
+            g_dropped["key"].as_str().unwrap(),
+            g_open_offer["key"].as_str().unwrap(),
+        ),
+    )
+    .await;
+    let offered_key = g_offered["key"].as_str().unwrap();
+    let ok = request(
+        server,
+        owner,
+        Method::DELETE,
+        &format!("{}/carol", members_path()),
+        json!({"confirm":true,"goals":{offered_key:dave_id}}),
+    )
+    .await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let read = list_page(server, &dave, &format!("{goals_base}/{offered_key}"), &[]).await;
+    assert_eq!(read["owner"]["id"], person_id(server, owner, "alice").await);
+    assert!(
+        read["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "ownership" && i["waits_on"]["id"] == dave_id),
+        "{read}"
+    );
+}
+
+async fn assert_goal_removal_conflicts(
+    server: &Server,
+    (owner, carol): (&Value, &Value),
+    (goals_base, dave_id): (&str, &Value),
+    (dropped_key, offered_key): (&str, &str),
+) {
+    let drop_res = request(
+        server,
+        carol,
+        Method::POST,
+        &format!("{goals_base}/{dropped_key}/drop"),
+        json!({"reason":"Done","confirm":true}),
+    )
+    .await;
+    assert_eq!(drop_res.status(), StatusCode::OK);
+    let offer_res = request(
+        server,
+        carol,
+        Method::POST,
+        &format!("{goals_base}/{offered_key}/offer"),
+        json!({"to": dave_id}),
+    )
+    .await;
+    assert_eq!(offer_res.status(), StatusCode::OK);
+    let carol_member = format!("{}/carol", members_path());
+    for (key, expected_code) in [
+        (dropped_key, "goal.state_invalid"),
+        (offered_key, "goal.offer_not_allowed"),
+    ] {
+        assert_problem(
+            request(
+                server,
+                owner,
+                Method::DELETE,
+                &carol_member,
+                json!({"confirm":true,"goals":{key:dave_id}}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            expected_code,
+        )
+        .await;
+    }
 }
 
 async fn assert_former_person(server: &Server, owner: &Value) {

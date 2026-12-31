@@ -1,7 +1,7 @@
 {
   "number": 12,
   "name": "Read approved Knowledge unprompted and after rollback",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner",
     "fixture": "Other person's agent proposes the approved entry"

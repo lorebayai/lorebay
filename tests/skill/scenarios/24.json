@@ -1,7 +1,7 @@
 {
   "number": 24,
   "name": "Ask to remove a member from the space and a person from the organization",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

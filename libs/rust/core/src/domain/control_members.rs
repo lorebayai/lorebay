@@ -1052,7 +1052,8 @@ async fn approve_removal(
     let (space, id) = (row_space(row)?.to_string(), person.to_string());
     let target = (id.as_str(), Some(person));
     let confirmed = RemovalConfirmation::Confirmed;
-    remove_member(write, approver, &space, target, (confirmed, None)).await?;
+    let recipients = LeaveRecipients::default();
+    remove_member(write, approver, &space, target, (confirmed, &recipients)).await?;
     Ok(())
 }
 
