@@ -123,7 +123,9 @@ async fn project_tasks(
     let now = state.now_millis()?;
     let (agents, agent_sponsors) = load_agents(tx, space).await?;
     let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
-    let people_map = load_people(tx, tenant, &rows, &results, &agent_sponsors).await?;
+    let mut stepped_in = export_stepped_in(handle, state, &rows, db_now).await?;
+    let people_map =
+        load_people(tx, tenant, &rows, &results, (&agent_sponsors, &stepped_in)).await?;
     let (people, former) = split_people(&people_map);
     let mut names = people.clone();
     names.extend(
@@ -159,14 +161,87 @@ async fn project_tasks(
         .map(|row| {
             let linked = links.remove(&row.id).unwrap_or_default();
             let history = checkpoints.remove(&row.id).unwrap_or_default();
+            let task_stepped_in = stepped_in.remove(&row.id);
             let last_call = row.holder.and_then(|id| last_calls.get(&id).copied());
-            let mut entry =
-                results.project(row, history, last_call, (&context, &people_map, &agents))?;
+            let mut entry = results.project(
+                row,
+                (history, last_call, task_stepped_in),
+                (&context, &people_map, &agents),
+            )?;
             linked.apply(&mut entry.task);
             Ok(entry)
         })
         .collect::<Result<_>>()?;
     Ok((entries, Some(next)))
+}
+
+struct ExportSteppedIn {
+    stepped_in: super::SteppedIn,
+    deciders: Vec<Uuid>,
+}
+
+async fn export_stepped_in(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    tasks: &[task::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, ExportSteppedIn>> {
+    let Some(first) = tasks.first() else {
+        return Ok(HashMap::new());
+    };
+    let ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
+    let mut answers =
+        super::task_stepped_in::task_answers((handle, state), (first.tenant_id, &ids), None, now)
+            .await?;
+    let mut suggestions: HashMap<Uuid, Vec<_>> = HashMap::new();
+    if state
+        .settings()
+        .released
+        .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        let rows = crate::repository::MemberSuggestionRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .addressed_for_tasks(first.tenant_id, first.space_id, &ids)
+            .await?;
+        let refs: Vec<_> = tasks.iter().collect();
+        for item in
+            super::suggestions::hydrate_suggestions(state, handle.transaction(), (&refs, &[]), rows)
+                .await?
+        {
+            if let Some(task) = item.task_id.as_ref().and_then(|id| {
+                tasks
+                    .iter()
+                    .find(|task| super::encode_task_id(task.random_id) == *id)
+            }) {
+                suggestions
+                    .entry(task.id)
+                    .or_default()
+                    .push(RequestRead::Full(item));
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .map(|id| {
+            let raw_answers = answers.remove(&id).unwrap_or_default();
+            let deciders = raw_answers
+                .iter()
+                .filter_map(|(_, decider)| *decider)
+                .collect();
+            let answers = raw_answers.into_iter().map(|(answer, _)| answer).collect();
+            (
+                id,
+                ExportSteppedIn {
+                    stepped_in: super::SteppedIn {
+                        suggestions: suggestions.remove(&id).unwrap_or_default(),
+                        answers,
+                    },
+                    deciders,
+                },
+            )
+        })
+        .collect())
 }
 
 fn split_people(
@@ -255,13 +330,36 @@ fn collect_loaded_person_ids(results: &TaskResults) -> Vec<Uuid> {
     ids
 }
 
+fn collect_stepped_in_person_ids(stepped_in: &super::SteppedIn, ids: &mut Vec<Uuid>) {
+    for suggestion in &stepped_in.suggestions {
+        if let RequestRead::Full(item) = suggestion {
+            ids.push(item.author.id);
+        }
+    }
+    for answer in &stepped_in.answers {
+        if let RequestRead::Full(item) = answer {
+            ids.extend(
+                item.resolution
+                    .as_ref()
+                    .and_then(|r| r.by.as_ref())
+                    .and_then(|by| parse_opt_uuid(Some(&by.id))),
+            );
+        }
+    }
+}
+
 async fn load_people(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     tasks: &[task::Model],
     results: &TaskResults,
-    agent_sponsors: &HashMap<Uuid, Uuid>,
+    (agent_sponsors, stepped_in): (&HashMap<Uuid, Uuid>, &HashMap<Uuid, ExportSteppedIn>),
 ) -> Result<HashMap<String, (String, bool)>> {
+    let mut stepped_in_ids = Vec::new();
+    for entry in stepped_in.values() {
+        collect_stepped_in_person_ids(&entry.stepped_in, &mut stepped_in_ids);
+        stepped_in_ids.extend(entry.deciders.iter().copied());
+    }
     let ids: Vec<Uuid> = tasks
         .iter()
         .flat_map(|row| {
@@ -284,6 +382,7 @@ async fn load_people(
         )
         .chain(results.rows.values().flatten().map(|row| row.person_id))
         .chain(collect_loaded_person_ids(results))
+        .chain(stepped_in_ids)
         .collect();
     Ok(load_export_people(tx, &tenant.to_string(), ids).await?)
 }
@@ -323,6 +422,23 @@ async fn load_checkpoints(
             .push(named_checkpoint(agents, row)?);
     }
     Ok(grouped)
+}
+
+fn attach_export_stepped_in(
+    task: &mut Task,
+    task_stepped_in: Option<ExportSteppedIn>,
+    former: &HashSet<String>,
+) -> Vec<Uuid> {
+    let Some(mut loaded) = task_stepped_in.filter(|_| task.result.is_some()) else {
+        return Vec::new();
+    };
+    for suggestion in &mut loaded.stepped_in.suggestions {
+        if let RequestRead::Full(item) = suggestion {
+            item.author.former = former.contains(&item.author.id.to_string());
+        }
+    }
+    task.stepped_in = Some(loaded.stepped_in);
+    loaded.deciders
 }
 
 struct TaskContext<'a> {
@@ -490,8 +606,11 @@ impl TaskResults {
     fn project(
         &mut self,
         row: task::Model,
-        checkpoints: Vec<Checkpoint>,
-        last_call: Option<DateTimeWithTimeZone>,
+        (checkpoints, last_call, task_stepped_in): (
+            Vec<Checkpoint>,
+            Option<DateTimeWithTimeZone>,
+            Option<ExportSteppedIn>,
+        ),
         (context, people_map, agents): (&TaskContext<'_>, &PeopleFlags, &HashMap<Uuid, String>),
     ) -> Result<ExportTask> {
         let rows = self.rows.remove(&row.id).unwrap_or_default();
@@ -503,11 +622,13 @@ impl TaskResults {
             .map(|row| row.version);
         let id = row.random_id;
         let link_token = row.link_token.clone();
-        let task = self.build_base_task(
+        let mut task = self.build_base_task(
             (&row, &rows),
             (open_result.as_ref(), last_accepted),
             (last_call, context),
         )?;
+        let stepped_in_deciders =
+            attach_export_stepped_in(&mut task, task_stepped_in, &context.former);
         let version_context = ResultVersionContext {
             names: &context.names,
             former: &context.former,
@@ -521,6 +642,7 @@ impl TaskResults {
         let result_ids = rows.iter().map(|row| row.id).collect();
         let results = self.project_versions(&row, rows, &version_context)?;
         let mut person_ids = collect_task_person_ids(&row, &task, &results);
+        person_ids.extend(stepped_in_deciders);
         person_ids.extend(agent_sponsor.as_ref().map(|p| p.id));
         person_ids.extend(planner_agent_sponsor.as_ref().map(|p| p.id));
         person_ids.extend(extras.person_ids);
@@ -810,6 +932,9 @@ fn collect_task_person_ids(
         ids.extend(parse_opt_uuid(Some(&version.person_id)));
         collect_verdict_person_ids(&version.verdicts, &mut ids);
         collect_result_person_ids(&version.result, &mut ids);
+    }
+    if let Some(stepped_in) = &task.stepped_in {
+        collect_stepped_in_person_ids(stepped_in, &mut ids);
     }
     ids
 }
