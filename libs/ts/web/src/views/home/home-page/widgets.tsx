@@ -49,7 +49,7 @@ export function WidgetOptions({
   const t = useTranslations();
   if (!orders.length && !filters.length) return null;
   return (
-    <Menu>
+    <Menu presentation="popover">
       <MenuTrigger
         render={
           <IconButton
