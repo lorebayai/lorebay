@@ -823,7 +823,9 @@ impl AuthHarness {
         if overrides.personal_context_erasure.is_none() {
             overrides.personal_context_erasure = Some(auth_personal_context_erasure(&self.parts)?);
         }
-        overrides.settings.get_or_insert_with(|| state.settings.clone());
+        overrides
+            .settings
+            .get_or_insert_with(|| state.settings.clone());
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),

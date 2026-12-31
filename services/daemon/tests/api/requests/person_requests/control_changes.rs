@@ -611,11 +611,11 @@ async fn assert_no_token_secret_leaked(server: &Server, agent: &Value, owner: &V
 }
 
 async fn unproved_browser_server() -> (Server, Value) {
-    let server = Server::configured_with_users(
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |c| c["sign_in"]["fresh_for"] = json!("0s"),
-    )
-    .await;
+    let server =
+        Server::configured_with_users(&[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)], |c| {
+            c["sign_in"]["fresh_for"] = json!("0s")
+        })
+        .await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     (server, browser)
 }
