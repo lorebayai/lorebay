@@ -32,6 +32,11 @@ import {
   enlargedFrame,
   phoneViewport,
 } from "../../shared/shared-parts.story-harness";
+import {
+  fileThumbnailInvalidUri,
+  fileThumbnailPreviewExamples,
+  fileThumbnailStillUri,
+} from "../../story-data/file-thumbnail-examples";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { rightToLeft } from "../../story-data/right-to-left";
 import { world } from "../../story-data/world";
@@ -419,155 +424,152 @@ function Gallery({
   );
 }
 
-const sampleStillDataUri =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='144' viewBox='0 0 240 144'%3E%3Crect width='240' height='144' fill='%23ffffff'/%3E%3Crect x='24' y='18' width='192' height='108' rx='6' fill='%23f1eee9' stroke='%23d8d3cb'/%3E%3Crect x='40' y='36' width='96' height='10' rx='5' fill='%2310262c'/%3E%3Crect x='40' y='58' width='160' height='6' rx='3' fill='%23898279'/%3E%3Crect x='40' y='72' width='132' height='6' rx='3' fill='%23898279'/%3E%3Crect x='40' y='92' width='72' height='18' rx='4' fill='%231f6f78'/%3E%3C/svg%3E";
-
 const previewStates: readonly Specimen[] = [
   {
-    name: "tidewater-invoice-oct.pdf",
-    title: "Still",
-    caption: "scaled preview image",
+    name: fileThumbnailPreviewExamples.still.name,
+    title: fileThumbnailPreviewExamples.still.title,
+    caption: fileThumbnailPreviewExamples.still.caption,
     preview: {
       kind: "still",
-      src: sampleStillDataUri,
+      src: fileThumbnailStillUri,
       fallback: {
         icon: FileText,
-        extension: ".pdf",
-        size: fileSize("tidewater-invoice-oct.pdf"),
+        extension: fileThumbnailPreviewExamples.still.extension,
+        size: fileThumbnailPreviewExamples.still.size,
       },
     },
     worst: {
-      name: "2026-11-20 Tidewater Print invoice October (final, signed, v3).pdf",
+      name: fileThumbnailPreviewExamples.still.worst.name,
       preview: {
         kind: "still",
-        src: sampleStillDataUri,
+        src: fileThumbnailStillUri,
         fallback: {
           icon: FileText,
-          extension: ".pdf",
-          size: "18.4 MB",
+          extension: fileThumbnailPreviewExamples.still.extension,
+          size: fileThumbnailPreviewExamples.still.worst.size,
         },
       },
     },
   },
   {
-    name: "rowanfield-logo.png",
-    title: "Still fallback",
-    caption: "kind fallback after error",
+    name: fileThumbnailPreviewExamples.stillFallback.name,
+    title: fileThumbnailPreviewExamples.stillFallback.title,
+    caption: fileThumbnailPreviewExamples.stillFallback.caption,
     preview: {
       kind: "still",
-      src: "data:image/png;base64,invalid",
+      src: fileThumbnailInvalidUri,
       fallback: {
         icon: Image,
-        extension: ".png",
-        size: fileSize("rowanfield-logo.png"),
+        extension: fileThumbnailPreviewExamples.stillFallback.extension,
+        size: fileThumbnailPreviewExamples.stillFallback.size,
       },
       onRenew: () => Promise.resolve("refused"),
     },
     worst: {
-      name: "northwind-industries-holdings-international-logo-final-2400x2400.png",
+      name: fileThumbnailPreviewExamples.stillFallback.worst.name,
       preview: {
         kind: "still",
-        src: "data:image/png;base64,invalid",
+        src: fileThumbnailInvalidUri,
         fallback: {
           icon: Image,
-          extension: ".png",
-          size: "24.8 MB",
+          extension: fileThumbnailPreviewExamples.stillFallback.extension,
+          size: fileThumbnailPreviewExamples.stillFallback.worst.size,
         },
         onRenew: () => Promise.resolve("refused"),
       },
     },
   },
   {
-    name: "checkout-walkthrough.mp4",
-    title: "Video poster",
-    caption: "static frame and duration",
+    name: fileThumbnailPreviewExamples.videoPoster.name,
+    title: fileThumbnailPreviewExamples.videoPoster.title,
+    caption: fileThumbnailPreviewExamples.videoPoster.caption,
     preview: {
       kind: "still",
-      src: sampleStillDataUri,
+      src: fileThumbnailStillUri,
       video: true,
-      duration: "2:14",
+      duration: fileThumbnailPreviewExamples.videoPoster.duration,
       fallback: {
         icon: Film,
-        extension: ".mp4",
-        size: "38 MB",
+        extension: fileThumbnailPreviewExamples.videoPoster.extension,
+        size: fileThumbnailPreviewExamples.videoPoster.size,
       },
     },
     worst: {
-      name: "2026-11-20-checkout-walkthrough-partner-orders-outside-eu-final-v3.mp4",
+      name: fileThumbnailPreviewExamples.videoPoster.worst.name,
       preview: {
         kind: "still",
-        src: sampleStillDataUri,
+        src: fileThumbnailStillUri,
         video: true,
-        duration: "1:12:08",
+        duration: fileThumbnailPreviewExamples.videoPoster.worst.duration,
         fallback: {
           icon: Film,
-          extension: ".mp4",
-          size: "1.4 GB",
+          extension: fileThumbnailPreviewExamples.videoPoster.extension,
+          size: fileThumbnailPreviewExamples.videoPoster.worst.size,
         },
       },
     },
   },
   {
-    name: "pricing-sheet.csv",
-    title: "Sheet counts",
-    caption: "grid glyph with row and column counts",
+    name: fileThumbnailPreviewExamples.sheetCounts.name,
+    title: fileThumbnailPreviewExamples.sheetCounts.title,
+    caption: fileThumbnailPreviewExamples.sheetCounts.caption,
     preview: {
       kind: "sheet",
-      rows: 1240,
-      cols: 9,
+      rows: fileThumbnailPreviewExamples.sheetCounts.rows,
+      cols: fileThumbnailPreviewExamples.sheetCounts.cols,
     },
     worst: {
-      name: "pricing-every-plan-every-region-2019-2026 (export, do not edit).csv",
+      name: fileThumbnailPreviewExamples.sheetCounts.worst.name,
       preview: {
         kind: "sheet",
-        rows: 1284000,
-        cols: 312,
+        rows: fileThumbnailPreviewExamples.sheetCounts.worst.rows,
+        cols: fileThumbnailPreviewExamples.sheetCounts.worst.cols,
       },
     },
   },
   {
-    name: "customer-call.m4a",
-    title: "Audio",
-    caption: "duration glyph and length",
+    name: fileThumbnailPreviewExamples.audio.name,
+    title: fileThumbnailPreviewExamples.audio.title,
+    caption: fileThumbnailPreviewExamples.audio.caption,
     preview: {
       kind: "audio",
       icon: AudioLines,
-      duration: "14:08",
+      duration: fileThumbnailPreviewExamples.audio.duration,
     },
     worst: {
-      name: "rowanfield-onboarding-call-full-recording-final.m4a",
+      name: fileThumbnailPreviewExamples.audio.worst.name,
       preview: {
         kind: "audio",
         icon: AudioLines,
-        duration: "1:42:55",
+        duration: fileThumbnailPreviewExamples.audio.worst.duration,
       },
     },
   },
   {
-    name: "brand-kit.zip",
-    title: "Archive",
-    caption: "kind glyph with entry count",
+    name: fileThumbnailPreviewExamples.archive.name,
+    title: fileThumbnailPreviewExamples.archive.title,
+    caption: fileThumbnailPreviewExamples.archive.caption,
     preview: {
       kind: "archive",
       icon: FileArchive,
-      entries: 14,
+      entries: fileThumbnailPreviewExamples.archive.entries,
     },
     worst: {
-      name: "partner-kit-final-final-REVIEWED-2026-11-20.zip",
+      name: fileThumbnailPreviewExamples.archive.worst.name,
       preview: {
         kind: "archive",
         icon: FileArchive,
-        entries: 1284,
+        entries: fileThumbnailPreviewExamples.archive.worst.entries,
       },
     },
   },
   {
-    name: "Q4-forecast.xlsx",
-    title: "Preparing",
-    caption: "never a blank tile",
+    name: fileThumbnailPreviewExamples.preparing.name,
+    title: fileThumbnailPreviewExamples.preparing.title,
+    caption: fileThumbnailPreviewExamples.preparing.caption,
     preview: { kind: "preparing", icon: Sheet },
     worst: {
-      name: "Q4-forecast-all-regions-all-plans (Dana's copy).xlsx",
+      name: fileThumbnailPreviewExamples.preparing.worst.name,
       preview: { kind: "preparing", icon: Sheet },
     },
   },
@@ -630,11 +632,14 @@ const widePreviewStates: readonly {
     preview,
   })),
   {
-    title: "Link cover",
-    name: "partner-briefing-link",
+    title: fileThumbnailPreviewExamples.linkCover.title,
+    name: fileThumbnailPreviewExamples.linkCover.name,
     preview: {
       kind: "cover",
-      file: { kind: "link", monogram: "P" },
+      file: {
+        kind: "link",
+        monogram: fileThumbnailPreviewExamples.linkCover.monogram,
+      },
     },
   },
 ];
