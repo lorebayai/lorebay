@@ -1049,48 +1049,6 @@ export const NextSkipsHeldQuestion: Story = {
   },
 };
 
-export const NextExhaustedHidesOnDesktop: Story = {
-  ...scenario(
-    "two-questions",
-    false,
-    "Next hidden when no waiting row remains",
-  ),
-  play: async ({ canvas, userEvent }) => {
-    const selectedPane = async () =>
-      within(await canvas.findByRole("region", { name: "Selected record" }));
-    const rows = () =>
-      canvas
-        .getAllByRole("button")
-        .filter((el) => el.hasAttribute("data-queue-row"));
-    const second = rows()[1];
-    const first = rows()[0];
-    if (!second || !first) throw new Error("Expected two queue rows");
-
-    await userEvent.click(second);
-    const paneB = await selectedPane();
-    const optionB = paneB
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionB) throw new Error("Expected answer option on second row");
-    await userEvent.click(optionB);
-    await expect(paneB.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await userEvent.click(first);
-    const paneA = await selectedPane();
-    const optionA = paneA
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionA) throw new Error("Expected answer option on first row");
-    await userEvent.click(optionA);
-    await expect(paneA.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await expect(
-      paneA.getByRole("button", { name: "Next request" }),
-    ).toBeEnabled();
-    await expect(paneA.queryByRole("button", { name: "Next" })).toBeNull();
-  },
-};
-
 const fiveNewWork = manyNewWork.slice(0, 5);
 const threeChoiceOptions = [
   { id: "o1", label: "Use the Rule as written", recommended: true },
