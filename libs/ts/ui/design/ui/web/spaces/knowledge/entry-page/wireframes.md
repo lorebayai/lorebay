@@ -36,11 +36,12 @@ Stories in Storybook
 
 ## A change waiting on the entry
 
-A band in `primary-subtle` above the Byline stays on one row on computer and
-phone (wrapping only at 320px or enlarged text): the actor's mark and short
-words (`<name> wants to change this`) when known, then `Review` for someone
-who may approve one, or a quiet `See your change` link for the sender. A quiet
-line notes that agents read this version.
+A band in the folder's color mixed lightly into the sheet above the Byline
+stays on one row on computer and phone (wrapping only at 320px or enlarged
+text): the actor's mark and short words (`<name> wants to change this`) when
+known, then `Review` for someone who may approve one, or a quiet
+`See your change` link for the sender. A quiet line notes that agents read this
+version.
 
 Stories in Storybook
 

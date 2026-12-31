@@ -236,8 +236,28 @@
   padding-block: var(--space-xs);
   padding-inline: var(--space-sm) var(--space-xs);
   border-radius: var(--radius-md);
-  background: var(--color-primary-subtle);
-  color: var(--color-on-primary-subtle);
+  background: color-mix(
+    in oklab,
+    var(--cover) 16%,
+    var(--color-surface-raised)
+  );
+  color: var(--color-on-surface);
+}
+
+.waitingQuietLink {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .waitingQuietLink:hover {
+    color: var(--color-on-surface);
+  }
 }
 
 .waitingActor {

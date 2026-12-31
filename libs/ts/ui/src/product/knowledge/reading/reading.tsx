@@ -195,8 +195,12 @@ export interface ReadingProps {
     harness?: string;
     type?: "agent" | "person";
   };
-  /** The waiting band's button, for a reader who may review. */
-  changeLink?: { label: string; href: string };
+  /** The waiting band's button, for a reader who may review, or quiet link for the sender. */
+  changeLink?: {
+    label: string;
+    href: string;
+    variant?: "primary" | "quiet";
+  };
   fix?: {
     text: string;
     action?: string;
@@ -441,22 +445,29 @@ export function Reading({
                         : "ui.knowledge.reading.changeWaiting",
                     ))}
               </p>
-              {changeLink && (
-                <Button
-                  variant="primary"
-                  size="md"
-                  render={<a href={changeLink.href} />}
-                  onClick={followAddress}
-                >
-                  {changeLink.label}
-                </Button>
-              )}
+              {changeLink &&
+                (changeLink.variant === "quiet" ? (
+                  <a
+                    className={styles.waitingQuietLink}
+                    href={changeLink.href}
+                    onClick={followAddress}
+                  >
+                    {changeLink.label}
+                  </a>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    render={<a href={changeLink.href} />}
+                    onClick={followAddress}
+                  >
+                    {changeLink.label}
+                  </Button>
+                ))}
             </div>
-            {(changeWaitingActor || phone || changeWaitingText) && (
-              <p className={styles.note}>
-                {t("ui.knowledge.reading.agentsReadThisVersion")}
-              </p>
-            )}
+            <p className={styles.note}>
+              {t("ui.knowledge.reading.agentsReadThisVersion")}
+            </p>
           </>
         )}
         <Byline

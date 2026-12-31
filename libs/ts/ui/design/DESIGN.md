@@ -1304,11 +1304,12 @@ here.
   buttons stack, and the end-of-batch view says `All seen` with `Decide one by
   one`). Rule changes ask for a fresh sign-in. Empty and erased requests show
   a centered state inside the sheet.
-- **Waiting change.** While a change waits, a band in `primary-subtle` sits
-  above the Byline: the actor's mark and short words (`<name> wants to change
-  this`) when known, then `Review` (or `See your change` for the sender) on
-  the same row. It wraps only on very narrow panes or enlarged text, and a
-  quiet line notes that agents read this version. A Rule's line stays before it.
+- **Waiting change.** While a change waits, a band in the folder's color
+  mixed lightly into the sheet sits above the Byline: the actor's mark and
+  short words (`<name> wants to change this`) when known, then `Review` (or a
+  quiet `See your change` link for the sender) on the same row. It wraps only
+  on very narrow panes or enlarged text, and a quiet line notes that agents
+  read this version. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). At a pane width of 1000px, the prose grows to
