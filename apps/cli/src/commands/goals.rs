@@ -7,6 +7,7 @@ use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in, valid_username};
@@ -14,7 +15,7 @@ use crate::agent_shell::read_names;
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalEditOptions, GoalFilters, GoalGate, GoalPlan,
     GoalPropose, GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalSuggestOptions,
-    GoalUpdateOptions, OutputMode, Page,
+    GoalUpdateOptions, OutlineOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -461,6 +462,11 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Outline {
+            target,
+            round,
+            options,
+        } => outline(store, &target, round, options).await,
         GoalCommand::Ack { .. }
         | GoalCommand::Block { .. }
         | GoalCommand::Offer { .. }
@@ -2923,4 +2929,40 @@ async fn history(
     let mut outcome = Outcome::text(body, lines.join("\n"));
     outcome.next = next;
     Ok(outcome)
+}
+
+async fn outline(
+    store: &Store,
+    target: &GoalReference,
+    round: Option<u64>,
+    options: OutlineOptions,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut query = Serializer::new(String::new());
+    query.append_pair("text", "true");
+    for (name, value) in [
+        ("chapter", options.chapter.map(|n| n.to_string())),
+        ("round", round.map(|n| n.to_string())),
+        ("part", options.part.map(|n| n.to_string())),
+        ("revision", options.revision),
+        ("order", options.order.map(|o| o.as_str().to_owned())),
+    ] {
+        if let Some(value) = value {
+            query.append_pair(name, &value);
+        }
+    }
+    let path = space.path(&[GOALS, &goal, "outline"])?;
+    let body = Http::for_session(&space.session)?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?{}", query.finish()),
+            None,
+        )
+        .await?;
+    let text = body["text"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    Ok(Outcome::text(body, text))
 }

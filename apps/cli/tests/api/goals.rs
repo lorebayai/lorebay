@@ -2006,6 +2006,36 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
 }
 
 #[tokio::test]
+async fn goal_outline_prints_the_same_text_and_chapter_as_the_web_api() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    for chapter in [false, true] {
+        let path = format!(
+            "{}/goals/G-1/outline?text=true{}",
+            space_path(&space),
+            if chapter { "&chapter=1" } else { "" }
+        );
+        let web = get(&server, &path).await;
+        let mut args = vec!["--json"];
+        if chapter {
+            args.extend(["--chapter", "1"]);
+        }
+        let output = goal_command(&server, &space, "outline", &args).await;
+        assert_success(&output);
+        assert_eq!(body(&output), web);
+        let plain = goal_command(
+            &server,
+            &space,
+            "outline",
+            if chapter { &["--chapter", "1"] } else { &[] },
+        )
+        .await;
+        assert_success(&plain);
+        assert!(String::from_utf8_lossy(&plain.stdout).contains(web["text"].as_str().unwrap()));
+    }
+}
+
+#[tokio::test]
 async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_from_cli() {
     let (server, space, agent_id, env, agent) = setup_cli_goal_suggestions().await;
     let s1 = server

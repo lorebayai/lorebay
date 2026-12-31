@@ -616,6 +616,7 @@ mod task_list;
 mod task_marks;
 mod task_offers;
 pub use task_marks::AgentMark;
+mod outline_text;
 mod task_not_me;
 mod task_outline;
 mod task_passages;

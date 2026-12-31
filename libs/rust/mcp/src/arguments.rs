@@ -36,7 +36,7 @@ mod knowledge;
 
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
 const NESTED_FIELDS: &[&str] = &["reason", "result"];
-const OUTLINE_TEXT_FIELDS: &[&str] = &["chapter", "part", "revision", "order"];
+const OUTLINE_TEXT_FIELDS: &[&str] = &["chapter", "round", "part", "revision", "order"];
 const PAGING_FIELDS: &[&str] = &["limit", "cursor"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 
@@ -309,6 +309,17 @@ impl Arguments {
         HistoryPageInput::builder()
             .limit(sent("limit"))
             .cursor(sent("cursor"))
+            .build()
+    }
+
+    pub fn goal_outline_text(&self) -> lorebay_core::GoalOutlineTextInput {
+        let sent = |name| self.values.get(name).cloned().map(PageArgument::Json);
+        lorebay_core::GoalOutlineTextInput::builder()
+            .chapter(sent("chapter"))
+            .round(sent("round"))
+            .part(sent("part"))
+            .revision(sent("revision"))
+            .order(sent("order"))
             .build()
     }
 
@@ -992,7 +1003,11 @@ pub(crate) fn validate_schema(
         errors.retain(|error| error.field != "chapter");
     }
     if skips_outline_text_fields(tool) {
-        errors.retain(|error| !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref()));
+        errors.retain(|error| {
+            !OUTLINE_TEXT_FIELDS.contains(&error.field.as_ref())
+                || (error.field == "round"
+                    && !matches!(tool.handler, ToolHandler::Core(ToolName::GetGoalOutline)))
+        });
     }
     if skips_personal_context_fields(tool) {
         errors.retain(|error| {
@@ -1016,7 +1031,10 @@ pub(crate) fn validate_schema(
 
 // Core checks outline text fields after verifying task access.
 fn skips_outline_text_fields(tool: &RegisteredTool) -> bool {
-    matches!(tool.handler, ToolHandler::Core(ToolName::GetTaskOutline))
+    matches!(
+        tool.handler,
+        ToolHandler::Core(ToolName::GetTaskOutline | ToolName::GetGoalOutline)
+    )
 }
 
 // Core checks personal-context selectors and missing revision after caller and space access.

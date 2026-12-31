@@ -513,6 +513,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Read a goal's outline as text, or one chapter or round in full.
+    Outline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        round: Option<u64>,
+        #[command(flatten)]
+        options: OutlineOptions,
+    },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
     /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.

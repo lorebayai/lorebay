@@ -19,7 +19,7 @@ use crate::helpers::{
 use crate::person_requests::{backdate, settlement_job_with};
 use crate::request_reads::RequestReadExt;
 
-async fn offer(
+pub(super) async fn offer(
     state: &LibraryState,
     caller: &Caller,
     to: &Caller,
@@ -34,7 +34,7 @@ async fn offer(
         .await
 }
 
-async fn accept(
+pub(super) async fn accept(
     state: &LibraryState,
     caller: &Caller,
     quote: Option<&str>,
