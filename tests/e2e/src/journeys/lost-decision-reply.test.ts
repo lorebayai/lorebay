@@ -14,7 +14,7 @@ async function loseInboxReply(tab: Page, field: string, arrived: boolean) {
     const action = request.headers()["next-action"];
     const body = action && request.postData();
     if (body?.includes(field)) {
-      key = /"([0-9a-f-]{36})"\]$/u.exec(body)?.[1];
+      key = Array.from(body.matchAll(/"([0-9a-f-]{36})"\]/gu)).at(-1)?.[1];
       const prepared = await route.fetch();
       execute = /"id":"([0-9a-f]+)","bound"/u.exec(await prepared.text())?.[1];
       return route.fulfill({ response: prepared });
@@ -154,8 +154,8 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
 
   await tab.unrouteAll({ behavior: "wait" });
   await inbox.open(org.slug);
-  await inbox.select("Should Scout tag the release?");
-  await inbox.decide("Ship it");
+  await inbox.select("Should Scout publish release notes?");
+  await record.getByRole("button", { name: /Ship it/u }).click();
   const undo = record.getByRole("button", { name: "Undo", exact: true });
   const saveFailure = record.getByText(/Couldn’t save this change/u);
 
@@ -187,8 +187,13 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     .getByText(/^Should Scout (?:tag the release|publish release notes)\?$/u)
     .first();
   const selectedQuestion = await question.innerText();
-  await record.getByRole("button", { name: /Write another answer/u }).click();
-  await record.getByRole("textbox").fill(draft);
+  const writeAnswer = record.getByRole("button", {
+    name: /Write another answer/u,
+  });
+  const inboxAnswer = record.getByRole("textbox");
+  await expect(writeAnswer.or(inboxAnswer)).toBeVisible();
+  if (await writeAnswer.isVisible()) await writeAnswer.click();
+  await inboxAnswer.fill(draft);
   const wire = await loseInboxReply(tab, `"text":"${draft}"`, true);
   try {
     await inbox.decide("Send");
