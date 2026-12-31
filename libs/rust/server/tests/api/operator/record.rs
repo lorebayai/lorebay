@@ -201,6 +201,12 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
             .any(|a| a["actor"]["kind"] == "operator" && a["actor"]["reason"] == REASON),
         "{audit}"
     );
+    assert_deleted_task_audit(&t, &id, &before).await?;
+    t.close().await;
+    Ok(())
+}
+
+async fn assert_deleted_task_audit(t: &Test, id: &str, before: &Value) -> Result<()> {
     t.api(
         ("POST", "/v1/namespaces/team/spaces/team/restore"),
         Value::Null,
@@ -216,7 +222,7 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
                 &caller,
                 TaskTarget {
                     path_space: Some("team"),
-                    task_id: &id,
+                    task_id: id,
                 },
             )
             .await
@@ -240,7 +246,6 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
         erased["target"]["short_link"], before["short_link"],
         "{erased}"
     );
-    t.close().await;
     Ok(())
 }
 
