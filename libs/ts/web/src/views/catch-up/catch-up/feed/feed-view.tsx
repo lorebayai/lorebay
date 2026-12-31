@@ -1,111 +1,72 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ActionDialog } from "../../../../shell/dialog-parts";
-import { OverlayPresence } from "../../../../shell/overlay-presence";
-import type {
-  Decide,
-  Outcome,
-  Request,
-} from "../../../spaces/requests/request";
-import { InlineDecision } from "../../../spaces/requests/waiting-on-you/inline-decision";
-import {
-  SpaceNotice,
-  type SpaceNoticeData,
-} from "../../../spaces/spaces/space-notice";
-import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import { PageListState } from "../../../../shell/state-view";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
-import { Card, CardTitle } from "@lorebay/ui/card";
+import { CardTitle } from "@lorebay/ui/card";
+import { DisplayMenu, type DisplayFilterGroup } from "@lorebay/ui/display-menu";
 import { EmptyState } from "@lorebay/ui/empty-state";
-import {
-  FeedEntry,
-  FeedEntryDetails,
-  type FeedEntryProps,
-} from "@lorebay/ui/feed-card";
-import {
-  FilterBar,
-  type FilterField,
-  type FilterSelections,
-} from "@lorebay/ui/filter-bar";
-import { Menu, MenuTrigger, MenuContent, MenuItem } from "@lorebay/ui/menu";
-import { IconButton } from "@lorebay/ui/icon-button";
+import { FeedEntry, type FeedEntryProps } from "@lorebay/ui/feed-card";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { SidePanel } from "@lorebay/ui/side-panel";
-import { Dot } from "@lorebay/ui/space-list";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ChevronRight, Ellipsis } from "lucide-react";
+import { useContext, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { isReleased } from "../../../../capabilities";
-import { FrameSpaceScope, FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameSpaceScope,
+  FrameWebBase,
+  PhoneHeaderActions,
+} from "../../../../shell/app-frame";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import { ChevronRight, Ellipsis } from "lucide-react";
+import { PageListState } from "../../../../shell/state-view";
 import {
-  useContext,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-} from "react";
+  SpaceNotice,
+  type SpaceNoticeData,
+} from "../../../spaces/spaces/space-notice";
 import { useFeedArrivals } from "./feed-arrivals";
 import { FeedLoading, feedTitle } from "./feed-loading";
 import css from "./feed-view.module.css";
 
-export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
+export type FeedItem = Omit<
+  FeedEntryProps,
+  "onOpen" | "actions" | "phone" | "onNavigate"
+> & {
   id: string;
   readingVersion?: string;
 };
 export type FeedDay = { day: string; cards: readonly FeedItem[] };
-export type FeedRecord = FeedItem & {
-  recordByline: ReactNode;
-  decision?: {
-    request: Request;
-    decide?: Decide;
-    outcome?: Outcome;
-    onUndo?: () => void;
-    waitingLabel: string;
-  };
-  actions: readonly { label: string; activate: () => void }[];
-  target: { href?: string; label: string };
-  history?: string;
-};
+
+type FeedContinuation =
+  { kind: "more" | "loading" | "failed"; load: () => void } | { kind: "end" };
+
 export type FeedViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
   phone: boolean;
+  hidePhoneTitle?: boolean;
   state: "ready" | "loading" | "unknown" | "no-access";
   backLabel: string;
   backHref?: string;
   onBack?: () => void;
   notice?: SpaceNoticeData;
-  spaceBanner?: ReactNode;
+  spaceBanner?: React.ReactNode;
   scope?: string;
-  filter: {
-    fields: readonly FilterField[];
-    value: FilterSelections;
-    onChange: (value: FilterSelections) => void;
-    getCount?: (value: FilterSelections) => number;
-    phoneOpen?: boolean;
+  display: {
+    filters: readonly DisplayFilterGroup[];
+    changed?: boolean;
+    onReset?: () => void;
     onOpenChange?: (open: boolean) => void;
-    onMore: () => void;
-    expanded: boolean;
   };
   days: readonly FeedDay[];
   earlierDays: readonly FeedDay[];
-  spaces?: readonly {
-    id: string;
-    name: string;
-    active: boolean;
-    mark?: ReactNode;
-    unseen: boolean;
-    select: () => void;
-  }[];
-  onSelect: (id?: string) => void;
+  onOpenCard?: (id: string) => void;
   onMarkCard?: (id: string) => void;
   onMarkAll?: () => void;
   markAllDisabled?: boolean;
@@ -121,19 +82,9 @@ export type FeedViewProps = {
   earlier?: FeedContinuation;
   more?: FeedContinuation;
   related?: readonly { href: string; label: string }[];
-  muted?: {
-    label: string;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-    items: readonly { id: string; identity: ReactNode; onUnmute: () => void }[];
-  };
-  selected?: FeedRecord;
   listState?: "empty" | "caught-up" | "no-match";
   receipt?: string;
 };
-
-type FeedContinuation =
-  { kind: "more" | "loading" | "failed"; load: () => void } | { kind: "end" };
 
 function FeedMore({
   continuation,
@@ -171,51 +122,8 @@ function FeedMore({
   );
 }
 
-function Decision({
-  decision,
-  phone,
-  navigation,
-}: {
-  decision: NonNullable<FeedRecord["decision"]>;
-  phone: boolean;
-  navigation: RouteNavigation;
-}) {
-  const t = useTranslations();
-  const { request, decide, outcome, onUndo, waitingLabel } = decision;
-  return (
-    <Card className={css.decision}>
-      <h3>{waitingLabel}</h3>
-      <p className={css.asker}>
-        <AgentMark name={request.asker} harness={request.askerHarness} nested />
-        <span>
-          {t.rich("web.catchUp.feed.asksAge", {
-            age: request.age,
-            value: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </span>
-      </p>
-      <CardTitle level={3} variant="record">
-        {request.question}
-      </CardTitle>
-      {request.meanwhile && <p dir="auto">{request.meanwhile}</p>}
-      {(decide || request.requiresStepUp || request.stepUpHref || outcome) && (
-        <InlineDecision
-          request={request}
-          phone={phone}
-          shortcuts={false}
-          onDecision={decide ?? (() => undefined)}
-          navigation={navigation}
-          held={outcome}
-          onUndo={onUndo}
-        />
-      )}
-    </Card>
-  );
-}
-
 export function FeedView(props: FeedViewProps) {
   const t = useTranslations();
-  const opener = useRef<HTMLElement>(null);
   const inheritedBase = useContext(FrameWebBase);
   const frameSpace = useContext(FrameSpaceScope);
   const base = props.webBase ?? inheritedBase;
@@ -226,7 +134,7 @@ export function FeedView(props: FeedViewProps) {
   const pending = arrivals ? props.pending : undefined;
   const { list: stream, show } = useFeedArrivals(
     Boolean(pending),
-    seen && !!props.onMarkCard && !props.selected,
+    seen && Boolean(props.onMarkCard),
     props.phone,
     props.onMarkCard,
   );
@@ -245,11 +153,12 @@ export function FeedView(props: FeedViewProps) {
     const loaded = cards.find(({ id }) => !before.has(id)) ?? cards.at(-1);
     const title =
       loaded &&
-      stream.current?.querySelector<HTMLButtonElement>(
-        `[data-feed-card="${CSS.escape(loaded.id)}"] h3 button`,
+      stream.current?.querySelector<HTMLElement>(
+        `[data-feed-card="${CSS.escape(loaded.id)}"] h3 a, [data-feed-card="${CSS.escape(loaded.id)}"] h3 button`,
       );
     (title ?? stream.current)?.focus();
   }, [moreState, stream]);
+
   if (
     !routeIsVisible(
       navigation,
@@ -257,7 +166,8 @@ export function FeedView(props: FeedViewProps) {
     )
   )
     return null;
-  if (props.state === "loading") return <FeedLoading />;
+  if (props.state === "loading")
+    return <FeedLoading hidePhoneTitle={props.hidePhoneTitle} />;
   if (props.state !== "ready") {
     return (
       <AddressStateView
@@ -271,22 +181,11 @@ export function FeedView(props: FeedViewProps) {
     );
   }
 
-  const { days, earlierDays, earlier, scope, selected, filter } = props;
+  const { days, earlierDays, earlier, scope, display } = props;
   const hasCards =
     days.some(({ cards }) => cards.length > 0) ||
     earlierDays.some(({ cards }) => cards.length > 0);
-  const rail = !props.phone && hasCards && !selected ? props.spaces : undefined;
-  const muted = isReleased("mutes", navigation.released)
-    ? props.muted
-    : undefined;
   const markAll = seen ? props.onMarkAll : undefined;
-  const targetHref = allowedRouteHref(base, navigation, selected?.target.href);
-  const historyHref = allowedRouteHref(
-    base,
-    navigation,
-    selected?.history,
-    "goal_history",
-  );
   const related = props.related?.flatMap(({ href, label }) => {
     const links = allowedRouteHref(base, navigation, href, [
       "feed",
@@ -299,48 +198,141 @@ export function FeedView(props: FeedViewProps) {
     return groups.map(({ day, cards }) => (
       <section key={day} className={css.day} aria-label={day}>
         <CardTitle>{day}</CardTitle>
-        {cards.map((card) => (
-          <div
-            key={card.id}
-            className={css.streamCard}
-            data-feed-card={card.id}
-            data-selected={selected?.id === card.id ? "" : undefined}
-            data-reading-version={card.readingVersion}
-            data-unseen={seen && card.unseen ? "" : undefined}
-          >
-            <FeedEntry
-              {...card}
-              unseen={seen && card.unseen}
-              actions={
-                props.onMarkCard && {
-                  markSeen: () => {
-                    props.onMarkCard?.(card.id);
-                  },
+        {cards.map((card) => {
+          const targetHref = allowedRouteHref(
+            base,
+            navigation,
+            card.targetHref,
+          );
+          const question =
+            card.question &&
+            (() => {
+              const href = allowedRouteHref(
+                base,
+                navigation,
+                card.question.href,
+              );
+              return href ? { label: card.question.label, href } : undefined;
+            })();
+          const results = card.results?.map((result) => ({
+            ...result,
+            href: allowedRouteHref(base, navigation, result.href),
+          }));
+          return (
+            <div
+              key={card.id}
+              className={css.streamCard}
+              data-feed-card={card.id}
+              data-reading-version={card.readingVersion}
+              data-unseen={seen && card.unseen ? "" : undefined}
+            >
+              <FeedEntry
+                {...card}
+                phone={props.phone}
+                targetHref={targetHref}
+                question={question}
+                results={results}
+                unseen={seen && card.unseen}
+                onOpen={() => {
+                  props.onOpenCard?.(card.id);
+                }}
+                onNavigate={navigation.onNavigate}
+                actions={
+                  props.onMarkCard
+                    ? {
+                        markSeen: () => {
+                          props.onMarkCard?.(card.id);
+                        },
+                      }
+                    : undefined
                 }
-              }
-              onOpen={(trigger) => {
-                opener.current = trigger;
-                props.onSelect(card.id);
-              }}
-            />
-          </div>
-        ))}
+              />
+            </div>
+          );
+        })}
       </section>
     ));
   }
 
-  const list = (
-    <div
-      className={css.columns}
-      data-has-cards={hasCards || undefined}
-      data-with-rail={rail ? "" : undefined}
+  const displayMenu = (
+    <DisplayMenu
+      presentation={props.phone ? "sheet" : "popover"}
+      iconOnly={props.phone}
+      triggerIcon={props.phone ? Ellipsis : undefined}
+      triggerLabel={t("web.catchUp.feed.display")}
+      filters={display.filters}
+      changed={display.changed}
+      onReset={display.onReset}
+      onOpenChange={display.onOpenChange}
+      onMarkAllRead={markAll}
+      markAllLabel={markAll ? t("web.catchUp.feed.markAllSeen") : undefined}
+      markAllDisabled={props.markAllDisabled}
+    />
+  );
+
+  const emptyPage =
+    (props.listState === "empty" || props.listState === "caught-up") &&
+    !hasCards &&
+    !props.overflow &&
+    !related?.length &&
+    !props.more &&
+    !pending;
+
+  const showDisplay = display.filters.length > 0 || Boolean(markAll);
+  const arrivalsButton = arrivals && !emptyPage && pending && (
+    <Button
+      size="page-action"
+      disabled={pending.disabled}
+      onClick={(event) => {
+        show(event, pending.show);
+      }}
     >
+      {pending.label}
+    </Button>
+  );
+
+  return (
+    <div className={css.page} data-empty={emptyPage || undefined}>
+      {props.hidePhoneTitle ? (
+        <VisuallyHidden render={<h1 />}>{feedTitle(t)}</VisuallyHidden>
+      ) : (
+        <PageHeader
+          className={css.header}
+          title={feedTitle(t)}
+          actions={
+            !props.phone && (arrivalsButton || showDisplay) ? (
+              <div className={css.headerActions}>
+                {arrivalsButton}
+                {showDisplay && displayMenu}
+              </div>
+            ) : undefined
+          }
+        />
+      )}
+      {props.phone && showDisplay && (
+        <PhoneHeaderActions>{displayMenu}</PhoneHeaderActions>
+      )}
+      {props.phone && arrivalsButton && (
+        <div className={css.phoneArrivals}>{arrivalsButton}</div>
+      )}
+      {props.spaceBanner}
+      {!props.notice && <FrameOfflineNotice />}
+      <SpaceNotice notice={props.notice} />
+      {props.receipt && <p role="status">{props.receipt}</p>}
+      {props.retryRefresh && (
+        <div className={css.retryRow}>
+          <span role="status">{t("web.catchUp.feed.refreshFailed")}</span>
+          <Button size="sm" variant="ghost" onClick={props.retryRefresh}>
+            {t("web.catchUp.feed.tryAgain")}
+          </Button>
+        </div>
+      )}
       <div
         className={css.stream}
         ref={stream}
         tabIndex={-1}
         data-list-keys="[data-feed-card]"
-        data-list-opener="h3 button"
+        data-list-opener="h3 a, h3 button"
       >
         {dayGroups(days)}
         {props.more && (
@@ -353,7 +345,7 @@ export function FeedView(props: FeedViewProps) {
             }}
           />
         )}
-        {(props.overflow || !!related?.length) && (
+        {(props.overflow || Boolean(related?.length)) && (
           <section aria-label={t("web.catchUp.feed.moreInSpaces")}>
             <CardTitle>{t("web.catchUp.feed.moreInSpaces")}</CardTitle>
             <div className={css.relatedLinks}>
@@ -380,15 +372,15 @@ export function FeedView(props: FeedViewProps) {
             title={<span role="status">{t("web.catchUp.feed.noMatch")}</span>}
             description={null}
             action={
-              <Button
-                variant="ghost"
-                size="page-action"
-                onClick={() => {
-                  filter.onChange({});
-                }}
-              >
-                {t("web.catchUp.feed.clear")}
-              </Button>
+              display.onReset && (
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={display.onReset}
+                >
+                  {t("web.catchUp.feed.clear")}
+                </Button>
+              )
             }
           />
         )}
@@ -425,282 +417,6 @@ export function FeedView(props: FeedViewProps) {
           </div>
         )}
       </div>
-      {rail && (
-        <aside
-          className={css.rail}
-          aria-label={t("web.catchUp.feed.spacesAria")}
-        >
-          <CardTitle>{t("web.catchUp.feed.spacesToday")}</CardTitle>
-          {rail.map(({ id, name, active, mark, unseen, select }) => (
-            <Button
-              key={id}
-              className={css.railAction}
-              variant={active ? "secondary" : "ghost"}
-              aria-pressed={active}
-              onClick={select}
-            >
-              {mark}
-              {name}
-              {seen && unseen && (
-                <Dot tone="good" word={t("web.catchUp.feed.newDot")} />
-              )}
-            </Button>
-          ))}
-        </aside>
-      )}
-    </div>
-  );
-  const footer = selected && (targetHref || historyHref) && (
-    <div className={css.actions}>
-      {targetHref && (
-        <Button
-          size="page-action"
-          variant={
-            historyHref || selected.decision?.decide ? "secondary" : "primary"
-          }
-          render={<a href={targetHref} />}
-          onClick={(event) => {
-            followRouteLink(event, targetHref, navigation.onNavigate);
-          }}
-        >
-          {selected.target.label}
-        </Button>
-      )}
-      {historyHref && (
-        <Button
-          size="page-action"
-          variant={
-            selected.decision?.decide && !selected.decision.outcome
-              ? "secondary"
-              : "primary"
-          }
-          render={<a href={historyHref} />}
-          onClick={(event) => {
-            followRouteLink(event, historyHref, navigation.onNavigate);
-          }}
-          trailingIcon={ChevronRight}
-        >
-          {t("web.catchUp.feed.goalHistory")}
-        </Button>
-      )}
-    </div>
-  );
-
-  const recordActions = !!selected?.actions.length && (
-    <Menu>
-      <MenuTrigger
-        render={
-          <IconButton
-            icon={Ellipsis}
-            label={t("web.catchUp.feed.changeActions")}
-          />
-        }
-      />
-      <MenuContent>
-        {selected.actions.map(({ label, activate }) => (
-          <MenuItem key={label} onSelect={activate}>
-            {label}
-          </MenuItem>
-        ))}
-      </MenuContent>
-    </Menu>
-  );
-
-  const record = (
-    <>
-      {selected && (
-        <div className={css.record}>
-          {!props.phone && (
-            <div className={css.recordHeader}>
-              <CardTitle variant="record">{selected.title}</CardTitle>
-              {recordActions}
-            </div>
-          )}
-          <p>{selected.recordByline}</p>
-          <FeedEntryDetails
-            {...selected}
-            decision={
-              selected.decision && (
-                <FrameWebBase.Provider value={base}>
-                  <Decision
-                    decision={selected.decision}
-                    phone={props.phone}
-                    navigation={navigation}
-                  />
-                </FrameWebBase.Provider>
-              )
-            }
-          />
-        </div>
-      )}
-    </>
-  );
-  const pane = {
-    open: !!selected,
-    onOpenChange: (open: boolean) => {
-      if (!open) props.onSelect();
-    },
-    contentKey: selected?.id,
-    label: selected?.title ?? t("web.catchUp.feed.change"),
-    closeLabel: t("web.catchUp.feed.closeChange"),
-    returnFocus: opener,
-    footer,
-  };
-  // A filter with no match keeps the normal layout; a notice of arrivals ends the empty one.
-  const emptyPage =
-    (props.listState === "empty" || props.listState === "caught-up") &&
-    !hasCards &&
-    !props.overflow &&
-    !related?.length &&
-    !props.more &&
-    !pending &&
-    !selected;
-  return (
-    <div
-      className={css.page}
-      data-page-column={emptyPage ? "reading" : undefined}
-      data-empty={emptyPage || undefined}
-    >
-      <PageHeader
-        className={css.header}
-        title={feedTitle(t)}
-        actions={
-          props.phone && markAll ? (
-            <Button
-              variant="ghost"
-              size="page-action"
-              onClick={markAll}
-              disabled={props.markAllDisabled}
-            >
-              {t("web.catchUp.feed.markAllSeen")}
-            </Button>
-          ) : undefined
-        }
-      />
-      {props.spaceBanner}
-      {!props.notice && <FrameOfflineNotice />}
-      <SpaceNotice notice={props.notice} />
-      <div className={css.tools}>
-        {props.phone ? (
-          <FilterBar
-            variant="staged"
-            fields={filter.fields}
-            value={filter.value}
-            onValueChange={filter.onChange}
-            defaultOpen={filter.phoneOpen}
-            onOpenChange={filter.onOpenChange}
-            getResultCount={filter.getCount}
-            labels={{
-              results: (count) =>
-                t("web.catchUp.feed.filterResults", { count }),
-            }}
-          />
-        ) : (
-          <>
-            <FilterBar
-              fields={filter.fields}
-              value={filter.value}
-              onValueChange={filter.onChange}
-              onOpenChange={filter.onOpenChange}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-expanded={filter.expanded}
-              onClick={filter.onMore}
-            >
-              {t("web.catchUp.feed.moreFilters")}
-            </Button>
-          </>
-        )}
-        {muted && muted.items.length > 0 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              muted.onOpenChange(true);
-            }}
-          >
-            {muted.label}
-          </Button>
-        )}
-        {((arrivals && !emptyPage) || (!props.phone && markAll)) && (
-          <div className={css.readingActions}>
-            {arrivals && !emptyPage && (
-              <div className={css.arrivalSlot}>
-                {pending && (
-                  <Button
-                    size="page-action"
-                    disabled={pending.disabled}
-                    onClick={(event) => {
-                      show(event, pending.show);
-                    }}
-                  >
-                    {pending.label}
-                  </Button>
-                )}
-              </div>
-            )}
-            {!props.phone && markAll && (
-              <Button
-                variant="ghost"
-                onClick={markAll}
-                disabled={props.markAllDisabled}
-              >
-                {t("web.catchUp.feed.markAllSeen")}
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-      {props.receipt && <p role="status">{props.receipt}</p>}
-      {props.retryRefresh && (
-        <div>
-          <span role="status">{t("web.catchUp.feed.refreshFailed")}</span>{" "}
-          <Button size="sm" variant="ghost" onClick={props.retryRefresh}>
-            {t("web.catchUp.feed.tryAgain")}
-          </Button>
-        </div>
-      )}
-      {props.phone ? (
-        <>
-          {list}
-          <SidePanel
-            {...pane}
-            variant="record"
-            phoneActions={recordActions || undefined}
-          >
-            {record}
-          </SidePanel>
-        </>
-      ) : (
-        <SidePanel {...pane} className={css.panel} list={list}>
-          {record}
-        </SidePanel>
-      )}
-      <OverlayPresence selection={muted?.open ? muted : undefined}>
-        {(shown, lifecycle) => (
-          <ActionDialog
-            {...lifecycle}
-            backLabel={t("web.catchUp.feed.backToFeed")}
-            title={t("web.catchUp.feed.mutedTitle")}
-            phone={props.phone}
-            onClose={() => {
-              shown.onOpenChange(false);
-            }}
-          >
-            {shown.items.length === 0 && <p>{t("web.catchUp.feed.noMuted")}</p>}
-            {shown.items.map(({ id, identity, onUnmute }) => (
-              <div className={css.mute} key={id}>
-                {identity}
-                <Button size="page-action" variant="ghost" onClick={onUnmute}>
-                  {t("web.catchUp.feed.unmute")}
-                </Button>
-              </div>
-            ))}
-          </ActionDialog>
-        )}
-      </OverlayPresence>
     </div>
   );
 }

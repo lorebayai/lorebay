@@ -204,7 +204,6 @@ export {
   FeedView,
   type FeedDay,
   type FeedItem,
-  type FeedRecord,
   type FeedViewProps,
 } from "./catch-up/catch-up/feed/feed-view";
 export { FeedArrivalContext } from "./catch-up/catch-up/feed/feed-arrivals";

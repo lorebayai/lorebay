@@ -1,43 +1,31 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
-import { OverlayPresence } from "../../../../shell/overlay-presence";
-import { useWebSettings } from "../../../../shell/web-settings";
 import { Button } from "@lorebay/ui/button";
+import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
+import { EmptyState } from "@lorebay/ui/empty-state";
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Pagination, type PaginationLabels } from "@lorebay/ui/pagination";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { SearchField } from "@lorebay/ui/search-field";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
 import {
   ArchiveCredit,
   PeopleFacts,
-  SpaceTile,
   SpaceLedger,
+  SpaceTile,
   byAttention,
   type DirectorySpace,
 } from "@lorebay/ui/space-card";
-import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
-  PageListState,
-  NoListMatches,
-  OfflineNotice,
-} from "../../../../shell/state-view";
-import {
-  ArrowDown,
   ArrowLeft,
   ChevronRight,
-  ListFilter,
+  Ellipsis,
   LockKeyhole,
   Plus,
+  Search,
 } from "lucide-react";
 import {
   useContext,
@@ -47,44 +35,53 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  CreateASpaceView,
-  type CreateASpaceViewProps,
-  type SpaceDraft,
-} from "../create-a-space/create-a-space-view";
-import { OwnerJoin, SpaceRecord } from "./space-record";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
-import { FrameSingleKeys, FrameWebBase } from "../../../../shell/app-frame";
-import { motionReduced } from "../../../../shell/list-motion";
+import {
+  FrameSingleKeys,
+  FrameWebBase,
+  PhoneHeaderActions,
+} from "../../../../shell/app-frame";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
+import { motionReduced } from "../../../../shell/list-motion";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
 import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
+import { OfflineNotice, PageListState } from "../../../../shell/state-view";
+import { useWebSettings } from "../../../../shell/web-settings";
+import {
+  CreateASpaceView,
+  type CreateASpaceViewProps,
+  type SpaceDraft,
+} from "../create-a-space/create-a-space-view";
 import css from "./org-spaces-view.module.css";
+import { OwnerJoin, SpaceRecord } from "./space-record";
 
 const filterKeys = {
-  all: "web.spaces.orgSpaces.allVisibility",
   open: "web.spaces.orgSpaces.open",
   private: "web.spaces.orgSpaces.private",
   archived: "web.spaces.orgSpaces.archived",
 } as const;
-const filterAriaKeys = {
-  all: "web.spaces.orgSpaces.allVisibility",
-  open: "web.spaces.orgSpaces.openVisibility",
-  private: "web.spaces.orgSpaces.privateVisibility",
-  archived: "web.spaces.orgSpaces.archivedVisibility",
-} as const;
-export type SpaceFilter = keyof typeof filterKeys;
+export type SpaceFilter = "all" | keyof typeof filterKeys;
 export type DirectoryDialogState =
   { kind: "space" | "owner"; id: string } | { kind: "create" };
+
+const displayDefaults = {
+  facts: {
+    peopleAndAgents: false,
+    about: false,
+  },
+} as const;
 
 export interface OrgSpacesViewProps {
   organization: string;
   namespace: string;
+  viewerId?: string;
   navigation: RouteNavigation;
   webBase?: string;
   phone: boolean;
@@ -147,7 +144,10 @@ type DirectorySelection =
   | { kind: "create"; create: NonNullable<OrgSpacesViewProps["create"]> };
 
 function isSpaceFilter(value: unknown): value is SpaceFilter {
-  return typeof value === "string" && Object.hasOwn(filterKeys, value);
+  return (
+    value === "all" ||
+    (typeof value === "string" && Object.hasOwn(filterKeys, value))
+  );
 }
 
 function pageOf<T>(items: readonly T[], page: number, pageSize: number) {
@@ -206,6 +206,7 @@ function SpacePages({
 export function OrgSpacesView({
   organization,
   namespace,
+  viewerId,
   navigation,
   webBase,
   phone,
@@ -252,6 +253,19 @@ export function OrgSpacesView({
   const dialogShown = useRef(false);
   const openedHere = useRef(false);
   const scrollToReceipt = useRef(false);
+  const focusSearchRef = useRef(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [phoneActionSheetOpen, setPhoneActionSheetOpen] = useState(false);
+  const [choice, updateChoice, resetChoice] = useDisplayChoice({
+    listKind: "org-spaces",
+    person: viewerId,
+    defaults: displayDefaults,
+  });
+  const showPeopleAndAgents = Boolean(choice.facts.peopleAndAgents);
+  const showAbout = Boolean(choice.facts.about);
+  const webSettings = useWebSettings();
+  const searchAfter = webSettings.lists.searchAfter;
+  const pageSize = webSettings.lists.cards;
   const loading = state === "loading";
   const offline = state === "offline";
   const unavailable =
@@ -283,7 +297,6 @@ export function OrgSpacesView({
         ]
       : [];
   });
-  const portfolio = readable.filter(({ archived }) => !archived);
   const matches = (space: DirectorySpace) =>
     (filter === "archived"
       ? Boolean(space.archived)
@@ -297,21 +310,16 @@ export function OrgSpacesView({
   const others = spaces.filter(
     (space) => !ledgerIds.has(space.id) && matches(space),
   );
-  const pageSize = useWebSettings().lists.cards;
   const yourPages = pageOf(yours, page, pageSize);
   const morePages = pageOf(others, morePage, pageSize);
   const rows = yourPages.rows;
   const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
   const selected = spaces.find(({ id }) => id === selectedId);
   const size = phone ? "touch" : "lg";
-  const moreTitle = t.rich("web.spaces.orgSpaces.moreIn", {
-    organization,
-    bdi: (chunks) => <bdi>{chunks}</bdi>,
-  });
-  const morePagesLabel = t("web.spaces.orgSpaces.morePagesLabel", {
-    organization: `\u2068${organization}\u2069`,
-  });
+  const moreTitle = t("web.spaces.orgSpaces.youCanJoin");
   const empty = !loading && state !== "error" && spaces.length === 0;
+  const showSearchField =
+    spaces.length > searchAfter || query.trim().length > 0 || searchOpen;
   const mayCreate = Boolean(
     create &&
     (!create.personal || isReleased("personal_spaces", navigation.released)),
@@ -369,6 +377,10 @@ export function OrgSpacesView({
     onDialog();
   };
   useLayoutEffect(() => {
+    if (focusSearchRef.current && showSearchField) {
+      focusSearchRef.current = false;
+      directory.current?.querySelector("input")?.focus();
+    }
     const dialogClosed = dialogShown.current && !dialog;
     const dialogOpened = Boolean(dialog) && !dialogShown.current;
     dialogShown.current = Boolean(dialog);
@@ -555,98 +567,171 @@ export function OrgSpacesView({
     const href = openHref(space);
     const privateSpace = space.visibility === "Private";
     const identityOnly = !space.joined && space.joinable === false;
-    const details = (
-      <>
-        <bdi>{space.name}</bdi>
-        <ChevronRight className={css.chevron} aria-hidden="true" />
-      </>
-    );
+    const details = <bdi>{space.name}</bdi>;
+    const rowOutcome = answeredIn[space.id] ? undefined : joins[space.id];
     return (
       <li className={css.joinableRow} key={space.id}>
-        <div className={css.identity}>
+        <div className={css.joinableMain}>
           {looks && <SpaceTile space={space} />}
           <div className={css.identityText}>
-            <h3>
-              {identityOnly && !mayJoin(space) ? (
-                <bdi>{space.name}</bdi>
-              ) : href ? (
-                <a
-                  className={css.name}
-                  href={href}
-                  onClick={(event) => {
-                    followRouteLink(event, href, () => {
+            <div className={css.nameLine}>
+              <h3>
+                {identityOnly && !mayJoin(space) ? (
+                  details
+                ) : href ? (
+                  <a
+                    className={css.name}
+                    href={href}
+                    onClick={(event) => {
+                      followRouteLink(event, href, () => {
+                        openSpace(space);
+                      });
+                    }}
+                  >
+                    {details}
+                  </a>
+                ) : (
+                  <button
+                    className={css.name}
+                    type="button"
+                    onClick={() => {
                       openSpace(space);
-                    });
-                  }}
-                >
-                  {details}
-                </a>
-              ) : (
-                <button
-                  className={css.name}
-                  type="button"
-                  onClick={() => {
-                    openSpace(space);
-                  }}
-                >
-                  {details}
-                </button>
+                    }}
+                  >
+                    {details}
+                  </button>
+                )}
+              </h3>
+              {privateSpace && (
+                <LockKeyhole
+                  className={css.lock}
+                  size={14}
+                  {...(!space.joined && privateSpaceReach
+                    ? { "aria-hidden": true as const }
+                    : {
+                        role: "img" as const,
+                        "aria-label": t("web.spaces.orgSpaces.private"),
+                      })}
+                />
               )}
-            </h3>
-            {space.joined && space.archived ? (
+              {privateSpace && !space.joined && privateSpaceReach && (
+                <span className={css.visibility}>{privateSpaceReach}</span>
+              )}
+            </div>
+            {!phone && space.joined && space.archived && (
               <ArchiveCredit space={space} />
-            ) : privateSpace ? (
-              <p className={css.visibility}>
-                <LockKeyhole size={14} aria-hidden="true" />
-                {(!space.joined && privateSpaceReach) ||
-                  t("web.spaces.orgSpaces.private")}
+            )}
+            {!phone && showAbout && (!privateSpace || href) && space.about && (
+              <p className={css.about} dir="auto">
+                {space.about}
               </p>
-            ) : identityOnly ? (
-              <p className={css.visibility}>{t("web.spaces.orgSpaces.open")}</p>
-            ) : null}
-            {(!privateSpace || href) && space.about && <p>{space.about}</p>}
+            )}
           </div>
         </div>
-        {!privateSpace && <PeopleFacts space={space} />}
-        <OutcomeLine
-          className={css.outcome}
-          outcome={answeredIn[space.id] ? undefined : joins[space.id]}
-        />
-        {mayJoin(space) && (
-          <Button
-            size={size}
-            disabled={!canChangeMembership}
-            loading={joinPending(space)}
-            aria-describedby={offline ? offlineId : undefined}
-            variant="secondary"
-            className={css.join}
-            aria-label={
-              privateSpace
-                ? t("web.spaces.orgSpaces.joinAsOwnerLabel", {
-                    space: `\u2068${space.name}\u2069`,
-                  })
-                : t("web.spaces.orgSpaces.joinLabel", {
-                    space: `\u2068${space.name}\u2069`,
-                  })
-            }
-            onClick={() => {
-              selectJoin(space);
-            }}
-          >
-            {privateSpace
-              ? t("web.spaces.orgSpaces.joinAsOwner")
-              : t("web.spaces.orgSpaces.join")}
-          </Button>
+        <div className={css.joinableEnd}>
+          {!phone && showPeopleAndAgents && !privateSpace && (
+            <PeopleFacts space={space} className={css.people} />
+          )}
+          {!phone && mayJoin(space) && (
+            <Button
+              size="md"
+              disabled={!canChangeMembership}
+              loading={joinPending(space)}
+              aria-describedby={offline ? offlineId : undefined}
+              variant="secondary"
+              className={css.join}
+              aria-label={
+                privateSpace
+                  ? t("web.spaces.orgSpaces.joinAsOwnerLabel", {
+                      space: `\u2068${space.name}\u2069`,
+                    })
+                  : t("web.spaces.orgSpaces.joinLabel", {
+                      space: `\u2068${space.name}\u2069`,
+                    })
+              }
+              onClick={() => {
+                selectJoin(space);
+              }}
+            >
+              {privateSpace
+                ? t("web.spaces.orgSpaces.joinAsOwner")
+                : t("web.spaces.orgSpaces.join")}
+            </Button>
+          )}
+          {phone && <ChevronRight className={css.chevron} aria-hidden="true" />}
+        </div>
+        {rowOutcome && (
+          <OutcomeLine className={css.outcome} outcome={rowOutcome} />
         )}
       </li>
     );
   }
 
+  const visibilityOptions = (
+    Object.keys(filterKeys) as (keyof typeof filterKeys)[]
+  )
+    .filter((key) => (key === "archived" ? showArchivedFilter : showVisibility))
+    .map((key) => ({ id: key, label: t(filterKeys[key]) }));
+
+  const displayChanged = filter !== "all" || showPeopleAndAgents || showAbout;
+
+  const displayMenu = (
+    <DisplayMenu
+      presentation={phone ? "sheet" : "popover"}
+      iconOnly={phone}
+      triggerIcon={phone ? Ellipsis : undefined}
+      triggerLabel={t("web.spaces.orgSpaces.display")}
+      filters={
+        visibilityOptions.length > 0
+          ? [
+              {
+                id: "visibility",
+                label: t("web.spaces.orgSpaces.visibilityFilter"),
+                options: visibilityOptions,
+                value: filter === "all" ? "__all__" : filter,
+                onChange: (value) => {
+                  const next = value === "__all__" ? "all" : value;
+                  if (!isSpaceFilter(next)) return;
+                  onFilter(next);
+                  narrow();
+                },
+              },
+            ]
+          : []
+      }
+      facts={
+        phone
+          ? undefined
+          : [
+              {
+                id: "peopleAndAgents",
+                label: t("web.spaces.orgSpaces.showPeopleAndAgents"),
+                shown: showPeopleAndAgents,
+              },
+              {
+                id: "about",
+                label: t("web.spaces.orgSpaces.showAbout"),
+                shown: showAbout,
+              },
+            ]
+      }
+      onFactChange={(id, shown) => {
+        updateChoice({ facts: { [id]: shown } });
+      }}
+      changed={displayChanged}
+      onReset={() => {
+        onFilter("all");
+        resetChoice();
+        narrow();
+      }}
+    />
+  );
+
   const createAction = showCreate && (
     <Button
       className={css.create}
       variant="primary"
-      size={size}
+      size="md"
       leadingIcon={Plus}
       disabled={offline}
       aria-describedby={offline ? offlineId : undefined}
@@ -657,83 +742,57 @@ export function OrgSpacesView({
       {t("web.spaces.orgSpaces.createSpace")}
     </Button>
   );
-  const controls = (
-    <div className={css.listHead}>
-      {others.length > 0 && rows.length > 0 && (
-        <Button
-          className={css.moreLink}
-          variant="ghost"
-          size={size}
-          trailingIcon={ArrowDown}
-          onClick={() => {
-            more.current?.scrollIntoView({ block: "start" });
-            more.current?.focus({ preventScroll: true });
-          }}
-        >
-          <span>{moreTitle}</span>{" "}
-          <span className={css.moreCount}>{others.length}</span>
-        </Button>
-      )}
-      <div className={css.tools}>
-        <SearchField
-          data-section-search=""
-          className={css.search}
-          label={t("web.spaces.orgSpaces.searchSpaces")}
-          placeholder={t("web.spaces.orgSpaces.searchSpaces")}
-          value={query}
-          onValueChange={(value) => {
-            onQuery(value);
-            narrow();
-          }}
-          showShortcutHint={singleKeys}
-        />
-        {(showVisibility || showArchivedFilter) && (
-          <Select
-            value={filter}
-            onValueChange={(value) => {
-              if (!isSpaceFilter(value)) return;
-              onFilter(value);
-              narrow();
-            }}
-            presentation={phone ? "sheet" : "popover"}
-          >
-            <SelectTrigger
-              className={css.filter}
-              aria-label={t(filterAriaKeys[filter])}
-            >
-              <ListFilter size={16} aria-hidden="true" />
-              <SelectValue>{t(filterKeys[filter])}</SelectValue>
-            </SelectTrigger>
-            <SelectContent
-              aria-label={t("web.spaces.orgSpaces.spaceVisibility")}
-            >
-              <SelectList>
-                {(Object.keys(filterKeys) as SpaceFilter[])
-                  .filter((key) =>
-                    key === "archived"
-                      ? showArchivedFilter
-                      : key === "all" || showVisibility,
-                  )
-                  .map((key) => (
-                    <SelectItem key={key} value={key}>
-                      {t(filterKeys[key])}
-                    </SelectItem>
-                  ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-      {yours.length === 0 && others.length === 0 && (
-        <div className={css.noMatch}>
-          <NoListMatches
-            message={t("web.spaces.orgSpaces.noMatch")}
-            onClear={clear}
-          />
-        </div>
-      )}
-    </div>
+
+  const hasJoinable = filter !== "archived" && others.length > 0;
+  const showPhoneFooterAction =
+    phone && !empty && state !== "error" && (showCreate || hasJoinable);
+  const phoneActionLabel =
+    showCreate && hasJoinable
+      ? t("web.spaces.orgSpaces.joinOrCreate")
+      : showCreate
+        ? t("web.spaces.orgSpaces.createSpace")
+        : t("web.spaces.orgSpaces.browseJoinable");
+
+  const searchControl = showSearchField ? (
+    <SearchField
+      data-section-search=""
+      className={css.search}
+      label={t("web.spaces.orgSpaces.searchSpaces")}
+      placeholder={t("web.spaces.orgSpaces.searchSpaces")}
+      value={query}
+      onValueChange={(value) => {
+        onQuery(value);
+        narrow();
+      }}
+      showShortcutHint={singleKeys}
+    />
+  ) : (
+    <IconButton
+      icon={Search}
+      size={phone ? "touch" : "md"}
+      label={t("web.spaces.orgSpaces.searchSpaces")}
+      onClick={() => {
+        focusSearchRef.current = true;
+        setSearchOpen(true);
+      }}
+    />
   );
+
+  const noMatch = yours.length === 0 && others.length === 0;
+  const controls = noMatch ? (
+    <EmptyState
+      className={css.noMatch}
+      reason="filtered"
+      title={<span role="status">{t("web.spaces.orgSpaces.noMatch")}</span>}
+      description={null}
+      action={
+        <Button variant="ghost" size="page-action" onClick={clear}>
+          {t("web.spaces.orgSpaces.clear")}
+        </Button>
+      }
+    />
+  ) : undefined;
+
   const directoryView = (
     <section
       className={css.page}
@@ -744,22 +803,36 @@ export function OrgSpacesView({
       ref={directory}
     >
       <header className={css.heading}>
-        <h1 id={titleId}>{t("web.spaces.orgSpaces.allSpaces")}</h1>
-        {back && (
-          <Button
-            size={size}
-            variant="ghost"
-            leadingIcon={ArrowLeft}
-            render={<a href={back} />}
-            onClick={(event) => {
-              followRouteLink(event, back, navigation.onNavigate);
-            }}
-          >
-            {t("web.spaces.orgSpaces.back")}
-          </Button>
+        <div className={css.titleGroup}>
+          <h1 id={titleId}>{t("web.spaces.orgSpaces.allSpaces")}</h1>
+          {back && (
+            <Button
+              size={size}
+              variant="ghost"
+              leadingIcon={ArrowLeft}
+              render={<a href={back} />}
+              onClick={(event) => {
+                followRouteLink(event, back, navigation.onNavigate);
+              }}
+            >
+              {t("web.spaces.orgSpaces.back")}
+            </Button>
+          )}
+        </div>
+        {!empty && state !== "error" && (
+          <div className={css.headActions}>
+            {(!phone || !showSearchField) && searchControl}
+            {!phone && displayMenu}
+            {!phone && createAction}
+          </div>
         )}
-        {!phone && !empty && createAction}
       </header>
+      {phone && !empty && state !== "error" && (
+        <PhoneHeaderActions>{displayMenu}</PhoneHeaderActions>
+      )}
+      {phone && !empty && state !== "error" && showSearchField && (
+        <div className={css.phoneSearch}>{searchControl}</div>
+      )}
       {offline ? (
         <div id={offlineId}>
           <OfflineNotice onRetry={onRetry} />
@@ -816,12 +889,13 @@ export function OrgSpacesView({
         <>
           <SpaceLedger
             spaces={rows}
-            portfolio={portfolio}
             loading={loading}
-            showOverview={!query.trim() && filter === "all"}
-            showFilters={showVisibility}
-            showPeopleFaces={showVisibility}
             showGoals={routeIsVisible(navigation, "goals")}
+            shownFacts={{
+              peopleAndAgents: showPeopleAndAgents,
+              about: showAbout,
+            }}
+            phone={phone}
             title={
               filter === "archived"
                 ? t("web.spaces.orgSpaces.archivedSpaces")
@@ -848,7 +922,7 @@ export function OrgSpacesView({
                 {morePages.rows.map(browse)}
               </ul>
               <SpacePages
-                label={morePagesLabel}
+                label={t("web.spaces.orgSpaces.youCanJoinPages")}
                 total={others.length}
                 page={morePages.shown}
                 pageSize={pageSize}
@@ -858,7 +932,63 @@ export function OrgSpacesView({
           )}
         </>
       )}
-      {phone && !empty && createAction}
+      {showPhoneFooterAction && (
+        <Button
+          className={css.phoneLastRow}
+          variant="secondary"
+          size="touch"
+          disabled={offline}
+          aria-describedby={offline ? offlineId : undefined}
+          onClick={() => {
+            if (showCreate && hasJoinable) {
+              setPhoneActionSheetOpen(true);
+            } else if (showCreate) {
+              open({ kind: "create" });
+            } else {
+              more.current?.scrollIntoView({ block: "start" });
+              more.current?.focus({ preventScroll: true });
+            }
+          }}
+        >
+          {phoneActionLabel}
+        </Button>
+      )}
+      {phone && showCreate && hasJoinable && (
+        <PhoneSheet
+          open={phoneActionSheetOpen}
+          onOpenChange={setPhoneActionSheetOpen}
+        >
+          <PhoneSheetContent
+            variant="question"
+            title={t("web.spaces.orgSpaces.joinOrCreate")}
+          >
+            <div className={css.sheetActions}>
+              <Button
+                variant="primary"
+                size="touch"
+                disabled={offline}
+                onClick={() => {
+                  setPhoneActionSheetOpen(false);
+                  open({ kind: "create" });
+                }}
+              >
+                {t("web.spaces.orgSpaces.createSpace")}
+              </Button>
+              <Button
+                variant="secondary"
+                size="touch"
+                onClick={() => {
+                  setPhoneActionSheetOpen(false);
+                  more.current?.scrollIntoView({ block: "start" });
+                  more.current?.focus({ preventScroll: true });
+                }}
+              >
+                {t("web.spaces.orgSpaces.browseJoinable")}
+              </Button>
+            </div>
+          </PhoneSheetContent>
+        </PhoneSheet>
+      )}
     </section>
   );
   return (
