@@ -41,9 +41,9 @@ use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState,
-    PersonAddVia, PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write, WriteOperation,
-    WriteSubject, check_changed, space_of_target,
+    ActorChannel, Allowance, CallContext, CallTarget, Caller, CallerError, LibrarySettings,
+    LibraryState, PersonAddVia, PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write,
+    WriteOperation, WriteSubject, check_changed, space_of_target,
 };
 
 /// An operation an agent only asks for, which its person's approval makes.
@@ -180,6 +180,22 @@ pub trait ControlOperation: Send + Sync {
         _request: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         ready(Ok(())).boxed()
+    }
+
+    fn step_up_page_only(&self) -> bool {
+        false
+    }
+
+    fn needs_fresh_sign_in(&self) -> bool {
+        false
+    }
+
+    fn step_up_clause(
+        &self,
+        _target: Option<&PersonRequestEntry>,
+        _arguments: &Value,
+    ) -> Option<String> {
+        None
     }
 
     /// Makes the change in the current write.
@@ -579,17 +595,35 @@ pub(super) async fn authorize(
         .rights(write, &current, space.as_deref(), arguments)
         .await?;
     let named = space_of_target(write.transaction(), &current, target).await?;
-    let call = CallContext::builder()
-        .caller(&current)
-        .operation(control.operation())
-        .target(target)
-        .space(named.as_ref())
-        .person_add(person_add_via(control))
-        .build();
-    write
-        .state()
-        .allow_caller_policy(write.transaction(), &call)
-        .await??;
+    if control.operation() == WriteOperation::CreateToken {
+        match write
+            .state()
+            .token_creation_allowance(write.transaction(), &current)
+            .await?
+        {
+            Allowance::Allowed | Allowance::Hold(_) => {}
+            Allowance::Refused(refusal) => return Err(CallerError::Refused(refusal).into()),
+            Allowance::TokenHeld(reason) => {
+                return Err(CallerError::TokenHeld {
+                    name: current.token.as_ref().map(|token| token.name.clone()),
+                    reason,
+                }
+                .into());
+            }
+        }
+    } else {
+        let call = CallContext::builder()
+            .caller(&current)
+            .operation(control.operation())
+            .target(target)
+            .space(named.as_ref())
+            .person_add(person_add_via(control))
+            .build();
+        write
+            .state()
+            .allow_caller_policy(write.transaction(), &call)
+            .await??;
+    }
     Ok(current)
 }
 

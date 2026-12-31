@@ -54,20 +54,26 @@ type PointerSheetSurfaceProps = Omit<
   "className" | "onClose"
 > & {
   className?: string;
+  instantReducedMotion?: boolean;
 };
 
 export function PointerSheetSurface({
   className,
   initialFocus = "content",
+  instantReducedMotion,
   ...props
 }: PointerSheetSurfaceProps) {
   return (
     <>
-      <DrawerMotionBackdrop className={styles.backdrop} />
+      <DrawerMotionBackdrop
+        className={styles.backdrop}
+        data-instant-sheet={instantReducedMotion || undefined}
+      />
       <DrawerMotionContent
         {...props}
         className={cx(styles.content, className)}
         data-presentation="sheet"
+        data-instant-sheet={instantReducedMotion || undefined}
         initialFocus={initialFocus}
       />
     </>

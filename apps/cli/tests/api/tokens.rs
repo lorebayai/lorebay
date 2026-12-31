@@ -5,6 +5,9 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::{Mock, ResponseTemplate};
+
 use crate::agent_shell::{pointer_for_token, run_shell};
 use crate::helpers::{
     CREDENTIALS_FILE, FakeServer, Server, api, assert_json_error, assert_success, body, list_items,
@@ -288,4 +291,59 @@ async fn mount_token_task_links(fake: &FakeServer) -> (String, String) {
         }
     }
     (short, full)
+}
+
+#[tokio::test]
+async fn agent_shell_token_create_waits_and_request_approve_prints_step_up_line() {
+    let fake = FakeServer::start().await;
+    let (agent_id, req_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let mcp_url = format!("{}/mcp/team/{}", fake.url, fake.namespace_id);
+    let env = pointer_for_token(&fake.home, &mcp_url, "token-ask", &agent_id, "agent-tok");
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let short_link = format!("{}/r/tok1234", fake.url);
+    let step_up_detail = format!(
+        "This request creates the token release-script, so only the step-up page takes it. Approve it there: {short_link}"
+    );
+    Mock::given(method("POST"))
+        .and(path(format!("{ns_path}/tokens")))
+        .and(header("authorization", "Bearer agent-tok"))
+        .and(body_partial_json(json!({"name": "release-script"})))
+        .respond_with(
+            ResponseTemplate::new(202)
+                .set_body_json(json!({"outcome": "waiting", "request_id": req_id})),
+        )
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/requests/{req_id}"),
+        200,
+        json!({
+            "id": req_id, "key": "R-1", "kind": "approval", "status": "pending",
+            "short_link": short_link,
+            "decisions": [{"operation": "approve_request", "channel_limit": "step_up_page"}],
+        }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{ns_path}/requests/{req_id}/approve")))
+        .and(header("authorization", "Bearer fake-access-token"))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({
+            "outcome": "waiting", "request_id": req_id,
+            "destination": short_link, "detail": step_up_detail,
+        })))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+
+    let asked = run_shell(&fake.home, &env, &["token", "create", "release-script", "--json"]).await;
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    assert_eq!(body(&asked)["outcome"], "waiting");
+    assert_eq!(body(&asked)["request_id"], req_id);
+
+    let approve = fake.run(&["request", "approve", &req_id, "--no-wait"]).await;
+    assert_eq!(approve.status.code(), Some(5), "{approve:?}");
+    let stderr = String::from_utf8_lossy(&approve.stderr);
+    assert!(stderr.contains(&step_up_detail), "{stderr}");
 }

@@ -13,7 +13,7 @@ import styles from "./button.module.css";
 export type ButtonProps = Omit<ComponentProps<typeof UiButton>, "className"> & {
   className?: string;
   variant?: "primary" | "secondary" | "ghost" | "danger";
-  size?: "sm" | "md" | "lg" | "touch" | "page-action";
+  size?: "sm" | "md" | "lg" | "touch" | "page-action" | "answer";
   density?: "compact";
   loading?: boolean;
   /** Reserve space for and display a label beside the spinner. */
