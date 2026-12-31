@@ -7,6 +7,7 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import type { Outcome, Request } from "../../../spaces/requests/request";
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -1144,5 +1145,106 @@ export const DrawnLongQuestion: Story = {
         "Which city should host the first customer evening, now that Hamburg can’t take us on December 12?",
       options: tenChoiceOptions,
     },
+  },
+};
+
+function ImmediateDecisionInbox({ items }: { items: readonly Request[] }) {
+  const [outcomes, setOutcomes] = useState<Readonly<Record<string, Outcome>>>(
+    {},
+  );
+  return (
+    <InboxStory
+      state="default"
+      linkedQueue={{
+        requests: items,
+        outcomes,
+        heldPicks: {},
+        chatHint: () => undefined,
+        onDecision: (subject, _binding, answer) => {
+          const outcome = { verb: "Approved", answer };
+          setOutcomes((prior) => ({ ...prior, [subject.id]: outcome }));
+          return { outcome };
+        },
+        onUndo: () => undefined,
+      }}
+    />
+  );
+}
+
+const fourRequests = [requests[0], requests[1], requests[2], requests[4]];
+
+async function stepAfterDecision(
+  canvas: Parameters<NonNullable<Story["play"]>>[0]["canvas"],
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+  pick: number,
+  key: "j" | "k",
+  expectIndex: number,
+  expectedHeading: RegExp,
+  expectedLeft: number,
+) {
+  const queue = () =>
+    canvas
+      .getAllByRole("button")
+      .filter((el) => el.hasAttribute("data-queue-row"));
+  const pane = () =>
+    within(canvas.getByRole("region", { name: "Selected record" }));
+  if (!queue()[pick]) throw new Error(`Missing queue row ${String(pick)}`);
+  for (let i = 0; i < pick; i += 1) await userEvent.keyboard("j");
+  if (pick > 0) await waitFor(() => expect(queue()[pick]).toHaveFocus());
+  await userEvent.keyboard("{Enter}");
+  const action =
+    pane().queryByRole("button", { name: "Approve" }) ??
+    pane()
+      .getAllByRole("button")
+      .find((el) => el.hasAttribute("data-answer-option"));
+  if (!action) throw new Error("Missing decision control");
+  await userEvent.click(action);
+  await waitFor(() => expect(queue()).toHaveLength(expectedLeft));
+  await userEvent.keyboard(key);
+  await waitFor(() => expect(queue()[expectIndex]).toHaveFocus());
+  await expect(pane().getByRole("heading", { level: 2 })).toHaveTextContent(
+    expectedHeading,
+  );
+}
+
+export const DecidedStepWithJ: Story = {
+  ...scenario("default", false, "j steps after a decided middle request"),
+  render: () => <ImmediateDecisionInbox items={fourRequests} />,
+  play: async ({ canvas, userEvent }) => {
+    await stepAfterDecision(
+      canvas,
+      userEvent,
+      2,
+      "j",
+      2,
+      /answers 4 and 9/i,
+      3,
+    );
+  },
+};
+
+export const DecidedStepWithK: Story = {
+  ...scenario("default", false, "k steps before a decided middle request"),
+  render: () => <ImmediateDecisionInbox items={fourRequests} />,
+  play: async ({ canvas, userEvent }) => {
+    await stepAfterDecision(canvas, userEvent, 2, "k", 1, /launch email/i, 3);
+  },
+};
+
+export const DecidedFirstStepWithK: Story = {
+  ...scenario("default", false, "k steps to next after deciding first"),
+  render: () => <ImmediateDecisionInbox items={fourRequests} />,
+  play: async ({ canvas, userEvent }) => {
+    await stepAfterDecision(canvas, userEvent, 0, "k", 0, /launch email/i, 3);
+  },
+};
+
+export const DecidedLastStepWithJ: Story = {
+  ...scenario("default", false, "j steps to previous after deciding last"),
+  render: () => (
+    <ImmediateDecisionInbox items={[requests[0], requests[1], requests[2]]} />
+  ),
+  play: async ({ canvas, userEvent }) => {
+    await stepAfterDecision(canvas, userEvent, 2, "j", 1, /launch email/i, 2);
   },
 };
