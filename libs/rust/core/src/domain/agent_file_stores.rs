@@ -4949,14 +4949,16 @@ struct FileVersionRemovalPurge {
     entitlements: Arc<dyn Entitlements>,
 }
 
-pub(super) async fn replay_file_version_removal(
+pub(super) async fn replay_file_version_removals(
     tx: &DatabaseTransaction,
     entitlements: &dyn Entitlements,
-    row: version::Model,
+    tenant_id: Uuid,
+    mut rows: Vec<version::Model>,
     (removed_by, at): (Uuid, DateTime<FixedOffset>),
-) -> Result<(), StorageError> {
-    if row.erased_at.is_some() {
-        return Ok(());
+) -> Result<Option<String>, StorageError> {
+    rows.retain(|row| row.erased_at.is_none());
+    if rows.is_empty() {
+        return Ok(None);
     }
     let now = purge_time(tx).await?;
     cleanup_versions(
@@ -4965,38 +4967,28 @@ pub(super) async fn replay_file_version_removal(
             entitlements,
             job: None,
         },
-        from_ref(&row),
+        &rows,
         PurgeClass::Hour,
         (SystemTime::now(), now),
     )
     .await
     .map_err(storage_err)?;
-    let versions = AgentFileVersionRepository::builder().connection(tx).build();
-    if row.version_number.is_none() {
-        if row.completed_at.is_none() && row.refused_at.is_none() {
-            let mut model = row.into_active_model();
-            model.refused_at = Set(Some(at));
-            model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
-            model.attach_call = Set(None);
-            versions.update(model).await.map_err(storage_db)?;
-        }
-        return Ok(());
+    let ids = rows
+        .iter()
+        .filter(|row| row.version_number.is_some())
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(None);
     }
-    let (actor, actor_display) = replay_actor(tx, row.tenant_id, removed_by).await?;
-    let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
-    versions
-        .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
+    let (actor, actor_display) = replay_actor(tx, tenant_id, removed_by).await?;
+    AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .scrub_erased_many((tenant_id, &ids), (at, FILE_GONE_REMOVED), actor)
         .await
         .map_err(storage_db)?;
-    let tombstone_values = erased_values_with_by(None, Some(at), actor_display.as_deref());
-    let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
-    super::goals::refresh_goal_request_for_removed_file(
-        tx,
-        (tenant_id, space_id, file_id),
-        &tombstone,
-    )
-    .await
-    .map_err(|err| StorageError::Other(err.into()))
+    Ok(actor_display)
 }
 
 async fn replay_actor(
@@ -5078,11 +5070,36 @@ impl PurgeFunction for FileVersionRemovalPurge {
             else {
                 return Ok(());
             };
-            if row.tenant_id != part.tenant_id {
+            if row.tenant_id != part.tenant_id || row.erased_at.is_some() {
                 return Ok(());
             }
-            replay_file_version_removal(tx, self.entitlements.as_ref(), row, (part.removed_by, at))
-                .await
+            let actor_display = replay_file_version_removals(
+                tx,
+                self.entitlements.as_ref(),
+                part.tenant_id,
+                vec![row.clone()],
+                (part.removed_by, at),
+            )
+            .await?;
+            if row.version_number.is_none() {
+                if row.completed_at.is_none() && row.refused_at.is_none() {
+                    let mut model = row.into_active_model();
+                    model.refused_at = Set(Some(at));
+                    model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
+                    model.attach_call = Set(None);
+                    versions.update(model).await.map_err(storage_db)?;
+                }
+                return Ok(());
+            }
+            let values = erased_values_with_by(None, Some(at), actor_display.as_deref());
+            let tombstone = gone_line(FILE_GONE_REMOVED, &values).english();
+            super::goals::refresh_goal_request_for_removed_file(
+                tx,
+                (row.tenant_id, row.space_id, row.file_id),
+                &tombstone,
+            )
+            .await
+            .map_err(|err| StorageError::Other(err.into()))
         }
         .boxed()
     }

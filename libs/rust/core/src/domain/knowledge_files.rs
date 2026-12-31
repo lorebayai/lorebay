@@ -17,7 +17,7 @@ use super::agent_file_stores::{
     check_store_owner_pub, create_attachment_store, end_store, ended_store_error,
     erase_person_file_version, file_parent, goal_store_answer, part_open,
     publish_person_attachment, queue_version_bytes_for_deletion, received,
-    replay_file_version_removal,
+    replay_file_version_removals,
 };
 use super::agent_files::{
     AttachmentParent, agent_file_refs, file_adder, file_display_name, file_person_names,
@@ -765,6 +765,7 @@ pub(super) async fn end_replayed_proposal_files(
             .add(FileColumn::ProposalId.is_not_null())
             .add(FileColumn::KnowledgeName.is_null());
         let (rows, versions) = lock_attachments_for_removal(tx, tenant, &ids, pending).await?;
+        let mut removed = Vec::new();
         for file in rows.iter().filter(|file| versions.visible(file)) {
             if !file
                 .proposal_id
@@ -773,7 +774,7 @@ pub(super) async fn end_replayed_proposal_files(
                 continue;
             }
             let version = versions.version(file.id).ok_or(AgentFileError::NotFound)?;
-            replay_file_version_removal(tx, entitlements, version.clone(), removal).await?;
+            removed.push(version.clone());
             erasures.push(Erasure {
                 scope: Scope {
                     kind: ScopeKind::Version,
@@ -785,6 +786,7 @@ pub(super) async fn end_replayed_proposal_files(
                 class: PurgeClass::Hour,
             });
         }
+        replay_file_version_removals(tx, entitlements, tenant, removed, removal).await?;
     }
     if !erasures.is_empty() {
         lorebay_storage::record_replay_erasures(erasures)?;
