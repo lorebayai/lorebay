@@ -189,6 +189,7 @@ export function FocusedReview({
   focusOnOpen,
   ruleSnapshot,
   completedAction,
+  renderChangeAction,
   paneRef,
   comments: recordComments,
   editOnApprove = true,
@@ -213,6 +214,7 @@ export function FocusedReview({
   focusOnOpen: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
+  renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
@@ -930,8 +932,10 @@ export function FocusedReview({
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
       !proposal.erasure &&
+      !proposal.erasedAt &&
+      !proposal.changes.every((change) => change.erasure) &&
       pending.length === 0 &&
-      stale.length === 0 &&
+      stale.every((change) => change.staleReason === "removed") &&
       completedAction;
     const pinned = (held || foot || completed) && (
       <>
@@ -957,7 +961,7 @@ export function FocusedReview({
           </Notice>
         )}
         {foot}
-        {completed}
+        {completed && <div className={css.completedAction}>{completed}</div>}
       </>
     );
     const pane = (
@@ -1666,6 +1670,9 @@ export function FocusedReview({
           {changes.map((change) => {
             const summary = summaryRevision(change);
             const decision = decisions[change.id];
+            const changeAction = !single
+              ? renderChangeAction?.(change)
+              : undefined;
             return (
               <Fragment key={change.id}>
                 {withdrawal && (
@@ -1729,6 +1736,9 @@ export function FocusedReview({
                   </p>
                 ) : null}
                 {!proposal.rationale && quoted(change.rationale)}
+                {changeAction && (
+                  <div className={css.changeEraseAction}>{changeAction}</div>
+                )}
               </Fragment>
             );
           })}
@@ -1876,6 +1886,7 @@ export function FocusedReview({
       ) : (
         <div className={css.phoneStack}>
           {changeFoot(phoneChange)}
+          {renderChangeAction?.(phoneChange)}
           <Button
             variant="ghost"
             size="touch"
@@ -1967,45 +1978,56 @@ export function FocusedReview({
             setForm(null);
           }}
         >
-          {changes.map((change) => (
-            <AccordionItem key={change.id} value={change.id}>
-              <AccordionHeader>
-                <AccordionTrigger
-                  className={css.changeTrigger}
-                  ref={(button) => {
-                    if (button) itemTriggers.current.set(change.id, button);
-                    else itemTriggers.current.delete(change.id);
-                  }}
-                >
-                  <ChangeRowLabel change={change} status={statusFor(change)} />
-                </AccordionTrigger>
-              </AccordionHeader>
-              <AccordionPanel className={css.changePanel}>
-                {open === change.id && (
-                  <div className={css.article}>
-                    <ChangeEvidence
-                      context={context}
-                      proposal={proposal}
+          {changes.map((change) => {
+            const changeAction = renderChangeAction?.(change);
+            return (
+              <AccordionItem key={change.id} value={change.id}>
+                <AccordionHeader>
+                  <AccordionTrigger
+                    className={css.changeTrigger}
+                    ref={(button) => {
+                      if (button) itemTriggers.current.set(change.id, button);
+                      else itemTriggers.current.delete(change.id);
+                    }}
+                  >
+                    <ChangeRowLabel
                       change={change}
-                      kindLine={kindLineFor(change)}
-                      impact={impactFor(change)}
-                      pending={pendingIds.has(change.id)}
-                      textKey={changeKeys[change.id]}
-                      markRule
-                      layout={phone ? "inline" : layout}
-                      why={proposal.rationale ? undefined : change.rationale}
-                      detailsOpen={opening.preview}
-                      decisions={decisions}
-                      drafts={ruleDrafts}
-                      links={links}
-                      onViewed={markViewed}
+                      status={statusFor(change)}
                     />
-                    {changeFoot(change)}
-                  </div>
-                )}
-              </AccordionPanel>
-            </AccordionItem>
-          ))}
+                  </AccordionTrigger>
+                </AccordionHeader>
+                <AccordionPanel className={css.changePanel}>
+                  {open === change.id && (
+                    <div className={css.article}>
+                      <ChangeEvidence
+                        context={context}
+                        proposal={proposal}
+                        change={change}
+                        kindLine={kindLineFor(change)}
+                        impact={impactFor(change)}
+                        pending={pendingIds.has(change.id)}
+                        textKey={changeKeys[change.id]}
+                        markRule
+                        layout={phone ? "inline" : layout}
+                        why={proposal.rationale ? undefined : change.rationale}
+                        detailsOpen={opening.preview}
+                        decisions={decisions}
+                        drafts={ruleDrafts}
+                        links={links}
+                        onViewed={markViewed}
+                      />
+                      {changeFoot(change)}
+                      {changeAction && (
+                        <div className={css.changeEraseAction}>
+                          {changeAction}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </AccordionPanel>
+              </AccordionItem>
+            );
+          })}
         </Accordion>
       </>
     </>,

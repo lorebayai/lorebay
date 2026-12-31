@@ -686,6 +686,7 @@ mod request_openings;
 pub use request_not_me::*;
 pub use request_openings::*;
 mod request_relays;
+mod task_snapshot;
 mod verdict_not_me;
 
 mod stored_reason;

@@ -143,6 +143,7 @@ export const DetailSheet = memo(function DetailSheet({
         content: (
           <DetailEvent
             actor={actorFor(event.who)}
+            agent={event.kind === "round" || event.kind === "update"}
             title={lead}
             date={event.date}
             excerpt={excerpt}

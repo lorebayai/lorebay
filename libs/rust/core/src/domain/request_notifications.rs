@@ -123,7 +123,12 @@ pub async fn identical_questions_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(c)
             .await?;
-        let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
+        let reopened = super::goals::reopened_gates_for_rows(c, &found, now).await?;
+        let pending: HashMap<_, _> = repo
+            .pending_ids_at(chunk, now, &reopened)
+            .await?
+            .into_iter()
+            .collect();
         rows.extend(
             found
                 .into_iter()
@@ -186,7 +191,12 @@ pub async fn request_notifications_in(
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
             .all(tx)
             .await?;
-        let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
+        let reopened = super::goals::reopened_gates_for_rows(tx, &rows, now).await?;
+        let pending: HashMap<_, _> = repo
+            .pending_ids_at(chunk, now, &reopened)
+            .await?
+            .into_iter()
+            .collect();
         for mut row in rows {
             if as_pending(&mut row, &pending) && row.waits_on == Some(person_id) {
                 open.push(row);
@@ -222,11 +232,18 @@ pub async fn waiting_agent_sponsors_in(
     let now = super::live_database_now(c).await?;
     let tenant = tenant_id.to_string();
     let person = person_id.to_string();
+    let reopened = super::goals::reopened_gates(
+        c,
+        super::goals::GateScope::Tenant(tenant.as_str(), None),
+        now,
+    )
+    .await?;
     let repo = WaitingRequestRepository::builder()
         .now(now)
         .connection(c)
         .tenant(tenant.as_str())
         .person(person.as_str())
+        .reopened_gates(reopened)
         .build();
     let wanted: HashSet<_> = agent_ids.iter().copied().collect();
     Ok(repo
@@ -443,8 +460,12 @@ async fn load_identical_counts(
             .await?;
         for batch in rows.chunks(READ_BATCH) {
             let ids: Vec<_> = batch.iter().map(|row| row.id).collect();
-            let pending: HashMap<_, _> =
-                repo.pending_ids_at(&ids, now).await?.into_iter().collect();
+            let reopened = super::goals::reopened_gates_for_rows(c, batch, now).await?;
+            let pending: HashMap<_, _> = repo
+                .pending_ids_at(&ids, now, &reopened)
+                .await?
+                .into_iter()
+                .collect();
             for row in batch.iter().filter(|row| pending.contains_key(&row.id)) {
                 *counts.entry(question_key(row)).or_insert(0) += 1;
             }

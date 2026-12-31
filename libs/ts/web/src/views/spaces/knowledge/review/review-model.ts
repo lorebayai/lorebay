@@ -93,6 +93,12 @@ export interface ReviewChange {
   noDeclineDecision?: boolean;
   /** The reader wrote it and may still take it back. */
   mayTakeBack?: boolean;
+  /** Non-erased decided or stale-removed proposal that an Owner can erase. */
+  erasable?: boolean;
+  /** Exact name Core validates before erasing this proposal. */
+  eraseTargetName?: string;
+  /** Proposal UUID for erase requests. */
+  proposalUuid?: string;
 }
 
 export interface ReviewProposal {

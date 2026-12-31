@@ -1418,9 +1418,11 @@ here.
 - **This week and Deadlines.** Upcoming deadlines and overdue goals in date
   order.
 - **Pinned.** Saved pins in order; editors can unpin with 10s Undo.
-- **Get started.** Centered 460px column with 112px seal, title, one sentence
-  and the first steps (Connect your AI, Paste the join prompt, optional Set a
-  goal). No progress bar, no empty card; "Hide" sits in ⋯.
+- **First steps.** An empty page centers the welcome seal at 112px wide,
+  title, one line and a 460px checklist. Step 1 opens with tools in two
+  columns, full rows on a phone. A completed step has a green check.
+  Selecting step 2 opens its prompt. Set a goal has no number. The space
+  menu holds Hide. An embedded checklist omits the seal.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
@@ -2493,7 +2495,6 @@ components:
   done-lately-story-shell: {width: 388px, height: 560px}
   done-lately-story-phone: {width: 346px}
   done-lately-story-phone-narrow: {width: 278px}
-  get-started-hide: {height: 26px}
   get-started-loading: {height: 180px}
   get-started-failed: {height: 152px}
   get-started-undo: {size: 10000ms}
@@ -2539,7 +2540,9 @@ components:
   setup-card-marker: {size: 22px}
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
-  setup-card-progress: {width: 220px}
+  setup-card-solo: {width: 460px, height: 72dvh, typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  setup-card-seal: {width: 112px}
+  setup-card-step: {size: 28px}
   setup-card-story: {width: 1160px}
   setup-card-phone: {width: 338px}
   feed-card-figure: {width: 300px}

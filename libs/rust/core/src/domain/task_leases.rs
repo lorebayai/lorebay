@@ -774,9 +774,13 @@ async fn wait_snapshot(
 ) -> anyhow::Result<task::Model> {
     let connection = write.transaction();
     let db_now = write.pick_now().await?;
-    let snapshot =
-        TaskSnapshot::for_tasks(connection, &[id], db_now, write.task_settings().claim_lease)
-            .await?;
+    let snapshot = super::task_snapshot::for_tasks(
+        connection,
+        &[id],
+        db_now,
+        write.task_settings().claim_lease,
+    )
+    .await?;
     TaskRepository::builder()
         .connection(connection)
         .snapshot(Some(project(snapshot)))
@@ -933,7 +937,7 @@ async fn next_lapse_candidate(
         return Ok((None, None));
     }
     let ids: Vec<_> = candidates.iter().map(|row| row.id).collect();
-    let snapshot = TaskSnapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
+    let snapshot = super::task_snapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
     let snapshots: HashMap<_, _> = TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(snapshot))

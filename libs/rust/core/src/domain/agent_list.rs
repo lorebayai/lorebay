@@ -32,8 +32,7 @@ use crate::messages;
 use crate::operation::LibrarySettings;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository, TaskSnapshot, WaitingRequestRepository,
-    active_space_holds,
+    SpaceSlugRepository, TaskRepository, WaitingRequestRepository, active_space_holds,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
@@ -715,9 +714,15 @@ async fn apply_task_facts(
     let open_repo = TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(
-            TaskSnapshot::for_spaces(tx, &catalog.ids, Some(agent_ids), snapshot.1, snapshot.2)
-                .await?
-                .with_wait_start(),
+            super::task_snapshot::for_spaces(
+                tx,
+                &catalog.ids,
+                Some(agent_ids),
+                snapshot.1,
+                snapshot.2,
+            )
+            .await?
+            .with_wait_start(),
         ))
         .build();
     let mut leads = TaskLeads::default();
@@ -1001,15 +1006,24 @@ async fn apply_request_facts(
     waiting_tasks: &HashMap<Uuid, space_task::Model>,
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<WaitingLeads, AgentListError> {
+    let reopened = super::goals::reopened_gates(
+        tx,
+        super::goals::GateScope::Tenant(&caller.tenant_id, caller.token_space()),
+        now,
+    )
+    .await?;
     let repo = PersonRequestRepository::builder().connection(tx).build();
     let task_ids: Vec<Uuid> = waiting_tasks.keys().copied().collect();
-    let holding = repo.effective_holding_parties(&task_ids, now).await?;
+    let holding = repo
+        .effective_holding_parties(&task_ids, now, &reopened)
+        .await?;
     let waiting_on_you = WaitingRequestRepository::builder()
         .connection(tx)
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
         .token_space(caller.token_space())
         .now(now)
+        .reopened_gates(reopened)
         .build()
         .waiting_for_agents(agent_ids)
         .await?;

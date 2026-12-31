@@ -16,7 +16,6 @@ export { templateChanges } from "./layout";
 export type {
   PageWidget,
   WidgetControls,
-  WidgetGridFeedback,
   WidgetGridGallery,
   WidgetGridItem,
   WidgetGridItemInput,

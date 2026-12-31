@@ -551,6 +551,43 @@ export const reviewDateKnowledge = {
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const eraseBody = scope.extend({
+  confirm: z.boolean(),
+  name: z.string().optional(),
+});
+const eraseAnswer = z.object({
+  outcome: z.literal("done"),
+  notice: z.string().optional(),
+});
+
+export const eraseKnowledge = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+  input: eraseBody.extend({ entry: z.uuid() }),
+  answer: eraseAnswer,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const eraseKnowledgeVersion = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/versions/{version}",
+  input: eraseBody.extend({
+    entry: z.uuid(),
+    // Caller path substitution requires string parameters.
+    version: z.string().regex(/^[1-9]\d*$/u),
+  }),
+  answer: eraseAnswer,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const eraseKnowledgeProposal = {
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
+  input: eraseBody.extend({ proposal: z.uuid() }),
+  answer: eraseAnswer,
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const knowledgeFlagCodes = [
   "change_waiting",
   "broken_link",
