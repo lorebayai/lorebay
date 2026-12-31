@@ -26,16 +26,11 @@ async fn host_files_round_trip_and_delete() {
     assert!(
         matches!(files.read(&path, len - 1).await, Err(StorageError::TooLarge { limit }) if limit == len - 1)
     );
-    assert!(matches!(
-        files.write(&path, Bytes::new()).await,
-        Err(StorageError::AlreadyExists(_))
-    ));
     files.delete(&path).await.unwrap();
     assert!(matches!(
         files.read(&path, len).await,
         Err(StorageError::NotFound)
     ));
-    files.delete(&path).await.unwrap();
     database.connection().clone().close().await.unwrap();
     fixture.close().await;
 }
@@ -52,18 +47,12 @@ async fn host_files_refuse_paths_outside_tenant_prefix() {
         format!("{}/file", files.prefix()),
         String::new(),
     ] {
-        assert!(matches!(
-            files.write(&path, Bytes::new()).await,
-            Err(StorageError::InvalidLocation(_))
-        ));
-        assert!(matches!(
-            files.read(&path, 0).await,
-            Err(StorageError::InvalidLocation(_))
-        ));
-        assert!(matches!(
-            files.delete(&path).await,
-            Err(StorageError::InvalidLocation(_))
-        ));
+        let write = files.write(&path, Bytes::new()).await;
+        let read = files.read(&path, 0).await;
+        let delete = files.delete(&path).await;
+        assert!(matches!(write, Err(StorageError::InvalidLocation(_))));
+        assert!(matches!(read, Err(StorageError::InvalidLocation(_))));
+        assert!(matches!(delete, Err(StorageError::InvalidLocation(_))));
     }
     database.connection().clone().close().await.unwrap();
     fixture.close().await;

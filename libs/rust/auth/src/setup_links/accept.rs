@@ -436,7 +436,16 @@ async fn apply_acceptance(
     let result =
         add_acceptance_spaces(write, offers(&link)?, chosen, &acceptance.spaces, &joined).await?;
     use_offer(write.transaction(), link, confirm, now).await?;
-    notify_used(write.transaction(), state, context, &joined, &result.added).await?;
+    if let Some(callback) = &state.identity.setup_link_used {
+        let used = SetupLinkUsed::builder()
+            .tenant_id(context.tenant_id)
+            .link(acceptance.link)
+            .account_id(context.account_id)
+            .joined(&joined)
+            .spaces(result.added.as_slice())
+            .build();
+        callback.setup_link_used(write.transaction(), &used).await?;
+    }
     let person = require_stored_id(&joined.person().id)?;
     let spaces = answered_spaces(
         write.transaction(),
@@ -485,29 +494,6 @@ async fn add_acceptance_spaces(
                 .map_err(space_error)
         }
     }
-}
-
-async fn notify_used(
-    transaction: &DatabaseTransaction,
-    state: &AuthState,
-    context: &AcceptanceContext,
-    joined: &SetupLinkJoined,
-    added: &[Uuid],
-) -> Result<(), SetupLinkError> {
-    if let Some(callback) = &state.identity.setup_link_used {
-        let PersonAddVia::SetupLink { id, .. } = context.origin else {
-            return Err(anyhow!("invalid setup-link acceptance origin").into());
-        };
-        let used = SetupLinkUsed::builder()
-            .tenant_id(context.tenant_id)
-            .link(id)
-            .account_id(context.account_id)
-            .joined(joined)
-            .spaces(added)
-            .build();
-        callback.setup_link_used(transaction, &used).await?;
-    }
-    Ok(())
 }
 
 /// The offers of the chosen spaces, each of which must be one of the tenant's Open spaces.

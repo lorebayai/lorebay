@@ -30,12 +30,13 @@ use super::helpers::{
 use super::org_people::make_org;
 
 #[tokio::test]
-async fn setup_link_adds_its_spaces() -> Result<()> {
+async fn setup_link_adds_only_its_spaces_for_existing_org_member() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
         let design = team.space("design", &[]).await?;
         let retired = team.space("retired", &[]).await?;
         let launch = team.space("launch", &[]).await?;
+        let further = team.space("general", &[]).await?;
         let alice = team.person("alice").await?;
         let offers = [
             offer(design, SpaceRole::Viewer, Some(alice)),
@@ -44,7 +45,9 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
         ];
         let link = team.give(&offers).await?;
         archive_space(&team.state.library, &team.alice, "retired", true).await?;
-        let accepted = team.accept("dana", &link).await?;
+        let mut request = team.request("bob", &link).await?;
+        request.spaces = vec![further];
+        let accepted = team.accept_request(request).await?;
         assert!(accepted.space_unavailable);
         assert_eq!(
             held(&accepted.spaces),
@@ -139,24 +142,6 @@ async fn setup_link_caps_further_spaces_at_acceptance_role_ceiling() -> Result<(
             [("design", SpaceRole::Viewer), ("launch", SpaceRole::Viewer)]
         );
         assert!(accepted.space_unavailable);
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn setup_link_skips_further_spaces_for_existing_org_member() -> Result<()> {
-    with_database(async |db| {
-        let team = Team::new(db).await?;
-        let launch = team.space("launch", &[]).await?;
-        let design = team.space("design", &[]).await?;
-        let link = team
-            .give(&[offer(design, SpaceRole::Contributor, None)])
-            .await?;
-        let mut request = team.request("bob", &link).await?;
-        request.spaces = vec![launch];
-        let accepted = team.accept_request(request).await?;
-        assert_eq!(held(&accepted.spaces), [("design", SpaceRole::Contributor)]);
         Ok(())
     })
     .await
@@ -549,7 +534,9 @@ impl Team {
         let view = read_setup_link_in(&read, &self.harness.state, self.tenant, link.id, account);
         assert!(view.await?.spaces.is_empty());
         read.commit().await?;
-        assert!(self.accept(username, link).await?.spaces.is_empty());
+        let accepted = self.accept(username, link).await?;
+        assert!(accepted.spaces.is_empty());
+        assert!(accepted.space_unavailable);
         Ok(())
     }
 }

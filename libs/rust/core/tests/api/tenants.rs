@@ -494,30 +494,19 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
 async fn active_open_space_ids_keep_held_spaces_in_input_order() {
     async fn scenario(fixture: &Fixture) -> anyhow::Result<()> {
         let (state, owner) = (&fixture.state, &fixture.person);
-        let create = async |owner: &Caller, name: &str| -> anyhow::Result<String> {
-            Ok(
-                create_space_as_owner(state, owner, NewSpace::new(name.to_owned(), None)?)
-                    .await?
-                    .id,
-            )
+        let create = async |name: &str, visibility| -> anyhow::Result<String> {
+            let input = NewSpace::new(name.to_owned(), None)?.with_visibility(visibility);
+            Ok(create_space_as_owner(state, owner, input).await?.id)
         };
-        let open = create(owner, "Open").await?;
-        let held = create(owner, "Held").await?;
-        let private = create(owner, "Private").await?;
-        let archived = create(owner, "Archived").await?;
-        let deleted = create(owner, "Deleted").await?;
-        let foreign = create(&other_tenant(fixture).await, "Foreign").await?;
+        let open = create("Open", SpaceVisibility::Open).await?;
+        let held = create("Held", SpaceVisibility::Open).await?;
+        let private = create("Private", SpaceVisibility::Private).await?;
+        let archived = create("Archived", SpaceVisibility::Open).await?;
+        let deleted = create("Deleted", SpaceVisibility::Open).await?;
+        let foreign = read_space(state, &other_tenant(fixture).await, SPACE)
+            .await?
+            .id;
         hold_for_review(state, &owner.tenant_id, SpaceHoldScope::Space(uid(&held))).await?;
-        let changes = SpaceChanges::with_access(
-            None,
-            None,
-            None,
-            (None, None),
-            (Some(SpaceVisibility::Private), None, None),
-        )?;
-        state
-            .run_write(async |write| change_space(write, owner, &private, changes).await)
-            .await?;
         archive_space(state, owner, &archived, true).await?;
         archive_space(state, owner, &deleted, true).await?;
         delete_space(state, owner, &deleted, true, Some("Deleted")).await?;
