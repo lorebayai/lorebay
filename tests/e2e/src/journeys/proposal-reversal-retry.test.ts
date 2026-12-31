@@ -251,7 +251,7 @@ async function loseWriteReply(page: Page, phase: "undo" | "confirm") {
       // The focused request names the key in its input. Inbox passes it after the intent.
       key =
         /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1] ??
-        /,"([0-9a-f-]+)"\]\s*$/u.exec(body)?.[1];
+        Array.from(body.matchAll(/"([0-9a-f-]{36})"\]/gu)).at(-1)?.[1];
     }
     if (!key) return route.fallback();
     if (action === writeAction) writes++;
