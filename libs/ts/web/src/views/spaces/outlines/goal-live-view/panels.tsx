@@ -271,11 +271,10 @@ export function Opened({
         />,
         backToLive,
       );
-    const who = chapter.by ?? scene.agent;
     return frame(
       chapter.name,
-      who ? (
-        <PersonAttribution name={who} date={chapter.dates} />
+      chapter.by ? (
+        <PersonAttribution name={chapter.by} date={chapter.dates} agent />
       ) : (
         chapter.dates
       ),
@@ -313,6 +312,7 @@ export function Opened({
     <PersonAttribution
       name={thing.who}
       date={thing.date}
+      agent={thing.byAgent}
       revision={
         target.kind === "task" && (thing.revision ?? 0) > 1
           ? thing.revision

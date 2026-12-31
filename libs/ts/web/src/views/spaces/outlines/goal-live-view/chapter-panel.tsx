@@ -174,6 +174,7 @@ export function ChapterRecords({
                           <PersonAttribution
                             name={thing.who}
                             date={thing.date}
+                            agent={thing.byAgent}
                           />
                         </span>
                       ) : thing.date ? (

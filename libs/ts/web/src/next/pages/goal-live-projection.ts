@@ -39,6 +39,12 @@ const periodLabel = {
   update_missing: "web.goalPages.details.periodUpdateMissing",
 } as const;
 
+function latestRound(records: GoalOutline["objects"]) {
+  return records
+    .filter((record) => record.kind === "round")
+    .toSorted((a, b) => b.record.number - a.record.number)[0];
+}
+
 function evidenceOf(finding: GoalReadCheck["findings"][number] | undefined) {
   const file = finding?.evidence?.file;
   const link = finding?.evidence?.link;
@@ -215,6 +221,7 @@ export function projectGoalLive(
                 title: decision.choice,
                 line: "",
                 who: entry.record.by,
+                byAgent: true,
               }),
             );
           }
@@ -286,6 +293,7 @@ export function projectGoalLive(
                 line: "",
                 href: route("task", entry.record.task_key),
                 who: entry.record.by,
+                byAgent: true,
               },
             ];
           default:
@@ -301,6 +309,7 @@ export function projectGoalLive(
         id: String(row.number),
         name: row.name,
         dates: row.dates,
+        by: latestRound(records)?.record.by,
         things,
         events,
         href: liveHref ? `${liveHref}?at=${String(row.number)}` : undefined,
@@ -310,7 +319,7 @@ export function projectGoalLive(
           records.some(({ kind }) => kind === "plan_revision")
             ? row.plan_change
             : undefined,
-        hasFailure: row.has_failure || period?.result === "failed",
+        hasFailure: row.has_failure,
         ended: period
           ? t(periodLabel[period.result])
           : row.ended_at
@@ -318,7 +327,7 @@ export function projectGoalLive(
             : undefined,
         spend:
           period?.spend ??
-          (goal.kind === "finite" && row.spend.length
+          ((goal.kind === "finite" || row.state === "live") && row.spend.length
             ? fmt.list(
                 row.spend.map(({ amount, unit }) =>
                   unit.toLowerCase() === "usd"
@@ -335,9 +344,7 @@ export function projectGoalLive(
         notes: 0,
       };
     });
-  const lastRound = objects
-    .filter((row) => row.kind === "round")
-    .toSorted((a, b) => b.record.number - a.record.number)[0];
+  const lastRound = latestRound(objects);
   const update = goal.latest_update;
   const status = projectGoalStatus(t, goal, clock.locale, clock.timeZone);
   const endState =

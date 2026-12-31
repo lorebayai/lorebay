@@ -46,6 +46,7 @@ export interface Thing {
   line: string;
   /** A person or an agent. */
   who?: string;
+  byAgent?: boolean;
   date?: string;
   check?: string;
   key?: string;

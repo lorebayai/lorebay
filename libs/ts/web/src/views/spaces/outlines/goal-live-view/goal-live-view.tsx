@@ -8,7 +8,6 @@ import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
-import { Icon } from "@lorebay/ui/icon";
 import { MenuItem } from "@lorebay/ui/menu";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
@@ -17,11 +16,11 @@ import {
   GoalViewSurface,
   GoalRoadCanvas,
   LiveHeader,
+  Pip,
   RecordList,
   LoadingLiveStage,
   UnassignedNotice,
 } from "@lorebay/ui/goal-live-road";
-import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -1506,17 +1505,7 @@ function LiveSurface({
                   const passedChecks = checkStates.filter(
                     (state) => state === "passed",
                   ).length;
-                  const currentFailed = Boolean(
-                    current &&
-                    (current.hasFailure ||
-                      (current.tasksFailed ?? 0) > 0 ||
-                      current.things.some(
-                        (thing) =>
-                          thing.kind === "stopped" ||
-                          (thing.kind === "checked" &&
-                            thing.state === "failed"),
-                      )),
-                  );
+                  const currentFailed = Boolean(current?.hasFailure);
                   const urgentNow =
                     Boolean(confirmationBar) ||
                     scene.asks.length > 0 ||
@@ -1549,22 +1538,7 @@ function LiveSurface({
                                   }}
                                 >
                                   <span className={local.checkRowContent}>
-                                    <Icon
-                                      icon={
-                                        check.state === "passed"
-                                          ? CircleCheck
-                                          : check.state === "failed"
-                                            ? CircleX
-                                            : CircleDashed
-                                      }
-                                      className={
-                                        check.state === "passed"
-                                          ? local.checkIconPassed
-                                          : check.state === "failed"
-                                            ? local.checkIconFailed
-                                            : local.checkIconOther
-                                      }
-                                    />
+                                    <Pip state={check.state} size={20} />
                                     <span>{check.name}</span>
                                   </span>
                                 </Button>
@@ -1701,15 +1675,7 @@ function LiveSurface({
                         id: chapter.id,
                         title: chapter.name,
                         age: chapter.dates,
-                        failed:
-                          chapter.hasFailure ||
-                          (chapter.tasksFailed ?? 0) > 0 ||
-                          chapter.things.some(
-                            (thing) =>
-                              thing.kind === "stopped" ||
-                              (thing.kind === "checked" &&
-                                thing.state === "failed"),
-                          ),
+                        failed: Boolean(chapter.hasFailure),
                         body: (
                           <ChapterRecords
                             chapter={chapter}

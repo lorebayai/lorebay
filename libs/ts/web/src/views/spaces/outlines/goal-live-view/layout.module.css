@@ -190,21 +190,6 @@
   min-inline-size: 0;
 }
 
-.checkIconPassed {
-  flex: none;
-  color: var(--color-success);
-}
-
-.checkIconFailed {
-  flex: none;
-  color: var(--color-danger);
-}
-
-.checkIconOther {
-  flex: none;
-  color: var(--color-on-surface-muted);
-}
-
 .confirmationBrand {
   display: flex;
   align-items: center;
