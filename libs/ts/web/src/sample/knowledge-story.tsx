@@ -764,6 +764,11 @@ function KnowledgeScenario({
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
             canFix={fixture.canFix}
+            entryActions={
+              state === "removed"
+                ? [{ id: "/erase", label: "Erase for good" }]
+                : undefined
+            }
             empty={fixture.isEmpty}
             onConnectTool={
               state === "empty-connect"

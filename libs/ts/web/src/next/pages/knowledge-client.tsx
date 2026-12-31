@@ -215,7 +215,6 @@ type EraseTarget =
       entryId: string;
       version: number;
       name: string;
-      onlyVersion: boolean;
     }
   | {
       kind: "proposal";
@@ -855,11 +854,9 @@ function KnowledgeWorkspace({
       (item) => item.kind !== "erased" && item.kind !== "removed",
     ).length === 1;
   const liveOnlyVersion =
-    eraseTarget?.kind === "version"
-      ? resolved.mode === "history"
-        ? onlyVersion
-        : eraseTarget.onlyVersion
-      : false;
+    eraseTarget?.kind === "version" &&
+    resolved.mode === "history" &&
+    onlyVersion;
   const removeStillMatches = removeTargetMatches(
     removeTarget,
     resolved,
@@ -1800,7 +1797,6 @@ function KnowledgeWorkspace({
         entryId: currentEntry.id,
         version: historySelection.n,
         name: currentEntry.name,
-        onlyVersion,
       });
       setEraseWrite(undefined);
       setDialog("erase-version");
@@ -2045,17 +2041,6 @@ function KnowledgeWorkspace({
           if (isErasing) {
             if (!eraseTarget || !hasEraseAuthority || erasingRef.current)
               return undefined;
-            if (
-              eraseTarget.kind === "version" &&
-              eraseTarget.onlyVersion !== liveOnlyVersion
-            ) {
-              attemptRef.current = undefined;
-              setEraseTarget({
-                ...eraseTarget,
-                onlyVersion: liveOnlyVersion,
-              });
-              return undefined;
-            }
             const targetKey =
               eraseTarget.kind === "entry"
                 ? `erase|entry|${eraseTarget.entryId}|${eraseTarget.name}`
@@ -2155,9 +2140,17 @@ function KnowledgeWorkspace({
                   detail: result.value.notice || undefined,
                   forProposal: true,
                 };
-                if (!focusedRequestKey && eraseTarget.requestKey) {
+                if (
+                  eraseTarget.requestKey &&
+                  eraseTarget.requestKey.toLowerCase() !==
+                    focusedRequestKey?.toLowerCase()
+                ) {
                   const targetHref = `${knowledgeBase}?view=review&request=${encodeURIComponent(eraseTarget.requestKey)}`;
-                  showReceipt(targetHref, proposalReceipt, undefined);
+                  // Set pendingReceipt directly: receiptPathKey strips ?request= before remounting.
+                  pendingReceipt = {
+                    target: receiptTarget(targetHref, undefined),
+                    value: proposalReceipt,
+                  };
                   navigate(targetHref);
                 } else {
                   setReceipt(proposalReceipt);
@@ -2827,7 +2820,7 @@ function KnowledgeWorkspace({
           !p.erasedAt &&
           (settledLocally ||
             Boolean(localDecisions[updated.id]) ||
-            Boolean(updated.takenBackBy) ||
+            Boolean(updated.withdrawn) ||
             takenBack.has(updated.id));
         return canEraseSettled ? { ...updated, erasable: true } : updated;
       });
@@ -3214,7 +3207,7 @@ function KnowledgeWorkspace({
     />
   );
 
-  if (
+  const goneView =
     gone &&
     (sendingRemove ||
       sendingErase ||
@@ -3222,430 +3215,453 @@ function KnowledgeWorkspace({
       eraseWrite === "unknown" ||
       versionErasedGone ||
       removalNotice ||
-      receipt?.removal)
-  ) {
-    const message =
-      removalNotice ?? (receipt?.removal ? receipt.title : undefined);
-    return (
-      <>
-        {message && (
-          <EntryRemovalNotice message={message} tone={receipt?.tone} />
-        )}
-        <AddressStateView
-          state="unknown"
-          phone={phone}
-          backHref={knowledgeBase}
-          onNavigate={navigate}
-        />
-        {confirmationPresence}
-      </>
-    );
-  }
+      receipt?.removal);
+  const goneMessage =
+    removalNotice ?? (receipt?.removal ? receipt.title : undefined);
 
   return (
     <>
-      {currentEntry && (
-        <Opening
-          namespace={scene.namespaceId}
-          space={scene.spaceId}
-          object={{ kind: "knowledge", id: currentEntry.id }}
-          request={review?.focusedRequestId}
-        />
-      )}
-      {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
-      {review?.focusedRequestId ? (
-        <RecentVisit
-          kind="request"
-          id={review.focusedRequestId}
-          spaceId={scene.spaceId}
-        />
-      ) : (
-        currentEntry &&
-        !currentEntry.removed && (
-          <RecentVisit
-            kind="knowledge"
-            id={currentEntry.id}
-            spaceId={scene.spaceId}
-            folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
+      {goneView ? (
+        <>
+          {goneMessage && (
+            <EntryRemovalNotice message={goneMessage} tone={receipt?.tone} />
+          )}
+          <AddressStateView
+            state="unknown"
+            phone={phone}
+            backHref={knowledgeBase}
+            onNavigate={navigate}
           />
-        )
-      )}
-      {focusedWaiting && (
-        <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />
-      )}
-      <KnowledgeView
-        {...scene}
-        webBase={webBase}
-        spaceName={spaceName}
-        root={resolved.root}
-        edge={closed ? "readonly" : undefined}
-        focusStore={focusStore}
-        personalContext={
-          personalContext && contextSource
-            ? { ...personalContext, source: contextSource }
-            : undefined
-        }
-        location={{
-          path: resolved.path,
-          entryId: currentEntry?.id,
-          order,
-        }}
-        query={query}
-        search={search}
-        phone={phone}
-        canReview={canWrite && Boolean(review)}
-        waiting={resolved.mode === "entry" ? undefined : review?.waiting}
-        waitingActor={waitingChanges?.actor}
-        own={canWrite ? review?.own : undefined}
-        changeLink={changeLink}
-        versionCount={resolved.mode === "entry" ? resolved.version : undefined}
-        canEdit={canEditHere}
-        canFix={
-          canEditHere &&
-          (currentEntry?.flag === "broken-links" ||
-            Boolean(
-              currentEntry?.flags?.some(({ flag }) => flag === "broken_link"),
-            ))
-        }
-        pin={canShowEntryPin ? recordPin.controls : undefined}
-        canSeeProposed={
-          resolved.mode === "entry" && Boolean(resolved.entry.proposed)
-        }
-        entryActions={(() => {
-          if (!currentEntry || currentEntry.proposed || gone) {
-            return undefined;
-          }
-          const items: { id: string; label: string; disabled?: boolean }[] = [];
-          if (canEditHere && !notKeptVersion && !currentEntry.removed) {
-            const hasBroken =
-              currentEntry.flag === "broken-links" ||
-              Boolean(
-                currentEntry.flags?.some(({ flag }) => flag === "broken_link"),
-              );
-            const hasReviewDue =
-              currentEntry.flag === "review-due" ||
-              Boolean(
-                currentEntry.flags?.some(
-                  ({ flag }) => flag === "review_date_passed",
-                ),
-              );
-            if (currentEntry.canMark === true && (hasBroken || !hasReviewDue)) {
-              items.push({
-                id: "/mark-up-to-date",
-                label: t("web.library.reading.markUpToDate"),
-                disabled: markPending,
-              });
-            }
-            if (!contributor) {
-              items.push({
-                id: "/review-date",
-                label: t("web.library.reading.setReviewDate"),
-              });
-            }
-            if (canRemoveHere) {
-              items.push({
-                id: "/remove",
-                label: t("web.library.client.removeEntry"),
-              });
-            }
-          }
-          if (hasEraseAuthority) {
-            items.push({
-              id: "/erase",
-              label: t("web.library.client.eraseForGood"),
-            });
-          }
-          return items.length ? items : undefined;
-        })()}
-        role={role}
-        liveEntry={!olderVersion && !notKeptVersion && !gone}
-        markPending={markPending}
-        onMarkUpToDate={(entry) => {
-          void handleMarkUpToDate(entry);
-        }}
-        onReviewDate={(entry) => {
-          openReviewDateDialog(entry);
-        }}
-        onNotMeMark={(entry, mark) => {
-          const entryPath = [
-            ...(entry.canonicalPath ?? []),
-            entry.slug ?? entry.id,
-          ].join("/");
-          void startNotMe(entry.id, { kind: "mark", mark }, entryPath).then(
-            (failure) => {
-              if (failure) setReceipt({ tone: "warning", title: failure });
-            },
-          );
-        }}
-        activity={false}
-        empty={isEmpty && !editor}
-        onConnectTool={
-          agents
-            ? () => {
-                router.push(
-                  connectToolAddress(agents, scene.namespace, scene.spaceId),
-                );
-              }
-            : undefined
-        }
-        ruleUse={0}
-        spacePageLayout
-        spaceBanner={spaceBanner}
-        entryEditor={
-          editor ? (
-            inlineConfirmation ? (
-              confirmation
-            ) : (
-              <EntryEditorPage
-                {...scene}
-                webBase={webBase}
-                phone={phone}
-                formId={formId}
-                hue={
-                  levelsAt(
-                    resolved.root,
-                    editor.draft.folderPath ?? resolved.path,
-                  ).at(-1)?.hue
-                }
-                spaceName={spaceName}
-                namesFolder={editor.namesFolder}
-                skipDuplicateCheck={
-                  unansweredMarker !== undefined &&
-                  unansweredMarker === currentPublishMarker
-                }
-                // The phone editor covers the page's own banners.
-                spaceBanner={
-                  phone ? (
-                    <>
-                      {offlineRetry && <OfflineNotice onRetry={offlineRetry} />}
-                      {spaceBanner}
-                    </>
-                  ) : undefined
-                }
-                base={editor.base}
-                draft={editor.draft}
-                // A stale tree holds this entry at its old folder, taking that path.
-                entries={availableEntries.filter(
-                  ({ id }) =>
-                    id !== editor.recordId && id !== editor.replacedRemoved?.id,
-                )}
-                folders={folderOptions}
-                creating={editor.creating}
-                contributor={contributor}
-                blocked={blocked}
-                // TODO(#706): the write actions don't send the file.
-                canAttach={false}
-                canSetReviewDate={false}
-                canMarkRule={false}
-                impact={impact}
-                today={today}
-                conflict={
-                  conflict && {
-                    latest: latestParts(conflict),
-                    who: conflict.who,
-                    date: conflict.date,
-                  }
-                }
-                onResolveConflict={(keep) => {
-                  setEditor((current) => {
-                    if (!current?.pendingConflict) return current;
-                    const { version, conflict } = current.pendingConflict;
-                    return {
-                      ...current,
-                      ...rebaseDraft(
-                        current.draft,
-                        current.base,
-                        latestParts(conflict),
-                        keep,
-                      ),
-                      version,
-                      pendingConflict: undefined,
-                      beforeUsingLatest: keep
-                        ? undefined
-                        : {
-                            base: current.base,
-                            draft: current.draft,
-                            version: current.version,
-                            pendingConflict: { version, conflict },
-                          },
-                    };
-                  });
-                }}
-                onUndoUseLatest={
-                  editor.beforeUsingLatest &&
-                  (() => {
-                    setEditor((current) =>
-                      current?.beforeUsingLatest
-                        ? {
-                            ...current,
-                            ...current.beforeUsingLatest,
-                            beforeUsingLatest: undefined,
-                          }
-                        : current,
-                    );
-                  })
-                }
-                mergedBy={
-                  savedConflict?.merged === undefined
-                    ? undefined
-                    : (savedConflict.conflict.who ?? "")
-                }
-                removed={removedEntry}
-                onKeepAsNew={() => {
-                  setEditor((current) => {
-                    if (!current) return current;
-                    const base: Draft = {
-                      folder: current.draft.folder,
-                      folderPath: current.draft.folderPath,
-                      name: "",
-                      summary: "",
-                      body: "",
-                      rule: false,
-                    };
-                    return {
-                      creating: true,
-                      recordId: "new",
-                      version: 1,
-                      base,
-                      draft: { ...current.draft, rule: false },
-                      replacedRemoved: {
-                        id: current.recordId,
-                        path: current.base.path,
-                      },
-                    };
-                  });
-                  attemptRef.current = undefined;
-                  setUnansweredMarker(undefined);
-                }}
-                onUpdate={(draft) => {
-                  setEditor((current) =>
-                    current
-                      ? { ...current, draft, beforeUsingLatest: undefined }
-                      : current,
-                  );
-                }}
-                folderOf={(id) => folderByEntryId.get(id) ?? rootName}
-                entryHref={(id) => entryUrlById.get(id)}
-                entryLinks={entryLinks}
-                actions={
-                  editorActionsProps && (
-                    <EntryEditorActions {...editorActionsProps} />
-                  )
-                }
-                overlay={phone ? confirmationPresence : undefined}
-                onBack={() =>
-                  editorActionsProps?.onClose(
-                    hasDraftChanges(editor.draft, editor.base),
-                  )
-                }
-                onDialog={(nextDialog) => {
-                  if (publishingRef.current) return;
-                  if (nextDialog === "publish" && blocked) return;
-                  if (
-                    nextDialog === "discard" &&
-                    !hasDraftChanges(editor.draft, editor.base)
-                  ) {
-                    setEditor(undefined);
-                    return;
-                  }
-                  if (nextDialog === "publish") {
-                    setPublishOutcome(undefined);
-                    setPublishProposalKey(undefined);
-                  }
-                  setDialog(nextDialog);
-                }}
+        </>
+      ) : (
+        <>
+          {currentEntry && (
+            <Opening
+              namespace={scene.namespaceId}
+              space={scene.spaceId}
+              object={{ kind: "knowledge", id: currentEntry.id }}
+              request={review?.focusedRequestId}
+            />
+          )}
+          {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
+          {review?.focusedRequestId ? (
+            <RecentVisit
+              kind="request"
+              id={review.focusedRequestId}
+              spaceId={scene.spaceId}
+            />
+          ) : (
+            currentEntry &&
+            !currentEntry.removed && (
+              <RecentVisit
+                kind="knowledge"
+                id={currentEntry.id}
+                spaceId={scene.spaceId}
+                folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
               />
             )
-          ) : undefined
-        }
-        entryHistory={
-          resolved.mode === "history" && entryHref ? (
-            <>
-              {inlineConfirmation && confirmation}
-              <EntryHistory
-                {...scene}
-                webBase={webBase}
-                hue={
-                  levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
-                }
-                initialStep={resolved.hasVersionQuery ? "detail" : undefined}
-                entry={resolved.entry}
-                versions={resolved.versions}
-                currentVersion={resolved.currentVersion}
-                selected={resolved.selected}
-                phone={phone}
-                canRestore={canWrite}
-                asProposal={contributor}
-                canErase={hasEraseAuthority}
-                eraseDisabled={false}
-                canVoid={(version) => Boolean(version.mayTakeBack)}
-                disabled={!canWrite || inlineConfirmation}
-                entryLinks={entryLinks}
-                onSelect={(version) => {
-                  const base = `${entryHref}/history`;
-                  navigate(
-                    !phone && version === resolved.currentVersion
-                      ? base
-                      : `${base}?r=${String(version)}`,
-                  );
-                }}
-                onBack={() => {
-                  navigate(entryHref);
-                }}
-                onDialog={handleHistoryDialog}
-              />
-            </>
-          ) : undefined
-        }
-        onLocation={handleLocation}
-        onQuery={onQuery}
-        onAction={handleAction}
-        onReview={openReview}
-        onFix={() => {
-          handleAction("/edit");
-        }}
-      />
-      {focusNode &&
-        (phone ? (
-          focusNode
-        ) : (
-          <Drawer
-            side="end"
-            open
-            onOpenChange={(open) => {
-              if (!open) navigate(currentUrlPath);
+          )}
+          {focusedWaiting && (
+            <OpenedSignal
+              namespace={scene.namespaceId}
+              request={focusedWaiting}
+            />
+          )}
+          <KnowledgeView
+            {...scene}
+            webBase={webBase}
+            spaceName={spaceName}
+            root={resolved.root}
+            edge={closed ? "readonly" : undefined}
+            focusStore={focusStore}
+            personalContext={
+              personalContext && contextSource
+                ? { ...personalContext, source: contextSource }
+                : undefined
+            }
+            location={{
+              path: resolved.path,
+              entryId: currentEntry?.id,
+              order,
             }}
-          >
-            <DrawerBackdrop />
-            <DrawerContent
-              className={css.focusDrawer}
-              initialFocus="[data-review-heading]"
-            >
-              <header className={css.focusHeader}>
-                <DrawerTitle>{t("web.library.client.review")}</DrawerTitle>
-                <IconButton
-                  icon={X}
-                  label={t("web.library.client.close")}
-                  onClick={() => {
-                    navigate(currentUrlPath);
-                  }}
-                />
-              </header>
-              <div className={css.focusBody}>
-                {receipt?.forProposal && (
-                  <Notice role="status" tone={receipt.tone}>
-                    {receipt.title}
-                    {receipt.detail ? ` · ${receipt.detail}` : ""}
-                  </Notice>
-                )}
-                <OutcomeLine outcome={focusOutcome} />
-                {focusNode}
-              </div>
-            </DrawerContent>
-          </Drawer>
-        ))}
+            query={query}
+            search={search}
+            phone={phone}
+            canReview={canWrite && Boolean(review)}
+            waiting={resolved.mode === "entry" ? undefined : review?.waiting}
+            waitingActor={waitingChanges?.actor}
+            own={canWrite ? review?.own : undefined}
+            changeLink={changeLink}
+            versionCount={
+              resolved.mode === "entry" ? resolved.version : undefined
+            }
+            canEdit={canEditHere}
+            canFix={
+              canEditHere &&
+              (currentEntry?.flag === "broken-links" ||
+                Boolean(
+                  currentEntry?.flags?.some(
+                    ({ flag }) => flag === "broken_link",
+                  ),
+                ))
+            }
+            pin={canShowEntryPin ? recordPin.controls : undefined}
+            canSeeProposed={
+              resolved.mode === "entry" && Boolean(resolved.entry.proposed)
+            }
+            entryActions={(() => {
+              if (!currentEntry || currentEntry.proposed || gone) {
+                return undefined;
+              }
+              const items: { id: string; label: string; disabled?: boolean }[] =
+                [];
+              if (canEditHere && !notKeptVersion && !currentEntry.removed) {
+                const hasBroken =
+                  currentEntry.flag === "broken-links" ||
+                  Boolean(
+                    currentEntry.flags?.some(
+                      ({ flag }) => flag === "broken_link",
+                    ),
+                  );
+                const hasReviewDue =
+                  currentEntry.flag === "review-due" ||
+                  Boolean(
+                    currentEntry.flags?.some(
+                      ({ flag }) => flag === "review_date_passed",
+                    ),
+                  );
+                if (
+                  currentEntry.canMark === true &&
+                  (hasBroken || !hasReviewDue)
+                ) {
+                  items.push({
+                    id: "/mark-up-to-date",
+                    label: t("web.library.reading.markUpToDate"),
+                    disabled: markPending,
+                  });
+                }
+                if (!contributor) {
+                  items.push({
+                    id: "/review-date",
+                    label: t("web.library.reading.setReviewDate"),
+                  });
+                }
+                if (canRemoveHere) {
+                  items.push({
+                    id: "/remove",
+                    label: t("web.library.client.removeEntry"),
+                  });
+                }
+              }
+              if (hasEraseAuthority) {
+                items.push({
+                  id: "/erase",
+                  label: t("web.library.client.eraseForGood"),
+                });
+              }
+              return items.length ? items : undefined;
+            })()}
+            role={role}
+            liveEntry={!olderVersion && !notKeptVersion && !gone}
+            markPending={markPending}
+            onMarkUpToDate={(entry) => {
+              void handleMarkUpToDate(entry);
+            }}
+            onReviewDate={(entry) => {
+              openReviewDateDialog(entry);
+            }}
+            onNotMeMark={(entry, mark) => {
+              const entryPath = [
+                ...(entry.canonicalPath ?? []),
+                entry.slug ?? entry.id,
+              ].join("/");
+              void startNotMe(entry.id, { kind: "mark", mark }, entryPath).then(
+                (failure) => {
+                  if (failure) setReceipt({ tone: "warning", title: failure });
+                },
+              );
+            }}
+            activity={false}
+            empty={isEmpty && !editor}
+            onConnectTool={
+              agents
+                ? () => {
+                    router.push(
+                      connectToolAddress(
+                        agents,
+                        scene.namespace,
+                        scene.spaceId,
+                      ),
+                    );
+                  }
+                : undefined
+            }
+            ruleUse={0}
+            spacePageLayout
+            spaceBanner={spaceBanner}
+            entryEditor={
+              editor ? (
+                inlineConfirmation ? (
+                  confirmation
+                ) : (
+                  <EntryEditorPage
+                    {...scene}
+                    webBase={webBase}
+                    phone={phone}
+                    formId={formId}
+                    hue={
+                      levelsAt(
+                        resolved.root,
+                        editor.draft.folderPath ?? resolved.path,
+                      ).at(-1)?.hue
+                    }
+                    spaceName={spaceName}
+                    namesFolder={editor.namesFolder}
+                    skipDuplicateCheck={
+                      unansweredMarker !== undefined &&
+                      unansweredMarker === currentPublishMarker
+                    }
+                    // The phone editor covers the page's own banners.
+                    spaceBanner={
+                      phone ? (
+                        <>
+                          {offlineRetry && (
+                            <OfflineNotice onRetry={offlineRetry} />
+                          )}
+                          {spaceBanner}
+                        </>
+                      ) : undefined
+                    }
+                    base={editor.base}
+                    draft={editor.draft}
+                    // A stale tree holds this entry at its old folder, taking that path.
+                    entries={availableEntries.filter(
+                      ({ id }) =>
+                        id !== editor.recordId &&
+                        id !== editor.replacedRemoved?.id,
+                    )}
+                    folders={folderOptions}
+                    creating={editor.creating}
+                    contributor={contributor}
+                    blocked={blocked}
+                    // TODO(#706): the write actions don't send the file.
+                    canAttach={false}
+                    canSetReviewDate={false}
+                    canMarkRule={false}
+                    impact={impact}
+                    today={today}
+                    conflict={
+                      conflict && {
+                        latest: latestParts(conflict),
+                        who: conflict.who,
+                        date: conflict.date,
+                      }
+                    }
+                    onResolveConflict={(keep) => {
+                      setEditor((current) => {
+                        if (!current?.pendingConflict) return current;
+                        const { version, conflict } = current.pendingConflict;
+                        return {
+                          ...current,
+                          ...rebaseDraft(
+                            current.draft,
+                            current.base,
+                            latestParts(conflict),
+                            keep,
+                          ),
+                          version,
+                          pendingConflict: undefined,
+                          beforeUsingLatest: keep
+                            ? undefined
+                            : {
+                                base: current.base,
+                                draft: current.draft,
+                                version: current.version,
+                                pendingConflict: { version, conflict },
+                              },
+                        };
+                      });
+                    }}
+                    onUndoUseLatest={
+                      editor.beforeUsingLatest &&
+                      (() => {
+                        setEditor((current) =>
+                          current?.beforeUsingLatest
+                            ? {
+                                ...current,
+                                ...current.beforeUsingLatest,
+                                beforeUsingLatest: undefined,
+                              }
+                            : current,
+                        );
+                      })
+                    }
+                    mergedBy={
+                      savedConflict?.merged === undefined
+                        ? undefined
+                        : (savedConflict.conflict.who ?? "")
+                    }
+                    removed={removedEntry}
+                    onKeepAsNew={() => {
+                      setEditor((current) => {
+                        if (!current) return current;
+                        const base: Draft = {
+                          folder: current.draft.folder,
+                          folderPath: current.draft.folderPath,
+                          name: "",
+                          summary: "",
+                          body: "",
+                          rule: false,
+                        };
+                        return {
+                          creating: true,
+                          recordId: "new",
+                          version: 1,
+                          base,
+                          draft: { ...current.draft, rule: false },
+                          replacedRemoved: {
+                            id: current.recordId,
+                            path: current.base.path,
+                          },
+                        };
+                      });
+                      attemptRef.current = undefined;
+                      setUnansweredMarker(undefined);
+                    }}
+                    onUpdate={(draft) => {
+                      setEditor((current) =>
+                        current
+                          ? { ...current, draft, beforeUsingLatest: undefined }
+                          : current,
+                      );
+                    }}
+                    folderOf={(id) => folderByEntryId.get(id) ?? rootName}
+                    entryHref={(id) => entryUrlById.get(id)}
+                    entryLinks={entryLinks}
+                    actions={
+                      editorActionsProps && (
+                        <EntryEditorActions {...editorActionsProps} />
+                      )
+                    }
+                    overlay={phone ? confirmationPresence : undefined}
+                    onBack={() =>
+                      editorActionsProps?.onClose(
+                        hasDraftChanges(editor.draft, editor.base),
+                      )
+                    }
+                    onDialog={(nextDialog) => {
+                      if (publishingRef.current) return;
+                      if (nextDialog === "publish" && blocked) return;
+                      if (
+                        nextDialog === "discard" &&
+                        !hasDraftChanges(editor.draft, editor.base)
+                      ) {
+                        setEditor(undefined);
+                        return;
+                      }
+                      if (nextDialog === "publish") {
+                        setPublishOutcome(undefined);
+                        setPublishProposalKey(undefined);
+                      }
+                      setDialog(nextDialog);
+                    }}
+                  />
+                )
+              ) : undefined
+            }
+            entryHistory={
+              resolved.mode === "history" && entryHref ? (
+                <>
+                  {inlineConfirmation && confirmation}
+                  <EntryHistory
+                    {...scene}
+                    webBase={webBase}
+                    hue={
+                      levelsAt(resolved.root, resolved.path).at(-1)?.hue ??
+                      "rules"
+                    }
+                    initialStep={
+                      resolved.hasVersionQuery ? "detail" : undefined
+                    }
+                    entry={resolved.entry}
+                    versions={resolved.versions}
+                    currentVersion={resolved.currentVersion}
+                    selected={resolved.selected}
+                    phone={phone}
+                    canRestore={canWrite}
+                    asProposal={contributor}
+                    canErase={hasEraseAuthority}
+                    eraseDisabled={false}
+                    canVoid={(version) => Boolean(version.mayTakeBack)}
+                    disabled={!canWrite || inlineConfirmation}
+                    entryLinks={entryLinks}
+                    onSelect={(version) => {
+                      const base = `${entryHref}/history`;
+                      navigate(
+                        !phone && version === resolved.currentVersion
+                          ? base
+                          : `${base}?r=${String(version)}`,
+                      );
+                    }}
+                    onBack={() => {
+                      navigate(entryHref);
+                    }}
+                    onDialog={handleHistoryDialog}
+                  />
+                </>
+              ) : undefined
+            }
+            onLocation={handleLocation}
+            onQuery={onQuery}
+            onAction={handleAction}
+            onReview={openReview}
+            onFix={() => {
+              handleAction("/edit");
+            }}
+          />
+          {focusNode &&
+            (phone ? (
+              focusNode
+            ) : (
+              <Drawer
+                side="end"
+                open
+                onOpenChange={(open) => {
+                  if (!open) navigate(currentUrlPath);
+                }}
+              >
+                <DrawerBackdrop />
+                <DrawerContent
+                  className={css.focusDrawer}
+                  initialFocus="[data-review-heading]"
+                >
+                  <header className={css.focusHeader}>
+                    <DrawerTitle>{t("web.library.client.review")}</DrawerTitle>
+                    <IconButton
+                      icon={X}
+                      label={t("web.library.client.close")}
+                      onClick={() => {
+                        navigate(currentUrlPath);
+                      }}
+                    />
+                  </header>
+                  <div className={css.focusBody}>
+                    {receipt?.forProposal && (
+                      <Notice role="status" tone={receipt.tone}>
+                        {receipt.title}
+                        {receipt.detail ? ` · ${receipt.detail}` : ""}
+                      </Notice>
+                    )}
+                    <OutcomeLine outcome={focusOutcome} />
+                    {focusNode}
+                  </div>
+                </DrawerContent>
+              </Drawer>
+            ))}
+        </>
+      )}
       {!(phone && editor) && confirmationPresence}
-      {reviewDateDialog && (
+      {!goneView && reviewDateDialog && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -3711,8 +3727,8 @@ function KnowledgeWorkspace({
           </DialogContent>
         </Dialog>
       )}
-      {notMeDialog}
-      {recordPin.toaster}
+      {!goneView && notMeDialog}
+      {!goneView && recordPin.toaster}
     </>
   );
 }

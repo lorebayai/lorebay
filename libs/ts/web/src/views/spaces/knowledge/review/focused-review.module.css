@@ -68,7 +68,16 @@
   justify-self: start;
 }
 
-.review[data-phone] .completedAction > button {
+.review[data-phone] .changeEraseAction {
+  justify-self: stretch;
+}
+
+.review[data-phone] .changeEraseAction > button {
+  inline-size: 100%;
+}
+
+.review[data-phone] .completedAction > button,
+.sheetFoot .completedAction > button {
   inline-size: 100%;
 }
 
@@ -278,6 +287,8 @@
 }
 
 .sheetFoot {
+  display: grid;
+  gap: var(--space-xs);
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }

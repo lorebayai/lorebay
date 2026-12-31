@@ -1766,6 +1766,9 @@ export function FocusedReview({
           {changes.map((change) => {
             const summary = summaryRevision(change);
             const decision = decisions[change.id];
+            const changeAction = !single
+              ? renderChangeAction?.(change)
+              : undefined;
             return (
               <Fragment key={change.id}>
                 {withdrawal && (
@@ -1829,10 +1832,8 @@ export function FocusedReview({
                   </p>
                 ) : null}
                 {!proposal.rationale && quoted(change.rationale)}
-                {!single && renderChangeAction && (
-                  <div className={css.changeEraseAction}>
-                    {renderChangeAction(change)}
-                  </div>
+                {changeAction && (
+                  <div className={css.changeEraseAction}>{changeAction}</div>
                 )}
               </Fragment>
             );
@@ -2073,50 +2074,56 @@ export function FocusedReview({
             setForm(null);
           }}
         >
-          {changes.map((change) => (
-            <AccordionItem key={change.id} value={change.id}>
-              <AccordionHeader>
-                <AccordionTrigger
-                  className={css.changeTrigger}
-                  ref={(button) => {
-                    if (button) itemTriggers.current.set(change.id, button);
-                    else itemTriggers.current.delete(change.id);
-                  }}
-                >
-                  <ChangeRowLabel change={change} status={statusFor(change)} />
-                </AccordionTrigger>
-              </AccordionHeader>
-              <AccordionPanel className={css.changePanel}>
-                {open === change.id && (
-                  <div className={css.article}>
-                    <ChangeEvidence
-                      context={context}
-                      proposal={proposal}
+          {changes.map((change) => {
+            const changeAction = renderChangeAction?.(change);
+            return (
+              <AccordionItem key={change.id} value={change.id}>
+                <AccordionHeader>
+                  <AccordionTrigger
+                    className={css.changeTrigger}
+                    ref={(button) => {
+                      if (button) itemTriggers.current.set(change.id, button);
+                      else itemTriggers.current.delete(change.id);
+                    }}
+                  >
+                    <ChangeRowLabel
                       change={change}
-                      kindLine={kindLineFor(change)}
-                      impact={impactFor(change)}
-                      pending={pendingIds.has(change.id)}
-                      textKey={changeKeys[change.id]}
-                      markRule
-                      layout={phone ? "inline" : layout}
-                      why={proposal.rationale ? undefined : change.rationale}
-                      detailsOpen={opening.preview}
-                      decisions={decisions}
-                      drafts={ruleDrafts}
-                      links={links}
-                      onViewed={markViewed}
+                      status={statusFor(change)}
                     />
-                    {changeFoot(change)}
-                    {renderChangeAction && (
-                      <div className={css.changeEraseAction}>
-                        {renderChangeAction(change)}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </AccordionPanel>
-            </AccordionItem>
-          ))}
+                  </AccordionTrigger>
+                </AccordionHeader>
+                <AccordionPanel className={css.changePanel}>
+                  {open === change.id && (
+                    <div className={css.article}>
+                      <ChangeEvidence
+                        context={context}
+                        proposal={proposal}
+                        change={change}
+                        kindLine={kindLineFor(change)}
+                        impact={impactFor(change)}
+                        pending={pendingIds.has(change.id)}
+                        textKey={changeKeys[change.id]}
+                        markRule
+                        layout={phone ? "inline" : layout}
+                        why={proposal.rationale ? undefined : change.rationale}
+                        detailsOpen={opening.preview}
+                        decisions={decisions}
+                        drafts={ruleDrafts}
+                        links={links}
+                        onViewed={markViewed}
+                      />
+                      {changeFoot(change)}
+                      {changeAction && (
+                        <div className={css.changeEraseAction}>
+                          {changeAction}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </AccordionPanel>
+              </AccordionItem>
+            );
+          })}
         </Accordion>
       </>
     </>,
