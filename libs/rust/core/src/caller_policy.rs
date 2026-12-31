@@ -432,6 +432,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::WithdrawReport
             | WriteOperation::MarkInboxRead
             | WriteOperation::MarkSeen
+            | WriteOperation::AddMute
+            | WriteOperation::RemoveMute
             | WriteOperation::AddHomeOpen
             | WriteOperation::ChangeHomeLayout
             | WriteOperation::ChangeViewChoice

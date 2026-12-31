@@ -266,7 +266,10 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::WithdrawReport
         | WriteOperation::WithdrawRequest
         | WriteOperation::WithdrawSuggestion => false,
-        WriteOperation::CreateSpace | WriteOperation::JoinSpace => true,
+        WriteOperation::AddMute
+        | WriteOperation::CreateSpace
+        | WriteOperation::JoinSpace
+        | WriteOperation::RemoveMute => true,
     };
     if token.can == TokenGrant::Read {
         return Err(refusal(

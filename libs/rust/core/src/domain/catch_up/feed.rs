@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
+use super::mutes::ActiveMutes;
 use crate::domain::goals::{GoalHealthValue, GoalState};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::stored::require_stored_id;
@@ -77,7 +79,11 @@ pub enum FeedError {
     #[error("{}", .1.english())]
     Invalid(&'static str, Message),
     #[error("{}", self.message().english())]
+    MutesUnsupported,
+    #[error("{}", self.message().english())]
     NotFound,
+    #[error("{}", self.message().english())]
+    PersonOnly(Option<String>),
     #[error("{}", self.message().english())]
     SeenStateUnsupported,
     #[error(transparent)]
@@ -86,6 +92,8 @@ pub enum FeedError {
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
     Timeout,
+    #[error("{}", self.message().english())]
+    TooManyMutes { count: usize, namespace: String },
 }
 
 impl FeedError {
@@ -94,13 +102,26 @@ impl FeedError {
             Self::BrowserOnly(detail) | Self::Invalid(_, detail) => detail.clone(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::MutesUnsupported => message!(messages, "core-server-feature-unsupported-mutes"),
             Self::NotFound => message!(messages, "core-not-found-generic-feed"),
+            Self::PersonOnly(Some(sponsor)) => message!(
+                messages,
+                "core-caller-person-only-feed",
+                sponsor = MessageValue::Text(sponsor.clone())
+            ),
+            Self::PersonOnly(None) => message!(messages, "core-caller-person-only-feed-generic"),
             Self::SeenStateUnsupported => {
                 message!(messages, "core-server-feature-unsupported-seen-state")
             }
             Self::Space(error) => error.message(),
             Self::Tenant(error) => error.message(),
             Self::Timeout => message!(messages, "core-server-timeout-seen-mark"),
+            Self::TooManyMutes { count, namespace } => message!(
+                messages,
+                "mutes-too-many",
+                count = MessageValue::Count(i64::try_from(*count).unwrap_or(i64::MAX)),
+                namespace = MessageValue::Text(namespace.clone())
+            ),
         }
     }
 }
@@ -456,7 +477,18 @@ pub async fn list_feed(
             )
             .await?;
             access.shared_channel = is_shared_channel(state, handle.transaction(), caller).await?;
-            let spaces = access.spaces(&filters, LIST_FEED, None).await?;
+            let mut spaces = access.spaces(&filters, LIST_FEED, None).await?;
+            if !caller.is_agent()
+                && !filters.include_muted
+                && let Some(mutes) =
+                    ActiveMutes::load(handle.transaction(), caller, access.tenant, true)
+                        .await?
+                        .map(Arc::new)
+            {
+                for space in &mut spaces {
+                    space.mutes = Some(mutes.clone());
+                }
+            }
             let resolved_space = filters.space.as_ref().and_then(|_| spaces.first());
             let space = resolved_space.map(|space| space.identity.clone());
             // Bind cursors to resolved IDs and effective audience, never mutable slugs or keys.
@@ -654,6 +686,7 @@ mod cursor_tests {
             requests: true,
             joined_at: None,
             goal: Some(goal_id),
+            mutes: None,
         };
         let by_key = FeedFilters {
             space: Some("alpha".into()),

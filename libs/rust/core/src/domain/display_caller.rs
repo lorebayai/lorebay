@@ -81,7 +81,11 @@ where
 }
 
 /// Raises the account's display revision and hints its other devices.
-pub(super) async fn hint_display_account(write: &Write<'_>, account: Uuid) -> anyhow::Result<()> {
+pub(super) async fn hint_display_account(
+    write: &Write<'_>,
+    account: Uuid,
+    kinds: &[&str],
+) -> anyhow::Result<()> {
     let (state, tx) = (write.state(), write.transaction());
     let revision = state
         .display_accounts()
@@ -92,7 +96,7 @@ pub(super) async fn hint_display_account(write: &Write<'_>, account: Uuid) -> an
             scope: Scope::Account {
                 account_id: account,
             },
-            kinds: ["display".into()].into(),
+            kinds: kinds.iter().map(|&kind| kind.into()).collect(),
         }
         .with_display_revision(revision);
         bus.publish(tx, &[hint]).await?;

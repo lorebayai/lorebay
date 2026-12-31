@@ -366,6 +366,8 @@ pub(crate) fn core_surfaces(path: &str, method: &str) -> &'static [&'static str]
         "/v1/namespaces/{namespace}/since-you-looked"
         | "/v1/namespaces/{namespace}/mark-seen"
         | "/v1/namespaces/{namespace}/spaces/{space}/mark-seen" => &["web_api", "seen_state"],
+        "/v1/namespaces/{namespace}/feed/mutes"
+        | "/v1/namespaces/{namespace}/feed/mutes/{mute}" => &["web_api", "mutes"],
         "/v1/namespaces/{namespace}/figures/{figure}"
         | "/v1/namespaces/{namespace}/figures/agent-spend" => &["web_api", "figures"],
         "/v1/namespaces/{namespace}/figures/returned-failed"

@@ -11,9 +11,9 @@ use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE, confirm_email_change_route};
 use lorebay_core::{
-    FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE,
-    PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
-    STEP_UP_SURFACE,
+    FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE, MUTES_SURFACE, OVERVIEW_SURFACE,
+    PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
+    SEEN_STATE_SURFACE, STEP_UP_SURFACE,
 };
 use lorebay_http::{
     AdmissionCount, Config, HttpSettings, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse,
@@ -511,10 +511,15 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     v1
 }
 
+fn gate_mutes(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    gate(router, state, MUTES_SURFACE, Some(WEB_API_SURFACE))
+}
+
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut bounded = lorebay_auth::routes()
         .merge(lorebay_web_api::routes(&state.request_sizes))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
+        .merge(gate_mutes(lorebay_web_api::mute_routes(), state))
         .merge(cli_step_routes(state))
         .merge(server_account_routes(state))
         .merge(search_routes(state))

@@ -2,6 +2,7 @@ use std::cmp::{Reverse, max};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::iter::once;
 use std::slice::from_ref;
+use std::sync::Arc;
 use std::vec::IntoIter;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +19,7 @@ use super::feed::{
     FeedError, FeedFilters, FeedIdentity, FeedKey, FeedPageRequest, LIST_FEED, check_people_filters,
 };
 use super::grouping::LIVE_INSTANCE;
+use super::mutes::ActiveMutes;
 use super::seen_reads::{OPERATION, Reader, Scan};
 use crate::domain::space_access::{
     SpaceAccessError, check_caller_namespace, role_in_space, tenant_space,
@@ -49,6 +51,7 @@ pub(super) struct FeedSpace {
     pub requests: bool,
     pub joined_at: Option<DateTimeWithTimeZone>,
     pub goal: Option<Uuid>,
+    pub mutes: Option<Arc<ActiveMutes>>,
 }
 
 pub(super) async fn check_feed_policy(
@@ -273,6 +276,7 @@ impl FeedAccess<'_> {
             requests: !self.shared_channel,
             joined_at,
             goal: None,
+            mutes: None,
         }))
     }
 }
@@ -718,7 +722,43 @@ pub(super) fn readable_changes(
     if spaces.iter().all(|space| space.requests) {
         allowed = allowed.add(request_change());
     }
-    query.filter(allowed)
+    let query = query.filter(allowed);
+    if let Some(mutes) = spaces.first().and_then(|space| space.mutes.as_deref())
+        && let Some(condition) = mutes_condition(mutes)
+    {
+        return query.filter(condition);
+    }
+    query
+}
+
+fn mutes_condition(mutes: &ActiveMutes) -> Option<Cond> {
+    if mutes.agents.is_empty() && mutes.goals.is_empty() {
+        return None;
+    }
+    let mut muted = Cond::any();
+    if !mutes.agents.is_empty() {
+        muted = muted.add(
+            C::ActorAgentId
+                .is_not_null()
+                .and(C::ActorAgentId.is_in(mutes.agents.iter().copied())),
+        );
+    }
+    if !mutes.goals.is_empty() {
+        muted = muted.add(
+            C::GoalId
+                .is_not_null()
+                .and(C::GoalId.is_in(mutes.goals.iter().copied())),
+        );
+    }
+    Some(if mutes.waiting_requests.is_empty() {
+        Cond::all().add(muted.not())
+    } else {
+        let waiting = Cond::all()
+            .add(C::Kind.eq("answers"))
+            .add(C::RequestId.is_not_null())
+            .add(C::RequestId.is_in(mutes.waiting_requests.iter().copied()));
+        Cond::any().add(muted.not()).add(waiting)
+    })
 }
 
 impl Reader<'_> {

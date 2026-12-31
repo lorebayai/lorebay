@@ -472,7 +472,7 @@ impl Actor {
         scopes: Vec<ErasureScope>,
     ) -> Result<(), HomeError> {
         self.guard(write.transaction(), scopes).await?;
-        hint_display_account(write, self.account).await?;
+        hint_display_account(write, self.account, &["display"]).await?;
         write.finish_without_record();
         Ok(())
     }

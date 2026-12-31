@@ -354,6 +354,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
+        | AddMute
+        | RemoveMute
         | AddHomeOpen
         | ChangeHomeLayout
         | ChangeViewChoice
@@ -565,6 +567,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AddRenditions
         | MarkInboxRead
         | MarkSeen
+        | AddMute
+        | RemoveMute
         | AddHomeOpen
         | ChangeHomeLayout
         | ChangeViewChoice

@@ -4222,3 +4222,696 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
     let dep_filtered = find_line(&filtered.items, |l| l.text.contains("G-1"));
     assert_eq!(dep_filtered.changes, goal_dep.changes);
 }
+
+async fn mute_databases(run: impl AsyncFn(&Fixture)) {
+    with_postgres(async |fixture| run(fixture).await).await;
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+}
+
+fn mutes_state(f: &Fixture, feed_mutes: usize) -> LibraryState {
+    let mut core = lorebay_core::Settings::default();
+    core.spaces.feed_mutes = feed_mutes;
+    f.state_with(Gates {
+        seen_state: true,
+        surfaces: vec![lorebay_core::MUTES_SURFACE],
+        core: Some(core),
+        ..Gates::default()
+    })
+}
+
+fn mute_person(f: &Fixture) -> Caller {
+    Caller {
+        account_id: Some(Uuid::now_v7().to_string()),
+        ..f.person.clone()
+    }
+}
+
+async fn add_mute_row(
+    state: &LibraryState,
+    caller: &Caller,
+    agent: Option<Uuid>,
+    goal: Option<Uuid>,
+) -> Result<(bool, lorebay_core::FeedMute), FeedError> {
+    state
+        .run_write(async |w| {
+            lorebay_core::add_mute(w, caller, SPACE, lorebay_core::MuteInput { agent, goal }).await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn mutes_add_repeat_limit_cursor_validation_and_tombstone_exclusion() {
+    mute_databases(async |f| {
+        let state = mutes_state(f, 3);
+        let person = mute_person(f);
+        let (agents, goals) = seed_mute_limit_fixture(f).await;
+        assert_mute_validation_and_surface(f, &state, &person, &agents[0], goals[0].id).await;
+        let ids = assert_mute_add_repeat_and_limit(&person, &state, &agents, &goals).await;
+        assert_mute_paging_tombstone_and_remove(f, &state, &person, &agents, &ids).await;
+    })
+    .await;
+}
+
+async fn seed_mute_limit_fixture(f: &Fixture) -> ([Caller; 3], [lorebay_core::Goal; 2]) {
+    f.space().await;
+    let a1 = f.agent_named(&f.person, "agent-a").await;
+    let a2 = f.agent_named(&f.person, "agent-b").await;
+    let a3 = f.agent_named(&f.person, "agent-c").await;
+    f.state
+        .run_write(async |w| super::helpers::new_space(w, &f.person, "sales").await)
+        .await
+        .unwrap();
+    let g1 = f
+        .state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, super::goals::input()).await)
+        .await
+        .unwrap();
+    let g2 = f
+        .state
+        .run_write(async |w| set_goal(w, &f.person, "sales", super::goals::input()).await)
+        .await
+        .unwrap();
+    ([a1, a2, a3], [g1, g2])
+}
+
+async fn assert_mute_validation_and_surface(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    agent: &Caller,
+    goal_id: Uuid,
+) {
+    let err = lorebay_core::list_mutes(&f.state, person, SPACE, FeedPosition::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FeedError::MutesUnsupported));
+    let person_only = lorebay_core::list_mutes(state, agent, SPACE, FeedPosition::default())
+        .await
+        .unwrap_err();
+    assert!(matches!(person_only, FeedError::PersonOnly { .. }));
+    let both = add_mute_row(state, person, agent.agent_id(), Some(goal_id))
+        .await
+        .unwrap_err();
+    assert!(matches!(both, FeedError::Invalid("target", _)));
+    let missing = add_mute_row(state, person, Some(Uuid::now_v7()), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(missing, FeedError::NotFound));
+}
+
+async fn assert_mute_add_repeat_and_limit(
+    person: &Caller,
+    state: &LibraryState,
+    agents: &[Caller; 3],
+    goals: &[lorebay_core::Goal; 2],
+) -> [Uuid; 3] {
+    let (created_a, mute_a) = add_mute_row(state, person, agents[0].agent_id(), None)
+        .await
+        .unwrap();
+    assert!(created_a);
+    let (repeat_a, mute_a_repeat) = add_mute_row(state, person, agents[0].agent_id(), None)
+        .await
+        .unwrap();
+    assert!(!repeat_a);
+    assert_eq!(mute_a_repeat.id, mute_a.id);
+    let (_, mute_team) = add_mute_row(state, person, None, Some(goals[0].id))
+        .await
+        .unwrap();
+    let (_, mute_sales) = add_mute_row(state, person, None, Some(goals[1].id))
+        .await
+        .unwrap();
+    let too_many = add_mute_row(state, person, agents[1].agent_id(), None)
+        .await
+        .unwrap_err();
+    assert!(matches!(too_many, FeedError::TooManyMutes { count: 3, .. }));
+    [mute_a.id, mute_team.id, mute_sales.id]
+}
+
+async fn assert_mute_paging_tombstone_and_remove(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    agents: &[Caller; 3],
+    ids: &[Uuid; 3],
+) {
+    let p1 = lorebay_core::list_mutes(
+        state,
+        person,
+        SPACE,
+        FeedPosition {
+            limit: Some(2),
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(p1.items.len(), 2);
+    let p2 = lorebay_core::list_mutes(
+        state,
+        person,
+        SPACE,
+        FeedPosition {
+            limit: Some(2),
+            cursor: p1.next_cursor,
+            ..FeedPosition::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2.items.len(), 1);
+    assert!(p2.next_cursor.is_none());
+    assert_eq!(
+        lorebay_core::replay_mute(state, person, SPACE, ids[1])
+            .await
+            .unwrap()
+            .id,
+        ids[1]
+    );
+    assert_mute_tombstone_exclusion(
+        f,
+        state,
+        person,
+        agents[0].agent_id().unwrap(),
+        agents[2].agent_id(),
+    )
+    .await;
+    assert_mute_removal(f, state, person, ids[2]).await;
+}
+
+async fn assert_mute_tombstone_exclusion(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    erased_agent: Uuid,
+    replacement_agent: Option<Uuid>,
+) {
+    let base_only = lorebay_storage::ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let tombstone = Erasure {
+        scope: ErasureScope {
+            kind: ScopeKind::Record,
+            id: erased_agent,
+        },
+        tenant_id: Some(uid(&person.tenant_id)),
+        space_id: None,
+        cause: ErasureCause::Erasure,
+        class: PurgeClass::Hour,
+    };
+    f.runtime
+        .write(async |tx| erase(tx, &base_only, &[tombstone], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        lorebay_core::list_mutes(state, person, SPACE, FeedPosition::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        add_mute_row(state, person, replacement_agent, None)
+            .await
+            .unwrap()
+            .0
+    );
+}
+
+async fn assert_mute_removal(f: &Fixture, state: &LibraryState, person: &Caller, mute_id: Uuid) {
+    let mut other = other_tenant(f).await;
+    other.account_id = Some(Uuid::now_v7().to_string());
+    let id = mute_id.to_string();
+    let wrong_person = state
+        .run_write(async |w| lorebay_core::remove_mute(w, &other, &other.tenant_id, &id).await)
+        .await
+        .unwrap_err();
+    assert!(matches!(wrong_person, FeedError::NotFound));
+    state
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id).await)
+        .await
+        .unwrap();
+    let again = state
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id).await)
+        .await
+        .unwrap_err();
+    assert!(matches!(again, FeedError::NotFound));
+}
+
+#[tokio::test]
+async fn postgres_concurrent_mutes_serialize_per_person_limit() {
+    use sea_orm::sea_query::{Func, Query};
+    use sea_orm::{ConnectionTrait, TransactionTrait};
+
+    with_postgres(async |f| {
+        f.space().await;
+        let agent_a = f.agent_named(&f.person, "conc-a").await;
+        let agent_b = f.agent_named(&f.person, "conc-b").await;
+        let state = mutes_state(f, 1);
+
+        let hash =
+            lorebay_types::sha256_hex(&format!("{}/{}", f.person.tenant_id, f.person.person_id));
+        let key = i32::from_be_bytes(u32::from_str_radix(&hash[..8], 16).unwrap().to_be_bytes());
+        let held = f.database.begin().await.unwrap();
+        held.execute(
+            Query::select().expr(
+                Func::cust(Alias::new("pg_advisory_xact_lock"))
+                    .arg(1_953_719_668_i32)
+                    .arg(key),
+            ),
+        )
+        .await
+        .unwrap();
+
+        let person = mute_person(f);
+        let add_a = add_mute_row(&state, &person, agent_a.agent_id(), None);
+        let add_b = add_mute_row(&state, &person, agent_b.agent_id(), None);
+        let both = async { tokio::join!(add_a, add_b) };
+        tokio::pin!(both);
+        use crate::helpers::wait_for_database_lock_waiters;
+
+        let result = tokio::select! {
+            done = &mut both => panic!("concurrent mutes bypassed advisory lock: {done:?}"),
+            waiting = wait_for_database_lock_waiters(&f.database, 2, |queries| {
+                queries.iter().all(|q| q.contains("pg_advisory_xact_lock"))
+            }) => {
+                waiting.unwrap();
+                held.commit().await.unwrap();
+                both.await
+            }
+        };
+        assert!(matches!(
+            result,
+            (Ok((true, _)), Err(FeedError::TooManyMutes { count: 1, .. }))
+                | (Err(FeedError::TooManyMutes { count: 1, .. }), Ok((true, _)))
+        ));
+        assert_eq!(
+            lorebay_core::list_mutes(&state, &f.person, SPACE, FeedPosition::default())
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+    })
+    .await;
+}
+
+struct SeededFeedMutes {
+    muted_agent: Caller,
+    muted_goal_id: Uuid,
+    unmuted_cards: lorebay_core::FeedPage,
+}
+
+#[tokio::test]
+async fn mutes_filter_feed_seen_state_and_mark_seen_while_keeping_waiting() {
+    mute_databases(async |f| {
+        let s = seed_feed_mutes(f).await;
+        let state = mutes_state(f, 100);
+        let person = mute_person(f);
+        let (_, mute_agent_row) = add_mute_row(&state, &person, s.muted_agent.agent_id(), None)
+            .await
+            .unwrap();
+        let (_, mute_goal_row) = add_mute_row(&state, &person, None, Some(s.muted_goal_id))
+            .await
+            .unwrap();
+        assert_feed_mute_filtering(f, &state, &s).await;
+        let (apply_as_of, card_as_of) =
+            assert_seen_reads_with_mutes(&state, &person, &s.unmuted_cards).await;
+        assert_mark_seen_with_mutes(
+            &person,
+            &state,
+            &s.unmuted_cards,
+            (&apply_as_of, &card_as_of),
+            (mute_agent_row.id, mute_goal_row.id),
+        )
+        .await;
+    })
+    .await;
+}
+
+async fn seed_feed_mutes(f: &Fixture) -> SeededFeedMutes {
+    use lorebay_core::AskQuestion;
+
+    f.space().await;
+    let muted_agent = f.agent_named(&f.person, "muted-agent").await;
+    let active_agent = f.agent_named(&f.person, "active-agent").await;
+    let muted_goal = seed_titled_goal(f, "Muted Goal Title").await;
+    let active_goal = seed_titled_goal(f, "Active Goal Title").await;
+    let new_task = |name: &str, goal_key: Option<&str>| {
+        NewTask::builder()
+            .title(super::helpers::title(name))
+            .goal(goal_key.map(str::to_owned))
+            .build()
+    };
+    for (agent, name, goal_key) in [
+        (&muted_agent, "Task by muted agent", None),
+        (
+            &active_agent,
+            "Task on muted goal",
+            Some(muted_goal.key.as_str()),
+        ),
+        (&active_agent, "Active task", Some(active_goal.key.as_str())),
+    ] {
+        let input = new_task(name, goal_key);
+        let t = f
+            .state
+            .run_write(async |w| create_task(w, agent, SPACE, input).await)
+            .await
+            .unwrap();
+        f.state
+            .run_write(async |w| finish_task(w, agent, target(&t), super::ended()).await)
+            .await
+            .unwrap();
+    }
+    let waiting_input = new_task("Waiting question task", None);
+    let t3 = f
+        .state
+        .run_write(async |w| create_task(w, &muted_agent, SPACE, waiting_input).await)
+        .await
+        .unwrap();
+    let q = AskQuestion::builder()
+        .to(f.person.person_id.clone())
+        .question("Need approval while muted?".to_owned())
+        .task_id(Some(t3.task_id.clone()))
+        .wait(true)
+        .build();
+    f.state
+        .run_write(async |w| lorebay_core::ask_question(w, &muted_agent, SPACE, q).await)
+        .await
+        .unwrap();
+    index_goal_events(f, "request.created", 1).await;
+    let unmuted_cards = read_feed(f, &f.state, FeedFilters::default()).await;
+    assert!(unmuted_cards.items.len() >= 4);
+    SeededFeedMutes {
+        muted_agent,
+        muted_goal_id: muted_goal.id,
+        unmuted_cards,
+    }
+}
+
+async fn seed_titled_goal(f: &Fixture, title: &str) -> lorebay_core::Goal {
+    let mut g = super::goals::input();
+    g.title = title.into();
+    f.state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, g).await)
+        .await
+        .unwrap()
+}
+
+async fn assert_feed_mute_filtering(f: &Fixture, state: &LibraryState, s: &SeededFeedMutes) {
+    let filtered = read_feed(f, state, FeedFilters::default()).await;
+    let titles: Vec<&str> = filtered
+        .items
+        .iter()
+        .map(|c| c.record.title.as_str())
+        .collect();
+    let texts: Vec<&str> = filtered
+        .items
+        .iter()
+        .flat_map(|c| c.lines.iter())
+        .map(|l| l.text.as_str())
+        .collect();
+    assert!(titles.contains(&"Active Goal Title"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Need approval while muted?"))
+    );
+    assert!(!titles.contains(&"Task by muted agent"));
+    assert!(!titles.contains(&"Muted Goal Title"));
+
+    let goal_filtered = read_feed(
+        f,
+        state,
+        FeedFilters {
+            space: Some(SPACE.into()),
+            goal: Some(s.muted_goal_id.to_string()),
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert!(goal_filtered.items.is_empty());
+
+    let included = read_feed(
+        f,
+        state,
+        FeedFilters {
+            include_muted: true,
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert_eq!(included.items.len(), s.unmuted_cards.items.len());
+}
+
+async fn assert_seen_reads_with_mutes(
+    state: &LibraryState,
+    person: &Caller,
+    unmuted: &lorebay_core::FeedPage,
+) -> (String, String) {
+    let all_cards: Vec<Uuid> = unmuted.items.iter().map(|c| c.id).collect();
+    let unseen_default = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Apply,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    assert_eq!(unseen_default["muted"], json!({"agents": 1, "goals": 1}));
+    assert!(unseen_default["items"].as_array().unwrap().len() < all_cards.len());
+
+    let unseen_show = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Show,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        unseen_show["items"].as_array().unwrap().len(),
+        all_cards.len()
+    );
+
+    let card_states = read_seen(
+        state,
+        person,
+        SeenRead::CardStates {
+            cards: all_cards.clone(),
+            mutes: SeenMutes::Apply,
+        },
+    )
+    .await;
+    assert!(card_states["items"].as_array().unwrap().len() < all_cards.len());
+    (
+        unseen_default["as_of"].as_str().unwrap().to_owned(),
+        unseen_show["as_of"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn assert_mark_seen_with_mutes(
+    person: &Caller,
+    state: &LibraryState,
+    unmuted: &lorebay_core::FeedPage,
+    (apply_as_of, card_as_of): (&str, &str),
+    (mute_agent_id, mute_goal_id): (Uuid, Uuid),
+) {
+    let card_with = |title: &str| {
+        unmuted
+            .items
+            .iter()
+            .find(|c| c.record.title == title)
+            .unwrap()
+            .id
+    };
+    let muted_goal_card = card_with("Muted Goal Title");
+    let muted_agent_card = card_with("Task by muted agent");
+
+    let browser = browser_caller(person);
+    mark_seen(
+        state,
+        &browser,
+        SPACE,
+        None,
+        SeenMark::All {
+            as_of: apply_as_of.to_owned(),
+            space: None,
+            goal: None,
+            task: None,
+            filters: None,
+            mutes: Some(SeenMutes::Apply),
+        },
+    )
+    .await
+    .unwrap();
+    mark_seen(
+        state,
+        &browser,
+        SPACE,
+        Some(SPACE),
+        SeenMark::Card {
+            card: muted_goal_card,
+            as_of: card_as_of.to_owned(),
+            mutes: SeenMutes::Show,
+        },
+    )
+    .await
+    .unwrap();
+    for id in [mute_agent_id, mute_goal_id] {
+        state
+            .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id.to_string()).await)
+            .await
+            .unwrap();
+    }
+    assert_unmuted_unseen_and_catch_up(state, person, muted_agent_card, muted_goal_card).await;
+}
+
+async fn assert_unmuted_unseen_and_catch_up(
+    state: &LibraryState,
+    person: &Caller,
+    muted_agent_card: Uuid,
+    muted_goal_card: Uuid,
+) {
+    let after = read_seen(
+        state,
+        person,
+        SeenRead::UnseenCards {
+            filters: FeedFilters::default(),
+            mutes: SeenMutes::Apply,
+            limit: None,
+            cursor: None,
+        },
+    )
+    .await;
+    let remaining: Vec<&str> = after["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert!(remaining.contains(&muted_agent_card.to_string().as_str()));
+    assert!(!remaining.contains(&muted_goal_card.to_string().as_str()));
+    let browser = browser_caller(person);
+    mark_seen(
+        state,
+        &browser,
+        SPACE,
+        None,
+        SeenMark::All {
+            as_of: after["as_of"].as_str().unwrap().to_owned(),
+            space: None,
+            goal: None,
+            task: None,
+            filters: None,
+            mutes: Some(SeenMutes::Apply),
+        },
+    )
+    .await
+    .unwrap();
+    let total = read_seen(
+        state,
+        person,
+        SeenRead::Counts {
+            space: None,
+            spaces: Vec::new(),
+            kinds: BTreeSet::new(),
+            bars: None,
+        },
+    )
+    .await;
+    assert_eq!(total["total"], 0);
+}
+
+#[tokio::test]
+async fn mutes_purge_clears_account_tenant_space_and_record_targets() {
+    mute_databases(async |f| {
+        let state = mutes_state(f, 100);
+        let person = mute_person(f);
+        let account_person = mute_person(f);
+        let ([agent, agent2, _], [goal_team, goal_sales]) = seed_mute_limit_fixture(f).await;
+        add_mute_row(&state, &account_person, agent2.agent_id(), None)
+            .await
+            .unwrap();
+        let account = ErasureScope {
+            kind: ScopeKind::Account,
+            id: uid(account_person.account_id.as_deref().unwrap()),
+        };
+        run_mute_erasures(f, goal_sales.space.id, ErasureCause::Deletion, &[account]).await;
+        assert!(
+            lorebay_core::list_mutes(&state, &account_person, SPACE, FeedPosition::default())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+
+        for (a, g) in [
+            (agent.agent_id(), None),
+            (None, Some(goal_team.id)),
+            (None, Some(goal_sales.id)),
+        ] {
+            add_mute_row(&state, &person, a, g).await.unwrap();
+        }
+        run_mute_erasures(
+            f,
+            goal_sales.space.id,
+            ErasureCause::Erasure,
+            &[
+                ErasureScope {
+                    kind: ScopeKind::Record,
+                    id: agent.agent_id().unwrap(),
+                },
+                ErasureScope {
+                    kind: ScopeKind::Record,
+                    id: goal_sales.id,
+                },
+                ErasureScope {
+                    kind: ScopeKind::Space,
+                    id: goal_team.space.id,
+                },
+            ],
+        )
+        .await;
+        assert!(
+            lorebay_core::list_mutes(&state, &person, SPACE, FeedPosition::default())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+    })
+    .await;
+}
+
+async fn run_mute_erasures(
+    f: &Fixture,
+    space_id: Uuid,
+    cause: ErasureCause,
+    scopes: &[ErasureScope],
+) {
+    let registry = lorebay_storage::ErasureRegistry::new(
+        [purge_functions(), catch_up_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .unwrap();
+    for scope in scopes {
+        let erasure = Erasure {
+            scope: *scope,
+            tenant_id: Some(uid(&f.person.tenant_id)),
+            space_id: Some(space_id),
+            cause,
+            class: PurgeClass::Hour,
+        };
+        f.runtime
+            .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
+            .await
+            .unwrap();
+        purge_parts(&f.runtime, *scope, cause).await;
+    }
+}

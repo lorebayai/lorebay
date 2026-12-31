@@ -23,6 +23,7 @@ use self::NotificationReadDecision::{Denied, Ready};
 use super::InboxRecords;
 use super::agent_file_stores::file_scopes;
 use super::agent_files::file_display_name;
+use super::catch_up::load_person_mutes;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
@@ -435,6 +436,7 @@ type KnowledgeRow = (Uuid, Uuid, Option<DateTime<FixedOffset>>);
 type NameRow = (Uuid, String);
 type OptTimeRow = (Uuid, Option<DateTime<FixedOffset>>);
 type ScopedMap = HashMap<Uuid, IdPair>;
+type TaskObjectRow = (Uuid, Uuid, Uuid, Option<Uuid>);
 type Tombstones = HashSet<(ScopeKind, Uuid, ErasureCause)>;
 
 struct BatchState {
@@ -447,11 +449,14 @@ struct BatchState {
     knowledge: HashMap<Uuid, Uuid>,
     live_spaces: HashSet<Uuid>,
     live_tenants: HashMap<Uuid, bool>,
+    muted_agents: HashSet<Uuid>,
+    muted_goals: HashSet<Uuid>,
     names: BTreeMap<Uuid, String>,
     proposal_words: HashMap<Uuid, ProposalWords>,
     reader_live: bool,
     removed_records: HashSet<Uuid>,
     requests: HashMap<Uuid, spr::Model>,
+    task_goals: HashMap<Uuid, Option<Uuid>>,
     tasks: ScopedMap,
     tombstones: Tombstones,
 }
@@ -478,6 +483,7 @@ struct Objects {
     knowledge: HashMap<Uuid, Uuid>,
     removed_records: HashSet<Uuid>,
     requests: HashMap<Uuid, spr::Model>,
+    task_goals: HashMap<Uuid, Option<Uuid>>,
     tasks: ScopedMap,
 }
 
@@ -507,21 +513,18 @@ impl BatchState {
             (true, Some(tid), Some(pid)) => load_reader_access(c, tid, pid, &space_ids).await?,
             _ => (false, HashSet::new(), HashSet::new(), HashSet::new()),
         };
+        let (muted_agents, muted_goals) =
+            load_digest_mutes(c, reader_live, tid, pid, cands).await?;
         let scope = NameScope {
             active_owner_spaces: &active_owner_spaces,
             admitted: &admitted,
             events: &events,
             removed_records: &objs.removed_records,
         };
-        let mut ni: Vec<_> = cands
-            .iter()
-            .flat_map(|x| scope.visible_ids(tid, pid, x))
-            .collect();
-        ni.extend(objs.requests.values().filter_map(|v| v.space_id));
-        let names = notification_names_in(c, &unique_ids(&ni)).await?;
+        let names = Self::load_names(c, (tid, pid), cands, &scope, &objs.requests).await?;
         let sources: Vec<_> = events
             .iter()
-            .filter_map(|(id, event)| Some((*id, event.proposal?)))
+            .filter_map(|(id, ev)| Some((*id, ev.proposal?)))
             .collect();
         let proposal_words = load_proposal_words(c, &sources).await?;
         Ok(Self {
@@ -534,14 +537,32 @@ impl BatchState {
             knowledge: objs.knowledge,
             live_spaces,
             live_tenants: live_t,
+            muted_agents,
+            muted_goals,
             names,
             proposal_words,
             reader_live,
             removed_records: objs.removed_records,
             requests: objs.requests,
+            task_goals: objs.task_goals,
             tasks: objs.tasks,
             tombstones: ts,
         })
+    }
+
+    async fn load_names(
+        c: &impl ConnectionTrait,
+        (tid, pid): (Option<Uuid>, Option<Uuid>),
+        cands: &[NotificationReadCandidate],
+        scope: &NameScope<'_>,
+        requests: &HashMap<Uuid, spr::Model>,
+    ) -> Result<BTreeMap<Uuid, String>, DbErr> {
+        let mut ni: Vec<_> = cands
+            .iter()
+            .flat_map(|x| scope.visible_ids(tid, pid, x))
+            .collect();
+        ni.extend(requests.values().filter_map(|v| v.space_id));
+        notification_names_in(c, &unique_ids(&ni)).await
     }
 
     fn decide(
@@ -564,7 +585,37 @@ impl BatchState {
         if !ok {
             return Denied;
         }
+        if matches!(c.kind, NotificationObjectKind::DigestUpdate) && self.digest_muted(c) {
+            return Denied;
+        }
         self.ready(tid, pid, c)
+    }
+
+    fn digest_muted(&self, c: &NotificationReadCandidate) -> bool {
+        if self.muted_agents.is_empty() && self.muted_goals.is_empty() {
+            return false;
+        }
+        c.agent_id.is_some_and(|id| self.muted_agents.contains(&id))
+            || c.refs.iter().any(|(kind, id)| match kind.as_str() {
+                "goal" => self.muted_goals.contains(id),
+                "task" => self
+                    .task_goals
+                    .get(id)
+                    .and_then(|goal| *goal)
+                    .is_some_and(|goal| self.muted_goals.contains(&goal)),
+                "request" => self
+                    .requests
+                    .get(id)
+                    .and_then(|req| {
+                        req.goal_id.or_else(|| {
+                            req.from_task_id
+                                .or(req.open_task_id)
+                                .and_then(|tid| self.task_goals.get(&tid).copied().flatten())
+                        })
+                    })
+                    .is_some_and(|goal| self.muted_goals.contains(&goal)),
+                _ => false,
+            })
     }
 
     fn tenant_ok(&self, tenant: Uuid, c: &NotificationReadCandidate) -> bool {
@@ -1386,33 +1437,41 @@ async fn load_request_objects(
     Ok(reqs)
 }
 
+async fn load_digest_mutes(
+    c: &impl ConnectionTrait,
+    reader_live: bool,
+    tid: Option<Uuid>,
+    pid: Option<Uuid>,
+    cands: &[NotificationReadCandidate],
+) -> Result<(HashSet<Uuid>, HashSet<Uuid>), DbErr> {
+    let (true, Some(tid), Some(pid)) = (reader_live, tid, pid) else {
+        return Ok((HashSet::new(), HashSet::new()));
+    };
+    if !cands
+        .iter()
+        .any(|cand| matches!(cand.kind, NotificationObjectKind::DigestUpdate))
+    {
+        return Ok((HashSet::new(), HashSet::new()));
+    }
+    let mut agents = HashSet::new();
+    let mut goals = HashSet::new();
+    for row in load_person_mutes(c, tid, pid, None).await? {
+        if let Some(agent_id) = row.agent_id {
+            agents.insert(agent_id);
+        }
+        if let Some(goal_id) = row.goal_id {
+            goals.insert(goal_id);
+        }
+    }
+    Ok((agents, goals))
+}
+
 async fn load_objects(
     c: &impl ConnectionTrait,
     cands: &[NotificationReadCandidate],
 ) -> Result<Objects, DbErr> {
     let reqs = load_request_objects(c, cands).await?;
-    let tr = fetch!(
-        c,
-        stask,
-        &r_ids(cands, "task"),
-        Id,
-        [Id, TenantId, SpaceId],
-        IdTriple
-    );
-    let gr = fetch!(
-        c,
-        sgoal,
-        &r_ids(cands, "goal"),
-        Id,
-        [Id, TenantId, SpaceId, Title, LinkToken],
-        GoalObjectRow
-    );
-    let mut goals = HashMap::with_capacity(gr.len());
-    let mut goal_facts = HashMap::with_capacity(gr.len());
-    for (id, tenant_id, space_id, title, link_token) in gr {
-        goals.insert(id, (tenant_id, space_id));
-        goal_facts.insert(id, (title, link_token));
-    }
+    let (tasks, task_goals, goals, goal_facts) = load_tasks_and_goals(c, cands, &reqs).await?;
     let kr = fetch!(
         c,
         sk,
@@ -1446,8 +1505,58 @@ async fn load_objects(
         knowledge,
         removed_records,
         requests: reqs,
-        tasks: key_pair(tr),
+        task_goals,
+        tasks,
     })
+}
+
+async fn load_tasks_and_goals(
+    c: &impl ConnectionTrait,
+    cands: &[NotificationReadCandidate],
+    reqs: &HashMap<Uuid, spr::Model>,
+) -> Result<
+    (
+        HashMap<Uuid, (Uuid, Uuid)>,
+        HashMap<Uuid, Option<Uuid>>,
+        HashMap<Uuid, (Uuid, Uuid)>,
+        HashMap<Uuid, (String, String)>,
+    ),
+    DbErr,
+> {
+    let mut task_ids = r_ids(cands, "task");
+    task_ids.extend(
+        reqs.values()
+            .flat_map(|req| [req.from_task_id, req.open_task_id].into_iter().flatten()),
+    );
+    let tr = fetch!(
+        c,
+        stask,
+        &unique_ids(&task_ids),
+        Id,
+        [Id, TenantId, SpaceId, GoalId],
+        TaskObjectRow
+    );
+    let mut tasks = HashMap::with_capacity(tr.len());
+    let mut task_goals = HashMap::with_capacity(tr.len());
+    for (id, tenant_id, space_id, goal_id) in tr {
+        tasks.insert(id, (tenant_id, space_id));
+        task_goals.insert(id, goal_id);
+    }
+    let gr = fetch!(
+        c,
+        sgoal,
+        &r_ids(cands, "goal"),
+        Id,
+        [Id, TenantId, SpaceId, Title, LinkToken],
+        GoalObjectRow
+    );
+    let mut goals = HashMap::with_capacity(gr.len());
+    let mut goal_facts = HashMap::with_capacity(gr.len());
+    for (id, tenant_id, space_id, title, link_token) in gr {
+        goals.insert(id, (tenant_id, space_id));
+        goal_facts.insert(id, (title, link_token));
+    }
+    Ok((tasks, task_goals, goals, goal_facts))
 }
 
 async fn load_event_ids(

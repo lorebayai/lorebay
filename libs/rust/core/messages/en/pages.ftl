@@ -10,6 +10,10 @@ comment-not-offered = Comments go on files, Knowledge entries and proposals, and
 comment-too-long = A comment holds up to { $limit } characters; yours has { $actual }.
     .title = Comment too long
 core-access-role-not-allowed-comment-viewer = Viewers in { $space } can read comments but not write them.
+core-caller-person-only-feed = lorebay feed runs only as a person. Ask { $sponsor } to run it from their own CLI sign-in.
+    .title = People only
+core-caller-person-only-feed-generic = lorebay feed runs only as a person. Ask their person to run it from their own CLI sign-in.
+    .title = People only
 core-comment-text-removed = An Owner removed the text of comment { $number } on { $label }, so it can't be edited.
 core-not-found-generic-comment = Not found.
 core-not-found-generic-feed = The record could not be found.
@@ -17,6 +21,7 @@ core-server-feature-unsupported-comments = This server does not offer comments.
 core-server-feature-unsupported-home = Home is unavailable.
 core-server-feature-unsupported-knowledge-search = This Lorebay server doesn't support Knowledge search.
 core-server-feature-unsupported-live-view = Live views are unavailable.
+core-server-feature-unsupported-mutes = Feed mutes are unavailable.
 core-server-feature-unsupported-pins = Pins are unavailable.
 core-server-feature-unsupported-seen-state = Seen state is unavailable here.
 core-server-feature-unsupported-space-layouts = Space layouts are unavailable.
@@ -56,6 +61,9 @@ core-validation-failed-layout-widgets-limit =
         [one] A layout holds up to { $count } widget.
        *[other] A layout holds up to { $count } widgets.
     }
+core-validation-failed-mute-cursor = Send a mute cursor this list returned.
+core-validation-failed-mute-limit = Choose a limit from 1 to { $largest }.
+core-validation-failed-mute-target = Choose either an agent or a goal to mute.
 core-validation-failed-pin-limit = Choose a limit from 1 to { $largest }.
 core-validation-failed-pin-target = Send a valid record target.
 core-validation-failed-pin-target-address = Send a valid record address.
@@ -103,6 +111,12 @@ layout-changed-minutes =
         [one] { $name } changed the layout { $count } minute ago.
        *[other] { $name } changed the layout { $count } minutes ago.
     }
+mutes-too-many =
+    { $count ->
+        [one] You can mute up to { $count } agent or goal in { $namespace }. Unmute one to mute another.
+       *[other] You can mute up to { $count } agents and goals in { $namespace }. Unmute one to mute another.
+    }
+    .title = Too many mutes
 pin-not-offered = Pins hold goals, Knowledge entries, live views, files and links.
     .title = Pin not offered
 pin-in-open-proposal = { $name } is in a change still waiting; pin it once the change is approved.

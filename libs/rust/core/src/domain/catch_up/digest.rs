@@ -2,6 +2,7 @@ use std::cmp::{Reverse, max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::slice::from_ref;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -17,6 +18,7 @@ use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, allow_targets, allowed_records, col, goal_key,
     readable_changes, task_key,
 };
+use super::mutes::ActiveMutes;
 use super::seen_reads::OPERATION;
 use crate::domain::agent_names::agent_names_for;
 use crate::domain::key::{KeyKind, format_key};
@@ -89,7 +91,15 @@ pub async fn read_goal_changes_in(
         shared_channel: false,
     };
     let filters = FeedFilters::default();
-    let spaces = access.spaces(&filters, OPERATION, None).await?;
+    let mut spaces = access.spaces(&filters, OPERATION, None).await?;
+    if let Some(mutes) = ActiveMutes::load(tx, caller, tenant, true)
+        .await?
+        .map(Arc::new)
+    {
+        for space in &mut spaces {
+            space.mutes = Some(mutes.clone());
+        }
+    }
     let mut by_space = Vec::new();
     // Request visibility depends on each space's request policy, as in the Feed.
     for space in spaces {
