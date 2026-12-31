@@ -32,7 +32,7 @@ export function formatStorage(locale: string, gb: number, limitGb?: number) {
 export function storageShare(t: Translate, usedGb: number, limitGb: number) {
   if (usedGb <= 0) return "0%";
   const percent = (usedGb / limitGb) * 100;
-  if (percent < 1) return t("ui.files.storage.underOnePercent");
+  if (percent < 1) return t("ui.compositions.storage.underOnePercent");
   // The nudge undoes division error; an amount below the limit must still never read as full.
   const whole = Math.floor(percent + 1e-9);
   return `${String(usedGb < limitGb ? Math.min(whole, 99) : whole)}%`;

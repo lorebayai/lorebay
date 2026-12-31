@@ -29,31 +29,6 @@
   "requestChip": {
     "blocking": "Holding up work"
   },
-  "anchorChip": {
-    "selectedIn": "Selected in {version}, now {latest}",
-    "lookAt": "Look at {latest}",
-    "remove": "Remove \u2068{name}\u2069",
-    "removeQuote": "Remove quote",
-    "removeSelection": "Remove selection",
-    "quoteRemoved": "Quote removed.",
-    "anchorRemoved": "Anchor removed.",
-    "deleted": "Deleted"
-  },
-  "answerCard": {
-    "why": "Why",
-    "meanwhile": "Meanwhile",
-    "deadline": "Deadline",
-    "checks": "Checks",
-    "newRule": "New",
-    "addsCheck": "Adds",
-    "rationale": "says why",
-    "approvalTerms": "to \u2068{payee}\u2069 · for \u2068{period}\u2069",
-    "openProposal": "Open the proposal",
-    "proposalHint": "Approve it or keep {previousDeadline} on the proposal.",
-    "inbox": "Inbox",
-    "panelLabel": "{kind} from \u2068{asker}\u2069",
-    "decision": "Decision"
-  },
   "answerOptions": {
     "ownAnswer": "Write another answer",
     "writeAnswer": "Write an answer",
@@ -76,9 +51,6 @@
     "cancel": "Cancel",
     "heldAnswered": "Answered \u2068{answer}\u2069. {undoHint}",
     "heldOutcome": "{verb}{hasSubject, select, yes { \u2068{subject}\u2069} other {}}. {undoHint}"
-  },
-  "faceTab": {
-    "answeredOnWeb": "\u2068{by}\u2069 answered · \u2068{choice}\u2069 · on the web ·"
   },
   "queueRow": {
     "undo": "Undo",
@@ -117,54 +89,14 @@
     "backToList": "Back to list",
     "moreAnswers": "More answers"
   },
-  "requestRow": {
-    "open": "Open",
-    "notMe": "Not me",
-    "blocking": "Blocking",
-    "more": "more",
-    "moreLabel": "more of the question",
-    "meanwhile": "Meanwhile: <v>“<text></text>”</v>",
-    "readInFull": "Read it in full to answer."
-  },
   "requestRowHeld": {
     "undo": "Undo",
     "undoHint": "Undo for 10 seconds."
-  },
-  "suggestComposer": {
-    "kindFirst": "Look at this first",
-    "kindReorder": "Reorder",
-    "kindAdd": "Add work",
-    "kindDrop": "Drop work",
-    "kindChange": "Change the goal",
-    "suggest": "Suggest",
-    "suggestTo": "Suggest to",
-    "suggestToLine": "<label>Suggest to</label> <agent></agent>",
-    "suggestToName": "Suggest to <v>{name}</v>",
-    "suggestAgain": "Suggest again",
-    "close": "Close",
-    "done": "Done",
-    "field": "Your suggestion",
-    "placeholder": "Tell \u2068{agent}\u2069 what to do about this",
-    "nextCall": "Reaches \u2068{agent}\u2069 at its next call.",
-    "sent": "Sent at {time}.",
-    "sendFailed": "Couldn't send your suggestion. Try again.",
-    "withdrawFailed": "Couldn't withdraw your suggestion. Try again.",
-    "goalChangeOther": "\u2068{agent}\u2069 may propose it; \u2068{decider}\u2069 decides",
-    "goalChangeSelf": "\u2068{agent}\u2069 may propose it; you decide",
-    "on": "On:",
-    "kinds": "Start from",
-    "send": "Send",
-    "sending": "Sending",
-    "viewerHeading": "Viewers can't suggest.",
-    "viewerDetail": "You can read along."
   },
   "verbCounts": {
     "answerCount": "{number, plural, one {<b>{count}</b> to answer} other {<b>{count}</b> to answer}}",
     "approveCount": "{number, plural, one {<b>{count}</b> to approve} other {<b>{count}</b> to approve}}",
     "reviewCount": "{number, plural, one {<b>{count}</b> to review} other {<b>{count}</b> to review}}",
     "decideCount": "{number, plural, one {<b>{count}</b> to decide} other {<b>{count}</b> to decide}}"
-  },
-  "waitingOnBanner": {
-    "answeredOnWeb": "\u2068{answer}\u2069 · on the web"
   }
 }

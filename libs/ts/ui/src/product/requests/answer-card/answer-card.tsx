@@ -316,18 +316,18 @@ export function AnswerCardContent({
 }: AnswerCardProps & { decisionOutlet?: DecisionOutlet }) {
   const t = useTranslations();
   const labels: AnswerCardLabels = {
-    why: t("ui.requests.answerCard.why"),
-    meanwhile: t("ui.requests.answerCard.meanwhile"),
-    deadline: t("ui.requests.answerCard.deadline"),
-    checks: t("ui.requests.answerCard.checks"),
-    newRule: t("ui.requests.answerCard.newRule"),
-    addsCheck: t("ui.requests.answerCard.addsCheck"),
-    rationale: t("ui.requests.answerCard.rationale"),
+    why: t("ui.compositions.answerCard.why"),
+    meanwhile: t("ui.compositions.answerCard.meanwhile"),
+    deadline: t("ui.compositions.answerCard.deadline"),
+    checks: t("ui.compositions.answerCard.checks"),
+    newRule: t("ui.compositions.answerCard.newRule"),
+    addsCheck: t("ui.compositions.answerCard.addsCheck"),
+    rationale: t("ui.compositions.answerCard.rationale"),
     approvalTerms: (payee, period) =>
-      t("ui.requests.answerCard.approvalTerms", { payee, period }),
-    openProposal: t("ui.requests.answerCard.openProposal"),
+      t("ui.compositions.answerCard.approvalTerms", { payee, period }),
+    openProposal: t("ui.compositions.answerCard.openProposal"),
     proposalHint: (previousDeadline) =>
-      t("ui.requests.answerCard.proposalHint", { previousDeadline }),
+      t("ui.compositions.answerCard.proposalHint", { previousDeadline }),
     ...labelOverrides,
   };
   const scope = useRef<HTMLDivElement>(null);

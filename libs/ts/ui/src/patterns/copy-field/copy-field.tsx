@@ -68,7 +68,7 @@ export function CopyField(props: CopyFieldProps) {
   const copy = {
     text: value,
     label: props.copyLabel,
-    failedLabel: copyFailedLabel ?? t("ui.patterns.copyField.copyFailed"),
+    failedLabel: copyFailedLabel ?? t("ui.compositions.copyField.copyFailed"),
     defaultState,
     disabled,
   };
@@ -115,13 +115,13 @@ export function CopyField(props: CopyFieldProps) {
             {...copy}
             idleAccessibleLabel={
               props.copyLabel ??
-              t("ui.patterns.copyField.copyItem", {
+              t("ui.compositions.copyField.copyItem", {
                 label: locale.startsWith("en")
                   ? props.label.toLowerCase()
                   : props.label,
               })
             }
-            copiedAnnouncement={t("ui.patterns.copyField.copied", {
+            copiedAnnouncement={t("ui.compositions.copyField.copied", {
               label: props.label,
             })}
             size="lg"

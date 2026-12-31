@@ -43,8 +43,8 @@ export function ScanNotice({
   const t = useTranslations();
   if (scanned) return null;
 
-  const noticeLabel = t("ui.knowledge.scanNotice.notScanned");
-  const infoLabel = t("ui.knowledge.scanNotice.whyNotScanned");
+  const noticeLabel = t("ui.knowledgeParts.scanNotice.notScanned");
+  const infoLabel = t("ui.knowledgeParts.scanNotice.whyNotScanned");
   const details =
     variant === "header" ? (
       <Popover presentation={presentation}>
