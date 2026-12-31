@@ -340,10 +340,16 @@ export function Dock({ children }: { children: ReactNode }) {
   );
 }
 
-export function Cancel({ onClick }: { onClick: () => void }) {
+export function Cancel({
+  onClick,
+  disabled,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+}) {
   const t = useTranslations();
   return (
-    <Button variant="ghost" onClick={onClick}>
+    <Button variant="ghost" disabled={disabled} onClick={onClick}>
       {t("ui.spaces.recordPane.cancel")}
     </Button>
   );

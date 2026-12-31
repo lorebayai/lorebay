@@ -73,6 +73,7 @@ pub async fn notify_initialized(server: &Server, version: &str, token: &str) {
         .bearer_auth(token)
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
+        .header("mcp-method", "notifications/initialized")
         .json(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         .send()
         .await

@@ -40,7 +40,7 @@ use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::file_gone::{
     FILE_GONE_REMOVED, erased_values, erased_values_with_by, gone_code, gone_line, pick_tombstone,
 };
-use super::file_scan::{self, PlainTextBuffer};
+use super::file_scan::{self, FileReader, PlainTextBuffer, RefusalFile};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge_files::{KnowledgeUpload, complete_knowledge_file, replay_knowledge_upload};
@@ -3428,9 +3428,18 @@ pub(in crate::domain) fn ended_store_error(
         row.end_code.as_deref(),
         row.end_values.as_ref().and_then(Value::as_object),
     ) {
-        (Some(SECRET_FOUND_CODE), Some(values)) => AgentFileError::SecretFound {
-            detail: catalogs.stored(SECRET_FOUND_CODE, values),
-        },
+        (Some(SECRET_FOUND_CODE), Some(values)) => {
+            let mut values = values.clone();
+            let reader = if row.agent_id.is_none() {
+                FileReader::Person
+            } else {
+                FileReader::Agent
+            };
+            values.insert("reader".to_owned(), Value::from(reader.as_str()));
+            AgentFileError::SecretFound {
+                detail: catalogs.stored(SECRET_FOUND_CODE, &values),
+            }
+        }
         (Some(SCAN_UNFINISHED_CODE), Some(values)) => AgentFileError::ScanUnfinished {
             detail: catalogs.stored(SCAN_UNFINISHED_CODE, values),
         },
@@ -4169,7 +4178,8 @@ async fn scan_and_prepare_text(
     let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes, &files))
         .await
         .map_err(anyhow::Error::from)?;
-    let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
+    let file = refusal_file(input.row, input.name);
+    let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(&file) {
         (
             end_scan_refusal((state, streams), caller, report, error, None).await?,
             None,
@@ -4556,6 +4566,17 @@ async fn read_runs_bytes(
 
 fn stored_key(row: &version::Model) -> Result<&str, AgentFileError> {
     row.storage_key.as_deref().ok_or(AgentFileError::NotFound)
+}
+
+pub(super) fn refusal_file(row: &version::Model, stored_name: &str) -> RefusalFile {
+    RefusalFile {
+        name: row.chosen_name.as_deref().unwrap_or(stored_name).to_owned(),
+        reader: if row.agent_id.is_none() {
+            FileReader::Person
+        } else {
+            FileReader::Agent
+        },
+    }
 }
 
 fn stored_name(row: &file::Model) -> Result<&str, AgentFileError> {

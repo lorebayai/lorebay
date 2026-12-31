@@ -242,6 +242,7 @@
     "periodsSummary": "{total, plural, one {{held} of # period held} other {{held} of # periods held}}{hasFailed, select, yes {, {failed} failed} other {}}",
     "goalView": "Goal view",
     "viewList": "List",
-    "viewTimeline": "Timeline"
+    "viewTimeline": "Timeline",
+    "createUnavailable": "{brand} couldn’t create the goal. Try again."
   }
 }

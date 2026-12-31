@@ -496,7 +496,20 @@ async fn create_new(
         return Err(PersonalTokenError::NameTaken);
     }
     let secret = Secret::from(format!("lbt_{}.{}", owner.1, new_refresh_token()?.expose()));
-    let mut model = token_model(caller, owner, input, (now, days, space), &secret)?;
+    let model = token_model(caller, owner, input, (now, days, space), &secret)?;
+    let row = persist_new_token(write, caller, model, (input, space, held, removed)).await?;
+    Ok(CreatedToken {
+        row,
+        secret: Some(secret),
+    })
+}
+
+async fn persist_new_token(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut model: ActiveModel,
+    (input, space, held, removed): (&NewToken, Option<Uuid>, Option<&HeldJoin>, Option<Model>),
+) -> Result<Model, PersonalTokenError> {
     if let Some(held) = held {
         let token = TokenIdentity::builder()
             .id(model.id.as_ref().to_string())
@@ -509,7 +522,12 @@ async fn create_new(
         model.reason_code = Set(Some(held.code.into()));
         model.reason_name = Set(Some(held.line.english()));
     }
-    let row = repo.insert(model).await.map_err(token_insert_error)?;
+    let row = PersonalTokenRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(model)
+        .await
+        .map_err(token_insert_error)?;
     if let Some(removed) = removed {
         record(
             write,
@@ -518,10 +536,7 @@ async fn create_new(
             &removed,
         );
     }
-    Ok(CreatedToken {
-        row,
-        secret: Some(secret),
-    })
+    Ok(row)
 }
 
 async fn require_fresh_token(

@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, SESSION_HEADER, Server, TEST_USERNAME, VERSION_HEADER,
-    assert_problem, create_password_session_ok, invoke, mcp_call, mcp_request, request_body,
-    two_people_with_personal_spaces,
+    assert_problem, create_password_session_ok, invoke, mcp_call, mcp_request, notify_initialized,
+    request_body, two_people_with_personal_spaces,
 };
 
 mod tools;
@@ -212,6 +212,90 @@ async fn read_resource_fails_when_uri_is_unknown() {
         assert!(body.get("result").is_none());
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn initialize_moves_codex_with_forms_to_newest_version() {
+    let server = Server::start().await;
+    let agent = server.authorize_agent("MCP agent").await;
+    let token = agent.tokens["access_token"].as_str().unwrap();
+    let response = post_initialize(
+        &server,
+        token,
+        "2025-06-18",
+        json!({"name":"codex-mcp-client", "title":"Codex", "version":"0.180.0"}),
+        json!({"elicitation":{"form":{}, "url":{}}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!response.headers().contains_key(SESSION_HEADER));
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["result"]["protocolVersion"], NEWEST_VERSION);
+    assert!(body["result"].get("instructions").is_none());
+    notify_initialized(&server, NEWEST_VERSION, token).await;
+    let result = invoke(
+        &server,
+        &agent.tokens,
+        "get_session_start",
+        json!({}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(result["isError"], false, "{result}");
+    let introduction = result["content"][0]["text"].as_str().unwrap();
+    assert!(introduction.starts_with("In each new chat,"));
+    let forms = json!({"elicitation":{"form":{}}});
+    for (name, version, protocol, capabilities) in [
+        ("claude-code", "1.0.0", "2025-11-25", forms.clone()),
+        ("codex-mcp-client", "0.179.9", "2025-06-18", forms),
+        (
+            "codex-mcp-client",
+            "0.180.0",
+            "2025-06-18",
+            json!({"elicitation":{"url":{}}}),
+        ),
+    ] {
+        let response = post_initialize(
+            &server,
+            token,
+            protocol,
+            json!({"name":name, "version":version}),
+            capabilities,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(SESSION_HEADER));
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["result"]["protocolVersion"], protocol);
+        assert_eq!(body["result"]["instructions"], introduction);
+    }
+    server.stop().await;
+}
+
+async fn post_initialize(
+    server: &Server,
+    token: &str,
+    version: &str,
+    client_info: Value,
+    capabilities: Value,
+) -> Response {
+    server
+        .client
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
+        .bearer_auth(token)
+        .header("accept", ACCEPT_TYPES)
+        .json(
+            &json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
+                "protocolVersion":version, "capabilities":capabilities, "clientInfo":client_info
+            }}),
+        )
+        .send()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
