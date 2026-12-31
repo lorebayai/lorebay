@@ -825,6 +825,7 @@ export function FilesListView(props: FilesListViewProps) {
       ) : props.empty?.kind === "error" ? (
         <div className={css.centerState}>
           <ErrorState
+            className={css.listError}
             role="alert"
             kind="error"
             size="list"
