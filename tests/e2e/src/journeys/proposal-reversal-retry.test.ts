@@ -249,11 +249,14 @@ async function loseWriteReply(page: Page, phase: "undo" | "confirm") {
     const body = request.postData() ?? "";
     if (body.includes(`"phase":"${phase}"`)) {
       // The focused request names the key in its input. Inbox passes it after the intent.
-      key =
+      key ??=
         /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1] ??
         Array.from(body.matchAll(/"([0-9a-f-]{36})"\]/gu)).at(-1)?.[1];
     }
     if (!key) return route.fallback();
+    const isCheck = body.includes(`"key":"${key}"`);
+    if (writeAction && action !== writeAction && !isCheck)
+      return route.fallback();
     if (action === writeAction) writes++;
     const response = await route.fetch();
     const text = await response.text();
@@ -266,18 +269,13 @@ async function loseWriteReply(page: Page, phase: "undo" | "confirm") {
       writes++;
       return route.abort("connectionreset");
     }
-    if (
-      writeAction &&
-      body.includes(`"key":"${key}"`) &&
-      text.includes('"value":"accepted"')
-    )
-      checks++;
+    if (writeAction && isCheck && text.includes('"value":"accepted"')) checks++;
     return route.fulfill({ response });
   };
   await page.route(onPage, intercept);
   return {
     writes: () => writes,
     checks: () => checks,
-    stop: () => page.unroute(onPage, intercept),
+    stop: () => page.unrouteAll({ behavior: "wait" }),
   };
 }
