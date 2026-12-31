@@ -121,7 +121,8 @@ async fn run_writes_as_its_agent_and_saves_no_secret() {
 async fn person_only_commands_are_refused_for_run() {
     let fake = FakeServer::start().await;
     let payload = serde_json::to_string(&json!({"tenant_id": fake.namespace_id})).unwrap();
-    let claims = base64_url_nopad(payload.as_bytes());
+    let claims =
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, payload.as_bytes());
     fake.mount_json(
         "POST",
         "/api/oauth/token",
@@ -166,26 +167,6 @@ async fn person_only_commands_are_refused_for_run() {
         assert_json_error(&refused, 1, "caller.person_only");
         assert_no_secret(&refused, &secret);
     }
-}
-
-fn base64_url_nopad(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
-        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        }
-    }
-    out
 }
 
 #[tokio::test]
