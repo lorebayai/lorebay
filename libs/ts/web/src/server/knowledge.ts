@@ -382,6 +382,11 @@ function entryCredit(
           former: approved_by.former,
           date,
           note: approvalNote(t, provenance),
+          edited: provenance.edited_by
+            ? t("web.knowledgeServer.server.editedBy", {
+                name: provenance.edited_by.name,
+              })
+            : undefined,
         }
       : undefined,
     markedUpToDateBy: marked_up_to_date

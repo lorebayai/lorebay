@@ -9,6 +9,7 @@ import {
   showRest,
   TextEnd,
 } from "@lorebay/ui/read-first";
+import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -388,9 +389,16 @@ export function RuleStepUpView({
                       </figure>
                     ),
                     detailRows: requestFacts,
-                    notice: change.edited
-                      ? t("web.requestStepUp.dialog.heldEditNotice")
-                      : undefined,
+                    notice: change.edited ? (
+                      <>
+                        {t("web.requestStepUp.dialog.heldEditNotice")}{" "}
+                        {change.editHref && (
+                          <Link href={change.editHref}>
+                            {t("web.requestStepUp.dialog.changeMyEdits")}
+                          </Link>
+                        )}
+                      </>
+                    ) : undefined,
                   }}
                   navigation={navigation}
                   spaceId={model.spaceId}

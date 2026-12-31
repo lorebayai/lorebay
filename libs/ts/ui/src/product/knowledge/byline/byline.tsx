@@ -51,6 +51,8 @@ export interface ProvenanceFact extends ProvenanceActor {
   forWhom?: ProvenanceActor;
   /** Shown under the name, such as how an approval was given. */
   note?: string;
+  /** A sentence naming who changed the text before approving it. */
+  edited?: string;
 }
 
 export interface ProvenanceRow extends ProvenanceFact {
@@ -243,6 +245,7 @@ export function ProvenanceDetails({
                 </small>
               )}
               {row.note && <small>{row.note}</small>}
+              {row.edited && <small>{row.edited}</small>}
               <small>{row.date}</small>
             </span>
             {row.action && (
@@ -317,6 +320,9 @@ export function Byline({
     return line && visible ? (
       <div className={styles.inline}>
         {face(visible, "sm")} <span>{line}</span>
+        {visible === approver && approver.edited && (
+          <span>{approver.edited}</span>
+        )}
         {actions}
       </div>
     ) : (

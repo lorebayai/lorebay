@@ -216,15 +216,24 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
   return rows;
 }
 
+export type EntryConflict = {
+  latest: EntryParts;
+  who?: string;
+  date: string;
+  /** Words for a change that isn't a new version of the entry. */
+  heading?: string;
+  unchanged?: string;
+};
+
 function ConflictSection({
-  conflict: { latest, who, date },
+  conflict: { latest, who, date, ...words },
   initial,
   draft,
   phone,
   entryLinks,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who?: string; date: string };
+  conflict: EntryConflict;
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -258,7 +267,7 @@ function ConflictSection({
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = t("web.library.editor.conflictHeading");
+  const heading = words.heading ?? t("web.library.editor.conflictHeading");
   return (
     <section className={css.conflict} aria-label={heading}>
       <h2>{heading}</h2>
@@ -292,7 +301,7 @@ function ConflictSection({
           ]}
         />
       ) : (
-        <p>{t("web.library.editor.conflictUnchanged")}</p>
+        <p>{words.unchanged ?? t("web.library.editor.conflictUnchanged")}</p>
       )}
       {lost.length > 0 ? (
         <>
@@ -429,6 +438,7 @@ export function EntryEditor({
   canMarkRule = true,
   namesFolder = false,
   skipDuplicateCheck = false,
+  allowUnchanged = false,
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -440,7 +450,7 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -461,6 +471,7 @@ export function EntryEditor({
   namesFolder?: boolean;
   /** Lets a retry whose first try got no answer reach the server. */
   skipDuplicateCheck?: boolean;
+  allowUnchanged?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -931,7 +942,8 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial) || blocked) return;
+        if (!(allowUnchanged || hasDraftChanges(draft, initial)) || blocked)
+          return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;

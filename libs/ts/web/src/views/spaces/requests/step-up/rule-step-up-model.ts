@@ -35,6 +35,8 @@ export type RuleStepUpOpenChange = {
   canApprove: boolean;
   canDecline: boolean;
   edited?: boolean;
+  /** Opens the reader's held edit in the entry editor. */
+  editHref?: string;
   proposal: KnowledgeReview & { complete: boolean; previousBody?: string };
 };
 

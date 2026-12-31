@@ -180,6 +180,7 @@ export function FocusedReview({
   paneRef,
   comments: recordComments,
   editOnApprove = true,
+  onEditFirst,
   approveAll = true,
   outcome,
   formOutcome,
@@ -214,6 +215,8 @@ export function FocusedReview({
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
+  /** Opens a change's text in the entry editor. */
+  onEditFirst?: (changeId: string) => void;
   approveAll?: boolean;
   outcome?: WriteOutcome;
   /** The last write's outcome, for a form that covers the page's own line. */
@@ -934,7 +937,18 @@ export function FocusedReview({
       rule: ruleIds.has(current.id),
       folders: context.folders,
     });
-  const more = !atEnd && (editable || (comments && !proposal.erasure)) && (
+  const editInPage =
+    onEditFirst &&
+    current?.editable &&
+    pendingIds.has(current.id) &&
+    !writesClosed &&
+    !confirmation
+      ? () => {
+          onEditFirst(current.id);
+        }
+      : undefined;
+  const canEditText = editable || Boolean(editInPage);
+  const more = !atEnd && (canEditText || (comments && !proposal.erasure)) && (
     <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger
         render={
@@ -951,10 +965,11 @@ export function FocusedReview({
         }
       />
       <MenuContent align="end">
-        {editable && (
+        {canEditText && (
           <MenuItem
             onClick={() => {
-              openForm("edit");
+              if (editInPage) editInPage();
+              else openForm("edit");
             }}
           >
             <Icon icon={Pencil} />
@@ -1660,6 +1675,11 @@ export function FocusedReview({
 
   const notices = (
     <>
+      {current.edited && pendingIds.has(current.id) && (
+        <p className={css.outcome} role="status">
+          {t("web.knowledge.reviewActions.heldEdit")}
+        </p>
+      )}
       {!held && revisedSince && pending.length > 0 && (
         <p className={css.outcome}>
           {t.rich("web.knowledgeReview.focusedReview.revisedAt", {

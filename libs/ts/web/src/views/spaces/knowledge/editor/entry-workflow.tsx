@@ -41,6 +41,7 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { SheetBand } from "@lorebay/ui/sheet-band";
@@ -74,9 +75,8 @@ import {
   hasDraftChanges,
   ruleImpact,
   type Draft,
-  type EntryParts,
 } from "./entry-draft";
-import { EntryEditor } from "./entry-editor";
+import { EntryEditor, type EntryConflict } from "./entry-editor";
 import css from "./entry-workflow.module.css";
 
 export interface EntryVersion {
@@ -840,7 +840,8 @@ export type EntryEditorPageProps = SceneNavigation & {
   blocked?: string;
   today: string;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
+  allowUnchanged?: boolean;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -878,6 +879,7 @@ export function EntryEditorPage({
   today,
   removedSecrets,
   conflict,
+  allowUnchanged,
   onResolveConflict,
   onUndoUseLatest,
   mergedBy,
@@ -942,6 +944,7 @@ export function EntryEditorPage({
       canMarkRule={canMarkRule}
       namesFolder={namesFolder}
       skipDuplicateCheck={skipDuplicateCheck}
+      allowUnchanged={allowUnchanged}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -975,13 +978,15 @@ export function EntryEditorPage({
         {spaceBanner}
         {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
         <section>{editor}</section>
-        <EntryEditorNotes
-          spaceName={spaceName}
-          base={base}
-          draft={draft}
-          contributor={contributor}
-          restriction={blocked ?? impact.restriction}
-        />
+        <div className={css.editorNotes}>
+          <EntryEditorNotes
+            spaceName={spaceName}
+            base={base}
+            draft={draft}
+            contributor={contributor}
+            restriction={blocked ?? impact.restriction}
+          />
+        </div>
         {overlay}
       </FullScreenView>
     );
@@ -1012,6 +1017,8 @@ export type EntryEditorActionsProps = {
   restriction?: string;
   conflict?: boolean;
   removed?: boolean;
+  submitLabel?: string;
+  allowUnchanged?: boolean;
   onClose: (dirty: boolean) => void;
 };
 
@@ -1062,6 +1069,8 @@ export function EntryEditorActions({
   restriction,
   conflict,
   removed,
+  submitLabel,
+  allowUnchanged = false,
   onClose,
 }: EntryEditorActionsProps) {
   const t = useTranslations();
@@ -1087,7 +1096,7 @@ export function EntryEditorActions({
       form={formId}
       data-confirm="publish"
       disabled={
-        !dirty ||
+        !(dirty || allowUnchanged) ||
         !draft.name.trim() ||
         !draft.summary.trim() ||
         !draft.body.trim() ||
@@ -1098,9 +1107,10 @@ export function EntryEditorActions({
       }
       focusableWhenDisabled
     >
-      {contributor
-        ? t("web.library.history.sendForApproval")
-        : t("web.library.history.publish")}
+      {submitLabel ??
+        (contributor
+          ? t("web.library.history.sendForApproval")
+          : t("web.library.history.publish"))}
     </Button>
   );
   if (phone) return publish;
@@ -1191,6 +1201,8 @@ export type EntryConfirmationProps = SceneNavigation & {
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   incoming?: readonly { id: string; title: string; folder: string }[];
   container?: HTMLElement;
+  /** Approving an edited proposal: the button waits until the difference was on screen. */
+  review?: { textKey: string; verb: string };
 };
 
 export function EntryConfirmation({
@@ -1221,6 +1233,7 @@ export function EntryConfirmation({
   onConfirm,
   incoming,
   container,
+  review,
   recordId,
   revision,
   ...scope
@@ -1546,6 +1559,12 @@ export function EntryConfirmation({
       : t("web.library.confirm.restore");
   }
 
+  if (review) {
+    title = t("web.library.confirm.reviewEdits");
+    description = undefined;
+    verb = review.verb;
+  }
+
   const size = phone ? "touch" : "lg";
   const cancel = (
     <Button
@@ -1558,7 +1577,8 @@ export function EntryConfirmation({
     </Button>
   );
   const decide = (
-    <Button
+    <ReadFirstButton
+      textKey={review?.textKey}
       variant="primary"
       data-decision=""
       size={size}
@@ -1575,7 +1595,7 @@ export function EntryConfirmation({
       form={formId}
     >
       {verb}
-    </Button>
+    </ReadFirstButton>
   );
   const action = phone ? (
     <>
@@ -1658,6 +1678,16 @@ export function EntryConfirmation({
           changes={[
             {
               byline: null,
+              fields:
+                review && !creating && base.name !== target.name
+                  ? [
+                      {
+                        label: t("web.library.editor.fieldTitle"),
+                        before: base.name,
+                        after: target.name,
+                      },
+                    ]
+                  : undefined,
               summary:
                 base.summary !== target.summary
                   ? { before: base.summary, after: target.summary }
@@ -1667,6 +1697,7 @@ export function EntryConfirmation({
           ]}
         />
       )}
+      {review && <TextEnd textKey={review.textKey} />}
       {ruleLimit.max > 0 && (base.rule || target.rule) && (
         <p dir="auto">{impact.text}</p>
       )}

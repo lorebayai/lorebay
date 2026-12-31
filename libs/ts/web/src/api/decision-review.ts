@@ -142,6 +142,8 @@ export const knowledgeProposalReview = requestKnowledgeReview
     out_of_date: z.boolean(),
     rule_change: z.boolean(),
     viewed: z.boolean(),
+    /** The text is the reader's own held edit of the proposal. */
+    edited: z.boolean().optional(),
     // The page sets these for its reader; the server does not send them.
     mine: z.enum(["person", "agent"]).optional(),
     mayTakeBack: z.boolean().optional(),

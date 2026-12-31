@@ -86,6 +86,7 @@ export interface ReviewViewProps extends SceneNavigation {
   paneRef?: Ref<HTMLElement>;
   commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
   editOnApprove?: boolean;
+  onEditFirst?: (changeId: string) => void;
   approveAll?: boolean;
   writesClosed?: boolean;
 }
@@ -184,6 +185,7 @@ function KnowledgeReview({
   paneRef,
   commentsFor,
   editOnApprove = true,
+  onEditFirst,
   approveAll = true,
   writesClosed = false,
 }: ReviewViewProps & {
@@ -652,6 +654,7 @@ function KnowledgeReview({
         );
       }}
       editOnApprove={editOnApprove}
+      onEditFirst={onEditFirst}
       approveAll={approveAll}
       onEntry={onEntry}
       onBack={backFromReview}

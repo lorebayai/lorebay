@@ -1335,10 +1335,15 @@ export function KnowledgeProposal({
         }
         notices={
           sheet?.notice ||
+          proposal.edited ||
           line ||
           (proposal.out_of_date && proposal.written_for !== null) ? (
             <>
-              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {(sheet?.notice || proposal.edited) && (
+                <Notice tone="info">
+                  {sheet?.notice ?? t("web.requestReview.evidence.heldEdit")}
+                </Notice>
+              )}
               {line ? (
                 <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
               ) : (

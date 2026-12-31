@@ -51,9 +51,7 @@ export async function readKnowledgeBatch(
   const group = groups.find((item) => item.request?.id === request.id);
   if (!group || !group.proposals.length) return;
   const requestProposals = inboxKnowledgeProposals.safeParse(request.proposals);
-  const takenBack = new Map(
-    requestProposals.data?.map(({ id, taken_back_by }) => [id, taken_back_by]),
-  );
+  const asked = new Map(requestProposals.data?.map((item) => [item.id, item]));
   const proposals = await Promise.all(
     group.proposals.map(async (proposal) => {
       const difference = proposal.change.difference;
@@ -96,7 +94,11 @@ export async function readKnowledgeBatch(
         offers("dismiss_knowledge", proposal.id);
       return {
         ...proposal,
-        takenBackBy: takenBack.get(proposal.id),
+        takenBackBy: asked.get(proposal.id)?.taken_back_by,
+        // Only the request names a held edit; the listed proposal carries its text alone.
+        ...(proposal.state === "open" && asked.get(proposal.id)?.edited
+          ? { edited: true }
+          : {}),
         ...(mine ? { mine } : {}),
         ...ownChangeRights(space, {
           mine,
