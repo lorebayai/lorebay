@@ -916,7 +916,7 @@ function MyAgentsClientInNamespace({
             restrictedTo={frameContext.frame.restrictedTo}
             phone={phone}
             route="my_agents"
-            solo
+            solo={!frameContext.frame.counts.waiting && !unjoinedTools?.length}
           />
         ),
       }}

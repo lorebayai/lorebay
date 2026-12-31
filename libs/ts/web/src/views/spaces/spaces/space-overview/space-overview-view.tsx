@@ -917,7 +917,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           const phoneItems = draftItems.filter((item) => {
             const widget = widgets[item.kind];
             if (!widget) return false;
-            return widget.retry || (widget.loading ? !setupAvailable : !widget.empty);
+            return (
+              widget.retry || (widget.loading ? !setupAvailable : !widget.empty)
+            );
           });
           const hasWaiting = Boolean(waiting || line);
           const hasAgentsRow = phoneItems.some(

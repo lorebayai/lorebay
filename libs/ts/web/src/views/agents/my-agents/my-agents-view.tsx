@@ -370,6 +370,7 @@ function AgentSetup({
     ) : (
       empty?.createSpaceHref && (
         <Link
+          className={styles.createSpace}
           href={empty.createSpaceHref}
           onClick={(event) => {
             if (empty.createSpaceHref)
@@ -392,19 +393,8 @@ function AgentSetup({
       </section>
     );
   }
-  if (empty?.connect && !viewerOnly) {
-    return (
-      <section
-        className={styles.setup}
-        aria-label={t("web.agents.myAgents.setUpAgent")}
-        tabIndex={-1}
-      >
-        {empty.connect}
-        {createSpace}
-      </section>
-    );
-  }
-  if (hasSpaces) {
+  const connect = !viewerOnly && empty?.connect;
+  if (hasSpaces && !connect) {
     return (
       <EmptyState
         reason="seal"
@@ -431,6 +421,18 @@ function AgentSetup({
       >
         {setupCardLine}
       </EmptyState>
+    );
+  }
+  if (connect) {
+    return (
+      <section
+        className={styles.setup}
+        aria-label={t("web.agents.myAgents.setUpAgent")}
+        tabIndex={-1}
+      >
+        {connect}
+        {createSpace}
+      </section>
     );
   }
   return (

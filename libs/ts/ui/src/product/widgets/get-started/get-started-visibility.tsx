@@ -30,7 +30,7 @@ export type GetStartedRestoreState =
   | { kind: "copied"; data: SetupCardData };
 
 type SetupFeedback = {
-  toaster: ReturnType<typeof createToaster>;
+  toaster: NonNullable<ToastRegionProps["toaster"]>;
   renderToast: NonNullable<ToastRegionProps["children"]>;
 };
 

@@ -480,7 +480,13 @@ export function sampleHomeData(state: keyof typeof states) {
     knowledgeBatches,
     widgets:
       state === "first-setup"
-        ? { ...homeWidgets, allGoals: [], latestResults: [] }
+        ? {
+            ...homeWidgets,
+            allGoals: [],
+            latestResults: [],
+            accepted: [],
+            done: { ...homeWidgets.done, goals: [], weeks: [] },
+          }
         : knowledgeBatches
           ? sameSpaceKnowledgeWidgets
           : homeWidgets,

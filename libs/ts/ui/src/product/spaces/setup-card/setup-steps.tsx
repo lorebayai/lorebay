@@ -207,11 +207,7 @@ export function SetupSteps(
   const goal = (goalHref || onSetGoal) && (
     <Button
       className={styles.goal}
-      render={
-        goalHref ? (
-          <a href={goalHref} aria-disabled={offline || undefined} />
-        ) : undefined
-      }
+      render={goalHref ? <a href={goalHref} /> : undefined}
       variant="ghost"
       disabled={offline}
       onClick={onSetGoal}
@@ -220,6 +216,7 @@ export function SetupSteps(
       {goalText}
       {!phone && !optional && (
         <span className={styles.note} aria-hidden="true">
+          {" "}
           {t("ui.spaces.setup.optional")}
         </span>
       )}
@@ -229,7 +226,7 @@ export function SetupSteps(
   if (plain)
     return (
       <>
-        <ol className={styles.plain}>
+        <ul className={styles.plain}>
           <li>
             {connectLabel}
             <p>{t("ui.spaces.setup.supportedTools")}</p>
@@ -242,7 +239,7 @@ export function SetupSteps(
             {goalLabel}
             <p>{t("ui.spaces.setup.goalDescription")}</p>
           </li>
-        </ol>
+        </ul>
         {setupCardLine}
       </>
     );

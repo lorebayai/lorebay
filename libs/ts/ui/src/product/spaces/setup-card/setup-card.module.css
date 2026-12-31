@@ -124,10 +124,6 @@
   font: var(--type-body-md);
 }
 
-.plain > li:last-child {
-  list-style: none;
-}
-
 .pending {
   display: inline-flex;
   align-items: center;

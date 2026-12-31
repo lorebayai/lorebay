@@ -10,7 +10,11 @@ import {
   type WidgetFrameProps,
   type WidgetFrameSeeAll,
 } from "../../../patterns/widget-frame";
-import { createToaster, ToastRegion } from "../../../primitives/toast";
+import {
+  createToaster,
+  ToastRegion,
+  type ToastRegionProps,
+} from "../../../primitives/toast";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import {
@@ -56,7 +60,7 @@ export type ConnectedToolsProps = Omit<
     record: ConnectedToolRecord,
     signal: AbortSignal,
   ) => void | Promise<void>;
-  feedback?: { toaster: ReturnType<typeof createToaster> };
+  feedback?: { toaster: NonNullable<ToastRegionProps["toaster"]> };
 };
 
 const ready = { kind: "ready" } as const;

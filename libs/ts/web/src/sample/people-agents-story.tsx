@@ -977,7 +977,7 @@ export function PeopleAgentsStory({
               ? personalSpaceNamespace.href
               : emptyPersonalHref,
           }),
-    counts: ownsOrganization ? frame.counts : sampleCounts(0),
+    counts: ownsOrganization && !connect ? frame.counts : sampleCounts(0),
     searchGroups: ownsOrganization ? frame.searchGroups : [],
     spaceId: routedFrame?.spaceId,
     section: routedFrame?.section,
