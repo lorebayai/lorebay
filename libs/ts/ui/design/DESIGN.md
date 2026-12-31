@@ -286,7 +286,8 @@ this section wins.
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below).
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone: a sheet from the bottom, as wide as the screen.
+   sharing both edges. On a phone, a sheet opens from the bottom at full width.
+   New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -526,6 +527,7 @@ button labels only.
 | `home-sentence` | Unused legacy token. |
 | `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |
+| `task-phone-status` | Status headings and the main question of each phone goal form step. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
 | `body-md` | Interface text. |
@@ -1460,6 +1462,12 @@ here.
   `Name`, `Who can find it`, and the address behind `Change address`, with
   equal full-width footer buttons that stack when narrow or at 200% text size
   and no × button on its phone sheet.
+- **New goal.** The 460px form opens with the outcome, an editable short
+  name derived from its first sentence, checks and a date four weeks ahead.
+  The footer shares its width equally between Cancel and Create goal.
+  The full-height phone form asks for the outcome first, then for checks
+  and a date. It keeps a single full-width action at the foot of each step.
+  Proof and further goal settings open from one disclosure.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then reported links marked `Can’t open`, then newest, then stable ID.

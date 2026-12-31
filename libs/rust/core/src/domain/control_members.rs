@@ -1280,6 +1280,9 @@ async fn lowered_agent_line(
         tasks_canceled: effects.working_tasks,
         planned_tasks_returned: effects.planned_assignments,
         requests_withdrawn: effects.requests,
+        canceled_tasks: Vec::new(),
+        returned_tasks: Vec::new(),
+        withdrawn_requests: Vec::new(),
     };
     Ok(departing_agent_line(preview, ""))
 }
@@ -1666,13 +1669,25 @@ fn effect_lines(preview: MemberRemovalPreview, agent_verb: &str) -> Vec<ReadingL
 
 /// A departing agent's counts as a line; `verb` follows its name.
 pub fn departing_agent_line(agent: AgentRemovalPreview, verb: &str) -> ReadingLine {
-    let effects = format!(
+    let mut effects = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
         agent.goals_released,
         agent.tasks_canceled,
         agent.planned_tasks_returned,
         agent.requests_withdrawn
     );
+    for (label, keys) in [
+        ("Canceled", &agent.canceled_tasks),
+        ("Returned", &agent.returned_tasks),
+        ("Withdrawn", &agent.withdrawn_requests),
+    ] {
+        for key in keys {
+            effects.push_str(&format!("\n{label}: {}", key.key));
+            if !key.title.is_empty() {
+                effects.push_str(&format!(" {}", key.title));
+            }
+        }
+    }
     let counts = [
         ("", 1),
         ("goals", agent.goals_released),
