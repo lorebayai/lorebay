@@ -28,6 +28,10 @@
     "blankLine": "blank line",
     "now": "Now",
     "new": "New",
-    "wordsRemoved": "{count, plural, one {{formatted} word removed} other {{formatted} words removed}}"
+    "wordsRemoved": "{count, plural, one {{formatted} word removed} other {{formatted} words removed}}",
+    "imageCompare": {
+      "sliderLabel": "Compare pictures",
+      "valueText": "{before} {position, number}%, {after} {remainder, number}%"
+    }
   }
 }

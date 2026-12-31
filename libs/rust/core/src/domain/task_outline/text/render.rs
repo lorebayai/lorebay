@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
 use super::{LoadedOutline, Records, TextQuery};
-use crate::domain::agent_waiting::generic_waiting_sentence;
+use crate::domain::agent_waiting::{generic_suggestion_notice, generic_waiting_sentence};
 use crate::domain::format_count;
 use crate::domain::outline_text::fit::{
     ChapterItem, OUTLINE_TEXT_MAX_CHARS, Section, WaitingMeta, WholeChapter,
@@ -16,15 +16,18 @@ use crate::domain::outline_text::fit::{
 use crate::domain::outline_text::marked::Marked;
 pub(super) use crate::domain::outline_text::render::AgentForms;
 use crate::domain::outline_text::render::{
-    BOUNDED_NAME_CHARS, format_asked_request_line, format_outcome_line, format_requester,
-    format_waiting_request_whole, mark_agent, marked_name, truncate_chars,
+    BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, cap_one_line, format_asked_request_line,
+    format_outcome_line, format_requester, format_waiting_request_whole,
+    format_waiting_suggestion_whole, mark_agent, marked_name, truncate_chars,
 };
+use crate::domain::suggestions::OutlineSuggestion;
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
 use crate::{
     AgentFileRole, Checkpoint, DecisionItem, KnowledgeProposal, LinkReport, OpenNote, OpenNoteKind,
-    PersonRequest, PersonRequestStatus, SpaceFileSummary, TaskResult, TaskResultVersion, TaskState,
-    TaskSummary, TaskVerdict, VerifiedActorKind, VerifiedItem, VerifiedOutcome, encode_task_id,
+    PersonRequest, PersonRequestStatus, RequestRead, SpaceFileSummary, TaskResult,
+    TaskResultVersion, TaskState, TaskSummary, TaskVerdict, VerifiedActorKind, VerifiedItem,
+    VerifiedOutcome, encode_task_id,
 };
 
 // Revisions are event positions; changing a display cut only changes the rendered words.
@@ -259,6 +262,7 @@ fn append_bucket_items(
     mut b: ChapterBuckets,
     tail: Vec<TailEntry>,
 ) {
+    b.events.sort_by_key(|(at, _)| *at);
     if newest {
         b.events.reverse();
     }
@@ -340,6 +344,17 @@ fn collect_chapter_buckets(ctx: &RenderCtx<'_>, ch: &Chapter) -> ChapterBuckets 
                     .push(((at, 1, 0, 0, id), format_link_status_line(f, v)));
             }
             _ => {}
+        }
+    }
+    for s in &ctx.loaded.suggestions {
+        if let Some(picked_up_at) = s.picked_up_at
+            && chapter_for_time(&ctx.loaded.chapters, picked_up_at)
+                .is_some_and(|c| c.heading.number == ch_num)
+        {
+            b.events.push((
+                picked_up_at,
+                format_picked_up_suggestion(s, picked_up_at, ctx.agents),
+            ));
         }
     }
     collect_extra_asked(ctx, ch, &seen, &mut b.asked);
@@ -514,11 +529,44 @@ fn collect_live_or_end_tail(ctx: &RenderCtx<'_>, ch: &Chapter) -> Vec<TailEntry>
             tail.push((false, mw.into(), None));
         }
     }
+    push_waiting_suggestions(ctx, ch, whole_outline, &mut tail);
     for child in &ctx.loaded.header.children {
         let r = format_waiting_or_failed_child(child, ctx.agents);
         tail.push((false, r, None));
     }
     tail
+}
+
+fn push_waiting_suggestions(
+    ctx: &RenderCtx<'_>,
+    ch: &Chapter,
+    whole_outline: bool,
+    tail: &mut Vec<TailEntry>,
+) {
+    for s in &ctx.loaded.suggestions {
+        if !s.waiting {
+            continue;
+        }
+        let rendered = match &s.item {
+            RequestRead::Waiting { address, .. } => generic_suggestion_notice(address, true).into(),
+            RequestRead::Full(suggestion) => format_waiting_suggestion_whole(
+                suggestion,
+                s.recipient_agent_id,
+                s.picked_up_at,
+                ctx.agents,
+            ),
+        };
+        let meta = whole_outline.then(|| {
+            let sug_ch = chapter_for_time(&ctx.loaded.chapters, s.sent_at).unwrap_or(ch);
+            (
+                sug_ch.heading.number,
+                chapter_base_name(sug_ch, ctx.agents),
+                s.sent_at,
+                s.id.to_string(),
+            )
+        });
+        tail.push((true, rendered, meta));
+    }
 }
 
 fn meanwhile_block(waits: &[PersonRequest]) -> Option<String> {
@@ -646,6 +694,45 @@ fn format_child_in_chapter(
         summary.key,
         task_state_word(state)
     ))
+}
+
+fn format_picked_up_suggestion(
+    s: &OutlineSuggestion,
+    picked_up_at: i64,
+    agents: AgentForms<'_>,
+) -> Marked {
+    match &s.item {
+        RequestRead::Waiting { address, .. } => generic_suggestion_notice(address, false).into(),
+        RequestRead::Full(suggestion) => {
+            let relay = suggestion
+                .relayed_by
+                .as_ref()
+                .map_or_else(Marked::default, |agent| {
+                    Marked::from(" (relayed by ")
+                        .then(mark_agent(&agent.name, Some(&agent.id), agents))
+                        .then(")")
+                });
+            let words = cap_one_line(&suggestion.words, BOUNDED_TITLE_CHARS);
+            let anchors = if suggestion.on.is_empty() {
+                String::new()
+            } else {
+                let list = suggestion
+                    .on
+                    .iter()
+                    .map(|anchor| anchor.words.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                format!(" · on {list}")
+            };
+            Marked::from(format!(
+                "Suggestion {} picked up from {}",
+                suggestion.key, suggestion.author.name
+            ))
+            .then(relay)
+            .then(format!(": {words}{anchors}"))
+            .then(agents.time(" · ", picked_up_at))
+        }
+    }
 }
 
 fn format_waiting_or_failed_child(child: &TaskSummary, agents: AgentForms<'_>) -> Marked {

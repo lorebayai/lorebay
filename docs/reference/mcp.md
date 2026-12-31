@@ -813,7 +813,7 @@ Read a goal's history chapter by chapter, newest first, with dated events oldest
 
 **Annotations:** Read
 
-Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.
+Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. The outline also gives waiting suggestions whole beside waiting requests, or says none wait. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -916,7 +916,7 @@ Read every checkpoint of a task by task_id, oldest first, each with headline, bo
 
 **Annotations:** Read
 
-Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers "Read the outline again." after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.
+Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. The outline gives picked-up suggestions as key events in their chapters and waiting suggestions whole in the live chapter. A chapter or part 1 of a revision answers "Read the outline again." after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's, and any part answers "Read the outline again." after a suggestion changes; later parts of the whole outline otherwise still read. Whenever you get that answer, read again without revision.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

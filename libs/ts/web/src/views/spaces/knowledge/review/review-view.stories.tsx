@@ -31,10 +31,12 @@ function inPage(canvasElement: HTMLElement) {
 
 async function openComments(canvasElement: HTMLElement) {
   await canvasElement.ownerDocument.fonts.ready;
+  const page = inPage(canvasElement);
   await userEvent.click(
-    await inPage(canvasElement).findByRole("button", {
-      name: /^Comments · \d+$/u,
-    }),
+    await page.findByRole("button", { name: /^More for this change/u }),
+  );
+  await userEvent.click(
+    await page.findByRole("menuitem", { name: /^Comments/u }),
   );
   await waitFor(() => {
     if (!canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
@@ -54,10 +56,13 @@ async function decide(canvasElement: HTMLElement, decline: boolean) {
   }
   if (decline) {
     await userEvent.click(await page.findByRole("button", { name: "Decline" }));
-    await userEvent.click(
-      await page.findByRole("button", { name: "Not needed" }),
+    const dialog = within(
+      await page.findByRole("dialog", { name: "Decline this change?" }),
     );
-    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Not needed" }),
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "Decline" }));
   } else {
     await userEvent.click(await page.findByRole("button", { name: "Approve" }));
   }
@@ -93,9 +98,15 @@ export const WithdrawnBatchWithDecline: Story = {
   name: "Withdrawn batch with a recorded decline",
   async play({ canvasElement }) {
     const page = inPage(canvasElement);
+    for (const position of ["2 of 3", "3 of 3"]) {
+      await userEvent.click(
+        await page.findByRole("button", { name: "Next change" }),
+      );
+      await page.findByText(position);
+    }
     await expect(await page.findByText("Declined by")).toBeVisible();
     await expect(page.getByText("Not needed")).toBeVisible();
-    await expect(page.getAllByText("Withdrawn").length).toBeGreaterThan(1);
+    await expect(page.getByText("Withdrawn")).toBeVisible();
   },
 };
 export const ReviewViewPhone: Story = {
@@ -141,14 +152,6 @@ export const ReviewOthersRule: Story = {
 export const ReviewOthersRulePhone: Story = {
   ...story("review-others-rule", true),
   name: "Review · another’s Rule change on a phone",
-};
-export const ReviewFolder: Story = {
-  ...story("review-folder"),
-  name: "Review · by folder",
-};
-export const ReviewFolderPhone: Story = {
-  ...story("review-folder", true),
-  name: "Review · by folder on a phone",
 };
 export const ReviewOneTasksBatch: Story = {
   ...story("focused"),
@@ -272,8 +275,8 @@ export const ReviewRevised: Story = {
     });
     await expect(showRest.length).toBeGreaterThan(0);
     for (const button of showRest) await expect(button).toBeEnabled();
-    const details = await page.findByRole("button", { name: "See details" });
-    details.scrollIntoView({ block: "center" });
+    const whole = await page.findByRole("button", { name: "The whole entry" });
+    whole.scrollIntoView({ block: "center" });
     const approve = await page.findByRole("button", { name: "Approve" });
     await waitFor(() => expect(approve).toBeEnabled());
   },

@@ -1268,9 +1268,13 @@ here.
 - **File header and rail.** Files opens directly on its list (no card page
   before it). A single file shows one bar (name, comments, versions, ⋯,
   Download; "Review" filled when waiting on you, at the bottom on a phone).
-  The file sits on `surface-tray`: text as an 800px page with 16px text,
-  slides and pictures as large as fit. Versions and details open at the side
-  when asked.
+  The file sits on a full-width `surface-tray`: text as an 800px page with
+  16px text, slides and pictures as large as fit. Versions and Details open
+  in a 400px panel over the page and fill the screen on a phone. Versions
+  show the date, a face or agent mark, and "Now" on the latest copy. Details
+  hold the selected copy's provenance. On phones, "Share or save" appears
+  for files the browser can share, and "Download" appears for the rest.
+  When "Review" fills the bottom button, that file action is in the menu.
 - **Task file list.** Use one row form in For review or Requested,
   Supporting, and Links. Each row starts with its cover; a draft uses a dashed
   cover.
@@ -2105,8 +2109,10 @@ here.
   required text was on the page, then "Looks good" beside "Ask for changes".
 - **Difference view.** Inline redline with every changed paragraph shown whole:
   old words struck through, new words bold and underlined; no legend. Changed
-  summaries may render inline as the first line in the band. Pictures use a
-  slider between the two versions.
+  summaries may render inline as the first line in the band. File comparisons
+  place a 280px Versions column at the start from 880px of viewer width,
+  with "Compare with" opening the version selectors. Pictures of the same dimensions use an accessible
+  before/after slider. Pictures of different dimensions stand side by side.
 - **Knowledge versions.** Opens one step deeper in the Knowledge sheet: the
   folder becomes a spine strip beside the 276px `Versions` column (320px from
   1600px) with dates, `Now`, and faces or agent marks. The folder-colored head
@@ -2310,6 +2316,8 @@ components:
   markdown-view-fade: {height: 56px}
   markdown-view-rule: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}
   diff-view: {width: 880px}
+  image-compare: {height: "min(72vh, 840px)"}
+  file-compare-versions: {width: 280px}
   diff-view-fold: {height: 30px, typography: "500 0.8125rem/1 var(--font-instrument-sans)"}
   diff-view-note: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}
   diff-view-note-icon: {size: 15px}

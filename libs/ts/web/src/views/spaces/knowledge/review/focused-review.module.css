@@ -1,58 +1,81 @@
-.review {
-  --sheet-pad: var(--space-lg);
-
-  container: focused-review / inline-size;
-  display: grid;
-  grid-template-rows: minmax(0, auto) auto;
-  inline-size: 100%;
-  max-block-size: calc(100dvh - 96px);
+.pane {
+  container: knowledge-pane / inline-size;
+  flex: 1;
   min-inline-size: 0;
-  min-block-size: 0;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
+}
+
+.review {
+  --pane-gutter: var(--space-xl);
+
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
   color: var(--color-on-surface);
   overflow-wrap: anywhere;
 }
 
-/* Chromium sizes an auto grid row past the pane's max height; a flex column lets the body shrink and scroll instead. */
-.review:not([data-phone]) {
-  display: flex;
-  flex-direction: column;
+@container knowledge-pane (width >= 1000px) {
+  .review {
+    --pane-gutter: var(--space-2xl);
+  }
 }
 
-.review:not([data-phone]) > .paneBody {
-  flex: 0 1 auto;
-  min-block-size: 0;
-}
-
-.review:not([data-phone]) > .cardFoot {
-  flex: none;
-}
-
-.paneBody,
-.cardFoot {
-  min-inline-size: 0;
-  padding: var(--space-lg) var(--sheet-pad);
-}
-
-.paneBody,
-.footScroll {
-  overflow: auto;
-  overscroll-behavior: contain;
+.erasedPage[data-phone] {
+  padding: var(--space-xl) var(--space-gutter-phone);
 }
 
 .paneBody {
+  min-inline-size: 0;
+  padding: var(--space-lg) var(--pane-gutter) var(--space-2xl);
+}
+
+.column {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, var(--knowledge-pane-reading-width));
   align-content: start;
-  gap: var(--space-sm);
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: calc(var(--knowledge-pane-width) - 2 * var(--pane-gutter));
+  margin-inline: auto;
+}
+
+@container knowledge-pane (width >= 1000px) {
+  /* The side track stays when empty, so every change keeps the cover title's edge. */
+  .column {
+    grid-template:
+      "main side" auto
+      "actions side" 1fr /
+      minmax(0, var(--knowledge-pane-reading-width))
+      var(--knowledge-pane-side-width);
+    column-gap: var(--space-3xl);
+  }
+
+  .column > .main {
+    grid-area: main;
+  }
+
+  .column > .actions {
+    grid-area: actions;
+    align-self: start;
+  }
+
+  .column > .aside {
+    position: sticky;
+    inset-block-start: var(--space-lg);
+    grid-area: side;
+    align-self: start;
+    border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+    padding-inline-start: var(--space-xl);
+  }
 }
 
 .cardFoot {
-  padding-block: var(--space-md);
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  min-inline-size: 0;
+}
+
+.footScroll {
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 /* Room inside the scroll area for a focus ring at its edge, which it would otherwise clip. */
@@ -62,6 +85,50 @@
   max-block-size: calc(60dvh - 2 * var(--space-md));
   margin: calc(-1 * var(--space-2xs));
   padding: var(--space-2xs);
+}
+
+.more {
+  --button-ghost-text-color: var(--cover-ink);
+  --icon-button-text-color: var(--cover-ink);
+  --icon-button-hover-text-color: var(--cover-ink);
+  --icon-button-hover-background-color: color-mix(
+    in srgb,
+    var(--cover-ink) 14%,
+    transparent
+  );
+}
+
+.coverActions {
+  display: flex;
+  justify-self: end;
+  gap: var(--space-2xs);
+}
+
+.main,
+.actions,
+.reasonBlock,
+.wholeEntryPanel,
+.aside {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+
+.who {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.who > span {
+  color: var(--color-on-surface-muted);
+}
+
+.who strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
 }
 
 .changeEraseAction {
@@ -93,31 +160,11 @@
   gap: var(--space-sm);
 }
 
-.requestHead h2 {
-  max-inline-size: var(--space-reading-max);
-  padding-inline-end: 0;
-  font: var(--type-headline-md);
-  font-variation-settings: var(--type-headline-md-variation);
-}
-
-/* A linked title keeps the heading's type. */
-.requestHead h2 a {
-  font: inherit;
-  font-variation-settings: inherit;
-}
-
-.decisionTitle {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-}
-
 .head h3,
-.requestHead h2,
 .previewEntry h4,
+.preview h3,
 .meta,
 .rationale,
-.effect,
 .consequence p {
   margin: 0;
 }
@@ -128,7 +175,6 @@
 }
 
 .meta,
-.effect,
 .kind {
   font: var(--type-body-sm);
 }
@@ -183,22 +229,11 @@
 
 .reference,
 .rationale {
-  font: var(--type-body-sm);
-}
-
-.changePanel.changePanel {
-  max-inline-size: none;
-  padding-inline: 0;
+  font: var(--type-body-md);
 }
 
 .ruleLimitValue {
   white-space: nowrap;
-}
-
-.batchFooter {
-  display: grid;
-  gap: var(--space-xs);
-  min-inline-size: 0;
 }
 
 /* A change its reader can do nothing with draws no foot. */
@@ -206,25 +241,10 @@
   display: none;
 }
 
-:is(.cardFoot, .phoneStack, .article) {
+:is(.cardFoot, .column) {
   --duration-button-hover: 0ms;
 }
 
-.toolOption {
-  min-block-size: var(--space-control-lg);
-}
-
-.changeTitle {
-  display: flex;
-  min-inline-size: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-3xs) var(--space-sm);
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
-}
-
-.article,
 .form,
 .evidence,
 .preview,
@@ -249,10 +269,109 @@
 }
 
 .textEnd {
+  display: block;
   block-size: var(--space-border);
 }
 
-.article,
+.band {
+  --diff-view-gutter-width: 0px;
+
+  min-inline-size: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-md) var(--space-lg);
+  /* Muted text on this fill falls under 4.5:1. */
+  --color-on-surface-muted: var(--color-on-primary-subtle);
+
+  background: var(--color-primary-subtle);
+  font: var(--type-body-lg);
+}
+
+.band [data-change]::after {
+  content: none;
+}
+
+.bandSummary {
+  margin-block: 0 var(--space-sm);
+  font: var(--type-body-md);
+  font-weight: 600;
+}
+
+.effects {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.effect {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+.effect > svg,
+.swatch {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  margin-block-start: 0.2em;
+}
+
+.effect > svg {
+  color: var(--color-on-surface-muted);
+}
+
+.effect[data-tone="warning"],
+.effect[data-tone="warning"] > svg {
+  color: var(--color-warning);
+}
+
+.swatch {
+  border-radius: 2px 3px 3px 2px;
+  background: var(--cover);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--illustration-eye) 16%, transparent),
+    inset 0 0 0 var(--space-border)
+      light-dark(transparent, var(--color-outline-subtle));
+}
+
+.wholeEntry {
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.wholeEntry > button[data-variant] {
+  min-block-size: var(--space-2xl);
+  inline-size: 100%;
+  justify-content: flex-start;
+}
+
+.wholeEntryPanel {
+  padding-block: var(--space-xs) var(--space-md);
+}
+
+.stale {
+  display: grid;
+  gap: var(--space-2xs);
+  border-radius: var(--radius-md);
+  padding: var(--space-lg);
+  background: var(--color-surface-sunken);
+}
+
+.stale h3 {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.stale p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
 .preview {
   gap: var(--space-sm);
 }
@@ -282,10 +401,6 @@
   gap: var(--space-xs);
 }
 
-.commentLauncher.commentLauncher {
-  justify-self: start;
-}
-
 .sheetFoot {
   display: grid;
   gap: var(--space-xs);
@@ -310,15 +425,11 @@
   margin-inline: 0;
 }
 
-.review[data-phone] .changeTrigger {
-  min-block-size: var(--space-target-touch);
-}
-
 .phonePane[data-presentation="dialog"] {
   position: fixed;
   inset: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 0;
   inline-size: 100%;
   block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
@@ -329,40 +440,49 @@
   border: 0;
   border-radius: 0;
   padding: 0;
-  background: var(--color-surface-raised);
+  background: var(--color-surface);
   color: var(--color-on-surface);
   box-shadow: none;
 }
 
-.phoneHead {
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
-  padding-block: max(var(--space-xs), env(safe-area-inset-top)) var(--space-xs);
-  padding-inline: max(var(--space-md), env(safe-area-inset-left))
-    max(var(--space-md), env(safe-area-inset-right));
-  background: var(--color-surface);
+.pane:has(> .review[data-phone]) {
+  display: grid;
+  min-block-size: 0;
 }
 
 .review[data-phone] {
-  --sheet-pad: max(
+  --knowledge-pane-gutter: max(
     var(--space-md),
     env(safe-area-inset-left),
     env(safe-area-inset-right)
   );
+  --pane-gutter: var(--knowledge-pane-gutter);
 
-  grid-template-rows: minmax(0, 1fr) auto;
+  min-block-size: 0;
   block-size: 100%;
-  max-block-size: none;
-  border: 0;
-  border-radius: 0;
 }
 
-.review[data-phone] :is(.paneBody, .cardFoot) {
+.review[data-phone] > header {
+  flex: none;
+  padding-block-start: env(safe-area-inset-top);
+}
+
+.review[data-phone] .coverActions {
+  margin-inline-end: calc(-1 * var(--space-sm));
+}
+
+.review[data-phone] .paneBody {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   padding-block: var(--space-md);
-  padding-inline: var(--sheet-pad);
 }
 
 .review[data-phone] .cardFoot {
-  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+  flex: none;
+  padding: var(--space-md) var(--pane-gutter)
+    max(var(--space-md), env(safe-area-inset-bottom));
 }
 
 .review[data-phone] .footScroll {
@@ -383,6 +503,21 @@
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 
+.review[data-phone] .footScroll > button {
+  justify-self: center;
+}
+
+.review[data-phone] .who strong {
+  color: inherit;
+  font-weight: inherit;
+}
+
+.review[data-phone] .band {
+  margin-inline: calc(-1 * var(--pane-gutter));
+  border-radius: 0;
+  padding-inline: var(--pane-gutter);
+}
+
 .phonePane[data-presentation="dialog"],
 .phoneBackdrop {
   animation: none;
@@ -397,16 +532,6 @@
   transform: none;
 }
 
-.wideToggle {
-  justify-self: start;
-}
-
-@container focused-review (inline-size <= 576px) {
-  .wideToggle {
-    display: none;
-  }
-}
-
 .phoneStack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -418,45 +543,82 @@
   inline-size: 100%;
 }
 
-.phoneSummary {
+.seenList {
   display: grid;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.phoneSummary li + li {
+.seenList li + li {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.phoneSummary button {
-  display: grid;
+.seenList button {
+  display: flex;
   min-block-size: var(--space-2xl);
-  inline-size: 100%;
-  justify-items: start;
+  inline-size: calc(100% + 2 * var(--space-xs));
+  margin-inline: calc(-1 * var(--space-xs));
+  align-items: center;
+  gap: var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-xs);
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
   text-align: start;
-  gap: var(--space-3xs);
-  white-space: normal;
+  cursor: pointer;
 }
 
-.phoneSummaryWords {
-  display: grid;
-  gap: var(--space-3xs);
+@media (hover: hover) {
+  .seenList button:hover {
+    background: var(--color-surface-hover);
+  }
 }
 
-.phoneSummaryWords > span {
-  font: var(--type-body-sm);
+.seenList button:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.seenList svg {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
   color: var(--color-on-surface-muted);
 }
 
-.phoneBack {
-  min-block-size: var(--space-2xl);
-  text-align: start;
-  padding-inline-start: 0;
+.seenList svg[data-new] {
+  stroke-dasharray: 3 3;
+}
+
+.seenList bdi {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seenList span[data-kind] {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .declineForm {
   min-inline-size: 0;
+}
+
+.declineDialog {
+  --dialog-width: var(--confirm-dialog-width);
+}
+
+/* The body scrolls, so a focus ring at its edge needs room inside the scroll box. */
+.declineDialog > [data-slot="dialog-body"] {
+  margin: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
 }
 
 .ruleSnapshot,
@@ -482,4 +644,32 @@
 
 .review [data-review-heading]:focus {
   outline: none;
+}
+
+.review [data-review-heading] a {
+  color: inherit;
+  text-decoration-color: transparent;
+}
+
+.review [data-review-heading] a:focus-visible {
+  text-decoration-color: currentcolor;
+}
+
+@media (hover: hover) {
+  .review [data-review-heading] a:hover {
+    text-decoration-color: currentcolor;
+  }
+}
+
+.position {
+  align-self: center;
+  color: var(--cover-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.menuCount {
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-md);
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
 }

@@ -8,7 +8,8 @@ and `?view=all` redirects to `/files` keeping query parameters.
 
 Desktop shows a 5:3 picture grid (four columns, five from 1500 px) or list
 rows via Display. Each tile shows the picture, one-line file name, and
-`To review` (orange dot) or age. The server ranks `To review` files first,
+`To review` (orange dot), `Can’t open` (red dot), or age. A reported link
+shows who reported it and when below its mark. The server ranks `To review` files first,
 then reported links marked `Can’t open` with who and when, then newest, then
 stable ID before paging. Reported-link, unscanned, and declined/canceled
 warnings always stay visible even when Display facts are off. On desktop list
@@ -63,8 +64,8 @@ button.
 ## Phone, Files list
 
 Phone rows are flat 56 px lines: 36 px thumbnail, one-line title with ellipsis,
-and compact status marks (short `To review` when alone, or distinct labeled
-icon marks including broken-link `Can’t open` when warnings are present) or the
+and compact status marks (`To review` or `Can’t open` with a dot, and labeled
+icons when warnings share the row) or the
 first toggled Display fact when there is no status. Warnings never hide behind
 `To review` or each other, and the title stays readable at 320 px and 200% text
 size. Phone search hit rows are single tappable rows with a decorative chevron
