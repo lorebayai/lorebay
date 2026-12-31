@@ -24,6 +24,7 @@
     "ringFraction": "{passed} / {total}",
     "historyMenu": "History",
     "checksRatio": "{passed, number} of {total, number}",
+    "checksValue": "{passed, number} of {total, number}",
     "checkAction": "Check",
     "doneAction": "Done",
     "undoAction": "Undo",
