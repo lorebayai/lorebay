@@ -4,7 +4,7 @@ use chrono::{TimeDelta, Utc};
 use lorebay_testkit::age_step_up_windows;
 use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -435,6 +435,8 @@ async fn assert_password_required_problem(server: &Server, web: &Value, req: &Va
 }
 
 async fn age_browser_proof(server: &Server, web: &Value) {
+    use sea_orm::sea_query::ExprTrait as _;
+
     let session = Uuid::parse_str(web["session"]["id"].as_str().unwrap()).unwrap();
     let database = server.open_database().await;
     let old = (Utc::now() - TimeDelta::hours(2)).fixed_offset();

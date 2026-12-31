@@ -261,9 +261,8 @@ async fn create_step_up_accepts_vouched_hosted_sign_in() -> Result<()> {
 async fn create_step_up_refuses_hosted_session_without_vouched_time() -> Result<()> {
     with_database(async |db| {
         let setup = hosted_step_up(db, None).await?;
-        let bearer = setup
-            .issue(setup.signed_in_at, json!(["social"]), None)
-            .await?;
+        let amr = json!([{"method":"otp", "timestamp": setup.signed_in_at}]);
+        let bearer = setup.issue(setup.signed_in_at, amr, None).await?;
         register_browser(&setup.auth, bearer.expose()).await?;
         let refusal = step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
         assert_eq!(refusal["code"], "session.fresh_sign_in_required");
