@@ -851,12 +851,24 @@
   scroll-padding-block: var(--space-lg);
 }
 
-.content[data-changes] > [data-fade-after] {
-  mask-image: linear-gradient(
-    to bottom,
-    var(--color-on-surface) calc(100% - var(--space-xl)),
-    transparent
-  );
+.scrollFade {
+  position: relative;
+  display: none;
+  flex: none;
+  pointer-events: none;
+}
+
+[data-fade-after]:not([hidden]) + .scrollFade {
+  display: block;
+}
+
+.scrollFade::before {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: var(--space-xl);
+  background: linear-gradient(transparent, var(--color-surface-raised));
+  content: "";
 }
 
 .changesTrigger {

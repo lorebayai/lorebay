@@ -760,6 +760,9 @@ function ConfirmDialogBody(
           )}
         </div>
       )}
+      {showDetailsView && changes != null && (
+        <div className={styles.scrollFade} />
+      )}
       <div
         className={styles.details}
         id={desktopChanges ? `${id}-changes` : undefined}
@@ -801,6 +804,7 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
+      {desktopChanges && <div className={styles.scrollFade} />}
       {desktopChanges && (
         <>
           <button
