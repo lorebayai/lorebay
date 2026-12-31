@@ -123,6 +123,7 @@ export interface LinkCardViewProps extends SceneNavigation {
     onBack: () => void;
     role?: string;
     goal?: { title: string; href: string };
+    workState?: string;
     versions: readonly { number: number; label: string; onOpen: () => void }[];
   };
   offline?: boolean;
@@ -405,6 +406,11 @@ function LinkCard({
       : record.task.title);
   const ask = record.sponsor && !record.sponsorFormer;
   const otherReporters = record.reporters.filter(({ id }) => id !== viewerId);
+  const workWarning = fileContext?.workState && (
+    <Notice className={css.warning} tone="warning" variant="tinted">
+      {fileContext.workState}
+    </Notice>
+  );
   const warning = record.reporters.length > 0 && (
     <Notice
       className={css.warning}
@@ -608,7 +614,12 @@ function LinkCard({
       back={back || undefined}
       toolbar={more}
       end={record.source && record.kind ? record.host : undefined}
-      warning={warning}
+      warning={
+        <>
+          {workWarning}
+          {warning}
+        </>
+      }
       glyph={
         record.source && record.kind ? (
           <LinkGlyph href={record.href} />
@@ -631,7 +642,10 @@ function LinkCard({
       facts={facts}
       details={
         details.some(({ value }) => Boolean(value)) && (
-          <SheetFacts facts={details} />
+          <>
+            {phone && workWarning}
+            <SheetFacts facts={details} />
+          </>
         )
       }
       banner={

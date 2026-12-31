@@ -12,6 +12,7 @@ import {
   type FileActionResult,
 } from "./file-view-activity";
 import type { FileActionSubject } from "./file-view";
+import type { FileCopy } from "./file-record";
 import type { ComponentProps } from "react";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { world } from "@lorebay/ui/story-data";
@@ -29,8 +30,10 @@ function LinkFileStory({
   state,
   phone,
   fileSession,
+  fileState,
 }: Pick<ComponentProps<typeof FileViewStory>, "state" | "phone"> & {
   fileSession?: FileSession;
+  fileState?: FileCopy["state"];
 }) {
   const link = stagedLinkRecord(state);
   return (
@@ -53,6 +56,7 @@ function LinkFileStory({
               date: link.date,
               size: "",
               author: link.author,
+              state: fileState,
             },
           ],
         },
@@ -173,6 +177,32 @@ export const SummaryOnly: Story = {
 export const SummaryOnlyPhone: Story = {
   ...story("link-summary", true),
   name: "Summary only on a phone",
+};
+export const DeclinedLink: Story = {
+  args: { state: "link-summary", fileState: "declined" },
+  name: "Linked document from declined work",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Work declined", { exact: true }),
+    ).toBeVisible();
+  },
+};
+export const CanceledLinkPhone: Story = {
+  ...story("link-summary", true),
+  args: { state: "link-summary", phone: true, fileState: "canceled" },
+  name: "Linked document from canceled work on a phone",
+  play: async ({ canvas, userEvent }) => {
+    await expect(
+      canvas.getByText("Work canceled", { exact: true }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(
+      canvas.getByRole("heading", { name: "Details" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("Work canceled", { exact: true }),
+    ).toBeVisible();
+  },
 };
 export const ReportedByReader: Story = {
   ...story("link-reported-reader"),

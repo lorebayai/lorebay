@@ -123,7 +123,7 @@ import {
 } from "./file-comparison";
 
 import { fileRoutes, fileSource, tombstoneText } from "./file-record";
-import { fileStateLabel } from "./work-state";
+import { fileStateLabel, workState } from "./work-state";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface FileViewProps extends SceneNavigation {
@@ -1089,6 +1089,7 @@ function FileRecordView({
             onBack: origin?.onBack ?? onBack,
             role: file.role,
             goal: file.goal,
+            workState: workState(t, copy.state, true),
             versions: showVersions
               ? file.versions.map((version) => ({
                   number: version.number,

@@ -162,6 +162,10 @@
   gap: var(--space-2xs);
 }
 
+.byline:has(> .agentMark) {
+  row-gap: var(--space-xs);
+}
+
 .agentMark {
   margin-inline-end: var(--space-xs);
 }
