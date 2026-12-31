@@ -471,6 +471,29 @@ button.nextDeadline:focus-visible {
   font-weight: 600;
 }
 
+.resultCompactMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.resultCompactMeta .resultIdentity {
+  inline-size: auto;
+  flex-wrap: nowrap;
+  font: var(--type-body-xs);
+  font-weight: 500;
+}
+
+.resultCompactMeta .resultAgentTile.resultAgentTile {
+  --tile-edge: 18px;
+  --tile-type: 600 0.625rem/1 var(--font-instrument-sans);
+}
+
 @container secondary (width < 12rem) {
   .results:not([data-shelf]) {
     grid-template-columns: minmax(0, 1fr);
