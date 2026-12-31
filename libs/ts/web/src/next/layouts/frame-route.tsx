@@ -127,7 +127,9 @@ import {
 import {
   CurrentLiveView,
   CurrentNamespace,
+  CurrentPageHints,
   CurrentSpace,
+  type PageHintListener,
 } from "./current-namespace";
 
 const railAreas = {
@@ -508,6 +510,13 @@ export default function FrameRoute({
   );
   useLayoutEffect(() => forgetTypedText, [reader]);
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
+  const pageHints = useRef<PageHintListener>(undefined);
+  const registerPageHints = useCallback((listener: PageHintListener) => {
+    pageHints.current = listener;
+    return () => {
+      if (pageHints.current === listener) pageHints.current = undefined;
+    };
+  }, []);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
@@ -558,26 +567,39 @@ export default function FrameRoute({
     }
     router.refresh();
   }, [match?.id, router]);
+  const refreshAfterCheck = useCallback(
+    (resync: boolean) => {
+      const change = noteChange();
+      const listener = pageHints.current;
+      void askServer(countsAddress(base, namespaceId, reader)).then(
+        (response) => {
+          if (!response) return;
+          if (resync && response.ok && pageHints.current === listener)
+            listener?.onResync();
+          refreshPage(reread, change);
+        },
+      );
+    },
+    [askServer, base, namespaceId, reader, reread],
+  );
   const refresh = useCallback(() => {
-    const change = noteChange();
-    void askServer(countsAddress(base, namespaceId, reader)).then(
-      (response) => {
-        if (response) refreshPage(reread, change);
-      },
-    );
-  }, [askServer, base, namespaceId, reader, reread]);
+    refreshAfterCheck(false);
+  }, [refreshAfterCheck]);
+  const resyncAndRefresh = useCallback(() => {
+    refreshAfterCheck(true);
+  }, [refreshAfterCheck]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
       setOffline("offline");
     };
     window.addEventListener("offline", lost);
-    window.addEventListener("online", refresh);
+    window.addEventListener("online", resyncAndRefresh);
     return () => {
       window.removeEventListener("offline", lost);
-      window.removeEventListener("online", refresh);
+      window.removeEventListener("online", resyncAndRefresh);
     };
-  }, [refresh]);
+  }, [resyncAndRefresh]);
   const isOffline = offline !== false;
   const retrySession = useSessionWatch({
     enabled: !endingSession,
@@ -598,7 +620,10 @@ export default function FrameRoute({
       if (signal.aborted || signingOut.current || leavingSession.current)
         return false;
       if (answer) {
-        if (fromRetry) refreshPage(reread, change);
+        if (fromRetry) {
+          if (pageHints.current) resyncAndRefresh();
+          else refreshPage(reread, change);
+        }
         return true;
       }
       return false;
@@ -655,7 +680,7 @@ export default function FrameRoute({
         (shows(entry, match) || shows(panelEntry, panelMatch)),
     );
     missed.current.clear();
-    if (stale) refresh();
+    if (stale) resyncAndRefresh();
   });
   useLayoutEffect(() => {
     refreshIfMissed();
@@ -984,11 +1009,15 @@ export default function FrameRoute({
           during,
           (page, at) => resync || accessChanged || shows(kind, page, at),
         ]);
-      const pageShowsHint =
+      const panelShowsHint =
+        !openingFailed && !resync && shows(kind, panelEntry, panelMatch);
+      const mainPageRefresh =
         !openingFailed &&
         !resync &&
-        ((!consumed && shows(kind, entry, match)) ||
-          shows(kind, panelEntry, panelMatch));
+        !consumed &&
+        (pageHints.current?.onHint({ kind, scopes }) ??
+          shows(kind, entry, match));
+      const pageShowsHint = mainPageRefresh || panelShowsHint;
       // The space layout reads access and archive state separately from the outline.
       const spaceLayoutResync =
         resync &&
@@ -1025,8 +1054,10 @@ export default function FrameRoute({
       function stillActive() {
         return countsScope.current === active && showingNamespace();
       }
-      function finish() {
-        if (stillActive() && refreshAfterCounts) refreshPage(reread, change);
+      function finish(canRead: boolean) {
+        if (!stillActive() || !refreshAfterCounts) return;
+        if (canRead && (resync || accessChanged)) pageHints.current?.onResync();
+        refreshPage(reread, change);
       }
 
       void askServer(url)
@@ -1081,11 +1112,13 @@ export default function FrameRoute({
               }
             }
           }
-          finish();
+          finish(response.ok);
         })
         // The connection can drop between the status and the body.
         .catch(() => {
-          if (stillActive() && refreshAfterCounts) refresh();
+          if (!stillActive() || !refreshAfterCounts) return;
+          if (resync || accessChanged) resyncAndRefresh();
+          else refresh();
         });
     },
     basePath,
@@ -1103,7 +1136,7 @@ export default function FrameRoute({
     // A new stream rereads by itself; one that stayed already sent what a kept page lacks.
     const returned = arrived.kept && arrived !== counted;
     if (live && returned && address === streamAddress && hinted.current)
-      refresh();
+      resyncAndRefresh();
   });
   useLayoutEffect(() => {
     rereadKeptPage();
@@ -1451,7 +1484,7 @@ export default function FrameRoute({
       )}
       {offline && pageNotices === 0 && (
         <CountOfflineNotice value={null}>
-          <OfflineNotice onRetry={refresh} />
+          <OfflineNotice onRetry={resyncAndRefresh} />
         </CountOfflineNotice>
       )}
       {scope === "person" ? personalBanner : namespaceBanner}
@@ -1468,7 +1501,9 @@ export default function FrameRoute({
           outline: liveOutline,
         }}
       >
-        {children}
+        <CurrentPageHints.Provider value={registerPageHints}>
+          {children}
+        </CurrentPageHints.Provider>
       </CurrentLiveView.Provider>
       <noscript>
         <SignOutForm action={signOut} />
@@ -1494,7 +1529,7 @@ export default function FrameRoute({
               }}
             >
               <CountOfflineNotice value={countNotice}>
-                <FrameOfflineRetry value={offline ? refresh : null}>
+                <FrameOfflineRetry value={offline ? resyncAndRefresh : null}>
                   <AgentPanel panel={panel}>
                     {scope ? (
                       content

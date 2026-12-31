@@ -1,10 +1,12 @@
 "use client";
 
 import { createContext, useContext, useLayoutEffect } from "react";
+import type { LiveHint } from "../../live/live-stream";
 import type {
   LiveOutlinePage,
   useLiveOutline,
 } from "../../live/use-live-outline";
+import type { HintKind } from "../../routes";
 import type { FrameSpace } from "../../shell/app-frame";
 
 export const CurrentNamespace = createContext<
@@ -22,6 +24,18 @@ export const CurrentLiveView = createContext<{
   page: LiveOutlinePage | undefined;
   outline: ReturnType<typeof useLiveOutline>;
 } | null>(null);
+
+export type PageHint = { kind: HintKind; scopes: LiveHint["scopes"] };
+
+export type PageHintListener = {
+  /** Rereads affected sources and reports whether the server page needs a refresh. */
+  onHint: (hint: PageHint) => boolean;
+  onResync: () => void;
+};
+
+export const CurrentPageHints = createContext<
+  ((listener: PageHintListener) => () => void) | null
+>(null);
 
 export function DrawnNamespace({
   id,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTimeZone, useTranslations } from "#translator";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
@@ -20,12 +20,20 @@ import {
   Undo2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import type { SpaceMemberRole } from "../../api/space-members";
-import { routePath, type RouteId } from "../../routes";
+import { routePath, type HintKind, type RouteId } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
+import { CurrentPageHints, type PageHint } from "../layouts/current-namespace";
 import { HoldMove } from "../layouts/moved-address";
 import {
   allowedRouteHref,
@@ -54,6 +62,31 @@ import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
 import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
+
+const overviewHintSources: Partial<
+  Record<HintKind, readonly OverviewSource[]>
+> = {
+  pins: ["pins"],
+  goals: ["goals", "waiting", "returned", "spend"],
+  tasks: ["tasks", "waiting", "results", "returned", "pins"],
+  requests: ["waiting", "tasks", "results", "returned", "pins"],
+  knowledge: ["pins"],
+  files: ["results", "pins"],
+  agents: ["members", "tasks", "waiting", "results", "feed", "pins", "spend"],
+  figures: ["returned", "spend"],
+  feed: ["feed", "seen"],
+  members: [
+    "members",
+    "goals",
+    "waiting",
+    "tasks",
+    "results",
+    "feed",
+    "pins",
+    "spend",
+  ],
+  tenant: ["waiting", "results", "feed", "pins"],
+};
 
 const feedRows = { S: 3, M: 3, L: 3, phone: 3 };
 // The span the Deadlines widget draws.
@@ -89,8 +122,6 @@ export type OverviewClientProps = {
   headline?: string;
   /** The reader's calendar day, as YYYY-MM-DD. */
   today: string;
-  /** A new one for each server render, which reads every source again. */
-  asOf: number;
   spaceBanner?: ReactNode;
   readOnly?: boolean;
   /** A request stands beside the Overview, so no See all panel does. */
@@ -274,10 +305,13 @@ function atWorkData(
 
 export function OverviewClient(props: OverviewClientProps) {
   const t = useTranslations();
+  const locale = useLocale();
+  const timeZone = useTimeZone();
   const nobody = t("web.spaceOverview.client.nobody");
-  const { webBase, space, viewer, today, asOf } = props;
+  const { webBase, space, viewer, today } = props;
   const router = useRouter();
   const frame = useContext(FrameContext);
+  const registerPageHints = useContext(CurrentPageHints);
   const phone = usePhone();
   const [panel, setPanel] = useState<Panel>();
   const [receipt, setReceipt] = useState<string>();
@@ -345,10 +379,38 @@ export function OverviewClient(props: OverviewClientProps) {
         `${readAt.href}?${new URLSearchParams({ namespace: props.namespaceId, space: space.id, source }).toString()}`,
       ]),
   );
-  const { answers, unanswered, refresh } = useSources<OverviewAnswers>(
-    addresses,
-    asOf,
+  const { answers, unanswered, reread, rereadAll } =
+    useSources<OverviewAnswers>(addresses, `${locale} ${timeZone ?? "UTC"}`);
+  const onHint = useEffectEvent(({ kind, scopes }: PageHint) => {
+    if (scopes.every(({ scope }) => scope === "switcher")) return false;
+    if (kind === "spaces") rereadAll();
+    const sources = overviewHintSources[kind];
+    if (sources) reread(sources);
+    return (
+      kind === "agents" ||
+      (Boolean(props.requestOpen) &&
+        (kind === "requests" ||
+          kind === "tasks" ||
+          kind === "goals" ||
+          kind === "files"))
+    );
+  });
+  const onResync = useEffectEvent(() => {
+    rereadAll();
+  });
+  useLayoutEffect(
+    () =>
+      registerPageHints?.({
+        onHint: (hint) => onHint(hint),
+        onResync: () => {
+          onResync();
+        },
+      }),
+    [registerPageHints],
   );
+  const rereadPins = () => {
+    reread(["pins"]);
+  };
 
   function widget(
     sources: readonly OverviewSource[],
@@ -358,7 +420,13 @@ export function OverviewClient(props: OverviewClientProps) {
   ): OverviewWidget {
     const { panel: opens, ...shown } = ready;
     if (sources.some((source) => unanswered[source] === "failed"))
-      return { ...shown, empty: true, retry: refresh };
+      return {
+        ...shown,
+        empty: true,
+        retry: () => {
+          reread(sources);
+        },
+      };
     if (
       sources.some(
         (source) => !addresses.has(source) || unanswered[source] === "loading",
@@ -485,11 +553,18 @@ export function OverviewClient(props: OverviewClientProps) {
   const tasksCardVisible = editor.saved.widgets.some(
     ({ kind }) => kind === "at_work_now",
   );
-  const unansweredFailed =
-    (unanswered.waiting === "failed" && !waitingCardVisible) ||
-    (unanswered.tasks === "failed" && !tasksCardVisible);
-  const unansweredNotice = unansweredFailed ? (
-    <OutcomeLine outcome={{ kind: "failed" }} onRetry={refresh} />
+  const failedMandatory: OverviewSource[] = [];
+  if (unanswered.waiting === "failed" && !waitingCardVisible)
+    failedMandatory.push("waiting");
+  if (unanswered.tasks === "failed" && !tasksCardVisible)
+    failedMandatory.push("tasks");
+  const unansweredNotice = failedMandatory.length ? (
+    <OutcomeLine
+      outcome={{ kind: "failed" }}
+      onRetry={() => {
+        reread(failedMandatory);
+      }}
+    />
   ) : undefined;
   const failedHref =
     answers.tasks && answers.tasks.failedCount > 0
@@ -735,11 +810,11 @@ export function OverviewClient(props: OverviewClientProps) {
         pins={answers.pins}
         phone={phone}
         say={getStarted.say}
-        reread={getStarted.reread}
+        reread={rereadPins}
       />
     ) : (
       unanswered.pins === "failed" && (
-        <OutcomeLine outcome={{ kind: "failed" }} onRetry={refresh} />
+        <OutcomeLine outcome={{ kind: "failed" }} onRetry={rereadPins} />
       )
     ));
 
