@@ -242,6 +242,34 @@ function CheckThis({
       (outcome === "failed" && Boolean(usableLink)) ||
       (outcome === "passed" && Boolean(usableLink)));
 
+  const recordButton = (
+    <Button
+      key="record"
+      type="submit"
+      size={view.buttonSize}
+      loading={pending}
+      disabled={!canSubmit}
+      aria-describedby={blocked ? blockedId : undefined}
+    >
+      {t(
+        outcome === "failed"
+          ? "web.tasks.taskReview.recordFailure"
+          : "web.tasks.taskReview.recordPass",
+      )}
+    </Button>
+  );
+  const cancelButton = (
+    <Button
+      key="cancel"
+      type="button"
+      size={view.buttonSize}
+      variant="secondary"
+      disabled={pending}
+      onClick={cancel}
+    >
+      {t("web.tasks.taskPage.cancelAction")}
+    </Button>
+  );
   const phoneEditor = view.phone && Boolean(outcome);
   const form = (
     <form
@@ -310,28 +338,9 @@ function CheckThis({
             </p>
           )}
           <div className={css.pair} data-phone={view.phone || undefined}>
-            <Button
-              type="submit"
-              size={view.buttonSize}
-              loading={pending}
-              disabled={!canSubmit}
-              aria-describedby={blocked ? blockedId : undefined}
-            >
-              {t(
-                outcome === "failed"
-                  ? "web.tasks.taskReview.recordFailure"
-                  : "web.tasks.taskReview.recordPass",
-              )}
-            </Button>
-            <Button
-              type="button"
-              size={view.buttonSize}
-              variant="ghost"
-              disabled={pending}
-              onClick={cancel}
-            >
-              {t("web.tasks.taskPage.cancelAction")}
-            </Button>
+            {view.phone
+              ? [recordButton, cancelButton]
+              : [cancelButton, recordButton]}
           </div>
         </>
       ) : (
@@ -672,17 +681,18 @@ function Evidence({
     </>
   );
   if (!latest) return details;
-  const outcomeWithEvidence = outcomes?.find(
+  const outcomeWithEvidence = outcomes?.findLast(
     ({ note, evidence }) => note || evidence,
   );
   const preview =
     evidenceNotice ??
-    file?.filename ??
-    file?.title ??
-    evidence ??
+    item.outcomeEvidence ??
+    item.words ??
     outcomeWithEvidence?.evidence ??
     outcomeWithEvidence?.note ??
-    item.words;
+    file?.filename ??
+    file?.title ??
+    evidence;
   return (
     <CheckThis
       key={`${view.taskId}:${String(view.version)}:${item.id}`}

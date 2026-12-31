@@ -141,6 +141,9 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   line-clamp: 3;
+  unicode-bidi: plaintext;
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
 }
 
 .pair {
@@ -409,6 +412,14 @@
 .checkEvidence {
   display: grid;
   gap: var(--space-xs);
+}
+
+.checkKeys {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .check[data-phone] {

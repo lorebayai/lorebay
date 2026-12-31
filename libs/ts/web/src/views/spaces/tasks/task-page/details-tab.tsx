@@ -264,7 +264,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
       name: t("web.tasks.taskPage.sectionVerified"),
       meta: format.number(view.tested.length),
       body: (
-        <ul>
+        <ul className={css.checkKeys}>
           {view.tested.map(({ id, title }) => (
             <li key={id}>
               <bdi>{title}</bdi> · <bdi>{id}</bdi>

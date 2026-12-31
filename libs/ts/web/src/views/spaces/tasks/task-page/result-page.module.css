@@ -134,8 +134,14 @@
 
 .desktopFoot .checksScroll {
   max-block-size: min(40dvh, 320px);
+  margin-inline-end: calc(-1 * var(--space-xs));
+  padding-inline-end: var(--space-xs);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.desktopFoot :global([data-slot="collapsible-panel"]):has(> .checksScroll) {
+  overflow: visible clip;
 }
 
 .desktopFoot .pinnedFooter {
