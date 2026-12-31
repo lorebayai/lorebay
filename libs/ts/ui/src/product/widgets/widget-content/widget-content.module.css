@@ -272,7 +272,14 @@ button.nextDeadline:focus-visible {
   background: var(--warm);
 }
 
-.resultCover[data-has-preview] {
+.resultCover[data-has-preview] > * {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.resultCover[data-has-preview]:has(
+    > [data-variant]:not([data-variant="cover"])
+  ) {
   border: 0;
   background: transparent;
 }

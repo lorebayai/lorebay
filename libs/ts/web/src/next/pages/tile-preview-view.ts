@@ -238,13 +238,14 @@ export function buildTilePreview({
   if (legacyCover.kind === "link" || kind === "link") {
     return { kind: "cover", file: legacyCover };
   }
-  if (!previewsReleased) {
-    return { kind: "cover", file: legacyCover };
-  }
 
   const resolvedKind = previewKindForFile(name, kind);
   const icon = previewKindIcon(resolvedKind);
   const fallback = { icon, extension: fileExtension(name), size };
+
+  if (!previewsReleased) {
+    return { kind: "kind", ...fallback };
+  }
 
   if (!entry || entry.kind === "fault" || entry.kind === "missing") {
     return { kind: "kind", ...fallback };
@@ -283,7 +284,9 @@ export function buildTilePreview({
           renewStillOnce(webBase, namespaceId, grant.token, signal),
       };
     }
-    if (still?.state !== "failed" && grant.preview.state === "preparing") {
+    if (
+      still ? still.state === "preparing" : grant.preview.state === "preparing"
+    ) {
       return { kind: "preparing", icon };
     }
     return (

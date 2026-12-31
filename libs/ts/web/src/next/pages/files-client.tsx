@@ -36,15 +36,11 @@ import {
   type FilesListItem,
   type FilesTaskChoice,
 } from "../../views/spaces/files/files-page/files-list-view";
-import {
-  fileNameKind,
-  previewsAsImage,
-} from "../../views/spaces/tasks/task-page/files-model";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import {
   fileBasename,
   fileKindLabel,
   filesSearchParams,
-  spaceFileDownloadHref,
   spaceFileHref,
   spaceFilesHref,
   type FilesQuery,
@@ -110,63 +106,33 @@ function fileWarnings(
   return warnings;
 }
 
-function fileCover(
-  webBase: string,
-  scene: {
-    namespace: string;
-    spaceId: string;
-    spaceSlug: string;
-    navigation: RouteNavigation;
-  },
-  file: SpaceFileSummary,
-  version: number | undefined,
-  previewsReleased: boolean,
-): FileCoverPreview {
+function fileCover(file: SpaceFileSummary): FileCoverPreview {
   return {
     kind: file.link ? "link" : fileNameKind(file.name),
-    image:
-      !previewsReleased && !file.link && previewsAsImage(file.name)
-        ? spaceFileDownloadHref(webBase, scene, file.id, version)
-        : undefined,
   };
 }
 
 const gridSizes =
-  "(min-width: 1500px) 20vw, (min-width: 1280px) 25vw, (min-width: 1024px) 33vw, 50vw";
+  "(min-width: 1500px) calc((100vw - 360px) / 5), (min-width: 1280px) calc((100vw - 344px) / 4), (min-width: 1024px) calc((100vw - 328px) / 3), 50vw";
 
 function fileTileThumbnail({
   webBase,
-  scene,
   payload,
   file,
-  version,
   size,
   renderedPx,
   sizes,
   allowPreview = true,
 }: {
   webBase: string;
-  scene: {
-    namespace: string;
-    spaceId: string;
-    spaceSlug: string;
-    navigation: RouteNavigation;
-  };
   payload: FilesPayload;
   file: SpaceFileSummary;
-  version: number | undefined;
   size: string;
   renderedPx: number;
   sizes: string;
   allowPreview?: boolean;
 }): FileThumbnailPreview {
-  const legacyCover = fileCover(
-    webBase,
-    scene,
-    file,
-    version,
-    payload.previewsReleased,
-  );
+  const legacyCover = fileCover(file);
   const entry =
     allowPreview && file.version_id
       ? payload.tilePreviews[file.version_id]
@@ -815,19 +781,11 @@ export function FilesClient({
             scanned: file.match.scanned,
             state: file.match.state,
           }),
-          cover: fileCover(
-            webBase,
-            scene,
-            file,
-            version,
-            payload.previewsReleased,
-          ),
+          cover: fileCover(file),
           thumbnail: fileTileThumbnail({
             webBase,
-            scene,
             payload,
             file,
-            version,
             size: sizeLabel,
             renderedPx: phone ? 36 : 80,
             sizes: phone ? "36px" : "80px",
@@ -910,7 +868,6 @@ export function FilesClient({
       ? formatLinkReports(t, format, item.link.reports)
       : undefined;
     const sizeLabel = item.size !== undefined ? format.size(item.size) : "";
-    const previewsReleased = payload?.previewsReleased ?? false;
     const isList = display.view === "list";
     return {
       id: item.id,
@@ -920,14 +877,12 @@ export function FilesClient({
       cantOpen: cantOpenText ? { text: cantOpenText } : undefined,
       warnings: fileWarnings(t, item),
       facts,
-      cover: fileCover(webBase, scene, item, item.version, previewsReleased),
+      cover: fileCover(item),
       thumbnail: payload
         ? fileTileThumbnail({
             webBase,
-            scene,
             payload,
             file: item,
-            version: item.version,
             size: sizeLabel,
             renderedPx: phone ? 36 : isList ? 64 : 240,
             sizes: phone ? "36px" : isList ? "64px" : gridSizes,

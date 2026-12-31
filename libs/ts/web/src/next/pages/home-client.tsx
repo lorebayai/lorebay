@@ -401,28 +401,26 @@ export function HomeClient({
   ) {
     setRefreshingRequest(undefined);
   }
-  const latestResults = answers.results?.previewsReleased
-    ? answers.results.rows.map((row) => ({
-        ...row,
-        preview: buildTilePreview({
-          entry: row.tilePreview,
-          previewsReleased: true,
-          kind: row.fileKindRaw,
-          name: row.fileName,
-          size: row.fileSize,
-          webBase,
-          namespaceId: namespace.id,
-          renderedPx: 220,
-          sizes: "220px",
-          legacyCover: {
-            kind:
-              row.fileKindRaw === "link"
-                ? ("link" as const)
-                : fileNameKind(row.fileName),
-          },
-        }),
-      }))
-    : answers.results?.rows;
+  const latestResults = answers.results?.rows.map((row) => ({
+    ...row,
+    preview: buildTilePreview({
+      entry: row.tilePreview,
+      previewsReleased: answers.results?.previewsReleased ?? false,
+      kind: row.fileKindRaw,
+      name: row.fileName,
+      size: row.fileSize,
+      webBase,
+      namespaceId: namespace.id,
+      renderedPx: 220,
+      sizes: "220px",
+      legacyCover: {
+        kind:
+          row.fileKindRaw === "link"
+            ? ("link" as const)
+            : fileNameKind(row.fileName),
+      },
+    }),
+  }));
   const reads = joinHome(data, { ...answers, results: latestResults });
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);

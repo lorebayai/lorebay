@@ -48,7 +48,6 @@ import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
   fileNameKind,
-  previewsAsImage,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
@@ -56,7 +55,6 @@ import {
   fileVersionHref,
   resultState,
   spaceActor,
-  spaceFileDownloadHref,
 } from "./files-data";
 import { kindLabel } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { deriveFolderName } from "../../views/spaces/knowledge/library/model";
@@ -337,11 +335,10 @@ type OverviewResultRow = LatestResult & {
   fileKindRaw: string;
   fileVersionId?: string;
   tilePreview?: TilePreviewEntry;
-  legacyImageSrc?: string;
 };
 
 async function readResults(context: OverviewContext) {
-  const { namespaceId, space, webBase, timeZone } = context;
+  const { namespaceId, space, timeZone } = context;
   const { items, next_cursor } = await call(listNamespaceResults, {
     namespace: namespaceId,
     view: "results",
@@ -372,21 +369,6 @@ async function readResults(context: OverviewContext) {
     );
     const delivered = age(context, result.delivered_at);
     const isLink = file.kind === "link";
-    const legacyImageSrc =
-      !previews.previewsReleased &&
-      file.kind === "image" &&
-      previewsAsImage(file.name)
-        ? spaceFileDownloadHref(
-            webBase,
-            {
-              namespace: context.namespaceId,
-              spaceSlug: space.slug,
-              spaceId: space.id,
-            },
-            file.id,
-            file.version,
-          )
-        : undefined;
     return {
       id: result.task.task_id,
       taskKey: result.task.key,
@@ -410,17 +392,12 @@ async function readResults(context: OverviewContext) {
           file.size === undefined
             ? ""
             : formats(context.locale).size(file.size),
-        preview: legacyImageSrc
-          ? {
-              kind: "image",
-              src: legacyImageSrc,
-            }
-          : {
-              kind: "cover",
-              file: {
-                kind: isLink ? "link" : fileNameKind(file.name),
-              },
-            },
+        preview: {
+          kind: "cover",
+          file: {
+            kind: isLink ? "link" : fileNameKind(file.name),
+          },
+        },
       },
       fileName: file.name,
       fileKindRaw: file.kind,
@@ -429,7 +406,6 @@ async function readResults(context: OverviewContext) {
         !isLink && file.version_id
           ? previews.entries[file.version_id]
           : undefined,
-      legacyImageSrc,
       review: resultState(result),
       waitsOnId: result.waits_on_you ? context.personId : undefined,
       age: delivered.label,

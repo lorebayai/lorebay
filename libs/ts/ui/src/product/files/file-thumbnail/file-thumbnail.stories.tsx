@@ -619,6 +619,63 @@ export const PreviewStatesCompact: Story = {
   ),
 };
 
+const widePreviewStates: readonly {
+  title: string;
+  name: string;
+  preview: FileThumbnailPreview;
+}[] = [
+  ...previewStates.map(({ title, name, preview }) => ({
+    title,
+    name,
+    preview,
+  })),
+  {
+    title: "Link cover",
+    name: "partner-briefing-link",
+    preview: {
+      kind: "cover",
+      file: { kind: "link", monogram: "P" },
+    },
+  },
+];
+
+const wideSlots = [
+  { id: "hit", label: "Search hit (80×48)" },
+  { id: "home-phone", label: "Home phone cover (220×68)" },
+  { id: "home-desktop", label: "Home desktop cover (220×80)" },
+  { id: "overview", label: "Overview preview well (240×94)" },
+  { id: "grid", label: "Files desktop grid (222×133)" },
+] as const;
+
+export const PreviewStatesWide: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <div className={cx(styles.stage, styles.wideMatrix)}>
+      {wideSlots.map((slot) => (
+        <section className={styles.wideGroup} key={slot.id}>
+          <h3 className={styles.wideHeading}>{slot.label}</h3>
+          <div className={styles.wideRow}>
+            {widePreviewStates.map((specimen) => (
+              <span
+                className={styles.wideSlot}
+                data-size={slot.id}
+                key={specimen.title}
+                title={specimen.title}
+              >
+                <FileThumbnail
+                  preview={specimen.preview}
+                  fit="wide"
+                  aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+                />
+              </span>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  ),
+};
+
 export const RenderedMiniatures: Story = { render: () => <Gallery /> };
 export const Compact: Story = { render: () => <Gallery initialWidth="120" /> };
 export const RowSize: Story = { render: () => <Gallery initialWidth="32" /> };

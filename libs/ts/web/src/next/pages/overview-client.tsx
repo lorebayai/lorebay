@@ -674,7 +674,6 @@ export function OverviewClient(props: OverviewClientProps) {
               const isLink = row.fileKindRaw === "link";
               const legacyCover = {
                 kind: isLink ? ("link" as const) : fileNameKind(row.fileName),
-                image: row.legacyImageSrc,
               };
               const preview = buildTilePreview({
                 entry: row.tilePreview,
@@ -692,10 +691,7 @@ export function OverviewClient(props: OverviewClientProps) {
                 ...row,
                 file: {
                   ...row.file,
-                  preview:
-                    !previewsReleased && row.legacyImageSrc
-                      ? { kind: "image" as const, src: row.legacyImageSrc }
-                      : preview,
+                  preview,
                 },
               };
             }),

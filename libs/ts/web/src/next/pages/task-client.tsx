@@ -78,10 +78,7 @@ import {
 } from "./task-session";
 import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
-import {
-  fileNameKind,
-  previewsAsImage,
-} from "../../views/spaces/tasks/task-page/files-model";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { buildTilePreview } from "./tile-preview-view";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
@@ -530,10 +527,7 @@ export function TaskClient({
     },
     fileHref: (fileId, version) =>
       spaceFileHref(webBase, scene, fileId, version),
-    fileThumbnail: (file) =>
-      fileData?.previewsReleased
-        ? undefined
-        : downloadUrl(file.id, file.version)?.url,
+    fileThumbnail: () => undefined,
     fileThumbnailPreview: (file) => {
       const previewsReleased = fileData?.previewsReleased ?? false;
       const entry = file.version_id
@@ -551,10 +545,6 @@ export function TaskClient({
         sizes: "88px",
         legacyCover: {
           kind: fileNameKind(file.name),
-          image:
-            !previewsReleased && previewsAsImage(file.name)
-              ? downloadUrl(file.id, file.version)?.url
-              : undefined,
         },
       });
     },
