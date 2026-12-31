@@ -90,10 +90,10 @@ Move and restore read the current revision. Edit, remove and Rule use `--version
 ## Configuration
 | Environment variable | Default | Values |
 | --- | --- | --- |
-| `LOREBAY_HOME` | `$HOME/.lorebay` | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` |
+| `LOREBAY_HOME`, `HOME` | `$HOME/.lorebay`, OS env | Nonempty directory for `credentials.json`, `credentials.lock` and `agents/` (`LOREBAY_HOME` defaults to `$HOME/.lorebay`); `HOME` always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
 | `LOREBAY_RUN_CREDENTIAL`, `LOREBAY_SERVER` | Unset | A run's secret `<client_id>.<credential>`, which puts its agent ahead of any other sign-in and is never saved, and its server's host name or API base, refused before any call if it isn't one or could hold a secret: an empty host label, a last host label of 43 or more characters, or a path part of 43 or more base64url characters |
 | `LOREBAY_TOKEN`, `LOREBAY_SERVER` | Unset | An opaque personal-token secret, stored and sent by scripts exactly as printed without taking it apart, and its server; used without saving or refreshing credentials. An unattended run takes precedence; an agent shell refuses the token. Paths use the namespace ID carried by the secret; status reads the namespace name from the server. |
-| `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset; always holds Codex's and Antigravity's `.lorebay/agent-shells/` |
+| `LOREBAY_CONNECT_TIMEOUT`, `LOREBAY_RETRY_FOR`, `LOREBAY_LOCK_WAIT`, `LOREBAY_AGENT_SHELL_TIMEOUT`, `LOREBAY_AGENT_SHELL_OUTPUT` | `10s`, `60s`, `15s`, `5s`, `64KiB` | Person-local waits and bounds using unit text (`ms`/`s`/`m`/`h`/`d` or `B`/`KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`): connect timeout, lock wait and helper timeout `100ms`–`5m`; `503 idempotency.in_progress` retry window `1s`–`1h`; helper stdout cap `1KiB`–`16MiB` |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS` | `5` | Whole seconds from 1 to 60 that `login` spends ending the replaced sign-in after its result, or cancelling a pending device sign-in on Ctrl-C |
 | `BROWSER` | System browser | Browser opener preference on Linux |

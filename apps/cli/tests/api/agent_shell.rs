@@ -3,6 +3,7 @@ use std::fs::{self, DirBuilder};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::time::Duration;
 
 use reqwest::Method;
 use serde_json::{Map, Value, json};
@@ -1204,4 +1205,36 @@ async fn person_remove_waits_for_person_in_agent_shell() {
         assert!(answer["request"]["short_link"].is_string(), "{answer}");
     }
     assert_eq!(list_items(&server.run(&list).await), before);
+}
+
+#[tokio::test]
+async fn agent_shell_respects_timeout_and_output_env_bounds() {
+    let server = Server::start().await;
+    let mcp_url = mcp_team_url(&server).await;
+    let hung = json!({"tool":"claude-code","server":mcp_url,"session":"s","command":["sh","-c","sleep 5"]}).to_string();
+    let timed_out = timeout(
+        Duration::from_secs(3),
+        server
+            .cli(&["agent", "list", "--json"])
+            .env("LOREBAY_AGENT_SHELL", hung)
+            .env("CLAUDE_CODE_SESSION_ID", "s")
+            .env("LOREBAY_AGENT_SHELL_TIMEOUT", "100ms")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_json_error(&timed_out, 3, "cli.login_required");
+
+    let large_cmd = "printf '{\"session\":\"s\",\"access_token\":\"tok\",\"agent_id\":\"00000000-0000-0000-0000-000000000000\",\"pad\":\"%1200s\"}' ''";
+    let large = json!({"tool":"claude-code","server":mcp_url,"session":"s","command":["sh","-c",large_cmd]}).to_string();
+    let capped = server
+        .cli(&["agent", "list", "--json"])
+        .env("LOREBAY_AGENT_SHELL", large)
+        .env("CLAUDE_CODE_SESSION_ID", "s")
+        .env("LOREBAY_AGENT_SHELL_OUTPUT", "1KiB")
+        .output()
+        .await
+        .unwrap();
+    assert_json_error(&capped, 3, "cli.login_required");
 }

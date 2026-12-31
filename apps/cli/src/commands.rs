@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::addressing::Space;
 use crate::agent_shell::{self, Source};
 use crate::args::{Command, OutputMode, SpaceCommand};
+use crate::cli_env::CliEnv;
 use crate::constants::{CALLER_PERSON_ONLY, CLI_USAGE, FEATURE_UNSUPPORTED, NOT_FOUND_EXIT};
 use crate::credentials::Store;
 use crate::device;
@@ -124,8 +125,10 @@ pub(crate) async fn run(
 }
 
 async fn selected_store(command: &Command, namespace: Option<String>) -> Result<Store> {
+    let cli_env = CliEnv::from_environment()?;
     let mut store = Store::from_environment()?;
-    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
+    store.env = cli_env;
+    (store.namespace, store.agent) = (namespace, agent_shell::from_environment(cli_env).await?);
     if store.agent.is_some() {
         pages::use_agent_clocks();
     }
@@ -147,7 +150,7 @@ async fn selected_store(command: &Command, namespace: Option<String>) -> Result<
                         ),
                     ));
                 }
-                store.token = Some(personal_token::sign_in(&value).await?);
+                store.token = Some(personal_token::sign_in(&value, cli_env).await?);
             }
         }
     }

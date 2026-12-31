@@ -28,13 +28,13 @@ pub(super) async fn run(command: NamespaceCommand, store: &Store) -> Result<Outc
 
 pub(super) async fn read(session: &Session) -> Result<Value> {
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace])?;
-    Http::new()?
+    Http::for_session(session)?
         .authorized(session, Method::GET, &path, None)
         .await
 }
 
 async fn list(store: &Store, page: Page) -> Result<Outcome> {
-    let session = resolve_sign_in(store, NAMESPACE_GROUP)?;
+    let session = resolve_sign_in(store, NAMESPACE_GROUP).await?;
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(store, agent, "namespace list", None).await;
     }
@@ -110,7 +110,7 @@ async fn join_prompt(
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(store, agent, "namespace join-prompt", None).await;
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&session)?;
     let base = api_path(&[NAMESPACES, &session.sign_in.namespace, "join-prompt"])?;
     let path = tool
         .as_ref()

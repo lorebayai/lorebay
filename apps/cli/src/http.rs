@@ -18,6 +18,10 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::agent_shell::AgentShell;
+use crate::cli_env::{
+    CliEnv, DEFAULT_DEVICE_NAME_MAX_CHARS, DEFAULT_REQUEST_TIMEOUT, DiscoveryLimits,
+    REQUEST_TIMEOUT_BUFFER, ResolvedLimits, lossy_opt,
+};
 use crate::constants::{
     ACCESS_DENIED, AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS,
     CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH,
@@ -39,6 +43,8 @@ pub(crate) const CLIENT_ID: &str = "lorebay-cli";
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Http {
     pub client: Client,
+    env: CliEnv,
+    request_timeout: Duration,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -60,6 +66,17 @@ pub(crate) struct Discovery {
     #[serde(default)]
     #[builder(default = Vec::new())]
     pub commands: Vec<DiscoveredCommand>,
+    #[serde(default, deserialize_with = "lossy_opt")]
+    #[builder(default = None)]
+    pub limits: Option<DiscoveryLimits>,
+}
+
+impl Discovery {
+    pub fn resolved_limits(&self) -> ResolvedLimits {
+        self.limits
+            .as_ref()
+            .map_or_else(ResolvedLimits::default, DiscoveryLimits::resolve)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -92,19 +109,46 @@ pub(crate) struct SignedOut {
     pub bases: Bases,
     pub device: Option<String>,
     pub current: Option<String>,
+    #[builder(default = DEFAULT_DEVICE_NAME_MAX_CHARS)]
+    pub device_name_max_chars: usize,
 }
 
 impl Http {
-    pub fn new() -> Result<Self> {
-        let client = Self::build_client(Client::builder().timeout(REQUEST_TIMEOUT))?;
-        Ok(Self::builder().client(client).build())
+    pub fn default_for(env: CliEnv) -> Result<Self> {
+        Self::with_timeout(env, DEFAULT_REQUEST_TIMEOUT)
     }
 
-    fn build_client(builder: ClientBuilder) -> Result<Client> {
+    pub fn for_discovery(env: CliEnv, discovery: &Discovery) -> Result<Self> {
+        Self::with_timeout(env, discovery.resolved_limits().request_timeout)
+    }
+
+    pub fn for_session(session: &Session) -> Result<Self> {
+        Self::for_sign_in(session.store.env, &session.sign_in)
+    }
+
+    pub fn for_sign_in(env: CliEnv, sign_in: &SignIn) -> Result<Self> {
+        Self::with_timeout(env, sign_in.limits().request_timeout)
+    }
+
+    pub fn for_agent(env: CliEnv, agent: &AgentShell) -> Result<Self> {
+        Self::with_timeout(env, agent.limits().request_timeout)
+    }
+
+    pub fn with_timeout(env: CliEnv, request_timeout: Duration) -> Result<Self> {
+        let total = request_timeout.saturating_add(REQUEST_TIMEOUT_BUFFER);
+        let client = Self::build_client(Client::builder().timeout(total), env)?;
+        Ok(Self::builder()
+            .client(client)
+            .env(env)
+            .request_timeout(request_timeout)
+            .build())
+    }
+
+    fn build_client(builder: ClientBuilder, env: CliEnv) -> Result<Client> {
         let mut builder = builder
             .redirect(Policy::none())
             .retry(retry::never())
-            .connect_timeout(CONNECT_TIMEOUT);
+            .connect_timeout(env.connect_timeout);
         if let Some(path) = env::var_os("SSL_CERT_FILE") {
             let pem = fs::read(path)
                 .map_err(|_| Failure::local(CLI_CONNECTION, "Could not read SSL_CERT_FILE."))?;
@@ -390,7 +434,8 @@ impl Http {
         accept: Option<&str>,
     ) -> Result<Response> {
         // Large downloads can outlast the request deadline while still making progress.
-        let client = Self::build_client(Client::builder().read_timeout(DOWNLOAD_IDLE_TIMEOUT))?;
+        let idle = self.request_timeout.saturating_add(REQUEST_TIMEOUT_BUFFER);
+        let client = Self::build_client(Client::builder().read_timeout(idle), self.env)?;
         let request = ApiRequest::builder()
             .method(Method::GET)
             .path(path)
@@ -655,7 +700,7 @@ impl Http {
             } else {
                 *retry = Some(
                     WriteRetry::builder()
-                        .deadline(Instant::now() + WRITE_RETRY_LIMIT)
+                        .deadline(Instant::now() + self.env.retry_for)
                         .problem(error.body())
                         .build(),
                 );
@@ -708,6 +753,7 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<SignedOut>> {
         return Ok(None);
     };
     let wrapped = SignIn::from(sign_in.clone());
+    let device_name_max_chars = wrapped.limits().device_name_max_chars;
     let result = async {
         let write = WriteKey::begin(store, &wrapped, None).await?;
         let request = ApiRequest::builder()
@@ -716,7 +762,7 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<SignedOut>> {
             .body(None)
             .write(Some(&write))
             .build();
-        Http::new()?
+        Http::for_sign_in(store.env, &wrapped)?
             .request(store, wrapped, &request, &mut None)
             .await
     }
@@ -744,6 +790,7 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<SignedOut>> {
                 .bases(sign_in.bases)
                 .device(sign_in.device)
                 .current(moved)
+                .device_name_max_chars(device_name_max_chars)
                 .build(),
         )),
     }
@@ -874,12 +921,13 @@ pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
         })
 }
 
-const DEFAULT_WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
-const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
+pub(crate) fn poll_interval(body: &Value, default: Duration) -> Duration {
+    body.get("interval")
+        .and_then(Value::as_u64)
+        .map_or(default, |seconds| Duration::from_secs(seconds.max(1)))
+}
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
-const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(35);
+const DEFAULT_WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 struct AgentHeaders {
     agent: String,

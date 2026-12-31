@@ -6,7 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Secret, now_millis as types_now_millis, sha256_hex};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio::time::{Instant, sleep};
@@ -14,11 +14,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::agent_shell::AgentShell;
+use crate::cli_env::{CliEnv, DEFAULT_WRITE_REPLAY_MS, DiscoveryLimits, ResolvedLimits};
 use crate::constants::{
     AGENTS_DIR, AGENTS_FILE, AGENTS_LOCK, CLI_CREDENTIALS, CLI_TIMEOUT, CLI_USAGE,
     CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
 };
-use crate::http::DiscoveredCommand;
+use crate::http::{DiscoveredCommand, Http};
 use crate::personal_token::PersonalToken;
 
 use crate::error::{Failure, Result};
@@ -103,6 +104,12 @@ pub(crate) struct CliSignIn {
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,
     pub expires_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub limits: Option<DiscoveryLimits>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub limits_fetched_at: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -145,6 +152,8 @@ pub(crate) struct Store {
     pub namespace: Option<String>,
     #[builder(default = None)]
     pub agent: Option<AgentShell>,
+    #[builder(default = CliEnv::default())]
+    pub env: CliEnv,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -168,6 +177,33 @@ impl Session {
                 }
                 Ok((changed, ()))
             })
+    }
+
+    pub async fn refresh_limits(&mut self) -> Result<()> {
+        let Credential::Person(person) = &mut self.sign_in.credential else {
+            return Ok(());
+        };
+        let refresh_every = person.limits().refresh_every;
+        let current = now();
+        let stale = person.limits_fetched_at.is_none_or(|fetched_at| {
+            Duration::from_secs(current.saturating_sub(fetched_at)) >= refresh_every
+        });
+        if !stale {
+            return Ok(());
+        }
+        let Ok(http) = Http::default_for(self.store.env) else {
+            return Ok(());
+        };
+        let Ok(discovery) = http.discover(&person.bases.api).await else {
+            return Ok(());
+        };
+        let fetched_at = now();
+        self.store
+            .patch_limits(person.id, discovery.limits.clone(), fetched_at)
+            .await?;
+        person.limits = discovery.limits;
+        person.limits_fetched_at = Some(fetched_at);
+        Ok(())
     }
 }
 
@@ -267,6 +303,12 @@ pub(crate) struct PendingWrite {
     pub input_digest: Option<String>,
     pub key: Uuid,
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub created_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub replay_for_ms: Option<u64>,
     #[serde(
         default,
         alias = "knowledge_target",
@@ -308,6 +350,34 @@ pub(crate) struct PrivatePendingWrite {
     pub index: PrivateWriteIndex,
     pub key: Uuid,
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub created_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub replay_for_ms: Option<u64>,
+}
+
+impl PendingWrite {
+    pub fn is_within_replay(&self, now_ms: u64) -> bool {
+        within_replay(
+            self.created_at,
+            self.created_at_ms,
+            self.replay_for_ms,
+            now_ms,
+        )
+    }
+}
+
+impl PrivatePendingWrite {
+    pub fn is_within_replay(&self, now_ms: u64) -> bool {
+        within_replay(
+            self.created_at,
+            self.created_at_ms,
+            self.replay_for_ms,
+            now_ms,
+        )
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -378,6 +448,12 @@ impl CliSignIn {
     pub fn lists_command(&self, group: &str, verb: &str) -> bool {
         command_listed(&self.commands, group, verb)
     }
+
+    pub fn limits(&self) -> ResolvedLimits {
+        self.limits
+            .as_ref()
+            .map_or_else(ResolvedLimits::default, DiscoveryLimits::resolve)
+    }
 }
 
 fn command_listed(commands: &[DiscoveredCommand], group: &str, verb: &str) -> bool {
@@ -387,6 +463,14 @@ fn command_listed(commands: &[DiscoveredCommand], group: &str, verb: &str) -> bo
 }
 
 impl SignIn {
+    pub fn limits(&self) -> ResolvedLimits {
+        match &self.credential {
+            Credential::Agent(agent) => agent.limits(),
+            Credential::Person(person) => person.limits(),
+            Credential::Token(token) => token.discovery.resolved_limits(),
+        }
+    }
+
     pub fn lists_command(&self, group: &str, verb: &str) -> bool {
         match &self.credential {
             Credential::Agent(agent) => command_listed(&agent.discovery.commands, group, verb),
@@ -483,7 +567,7 @@ impl Store {
             .mode(PRIVATE_MODE)
             .open(folder.join(lock_file))?;
         file.set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
-        let deadline = Instant::now() + LOCK_WAIT;
+        let deadline = Instant::now() + self.env.lock_wait;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Some(file)),
@@ -722,6 +806,26 @@ impl Store {
         self.persist(&saved)
     }
 
+    pub async fn patch_limits(
+        &self,
+        sign_in_id: Uuid,
+        limits: Option<DiscoveryLimits>,
+        fetched_at: u64,
+    ) -> Result<()> {
+        let _lock = self.lock().await?;
+        let mut saved = self.read()?;
+        let Some(entry) = saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == sign_in_id)
+        else {
+            return Ok(());
+        };
+        entry.limits = limits;
+        entry.limits_fetched_at = Some(fetched_at);
+        self.persist(&saved)
+    }
+
     /// Saves the slugs the server answered with, so a renamed namespace shows and matches by
     /// its new one. An agent's command never writes the person's file.
     pub async fn keep_slugs(&self, sign_in: &SignIn, named: &[(&str, &str)]) -> Result<()> {
@@ -879,9 +983,26 @@ pub(crate) fn now() -> u64 {
         .as_secs()
 }
 
+pub(crate) fn current_unix_millis() -> u64 {
+    types_now_millis()
+        .ok()
+        .and_then(|millis| u64::try_from(millis).ok())
+        .unwrap_or_else(|| now().saturating_mul(1000))
+}
+
+fn within_replay(
+    created_at: u64,
+    created_at_ms: Option<u64>,
+    replay_for_ms: Option<u64>,
+    now_ms: u64,
+) -> bool {
+    let start_ms = created_at_ms.unwrap_or_else(|| created_at.saturating_mul(1000));
+    let replay_ms = replay_for_ms.unwrap_or(DEFAULT_WRITE_REPLAY_MS);
+    now_ms.saturating_sub(start_ms) < replay_ms
+}
+
 const PRIVATE_MODE: u32 = 0o600;
 const DIRECTORY_MODE: u32 = 0o700;
-const LOCK_WAIT: Duration = Duration::from_secs(15);
 const LOCK_POLL: Duration = Duration::from_millis(25);
 
 fn is_default_target_kind(kind: &WriteTargetKind) -> bool {

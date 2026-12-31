@@ -99,7 +99,7 @@ async fn add(
     }
     let path = space.path(&[SPACE_MEMBERS])?;
     let target = (Method::POST, path.as_str());
-    let (status, body) = Http::new()?
+    let (status, body) = Http::for_session(&space.session)?
         .authorized_status(&space.session, target, Some(&request), None)
         .await?;
     // The server answers 201 for a new member, and 200 for one already in, whom it leaves alone.
@@ -141,7 +141,7 @@ async fn remove(
 ) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     // An agent's call asks its person, so it has no preview to confirm.
     if store.agent.is_some() {
         let path = space.path(&[SPACE_MEMBERS, username])?;
@@ -266,7 +266,7 @@ async fn make_viewer(
 ) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, path) = pinned_member_path(&http, &space, username).await?;
     let role = Role::Viewer.as_str();
     // A server that doesn't know `confirm` refuses it rather than change the role unasked.
@@ -370,7 +370,7 @@ async fn set_role(
         Some(sponsor) => json!({"role": role, "sponsor": sponsor}),
         None => json!({"role": role}),
     };
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::PATCH,

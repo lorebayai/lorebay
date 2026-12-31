@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, Server, add_namespace, assert_json_error,
-    assert_namespace_refusals, assert_private_credentials, assert_success, assert_usage,
-    assert_usage_lines, body, list_items, output_args,
+    assert_long_step_accepted, assert_namespace_refusals, assert_private_credentials,
+    assert_success, assert_usage, assert_usage_lines, body, list_items, output_args,
 };
 
 #[tokio::test]
@@ -404,4 +404,14 @@ fn assert_failure(output: &Output, code: &str, message: &str) {
     .unwrap();
     assert_eq!(error["code"], code);
     assert!(error["detail"].as_str().unwrap().contains(message));
+}
+
+#[tokio::test]
+async fn fresh_step_accepts_configured_twenty_minute_lifetime() {
+    let server = Server::configured(json!({
+        "sign_in": {"advanced": {"step": "20m", "device": {"code": "20m"}}}
+    }))
+    .await;
+    server.login().await;
+    assert_long_step_accepted(&server).await;
 }

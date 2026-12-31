@@ -2234,3 +2234,28 @@ async fn goal_decide_after_not_me_exits_without_opening_browser() {
     );
     assert!(!marker.exists());
 }
+
+#[tokio::test]
+async fn goal_set_derives_title_up_to_server_texts_title_limit() {
+    let server = Server::signed_in_with(json!({"texts": {"title": 400}})).await;
+    let space = create(&server, "Long titles").await;
+    let outcome = format!("{}end", "word ".repeat(59));
+    assert_eq!(outcome.chars().count(), 298);
+    let output = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            &space,
+            "--outcome",
+            &outcome,
+            "--check",
+            "Ready",
+            "--due",
+            "2027-01-15",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["title"], outcome);
+}

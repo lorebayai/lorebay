@@ -10,7 +10,7 @@ use crate::constants::{
     AGENT_DISCONNECTED, AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES,
     SPACE_SPONSOR_REMOVED,
 };
-use crate::credentials::{Credential, Session, SignIn, Store};
+use crate::credentials::{self, Credential, Session, SignIn, Store};
 use crate::device::{current_device_name, read_named};
 use crate::error::{Failure, Result};
 use crate::http::{Discovery, Http, invalid_response, login_address, required_text};
@@ -29,7 +29,7 @@ pub(super) async fn run(store: &Store) -> Result<Outcome> {
         };
         let server = ServerSummary::read(token.discovery.clone())?;
         let session = store.session()?;
-        return signed_in(&Http::new()?, &session, server).await;
+        return signed_in(&Http::for_session(&session)?, &session, server).await;
     }
     let saved = store.read()?;
     let Some(current) = &saved.current else {
@@ -39,18 +39,28 @@ pub(super) async fn run(store: &Store) -> Result<Outcome> {
     };
     // With no current sign-in among several this is refused here, before any call.
     let sign_in = store.load()?;
-    let http = Http::new()?;
-    let server = ServerSummary::read(http.discover(&current.server).await?)?;
-    let Some(sign_in) = sign_in else {
+    let discovery = Http::default_for(store.env)?
+        .discover(&current.server)
+        .await?;
+    let limits = discovery.limits.clone();
+    let server = ServerSummary::read(discovery)?;
+    let Some(mut sign_in) = sign_in else {
         let ServerSummary { host, address, .. } = &server;
         let detail = format!("Not signed in to {host}. Run lorebay login --server {address}.");
         let body = json!({"server": server.record, "sign_in": null, (DETAIL): detail});
         return Ok(Outcome::sentence(body, detail).with_human_header(server.line));
     };
+    let fetched_at = credentials::now();
+    store
+        .patch_limits(sign_in.id, limits.clone(), fetched_at)
+        .await?;
+    sign_in.limits = limits;
+    sign_in.limits_fetched_at = Some(fetched_at);
     let session = Session::builder()
         .store(store.clone())
         .sign_in(SignIn::from(sign_in))
         .build();
+    let http = Http::for_session(&session)?;
     signed_in(&http, &session, server).await
 }
 
@@ -94,7 +104,7 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
 
 async fn agent_namespace(session: &Session) -> Result<(String, Value, Option<String>)> {
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace])?;
-    match Http::new()?
+    match Http::for_session(session)?
         .authorized(session, Method::GET, &path, None)
         .await
     {
@@ -155,7 +165,7 @@ async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Res
     let device = cli_sign_in
         .device
         .clone()
-        .or_else(current_device_name)
+        .or_else(|| current_device_name(cli_sign_in.limits().device_name_max_chars))
         .unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned());
     let line =
         format!("Signed in as {person} in {namespace_name} · CLI sign-in {device} · used now");
