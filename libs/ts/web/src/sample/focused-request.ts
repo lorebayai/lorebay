@@ -412,7 +412,7 @@ export const focusedPendingRelayBatch: Request = {
   changes: mixedProposals.map(({ id, title, previousBody, change }) => ({
     id,
     title,
-    before: previousBody ?? "",
+    before: previousBody,
     after: change.entry.body,
   })),
   review: {
