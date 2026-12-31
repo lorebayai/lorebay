@@ -38,7 +38,6 @@
   },
   "memberEffects": {
     "losesAccess": "{name} loses access to {organization} now.",
-    "requestsUnassigned": "{count, plural, one {# request is left unassigned} other {# requests are left unassigned}}",
     "removeFrom": "Remove {name}?",
     "keepName": "Cancel",
     "removeName": "Remove",
@@ -54,8 +53,7 @@
     "stays": "Their work, marked as a former member’s.",
     "spaces": "{count, plural, one {# space} other {# spaces}}",
     "goals": "{count, plural, one {# goal} other {# goals}}",
-    "owners": "Pass on",
-    "stops": "Stop"
+    "owners": "Pass on"
   },
   "memberRoster": {
     "members": "Members",

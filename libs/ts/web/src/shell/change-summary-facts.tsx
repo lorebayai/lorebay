@@ -6,7 +6,7 @@ import type {
   ChangeSummaryAgent,
   ChangeSummaryRecipient,
 } from "@lorebay/ui/change-summary";
-import { ArrowRight, Lock, Square, type LucideIcon } from "lucide-react";
+import { ArrowRight, Ban, Lock, type LucideIcon } from "lucide-react";
 import styles from "./change-summary-facts.module.css";
 
 export function visiblePrivateAccess(
@@ -23,24 +23,33 @@ export function visiblePrivateAccess(
 export function changeSummaryFacts(
   access: { label: string; value: string } | undefined,
   passes: { label: string; value: string },
-  stops: { label: string; value: string },
+  stops: { label: string; value: string; detail?: string },
 ): ConfirmDialogRow[] {
   const facts: ConfirmDialogRow[] = [];
-  function add(icon: LucideIcon, label: string, value: string, id: string) {
+  function add(
+    icon: LucideIcon,
+    label: string,
+    value: string,
+    id: string,
+    detail?: string,
+  ) {
     if (!label) return;
     const warning = id === "private-access" ? styles.warning : undefined;
     facts.push([
-      <span className={styles.label}>
+      <span className={styles.label} data-detail={detail ? "" : undefined}>
         <Icon icon={icon} className={warning} />
-        <bdi className={warning}>{label}</bdi>
+        <span className={styles.labelText}>
+          <bdi className={warning}>{label}</bdi>
+          {detail && <bdi>{detail}</bdi>}
+        </span>
       </span>,
-      <bdi className={warning}>{value}</bdi>,
+      value && <bdi className={warning}>{value}</bdi>,
       id,
     ]);
   }
   if (access) add(Lock, access.label, access.value, "private-access");
   add(ArrowRight, passes.label, passes.value, "passes");
-  add(Square, stops.label, stops.value, "stops");
+  add(Ban, stops.label, stops.value, "stops", stops.detail);
   return facts;
 }
 
@@ -91,7 +100,7 @@ export function sumChangeWork(
   );
 }
 
-function changeWorkLines(t: Translate, work: ChangeWork, clause = false) {
+function changeWorkLines(t: Translate, work: ChangeWork) {
   const {
     tasksCanceled = 0,
     requestsWithdrawn = 0,
@@ -100,19 +109,9 @@ function changeWorkLines(t: Translate, work: ChangeWork, clause = false) {
   } = work;
   return [
     tasksCanceled > 0 &&
-      t(
-        clause
-          ? "web.changeSummary.canceledClause"
-          : "web.changeSummary.canceled",
-        { count: tasksCanceled },
-      ),
+      t("web.changeSummary.canceled", { count: tasksCanceled }),
     requestsWithdrawn > 0 &&
-      t(
-        clause
-          ? "web.changeSummary.withdrawnClause"
-          : "web.changeSummary.withdrawn",
-        { count: requestsWithdrawn },
-      ),
+      t("web.changeSummary.withdrawn", { count: requestsWithdrawn }),
     (plannedTasksReturned > 0 || goalsReleased > 0) &&
       t("web.changeSummary.needsAgent", {
         tasks: plannedTasksReturned,
@@ -125,22 +124,108 @@ export function changeStops(
   t: Translate,
   agents: readonly (ChangeSummaryAgent & ChangeWork)[],
   otherWork: ChangeWork,
-  additionalCounts: readonly string[],
+  unassigned: number,
   accessLine?: string,
 ) {
   const totalWork = sumChangeWork([...agents, otherWork]);
-  const totals = changeWorkLines(t, totalWork);
+  const additionalCounts =
+    unassigned > 0
+      ? [t("web.changeSummary.unassigned", { count: unassigned })]
+      : [];
   const [single] = agents;
   const individual = agents.length === 1 && single;
   return {
     agents,
     agentWork: individual ? changeWorkLines(t, individual) : undefined,
     counts: [
-      ...(individual ? changeWorkLines(t, otherWork) : totals),
+      ...changeWorkLines(t, individual ? otherWork : totalWork),
       ...additionalCounts,
     ],
-    totalCounts: [...totals, ...additionalCounts],
-    phoneCounts: [...changeWorkLines(t, totalWork, true), ...additionalCounts],
+    totalWork,
+    unassigned,
     accessLine,
+  };
+}
+
+export function closedChangeStops(
+  t: Translate,
+  format: Formats,
+  { agents, totalWork, unassigned }: ReturnType<typeof changeStops>,
+) {
+  const {
+    tasksCanceled,
+    requestsWithdrawn,
+    plannedTasksReturned,
+    goalsReleased,
+  } = totalWork;
+  const [single] = agents;
+  const stopped = [
+    agents.length === 1 && single?.name
+      ? `\u2068${single.name}\u2069`
+      : agents.length > 0
+        ? t("web.changeSummary.count", { kind: "agents", count: agents.length })
+        : "",
+    tasksCanceled > 0 &&
+      t("web.changeSummary.count", { kind: "tasks", count: tasksCanceled }),
+    requestsWithdrawn > 0 &&
+      t("web.changeSummary.count", {
+        kind: "requests",
+        count: requestsWithdrawn,
+      }),
+  ].filter((item): item is string => Boolean(item));
+  const stoppedCount = agents.length + tasksCanceled + requestsWithdrawn;
+  const needsAgent = plannedTasksReturned + goalsReleased;
+  const work = format.list(
+    [
+      plannedTasksReturned > 0 &&
+        t("web.changeSummary.count", {
+          kind: "plannedTasks",
+          count: plannedTasksReturned,
+        }),
+      goalsReleased > 0 &&
+        t("web.changeSummary.count", { kind: "goals", count: goalsReleased }),
+    ].filter((item): item is string => Boolean(item)),
+    "and",
+  );
+  const reassignment =
+    needsAgent > 0
+      ? t("web.changeSummary.needsAgentShort", {
+          items: work,
+          count: needsAgent,
+        })
+      : "";
+  const remaining = format.list(
+    [
+      reassignment,
+      unassigned > 0 &&
+        t("web.changeSummary.unassigned", { count: unassigned }),
+    ].filter((item): item is string => Boolean(item)),
+    "dot",
+  );
+  const stoppedClause =
+    stoppedCount > 0
+      ? t("web.changeSummary.stopClause", {
+          items: format.list(stopped, "and"),
+          count: stoppedCount,
+        })
+      : "";
+  const clauses = [
+    stoppedClause,
+    reassignment,
+    unassigned > 0 &&
+      t("web.changeSummary.unassignedClause", { count: unassigned }),
+  ].filter((item): item is string => Boolean(item));
+  return {
+    fact:
+      stoppedCount > 0
+        ? {
+            label: format.list(stopped, "comma"),
+            value: t("web.changeSummary.stop"),
+            detail: remaining,
+          }
+        : { label: remaining, value: "" },
+    phone: clauses
+      .map((work) => t("web.changeSummary.effects", { work }))
+      .join(" "),
   };
 }

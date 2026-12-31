@@ -212,7 +212,10 @@ export const RemoveAMemberOnAPhone: Story = {
       dialog.getByText(/can now read .*Customer research/iu),
     ).toBeVisible();
     await expect(
-      dialog.getByText(/1 planned task and 1 goal need a new agent/u),
+      dialog.getByText(/1 task,? and 1 request stop/u),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(/1 planned task and 1 goal need an agent/u),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
@@ -224,6 +227,9 @@ export const RemoveAMemberOnAPhone: Story = {
     );
     await expect(
       details.getByText("can now read it", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      details.getByText("1 planned task and 1 goal need a new agent"),
     ).toBeVisible();
     await context.userEvent.keyboard("{Escape}");
     await expect(
@@ -283,7 +289,10 @@ export const RemoveMember: Story = {
       }),
     ).toBeVisible();
     await expect(
-      dialog.getByText(/1 planned task and 1 goal need a new agent/u),
+      dialog.getByText("Quill, 1 task, 1 request", { normalizer: visibleText }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(/1 planned task and 1 goal need an agent/u),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),

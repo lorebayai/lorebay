@@ -5,7 +5,10 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
-import { changeSummaryFacts } from "../../../../shell/change-summary-facts";
+import {
+  changeSummaryFacts,
+  closedChangeStops,
+} from "../../../../shell/change-summary-facts";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import {
@@ -49,12 +52,16 @@ export function ProfileDeleteDialog({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const { summary, newlyReadable, agents, totalCounts, phoneCounts } =
-    deletionChangeSummary(t, format, deletion, {
+  const { summary, newlyReadable, stops } = deletionChangeSummary(
+    t,
+    format,
+    deletion,
+    {
       includeWebhooks,
       exportHref,
       onFollow,
-    });
+    },
+  );
   const passes = format.list(
     (
       [
@@ -86,19 +93,11 @@ export function ProfileDeleteDialog({
         ],
       ] as const
     ).flatMap(([kind, count]) =>
-      count > 0 ? [t("web.changeSummary.passes", { kind, count })] : [],
+      count > 0 ? [t("web.changeSummary.count", { kind, count })] : [],
     ),
     "comma",
   );
-  const work = format.list(
-    [
-      ...(agents.length
-        ? [t("web.changeSummary.agents", { count: agents.length })]
-        : []),
-      ...totalCounts,
-    ],
-    "comma",
-  );
+  const closedStops = closedChangeStops(t, format, stops);
   const privateWarning = newlyReadable && {
     label: newlyReadable.space.label,
     value: t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
@@ -111,20 +110,12 @@ export function ProfileDeleteDialog({
     });
   const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
   const useSheet = belowPhoneSheet && compact;
-  const timing = t("web.account.profile.delete.timingSentence");
-  const phoneWork = format.list(
-    [
-      ...(agents.length
-        ? [t("web.changeSummary.agentsStop", { count: agents.length })]
-        : []),
-      ...phoneCounts,
-    ],
-    "and",
+  const timing = t(
+    useSheet && !refusal
+      ? "web.account.profile.delete.phoneTiming"
+      : "web.account.profile.delete.timingSentence",
   );
-  const phoneEffects = [
-    phoneWarning,
-    phoneWork && t("web.changeSummary.effects", { work: phoneWork }),
-  ]
+  const phoneEffects = [phoneWarning, closedStops.phone]
     .filter(Boolean)
     .join(" ");
   const typedRef = useRef("");
@@ -160,7 +151,7 @@ export function ProfileDeleteDialog({
           : changeSummaryFacts(
               privateWarning,
               { label: passes, value: t("web.changeSummary.passOn") },
-              { label: work, value: t("web.changeSummary.stop") },
+              closedStops.fact,
             )
       }
       consequences={deletionRequiredContent(

@@ -148,6 +148,7 @@
 .content[data-changes] .facts > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: start;
 }
 
 .facts dt {
@@ -886,8 +887,14 @@
 
 .changesTrigger {
   inline-size: auto;
-  margin-inline-start: var(--space-2xs);
-  padding-inline: var(--space-2xs);
+  min-block-size: 0;
+  padding: var(--space-2xs) 0;
+}
+
+@media (pointer: coarse) {
+  .changesTrigger {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .changesFooter + .confirmation {

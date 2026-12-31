@@ -193,10 +193,6 @@ export function deletionChangeSummary(
     ),
     webhooks: includeWebhooks ? personal?.webhooks : undefined,
   });
-  const summaryCounts =
-    unassigned > 0
-      ? [t("web.account.profile.delete.unassigned", { count: unassigned })]
-      : [];
   const personalCounts = [
     [personal?.spaces ?? 0, "web.account.profile.delete.personalSpaces"],
     [personal?.goals ?? 0, "web.account.profile.delete.personalGoals"],
@@ -206,7 +202,7 @@ export function deletionChangeSummary(
   const personalLosses = personalCounts.flatMap(([count, key]) =>
     count ? [t(key, { count })] : [],
   );
-  const stops = changeStops(t, agents, otherWork, summaryCounts, accessLine);
+  const stops = changeStops(t, agents, otherWork, unassigned, accessLine);
   const summary: ChangeSummaryProps = {
     passesOn: { recipients },
     stops,
@@ -232,9 +228,7 @@ export function deletionChangeSummary(
   return {
     summary,
     newlyReadable: visiblePrivateAccess(recipients),
-    agents,
-    totalCounts: stops.totalCounts,
-    phoneCounts: stops.phoneCounts,
+    stops,
   };
 }
 

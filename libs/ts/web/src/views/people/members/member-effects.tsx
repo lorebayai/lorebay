@@ -16,6 +16,7 @@ import {
   changeAccessLine,
   changeSummaryFacts,
   changeStops,
+  closedChangeStops,
   visiblePrivateAccess,
 } from "../../../shell/change-summary-facts";
 import { peopleText, type RemovalImpact } from "./model";
@@ -186,21 +187,14 @@ export function MemberEffects({
       (sum, item) => sum + (item.recipient === null ? (item.count ?? 1) : 0),
       0,
     );
-  const summaryCounts =
-    unassigned > 0
-      ? [
-          t("web.people.memberEffects.requestsUnassigned", {
-            count: unassigned,
-          }),
-        ]
-      : [];
   const accessLine = changeAccessLine(t, format, impact);
-  const effects = changeStops(t, agents, otherWork, summaryCounts, accessLine);
+  const effects = changeStops(t, agents, otherWork, unassigned, accessLine);
+  const closedStops = closedChangeStops(t, format, effects);
   const hasChanges = Boolean(
     recipients.length ||
     privateHandoffs ||
     agents.length ||
-    effects.totalCounts.length ||
+    effects.counts.length ||
     accessLine,
   );
   const newlyReadable = visiblePrivateAccess(recipients);
@@ -219,24 +213,8 @@ export function MemberEffects({
           value: t("web.changeSummary.youCanRead"),
         }
       : undefined;
-  const affected = format.list(effects.totalCounts, "comma");
-  const agentLabel =
-    agents.length === 1
-      ? agents[0]?.name
-      : agents.length > 1
-        ? t("web.changeSummary.agents", { count: agents.length })
-        : undefined;
-  const stops =
-    [agentLabel, affected].filter(Boolean).join(" · ") || accessLine;
-  const phoneWork = format.list(effects.phoneCounts, "and");
   const phoneEffects = [
-    agentLabel
-      ? t("web.changeSummary.agentAccessEnds", {
-          agents: agents.length,
-          name: isolate(t, agentLabel),
-        })
-      : !phoneWork && accessLine,
-    phoneWork && t("web.changeSummary.effects", { work: phoneWork }),
+    closedStops.phone || accessLine,
     newlyReadable &&
       t(
         newlyReadable.person.isYou
@@ -314,10 +292,9 @@ export function MemberEffects({
           : changeSummaryFacts(
               privateWarning,
               { label: transfers, value: t("web.people.memberEffects.owners") },
-              {
-                label: stops ?? "",
-                value: t("web.people.memberEffects.stops"),
-              },
+              closedStops.fact.label
+                ? closedStops.fact
+                : { label: accessLine ?? "", value: "" },
             )
       }
       consequences={hostLines}
