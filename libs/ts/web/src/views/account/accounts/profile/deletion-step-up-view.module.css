@@ -3,6 +3,7 @@
 }
 
 .page[data-full-screen] [data-slot="focused-page-center"] {
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
   align-items: stretch;
 }
@@ -10,7 +11,12 @@
 .page [data-slot="focused-page-center"] > div {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
   min-block-size: 0;
+}
+
+.page [data-slot="focused-page-center"] > div > :not(.content) {
+  flex: none;
 }
 
 .content {

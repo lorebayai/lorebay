@@ -3,7 +3,7 @@ import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionRefusalSample,
@@ -219,9 +219,8 @@ const openDeletionChanges: NonNullable<Story["play"]> = async ({
   const page = within(document.body);
   const button = await page.findByRole("button", { name: "See what changes" });
   await userEvent.click(button);
-  await expect(
-    await page.findByRole("heading", { name: "Gone for good" }),
-  ).toBeVisible();
+  const heading = await page.findByRole("heading", { name: "Gone for good" });
+  await waitFor(() => expect(heading).toBeVisible());
 };
 
 export const DeleteYourAccountOpened: Story = {

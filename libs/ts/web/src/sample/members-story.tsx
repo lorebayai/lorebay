@@ -2184,6 +2184,10 @@ export function OrgMembersStory({
   const [page, setPage] = useState(
     state === "page-two" ? 2 : state === "page-three" ? 3 : 1,
   );
+  const expandedAgents =
+    state === "many-effects"
+      ? fullDeparture.agents.map(({ agent }) => agent)
+      : manyAgents;
   const records = world.members.flatMap(
     ({ id, role, joined }): MemberRecord[] => {
       const who = person(id);
@@ -2196,7 +2200,7 @@ export function OrgMembersStory({
       const sponsored = removed
         ? []
         : longAgentList
-          ? manyAgents
+          ? expandedAgents
           : world.agents
               .filter(({ sponsor }) => sponsor === who.name)
               .map(
@@ -2314,7 +2318,7 @@ export function OrgMembersStory({
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
   function removalImpact(row: MemberRecord): RemovalImpact {
-    if (row.sponsoredAgents === manyAgents)
+    if (row.sponsoredAgents === expandedAgents)
       return state === "many-effects" ? fullDeparture : manyEffects;
     const successor = stepUpRecords.removal.subject.successor;
     const recipient = records.find(

@@ -35,7 +35,8 @@
   gap: var(--space-2xs) var(--space-xs);
 }
 
-.counts:empty {
+.counts:empty,
+.identity[hidden] {
   display: none;
 }
 

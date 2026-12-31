@@ -9,7 +9,7 @@
     "you": "You",
     "canRead": "can now read it",
     "more": "{count, number} more",
-    "accessWarning": "{count, plural, one {A new owner can now read a private space.} other {New owners can now read private spaces.}}",
+    "accessWarning": "{count, plural, one {A new owner can read a private space.} other {New owners can read private spaces.}}",
     "canceled": "{count, plural, one {# task canceled} other {# tasks canceled}}",
     "withdrawn": "{count, plural, one {# request withdrawn} other {# requests withdrawn}}",
     "needsAgent": "{tasks, plural, =0 {{goals, plural, one {# goal needs a new agent} other {# goals need a new agent}}} other {{goals, plural, =0 {{tasks, plural, one {# planned task needs a new agent} other {# planned tasks need a new agent}}} other {{tasks, plural, one {# planned task} other {# planned tasks}} and {goals, plural, one {# goal} other {# goals}} need a new agent}}}}",

@@ -51,10 +51,12 @@
     "privateGoals": "{count, plural, one {# goal in a private space goes to that space’s owner.} other {# goals in private spaces go to those spaces’ owners.}}",
     "privateRequests": "{count, plural, one {# request in a private space goes to that space’s owner.} other {# requests in private spaces go to those spaces’ owners.}}",
     "stays": "Their work, marked as a former member’s.",
-    "privateAccess": "Private access",
-    "handoffs": "Spaces, goals or requests",
+    "privateAccess": "New access",
+    "privatePreview": "{count, plural, one {# private space} other {# private spaces}}{yours, plural, =0 {} other { (# for you)}}",
+    "spaces": "{count, plural, one {# space} other {# spaces}}",
+    "goals": "{count, plural, one {# goal} other {# goals}}",
     "owners": "Pass on",
-    "stops": "Stops"
+    "stops": "Stop"
   },
   "memberRoster": {
     "members": "Members",

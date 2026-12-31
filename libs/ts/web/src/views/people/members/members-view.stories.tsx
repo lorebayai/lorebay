@@ -209,7 +209,7 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/new owner can now read a private space/iu),
+      dialog.getByText(/new owner can read a private space/iu),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
@@ -289,9 +289,7 @@ export const RemoveMember: Story = {
       dialog.getByText(/1 goal in a private space goes to that space’s owner/u),
     ).toBeVisible();
     await expect(dialog.getByRole("heading", { name: "Stays" })).toBeVisible();
-    await expect(
-      dialog.queryByText("Private access", { exact: true }),
-    ).toBeNull();
+    await expect(dialog.queryByText("New access", { exact: true })).toBeNull();
   },
 };
 
@@ -508,9 +506,20 @@ export const ManyAgentsOnAPhone: Story = {
   args: { ...ManyAgents.args, phone: true },
   globals: phone,
 };
+const showRemovalChanges: NonNullable<Story["play"]> = async ({
+  canvasElement,
+  userEvent,
+}) => {
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await body.findByRole("button", { name: "See what changes" }),
+  );
+};
+
 export const ManyEffects: Story = {
   name: "Remove a member with many effects",
   args: { state: "many-effects", addressedUsername: "miles" },
+  play: showRemovalChanges,
 };
 export const ManyEffectsPhone: Story = {
   ...ManyEffects,
@@ -583,8 +592,10 @@ export const RemovalLoading: Story = {
 export const RemovalCanceledOnly: Story = {
   name: "A removal with only canceled tasks",
   args: { state: "removal-canceled-only", addressedUsername: "priya" },
+  play: showRemovalChanges,
 };
 export const RemovalCanceledOnlyOnAPhone: Story = {
+  ...RemovalCanceledOnly,
   name: "A removal with only canceled tasks on a phone",
   args: {
     state: "removal-canceled-only",

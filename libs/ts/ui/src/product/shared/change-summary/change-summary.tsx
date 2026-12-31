@@ -85,7 +85,9 @@ function ExpandableItems<T>({
           className={styles.more}
           variant="ghost"
           size="sm"
-          onClick={() => setExpanded(true)}
+          onClick={() => {
+            setExpanded(true);
+          }}
         >
           {t("ui.shared.changeSummary.more", { count: items.length - end })}
         </Button>
@@ -176,9 +178,9 @@ export function ChangeSummary({
   stops,
   goneForGood,
   stays,
-  headingLevel: Heading = "h3",
   phone,
   layout = "dialog",
+  headingLevel: Heading = layout === "page" ? "h2" : "h3",
   className,
 }: ChangeSummaryProps) {
   const t = useTranslations();
@@ -209,7 +211,6 @@ export function ChangeSummary({
     <div
       className={cx(styles.summary, className)}
       data-phone={phone || undefined}
-      data-layout={layout}
     >
       {(recipients.length > 0 ||
         (passesOn?.handoffs?.length ?? 0) > 0 ||
@@ -281,7 +282,7 @@ export function ChangeSummary({
           </div>
           {stops?.accessLine && (
             <div className={cx(styles.row, styles.muted)}>
-              <span className={styles.identity}>
+              <span className={styles.identity} hidden={phone || undefined}>
                 <Icon icon={KeyRound} />
                 {t("ui.shared.changeSummary.access")}
               </span>

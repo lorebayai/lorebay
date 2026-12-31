@@ -83,19 +83,19 @@ export function ProfileDeleteDialog({
               ...(warning
                 ? [
                     [
-                      t("web.account.profile.delete.privateAccess"),
                       warning,
+                      t("web.account.profile.delete.privateAccess"),
                     ] as const,
                   ]
                 : []),
               ...(loses
-                ? [[t("web.account.profile.delete.effects"), loses] as const]
+                ? [[loses, t("web.account.profile.delete.effects")] as const]
                 : []),
               ...(accessLine
                 ? [
                     [
-                      t("web.account.profile.delete.access"),
                       accessLine,
+                      t("web.account.profile.delete.access"),
                     ] as const,
                   ]
                 : []),
@@ -111,9 +111,9 @@ export function ProfileDeleteDialog({
             refusal,
             refusalOrgs,
           )}
-          {useSheet && !readOnly && (warning || loses || accessLine) && (
+          {useSheet && !readOnly && (warning || loses) && (
             <p>
-              {warning} {loses} {accessLine}
+              {warning} {loses}
             </p>
           )}
         </>

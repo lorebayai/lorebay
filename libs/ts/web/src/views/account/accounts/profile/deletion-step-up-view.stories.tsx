@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { expect } from "storybook/test";
 import {
   deletionRefusalSample,
   deletionSample,
@@ -74,6 +75,17 @@ export const DeleteFromCliSmallPhone: Story = {
 export const DeleteFromCliLarge: Story = {
   name: "CLI deletion with many effects",
   args: { size: "large" },
+  play: async ({ canvas, canvasElement }) => {
+    const viewport = canvasElement.ownerDocument.documentElement.clientHeight;
+    for (const action of [
+      canvas.getByRole("link", { name: "Cancel" }),
+      canvas.getByRole("button", { name: "Enter your email" }),
+    ]) {
+      await expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport,
+      );
+    }
+  },
 };
 export const DeleteFromCliLargePhone: Story = {
   ...DeleteFromCliLarge,

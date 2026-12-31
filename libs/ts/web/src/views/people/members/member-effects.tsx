@@ -184,7 +184,15 @@ export function MemberEffects({
         ]
       : [];
   const accessLine = changeAccessLine(t, format, impact);
-  const losses = changeWorkLines(t, sumChangeWork([...agents, otherWork]));
+  const work = sumChangeWork([...agents, otherWork]);
+  const losses = changeWorkLines(t, work);
+  const urgentLosses =
+    work.tasksCanceled || work.requestsWithdrawn
+      ? changeWorkLines(t, {
+          tasksCanceled: work.tasksCanceled,
+          requestsWithdrawn: work.requestsWithdrawn,
+        })
+      : losses;
   const hasChanges = Boolean(
     recipients.length ||
     privateHandoffs ||
@@ -193,15 +201,52 @@ export function MemberEffects({
     unassigned ||
     accessLine,
   );
-  const warning = [
+  const phoneWarning = [
     changeAccessWarning(t, recipients),
     privateYours > 0 &&
       t("web.people.memberEffects.privateYours", { count: privateYours }),
   ]
     .filter(Boolean)
     .join(" ");
-  const stops = format.list(
-    [...losses, ...summaryCounts, ...(accessLine ? [accessLine] : [])],
+  const newSpaces =
+    new Set(
+      entries.flatMap(([, item]) =>
+        item.kind === "space" && item.gainsAccess ? [item.id] : [],
+      ),
+    ).size + privateYours;
+  const warning = phone
+    ? phoneWarning
+    : newSpaces > 0
+      ? t("web.people.memberEffects.privatePreview", {
+          count: newSpaces,
+          yours: privateYours,
+        })
+      : undefined;
+  const stops =
+    format.list([...urgentLosses, ...summaryCounts], "comma") || accessLine;
+  const transfers = format.list(
+    (
+      [
+        [
+          (impact.spaceOwners?.length ?? 0) +
+            (impact.privateSpaceOwners?.spaces ?? 0),
+          "web.people.memberEffects.spaces",
+        ],
+        [
+          (impact.goals?.length ?? 0) + (impact.privateGoals?.goals ?? 0),
+          "web.people.memberEffects.goals",
+        ],
+        [
+          (impact.privateRequests?.requests ?? 0) +
+            (impact.requests ?? []).reduce(
+              (sum, item) =>
+                sum + (item.recipient === null ? 0 : (item.count ?? 1)),
+              0,
+            ),
+          "web.people.memberEffects.requests",
+        ],
+      ] as const
+    ).flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : [])),
     "comma",
   );
   const description =
@@ -237,21 +282,16 @@ export function MemberEffects({
               ...(warning
                 ? [
                     [
-                      t("web.people.memberEffects.privateAccess"),
                       warning,
+                      t("web.people.memberEffects.privateAccess"),
                     ] as const,
                   ]
                 : []),
-              ...(recipients.length || privateHandoffs
-                ? [
-                    [
-                      t("web.people.memberEffects.handoffs"),
-                      t("web.people.memberEffects.owners"),
-                    ] as const,
-                  ]
+              ...(transfers
+                ? [[transfers, t("web.people.memberEffects.owners")] as const]
                 : []),
               ...(stops
-                ? [[t("web.people.memberEffects.stops"), stops] as const]
+                ? [[stops, t("web.people.memberEffects.stops")] as const]
                 : []),
             ]
       }
