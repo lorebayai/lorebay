@@ -10,12 +10,13 @@ use lorebay_auth::{
     create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, LeaveRecipients, NewSpace, OrgRole, RemovalConfirmation, SetupLinkSpace,
-    SetupLinkSpaceOffer, SpaceChanges, SpaceRole, SpaceVisibility, add_space_member, archive_space,
-    change_space, create_space_as_owner, delete_space, join_space_in, leave_space,
-    read_roles_in_spaces,
+    ActorChannel, Caller, LeaveRecipients, NewSpace, OrgRole, PageOptions, RemovalConfirmation,
+    SetupLinkSpace, SetupLinkSpaceOffer, SpaceChanges, SpaceMemberFilters, SpaceRole,
+    SpaceVisibility, add_space_member, archive_space, change_space, create_space_as_owner,
+    delete_space, join_space_in, leave_space, list_space_members,
 };
 use lorebay_database::begin_read;
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
@@ -187,11 +188,22 @@ async fn setup_link_is_consumed_once_with_further_spaces() -> Result<()> {
         };
         assert!(matches!(repeated, Err(SetupLinkError::Ended)));
         assert_eq!(held(&accepted.spaces), [("launch", SpaceRole::Contributor)]);
-        let dana = team.person("dana").await?;
-        let tx = begin_read(team.state.database.connection()).await?;
-        let roles = read_roles_in_spaces(&tx, team.tenant, dana, &[launch]).await?;
-        assert_eq!(roles.get(&launch), Some(&SpaceRole::Contributor));
-        tx.commit().await?;
+        let roster = list_space_members(
+            &team.state.library,
+            &team.alice,
+            "launch",
+            PageOptions::new(None, None, PageSizes::default())?,
+            SpaceMemberFilters::default(),
+        )
+        .await?;
+        assert_eq!(
+            roster
+                .items
+                .iter()
+                .filter(|row| row.person.username == "dana")
+                .count(),
+            1
+        );
         Ok(())
     })
     .await
