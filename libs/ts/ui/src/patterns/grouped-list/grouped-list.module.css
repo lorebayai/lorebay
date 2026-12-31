@@ -333,6 +333,46 @@
   unicode-bidi: plaintext;
 }
 
+/* Large text leaves a name no room beside its status, so the status goes under it. */
+@container grouped-list (inline-size < 18rem) {
+  .sheetRow[data-phone] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: center;
+    column-gap: var(--space-xs);
+    row-gap: var(--space-3xs);
+    padding-block: var(--space-xs);
+  }
+
+  .sheetRow[data-phone] > .rowMark {
+    align-self: start;
+    block-size: 1lh;
+  }
+
+  .sheetRow[data-phone] > :is(.rowTitle, .rowReason) {
+    grid-column: 1 / -1;
+    max-inline-size: 100%;
+  }
+
+  .sheetRow[data-phone] > .rowMark ~ :is(.rowTitle, .rowReason) {
+    grid-column: 2;
+  }
+
+  .sheetRow[data-phone] > .rowTitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .sheetRow[data-phone] > .rowReason {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .rowFacts {
   display: flex;
   align-items: center;
