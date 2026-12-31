@@ -1949,6 +1949,7 @@ pub struct Write<'a> {
     /// The person the caller policy approved to accept a setup link in this write.
     // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
     setup_link_joiner: Option<Box<Caller>>,
+    former_owner_returns: Option<(Uuid, Vec<Uuid>)>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -2143,6 +2144,7 @@ impl<'a> Write<'a> {
             caller: None,
             caller_policy_asked: None,
             setup_link_joiner: None,
+            former_owner_returns: None,
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -3027,6 +3029,14 @@ impl<'a> Write<'a> {
             .take()
             .map(|joiner| *joiner)
             .context("A setup link's spaces need the caller policy's approval of that link")
+    }
+
+    pub(crate) fn set_former_owner_returns(&mut self, person_id: Uuid, spaces: Vec<Uuid>) {
+        self.former_owner_returns = (!spaces.is_empty()).then_some((person_id, spaces));
+    }
+
+    pub(crate) fn take_former_owner_returns(&mut self) -> Option<(Uuid, Vec<Uuid>)> {
+        self.former_owner_returns.take()
     }
 
     /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.

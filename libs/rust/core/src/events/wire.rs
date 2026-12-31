@@ -450,6 +450,11 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
+/// A returning member previously had ownership of this active Private space moved on departure.
+pub const MEMBER_FORMER_OWNER_RETURNED: EventKind = EventKind {
+    name: "member.former_owner_returned",
+    version: 1,
+};
 /// `AddPerson`: a moment for the person.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
@@ -765,6 +770,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
     MEMBER_CHANGED,
+    MEMBER_FORMER_OWNER_RETURNED,
     MEMBER_LEFT,
     MEMBER_REMOVED,
     PERSON_ADDED,
@@ -1609,7 +1615,8 @@ async fn complete(
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
         | KNOWLEDGE_OUT_OF_DATE
-        | KNOWLEDGE_PROPOSAL_ENDED => take_recipients(event),
+        | KNOWLEDGE_PROPOSAL_ENDED
+        | MEMBER_FORMER_OWNER_RETURNED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {

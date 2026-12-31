@@ -2957,6 +2957,7 @@ async fn save_agent_membership(
         removed_cause: Set(None),
         removed_actor_name: Set(returning.and_then(|member| member.removed_actor_name.clone())),
         removed_actor_at: Set(returning.and_then(|member| member.removed_actor_at)),
+        owner_transferred_at: Set(None),
         return_needs_ok: Set(returning.is_some()),
         removed_at: Set(None),
         admitted_at: Set((state == "active").then_some(now).or(admitted_at)),

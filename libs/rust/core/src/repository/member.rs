@@ -817,6 +817,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
                 .col_expr(Column::RemovedCause, Expr::value(None::<String>))
                 .col_expr(
+                    Column::OwnerTransferredAt,
+                    Expr::value(None::<DateTimeWithTimeZone>),
+                )
+                .col_expr(
                     Column::ContextRevision,
                     revisions.finally(Expr::col(Column::ContextRevision)).into(),
                 )
@@ -825,6 +829,114 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 .await?;
         }
         Ok(())
+    }
+
+    pub async fn mark_owner_transferred(
+        &self,
+        tenant: Uuid,
+        account: Uuid,
+        spaces: &BTreeSet<Uuid>,
+        now: i64,
+    ) -> Result<(), DbErr> {
+        if spaces.is_empty() {
+            return Ok(());
+        }
+        let private_spaces = space::Entity::find()
+            .select_only()
+            .column(space::Column::Id)
+            .filter(space::Column::TenantId.eq(tenant))
+            .filter(space::Column::Id.is_in(spaces.iter().copied()))
+            .filter(space::Column::Visibility.eq("private"))
+            .filter(space::Column::State.eq("active"))
+            .filter(addressable_space((space::Entity, space::Column::Id)))
+            .into_query();
+        Entity::update_many()
+            .col_expr(
+                Column::OwnerTransferredAt,
+                Expr::value(Some(stored_time(now)?)),
+            )
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("removed"))
+            .filter(Column::SpaceId.in_subquery(private_spaces))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn take_former_private_owner_spaces(
+        &self,
+        tenant: Uuid,
+        account: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("removed"))
+            .filter(Column::OwnerTransferredAt.is_not_null())
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        let rows = query.all(self.connection).await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let member_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let space_ids: BTreeSet<Uuid> = rows.iter().map(|row| row.space_id).collect();
+        Entity::update_many()
+            .col_expr(
+                Column::OwnerTransferredAt,
+                Expr::value(None::<DateTimeWithTimeZone>),
+            )
+            .filter(Column::Id.is_in(member_ids))
+            .exec(self.connection)
+            .await?;
+        space::Entity::find()
+            .select_only()
+            .column(space::Column::Id)
+            .filter(space::Column::TenantId.eq(tenant))
+            .filter(space::Column::Id.is_in(space_ids))
+            .filter(space::Column::Visibility.eq("private"))
+            .filter(space::Column::State.eq("active"))
+            .filter(addressable_space((space::Entity, space::Column::Id)))
+            .order_by_asc(space::Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn active_owner_ids(
+        &self,
+        tenant: Uuid,
+        space_id: Uuid,
+        exclude: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let active_people = space_person::Entity::find()
+            .select_only()
+            .column(space_person::Column::Id)
+            .filter(space_person::Column::TenantId.eq(tenant))
+            .filter(space_person::Column::RemovedAt.is_null())
+            .filter(space_person::Column::Left.eq(false))
+            .into_query();
+        let mut owners: Vec<Uuid> = Entity::find()
+            .select_only()
+            .column(Column::AccountId)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .filter(Column::Role.eq("owner"))
+            .filter(Column::AccountId.ne(exclude))
+            .filter(Column::AccountId.in_subquery(active_people))
+            .order_by_asc(Column::AccountId)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        owners.dedup();
+        Ok(owners)
     }
 
     pub async fn active_space_people_matching(

@@ -1901,8 +1901,8 @@ impl Records {
             let goal_label = goal_title.unwrap_or("a goal");
             return format!("Offered ownership of {goal_label}{suffix}");
         }
-        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
+            let goal_label = goal_title.unwrap_or("a goal");
             return format!("Proposed {goal_label}{suffix}");
         }
         let task_title = self
@@ -2076,14 +2076,17 @@ impl Records {
                 None => format!("{answer} a request"),
             },
             "approval" => self.approval_answer_sentence(row, request, prompt),
-            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, (&answer, prompt)),
+            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, &answer),
             _ => {
                 let goal = request
                     .goal_id
                     .and_then(|id| self.goals.get(&id))
                     .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
                     .map(|goal| goal.title.as_str());
-                let title = if request.kind == "ownership" {
+                let title = if matches!(
+                    request.kind.as_str(),
+                    "ownership" | "goal_proposal" | "goal_change"
+                ) {
                     goal
                 } else {
                     goal.or(prompt)
@@ -2141,9 +2144,9 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
-        (answer, prompt): (&str, Option<&str>),
+        answer: &str,
     ) -> String {
-        let title = self.request_goal_title(request).or(prompt);
+        let title = self.request_goal_title(request);
         let voided = stored_decision(row).is_some_and(|id| request.decision_id != Some(id));
         let declined = !voided && request.resolution_decision.as_deref() == Some("decline_goal");
         let reason = declined
@@ -2220,7 +2223,10 @@ impl Records {
             .filter(|text| !text.trim().is_empty());
         let title = if request.kind == "knowledge" {
             knowledge_title.as_deref()
-        } else if request.kind == "ownership" {
+        } else if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
             self.request_goal_title(request)
         } else if request.kind == "result" && naming == TaskNaming::Named {
             self.request_task_title(row).or(prompt)
