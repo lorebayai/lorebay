@@ -696,20 +696,23 @@ function ScopedTasksList(props: TasksListViewProps) {
   const groupFilter = order.find(
     (key) => key === address.filters.group?.at(-1),
   );
-  const displayGroupFilter: TaskDisplayGroup | undefined =
-    groupFilter === "waiting"
-      ? "waiting_on_you"
-      : groupFilter === "failed" ||
-          groupFilter === "returned" ||
-          groupFilter === "review"
-        ? "needs_a_look"
-        : groupFilter === "canceled"
-          ? "done"
-          : groupFilter;
+  const visibleDisplayGroups: readonly TaskDisplayGroup[] =
+    groupFilter === "review" || (groupFilter === "waiting" && !served)
+      ? ["waiting_on_you", "needs_a_look"]
+      : groupFilter === "waiting"
+        ? ["waiting_on_you"]
+        : groupFilter === "failed" || groupFilter === "returned"
+          ? ["needs_a_look"]
+          : groupFilter === "canceled"
+            ? ["done"]
+            : groupFilter
+              ? [groupFilter]
+              : displayGroupOrder;
   const subGroupNarrowed =
     groupFilter === "returned" ||
     groupFilter === "review" ||
-    groupFilter === "canceled";
+    groupFilter === "canceled" ||
+    (groupFilter === "waiting" && !served);
   const explicitDoneFilter =
     groupFilter === "done" ||
     groupFilter === "canceled" ||
@@ -754,19 +757,22 @@ function ScopedTasksList(props: TasksListViewProps) {
     byDisplay.working.length === 0 &&
     byDisplay.planned.length === 0 &&
     byDisplay.done.length > 0;
-  const totalDoneCount =
-    displayGroupFilter && displayGroupFilter !== "done"
-      ? 0
-      : subGroupNarrowed
-        ? byDisplay.done.length
-        : Math.max(served?.displayCounts?.done ?? 0, byDisplay.done.length);
-  const totalPlannedCount =
-    displayGroupFilter && displayGroupFilter !== "planned"
-      ? 0
-      : (served?.displayCounts?.planned ?? byDisplay.planned.length);
+  const scopedDisplayCounts: Partial<Record<TaskDisplayGroup, number>> = {};
+  for (const key of visibleDisplayGroups) {
+    const count = subGroupNarrowed
+      ? byDisplay[key].length
+      : served?.displayCounts?.[key];
+    if (count !== undefined) scopedDisplayCounts[key] = count;
+  }
+  const totalDoneCount = visibleDisplayGroups.includes("done")
+    ? Math.max(scopedDisplayCounts.done ?? 0, byDisplay.done.length)
+    : 0;
+  const totalPlannedCount = visibleDisplayGroups.includes("planned")
+    ? (scopedDisplayCounts.planned ?? byDisplay.planned.length)
+    : 0;
   const visibleDoneCount: number | null = hasPastDone ? null : totalDoneCount;
   const showDoneGroup =
-    (!displayGroupFilter || displayGroupFilter === "done") &&
+    visibleDisplayGroups.includes("done") &&
     (showDoneSwitch ||
       hasUnopened ||
       explicitDoneFilter ||
@@ -778,28 +784,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     hasSearchQuery ||
     onlyFinished;
   const hasServerRowsInClosed = totalPlannedCount > 0 || totalDoneCount > 0;
-  const scopedDisplayCounts:
-    Partial<Record<TaskDisplayGroup, number>> | undefined =
-    served?.displayCounts
-      ? displayGroupFilter
-        ? subGroupNarrowed
-          ? { [displayGroupFilter]: byDisplay[displayGroupFilter].length }
-          : served.displayCounts[displayGroupFilter] !== undefined
-            ? {
-                [displayGroupFilter]: served.displayCounts[displayGroupFilter],
-              }
-            : {}
-        : served.displayCounts
-      : undefined;
-  const isEmptySpace =
-    !narrowed &&
-    !served?.filtered &&
-    filteredTasks.length === 0 &&
-    !hasServerRowsInClosed;
-  const isNoMatch =
-    (narrowed || Boolean(served?.filtered)) &&
-    filteredTasks.length === 0 &&
-    !hasServerRowsInClosed;
 
   const displayChanged = phone
     ? effectiveSort !== "longest_wait" ||
@@ -1124,7 +1108,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   };
 
   const renderGroupFooter = (group: TaskDisplayGroup): ReactNode => {
-    if (displayGroupFilter && group !== displayGroupFilter) return undefined;
+    if (!visibleDisplayGroups.includes(group)) return undefined;
     const hasMore = served?.moreByDisplay?.has(group);
     const isLoading = served?.loadingDisplay === group;
     const isFailed = served?.failedDisplay === group;
@@ -1215,19 +1199,12 @@ function ScopedTasksList(props: TasksListViewProps) {
         },
       ];
 
-  const showToolbar =
-    !sidePanel && !isEmptySpace && (long || wasLong || narrowed || wasNarrowed);
-
   const waitingTotal =
-    served?.displayCounts?.waiting_on_you ?? byDisplay.waiting_on_you.length;
+    scopedDisplayCounts.waiting_on_you ?? byDisplay.waiting_on_you.length;
   const waitingBadge =
     waitingTotal > 0
       ? format.number(waitingTotal, { useGrouping: false })
       : undefined;
-
-  const visibleDisplayGroups = displayGroupFilter
-    ? [displayGroupFilter]
-    : displayGroupOrder;
 
   const groupedSheetGroups =
     effectiveGroup === "goal" || effectiveGroup === "agent"
@@ -1315,7 +1292,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               count: visibleDoneCount,
               rows: byDisplay.done.map(renderRow),
               footer: doneFooter,
-              showWhenEmpty: Boolean(doneFooter),
+              showWhenEmpty: Boolean(visibleDoneCount || doneFooter),
             });
           }
           return groups;
@@ -1342,7 +1319,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               count,
               rows: items.map(renderRow),
               footer,
-              showWhenEmpty: Boolean(footer),
+              showWhenEmpty: Boolean(count || footer),
             };
           });
 
@@ -1351,6 +1328,23 @@ function ScopedTasksList(props: TasksListViewProps) {
     const node = renderGroupFooter(key);
     if (node) boardFooters[key] = node;
   }
+  const isEmptySpace =
+    !narrowed &&
+    !served?.filtered &&
+    filteredTasks.length === 0 &&
+    !hasServerRowsInClosed &&
+    !Object.keys(boardFooters).length;
+  const showToolbar =
+    !sidePanel && !isEmptySpace && (long || wasLong || narrowed || wasNarrowed);
+  const isNoMatch =
+    effectiveView === "board"
+      ? filteredTasks.length === 0 &&
+        !hasServerRowsInClosed &&
+        !Object.keys(boardFooters).length
+      : !groupedSheetGroups.some(
+          ({ rows, footer, showWhenEmpty }) =>
+            rows.length > 0 || Boolean(footer || showWhenEmpty),
+        );
 
   return (
     <section
@@ -1492,9 +1486,8 @@ function ScopedTasksList(props: TasksListViewProps) {
               showDone={showDoneGroup}
               displayCounts={scopedDisplayCounts}
               hasFailed={
-                displayGroupFilter && displayGroupFilter !== "needs_a_look"
-                  ? false
-                  : served?.hasFailed
+                visibleDisplayGroups.includes("needs_a_look") &&
+                served?.hasFailed
               }
               served={Boolean(served)}
               currentReader={reader}
