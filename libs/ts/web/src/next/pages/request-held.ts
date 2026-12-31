@@ -45,7 +45,12 @@ export function entryTakeBackOutcomeId(
   return `${entryTakeBackDecisionId(entryId)}:${mark === undefined ? `version:${String(version)}` : `mark:${mark}`}`;
 }
 
-export function reversalOutcomeId(target: NotMe, proposalId?: string) {
+export function reversalOutcomeId(
+  target:
+    | NotMe
+    | Pick<Extract<NotMe, { decision: string }>, "operation" | "decision">,
+  proposalId?: string,
+) {
   if (proposalId) return `not-me:proposal:${proposalId}`;
   if (target.operation === "not_me_knowledge")
     return entryTakeBackOutcomeId(target.entry.id, target);

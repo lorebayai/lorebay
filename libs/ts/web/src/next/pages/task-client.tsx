@@ -1043,7 +1043,7 @@ export function TaskClient({
               }
               outcome={
                 decisionOutcomes.outcome(
-                  selector && reversalOutcomeId(selector),
+                  selector ? reversalOutcomeId(selector) : undefined,
                 ) ?? notMeDialogOutcome
               }
               onConfirm={() => {

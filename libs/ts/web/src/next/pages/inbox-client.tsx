@@ -1922,15 +1922,7 @@ export function InboxClient({
           previous.filter((item) => item.accepted !== accepted),
         );
         // A refused pick rereads too, to show the pick another tab holds.
-        if (
-          decision ||
-          refreshErrorCodes.has(response.code) ||
-          (intent.kind === "decision" &&
-            (intent.operation === "answer_request" ||
-              intent.operation === "approve_knowledge" ||
-              intent.operation === "decline_knowledge" ||
-              intent.operation === "dismiss_knowledge"))
-        )
+        if (decision || refreshErrorCodes.has(response.code))
           void refresh(latest.current.filters);
         return false;
       }
