@@ -6,7 +6,11 @@ import type { SpaceMemberRole } from "../../../../api/space-members";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
-import { FrameWebBase, PhoneHeaderEnd } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneHeaderEnd,
+  useAppFrameCompact,
+} from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -269,6 +273,8 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const t = useTranslations();
   const format = useFormats();
+  const compact = useAppFrameCompact();
+  const phoneCompact = Boolean(props.phone && compact);
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = props.spaceRole
@@ -710,21 +716,19 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const canvas = (
     <div className={css.page} data-phone={props.phone || undefined}>
-      {props.phone ? (
+      {phoneCompact ? (
         <>
           <VisuallyHidden render={<h1>{props.title}</h1>} />
           {setupMenu && <PhoneHeaderEnd>{setupMenu}</PhoneHeaderEnd>}
-          {(props.spaceBanner ||
-            !props.notice ||
-            (invite && setupInvite.showInPeopleCount)) && (
+          {(props.spaceBanner || (invite && setupInvite.showInPeopleCount)) && (
             <div className={css.intro}>
               {invite && setupInvite.showInPeopleCount && (
                 <div className={css.setupInvite}>{invite}</div>
               )}
               {props.spaceBanner}
-              {!props.notice && <FrameOfflineNotice />}
             </div>
           )}
+          {!props.notice && <FrameOfflineNotice />}
         </>
       ) : (
         <div className={css.intro}>

@@ -195,15 +195,24 @@ const meta = {
     onCancel: fn(),
     onSave: fn(),
   },
-  parameters: { layout: "centered" },
+  parameters: { layout: "padded" },
 } satisfies Meta<typeof LayoutList>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const desktopDecorator: Story["decorators"] = [
+  (Story) => (
+    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+      <Story />
+    </div>
+  ),
+];
+
 export const InstantDesktop: Story = {
   name: "Instant popover with space scope",
   tags: ["rtl"],
+  decorators: desktopDecorator,
   render: (args) => (
     <StatefulLayoutList
       mode="instant"
@@ -217,6 +226,7 @@ export const InstantDesktop: Story = {
 
 export const ManualDesktop: Story = {
   name: "Manual popover with Cancel and Save",
+  decorators: desktopDecorator,
   render: (args) => (
     <StatefulLayoutList
       mode="manual"
@@ -270,6 +280,7 @@ export const ManualPhone: Story = {
 
 export const ReadyMadeSetsPreview: Story = {
   name: "Ready-made sets preview and reset",
+  decorators: desktopDecorator,
   render: (args) => <StatefulLayoutList mode="instant" sets={args.sets} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
@@ -285,6 +296,7 @@ export const ReadyMadeSetsPreview: Story = {
 
 export const LimitReached: Story = {
   name: "Card limit reached",
+  decorators: desktopDecorator,
   render: (args) => (
     <StatefulLayoutList
       mode="instant"

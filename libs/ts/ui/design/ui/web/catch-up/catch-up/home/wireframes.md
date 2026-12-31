@@ -165,16 +165,22 @@ Stories in Storybook
 
 ## Phone, Home
 
-The heading sits under the phone header, which holds the namespace menu and
-Search. Waiting on you stays a card while a request waits: asker, space,
-blocking state when applicable, recommended answer, More answers, and one
-Inbox link below. Below it (or from the top when nothing waits), each active
-card becomes one flat 56 px row: icon, name, one short fact, arrow. Failed
-tasks stay visible as a red row at the top even when the agents card is off.
-Facts are omitted when the page does not read them or while loading (Latest
-results omits a new count until read); at-risk stays muted and off-track,
-blocked, failed, and load-failed rows use red. Tapping a row opens the same
-panel or route as the card header on desktop (or retries a failed read).
+The heading sits under the phone header, which holds the namespace menu,
+Search, and a `⋯` menu for Edit layout (falling back inline at 641–760 px when
+the shell is non-compact). Waiting on you stays a card while a request waits:
+asker, space, blocking state when applicable, recommended answer, More answers,
+and one Inbox link below. Below it (or from the top when nothing waits), each
+active card becomes one flat 56 px row: 32 px rounded icon tile, name, one
+short fact, and arrow, separated by inset hairlines aligned to the label and
+chevron with no outer top or bottom borders. Failed tasks stay visible as a
+leading `XCircle` row at the top when nothing waits (or when no `At work now`
+row covers them), with a red dot and foreground ink. Facts are omitted when the
+page does not read them or while loading (Latest results omits a new count
+until read); danger states (`off`, `blocked`, `failed`, load-failed) show a red
+dot with foreground ink, positive/active states (`On track`, `working`) show a
+green dot with muted ink, and plain counts and `at risk` stay muted with no dot.
+Tapping a row opens the same panel or route as the card header on desktop (or
+retries a failed read).
 
 Story: Phone, Home.
 

@@ -26,6 +26,7 @@ import {
   AppFrame,
   FrameWebBase,
   PhoneHeaderEnd,
+  useAppFrameCompact,
   type AppFrameProps,
 } from "../../../shell/app-frame";
 import {
@@ -799,6 +800,8 @@ function HomePageContent({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const compact = useAppFrameCompact();
+  const phoneHeaderMenu = Boolean(phone && compact);
   const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
@@ -2681,35 +2684,40 @@ function HomePageContent({
                   </span>
                 </h1>
                 {(!frame || embedded) &&
-                  !phone &&
+                  !phoneHeaderMenu &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
                   onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
-                {phone && ready && canEdit && !activeEdit && onStartEdit && (
-                  <PhoneHeaderEnd>
-                    <Menu presentation="sheet">
-                      <MenuTrigger
-                        render={
-                          <IconButton
-                            icon={Ellipsis}
-                            label={t("web.home.view.homeMenu")}
-                            size="touch"
-                          />
-                        }
-                      />
-                      <MenuContent aria-label={t("web.home.view.homeMenu")}>
-                        <MenuItem
-                          onSelect={() => {
-                            onStartEdit(null);
-                          }}
-                        >
-                          {t("web.home.view.editLayout")}
-                        </MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  </PhoneHeaderEnd>
-                )}
+                {phoneHeaderMenu &&
+                  ready &&
+                  canEdit &&
+                  !activeEdit &&
+                  onStartEdit && (
+                    <PhoneHeaderEnd>
+                      <Menu presentation="sheet">
+                        <MenuTrigger
+                          render={
+                            <IconButton
+                              icon={Ellipsis}
+                              label={t("web.home.view.homeMenu")}
+                              size="touch"
+                              data-home-edit-start=""
+                            />
+                          }
+                        />
+                        <MenuContent aria-label={t("web.home.view.homeMenu")}>
+                          <MenuItem
+                            onSelect={() => {
+                              onStartEdit(null);
+                            }}
+                          >
+                            {t("web.home.view.editLayout")}
+                          </MenuItem>
+                        </MenuContent>
+                      </Menu>
+                    </PhoneHeaderEnd>
+                  )}
                 {!phone && editing && renderLayoutList(false)}
               </header>
             )}

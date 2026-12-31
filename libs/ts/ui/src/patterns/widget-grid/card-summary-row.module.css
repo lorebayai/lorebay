@@ -16,7 +16,7 @@
   position: absolute;
   inset-block-start: 0;
   inset-inline-start: calc(var(--space-xs) + var(--space-xl) + var(--space-sm));
-  inset-inline-end: 0;
+  inset-inline-end: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
