@@ -46,6 +46,7 @@ export interface RecordComments extends Pick<
   | "onRemoveText"
   | "onReadMore"
   | "onCopyLink"
+  | "searchMembers"
 > {
   namespaceId: string;
   /** The record's immutable address, including its kind and space. */
@@ -187,6 +188,7 @@ function DraftComposer({
       variant={phone ? "docked" : "inline"}
       submitVariant={layout === "proposal" ? "secondary" : "primary"}
       members={record.members ?? noMembers}
+      searchMembers={record.searchMembers}
       draft={draft}
       onDraftChange={update}
       replyTo={replyTo?.author.name}
@@ -260,6 +262,7 @@ function CommentsBody({
       totalCount={commentCount(record)}
       viewerId={record.viewerId}
       members={record.members}
+      searchMembers={offline ? undefined : record.searchMembers}
       recordLabel={record.recordLabel}
       highlightedCommentId={record.linkedCommentId}
       onSend={send}

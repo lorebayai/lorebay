@@ -217,6 +217,7 @@ export function useRecordComments(
   const [membersState, setMembersState] = useState<{
     scopeKey: string;
     items: readonly CommentComposerMember[];
+    more: boolean;
   }>();
   const [outcomesState, setOutcomesState] = useState<{
     scopeKey: string;
@@ -396,58 +397,72 @@ export function useRecordComments(
 
   useReadOnReturn(enabled && !offline, onFocusRefresh);
 
-  useEffect(() => {
-    if (!enabled || !canPost || offline) return;
-    membersAbort.current?.abort();
-    const controller = new AbortController();
-    membersAbort.current = controller;
-    const params = new URLSearchParams({
-      namespace: namespaceId,
-      space: spaceId,
-    });
-    void (async () => {
-      try {
-        const response = await fetch(
-          `${base}/web/space-people?${params.toString()}`,
-          { signal: controller.signal },
-        );
-        controller.signal.throwIfAborted();
-        if (!response.ok) return;
-        const body: unknown = await response.json();
-        controller.signal.throwIfAborted();
-        const parsed = spacePeople.safeParse(body);
-        if (!parsed.success) return;
-        const items: CommentComposerMember[] = parsed.data.items
+  const fetchMembers = useCallback(
+    async (query: string, signal: AbortSignal) => {
+      const params = new URLSearchParams({
+        namespace: namespaceId,
+        space: spaceId,
+      });
+      const q = Array.from(query.replaceAll("\0", "")).slice(0, 200).join("");
+      if (q) params.set("q", q);
+      const response = await fetch(
+        `${base}/web/space-people?${params.toString()}`,
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (response.status === 401) {
+        window.location.reload();
+        return new Promise<never>(() => {});
+      }
+      if (!response.ok) throw new Error("Couldn’t load people.");
+      const body: unknown = await response.json();
+      signal.throwIfAborted();
+      const parsed = spacePeople.parse(body);
+      return {
+        items: parsed.items
           .filter((person) => person.id !== viewerId)
           .map((person) => ({
             id: person.id,
             name: person.name,
             username: person.username,
             role: spaceRoleName(t, person.role),
-          }));
-        setMembersState({ scopeKey, items });
-      } catch {
+          })),
+        more: parsed.more,
+      };
+    },
+    [base, namespaceId, spaceId, t, viewerId],
+  );
+
+  useEffect(() => {
+    if (!enabled || !canPost || offline) return;
+    membersAbort.current?.abort();
+    const controller = new AbortController();
+    membersAbort.current = controller;
+    void fetchMembers("", controller.signal)
+      .then(({ items, more }) => {
+        if (!controller.signal.aborted) {
+          setMembersState({ scopeKey, items, more });
+        }
+      })
+      .catch(() => {
         // Ignore aborted or failed picker fetches; comments remain readable.
-      }
-    })();
+      });
     return () => {
       controller.abort();
     };
-  }, [
-    base,
-    canPost,
-    enabled,
-    namespaceId,
-    offline,
-    scopeKey,
-    spaceId,
-    t,
-    viewerId,
-  ]);
+  }, [canPost, enabled, fetchMembers, offline, scopeKey]);
+
+  const searchMembers = useCallback(
+    async (query: string, signal: AbortSignal) =>
+      (await fetchMembers(query, signal)).items,
+    [fetchMembers],
+  );
 
   const currentLoaded = loaded?.scopeKey === scopeKey ? loaded : undefined;
   const currentMembers =
     membersState?.scopeKey === scopeKey ? membersState.items : undefined;
+  const hasMoreMembers =
+    membersState?.scopeKey === scopeKey && membersState.more;
   const currentOutcomes =
     outcomesState?.scopeKey === scopeKey ? outcomesState.entries : undefined;
   const currentSanitized =
@@ -884,6 +899,8 @@ export function useRecordComments(
     comments,
     totalCount: currentLoaded?.totalCount,
     members: currentMembers,
+    searchMembers:
+      hasMoreMembers && canPost && !offline ? searchMembers : undefined,
     status,
     outcomes: currentOutcomes,
     readOnlyReason,
