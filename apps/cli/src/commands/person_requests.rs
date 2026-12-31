@@ -2281,7 +2281,9 @@ pub(super) fn goal_approval_subject(request: &Value) -> String {
     let key = display_value(&request["target"]["key"]);
     let kind = if !request["words"]["proposals"][0]["base_version"].is_number() {
         "new goal"
-    } else if request["words"]["proposals"][0]["goal"].is_object() {
+    } else if request["words"]["proposals"][0]["goal"].is_object()
+        || (request["status"] == "resolved" && request["resolution"]["drops_goal"] != true)
+    {
         "change of"
     } else {
         "drop of"
