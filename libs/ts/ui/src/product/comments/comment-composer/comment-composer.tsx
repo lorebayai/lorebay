@@ -67,6 +67,8 @@ export type CommentComposerSubmission = {
 export type CommentComposerProps = {
   /** Eligible people in this context, excluding the author. */
   members: readonly CommentComposerMember[];
+  /** Preserves untouched mention IDs already in the draft while members are unavailable. */
+  preserveExistingMentions?: boolean;
   /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
   onSend?: (submission: CommentComposerSubmission) => void | Promise<void>;
   /** Keeps the draft editable and selectable while disabling sending and showing this reason ("" shows the Viewer notice). */
@@ -181,6 +183,7 @@ export function ReadOnlyCommentComposer({
 
 export function ComposerForm({
   members,
+  preserveExistingMentions = false,
   onSend,
   blocked,
   outcome,
@@ -280,10 +283,16 @@ export function ComposerForm({
   }, [pendingSend]);
   const memberById = useMemo(() => memberChoices(members), [members]);
   const editPurpose = purpose === "edit";
-  // Keep untouched mentions of former or unpaged members bound to their IDs on edit.
+  // Keep untouched mentions of former or unpaged members bound to their IDs on edit,
+  // or while the member list is still loading/unavailable for a restored draft.
   const preservedIds = useMemo(
-    () => (editPurpose ? new Set(previousRecipientIds) : undefined),
-    [editPurpose, previousRecipientIds],
+    () =>
+      editPurpose
+        ? new Set(previousRecipientIds)
+        : preserveExistingMentions
+          ? new Set(mentions.flatMap(({ id }) => (id ? [id] : [])))
+          : undefined,
+    [editPurpose, mentions, preserveExistingMentions, previousRecipientIds],
   );
   const pendingLabel = editPurpose
     ? t("ui.comments.composer.saving")

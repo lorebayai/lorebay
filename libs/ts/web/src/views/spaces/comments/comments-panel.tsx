@@ -36,7 +36,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useCommentDraft } from "./comment-drafts";
+import { useCommentDraft, useCommentEditDrafts } from "./comment-drafts";
 import css from "./comments-panel.module.css";
 
 export interface RecordComments extends Pick<
@@ -191,6 +191,7 @@ function DraftComposer({
       variant={phone ? "docked" : "inline"}
       submitVariant={layout === "proposal" ? "secondary" : "primary"}
       members={record.members ?? noMembers}
+      preserveExistingMentions={record.members === undefined}
       draft={draft}
       onDraftChange={update}
       replyTo={replyTo?.author.name}
@@ -230,6 +231,11 @@ function CommentsBody({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const editDrafts = useCommentEditDrafts(
+    record.namespaceId,
+    record.recordId,
+    record.viewerId ?? "",
+  );
   const offline = record.status === "offline";
   const readOnly = offline || Boolean(record.readOnlyReason);
   if (record.status === "loading") return <LoadingComments />;
@@ -266,6 +272,10 @@ function CommentsBody({
       members={record.members}
       recordLabel={record.recordLabel}
       highlightedCommentId={record.linkedCommentId}
+      defaultEditingId={editDrafts.editingId}
+      editDrafts={editDrafts.drafts}
+      onEditDraftChange={editDrafts.setDraft}
+      onEditingChange={editDrafts.setEditingId}
       onSend={send}
       readOnlyReason={
         !send

@@ -127,6 +127,13 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   anchor?: ReactNode;
   context?: ReactNode;
   defaultEditingId?: string;
+  /** Preserved draft text and mentions for inline comment edits across remounts. */
+  editDrafts?: ReadonlyMap<string, CommentComposerDraft>;
+  onEditDraftChange?: (
+    id: string,
+    draft: CommentComposerDraft | undefined,
+  ) => void;
+  onEditingChange?: (id: string | undefined) => void;
   /**
    * Locks posting and author actions when supplied with a reason.
    * An empty string shows the Viewer notice and locks posting only.
@@ -216,6 +223,8 @@ function CommentText({
 
 function CommentEditor({
   comment,
+  savedDraft,
+  onDraftSave,
   members,
   phone,
   blocked,
@@ -224,6 +233,8 @@ function CommentEditor({
   onDirtyChange,
 }: {
   comment: CommentMessage;
+  savedDraft?: CommentComposerDraft;
+  onDraftSave?: (draft: CommentComposerDraft) => void;
   members: readonly CommentComposerMember[];
   phone: boolean;
   blocked?: string;
@@ -232,10 +243,13 @@ function CommentEditor({
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = useTranslations();
-  const [draft, setDraft] = useState<CommentComposerDraft>(() => ({
-    text: comment.text,
-    mentions: comment.mentions ?? [],
-  }));
+  const [draft, setDraft] = useState<CommentComposerDraft>(
+    () =>
+      savedDraft ?? {
+        text: comment.text,
+        mentions: comment.mentions ?? [],
+      },
+  );
   const field = useRef<HTMLTextAreaElement | null>(null);
   const setField = useCallback((node: HTMLTextAreaElement | null) => {
     field.current = node;
@@ -267,7 +281,10 @@ function CommentEditor({
       previousRecipientIds={comment.mentions?.flatMap(({ id }) =>
         id ? [id] : [],
       )}
-      onDraftChange={setDraft}
+      onDraftChange={(next) => {
+        setDraft(next);
+        onDraftSave?.(next);
+      }}
       textareaRef={setField}
       blocked={blocked}
       onSend={blocked === undefined ? onSave : undefined}
@@ -407,6 +424,8 @@ function CommentActionsMenu({
 interface CommentItemProps {
   comment: CommentMessage;
   editing: boolean;
+  savedDraft?: CommentComposerDraft;
+  onDraftSave?: (draft: CommentComposerDraft) => void;
   arriving: boolean;
   highlighted: boolean;
   own: boolean;
@@ -479,6 +498,8 @@ function revealModalComment(
 function CommentItem({
   comment,
   editing,
+  savedDraft,
+  onDraftSave,
   arriving,
   highlighted,
   own,
@@ -636,6 +657,8 @@ function CommentItem({
         ) : live && editing ? (
           <CommentEditor
             comment={comment}
+            savedDraft={savedDraft}
+            onDraftSave={onDraftSave}
             members={members}
             phone={phone}
             blocked={onEdit ? undefined : editBlocked}
@@ -719,6 +742,9 @@ export function CommentThread({
   anchor,
   context,
   defaultEditingId,
+  editDrafts,
+  onEditDraftChange,
+  onEditingChange,
   readOnlyReason,
   renderComposer,
   onSend: sendComment,
@@ -940,6 +966,12 @@ export function CommentThread({
       phone,
       members: eligible,
       editing: editingId === comment.id,
+      savedDraft: editDrafts?.get(comment.id),
+      onDraftSave: onEditDraftChange
+        ? (draft) => {
+            onEditDraftChange(comment.id, draft);
+          }
+        : undefined,
       arriving: arrivingId === comment.id,
       highlighted: highlightedCommentId === comment.id,
       onStartEdit() {
@@ -948,11 +980,14 @@ export function CommentThread({
           return;
         }
         setEditingId(comment.id);
+        onEditingChange?.(comment.id);
       },
       onCloseEdit() {
+        onEditDraftChange?.(comment.id, undefined);
         setEditingId((current) =>
           current === comment.id ? undefined : current,
         );
+        onEditingChange?.(undefined);
       },
       onEditDirtyChange: setEditingDirty,
       onRequestCancelEdit(close) {
@@ -967,6 +1002,7 @@ export function CommentThread({
         own && onEdit
           ? async ({ text, ...metadata }) => {
               await onEdit(comment.id, text, metadata);
+              onEditDraftChange?.(comment.id, undefined);
               announce(t("ui.comments.thread.editedStatus"));
             }
           : undefined,
@@ -1273,8 +1309,11 @@ export function CommentThread({
             const action = pendingDiscard;
             setPendingDiscard(undefined);
             editingDirtyRef.current = false;
-            if (action.kind === "switch") setEditingId(action.id);
-            else action.close();
+            if (action.kind === "switch") {
+              if (editingId) onEditDraftChange?.(editingId, undefined);
+              setEditingId(action.id);
+              onEditingChange?.(action.id);
+            } else action.close();
           }}
         />
       )}
