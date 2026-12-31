@@ -749,7 +749,7 @@ export function GoalSetupView({
           const targetError =
             errors.targets?.[check.key] ?? serverErrors?.targets?.[check.key];
           return (
-            <fieldset className={layout.checkSettings} key={check.key}>
+            <fieldset className={css.fields} key={check.key}>
               <legend className={css.label}>
                 {t("web.goals.setup.checkNumber", { number })}
                 {check.wording.trim() && (
@@ -1106,11 +1106,6 @@ export function GoalSetupView({
             }}
             noValidate
           >
-            {submitError && (
-              <p className={css.error} role="alert">
-                {submitError}
-              </p>
-            )}
             {!phoneDetails && (
               <div className={css.field}>
                 <label className={layout.question} htmlFor={`${id}-outcome`}>
@@ -1301,6 +1296,11 @@ export function GoalSetupView({
           </form>
         </DialogBody>
         <DialogFooter className={layout.footer}>
+          {submitError && (
+            <p className={css.error} role="alert">
+              {submitError}
+            </p>
+          )}
           {!phone && (
             <Button
               type="button"

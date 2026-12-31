@@ -81,19 +81,6 @@
   }
 }
 
-.checkSettings {
-  display: grid;
-  gap: var(--space-sm);
-  min-inline-size: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.checkSettings legend {
-  margin-block-end: var(--space-xs);
-}
-
 .checkCaption {
   display: block;
   color: var(--color-on-surface-muted);
@@ -107,6 +94,11 @@
 .dialog[data-layout="divided"] > .goalForm:not([data-overflowing]) + .footer {
   border-block-start: 0;
   padding-block-start: 0;
+}
+
+.footer > [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .dialog[data-layout="full"] {
