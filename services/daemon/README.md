@@ -17,7 +17,7 @@ lorebayd rotate-signing-key --config /path/to/lorebayd.json
 HOLD_ID=$(lorebayd restore hold --config /path/to/lorebayd.json)
 lorebayd restore status --config /path/to/lorebayd.json
 lorebayd restore release "$HOLD_ID" --config /path/to/lorebayd.json
-lorebayd account export --help # see docs/operator.md for export, close, org owner, org delete, finish, cancel, list
+lorebayd account export --help # see docs/server/internals/account-commands.md for export, close, org owner, org delete, finish, cancel, list
 lorebayd message send --help # preview, send or resume a message to every verified account
 lorebayd email test --to you@example.com --config /path/to/lorebayd.json
 ```
@@ -48,7 +48,7 @@ sea-orm-cli generate entity --compact-format --with-prelude none --tables loreba
 
 `release.rich_previews` is on; Public 404s `preview[/text|/listing]` & grants.
 
-See [Configuration reference](../../docs/configuration.md) for loading order,
+See [Configuration reference](../../docs/reference/server-owners/configuration.md) for loading order,
 every server key, defaults, ranges and setup sections.
 
 Processes on a shared host need distinct listener addresses. A changed org name

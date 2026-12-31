@@ -82,7 +82,7 @@ A configuration file with no number keys runs with every default below.
 
 ## What nginx decides first
 
-The shipped [nginx configuration](../deploy/common/nginx.conf.in) refuses or
+The shipped [nginx configuration](../../../deploy/common/nginx.conf.in) refuses or
 cuts these requests before the server sees them, so raising the server key
 alone changes nothing:
 
@@ -100,7 +100,7 @@ alone changes nothing:
   (`capacity.request_timeout`, `capacity.advanced.body.idle`).
 - **Open connections:** native installs cap one client address at `640` open
   requests (`limit_conn lorebay_connections 640` in
-  [the install helpers](../deploy/common/helpers.py)), above the server's share
+  [the install helpers](../../../deploy/common/helpers.py)), above the server's share
   of `512` at the default `capacity.connections_at_once`, so raising that key
   needs `limit_conn` raised too.
 
@@ -579,7 +579,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `identity.issuers[].issuer` | Required when listed | Unique HTTPS or loopback HTTP URL without query or fragment | Exact `iss` claim accepted from an external OIDC issuer. |
 | `identity.issuers[].jwks_uri` | Required when listed | HTTPS or loopback HTTP URL | JWKS endpoint URL for verifying the issuer's signing keys. |
 | `identity.issuers[].audience` | Required when listed | Nonempty string | Required `aud` claim on tokens from this issuer. |
-| `identity.issuers[].emails_verified` | `false` | `true` or `false` | Treats `email` as verified when the token omits `email_verified` (a vouched address can open an existing account before sign-up policy runs; see [outside OIDC issuers](people.md#roles-and-outside-oidc-issuers)). |
+| `identity.issuers[].emails_verified` | `false` | `true` or `false` | Treats `email` as verified when the token omits `email_verified` (a vouched address can open an existing account before sign-up policy runs; see [outside OIDC issuers](../../server/set-up/accounts.md#roles-and-outside-oidc-issuers)). |
 | `identity.issuers[].claims.session` | `sid` | Nonempty claim name | Token claim holding the external session identifier. |
 | `identity.issuers[].claims.amr` | `amr` | Nonempty claim name | Token claim holding authentication method references. |
 | `identity.issuers[].claims.fresh_methods` | `[]` | Array of qualifying method names (`1` to `64` bytes) | First-factor authentication methods accepted for fresh sign-in proof. |
@@ -675,7 +675,7 @@ the provider accepted the message, which does not guarantee inbox delivery.
 ### TLS
 
 nginx terminates TLS in front of `lorebayd`; see
-[the deployment guides](../deploy/README.md).
+[the deployment guides](../../../deploy/README.md).
 
 ## Preview renderer
 
@@ -736,7 +736,7 @@ together, and raise `limits.largest_text_source` too when previews above
 ## Web
 
 The web settings below control list sizes, live update waits and form delays;
-see [the web package README](../libs/ts/web/README.md#configuration) for the
+see [the web package README](../../../libs/ts/web/README.md#configuration) for the
 remaining `WEB__` environment keys (`API__URL`, `API__PASSWORD_TIMEOUT_MS`,
 `BASES__*`, `CONNECT__*`, `DELETED_NOTICE__LIFETIME_SECONDS`,
 `LANGUAGE_COOKIE__LIFETIME_SECONDS` and `PROXY__TRUSTED_HOPS`). Durations are
