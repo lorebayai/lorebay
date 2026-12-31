@@ -274,6 +274,7 @@ function CheckThis({
   const form = (
     <form
       className={css.form}
+      data-check-verdict={outcome ? "" : undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (blocked || !outcome || !canSubmit) return;

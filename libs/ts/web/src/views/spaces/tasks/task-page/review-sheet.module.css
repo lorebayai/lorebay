@@ -1,5 +1,6 @@
 .popover {
-  inline-size: min(420px, calc(100vw - 2 * var(--space-md)));
+  --popover-width: min(420px, calc(100vw - 2 * var(--space-md)));
+
   max-block-size: min(78dvh, var(--available-height, 78dvh));
   padding: var(--space-md);
   overflow: hidden;
@@ -143,7 +144,7 @@
   color: var(--color-on-surface-muted);
 }
 
-.tested ul {
+.tested > ul {
   display: grid;
   gap: var(--space-3xs);
   margin: 0;
@@ -161,7 +162,7 @@
   background: var(--color-surface-raised);
 }
 
-.panel:not([data-phone]) .tested {
+.panel:not([data-phone]) .tested:not(:has([data-check-verdict])) {
   max-block-size: 300px;
   overflow: auto;
   overscroll-behavior: contain;

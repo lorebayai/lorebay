@@ -3470,7 +3470,7 @@ export const CheckCouldNotBeSavedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play(context) {
     const view = within(context.canvasElement);
-    const checksBtn = view.queryByRole("button", { name: /checked/i });
+    const checksBtn = view.queryByRole("button", { name: "1 of 2 checked" });
     if (checksBtn && checksBtn.getAttribute("aria-expanded") !== "true") {
       await context.userEvent.click(checksBtn);
     }
