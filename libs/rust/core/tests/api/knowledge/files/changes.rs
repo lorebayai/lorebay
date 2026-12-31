@@ -60,6 +60,43 @@ async fn lands_edit(f: &Fixture) {
 }
 
 #[tokio::test]
+async fn edit_lands_new_file_without_text_changes_keeping_existing_files() {
+    with_sqlite(async |f, _| lands_file_only_edit(f).await).await;
+    with_postgres(lands_file_only_edit).await;
+}
+
+async fn lands_file_only_edit(f: &Fixture) {
+    let (caller, entry) = setup(f).await;
+    let kept = attach(f, caller.clone(), (&entry, 1)).await.file.unwrap();
+    let changes = KnowledgeChanges::edit_with_files(
+        DisplayNameChange::Keep,
+        None,
+        None,
+        Some(vec![kept.id.parse().unwrap()]),
+    )
+    .unwrap();
+    let stores = start(f, &caller, (&entry, 2), changes, &["added.txt"])
+        .await
+        .unwrap();
+    send(f, &caller, &stores[0], b"added").await;
+    let CompletedUpload::Knowledge(upload) = report(f, &caller, &stores[0]).await.unwrap() else {
+        panic!("expected edit");
+    };
+    assert!(upload.file.is_none());
+    let current = current(f, &entry).await;
+    assert_eq!(current.version, Some(3));
+    assert_eq!(current.content.as_deref(), Some("Details"));
+    assert_eq!(current.files.len(), 2);
+    assert!(
+        current
+            .files
+            .iter()
+            .any(|file| file.id.to_string() == kept.id)
+    );
+    assert!(current.files.iter().any(|file| file.name == "added.txt"));
+}
+
+#[tokio::test]
 async fn contributor_edit_proposes_both_files_with_caller_order_names() {
     with_sqlite(async |f, _| proposes_files(f).await).await;
     with_postgres(proposes_files).await;

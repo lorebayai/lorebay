@@ -12,7 +12,8 @@ use super::agent_file_stores::{
     goal_store_answer, queue_version_bytes_for_deletion, staged_content,
 };
 use super::agent_files::AttachmentParent;
-use super::knowledge::{clean_changes, lock_changed_entry, prepare_entry_changes};
+use super::knowledge::{clean_changes, lock_changed_entry};
+use super::knowledge_files::resolve_removed_files;
 use super::knowledge_input::KnowledgeFileChanges;
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::check_rules_limit;
@@ -71,7 +72,7 @@ pub async fn start_knowledge_change(
     }
     let (_, _, entry) = lock_changed_entry(write, caller, space, &target.target, &changes).await?;
     super::knowledge::check_version(&entry, target.version)?;
-    prepare_entry_changes(write.transaction(), &entry, target.version, &mut changes).await?;
+    prepare_file_call_changes(write.transaction(), &entry, &mut changes, &stores).await?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(
@@ -116,6 +117,9 @@ fn check_new_files(
     write: &Write<'_>,
     files: &[NewKnowledgeFile],
 ) -> Result<(), CompleteUploadError> {
+    if files.is_empty() {
+        return Err(KnowledgeError::from(KnowledgeInputError::InvalidFiles).into());
+    }
     if files.len() > MAX_NEW_FILES {
         return Err(KnowledgeError::from(KnowledgeInputError::TooManyFiles).into());
     }
@@ -130,6 +134,26 @@ fn check_new_files(
             .into());
         }
     }
+    Ok(())
+}
+
+async fn prepare_file_call_changes(
+    tx: &DatabaseTransaction,
+    entry: &crate::entity::space_knowledge::Model,
+    changes: &mut KnowledgeChanges,
+    stores: &[Uuid],
+) -> Result<(), KnowledgeError> {
+    if changes.path.is_some() {
+        return Err(KnowledgeInputError::PathChange.into());
+    }
+    if changes.rule.is_some() {
+        return Err(KnowledgeInputError::NotAccepted("rule").into());
+    }
+    if let Some(keep) = changes.files.keep.take() {
+        changes.files.remove = resolve_removed_files(tx, entry, &keep).await?;
+    }
+    // Keeps `clean_changes` and `call_changes` valid on file-only edits until landing maps file IDs.
+    changes.files.attach = stores.to_vec();
     Ok(())
 }
 
