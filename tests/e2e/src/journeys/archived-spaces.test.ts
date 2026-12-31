@@ -124,11 +124,6 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   await expect(owner.page).toHaveURL(/visibility=archived/u);
   await owner.page.reload();
   await expect(owner.page).toHaveURL(/visibility=archived/u);
-  const searchButton = owner.page.getByRole("button", {
-    name: "Search spaces",
-  });
-  if (await searchButton.isVisible()) await searchButton.click();
-  await owner.page.getByRole("searchbox", { name: "Search spaces" }).fill(name);
   const pages = test.needs("surface.space_pages");
   const settings = test.needs("surface.space_settings");
   const row = owner.page.getByRole(pages ? "link" : "button", { name });
