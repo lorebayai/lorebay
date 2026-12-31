@@ -142,7 +142,7 @@ function actorLabel(t: Translate, actor: ProvenanceActor) {
 
 function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
   return provenance
-    .map((row) =>
+    .flatMap((row) => [
       t("ui.knowledgeParts.byline.provenanceRow", {
         label: row.label,
         actor: actorLabel(t, row),
@@ -152,7 +152,8 @@ function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
         note: row.note ?? "",
         date: row.date,
       }),
-    )
+      ...(row.edited ? [row.edited] : []),
+    ])
     .join(" · ");
 }
 
@@ -320,10 +321,10 @@ export function Byline({
     return line && visible ? (
       <div className={styles.inline}>
         {face(visible, "sm")} <span>{line}</span>
-        {visible === approver && approver.edited && (
-          <span>{approver.edited}</span>
-        )}
         {actions}
+        {visible === approver && approver.edited && (
+          <span className={styles.edited}>{approver.edited}</span>
+        )}
       </div>
     ) : (
       actions
