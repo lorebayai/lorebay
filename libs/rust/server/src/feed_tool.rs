@@ -488,6 +488,11 @@ fn pick_about(
             (parent_kind == "goal")
                 .then(|| records.iter().find(|record| record.kind == "task"))
                 .flatten()
+        })
+        .or_else(|| {
+            (parent_kind == "space")
+                .then(|| records.iter().find(|record| record.kind == "goal"))
+                .flatten()
         })?;
     let fallback_link = match record.kind.as_str() {
         "knowledge" => record.path.as_deref().and_then(|path| {
@@ -498,6 +503,10 @@ fn pick_about(
                 &parts,
             )
         }),
+        "goal" => record
+            .key
+            .as_deref()
+            .map(|key| format!("{space_link}/goals/{key}")),
         "task" => record
             .key
             .as_deref()

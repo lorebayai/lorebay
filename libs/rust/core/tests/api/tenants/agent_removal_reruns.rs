@@ -149,6 +149,10 @@ async fn assert_denied_departure_work(fixture: &Fixture) -> Result<()> {
     let owner = &fixture.person;
     let preview = remove_agent(&fixture.state, owner, SPACE, fixture.agent.agent()?, false).await?;
     assert_eq!(preview.effects.canceled_task_keys[0].key, task.key);
+    assert_eq!(
+        serde_json::to_value(&preview.effects.canceled_task_keys[0])?["title"],
+        "Working for the sponsor"
+    );
     let denied = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
             operation: "get_task",

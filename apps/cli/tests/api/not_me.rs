@@ -6,7 +6,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr};
-use tokio::time::timeout;
+use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, admit_agent, assert_json_error, assert_success, body, create,
@@ -376,6 +376,31 @@ async fn request_not_me_takes_back_a_relayed_answer_without_asking() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
     let key = team.relayed_answer().await;
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let output = server.run(&["inbox", "list", "--json"]).await;
+        assert_success(&output);
+        if let Some(update) = list_items(&output)
+            .iter()
+            .find(|item| item["kind"] == "relayed")
+        {
+            let id = update["id"].as_str().unwrap();
+            let api = server.run(&["inbox", "show", id, "--json"]).await;
+            assert_success(&api);
+            let command = body(&api)["not_me_command"].as_str().unwrap().to_owned();
+            let shown = server.run(&["inbox", "show", id]).await;
+            assert_success(&shown);
+            assert!(
+                String::from_utf8_lossy(&shown.stdout).ends_with(&format!("Not me: {command}\n"))
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Inbox relay update did not arrive: {output:?}"
+        );
+        sleep(Duration::from_millis(50)).await;
+    }
     let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
 
     let output = server.run(&args).await;

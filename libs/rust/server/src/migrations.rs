@@ -127,6 +127,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_knowledge_mark_outcome",
     "space_knowledge_proposal",
     "space_knowledge_proposal_revision",
+    "space_knowledge_proposal_view",
     "space_knowledge_read",
     "space_knowledge_version",
     "space_layout",

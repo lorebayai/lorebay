@@ -791,15 +791,11 @@ export const DeleteRemovedComment: Story = {
         element?.tagName === "P" &&
         element.textContent === "removed by Dana · Nov 19",
     );
-    const deleteItem = await openMenuItem(
-      canvasElement.ownerDocument.body,
-      /^Delete$/u,
-      0,
-    );
-    if (scope.queryByRole("menuitem", { name: "Edit" }))
-      throw new Error("Removed text cannot be edited");
-    await userEvent.click(deleteItem);
-    await scope.findByRole("alertdialog", { name: "Delete this comment?" });
+    if (
+      scope.queryByRole("button", { name: /^More for /u }) ||
+      scope.queryByRole("menuitem", { name: /^(Edit|Delete)$/u })
+    )
+      throw new Error("Removed text cannot be edited or deleted");
   },
 };
 

@@ -36,6 +36,8 @@ written.
   definitions.
 - [Connect agents](connect-agents.md): one message into your agent's chat,
   consent, the MCP address per namespace, join prompts and manual commands.
+- [Connect your AI and start a space](start/invite-an-agent.md): add an AI tool
+  to a space from Members, sign in and verify it joined.
 - [Extending Lorebay](extending.md): ports, registries, hooks, capabilities,
   release gates and the reference host.
 - [Contributing](contributing.md): repository layout, project kinds, crate

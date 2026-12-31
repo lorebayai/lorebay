@@ -46,7 +46,7 @@ export function CopyValue({
           className={styles.copyBoxButton}
           text={value}
           label={t("web.connectAi.join.copyShort")}
-          aria-label={label}
+          idleAccessibleLabel={label}
           variant="secondary"
           size={phone ? "touch" : "md"}
           defaultState={defaultState}

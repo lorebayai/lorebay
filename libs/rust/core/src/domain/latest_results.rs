@@ -385,8 +385,9 @@ async fn open_reviews(
     let ids: Vec<_> = open.iter().map(|request| request.id).collect();
     let person = require_stored_id(caller.person_id())?;
     let now = live_database_now(tx).await?;
+    let reopened = super::goals::reopened_gates_for_rows(tx, &open, now).await?;
     let yours: HashSet<_> = requests
-        .pending_ids_at(&ids, now)
+        .pending_ids_at(&ids, now, &reopened)
         .await?
         .into_iter()
         .filter_map(|(id, waits_on)| (waits_on == Some(person)).then_some(id))

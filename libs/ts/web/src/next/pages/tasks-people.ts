@@ -1,11 +1,17 @@
 import type { FilterFind, FilterOption } from "@lorebay/ui/filter-bar";
 import { z } from "zod";
 
+import { spaceRole } from "../../api/space-members";
 import type { SceneNavigation } from "../../shell/route-navigation";
 
 export const spacePeople = z.object({
   items: z.array(
-    z.object({ id: z.string(), username: z.string(), name: z.string() }),
+    z.object({
+      id: z.string(),
+      username: z.string(),
+      name: z.string(),
+      role: spaceRole,
+    }),
   ),
   more: z.boolean(),
 });

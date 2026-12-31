@@ -28,6 +28,7 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
     for path in [
         format!("/v1/namespaces/team/requests/{request_id}"),
         "/v1/namespaces/alice/requests".to_owned(),
+        "/v1/namespaces/alice/spaces/boundary/knowledge/health/reads".to_owned(),
         "/v1/namespaces/team/spaces/private/knowledge/health/history".to_owned(),
         "/v1/namespaces/team/spaces/boundary/knowledge/health/history".to_owned(),
         "/v1/namespaces/team/spaces/boundary/knowledge/a//b/move".to_owned(),

@@ -36,6 +36,7 @@ use crate::domain::space_access::{
 use crate::domain::stored::require_stored_id;
 use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
+use crate::domain::task_snapshot;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
     space_request_relay,
@@ -44,8 +45,7 @@ use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,
-    MemberRepository, PersonRequestRepository, SpaceSlugRepository, TaskRepository, TaskSnapshot,
-    goal_rank,
+    MemberRepository, PersonRequestRepository, SpaceSlugRepository, TaskRepository, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -334,7 +334,7 @@ async fn goal_work(
     let db_now = live_database_now(tx).await?;
     let timers = &state.settings().core.tasks;
     let snapshot =
-        TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
+        task_snapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()
         .token_space(caller.token_space())
         .connection(tx)

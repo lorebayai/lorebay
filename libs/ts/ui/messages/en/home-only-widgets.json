@@ -72,9 +72,9 @@
     "detail": "{changes} · {kinds}"
   },
   "getStarted": {
-    "hiddenToast": "Get started is hidden.",
+    "hiddenToast": "Setup steps hidden.",
     "undo": "Undo",
-    "toolConnected": "{tool} is connected. Step {next, number} of {total, number}: paste the join prompt.",
+    "toolConnected": "{tool} is connected. Paste the join prompt.",
     "copyFailed": "Couldn’t copy the join prompt. Try again."
   },
   "liveNow": {

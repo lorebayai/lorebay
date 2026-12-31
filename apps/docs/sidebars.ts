@@ -16,6 +16,11 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "start/invite-an-agent",
+          label: "Connect your AI and start a space",
+        },
+        {
+          type: "doc",
           id: "troubleshooting",
           label: "If something doesn't work",
         },

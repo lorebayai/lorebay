@@ -1,184 +1,135 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
+import { Button } from "@lorebay/ui/button";
+import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
+import { Cover } from "@lorebay/ui/cover";
 import { useFormats } from "@lorebay/ui/format";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemIndicator,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
+import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { Dock } from "@lorebay/ui/space-list";
+import { Spine } from "@lorebay/ui/spine";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Ellipsis, FileText, Unlink } from "lucide-react";
+import {
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { KnowledgeHealthItem } from "../../../../api/knowledge";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+  useAppFrameCompact,
+} from "../../../../shell/app-frame";
+import { copyText } from "../../../../shell/copy-text";
+import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import {
   sceneScopeKey,
-  viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
-import { Button } from "@lorebay/ui/button";
-import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
-import { Icon } from "@lorebay/ui/icon";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import {
-  PhoneSheet,
-  PhoneSheetAction,
-  PhoneSheetContent,
-} from "@lorebay/ui/phone-sheet";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
-import { StackedBar } from "@lorebay/ui/stacked-bar";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, FileText } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { NoListMatches, PageListState } from "../../../../shell/state-view";
-import { AgeLine } from "@lorebay/ui/age-line";
 import {
-  displayDate,
+  displayCalendarDate,
   entriesIn,
-  entryAddress,
-  levelsAt,
-  syntheticRulesFolderId,
-  totalReads,
+  knowledgeLinks,
   type Folder,
 } from "../library/model";
 import {
-  folderHealth,
-  healthCounts,
-  healthDriftCounts,
-  healthFlags,
+  entryFolderHue,
+  entryHasChangeWaiting,
+  groupHealthItems,
+  isFiveGroupFlag,
   knowledgeAddress,
-  type HealthDrift,
+  resolveBrokenTargets,
+  type FiveGroupFlag,
 } from "./health-model";
 import css from "./health-view.module.css";
 
-function Filter({
-  label,
-  options,
-  value,
-  change,
-  wrap,
-}: {
-  label: string;
-  options: readonly { id: string; label: string }[];
-  value: string;
-  change: (value: string) => void;
-  wrap?: boolean;
-}) {
-  return (
-    <Select
-      value={value}
-      onValueChange={(next) => {
-        if (typeof next === "string") change(next);
-      }}
-    >
-      <SelectTrigger aria-label={label} className={css.filter} wrap={wrap}>
-        <SelectValue className={css.filterValue}>
-          {options.find(({ id }) => id === value)?.label}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectList>
-          {options.map(({ id, label: words }) => (
-            <SelectItem key={id} value={id}>
-              {words}
-            </SelectItem>
-          ))}
-        </SelectList>
-      </SelectContent>
-    </Select>
-  );
+export interface HealthSelectedEntry {
+  id: string;
+  body: string;
+  href: string;
+  editHref?: string;
+  waitingHref?: string;
+  folderName: string;
+  version?: number;
+  reviewDate?: string;
 }
 
 export interface HealthViewProps extends SceneNavigation {
-  root: Folder;
+  items: readonly KnowledgeHealthItem[];
+  folders: readonly { path: string; name: string }[];
+  tree: Folder;
   phone: boolean;
-  canFix: boolean;
-  asOf?: string;
-  waits: readonly number[];
-  changesByEntry: Readonly<Record<string, number>>;
-  /** Current space role and drift counts supplied for this reader. */
-  drift?: HealthDrift;
-  onEntry: (entryId: string) => void;
-  onBack: () => void;
+  role?: "owner" | "admin" | "contributor" | "viewer";
+  canWrite: boolean;
+  readOnlyReason?: string;
   spaceBanner?: ReactNode;
-  flag?: string;
   folder?: string;
-  onFlagChange?: (flag: string) => void;
-  onFolderChange?: (folder: string) => void;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  loadError?: string;
+  selected?: { entryId: string; flag: FiveGroupFlag };
+  openedEntry?: HealthSelectedEntry;
+  receipt?: { tone: "success" | "warning"; message: string };
+  failure?: WriteOutcome;
+  markPending?: boolean;
+  onSelect: (entryId: string, flag: FiveGroupFlag) => void;
+  onCloseDetail?: () => void;
+  onFolderChange: (folder?: string) => void;
+  onLoadMore?: () => void;
+  onRetry?: () => void;
+  onBack: () => void;
+  onOpenEntry: (entry: HealthSelectedEntry) => void;
+  onEditEntry: (entry: HealthSelectedEntry) => void;
+  onOpenWaiting?: (href: string) => void;
   onMark: (
-    entryIds: readonly string[],
-    subject: {
-      namespace: string;
-      spaceId: string;
-      operation: "mark_up_to_date";
-    },
-  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+    targets: readonly { id: string; version: number }[],
+  ) => void | Promise<void>;
 }
 
-type MarkEntry = { id: string; key: string; cycle: string };
-type MarkAttempt = {
-  cycle: string;
-  sending: boolean;
-  outcome?: GoalDecisionResult;
-};
+const iso = (s: string) => `\u2068${s}\u2069`;
+const groupKeys = {
+  broken_link: "web.library.health.groupBrokenLinks",
+  review_date_passed: "web.library.health.groupCheckDatePassed",
+  changed_since_marked_up_to_date: "web.library.health.groupChangedSinceCheck",
+  orphaned: "web.library.health.groupNothingLinksHere",
+  unused: "web.library.health.groupNotRead",
+} as const;
 
-function isMarkLocked(attempt: MarkAttempt | undefined, target: MarkEntry) {
-  if (!attempt) return false;
-  if (attempt.outcome) return attempt.outcome.kind !== "refused";
-  return attempt.sending || attempt.cycle === target.cycle;
-}
-
-function useHealthMarks() {
-  const claims = useRef(new Map<string, MarkAttempt>());
-  const [attempts, setAttempts] = useState<ReadonlyMap<string, MarkAttempt>>(
-    new Map(),
+function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() =>
+    ref.current ? observeBlockScrollEdges(ref.current) : undefined,
   );
-
-  function submit(
-    targets: readonly MarkEntry[],
-    onMark: () => GoalDecisionResult | Promise<GoalDecisionResult>,
-  ) {
-    if (
-      !targets.length ||
-      targets.some((target) =>
-        isMarkLocked(claims.current.get(target.key), target),
-      )
-    )
-      return;
-    for (const { key, cycle } of targets)
-      claims.current.set(key, { cycle, sending: true });
-    setAttempts(new Map(claims.current));
-
-    async function send() {
-      let outcome: GoalDecisionResult;
-      try {
-        outcome = await onMark();
-      } catch {
-        outcome = { kind: "unknown" };
-      }
-      for (const { key, cycle } of targets)
-        claims.current.set(key, { cycle, sending: false, outcome });
-      setAttempts(new Map(claims.current));
-    }
-    void send();
-  }
-
-  return { attempts, submit };
 }
 
 export function HealthView(props: HealthViewProps) {
   const frameBase = useContext(FrameWebBase);
-  const [picked, setSelected] = useState<{
-    key: string;
-    ids: readonly string[];
-  }>();
-  const key = sceneScopeKey(props);
-  const selected = picked?.key === key ? picked.ids : [];
-  const scope = { ...props, webBase: props.webBase ?? frameBase };
-  const marks = useHealthMarks();
-  if (!knowledgeAddress(scope, "health"))
+  const webBase = props.webBase ?? frameBase;
+  if (!knowledgeAddress({ ...props, webBase }, "health")) {
     return (
       <AddressStateView
         state="unknown"
@@ -186,406 +137,708 @@ export function HealthView(props: HealthViewProps) {
         onBack={props.onBack}
       />
     );
+  }
   return (
-    <HealthContents
-      key={key}
-      {...scope}
-      canFix={
-        props.canFix &&
-        props.navigation.permissions?.has("write_content") === true
-      }
-      selected={selected}
-      onSelected={(ids) => {
-        setSelected({ key, ids });
-      }}
-      marks={marks}
-    />
+    <HealthContents key={sceneScopeKey(props)} {...props} webBase={webBase} />
   );
 }
 
-const isolate = (value: string) => `\u2068${value}\u2069`;
-
-function HealthContents({
-  namespace,
-  spaceId,
-  flag: flagValue,
-  folder: folderValue,
-  onFlagChange,
-  onFolderChange,
-  selected,
-  onSelected,
-  marks,
-  root,
-  phone,
-  canFix,
-  asOf,
-  waits,
-  changesByEntry,
-  drift,
-  onEntry,
-  onMark,
-  onBack,
-  spaceBanner,
-}: HealthViewProps & {
-  selected: readonly string[];
-  onSelected: (ids: readonly string[]) => void;
-  marks: ReturnType<typeof useHealthMarks>;
-}) {
-  const locale = useLocale();
+function HealthContents(props: HealthViewProps & { webBase: string }) {
+  const {
+    items,
+    folders,
+    tree,
+    phone,
+    role,
+    canWrite,
+    readOnlyReason,
+    spaceBanner,
+    folder,
+    hasMore = false,
+    loadingMore = false,
+    loadError,
+    selected,
+    openedEntry,
+    receipt,
+    failure,
+    markPending = false,
+    webBase,
+    onSelect,
+    onCloseDetail,
+    onFolderChange,
+    onLoadMore,
+    onRetry,
+    onBack,
+    onOpenEntry,
+    onEditEntry,
+    onOpenWaiting,
+    onMark,
+  } = props;
   const t = useTranslations();
+  const locale = useLocale();
   const format = useFormats();
-  const [localFlag, setFlag] = useState("all");
-  const [localFolder, setFolder] = useState("all");
-  const flag = flagValue ?? localFlag;
-  const folder = folderValue ?? localFolder;
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [headingOverflows, setHeadingOverflows] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const filterButton = useRef<HTMLButtonElement>(null);
+  const compact = useAppFrameCompact();
+  const columnRef = useRef<HTMLDivElement>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
+  useScrollEdges(columnRef);
+  useScrollEdges(paperRef);
 
-  useEffect(() => {
-    const element = heading.current;
-    if (!element) return;
-    const fonts = element.ownerDocument.fonts;
-    const measure = () => {
-      setHeadingOverflows(element.scrollWidth > element.clientWidth);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    fonts.addEventListener("loadingdone", measure);
-    return () => {
-      observer.disconnect();
-      fonts.removeEventListener("loadingdone", measure);
-    };
-  }, []);
+  const [selecting, setSelecting] = useState(false);
+  const [checkedIds, setCheckedIds] = useState<readonly string[]>([]);
+  const [copyStatus, setCopyStatus] = useState("");
+  const [manualCopy, setManualCopy] = useState<string | undefined>();
 
-  const allEntries = entriesIn(root);
-  const existingIds = new Set(
-    allEntries
-      .filter(({ removed, proposed }) => !removed && !proposed)
-      .map(({ id }) => id),
+  const editable = canWrite && !readOnlyReason && role !== "viewer";
+  const groups = useMemo(() => groupHealthItems(items, role), [items, role]);
+  const markable = useMemo(() => {
+    const byId = new Map<string, KnowledgeHealthItem>();
+    for (const group of groups) {
+      for (const row of group.rows) {
+        if (row.entry.can_mark && !byId.has(row.entry.id))
+          byId.set(row.entry.id, row.entry);
+      }
+    }
+    return [...byId.values()];
+  }, [groups]);
+  const canSelect = editable && markable.length > 0;
+  const checked = useMemo(() => {
+    if (!selecting || !canSelect) return [];
+    const allowed = new Set(markable.map(({ id }) => id));
+    return checkedIds.filter((id) => allowed.has(id));
+  }, [canSelect, checkedIds, markable, selecting]);
+  const allSelected = markable.length > 0 && checked.length === markable.length;
+  const folderLabel = folder
+    ? (folders.find((item) => item.path.toLowerCase() === folder.toLowerCase())
+        ?.name ?? folder)
+    : undefined;
+  const isSpaceEmpty = !folder && groups.length === 0 && !hasMore && !loadError;
+  const isFilteredEmpty =
+    Boolean(folder) && groups.length === 0 && !hasMore && !loadError;
+  const selectedEntry = selected
+    ? items.find(({ id }) => id === selected.entryId)
+    : undefined;
+  const selectedFlags = useMemo(
+    () =>
+      selectedEntry
+        ? selectedEntry.flags.filter(
+            (f): f is typeof f & { flag: FiveGroupFlag } =>
+              isFiveGroupFlag(f.flag) &&
+              (role !== "viewer" ||
+                f.flag === "broken_link" ||
+                f.flag === "review_date_passed"),
+          )
+        : [],
+    [role, selectedEntry],
   );
-  const totals = healthCounts(allEntries, changesByEntry, existingIds, asOf);
-  const driftTotals = healthDriftCounts(drift);
-  const hasFlags = totals.some(({ count }) => count > 0);
-  const needsCare = hasFlags || driftTotals.some(({ count }) => count > 0);
-  const byFolder = folderHealth(root, changesByEntry, existingIds, asOf);
-  const rules = byFolder.find(
-    ({ folder }) => folder.id === syntheticRulesFolderId,
-  );
-  const ruleEntries = new Set(rules?.entries.map(({ id }) => id));
-  const filteredEntries =
-    folder === "all"
-      ? allEntries
-      : (byFolder.find(({ folder: item }) => item.id === folder)?.entries ??
-        []);
-  const selectedDue = flag === "due" && canFix;
-  const flagged = [...filteredEntries]
-    .sort((a, b) => totalReads(b) - totalReads(a))
-    .flatMap((entry) =>
-      healthCounts([entry], changesByEntry, existingIds, asOf)
-        .filter(({ id, count }) => count && (flag === "all" || flag === id))
-        .map((part) => ({ entry, part })),
-    );
-  const dueSelection = selectedDue
-    ? flagged.flatMap(({ entry, part }) =>
-        part.id === "due" && selected.includes(entry.id)
-          ? [
-              {
-                id: entry.id,
-                key: viewStateKey(namespace, spaceId, entry.id),
-                cycle: viewStateKey(
-                  entry.reviewBy,
-                  entry.changedAt,
-                  entry.markedUpToDateBy?.isoDate ??
-                    entry.markedUpToDateBy?.date,
-                ),
-              },
-            ]
-          : [],
-      )
+  const activeFlag = selected
+    ? (selectedFlags.find((f) => f.flag === selected.flag) ?? selectedFlags[0])
+    : undefined;
+  const secondaryFlags = activeFlag
+    ? selectedFlags.filter((f) => f.flag !== activeFlag.flag)
     : [];
-  const markLocked = dueSelection.some((target) =>
-    isMarkLocked(marks.attempts.get(target.key), target),
+  const brokenTargets = useMemo(
+    () =>
+      activeFlag?.flag === "broken_link" &&
+      openedEntry?.body &&
+      openedEntry.id === selectedEntry?.id
+        ? resolveBrokenTargets(
+            openedEntry.body,
+            tree,
+            webBase,
+            activeFlag.count ?? 0,
+          )
+        : [],
+    [activeFlag, openedEntry, selectedEntry, tree, webBase],
   );
-  const markOutcome = dueSelection
-    .map((target) => {
-      const attempt = marks.attempts.get(target.key);
-      return attempt?.cycle === target.cycle || isMarkLocked(attempt, target)
-        ? attempt?.outcome
-        : undefined;
-    })
-    .find(
-      (outcome) =>
-        outcome && (outcome.kind !== "pending" || Boolean(outcome.message)),
+  const knowledgeBase = knowledgeAddress(props, undefined) ?? "";
+  const entryLinks = useMemo(
+    () =>
+      knowledgeLinks(tree, knowledgeBase, entriesIn(tree), {
+        base: webBase,
+        navigation: props.navigation,
+      }).markdown,
+    [knowledgeBase, props.navigation, tree, webBase],
+  );
+
+  const exitSelection = () => {
+    setSelecting(false);
+    setCheckedIds([]);
+  };
+  const toggleChecked = (id: string, on: boolean) => {
+    setCheckedIds((cur) =>
+      on
+        ? cur.includes(id)
+          ? cur
+          : [...cur, id]
+        : cur.filter((x) => x !== id),
     );
-  const selectFlag = (value: string) => {
-    setFlag(value);
-    onFlagChange?.(value);
-    onSelected([]);
   };
-  const selectFolder = (value: string) => {
-    setFolder(value);
-    onFolderChange?.(value);
-    onSelected([]);
+  const submitBulk = () => {
+    const targets = checked.flatMap((id) => {
+      const entry = markable.find((item) => item.id === id);
+      return entry ? [{ id: entry.id, version: entry.version }] : [];
+    });
+    if (!targets.length || markPending) return;
+    exitSelection();
+    void onMark(targets);
   };
-  const max = byFolder.reduce((max, { total }) => Math.max(max, total), 1);
-  const filters = (
-    <div className={css.filters} data-phone={phone || undefined}>
-      <Filter
-        label={t("web.library.health.filterFlag")}
-        wrap
-        options={[
-          { id: "all", label: t("web.library.health.filterAllFlags") },
-          ...healthFlags.map((part) => ({
-            id: part.id,
-            label: t("web.library.health.flagFilterLabel", { flag: part.id }),
-          })),
-        ]}
-        value={flag}
-        change={selectFlag}
-      />
-      <Filter
-        label={t("web.library.health.filterFolder")}
-        options={[
-          { id: "all", label: t("web.library.health.filterAllFolders") },
-          ...byFolder.map(({ folder: { id, name } }) => ({ id, label: name })),
-        ]}
-        value={folder}
-        change={selectFolder}
-      />
+  const copyLink = async (href: string) => {
+    const absolute = new URL(href, webBase).href;
+    try {
+      await copyText(absolute);
+      setManualCopy(undefined);
+      setCopyStatus(t("web.library.health.linkCopied"));
+    } catch {
+      setManualCopy(absolute);
+      setCopyStatus(t("web.library.health.linkCopyManual"));
+    }
+  };
+  const headline = (flag: FiveGroupFlag, count?: number) => {
+    if (flag === "broken_link")
+      return t("web.library.health.brokenLinksSentence", { count: count ?? 1 });
+    if (flag === "review_date_passed")
+      return t("web.library.health.isStillRight");
+    if (flag === "changed_since_marked_up_to_date")
+      return t("web.library.health.changedSinceCheckSentence");
+    return t(
+      flag === "orphaned"
+        ? "web.library.health.nothingLinksHereSentence"
+        : "web.library.health.notReadSentence",
+    );
+  };
+
+  const columnMenu = (onCover: boolean) => {
+    if (!canSelect && folders.length === 0) return null;
+    return (
+      <Menu presentation={phone ? "sheet" : "auto"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              className={onCover ? css.coverIcon : undefined}
+              size={phone ? "touch" : "sm"}
+              icon={Ellipsis}
+              label={t("web.library.health.options")}
+            />
+          }
+        />
+        <MenuContent>
+          {canSelect && !selecting && (
+            <MenuItem
+              onSelect={() => {
+                setSelecting(true);
+                setCheckedIds([]);
+              }}
+            >
+              {t("web.library.health.selectSeveral")}
+            </MenuItem>
+          )}
+          {folders.length > 0 && (
+            <>
+              {canSelect && !selecting && <MenuSeparator />}
+              <MenuGroup>
+                <MenuGroupLabel>
+                  {t("web.library.health.filterFolder")}
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  aria-label={t("web.library.health.filterFolder")}
+                  value={folder ?? "all"}
+                  onValueChange={(value) => {
+                    if (typeof value !== "string") return;
+                    exitSelection();
+                    onFolderChange(value === "all" ? undefined : value);
+                  }}
+                >
+                  <MenuRadioItem value="all" closeOnSelect>
+                    {t("web.library.health.filterAllFolders")}
+                    <MenuItemIndicator keepMounted />
+                  </MenuRadioItem>
+                  {folders.map((item) => (
+                    <MenuRadioItem
+                      key={item.path}
+                      value={item.path}
+                      closeOnSelect
+                    >
+                      <bdi>{item.name}</bdi>
+                      <MenuItemIndicator keepMounted />
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    );
+  };
+
+  const filterLine = folderLabel && (
+    <div className={css.filterLine}>
+      <span>
+        {t("web.library.health.inFolder", { folder: iso(folderLabel) })}
+      </span>
+      <span aria-hidden="true">·</span>
+      <button
+        type="button"
+        className={css.clearFilter}
+        onClick={() => {
+          exitSelection();
+          onFolderChange(undefined);
+        }}
+      >
+        {t("web.library.health.clear")}
+      </button>
     </div>
   );
+
+  const listGroups = (
+    <div className={css.groups}>
+      {groups.map((group) => (
+        <section
+          key={group.flag}
+          className={css.group}
+          aria-label={t(groupKeys[group.flag])}
+        >
+          <h3 className={css.groupLabel}>{t(groupKeys[group.flag])}</h3>
+          <ul className={css.rowList}>
+            {group.rows.map((row) => {
+              const isSelected =
+                !selecting &&
+                selected?.entryId === row.entry.id &&
+                activeFlag?.flag === row.flag;
+              const countNode = row.flag === "broken_link" &&
+                row.count !== undefined && (
+                  <span className={css.rowCount}>
+                    {format.number(row.count)}
+                  </span>
+                );
+              const markableRow = selecting && canSelect && row.entry.can_mark;
+              return (
+                <li key={`${row.entry.id}:${row.flag}`} className={css.rowItem}>
+                  {markableRow ? (
+                    <label className={css.selectRow}>
+                      <Checkbox
+                        aria-label={t("web.library.health.selectEntry", {
+                          name: iso(row.entry.name),
+                        })}
+                        checked={checked.includes(row.entry.id)}
+                        onCheckedChange={(on) => {
+                          toggleChecked(row.entry.id, on === true);
+                        }}
+                      >
+                        <CheckboxIndicator />
+                      </Checkbox>
+                      <span className={css.rowName} title={row.entry.name}>
+                        <bdi>{row.entry.name}</bdi>
+                      </span>
+                      {countNode}
+                    </label>
+                  ) : (
+                    <button
+                      type="button"
+                      className={css.row}
+                      data-health-row=""
+                      data-selected={isSelected || undefined}
+                      aria-current={isSelected ? "true" : undefined}
+                      disabled={selecting}
+                      onClick={() => {
+                        onSelect(row.entry.id, row.flag);
+                      }}
+                    >
+                      <Icon className={css.rowIcon} icon={FileText} />
+                      <span className={css.rowName} title={row.entry.name}>
+                        <bdi>{row.entry.name}</bdi>
+                      </span>
+                      {countNode}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {hasMore && onLoadMore && (
+        <div className={css.more}>
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "sm"}
+            disabled={loadingMore}
+            onClick={onLoadMore}
+          >
+            {loadingMore
+              ? t("web.library.health.loadingMore")
+              : t("web.library.health.showMore")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  const problemActions = (
+    flag: FiveGroupFlag,
+    entry: KnowledgeHealthItem,
+    stacked: boolean,
+  ) => {
+    const canMark = editable && entry.can_mark && Boolean(openedEntry);
+    const size = stacked ? "touch" : "lg";
+    const mainVariant = selecting ? "secondary" : "primary";
+    if (flag === "broken_link") {
+      return editable && openedEntry ? (
+        <Button
+          variant={mainVariant}
+          size={size}
+          onClick={() => {
+            onEditEntry(openedEntry);
+          }}
+        >
+          {t("web.library.health.editLinks")}
+        </Button>
+      ) : null;
+    }
+    if (flag === "review_date_passed") {
+      return canMark || (editable && openedEntry) ? (
+        <>
+          {canMark && (
+            <Button
+              variant={mainVariant}
+              size={size}
+              disabled={markPending}
+              onClick={() => {
+                void onMark([{ id: entry.id, version: entry.version }]);
+              }}
+            >
+              {t("web.library.health.stillRight")}
+            </Button>
+          )}
+          {openedEntry && (
+            <Button
+              variant="secondary"
+              size={size}
+              onClick={() => {
+                onEditEntry(openedEntry);
+              }}
+            >
+              {t("web.library.health.edit")}
+            </Button>
+          )}
+        </>
+      ) : null;
+    }
+    if (flag === "changed_since_marked_up_to_date") {
+      return canMark ? (
+        <Button
+          variant={mainVariant}
+          size={size}
+          disabled={markPending}
+          onClick={() => {
+            void onMark([{ id: entry.id, version: entry.version }]);
+          }}
+        >
+          {t("web.library.health.stillRight")}
+        </Button>
+      ) : null;
+    }
+    return openedEntry ? (
+      <Button
+        variant="secondary"
+        size={size}
+        onClick={() => {
+          onOpenEntry(openedEntry);
+        }}
+      >
+        {t("web.library.health.openEntry")}
+      </Button>
+    ) : null;
+  };
+
+  const metaFields = selectedEntry && (
+    <dl className={css.metaList}>
+      {openedEntry?.folderName && (
+        <div className={css.metaRow}>
+          <dt>{t("web.library.health.metaFolder")}</dt>
+          <dd>
+            <bdi>{openedEntry.folderName}</bdi>
+          </dd>
+        </div>
+      )}
+      <div className={css.metaRow}>
+        <dt>{t("web.library.health.metaVersion")}</dt>
+        <dd>
+          {t("web.library.health.versionNumber", {
+            version: selectedEntry.version,
+          })}
+        </dd>
+      </div>
+      {selectedEntry.review_date && (
+        <div className={css.metaRow}>
+          <dt>{t("web.library.health.metaReviewDate")}</dt>
+          <dd>
+            {displayCalendarDate(locale, selectedEntry.review_date, true)}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+
+  const secondaryFlagList = selectedEntry && secondaryFlags.length > 0 && (
+    <div className={css.secondaryFlags}>
+      <h3>{t("web.library.health.alsoFlagged")}</h3>
+      <ul>
+        {secondaryFlags.map((flag) => (
+          <li key={flag.flag}>
+            <button
+              type="button"
+              className={css.secondaryFlagButton}
+              onClick={() => {
+                onSelect(selectedEntry.id, flag.flag);
+              }}
+            >
+              {headline(flag.flag, flag.count)}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
+  const writeStatus = (receipt || failure) && (
+    <>
+      {receipt && (
+        <Notice role="status" tone={receipt.tone}>
+          {receipt.message}
+        </Notice>
+      )}
+      <OutcomeLine outcome={failure} />
+    </>
+  );
+
+  const actionsForPhone =
+    selectedEntry && activeFlag
+      ? problemActions(activeFlag.flag, selectedEntry, true)
+      : null;
+  const detail =
+    selectedEntry && activeFlag ? (
+      <div className={css.detail}>
+        <Cover
+          variant="entry"
+          hue={entryFolderHue(selectedEntry.path)}
+          title={selectedEntry.name}
+          phoneBack={
+            phone && onCloseDetail
+              ? { label: t("web.library.health.title"), onBack: onCloseDetail }
+              : undefined
+          }
+        >
+          {openedEntry && (
+            <Menu presentation={phone ? "sheet" : "auto"}>
+              <MenuTrigger
+                render={
+                  <IconButton
+                    className={css.coverIcon}
+                    size={phone ? "touch" : "page-action"}
+                    icon={Ellipsis}
+                    label={t("web.library.health.moreForEntry", {
+                      name: iso(selectedEntry.name),
+                    })}
+                  />
+                }
+              />
+              <MenuContent>
+                <MenuItem
+                  onSelect={() => {
+                    onOpenEntry(openedEntry);
+                  }}
+                >
+                  {t("web.library.health.openEntry")}
+                </MenuItem>
+                <MenuItem
+                  onSelect={() => {
+                    void copyLink(openedEntry.href);
+                  }}
+                >
+                  {t("web.library.health.copyLink")}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
+        </Cover>
+        <div ref={paperRef} className={css.paper}>
+          <div className={css.paperGrid}>
+            <div className={css.mainColumn}>
+              {writeStatus}
+              {manualCopy && (
+                <ManualCopy
+                  value={manualCopy}
+                  label={t("web.library.health.linkLabel")}
+                />
+              )}
+              <section className={css.problemBand}>
+                <div
+                  className={css.problemHead}
+                  data-has-list={
+                    activeFlag.flag === "broken_link" &&
+                    brokenTargets.length > 0
+                      ? ""
+                      : undefined
+                  }
+                >
+                  <h2>{headline(activeFlag.flag, activeFlag.count)}</h2>
+                  {(!phone || !compact) && (
+                    <div className={css.problemActions}>
+                      {problemActions(activeFlag.flag, selectedEntry, false)}
+                    </div>
+                  )}
+                </div>
+                {(activeFlag.flag === "review_date_passed" ||
+                  activeFlag.flag === "changed_since_marked_up_to_date") &&
+                  editable &&
+                  !selectedEntry.can_mark && (
+                    <p className={css.samePartyNote}>
+                      {t("web.library.health.samePartyNote")}
+                    </p>
+                  )}
+                {activeFlag.flag === "broken_link" &&
+                  brokenTargets.length > 0 && (
+                    <ul className={css.brokenList}>
+                      {brokenTargets.map((label, index) => (
+                        <li
+                          key={`${label}:${String(index)}`}
+                          className={css.brokenRow}
+                        >
+                          <Icon icon={Unlink} />
+                          <span>
+                            <bdi>{label}</bdi>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+              </section>
+              {entryHasChangeWaiting(selectedEntry) && (
+                <div className={css.waitingNote}>
+                  <span>{t("web.library.health.changeWaitingNote")}</span>
+                  {openedEntry?.waitingHref && onOpenWaiting && (
+                    <button
+                      type="button"
+                      className={css.waitingLink}
+                      onClick={() => {
+                        onOpenWaiting(openedEntry.waitingHref as string);
+                      }}
+                    >
+                      {t("web.library.health.reviewChange")}
+                    </button>
+                  )}
+                </div>
+              )}
+              {openedEntry && openedEntry.id === selectedEntry.id && (
+                <MarkdownView
+                  className={css.prose}
+                  markdown={openedEntry.body}
+                  entries={entryLinks}
+                />
+              )}
+              {!phone && (
+                <div className={css.narrowFooter}>
+                  {secondaryFlagList}
+                  <details className={css.detailsFold}>
+                    <summary>{t("web.library.history.details")}</summary>
+                    {metaFields}
+                  </details>
+                </div>
+              )}
+            </div>
+            {!phone && (
+              <aside className={css.sideColumn}>
+                {metaFields}
+                {openedEntry && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onOpenEntry(openedEntry);
+                    }}
+                  >
+                    {t("web.library.health.openEntry")}
+                  </Button>
+                )}
+                {secondaryFlagList}
+              </aside>
+            )}
+          </div>
+        </div>
+        {phone && compact && actionsForPhone && (
+          <PhoneWorkspaceFooter>
+            <div
+              className={css.phoneDock}
+              role="group"
+              aria-label={t("web.library.health.title")}
+            >
+              <Dock>
+                <div className={css.phoneDockActions}>{actionsForPhone}</div>
+              </Dock>
+            </div>
+          </PhoneWorkspaceFooter>
+        )}
+      </div>
+    ) : (
+      <>
+        {writeStatus && <div className={css.paneStatus}>{writeStatus}</div>}
+        <div className={css.choosePrompt}>
+          <p>
+            {t(
+              groups.length === 0 && hasMore
+                ? "web.library.health.showMore"
+                : "web.library.health.chooseEntry",
+            )}
+          </p>
+        </div>
+      </>
+    );
+
+  const showPhoneDetail =
+    phone && Boolean(selected && selectedEntry) && !selecting;
+  const notices = (
+    <>
+      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      {spaceBanner}
+      {isSpaceEmpty && writeStatus}
+      {readOnlyReason && !isSpaceEmpty && (
+        <Notice role="status" tone="stale">
+          {readOnlyReason}
+        </Notice>
+      )}
+      <FrameOfflineNotice />
+      {loadError && (
+        <Notice
+          tone="danger"
+          action={
+            onRetry
+              ? { label: t("web.library.health.retry"), onClick: onRetry }
+              : undefined
+          }
+        >
+          {loadError}
+        </Notice>
+      )}
+    </>
+  );
+
   return (
     <article
       className={css.page}
       data-health-view=""
+      data-page-column="library"
       data-phone={phone || undefined}
+      data-phone-header={phone && !isSpaceEmpty ? "" : undefined}
+      data-detail={showPhoneDetail || undefined}
     >
-      {phone && needsCare && (
-        <Button
-          className={css.back}
-          variant="ghost"
-          size="touch"
-          leadingIcon={ArrowLeft}
-          onClick={onBack}
-        >
-          {t("web.library.health.backToKnowledge")}
-        </Button>
-      )}
-      {needsCare && (
-        <header className={css.title}>
-          <h1 ref={heading} tabIndex={headingOverflows ? 0 : undefined}>
-            {t("web.library.health.title")}
-          </h1>
-          <AgeLine hours={waits} phone={phone} />
+      {!phone && (
+        <header className={css.pageHeader}>
+          <h1>{t("web.library.header.title")}</h1>
         </header>
       )}
-      {spaceBanner}
-      <FrameOfflineNotice />
-      {(hasFlags || driftTotals.length > 0) && (
-        <dl className={css.totals}>
-          {totals.map(({ id, count }) => (
-            <div key={id}>
-              <dt>{t("web.library.health.flagLabel", { flag: id })}</dt>
-              <dd>{format.number(count)}</dd>
-            </div>
-          ))}
-          {driftTotals.map(({ id, count }) => (
-            <div key={id}>
-              <dt>{t("web.library.health.driftLabel", { id })}</dt>
-              <dd>{format.number(count)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {hasFlags && (
-        <>
-          <section
-            className={css.folders}
-            aria-label={t("web.library.health.byFolderAria")}
-          >
-            <h2>{t("web.library.health.byFolder")}</h2>
-            {byFolder.map(({ folder: { id, name }, counts, total }) => (
-              <div className={css.folder} key={id}>
-                <strong>{name}</strong>
-                <div>
-                  <div
-                    style={{
-                      inlineSize: `${String((total / max) * 100)}%`,
-                    }}
-                  >
-                    <StackedBar
-                      name={name}
-                      variant="state"
-                      parts={counts.map((part) => ({
-                        ...part,
-                        label: t("web.library.health.flagLabel", {
-                          flag: part.id,
-                        }),
-                      }))}
-                      legend={false}
-                      cells={false}
-                    />
-                  </div>
-                </div>
-                <span>
-                  {counts
-                    .filter(({ count }) => count)
-                    .map(({ id: flagId, count }) =>
-                      t("web.library.health.flagCount", {
-                        flag: flagId,
-                        count,
-                      }),
-                    )
-                    .join(" · ")}
-                </span>
-              </div>
-            ))}
-          </section>
-          <section className={css.entries}>
-            <header>
-              <h2>{t("web.library.health.flaggedEntries")}</h2>
-              {phone ? (
-                <Button
-                  ref={filterButton}
-                  className={css.filterButton}
-                  type="button"
-                  variant="secondary"
-                  size="touch"
-                  onClick={() => {
-                    setFiltersOpen(true);
-                  }}
-                >
-                  {t("web.library.health.filters")}
-                </Button>
-              ) : (
-                filters
-              )}
-              {selectedDue && (
-                <Button
-                  className={css.markAction}
-                  variant="primary"
-                  size={phone ? "touch" : "lg"}
-                  disabled={!dueSelection.length || markLocked}
-                  onClick={() => {
-                    const entries = dueSelection.map(({ id }) => id);
-                    marks.submit(dueSelection, () =>
-                      onMark(entries, {
-                        namespace,
-                        spaceId,
-                        operation: "mark_up_to_date",
-                      }),
-                    );
-                  }}
-                >
-                  {t("web.library.health.markUpToDate")}
-                </Button>
-              )}
-              {phone && (
-                <PhoneSheet open={filtersOpen} onOpenChange={setFiltersOpen}>
-                  <PhoneSheetContent
-                    title={t("web.library.health.filterSheetTitle")}
-                    finalFocus={() => filterButton.current}
-                  >
-                    {filters}
-                    <PhoneSheetAction
-                      className={css.filterButton}
-                      variant="primary"
-                    >
-                      {t("web.library.health.done")}
-                    </PhoneSheetAction>
-                  </PhoneSheetContent>
-                </PhoneSheet>
-              )}
-            </header>
-            <OutcomeLine outcome={markOutcome} />
-            {flagged.length ? (
-              <ul>
-                {flagged.map(({ entry, part }) => {
-                  const address = entryAddress(root, entry.id);
-                  const folderName = ruleEntries.has(entry.id)
-                    ? rules?.folder.name
-                    : levelsAt(root, address?.path ?? []).at(-1)?.name;
-                  const words =
-                    part.id === "due"
-                      ? t("web.library.health.reviewDatePassed")
-                      : t("web.library.health.flagCount", {
-                          flag: part.id,
-                          count: part.count,
-                        });
-                  const reviewDate =
-                    part.id === "due" && entry.reviewBy
-                      ? t("web.library.health.dueWithDate", {
-                          date: displayDate(locale, entry.reviewBy),
-                        })
-                      : undefined;
-                  return (
-                    <li key={`${entry.id}:${part.id}`}>
-                      {selectedDue && (
-                        <div className={css.selectSlot}>
-                          <Checkbox
-                            aria-label={t("web.library.health.selectEntry", {
-                              name: isolate(entry.name),
-                            })}
-                            checked={selected.includes(entry.id)}
-                            onCheckedChange={(checked) => {
-                              onSelected(
-                                checked
-                                  ? [...new Set([...selected, entry.id])]
-                                  : selected.filter((id) => id !== entry.id),
-                              );
-                            }}
-                          >
-                            <CheckboxIndicator />
-                          </Checkbox>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        className={css.row}
-                        data-health-row=""
-                        onClick={() => {
-                          onEntry(entry.id);
-                        }}
-                      >
-                        <Icon icon={FileText} />
-                        <span className={css.rowTitle}>
-                          <strong>{entry.name}</strong>{" "}
-                          <small>{folderName}</small>
-                        </span>
-                        <span
-                          className={css.flag}
-                          data-flag={part.tone}
-                          title={reviewDate}
-                        >
-                          <i aria-hidden="true" />
-                          {words}
-                          {reviewDate && entry.reviewBy && (
-                            <VisuallyHidden>
-                              {" "}
-                              · {displayDate(locale, entry.reviewBy)}
-                            </VisuallyHidden>
-                          )}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <NoListMatches
-                message={t("web.library.health.noMatches")}
-                onClear={() => {
-                  selectFlag("all");
-                  selectFolder("all");
-                }}
-              />
-            )}
-          </section>
-        </>
-      )}
-      {!needsCare && (
+      {notices}
+      {isSpaceEmpty ? (
         <div className={css.emptyState}>
           <PageListState
             title={t("web.library.health.noneNeedCare")}
@@ -595,6 +848,130 @@ function HealthContents({
               onClick: onBack,
             }}
           />
+        </div>
+      ) : showPhoneDetail ? (
+        detail
+      ) : phone ? (
+        selecting && canSelect ? (
+          <BulkActionBar
+            variant="phone"
+            selectedCount={checked.length}
+            allSelected={allSelected}
+            onCancel={exitSelection}
+            onToggleAll={() => {
+              setCheckedIds(allSelected ? [] : markable.map(({ id }) => id));
+            }}
+            actions={
+              <BulkAction
+                variant="primary"
+                size="touch"
+                disabled={checked.length === 0 || markPending}
+                onClick={submitBulk}
+              >
+                {t("web.library.health.markUpToDate")}
+              </BulkAction>
+            }
+          >
+            {writeStatus}
+            {filterLine}
+            {listGroups}
+          </BulkActionBar>
+        ) : (
+          <div className={css.phoneSheet}>
+            <Cover
+              variant="folder"
+              hue="rules"
+              title={t("web.library.health.title")}
+              phoneBack={{ label: t("web.library.header.title"), onBack }}
+            >
+              {columnMenu(true)}
+            </Cover>
+            <div className={css.phoneBody}>
+              {writeStatus}
+              {filterLine}
+              {isFilteredEmpty ? (
+                <NoListMatches
+                  message={t("web.library.health.noMatches")}
+                  onClear={() => {
+                    onFolderChange(undefined);
+                  }}
+                />
+              ) : (
+                listGroups
+              )}
+            </div>
+          </div>
+        )
+      ) : (
+        <div className={css.sheet}>
+          <Spine
+            folder={{
+              id: "knowledge",
+              name: t("web.library.header.title"),
+              hue: "rules",
+            }}
+            depth={0}
+            onOpen={onBack}
+          />
+          <div ref={columnRef} className={css.column}>
+            <div className={css.columnHead}>
+              <h2>{t("web.library.health.title")}</h2>
+              {selecting
+                ? checked.length === 0 && (
+                    <Button variant="ghost" size="sm" onClick={exitSelection}>
+                      {t("web.library.health.cancel")}
+                    </Button>
+                  )
+                : columnMenu(false)}
+            </div>
+            {filterLine}
+            {!isFilteredEmpty && listGroups}
+          </div>
+          <div className={css.pane}>
+            {isFilteredEmpty ? (
+              <>
+                {writeStatus && (
+                  <div className={css.paneStatus}>{writeStatus}</div>
+                )}
+                <div className={css.choosePrompt}>
+                  <NoListMatches
+                    message={t("web.library.health.noMatches")}
+                    onClear={() => {
+                      onFolderChange(undefined);
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              detail
+            )}
+            {selecting && canSelect && (
+              <BulkActionBar
+                className={css.bulkBar}
+                variant="docked"
+                selectedCount={checked.length}
+                actions={
+                  <>
+                    <BulkAction
+                      variant="ghost"
+                      size="sm"
+                      onClick={exitSelection}
+                    >
+                      {t("web.library.health.cancel")}
+                    </BulkAction>
+                    <BulkAction
+                      variant="primary"
+                      size="sm"
+                      disabled={checked.length === 0 || markPending}
+                      onClick={submitBulk}
+                    >
+                      {t("web.library.health.markUpToDate")}
+                    </BulkAction>
+                  </>
+                }
+              />
+            )}
+          </div>
         </div>
       )}
     </article>

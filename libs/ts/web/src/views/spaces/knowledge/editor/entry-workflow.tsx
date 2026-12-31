@@ -596,14 +596,26 @@ export function EntryHistory({
                   >
                     {t("web.library.history.copyLink")}
                   </MenuItem>
-                  {canWrite && canErase && chosenDraft && (
+                  {canErase &&
+                    Boolean(chosenDraft) &&
+                    chosen.kind !== "removed" && (
+                      <MenuItem
+                        disabled={eraseDisabled}
+                        onSelect={() => {
+                          onDialog("erase-version");
+                        }}
+                      >
+                        {t("web.library.history.eraseVersionForGood")}
+                      </MenuItem>
+                    )}
+                  {entry.removed && canErase && (
                     <MenuItem
                       disabled={eraseDisabled}
                       onSelect={() => {
-                        onDialog("erase-version");
+                        onDialog("erase");
                       }}
                     >
-                      {t("web.library.history.eraseVersionForGood")}
+                      {t("web.library.confirm.eraseVerb")}
                     </MenuItem>
                   )}
                 </MenuContent>
@@ -1152,6 +1164,12 @@ export type EntryConfirmationProps = SceneNavigation & {
   disabled?: boolean;
   /** Current Owner authority to erase this record. */
   canErase?: boolean;
+  /** Whether the server sends email (adds email recall warning on erase). */
+  emailOffered?: boolean;
+  /** Whether the selected version is the only remaining content version. */
+  onlyVersion?: boolean;
+  /** Whether the entry is already removed (adjusts non-last version erase copy). */
+  entryRemoved?: boolean;
   contributor: boolean;
   pathTaken?: boolean;
   pathConflict?: (name: string) => boolean;
@@ -1192,6 +1210,9 @@ export function EntryConfirmation({
   phone,
   disabled,
   canErase,
+  emailOffered = false,
+  onlyVersion = false,
+  entryRemoved = false,
   contributor,
   pathTaken,
   pathConflict,
@@ -1213,7 +1234,7 @@ export function EntryConfirmation({
     sceneScopeKey(scope, recordId),
     dialog,
     revision,
-    version?.n,
+    dialog === "erase-version" ? undefined : version?.n,
   );
   const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
   const formId = useId();
@@ -1224,25 +1245,46 @@ export function EntryConfirmation({
   const publishesDirectly = publishing && (!contributor || Boolean(publish));
   const currentSubmission = publishesDirectly && publish ? publish : submission;
   const { outcome, submit } = currentSubmission;
+  const lockScope = outcome?.kind === "pending" || outcome?.kind === "unknown";
+  const [dialogScope, setDialogScope] = useState({ key, onlyVersion });
+  if (dialogScope.key !== key) {
+    setDialogScope({ key, onlyVersion });
+  } else if (!lockScope && dialogScope.onlyVersion !== onlyVersion) {
+    setDialogScope({ key, onlyVersion });
+  }
+  const lockedOnlyVersion =
+    dialogScope.key === key && lockScope
+      ? dialogScope.onlyVersion
+      : onlyVersion;
+  const dialogKey = `${key}:${String(lockedOnlyVersion)}`;
   const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
+  const resolvingErase = erasing && outcome !== undefined;
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
+      erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
-    (!versionAction || version?.kind !== "erased") &&
-    (dialog !== "erase-version" || !!version);
+    (resolvingErase || !versionAction || version?.kind !== "erased") &&
+    (resolvingErase ||
+      dialog !== "erase-version" ||
+      (version !== undefined && version.kind !== "removed"));
   const cannotSubmit =
     !allowed ||
     disabled ||
     (outcome !== undefined &&
       outcome.kind !== "refused" &&
       outcome.kind !== "unknown") ||
+    (outcome?.kind === "refused" &&
+      dialog === "erase-version" &&
+      (version === undefined ||
+        version.kind === "erased" ||
+        version.kind === "removed")) ||
     presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
@@ -1291,8 +1333,24 @@ export function EntryConfirmation({
       }
     });
   }
-  const close = (open: boolean) => {
-    if (!open) onClose();
+  const close = (
+    open: boolean,
+    details?: {
+      reason?: string;
+      returnValue?: string;
+      cancel?: () => void;
+    },
+  ) => {
+    if (open) return;
+    if (
+      outcome?.kind === "pending" ||
+      (erasing &&
+        (details?.reason === "action" || details?.returnValue === "confirm"))
+    ) {
+      details?.cancel?.();
+      return;
+    }
+    onClose();
   };
   const presentation = phone ? "sheet" : "dialog";
   if (erasing) {
@@ -1302,7 +1360,7 @@ export function EntryConfirmation({
     const eraseVerb = t("web.library.confirm.eraseVerb");
     return (
       <ConfirmDialog
-        key={key}
+        key={dialogKey}
         open
         {...presence}
         container={container}
@@ -1320,7 +1378,17 @@ export function EntryConfirmation({
         consequences={
           <p>
             {t("web.library.confirm.eraseConsequences", {
-              kind: versionOnly ? "version" : proposal ? "proposal" : "entry",
+              kind:
+                versionOnly && onlyVersion
+                  ? "onlyVersion"
+                  : versionOnly
+                    ? entryRemoved
+                      ? "removedVersion"
+                      : "version"
+                    : proposal
+                      ? "proposal"
+                      : "entry",
+              email: emailOffered ? "yes" : "no",
               brand,
             })}
           </p>
@@ -1335,6 +1403,8 @@ export function EntryConfirmation({
         blockedLabel={eraseVerb}
         confirmLabel={eraseVerb}
         confirmDisabled={cannotSubmit}
+        confirmLoading={outcome?.kind === "pending"}
+        dismissible={outcome?.kind !== "pending"}
         cancelLabel={
           proposal
             ? t("web.library.confirm.keepProposal")

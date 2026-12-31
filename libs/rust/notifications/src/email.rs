@@ -304,18 +304,41 @@ pub(crate) fn action_url(base: &Url, path: &str) -> Option<Url> {
 }
 
 pub(crate) fn valid_email_url_base(base: &Url) -> bool {
-    let loopback = match base.host() {
-        Some(Host::Domain("localhost")) => true,
-        Some(Host::Ipv4(address)) => address.is_loopback(),
-        Some(Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    (base.scheme() == "https" || base.scheme() == "http" && loopback)
+    (base.scheme() == "https"
+        || base.scheme() == "http" && base.host().as_ref().is_some_and(loopback_host))
         && base.has_host()
         && base.username().is_empty()
         && base.password().is_none()
         && base.query().is_none()
         && base.fragment().is_none()
+}
+
+pub(crate) fn invalid_setting_char(character: char) -> bool {
+    character.is_whitespace() || character.is_control()
+}
+
+pub(crate) fn sending_domain(address: &str) -> Option<&str> {
+    let (local, domain) = address.split_once('@')?;
+    let valid_local = !local.is_empty()
+        && !local
+            .chars()
+            .any(|character| invalid_setting_char(character) || matches!(character, '<' | '>'));
+    let valid_domain = domain.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    (valid_local && valid_domain).then_some(domain)
+}
+
+pub(crate) fn loopback_host(host: &Host<&str>) -> bool {
+    match host {
+        Host::Domain("localhost") => true,
+        Host::Ipv4(address) => address.is_loopback(),
+        Host::Ipv6(address) => address.is_loopback(),
+        _ => false,
+    }
 }
 
 #[derive(Template)]

@@ -301,6 +301,10 @@
   content: "";
 }
 
+.sheetExtra {
+  padding-block-start: var(--space-xs);
+}
+
 .sheetBody {
   display: grid;
   max-height: calc(

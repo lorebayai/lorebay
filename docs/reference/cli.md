@@ -26,6 +26,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay export`](#lorebay-export) | Save a space or namespace as a ZIP |
 | [`lorebay feed`](#lorebay-feed) | Read the Feed in your namespace or one space |
 | [`lorebay goal`](#lorebay-goal) | List, read and set goals |
+| [`lorebay inbox`](#lorebay-inbox) | Read your Inbox in the namespace the CLI acts in |
 | [`lorebay knowledge`](#lorebay-knowledge) | Read and change a space's Knowledge |
 | [`lorebay login`](#lorebay-login) | Sign in through a browser on this or another computer |
 | [`lorebay logout`](#lorebay-logout) | End your sign-in and remove local credentials |
@@ -1108,6 +1109,30 @@ Usage: `lorebay goal withdraw [OPTIONS] <SUGGESTION>`
 | `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
+## `lorebay inbox`
+
+Read your Inbox in the namespace the CLI acts in
+
+### `lorebay inbox list`
+
+List your updates, newest first
+
+Usage: `lorebay inbox list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay inbox show`
+
+Read one update and the records it names
+
+Usage: `lorebay inbox show [OPTIONS] <UPDATE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<UPDATE>` | Yes | Update code, such as up_7kd2 |
+
 ## `lorebay knowledge`
 
 Read and change a space's Knowledge
@@ -1277,6 +1302,16 @@ Usage: `lorebay knowledge proposals [OPTIONS]`
 | `--batch <BATCH>` | No | Filter to one proposal request by key or ID |
 | `--folder <FOLDER>` | No | Filter to proposals targeting one folder |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay knowledge reads`
+
+Show agents' reads per day of each entry over the reads window
+
+Usage: `lorebay knowledge reads [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--space <SPACE>` | No | Space to inspect |
 
 ### `lorebay knowledge remove`
 
@@ -1624,7 +1659,7 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | `--decided-by <decided-by>` | No | Person deciding the preceding check |
 | `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
-| `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
+| `--version <VERSION>` | No | Approval version printed by request show for a proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
@@ -2576,6 +2611,20 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
+
+### `lorebayd email`
+
+Check this server's outgoing email settings
+
+#### `lorebayd email test`
+
+Send one test email through the configured SMTP account
+
+Usage: `lorebayd email test [OPTIONS] --to <TO>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--to <TO>` | Yes | Address that receives the test message |
 
 ### `lorebayd message`
 

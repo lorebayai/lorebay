@@ -1,5 +1,3 @@
-import type { Translate } from "@lorebay/ui/messages";
-
 type Reading<T> =
   { state: "ready"; value: T } | { state: "loading" | "stale" | "failed" };
 
@@ -45,21 +43,31 @@ type HomeReading = {
   links: Partial<Record<"waiting" | "changes" | "goals", string>>;
 };
 
-function shortName(t: Translate, name: string) {
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function shortName(name: string) {
   const limit = 26;
-  const characters = Array.from(name);
-  if (characters.length <= limit) return name;
-  const prefix = characters.slice(0, limit + 1).join("");
+  const graphemes = Array.from(
+    graphemeSegmenter.segment(name),
+    ({ segment }) => segment,
+  );
+  if (graphemes.length <= limit) return name;
+  const prefix = graphemes.slice(0, limit + 1).join("");
   const boundary = prefix.search(/\s+\S*$/u);
-  return boundary > 0
-    ? `${prefix.slice(0, boundary)}…`
-    : t("web.home.sentence.thisGoal");
+  return `${(boundary > 0 ? prefix.slice(0, boundary) : graphemes.slice(0, limit).join("")).trimEnd()}…`;
 }
 
-export function homeSentence(
-  t: Translate,
-  { name, loading, noSpace, firstVisit, attention, goals, links }: HomeReading,
-): HomeSentence {
+export function homeSentence({
+  name,
+  loading,
+  noSpace,
+  firstVisit,
+  attention,
+  goals,
+  links,
+}: HomeReading): HomeSentence {
   if (noSpace) return { greeting: { kind: "noSpace" }, clauses: [] };
   let greeting: HomeSentence["greeting"] = { kind: "hello", name };
   const clauses: SentenceClause[] = [];
@@ -95,7 +103,7 @@ export function homeSentence(
           kind: "goal",
           goal,
           status,
-          text: shortName(t, goal.name),
+          text: shortName(goal.name),
           href: goal.href,
         });
       } else {

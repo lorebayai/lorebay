@@ -66,8 +66,19 @@ async fn waiting_id(
         .connection(write.transaction())
         .build();
     let now = super::health::now(write)?;
+    let reopened = super::reopened_gates(
+        write.transaction(),
+        super::GateScope::Goals(&[goal.id]),
+        now,
+    )
+    .await?;
     let mut rows: Vec<_> = repo
-        .waiting_on_goal(goal.id, require_stored_id(caller.person_id())?, now)
+        .waiting_on_goal(
+            goal.id,
+            require_stored_id(caller.person_id())?,
+            now,
+            &reopened,
+        )
         .await?
         .into_iter()
         .filter(|row| row.kind == kind)
@@ -77,7 +88,7 @@ async fn waiting_id(
     }
     if rows.is_empty() {
         let open = repo
-            .open_on_goal(goal.id, now)
+            .open_on_goal(goal.id, now, &reopened)
             .await?
             .into_iter()
             .filter(|row| row.kind == kind)
@@ -170,10 +181,17 @@ pub(super) async fn close_for_ended_goal(
     caller: &Caller,
     goal: &space_goal::Model,
 ) -> Result<(), GoalError> {
+    let now = super::health::now(write)?;
+    let reopened = super::reopened_gates(
+        write.transaction(),
+        super::GateScope::Goals(&[goal.id]),
+        now,
+    )
+    .await?;
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_on_goal(goal.id, super::health::now(write)?)
+        .open_on_goal(goal.id, now, &reopened)
         .await?;
     for mut row in rows
         .into_iter()
@@ -312,10 +330,11 @@ pub(super) async fn waiting(
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, Vec<GoalWaiting>>, GoalError> {
     let ids = goals.iter().map(|row| row.id).collect::<Vec<_>>();
+    let reopened = super::reopened_gates(tx, super::GateScope::Goals(&ids), now).await?;
     let rows = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .open_for_goals(&ids, now)
+        .open_for_goals(&ids, now, &reopened)
         .await?;
     let ids = rows
         .iter()
