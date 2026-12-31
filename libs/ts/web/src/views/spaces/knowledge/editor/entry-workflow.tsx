@@ -1252,14 +1252,17 @@ export function EntryConfirmation({
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
+  const resolvingErase =
+    erasing && (outcome?.kind === "pending" || outcome?.kind === "unknown");
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
       erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
-    (!versionAction || version?.kind !== "erased") &&
-    (dialog !== "erase-version" ||
+    (resolvingErase || !versionAction || version?.kind !== "erased") &&
+    (resolvingErase ||
+      dialog !== "erase-version" ||
       (version !== undefined && version.kind !== "removed"));
   const cannotSubmit =
     !allowed ||

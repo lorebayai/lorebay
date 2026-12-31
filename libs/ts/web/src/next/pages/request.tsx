@@ -112,7 +112,9 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     (isKnowledgeProposal(req) || req.proposals.length > 0)
   ) {
     const taskKey =
-      req.task && !unpublished && pending ? req.task.key : undefined;
+      req.task && !unpublished && (pending || page.space.role !== "owner")
+        ? req.task.key
+        : undefined;
     target = taskKey
       ? webAddress(host.bases, routePath("task", { ...scope, key: taskKey }))
       : webAddress(host.bases, routePath("knowledge", scope));
