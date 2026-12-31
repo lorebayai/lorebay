@@ -527,14 +527,15 @@ function isDecision(intent: InboxIntent) {
 }
 
 function decisionTargets(intent: InboxIntent, row: string) {
-  if (intent.kind === "not-me")
-    return [row, reversalBinding(intent.target).targetId ?? row];
+  if (intent.kind === "not-me") {
+    const target = intent.target;
+    if (target.operation === "not_me_request") return [row, target.request.id];
+    if (target.operation === "not_me_task")
+      return [row, `not-me:${target.task.task_id}`];
+    return [row, `not-me:${target.entry.id}`];
+  }
   if (intent.kind === "decision" || intent.kind === "goal-confirm")
-    return [
-      row,
-      intent.request.id,
-      intent.kind === "goal-confirm" ? intent.goal : intent.targetId,
-    ];
+    return [row, intent.request.id];
   return [row];
 }
 

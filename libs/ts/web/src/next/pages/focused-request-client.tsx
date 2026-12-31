@@ -355,7 +355,10 @@ export function FocusedRequestClient({
       if (!result) {
         if (heldNotes.status(currentModel.id) === "accepted") {
           setAcceptedSend(currentModel.id);
-          if (intent.kind === "undo") setHold(undefined);
+          if (intent.kind === "undo") {
+            setHold(undefined);
+            setOptimisticOutcome(undefined);
+          }
           if (intent.kind === "text" || intent.kind === "decline")
             forgetDraft(
               currentModel.request.recordId ?? currentModel.request.id,

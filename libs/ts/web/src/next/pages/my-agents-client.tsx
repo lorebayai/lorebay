@@ -590,18 +590,16 @@ function MyAgentsClientInNamespace({
         idempotencyKey,
       ),
     );
-    if (!undone) {
-      void reloadAll();
-      return;
-    }
-    if (!undone.ok) {
+    if (undone && !undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
-    clearHoldTimer(id);
-    scheduledHolds.current.delete(id);
-    clearDecision(id);
+    if (undone?.ok || outcomes.status(id) === "accepted") {
+      clearHoldTimer(id);
+      scheduledHolds.current.delete(id);
+      clearDecision(id);
+    }
     void reloadAll();
   };
 

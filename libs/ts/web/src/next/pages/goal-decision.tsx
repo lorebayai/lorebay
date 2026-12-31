@@ -94,9 +94,13 @@ export function useGoalDecision(
     state,
     wording_version,
   }));
-  const lockId = activeRequestId ?? goal.id;
-  const decisionStatus = decisions.outcome(lockId);
-  const locked = decisions.locked(lockId) || decisions.locked(goal.id);
+  const lockId = activeRequestId ?? `goal:${goal.id}`;
+  const outcome = decisions.outcome(lockId);
+  const decisionStatus =
+    !currentHasWait && goal.confirmation && outcome?.kind === "accepted"
+      ? undefined
+      : outcome;
+  const locked = decisions.locked(lockId);
   const canWrite =
     canActInSpace(space) &&
     Boolean(scene.navigation.permissions?.has("write_content"));
@@ -169,7 +173,7 @@ export function useGoalDecision(
       idempotencyKey: key,
     };
     try {
-      const answer = await decisions.run([lockId, goal.id], key, () =>
+      const answer = await decisions.run(lockId, key, () =>
         payload.kind === "confirm"
           ? confirmGoalAction({
               ...target,

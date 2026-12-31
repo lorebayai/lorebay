@@ -112,7 +112,14 @@ export function ReviewView(props: ReviewViewProps) {
       async function run() {
         try {
           const answer = await send();
-          if (!answer) return;
+          if (!answer) {
+            setResults((current) => {
+              const next = new Map(current);
+              next.delete(target);
+              return next;
+            });
+            return;
+          }
           if (answer.kind === "refused" || answer.kind === "unknown")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));

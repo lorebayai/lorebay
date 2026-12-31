@@ -979,7 +979,6 @@ export function useTaskDecision(
   const [entries, setEntries] = useState<Record<string, DecisionEntry>>(() =>
     entriesFromInitialHolds(initialHolds, Date.now()),
   );
-  const pending = useRef(false);
   const undoneKeys = useRef(new Set<string>());
   const heldNotes = useDecisionOutcomes(source.namespace);
 
@@ -1109,9 +1108,7 @@ export function useTaskDecision(
     channel: string,
   ): Promise<TaskRequestOutcome> {
     const version = ask.version;
-    if (!allowed || pending.current || !version)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed || !version) return { ok: false, error: requestUnavailable };
     const optionId = "optionId" in input ? input.optionId : undefined;
     const heldId =
       optionId === undefined ? entries[ask.id]?.answer?.holdId : undefined;
@@ -1120,7 +1117,6 @@ export function useTaskDecision(
         ? input.text.trim()
         : ask.options?.find(({ id }) => id === optionId)?.label;
     if (!words) {
-      pending.current = false;
       return { ok: false, error: requestUnavailable };
     }
     try {
@@ -1242,8 +1238,6 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
   }
 
@@ -1260,9 +1254,7 @@ export function useTaskDecision(
     record: AnswerRecord,
   ): Promise<TaskRequestOutcome> {
     const version = record.requestVersion ?? ask.version;
-    if (!allowed || pending.current || !version)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed || !version) return { ok: false, error: requestUnavailable };
     try {
       const idempotencyKey = newIdempotencyKey();
       const result = await heldNotes.run(ask.id, idempotencyKey, () =>
@@ -1316,8 +1308,6 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
   }
 
@@ -1325,9 +1315,7 @@ export function useTaskDecision(
     ask: Ask,
     decision: TaskApproval,
   ): Promise<TaskRequestOutcome> {
-    if (!allowed || pending.current)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed) return { ok: false, error: requestUnavailable };
     try {
       const idempotencyKey = newIdempotencyKey();
       const result = await heldNotes.run(ask.id, idempotencyKey, () =>
@@ -1400,8 +1388,6 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
   }
 
@@ -1409,9 +1395,11 @@ export function useTaskDecision(
     ? (entries[activeRequestId]?.answer ?? null)
     : null;
 
+  const answerNote = heldNotes.outcome(activeRequestId);
   return {
     answerRecord,
-    answerNote: heldNotes.outcome(activeRequestId),
+    answerNote:
+      answerRecord && answerNote?.kind === "accepted" ? undefined : answerNote,
     lostReplies: heldNotes.lost,
     onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
       answer(ask, input, channel),

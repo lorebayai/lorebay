@@ -1,5 +1,6 @@
 "use client";
 
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -36,6 +37,7 @@ export function GoalStepUpView({
   online,
   refreshFailed,
   signInNotice,
+  decisionStatus,
   navigation,
   card,
   passes,
@@ -54,6 +56,7 @@ export function GoalStepUpView({
   online: boolean;
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   passes: ReadonlySet<string>;
@@ -91,6 +94,7 @@ export function GoalStepUpView({
       allDecided={!pending}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
+      decisionStatus={decisionStatus}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
     >

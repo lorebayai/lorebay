@@ -15,6 +15,10 @@ const words = {
   accepted: { kind: "accepted", key: "web.requests.heldAnswer.accepted" },
   refused: { kind: "refused", key: "web.requests.heldAnswer.refusedFallback" },
   not_received: { kind: "refused", key: "web.requests.heldAnswer.notReceived" },
+  unverifiable: {
+    kind: "unknown",
+    key: "web.requests.heldAnswer.unverifiable",
+  },
 } as const satisfies Record<
   string,
   { kind: WriteOutcome["kind"]; key: string }
@@ -56,13 +60,12 @@ function setStatus(namespace: string, ids: readonly string[], status?: Status) {
 
 function onReconnect() {
   return new Promise<void>((resolve) => {
-    window.addEventListener(
-      "online",
-      () => {
-        resolve();
-      },
-      { once: true },
-    );
+    function done() {
+      window.removeEventListener("online", done);
+      resolve();
+    }
+    window.addEventListener("online", done);
+    if (navigator.onLine) done();
   });
 }
 
@@ -74,23 +77,28 @@ function retryDelay(header?: string) {
 }
 
 async function ask(namespace: string, ids: readonly string[], key: string) {
+  let delay = firstRetryMs();
   for (;;) {
-    if (navigator.onLine) {
-      setStatus(namespace, ids, "asking");
-      const result = await networkResult(() =>
-        writeKeyOutcomeAction({ namespace, key }),
-      );
-      if (result.ok) return result.value;
-      if (result.code === "idempotency.in_progress") {
+    if (!navigator.onLine) {
+      setStatus(namespace, ids, "offline");
+      await onReconnect();
+      delay = firstRetryMs();
+    }
+    setStatus(namespace, ids, "asking");
+    const result = await networkResult(() =>
+      writeKeyOutcomeAction({ namespace, key }),
+    );
+    if (result.ok) return result.value;
+    if (result.code === "idempotency.in_progress") {
+      if (navigator.onLine)
         await pause(
           retryDelay("retryAfter" in result ? result.retryAfter : undefined),
         );
-        continue;
-      }
-      if (result.code !== "unavailable") return "refused";
+      continue;
     }
-    setStatus(namespace, ids, "offline");
-    await onReconnect();
+    if (result.code !== "unavailable") return "unverifiable";
+    if (navigator.onLine) await pause(delay);
+    delay = nextRetryMs(delay);
   }
 }
 

@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -88,6 +87,7 @@ export function RequestStepUpClient({
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const decisions = useDecisionOutcomes(model.namespaceId);
+  const [decisionChange, setDecisionChange] = useState<string>();
   const locked = decisions.locked(model.requestId);
   const modelRef = useRef<RequestStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
@@ -310,6 +310,7 @@ export function RequestStepUpClient({
     }: { password?: string; resumed?: boolean; askOnly?: boolean },
   ) {
     const changeId = attemptCard(attempt);
+    setDecisionChange(changeId);
     const shown = new Set([
       ...attemptShown(attempt),
       ...modelRef.current.changes.map((item) => item.id),
@@ -502,6 +503,7 @@ export function RequestStepUpClient({
     const current = cards[change.id] ?? initialCardState;
     if (current.pending || offline || locked) return;
     setSignInNotice(undefined);
+    setDecisionChange(change.id);
     updateCard(change.id, (state) => ({
       ...state,
       pending: true,
@@ -861,7 +863,6 @@ export function RequestStepUpClient({
           released={released}
         />
       )}
-      <OutcomeLine outcome={decisions.outcome(model.requestId)} />
       {model.kind !== "rule" && model.kind !== "goal" ? (
         <GoalStepUpDecisionView
           model={model}
@@ -869,6 +870,7 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
           navigation={navigation}
           card={{
             ...(cards[model.requestId] ?? initialCardState),
@@ -909,6 +911,7 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
           navigation={navigation}
           card={{
             ...(cards[model.requestId] ?? initialCardState),
@@ -958,6 +961,8 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
+          decisionChange={decisionChange}
           cards={
             locked
               ? Object.fromEntries(

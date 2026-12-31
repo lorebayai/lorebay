@@ -3028,19 +3028,22 @@ function KnowledgeWorkspace({
                 text: decision.declineValue?.text,
               }),
       );
-      if (!outcome) {
-        const status = decisionOutcomes.status(binding.requestId);
+      if (
+        !outcome &&
+        decisionOutcomes.status(binding.requestId) !== "accepted"
+      ) {
         router.refresh();
-        return status === "accepted"
-          ? undefined
-          : {
-              kind: "refused",
-              message:
-                decisionOutcomes.message(binding.requestId) ??
-                t("web.library.client.decisionFailed", { brand: t("brand") }),
-            };
+        return {
+          kind:
+            decisionOutcomes.status(binding.requestId) === "unverifiable"
+              ? "unknown"
+              : "refused",
+          message:
+            decisionOutcomes.message(binding.requestId) ??
+            t("web.library.client.decisionFailed", { brand: t("brand") }),
+        };
       }
-      if (!outcome.ok) {
+      if (outcome && !outcome.ok) {
         if (outcome.code === "knowledge.proposal_changed") {
           setRevisedProposals((previous) => new Set(previous).add(proposal.id));
         } else if (outcome.code === "request.already_withdrawn") {
@@ -3053,7 +3056,7 @@ function KnowledgeWorkspace({
         );
       }
       attemptRef.current = undefined;
-      if (outcome.value.kind === "waiting") {
+      if (outcome?.value.kind === "waiting") {
         router.refresh();
         return {
           kind: "pending",

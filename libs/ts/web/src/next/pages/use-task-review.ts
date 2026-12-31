@@ -353,7 +353,8 @@ export function useTaskReview(
     );
 
     try {
-      const answer = await decisions.run(callTask, key, () =>
+      const decisionId = `verdict:${callTask}`;
+      const answer = await decisions.run(decisionId, key, () =>
         decideTaskResultAction({
           namespace: source.namespace,
           space: source.space,
@@ -368,7 +369,7 @@ export function useTaskReview(
         return { ok: false, error: verdictUnavailable };
       }
       if (!answer) {
-        const accepted = decisions.status(callTask) === "accepted";
+        const accepted = decisions.status(decisionId) === "accepted";
         setDecidedNow(accepted);
         callbacks.onRefresh();
         return accepted ? { ok: true } : { ok: false, error: "" };
@@ -466,8 +467,9 @@ export function useTaskReview(
       setCheckRecovery(undefined);
     },
     onVerdict,
-    pendingVerdict: verdictPending || decisions.locked(source.task),
-    verdictStatus: decisions.outcome(source.task),
+    pendingVerdict:
+      verdictPending || decisions.locked(`verdict:${source.task}`),
+    verdictStatus: decisions.outcome(`verdict:${source.task}`),
     decidedNow,
     clearDecidedNow: () => {
       setDecidedNow(false);

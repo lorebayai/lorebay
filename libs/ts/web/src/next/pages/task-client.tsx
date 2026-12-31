@@ -657,11 +657,15 @@ export function TaskClient({
       (verdict) => verdict.id === (preview?.id ?? id),
     );
     const selector = picked?.not_me;
+    const decisionId =
+      selector?.operation === "not_me_request"
+        ? selector.request.id
+        : `not-me:${task.task_id}`;
     if (
       !picked ||
       !selector ||
       notMePending ||
-      decisionOutcomes.locked(task.task_id) ||
+      decisionOutcomes.locked(decisionId) ||
       (confirm && !preview) ||
       (!confirm && notMePreview)
     )
@@ -685,16 +689,10 @@ export function TaskClient({
     let changed = false;
     try {
       let result = preview
-        ? await decisionOutcomes.run(
-            selector.operation === "not_me_request"
-              ? [task.task_id, selector.request.id]
-              : task.task_id,
-            key,
-            () => act(preview),
-          )
+        ? await decisionOutcomes.run(decisionId, key, () => act(preview))
         : await act();
       if (!result) {
-        if (decisionOutcomes.status(task.task_id) === "accepted") {
+        if (decisionOutcomes.status(decisionId) === "accepted") {
           setTakenBack((prior) =>
             new Map(prior).set(id, { id, version: picked.version }),
           );
@@ -1023,23 +1021,30 @@ export function TaskClient({
         selection={previewAvailable ? notMePreview : undefined}
         presentation={phone ? "sheet" : "dialog"}
       >
-        {(preview, presence) => (
-          <TakeBackDialog
-            {...presence}
-            effects={preview.items}
-            phone={phone}
-            pending={notMePending !== undefined}
-            outcome={
-              decisionOutcomes.outcome(task.task_id) ?? notMeDialogOutcome
-            }
-            onConfirm={() => {
-              void takeBackVerdict(preview.id, true);
-            }}
-            onClose={() => {
-              setNotMePreview(undefined);
-            }}
-          />
-        )}
+        {(preview, presence) => {
+          const selector = targets.find(({ id }) => id === preview.id)?.not_me;
+          const decisionId =
+            selector?.operation === "not_me_request"
+              ? selector.request.id
+              : `not-me:${task.task_id}`;
+          return (
+            <TakeBackDialog
+              {...presence}
+              effects={preview.items}
+              phone={phone}
+              pending={notMePending !== undefined}
+              outcome={
+                decisionOutcomes.outcome(decisionId) ?? notMeDialogOutcome
+              }
+              onConfirm={() => {
+                void takeBackVerdict(preview.id, true);
+              }}
+              onClose={() => {
+                setNotMePreview(undefined);
+              }}
+            />
+          );
+        }}
       </ConfirmDialogPresence>
     </>
   );

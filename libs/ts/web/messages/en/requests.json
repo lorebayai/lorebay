@@ -4,7 +4,8 @@
     "asking": "Checking whether your decision reached {brand}.",
     "askOffline": "{brand} will check when you reconnect.",
     "notReceived": "Your decision didn’t arrive. Choose again.",
-    "refusedFallback": "That didn’t go through."
+    "refusedFallback": "That didn’t go through.",
+    "unverifiable": "{brand} couldn’t check whether your decision was recorded."
   },
   "decisionView": {
     "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",

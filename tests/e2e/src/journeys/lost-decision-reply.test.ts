@@ -51,6 +51,10 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     }
     if (key && body && body.includes(`"key":"${key}"`)) {
       outcomeChecks++;
+      if (outcomeChecks === 1) {
+        await route.abort("connectionreset");
+        return;
+      }
       await release.promise;
     }
     await route.fallback();
@@ -63,6 +67,8 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     await expect(
       record.getByRole("button", { name: /Hold it/u }),
     ).toBeDisabled();
+    await expect.poll(() => outcomeChecks).toBe(2);
+    expect(await tab.evaluate(() => navigator.onLine)).toBe(true);
   } finally {
     release.resolve(undefined);
   }
@@ -76,5 +82,5 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     0,
   );
   expect(sends).toBe(1);
-  expect(outcomeChecks).toBe(1);
+  expect(outcomeChecks).toBe(2);
 });

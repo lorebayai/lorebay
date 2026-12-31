@@ -157,6 +157,7 @@ export function TaskQuestionAnswerStatus({
         until={answer.due}
         // The count runs on while a cut-off Undo waits for the network.
         paused={busy && !view.answerNote}
+        undoDisabled={busy}
         undoRef={undoRef}
         onUndo={() => {
           if (busy) return;
