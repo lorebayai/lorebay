@@ -66,7 +66,7 @@ pub(super) async fn task_answers(
     (tenant, tasks): (Uuid, &[Uuid]),
     caller: Option<&Caller>,
     now: DateTime<Utc>,
-) -> Result<HashMap<Uuid, Vec<RequestRead<SteppedInAnswer>>>> {
+) -> Result<HashMap<Uuid, Vec<(RequestRead<SteppedInAnswer>, Option<Uuid>)>>> {
     let rows = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -153,7 +153,7 @@ fn project_answers(
     rows: &[space_person_request::Model],
     projected: Vec<crate::PersonRequestListItem>,
     names: &HashMap<String, String>,
-) -> Result<HashMap<Uuid, Vec<RequestRead<SteppedInAnswer>>>> {
+) -> Result<HashMap<Uuid, Vec<(RequestRead<SteppedInAnswer>, Option<Uuid>)>>> {
     let by_id: HashMap<_, _> = rows.iter().map(|row| (row.id.to_string(), row)).collect();
     let mut answers: HashMap<_, Vec<_>> = HashMap::new();
     for details in projected {
@@ -180,10 +180,8 @@ fn project_answers(
             .map(|at| ApiTime::from_millis(at).context("Invalid request decision time"))
             .transpose()?;
         if let Some(task) = row.from_task_id {
-            answers
-                .entry(task)
-                .or_default()
-                .push(RequestRead::Full(SteppedInAnswer {
+            answers.entry(task).or_default().push((
+                RequestRead::Full(SteppedInAnswer {
                     id: details.id,
                     key: details.key,
                     kind: details.kind,
@@ -192,7 +190,9 @@ fn project_answers(
                     decided_by,
                     decided_at,
                     resolution: details.resolution,
-                }));
+                }),
+                row.decided_by,
+            ));
         }
     }
     Ok(answers)
@@ -222,7 +222,10 @@ pub(super) async fn load_stepped_in(
         answers: task_answers((handle, state), (tenant, &[id]), Some(caller), now)
             .await?
             .remove(&id)
-            .unwrap_or_default(),
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(answer, _)| answer)
+            .collect(),
     });
     Ok(())
 }

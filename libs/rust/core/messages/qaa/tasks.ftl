@@ -29,3 +29,4 @@ export-task-stepped-in = [qaa] ## Where people stepped in
 export-task-stepped-in-suggestion = [qaa] - { $key } from { $author }: { $words } (addressed by { $by })
 export-task-stepped-in-relay = [qaa]   - Relayed by { $name }
 export-task-stepped-in-answer = [qaa] - { $key } { $status } by { $by }: { $outcome }
+export-task-stepped-in-answer-bare = [qaa] - { $key } { $status } by { $by }

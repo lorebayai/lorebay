@@ -359,3 +359,4 @@ export-task-stepped-in = ## Where people stepped in
 export-task-stepped-in-suggestion = - { $key } from { $author }: { $words } (addressed by { $by })
 export-task-stepped-in-relay =   - Relayed by { $name }
 export-task-stepped-in-answer = - { $key } { $status } by { $by }: { $outcome }
+export-task-stepped-in-answer-bare = - { $key } { $status } by { $by }

@@ -3816,13 +3816,44 @@ async fn seed_export_stepped_in(
     store: &StoreFixture,
     state: &LibraryState,
     owner: &Caller,
-) -> (CreatedTask, String, String) {
+) -> SeededExportSteppedIn {
     let f = &store.fixture;
     lorebay_core::record_agent_call(state, &f.agent)
         .await
         .unwrap();
+    let cara_id = Uuid::now_v7().to_string();
+    let dan_id = Uuid::now_v7().to_string();
+    for (id, username, name) in [
+        (&cara_id, "cara", "Cara"),
+        (&dan_id, "dan", "Dan"),
+    ] {
+        state
+            .run_write(async |w| {
+                add_person(
+                    w,
+                    &owner.tenant_id,
+                    TenantKind::Org,
+                    id,
+                    PersonDetails::new(username.into(), name.into()).unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        add_space_member(state, owner, SPACE, username, SpaceRole::Contributor)
+            .await
+            .unwrap();
+    }
+    let cara = Caller {
+        person_id: cara_id.clone(),
+        ..owner.clone()
+    };
+    let dan = Caller {
+        person_id: dan_id.clone(),
+        ..owner.clone()
+    };
     let task = super::helpers::new_task(state, &f.agent, "People guided the result").await;
-    let sent = super::suggestions::send(state, owner, &task, "Use smaller batches").await;
+    let sent = super::suggestions::send(state, &cara, &task, "Use smaller batches").await;
     let declined = super::suggestions::send(state, owner, &task, "Discard this advice").await;
     deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
     let cp = super::helpers::append(state, &f.agent, &task, "Used the advice").await;
@@ -3889,6 +3920,46 @@ async fn seed_export_stepped_in(
             .await
             .unwrap();
     let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
+    // Have Dan answer a second question before leaving, to cover former decider formatting.
+    let dan_q = state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &f.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(dan_id.clone())
+                    .question("Who signs off?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(false)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+    state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                &dan,
+                SPACE,
+                &dan_q,
+                RequestAnswer::builder()
+                    .text(Some("Ship it".into()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| leave_person(write, &owner.tenant_id, &dan_id).await)
+        .await
+        .unwrap();
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
     state
         .run_write(async |write| {
@@ -3908,7 +3979,23 @@ async fn seed_export_stepped_in(
         })
         .await
         .unwrap();
-    (task, sent.id, answer)
+    SeededExportSteppedIn {
+        task,
+        sent_id: sent.id,
+        answer,
+        dan_q,
+        cara_id,
+        dan_id,
+    }
+}
+
+struct SeededExportSteppedIn {
+    task: CreatedTask,
+    sent_id: String,
+    answer: String,
+    dan_q: String,
+    cara_id: String,
+    dan_id: String,
 }
 
 async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
@@ -3920,13 +4007,21 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
             ..Gates::default()
         },
     );
-    let (task, sent_id, answer) = seed_export_stepped_in(store, &state, owner).await;
+    let SeededExportSteppedIn {
+        task,
+        sent_id,
+        answer,
+        dan_q,
+        cara_id,
+        dan_id,
+    } = seed_export_stepped_in(store, &state, owner).await;
     let export = build_export(store, &state, owner, ExportScope::Space(SPACE)).await;
     let content = read_export_content(&state, &store.streams, owner, &export.id.to_string(), None)
         .await
         .unwrap();
     let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
     let data = zip_json(&mut zip, &format!("tasks/{}.json", task.key));
+    let manifest = zip_json(&mut zip, "manifest.json");
     assert_eq!(data["task"]["stepped_in"]["suggestions"][0]["id"], sent_id);
     assert_eq!(
         data["task"]["stepped_in"]["suggestions"]
@@ -3935,14 +4030,18 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
             .len(),
         1
     );
-    assert_eq!(data["task"]["stepped_in"]["answers"][0]["id"], answer);
-    assert_eq!(
-        data["task"]["stepped_in"]["answers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let answers = data["task"]["stepped_in"]["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0]["id"], dan_q);
+    assert_eq!(answers[1]["id"], answer);
+    for people in [&data["people"], &manifest["people"]] {
+        let list = people.as_array().unwrap();
+        assert!(list.iter().any(|p| p["id"] == cara_id), "{people}");
+        assert!(
+            list.iter().any(|p| p["id"] == dan_id && p["former"] == true),
+            "{people}"
+        );
+    }
     let mut md = String::new();
     zip.by_name(&format!("tasks/{}.md", task.key))
         .unwrap()
@@ -3951,10 +4050,12 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
     let section = md.split("## Where people stepped in").nth(1).unwrap();
     assert!(
         section.contains("Use smaller batches")
-            && section.contains("alice")
+            && section.contains("Cara")
             && section.contains("checkpoint"),
         "{md}"
     );
     assert!(section.contains("Use the private route"), "{md}");
+    assert!(section.contains("Dan · former member"), "{md}");
     assert!(!section.contains("Discard this advice"), "{md}");
+    assert!(!section.contains(": \n"), "{md}");
 }

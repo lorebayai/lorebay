@@ -2248,7 +2248,7 @@ fn write_stepped_in(md: &mut String, stepped_in: &crate::SteppedIn) -> Result<()
             msg!(
                 "export-task-stepped-in-suggestion",
                 key = item.key.clone(),
-                author = item.author.name.clone(),
+                author = former_person_name(&item.author.name, item.author.former),
                 words = item.words.clone(),
                 by = by
             )
@@ -2265,22 +2265,38 @@ fn write_stepped_in(md: &mut String, stepped_in: &crate::SteppedIn) -> Result<()
         let crate::RequestRead::Full(item) = item else {
             continue;
         };
+        let by = item
+            .resolution
+            .as_ref()
+            .and_then(|r| r.by.as_ref())
+            .map_or_else(
+                || item.decided_by.clone().unwrap_or_default(),
+                |by| former_person_name(&by.name, by.former),
+            );
+        let key = item.key.clone().unwrap_or_else(|| item.id.clone());
+        let status = item.status.as_str();
         let outcome = item
             .resolution
             .as_ref()
             .map(|r| r.outcome.as_str())
             .unwrap_or_default();
-        writeln!(
-            md,
-            "{}",
+        let line = if outcome.is_empty() {
+            msg!(
+                "export-task-stepped-in-answer-bare",
+                key = key,
+                status = status,
+                by = by
+            )
+        } else {
             msg!(
                 "export-task-stepped-in-answer",
-                key = item.key.clone().unwrap_or_else(|| item.id.clone()),
-                status = item.status.as_str(),
-                by = item.decided_by.clone().unwrap_or_default(),
+                key = key,
+                status = status,
+                by = by,
                 outcome = outcome
             )
-        )?;
+        };
+        writeln!(md, "{line}")?;
     }
     writeln!(md)?;
     Ok(())
