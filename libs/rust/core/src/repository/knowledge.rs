@@ -870,7 +870,7 @@ pub(crate) fn folded_words_condition(
     })
 }
 
-fn contains_pattern(text: &str) -> LikeExpr {
+pub(super) fn contains_pattern(text: &str) -> LikeExpr {
     let escaped = text
         .replace('\\', "\\\\")
         .replace('%', "\\%")

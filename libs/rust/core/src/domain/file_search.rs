@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::task::spawn_blocking;
@@ -19,13 +20,14 @@ use super::key::{KeyKind, format_key, parse_key};
 use super::knowledge_snippet::matching_snippet;
 use super::live::{ReadRecord, readable_live_goals, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::people::names_and_former;
 use super::search::{QUERY_MAX_WORDS, acquire_search_slot, typos::Typed};
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::{FileVisibility, FilterResolution, file_summary, resolve_file_filters};
-use super::stored::wire_time;
-use super::task_marks::{add_agent_marks, file_slot};
+use super::stored::{require_stored_id, wire_time};
+use super::task_marks::{add_agent_marks, file_slot, vendor_marks};
 use super::turned_down::TurnedDown;
-use crate::entity::{space_agent_file, space_task};
+use crate::entity::{space_agent_file, space_agent_file_version, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalRepository, RESULT_BATCH, TaskRepository,
@@ -162,8 +164,17 @@ pub async fn search_space_files(
             "search_files",
             CallTarget::Space(space),
             async move |handle| {
-                let (scope, candidates, turned_down, binding) =
+                let (loaded, binding) =
                     read_candidates(state, handle, caller, space, (&query, &words)).await?;
+                let scope = loaded.scope;
+                let maps = (
+                    loaded.identity,
+                    loaded.files,
+                    loaded.versions,
+                    loaded.owners,
+                    loaded.names,
+                );
+                let candidates = loaded.candidates;
                 let sort = query.sort;
                 let characters = state.settings().core.knowledge_snippet_characters.get();
                 let (slot, words, ranked) = spawn_blocking(move || {
@@ -173,15 +184,11 @@ pub async fn search_space_files(
                 })
                 .await
                 .map_err(anyhow::Error::from)?;
-                let (mut page, texts) = ranked?;
-                fill_snippets(
-                    state,
-                    handle.transaction(),
-                    scope,
-                    (&words, &texts, turned_down.as_ref()),
-                    &mut page,
-                )
-                .await?;
+                let (selected, texts) = ranked?;
+                let (mut page, turned_down) =
+                    hydrate_page(state, handle.transaction(), caller, maps, selected).await?;
+                let snippets = (&words, &texts, turned_down.as_ref());
+                fill_snippets(state, handle.transaction(), scope, snippets, &mut page).await?;
                 drop(slot);
                 Ok(page)
             },
@@ -223,10 +230,16 @@ impl Words {
 }
 
 struct Candidate {
+    file_id: Uuid,
+    key: String,
     group: Uuid,
     number: i64,
     task: FileTaskIdentity,
-    file: SpaceFileSummary,
+    summary: Option<String>,
+    agent_name: Option<String>,
+    agent_mark_names: Option<(String, String)>,
+    completed_at: i64,
+    version: Option<u64>,
     fields: Vec<(FileMatchPlace, String)>,
     goal_key: Option<String>,
     latest: Option<Uuid>,
@@ -242,7 +255,16 @@ struct ContentMatch {
 }
 
 type Scope = (Uuid, Uuid);
-type Candidates = (Scope, Vec<Candidate>, Option<TurnedDown>, CursorBinding);
+
+struct LoadedSearch {
+    scope: Scope,
+    identity: SpaceIdentity,
+    files: HashMap<Uuid, space_agent_file::Model>,
+    versions: HashMap<Uuid, space_agent_file_version::Model>,
+    owners: HashMap<Uuid, Owner>,
+    names: HashMap<Uuid, String>,
+    candidates: Vec<Candidate>,
+}
 
 async fn read_candidates(
     state: &LibraryState,
@@ -250,7 +272,7 @@ async fn read_candidates(
     caller: &Caller,
     space: &str,
     (query, words): (&FileSearchQuery, &Words),
-) -> Result<Candidates, AgentFileError> {
+) -> Result<(LoadedSearch, CursorBinding), AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let identity = authorized.identity(handle).await?;
     let scope = (authorized.space.tenant_id, authorized.space.id);
@@ -264,13 +286,31 @@ async fn read_candidates(
         caller,
     );
     let Some(filters) = filters else {
-        return Ok((scope, Vec::new(), None, binding));
+        return Ok((
+            LoadedSearch {
+                scope,
+                identity,
+                files: HashMap::new(),
+                versions: HashMap::new(),
+                owners: HashMap::new(),
+                names: HashMap::new(),
+                candidates: Vec::new(),
+            },
+            binding,
+        ));
     };
+    let unfiltered = filters.0.is_none() && filters.1.is_none();
     let files =
         readable_candidates(state, tx, caller, scope, (filters.0, filters.1.as_deref())).await?;
-    let (candidates, turned_down) =
-        candidate_details(state, handle, caller, (scope, identity, words), files).await?;
-    Ok((scope, candidates, Some(turned_down), binding))
+    let loaded = candidate_details(
+        state,
+        handle,
+        caller,
+        (scope, identity, words, unfiltered),
+        files,
+    )
+    .await?;
+    Ok((loaded, binding))
 }
 
 async fn readable_candidates(
@@ -307,60 +347,162 @@ async fn candidate_details(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (scope, identity, words): (Scope, SpaceIdentity, &Words),
+    (scope, identity, words, unfiltered): (Scope, SpaceIdentity, &Words, bool),
     mut files: Vec<space_agent_file::Model>,
-) -> Result<(Vec<Candidate>, TurnedDown), AgentFileError> {
+) -> Result<LoadedSearch, AgentFileError> {
     let tx = handle.transaction();
-    let versions = FileVisibility::load_for_search(tx, &files).await?;
-    files.retain(|file| versions.visible(file));
+    let candidate_ids = (!unfiltered).then(|| files.iter().map(|file| file.id).collect::<Vec<_>>());
+    let visibility =
+        FileVisibility::load_for_space_search(tx, scope, &files, candidate_ids.as_deref()).await?;
+    files.retain(|file| visibility.visible(file));
     let tasks = files
         .iter()
         .filter_map(|file| file.task_id)
         .collect::<Vec<_>>();
     let owners = search_owners(state, tx, caller, &tasks).await?;
     let ids = files.iter().map(|file| file.id).collect::<Vec<_>>();
-    let mut contents = file_contents(state, handle, scope, &ids, words).await?;
+    let filter_ids = (!unfiltered).then_some(ids.as_slice());
+    let mut contents = file_contents(state, handle, (scope, words), (&ids, filter_ids)).await?;
     let names = agent_names_for_caller(tx, &[scope.1], caller).await?;
-    let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
-    let turned_down = TurnedDown::load(tx, &files).await?;
-    let reports = LinkReports::load(tx, &files).await?;
+    let mark_names = load_mark_names(state, tx, &caller.tenant_id, &files, &visibility).await?;
     let mut candidates = Vec::with_capacity(files.len());
+    let mut file_map = HashMap::with_capacity(files.len());
+    let mut version_map = HashMap::new();
     for file in files {
         let Some(owner) = file.task_id.and_then(|task| owners.get(&task)) else {
             continue;
         };
         let id = file.id;
-        let number = file.number;
-        let mut summary = file_summary(
-            file,
-            versions.version(id),
-            owner.0.number,
-            (&names, &people),
-            state.settings(),
-        )?;
-        summary.space = Some(identity.clone());
-        turned_down.mark(id, &mut summary.file);
-        reports.mark(id, &mut summary.file);
+        let stored = visibility.version(id);
         let task = FileTaskIdentity::from_model(owner.0.clone(), state.settings());
-        let fields = name_fields(&summary, &task, owner.1.as_ref());
         let goal_key = owner.1.as_ref().map(|(key, _)| key.clone());
-        candidates.push(Candidate {
-            group: owner.0.id,
-            number,
-            task,
-            file: summary,
-            fields,
-            goal_key,
-            latest: versions.version(id).map(|row| row.id),
-            text: contents.remove(&id),
-        });
+        let candidate = build_candidate(
+            &file,
+            stored,
+            (owner.0.id, task, owner.1.as_ref(), goal_key),
+            (&names, &mark_names),
+            contents.remove(&id),
+        )?;
+        if let Some(version) = stored {
+            version_map.insert(id, version.clone());
+        }
+        file_map.insert(id, file);
+        candidates.push(candidate);
     }
-    let slots = candidates
-        .iter_mut()
-        .filter_map(|row| file_slot(&mut row.file.file))
+    Ok(LoadedSearch {
+        scope,
+        identity,
+        files: file_map,
+        versions: version_map,
+        owners,
+        names,
+        candidates,
+    })
+}
+
+type MarkNames = HashMap<Uuid, (String, String)>;
+
+async fn load_mark_names(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    files: &[space_agent_file::Model],
+    visibility: &FileVisibility,
+) -> Result<MarkNames, AgentFileError> {
+    let distinct: Vec<Uuid> = files
+        .iter()
+        .filter_map(|file| effective_agent_id(file, visibility.version(file.id)))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect();
-    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
-    Ok((candidates, turned_down))
+    if distinct.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let tenant_id = require_stored_id(tenant)?;
+    let marks = vendor_marks(state, tx, tenant_id, &distinct, state.read_time()).await?;
+    let sponsors: Vec<String> = marks
+        .values()
+        .map(|found| found.sponsor_id.to_string())
+        .collect();
+    let (people, _) = names_and_former(tx, tenant, &sponsors).await?;
+    let mut out = HashMap::with_capacity(marks.len());
+    for (agent_id, mark) in marks {
+        let sponsor_id = mark.sponsor_id.to_string();
+        let sponsor = people
+            .get(&sponsor_id)
+            .ok_or_else(|| DbErr::Type("Missing agent sponsor".into()))?;
+        out.insert(agent_id, (mark.vendor_name, sponsor.clone()));
+    }
+    Ok(out)
+}
+
+fn effective_agent_id(
+    file: &space_agent_file::Model,
+    stored: Option<&space_agent_file_version::Model>,
+) -> Option<Uuid> {
+    if file.link_address.is_some() {
+        file.agent_id
+    } else {
+        stored.and_then(|row| row.agent_id)
+    }
+}
+
+fn build_candidate(
+    file: &space_agent_file::Model,
+    stored: Option<&space_agent_file_version::Model>,
+    (group, task, goal, goal_key): (
+        Uuid,
+        FileTaskIdentity,
+        Option<&(String, String)>,
+        Option<String>,
+    ),
+    (names, mark_names): (&HashMap<Uuid, String>, &MarkNames),
+    text: Option<ContentMatch>,
+) -> Result<Candidate, AgentFileError> {
+    let key = format_key(KeyKind::File, file.number);
+    let (summary, agent_id, completed_at, version, latest) = if file.link_address.is_some() {
+        let at = file
+            .completed_at
+            .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?;
+        (
+            file.summary.clone(),
+            file.agent_id,
+            wire_time(at),
+            None,
+            None,
+        )
+    } else {
+        let row = stored.ok_or_else(|| DbErr::Type("Missing file version".into()))?;
+        let at = row
+            .completed_at
+            .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?;
+        (
+            row.summary.clone(),
+            row.agent_id,
+            wire_time(at),
+            row.version_number.and_then(|n| u64::try_from(n).ok()),
+            Some(row.id),
+        )
+    };
+    let agent_name = agent_id.and_then(|id| names.get(&id).cloned());
+    let agent_mark_names = agent_id.and_then(|id| mark_names.get(&id).cloned());
+    let fields = name_fields(file, &key, &task, goal)?;
+    Ok(Candidate {
+        file_id: file.id,
+        key,
+        group,
+        number: file.number,
+        task,
+        summary,
+        agent_name,
+        agent_mark_names,
+        completed_at,
+        version,
+        fields,
+        goal_key,
+        latest,
+        text,
+    })
 }
 
 type FilterIds = (Option<Uuid>, Option<Vec<Uuid>>);
@@ -427,17 +569,25 @@ async fn search_owners(
 async fn file_contents(
     state: &LibraryState,
     handle: OperationHandle<'_>,
-    scope: Scope,
-    ids: &[Uuid],
-    words: &Words,
+    (scope, words): (Scope, &Words),
+    (ids, filter_files): (&[Uuid], Option<&[Uuid]>),
 ) -> Result<HashMap<Uuid, ContentMatch>, AgentFileError> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let tx = handle.transaction();
+    let allowed: Option<HashSet<Uuid>> = filter_files
+        .is_none()
+        .then(|| ids.iter().copied().collect());
     let limit = i64::try_from(file_text_limit(state)).map_err(anyhow::Error::from)?;
     let mut found = HashMap::new();
     let matches = FileTextRepository(tx)
-        .matching(scope, ids, &words.text, limit)
+        .matching(scope, filter_files, &words.text, limit)
         .await?;
     for (version_id, file, version, at, cut) in matches {
+        if allowed.as_ref().is_some_and(|set| !set.contains(&file)) {
+            continue;
+        }
         retain_content(
             &mut found,
             file,
@@ -454,24 +604,36 @@ async fn file_contents(
     AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
-        .visit_search_renditions(scope, ids, |(version_id, file, version, at, rendition)| {
-            if found.get(&file).is_none_or(|old| old.version < version)
-                && contains_words(&rendition, &words.text)
-            {
-                found.insert(
-                    file,
-                    ContentMatch {
-                        version_id,
-                        version,
-                        at: wire_time(at),
-                        searched_bytes: None,
-                        rendition: Some(file_snippet(&rendition, &words.text[0], characters)),
-                    },
-                );
-            }
+        .visit_search_renditions(scope, filter_files, |row| {
+            record_rendition(&mut found, allowed.as_ref(), &words.text, characters, row);
         })
         .await?;
     Ok(found)
+}
+
+fn record_rendition(
+    found: &mut HashMap<Uuid, ContentMatch>,
+    allowed: Option<&HashSet<Uuid>>,
+    words: &[String],
+    characters: usize,
+    (version_id, file, version, at, rendition): (Uuid, Uuid, i64, DateTime<FixedOffset>, String),
+) {
+    if allowed.is_some_and(|set| !set.contains(&file)) {
+        return;
+    }
+    if found.get(&file).is_none_or(|old| old.version < version) && contains_words(&rendition, words)
+    {
+        found.insert(
+            file,
+            ContentMatch {
+                version_id,
+                version,
+                at: wire_time(at),
+                searched_bytes: None,
+                rendition: Some(file_snippet(&rendition, &words[0], characters)),
+            },
+        );
+    }
 }
 
 fn retain_content(found: &mut HashMap<Uuid, ContentMatch>, file: Uuid, hit: ContentMatch) {
@@ -481,35 +643,40 @@ fn retain_content(found: &mut HashMap<Uuid, ContentMatch>, file: Uuid, hit: Cont
 }
 
 fn name_fields(
-    file: &SpaceFileSummary,
+    file: &space_agent_file::Model,
+    key: &str,
     task: &FileTaskIdentity,
     goal: Option<&(String, String)>,
-) -> Vec<(FileMatchPlace, String)> {
+) -> Result<Vec<(FileMatchPlace, String)>, DbErr> {
     use FileMatchPlace::*;
     let mut fields = vec![
-        (Key, file.file.key.clone()),
+        (Key, key.to_owned()),
         (Task, task.key.clone()),
         (Task, task.title.clone()),
     ];
-    if let Some((key, title)) = goal {
-        fields.extend([(Task, key.clone()), (Task, title.clone())]);
+    if let Some((goal_key, title)) = goal {
+        fields.extend([(Task, goal_key.clone()), (Task, title.clone())]);
     }
-    if let Some(link) = &file.file.link {
-        if let Some(title) = &link.title {
+    if let Some(link_address) = &file.link_address {
+        if let Some(title) = &file.link_title {
             fields.push((LinkTitle, title.clone()));
         }
-        if let Ok(address) = Url::parse(&link.address)
+        if let Ok(address) = Url::parse(link_address)
             && let Some(host) = address.host_str()
         {
             fields.push((Link, host.to_owned()));
         }
-        if let Some(version) = &link.version {
+        if let Some(version) = &file.link_version {
             fields.push((Link, version.clone()));
         }
     } else {
-        fields.push((Name, file.title.clone()));
+        let title = file
+            .file_name
+            .as_deref()
+            .ok_or_else(|| DbErr::Type("Missing file name".into()))?;
+        fields.push((Name, title.to_owned()));
     }
-    fields
+    Ok(fields)
 }
 
 fn contains_words(haystack: &str, words: &[String]) -> bool {
@@ -525,7 +692,8 @@ struct RankedHit {
     mistakes: usize,
     number: i64,
     at: i64,
-    hit: FileHit,
+    file_id: Uuid,
+    found: FileMatch,
     text: HitText,
 }
 
@@ -544,15 +712,13 @@ fn score(
     characters: usize,
 ) -> Option<RankedHit> {
     use FileMatchPlace::*;
-    let file = &candidate.file.file;
-    if let Some(name) = &file.agent_name {
+    if let Some(name) = &candidate.agent_name {
         candidate.fields.push((Agent, name.clone()));
     }
-    if let Some(mark) = &file.agent_mark {
-        candidate.fields.extend([
-            (Agent, mark.vendor.name.clone()),
-            (Agent, mark.sponsor.name.clone()),
-        ]);
+    if let Some((vendor, sponsor)) = &candidate.agent_mark_names {
+        candidate
+            .fields
+            .extend([(Agent, vendor.clone()), (Agent, sponsor.clone())]);
     }
     let name = name_match(&candidate, words, typed);
     let (priority, mistakes, place, snippet, by) =
@@ -564,7 +730,7 @@ fn score(
                 file_snippet(&text, &words.text[0], characters),
                 None,
             )
-        } else if let Some(summary) = &file.summary
+        } else if let Some(summary) = &candidate.summary
             && contains_words(summary, &words.text)
         {
             (
@@ -572,29 +738,27 @@ fn score(
                 0,
                 Description,
                 file_snippet(summary, &words.text[0], characters),
-                file.agent_name.clone(),
+                candidate.agent_name.clone(),
             )
         } else {
             return score_content(candidate);
         };
     let found = FileMatch {
         place,
-        version: file.version,
+        version: candidate.version,
         by,
         snippet,
         searched_bytes: None,
-        scanned: file.scanned,
-        state: file.state,
+        scanned: None,
+        state: None,
     };
     Some(RankedHit {
         priority,
         mistakes,
         number: candidate.number,
-        at: file.completed_at,
-        hit: FileHit {
-            file: candidate.file,
-            found,
-        },
+        at: candidate.completed_at,
+        file_id: candidate.file_id,
+        found,
         text: HitText {
             latest: candidate.latest,
             matched: candidate.latest,
@@ -629,10 +793,8 @@ fn score_content(candidate: Candidate) -> Option<RankedHit> {
         mistakes: 0,
         number: candidate.number,
         at: content.at,
-        hit: FileHit {
-            file: candidate.file,
-            found,
-        },
+        file_id: candidate.file_id,
+        found,
         text,
     })
 }
@@ -650,9 +812,7 @@ fn name_match(
     if let Some((kind, number)) = words.key {
         let key = format_key(kind, number);
         let exact = match kind {
-            KeyKind::File if key == candidate.file.file.key => {
-                Some((0, 0, FileMatchPlace::Key, key))
-            }
+            KeyKind::File if key == candidate.key => Some((0, 0, FileMatchPlace::Key, key)),
             KeyKind::Task if key == candidate.task.key => Some((0, 0, FileMatchPlace::Task, key)),
             KeyKind::Goal if candidate.goal_key.as_ref() == Some(&key) => {
                 Some((0, 0, FileMatchPlace::Task, key))
@@ -691,6 +851,11 @@ fn name_match(
 }
 
 type PageTexts = HashMap<String, HitText>;
+type SelectedPage = (
+    Vec<(FileTaskIdentity, Vec<RankedHit>)>,
+    Vec<FileMatchCount>,
+    Option<String>,
+);
 
 fn rank_page(
     candidates: Vec<Candidate>,
@@ -698,7 +863,7 @@ fn rank_page(
     binding: &CursorBinding,
     options: PageOptions,
     (sort, characters): (FileSearchSort, usize),
-) -> Result<(FileSearchPage, PageTexts), AgentFileError> {
+) -> Result<(SelectedPage, PageTexts), AgentFileError> {
     let after = after_rank(binding, options.cursor.as_deref())?;
     let groups = rank_groups(candidates, words, sort, characters);
     collect_page(groups, binding, after, options.page_size)
@@ -728,7 +893,7 @@ fn rank_groups(
     let mut groups = groups
         .into_iter()
         .map(|(id, (task, mut hits))| {
-            hits.sort_by(|left, right| file_order(left, sort).cmp(&file_order(right, sort)));
+            hits.sort_by_key(|left| file_order(left, sort));
             let rank = group_rank(id, &hits, sort);
             (rank, task, hits)
         })
@@ -742,7 +907,7 @@ fn collect_page(
     binding: &CursorBinding,
     after: Option<Rank>,
     page_size: u64,
-) -> Result<(FileSearchPage, PageTexts), AgentFileError> {
+) -> Result<(SelectedPage, PageTexts), AgentFileError> {
     let matches = groups
         .iter()
         .map(|(_, task, hits)| FileMatchCount {
@@ -767,27 +932,138 @@ fn collect_page(
     let mut texts = HashMap::new();
     let items = rows
         .into_iter()
-        .map(|(_, task, hits)| FileHitGroup {
-            task,
-            files: hits
-                .into_iter()
-                .map(|hit| {
-                    if hit.text.latest.is_some() || hit.text.matched.is_some() {
-                        texts.insert(hit.hit.file.file.id.clone(), hit.text);
-                    }
-                    hit.hit
-                })
-                .collect(),
+        .map(|(_, task, hits)| {
+            for hit in &hits {
+                if hit.text.latest.is_some() || hit.text.matched.is_some() {
+                    texts.insert(hit.file_id.to_string(), hit.text.clone());
+                }
+            }
+            (task, hits)
         })
         .collect();
+    Ok(((items, matches, next_cursor), texts))
+}
+
+type HydrateMaps = (
+    SpaceIdentity,
+    HashMap<Uuid, space_agent_file::Model>,
+    HashMap<Uuid, space_agent_file_version::Model>,
+    HashMap<Uuid, Owner>,
+    HashMap<Uuid, String>,
+);
+
+async fn hydrate_page(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (identity, mut files, versions, owners, names): HydrateMaps,
+    (groups, matches, next_cursor): SelectedPage,
+) -> Result<(FileSearchPage, Option<TurnedDown>), AgentFileError> {
+    let winning_files: Vec<space_agent_file::Model> = groups
+        .iter()
+        .flat_map(|(_, hits)| hits.iter())
+        .filter_map(|hit| files.remove(&hit.file_id))
+        .collect();
+    if winning_files.is_empty() {
+        let items = Vec::new();
+        return Ok((
+            FileSearchPage {
+                items,
+                matches,
+                next_cursor,
+            },
+            None,
+        ));
+    }
+    let winning_versions = winning_files
+        .iter()
+        .filter_map(|file| versions.get(&file.id));
+    let people = file_person_names(tx, &caller.tenant_id, &winning_files, winning_versions).await?;
+    let turned_down = TurnedDown::load(tx, &winning_files).await?;
+    let reports = LinkReports::load(tx, &winning_files).await?;
+    let maps = (
+        identity,
+        versions,
+        owners,
+        names,
+        people,
+        &turned_down,
+        &reports,
+    );
+    let mut items = build_hit_groups(state, groups, winning_files, maps)?;
+    let slots = items
+        .iter_mut()
+        .flat_map(|group| group.files.iter_mut())
+        .filter_map(|hit| file_slot(&mut hit.file.file))
+        .collect();
+    add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
     Ok((
         FileSearchPage {
             items,
             matches,
             next_cursor,
         },
-        texts,
+        Some(turned_down),
     ))
+}
+
+type HitGroupContext<'a> = (
+    SpaceIdentity,
+    HashMap<Uuid, space_agent_file_version::Model>,
+    HashMap<Uuid, Owner>,
+    HashMap<Uuid, String>,
+    HashMap<String, (String, bool)>,
+    &'a TurnedDown,
+    &'a LinkReports,
+);
+
+fn build_hit_groups(
+    state: &LibraryState,
+    groups: Vec<(FileTaskIdentity, Vec<RankedHit>)>,
+    winning_files: Vec<space_agent_file::Model>,
+    (identity, versions, owners, names, people, turned_down, reports): HitGroupContext<'_>,
+) -> Result<Vec<FileHitGroup>, AgentFileError> {
+    let mut winning_map: HashMap<Uuid, space_agent_file::Model> = winning_files
+        .into_iter()
+        .map(|file| (file.id, file))
+        .collect();
+    let mut items = Vec::with_capacity(groups.len());
+    for (task, hits) in groups {
+        let mut hydrated = Vec::with_capacity(hits.len());
+        for hit in hits {
+            let Some(file) = winning_map.remove(&hit.file_id) else {
+                continue;
+            };
+            let Some(owner) = file.task_id.and_then(|task| owners.get(&task)) else {
+                continue;
+            };
+            let id = file.id;
+            let mut summary = file_summary(
+                file,
+                versions.get(&id),
+                owner.0.number,
+                (&names, &people),
+                state.settings(),
+            )?;
+            summary.space = Some(identity.clone());
+            turned_down.mark(id, &mut summary.file);
+            reports.mark(id, &mut summary.file);
+            let mut found = hit.found;
+            if hit.text.matched == hit.text.latest {
+                found.scanned = summary.file.scanned;
+                found.state = summary.file.state;
+            }
+            hydrated.push(FileHit {
+                file: summary,
+                found,
+            });
+        }
+        items.push(FileHitGroup {
+            task,
+            files: hydrated,
+        });
+    }
+    Ok(items)
 }
 
 fn after_rank(
@@ -807,12 +1083,12 @@ fn after_rank(
     Ok(Some(rank))
 }
 
-fn file_order(hit: &RankedHit, sort: FileSearchSort) -> (u8, usize, Reverse<i64>, i64, &str) {
+fn file_order(hit: &RankedHit, sort: FileSearchSort) -> (u8, usize, Reverse<i64>, i64, Uuid) {
     let (priority, mistakes, time, number) = match sort {
         FileSearchSort::Best => (hit.priority, hit.mistakes, Reverse(0), hit.number),
         FileSearchSort::Newest => (0, 0, Reverse(hit.at), 0),
     };
-    (priority, mistakes, time, number, &hit.hit.file.file.id)
+    (priority, mistakes, time, number, hit.file_id)
 }
 
 fn group_rank(group: Uuid, hits: &[RankedHit], sort: FileSearchSort) -> Rank {
