@@ -822,6 +822,11 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 None,
             )),
         ))
+        .merge(internal_verified_auth_routes(state))
+}
+
+fn internal_verified_auth_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
         .merge(verified_internal_routes(
             state,
             Surface("sign_in"),
