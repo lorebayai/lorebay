@@ -1234,8 +1234,7 @@ export function EntryConfirmation({
     sceneScopeKey(scope, recordId),
     dialog,
     revision,
-    version?.n,
-    onlyVersion,
+    dialog === "erase-version" ? undefined : version?.n,
   );
   const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
   const formId = useId();
@@ -1246,14 +1245,24 @@ export function EntryConfirmation({
   const publishesDirectly = publishing && (!contributor || Boolean(publish));
   const currentSubmission = publishesDirectly && publish ? publish : submission;
   const { outcome, submit } = currentSubmission;
+  const [dialogScope, setDialogScope] = useState({ key, onlyVersion });
+  if (dialogScope.key !== key) {
+    setDialogScope({ key, onlyVersion });
+  } else if (outcome === undefined && dialogScope.onlyVersion !== onlyVersion) {
+    setDialogScope({ key, onlyVersion });
+  }
+  const lockedOnlyVersion =
+    dialogScope.key === key && outcome !== undefined
+      ? dialogScope.onlyVersion
+      : onlyVersion;
+  const dialogKey = `${key}:${String(lockedOnlyVersion)}`;
   const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
-  const resolvingErase =
-    erasing && (outcome?.kind === "pending" || outcome?.kind === "unknown");
+  const resolvingErase = erasing && outcome !== undefined;
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
@@ -1270,6 +1279,11 @@ export function EntryConfirmation({
     (outcome !== undefined &&
       outcome.kind !== "refused" &&
       outcome.kind !== "unknown") ||
+    (outcome?.kind === "refused" &&
+      dialog === "erase-version" &&
+      (version === undefined ||
+        version.kind === "erased" ||
+        version.kind === "removed")) ||
     presence?.open === false;
   if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
@@ -1345,7 +1359,7 @@ export function EntryConfirmation({
     const eraseVerb = t("web.library.confirm.eraseVerb");
     return (
       <ConfirmDialog
-        key={key}
+        key={dialogKey}
         open
         {...presence}
         container={container}

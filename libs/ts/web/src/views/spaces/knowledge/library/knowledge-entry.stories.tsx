@@ -22,6 +22,7 @@ import {
 import {
   EntryConfirmation,
   EntryRemovalNotice,
+  type EntryVersion,
 } from "../editor/entry-workflow";
 import { entriesIn } from "./model";
 const meta = {
@@ -481,4 +482,139 @@ export const RemoveClosesWhenChangedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <RemoveGuardStory phone />,
   play: playRemoveClosed,
+};
+
+function EraseVersionGuardStory({
+  mode,
+}: {
+  mode: "refused" | "unknown-two-versions";
+}) {
+  const draft = seedDraft(removeEntry, removeRoot.name);
+  const [open, setOpen] = useState(true);
+  const [erased, setErased] = useState(false);
+  const versions: EntryVersion[] = [
+    {
+      n: 2,
+      kind: "written",
+      person: world.people[0]?.name ?? "",
+      date: "Nov 20",
+      draft,
+    },
+    {
+      n: 1,
+      kind: erased ? "erased" : "written",
+      person: world.people[0]?.name ?? "",
+      date: "Nov 18",
+      draft: erased ? undefined : draft,
+    },
+  ];
+  const remainingContent = versions.filter(
+    (item) => item.kind !== "erased" && item.kind !== "removed",
+  );
+  const onlyVersion =
+    remainingContent.length === 1 && remainingContent[0]?.n === 1;
+  const selected = versions[1];
+  return (
+    <FrameWebBase.Provider value="/preview/team">
+      <KnowledgeEntryStory
+        state="history"
+        entryId={removeEntry.id}
+        phone={false}
+      />
+      {open && (
+        <EntryConfirmation
+          namespace={world.org.slug}
+          spaceId={removeSpace.id}
+          spaceSlug={removeSpace.id}
+          webBase="/preview/team"
+          navigation={sampleNavigation(arrangeFrame, undefined, true)}
+          dialog="erase-version"
+          canErase
+          emailOffered
+          onlyVersion={onlyVersion}
+          spaceName={removeSpace.name}
+          name={removeEntry.name}
+          base={draft}
+          draft={draft}
+          version={selected}
+          phone={false}
+          contributor={false}
+          ruleLimit={{ used: 0, max: 0 }}
+          recordId={removeEntry.id}
+          revision={1}
+          onClose={() => {
+            setOpen(false);
+          }}
+          onConfirm={() => {
+            setErased(true);
+            return mode === "refused"
+              ? {
+                  kind: "refused",
+                  message: "This version is already erased.",
+                }
+              : {
+                  kind: "unknown",
+                  message:
+                    "Lorebay couldn’t confirm whether this version was erased.",
+                };
+          }}
+        />
+      )}
+    </FrameWebBase.Provider>
+  );
+}
+
+export const EraseVersionRefusedAfterRefresh: Story = {
+  name: "Erase version · refused after refresh",
+  render: () => <EraseVersionGuardStory mode="refused" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("alertdialog", {
+      name: "Erase for good?",
+    });
+    const input = within(dialog).getByRole("textbox");
+    await userEvent.type(input, removeEntry.name);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Erase for good" }),
+    );
+    await expect(
+      await within(dialog).findByText("This version is already erased."),
+    ).toBeVisible();
+    await expect(
+      within(dialog).getByRole("button", { name: "Erase for good" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Keep version" }),
+    );
+    await waitFor(async () => {
+      await expect(
+        page.queryByRole("alertdialog", { name: "Erase for good?" }),
+      ).not.toBeInTheDocument();
+    });
+  },
+};
+
+export const EraseVersionUnknownTwoVersions: Story = {
+  name: "Erase version · unknown outcome with two versions",
+  render: () => <EraseVersionGuardStory mode="unknown-two-versions" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("alertdialog", {
+      name: "Erase for good?",
+    });
+    const input = within(dialog).getByRole("textbox");
+    await userEvent.type(input, removeEntry.name);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Erase for good" }),
+    );
+    await expect(
+      await within(dialog).findByText(
+        "Lorebay couldn’t confirm whether this version was erased.",
+      ),
+    ).toBeVisible();
+    await expect(input).toHaveValue(removeEntry.name);
+    await expect(
+      within(dialog).getByRole("button", { name: "Erase for good" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  },
 };

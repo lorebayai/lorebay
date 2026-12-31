@@ -848,15 +848,17 @@ function KnowledgeWorkspace({
   const sendingRemove = removeWrite === "sending";
   const sendingErase = eraseWrite === "sending";
   const hasEraseAuthority = role === "owner";
-  const onlyVersion =
-    resolved.mode === "history" &&
-    resolved.versions.filter(
-      (item) => item.kind !== "erased" && item.kind !== "removed",
-    ).length === 1;
+  const remainingContent =
+    resolved.mode === "history"
+      ? resolved.versions.filter(
+          (item) => item.kind !== "erased" && item.kind !== "removed",
+        )
+      : [];
   const liveOnlyVersion =
     eraseTarget?.kind === "version" &&
     resolved.mode === "history" &&
-    onlyVersion;
+    remainingContent.length === 1 &&
+    remainingContent[0]?.n === eraseTarget.version;
   const removeStillMatches = removeTargetMatches(
     removeTarget,
     resolved,
