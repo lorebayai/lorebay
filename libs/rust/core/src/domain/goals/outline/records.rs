@@ -6,19 +6,19 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::{
-    GoalError, NewGoalUpdate, NewRoundFound, check_state::Board, compute_diff, words,
+    GoalError, NewGoalUpdate, NewRoundFound, cache::GoalCache, check_state::Board, compute_diff,
+    words,
 };
 use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, GoalOutlineTasks,
-    Objects, Read, Records, history, work_counts, work_counts_at,
+    Objects, Read, Records, history, map_work_counts, work_counts_for_periods,
 };
 use crate::DecisionItem;
 use crate::domain::goals::history::Names;
-use crate::entity::{space_goal_check, space_goal_round, space_goal_term_check};
-use crate::repository::{
-    GoalCheckRepository, GoalRoundDecisionRepository, GoalRoundFoundRepository,
-    GoalTermCheckRepository,
+use crate::entity::{
+    space_goal_check, space_goal_period, space_goal_round, space_goal_term_check, space_task,
 };
+use crate::repository::{GoalRoundDecisionRepository, GoalRoundFoundRepository};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -30,45 +30,35 @@ struct Checks {
 }
 
 impl Checks {
-    async fn load(read: &Read<'_>, records: &Records) -> Result<Self, GoalError> {
+    async fn load_with_cache(
+        read: &Read<'_>,
+        records: &Records,
+        cache: &GoalCache,
+    ) -> Result<Self, GoalError> {
         let c = &read.cursor;
         let tx = c.handle.transaction();
-        let pairs = records
-            .terms
-            .iter()
-            .map(|t| (read.goal.id, t.version))
-            .collect::<Vec<_>>();
-        let worded = GoalTermCheckRepository::builder()
-            .connection(tx)
-            .build()
-            .for_versions(&pairs)
-            .await?;
-        let identities = GoalCheckRepository::builder()
-            .connection(tx)
-            .build()
-            .for_goal(read.goal.id)
-            .await?;
-        let mut board = Board::load(
+        let worded = cache.term_checks.clone();
+        let identities = cache.identities.clone();
+        let mut board = Board::load_with_cache(
             (tx, c.state, (!read.text).then_some(c.caller)),
-            read.goal,
-            &read.space.space.name,
+            (read.goal, &read.space.space.name),
             (&worded, read.goal.terms_version, Vec::new()),
             &records.findings,
+            cache,
         )
         .await?;
         if read.text {
-            board
-                .qualify_agents_for(tx, (&c.caller.tenant_id, read.goal.space_id), "")
-                .await?;
+            let names = cache.agent_names_for("");
+            board.qualify_agents_with(&names)?;
         }
-        let names = words::names(
-            tx,
-            &c.caller.tenant_id,
+        let ids = words::name_ids(
             (from_ref(read.goal), records.findings.iter()),
             &records.terms,
             &worded,
-        )
-        .await?;
+        );
+        let names = cache
+            .people_with_former(tx, &c.caller.tenant_id, &ids)
+            .await?;
         Ok(Self {
             worded,
             identities,
@@ -126,20 +116,42 @@ impl Checks {
     }
 }
 
-pub(super) async fn load(
+pub(super) async fn load_with_cache(
     read: &Read<'_>,
     chapters: &[Chapter],
     records: &Records,
+    cache: &GoalCache,
 ) -> Result<(Objects, BTreeMap<i64, GoalOutlineChapter>), GoalError> {
     let tx = read.cursor.handle.transaction();
-    let checks = Checks::load(read, records).await?;
-    let names = Names::load(tx, read.goal, (records, chapters)).await?;
+    let checks = Checks::load_with_cache(read, records, cache).await?;
+    let names = Names::load_with_cache(tx, read.goal, (records, chapters), cache).await?;
     let rounds = rounds(read, records, &names).await?;
-    let counts = work_counts(tx, read.goal.id).await?;
+    let live_counts = map_work_counts(live_state_counts(&cache.tasks));
+    let standing_periods: HashMap<i64, Uuid> = chapters
+        .iter()
+        .filter_map(|chapter| {
+            let end = chapter.end?;
+            standing_start(chapter, records)?;
+            let period = chapter
+                .periods
+                .iter()
+                .find(|p| standing_period_end(p) == end)?;
+            Some((chapter.number, period.id))
+        })
+        .collect();
+    let period_ids: Vec<_> = standing_periods.values().copied().collect();
+    let standing_counts =
+        work_counts_for_periods(tx, read.goal.tenant_id, read.goal.id, &period_ids).await?;
     let mut objects = Objects::new();
     let mut headings = BTreeMap::new();
     for chapter in chapters {
-        let counts = chapter_counts(read, chapter, records, &counts).await?;
+        let counts = chapter_counts(
+            chapter,
+            &live_counts,
+            standing_periods
+                .get(&chapter.number)
+                .map(|id| standing_counts.get(id).cloned().unwrap_or_default()),
+        );
         headings.insert(
             chapter.number,
             checks.heading(read, chapter, records, &counts)?,
@@ -155,26 +167,36 @@ pub(super) async fn load(
     Ok((objects, headings))
 }
 
-async fn chapter_counts(
-    read: &Read<'_>,
-    chapter: &Chapter,
-    records: &Records,
-    live: &GoalOutlineTasks,
-) -> Result<GoalOutlineTasks, GoalError> {
-    let Some(end) = chapter.end else {
-        return Ok(live.clone());
-    };
-    if standing_start(chapter, records).is_some() {
-        // Each chapter needs its own closing-time bound in the historical count query.
-        return work_counts_at(
-            read.cursor.handle.transaction(),
-            read.goal.tenant_id,
-            read.goal.id,
-            end.to_utc(),
-        )
-        .await;
+fn live_state_counts(tasks: &[space_task::Model]) -> Vec<(String, i64)> {
+    let mut counts = HashMap::<&str, i64>::new();
+    for task in tasks {
+        *counts.entry(task.state.as_str()).or_insert(0) += 1;
     }
-    Ok(chapter
+    counts
+        .into_iter()
+        .map(|(state, total)| (state.to_owned(), total))
+        .collect()
+}
+
+fn standing_period_end(period: &space_goal_period::Model) -> DateTime<FixedOffset> {
+    period
+        .ended_at
+        .filter(|_| period.outcome.as_deref() == Some("ended"))
+        .map_or(period.due_at, |end| period.due_at.min(end))
+}
+
+fn chapter_counts(
+    chapter: &Chapter,
+    live: &GoalOutlineTasks,
+    standing: Option<GoalOutlineTasks>,
+) -> GoalOutlineTasks {
+    if chapter.end.is_none() {
+        return live.clone();
+    }
+    if let Some(counts) = standing {
+        return counts;
+    }
+    chapter
         .periods
         .iter()
         .rev()
@@ -184,7 +206,7 @@ async fn chapter_counts(
             failed: p.tasks_failed.unwrap_or_default(),
             open: p.tasks_open.unwrap_or_default(),
         })
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 fn standing_start(chapter: &Chapter, records: &Records) -> Option<DateTime<FixedOffset>> {
