@@ -1,3 +1,4 @@
+use sea_orm::Select;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
@@ -7,7 +8,7 @@ use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
-    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -20,7 +21,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{active_writer_ids, readable_spaces_subquery, reader_active_spaces};
+use super::member::{active_writer_ids, readable_spaces_subquery, reader_spaces_within};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     expired_holds, held_not_me_by, held_void_scope,
@@ -32,9 +33,10 @@ use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    space_agent_approval, space_hold as hold, space_knowledge as entry,
+    event, space_agent_approval, space_hold as hold, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_request_attachment_span as span, space_task,
 };
+use crate::events::REQUEST_WITHDRAWN;
 use crate::search_text::folded_text;
 
 /// Whose requests outside any space end with them.
@@ -47,6 +49,8 @@ pub(crate) enum OutsideAsker {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -66,6 +70,15 @@ pub(crate) struct PersonRequestListRequest<'a> {
 pub(crate) struct PersonRequestAfter {
     pub created_at: i64,
     pub number: i64,
+}
+
+/// An open block and the cadence that bounds its pause in update reminders.
+#[derive(sea_orm::FromQueryResult)]
+pub(crate) struct OpenGoalBlock {
+    pub goal_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub cadence: String,
+    pub acknowledged_for: Option<DateTimeWithTimeZone>,
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
@@ -189,7 +202,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         goals: &[Uuid],
         now: DateTime<Utc>,
-    ) -> Result<Vec<(Uuid, DateTime<chrono::FixedOffset>, String)>, DbErr> {
+    ) -> Result<Vec<OpenGoalBlock>, DbErr> {
         use crate::entity::{space_goal as goal, space_goal_terms as terms};
         if goals.is_empty() {
             return Ok(Vec::new());
@@ -222,10 +235,57 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .select_only()
             .column(Column::GoalId)
             .column(Column::CreatedAt)
+            .column(Column::AcknowledgedFor)
             .column_as(terms::Column::Cadence, "cadence")
-            .into_tuple()
+            .into_model::<OpenGoalBlock>()
             .all(self.connection)
             .await
+    }
+
+    pub async fn open_blocks_at(
+        &self,
+        goals: &[Uuid],
+        at: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::Kind.eq("blocked_goal"))
+            .filter(Column::CreatedAt.lte(at))
+            .filter(Column::DecidedAt.is_null().or(Column::DecidedAt.gt(at)))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn withdrawn_waiter(&self, block: &Model) -> Result<Option<Uuid>, DbErr> {
+        let mut query = event::Entity::find()
+            .filter(event::Column::TenantId.eq(block.tenant_id))
+            .filter(event::Column::Kind.eq(REQUEST_WITHDRAWN.name))
+            .filter(event::Column::OccurredAt.gte(block.created_at))
+            .order_by_desc(event::Column::Seq);
+        if let Some(space) = block.space_id {
+            query = query.filter(event::Column::SpaceId.eq(space));
+        }
+        let target = block.id.to_string();
+        for row in query.all(self.connection).await? {
+            let record_id = row
+                .refs
+                .get("record")
+                .and_then(|record| record.get("id"))
+                .and_then(Value::as_str);
+            if record_id == Some(target.as_str()) {
+                return Ok(row
+                    .metadata
+                    .get("waits_on_before")
+                    .and_then(Value::as_str)
+                    .and_then(|id| Uuid::parse_str(id).ok()));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn open_for_goals(
@@ -252,6 +312,35 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::GoalId.eq(goal))
             .filter(Column::FromTaskId.is_null())
+            .order_by_asc(Column::Number);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_goal_owner_requests(
+        &self,
+        goal: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.is_in(["achievement", "goal_change"]))
+                            .add(Column::FromTaskId.is_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("approval"))
+                            .add(Column::Gate.is_not_null()),
+                    ),
+            )
             .order_by_asc(Column::Number);
         let status = self.status(&query, now).await?;
         query
@@ -327,7 +416,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(space_task::Column::GoalId.eq(goal_id))
             .and_where(space_task::Column::State.is_in(["planned", "working", "waiting"]))
             .to_owned();
-        let query = questions_on_tasks(task_ids);
+        let query = requests_on_goals(task_ids, &[goal_id]).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -335,34 +424,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn on_goal_tasks(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        let tasks = Query::select()
-            .column(space_task::Column::Id)
-            .from(space_task::Entity)
-            .and_where(space_task::Column::TenantId.eq(tenant))
-            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
-            .to_owned();
-        Entity::find()
-            .filter(Column::FromTaskId.in_subquery(tasks))
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
+    pub async fn on_goals(&self, tenant: Uuid, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        let tasks = goal_task_ids(tenant, goals);
+        requests_on_goals(tasks, goals).all(self.connection).await
     }
 
-    pub async fn open_questions_on_tasks(
+    pub async fn open_questions_on_goals(
         &self,
         tenant: Uuid,
         goals: &[Uuid],
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        let tasks = Query::select()
-            .column(space_task::Column::Id)
-            .from(space_task::Entity)
-            .and_where(space_task::Column::TenantId.eq(tenant))
-            .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
-            .to_owned();
-        let query = questions_on_tasks(tasks);
+        let tasks = goal_task_ids(tenant, goals);
+        let query = requests_on_goals(tasks, goals).filter(Column::Kind.eq("question"));
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -370,15 +444,33 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_questions_on_goals_at(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+        at: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let tasks = goal_task_ids(tenant, goals);
+        requests_on_goals(tasks, goals)
+            .filter(Column::Kind.eq("question"))
+            .filter(Column::CreatedAt.lte(at))
+            .filter(Column::DecidedAt.is_null().or(Column::DecidedAt.gt(at)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn typical_question_waits(
         &self,
         (tenant, spaces): (Uuid, &[Uuid]),
-        since: DateTime<Utc>,
+        (since, through): (DateTime<Utc>, Option<DateTime<Utc>>),
         samples: i64,
     ) -> Result<BTreeMap<Uuid, f64>, DbErr> {
         let wait = Alias::new("wait");
         let mut waits =
             resolved_wait_query(self.connection.get_database_backend(), since, wait.clone());
+        if let Some(through) = through {
+            waits.and_where(Expr::col(Column::DecidedAt).lte(through));
+        }
         waits
             .column(Column::SpaceId)
             .and_where(Column::TenantId.eq(tenant))
@@ -422,6 +514,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn gate_approvals_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn approved_gate_approvals(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(Column::Status.eq("resolved"))
+            .filter(Column::ResolutionDecision.eq("approve_request"))
+            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn goal_changes_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -782,8 +892,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if stored_id(person).is_none() {
             return Ok(Vec::new());
         }
-        let mut readable = Condition::any()
-            .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)));
+        let mut readable = Condition::any().add(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent, self.token_space)),
+        );
         if let Some(agent) = agent.filter(|_| archive_receipts) {
             readable = readable.add(
                 Condition::all()
@@ -791,7 +902,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::RequestedBy.eq(stored_id(person)))
                     .add(Column::Operation.eq("archive_space"))
                     .add(Column::ResolutionDecision.eq("approve_request"))
-                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, None))),
+                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                        person,
+                        None,
+                        self.token_space,
+                    ))),
             );
         }
         Entity::find()
@@ -811,7 +926,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(reader, self.token_space)))
             .filter(Column::RequesterAgentId.eq(agent));
         self.effectively_waiting(query, sponsor, now)
             .await?
@@ -1125,10 +1240,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         Entity::update_many()
             .col_expr(
+                Column::AcknowledgedFor,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(
+                Column::AcknowledgedDecisionId,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .col_expr(
                 Column::WaitsOn,
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .exec(self.connection)
             .await?;
         // As in `update`; a join can pass its lead and keep its waiter.
@@ -1140,6 +1264,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             )
             .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .filter(
                 Column::WaitsOn
                     .is_null()
@@ -1238,10 +1363,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if limit == 0 {
             return Ok((Vec::new(), None));
         }
-        let visible = reader_active_spaces(reader);
+        let visible = reader_spaces_within(reader, self.token_space);
         let mut query = resolved_agent_requests_query(tenant).filter(
             Condition::any()
-                .add(Column::SpaceId.is_null())
+                .add(
+                    Column::SpaceId
+                        .is_null()
+                        .and(Expr::val(self.token_space.is_none())),
+                )
                 .add(Column::SpaceId.in_subquery(visible)),
         );
         if let Some(after) = after {
@@ -1345,19 +1474,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
-        cutoff: DateTime<Utc>,
+        (cutoff, now): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
-            // Opened by the person it waits on, so it owes them no reminder.
             .filter(
-                Column::OpenedBy
-                    .is_null()
-                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                Condition::any().add(Column::AcknowledgedFor.lte(now)).add(
+                    Condition::all()
+                        .add(Column::AcknowledgedFor.is_null())
+                        .add(Column::CreatedAt.lte(cutoff))
+                        // Opened by the person it waits on, so it owes them no reminder.
+                        .add(
+                            Column::OpenedBy
+                                .is_null()
+                                .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                        ),
+                ),
             )
-            .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId
@@ -1627,7 +1762,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
     match model.kind.try_as_ref().map(String::as_str) {
-        Some("question" | "blocked_goal" | "ownership") => {
+        Some("question" | "blocked_goal") => {
             fields.extend(
                 [
                     &model.prompt,
@@ -1746,10 +1881,33 @@ fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
-fn questions_on_tasks(tasks: SelectStatement) -> sea_orm::Select<Entity> {
+fn goal_task_ids(tenant: Uuid, goals: &[Uuid]) -> SelectStatement {
+    Query::select()
+        .column(space_task::Column::Id)
+        .from(space_task::Entity)
+        .and_where(space_task::Column::TenantId.eq(tenant))
+        .and_where(space_task::Column::GoalId.is_in(super::unique_uuids(goals)))
+        .to_owned()
+}
+
+fn requests_on_goals(tasks: SelectStatement, goals: &[Uuid]) -> sea_orm::Select<Entity> {
+    let mut requests = Query::select()
+        .column(Column::Id)
+        .from(Entity)
+        .and_where(Column::FromTaskId.in_subquery(tasks))
+        .to_owned();
+    requests.union(
+        UnionType::Distinct,
+        Query::select()
+            .column(Column::Id)
+            .from(Entity)
+            .and_where(Column::FromTaskId.is_null())
+            .and_where(Column::GoalId.is_in(super::unique_uuids(goals)))
+            .to_owned(),
+    );
+
     Entity::find()
-        .filter(Column::Kind.eq("question"))
-        .filter(Column::FromTaskId.in_subquery(tasks))
+        .filter(Column::Id.in_subquery(requests))
         .order_by_asc(Column::CreatedAt)
         .order_by_asc(Column::Id)
 }
@@ -1761,4 +1919,33 @@ fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Selec
         .filter(Column::TargetVersion.eq(version))
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
+}
+
+impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn outline_for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        use crate::entity::space_task as task;
+        use sea_orm::sea_query::Query;
+        let tasks = Query::select()
+            .column(task::Column::Id)
+            .from(task::Entity)
+            .and_where(task::Column::GoalId.eq(goal))
+            .to_owned();
+        Entity::find()
+            .filter(
+                Column::GoalId
+                    .eq(goal)
+                    .or(Column::FromTaskId.in_subquery(tasks)),
+            )
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+}
+
+fn gate_approvals(goal: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::GoalId.eq(goal))
+        .filter(Column::Kind.eq("approval"))
+        .filter(Column::Gate.is_not_null())
 }

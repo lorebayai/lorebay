@@ -1730,6 +1730,54 @@ export function AppFrame({
           phonePage ?? ((meOpen || phoneMeOpen) && showMe ? "full" : undefined)
         }
         phoneSearchOpen={searchOpen}
+        overlay={({ compact }) =>
+          canSearch && (
+            <CommandPalette
+              open={searchOpen}
+              initialQuery={initialSearch}
+              shortcuts={false}
+              onOpenChange={changeSearchOpen}
+              mode={namedSearch ? "named" : "key"}
+              presentation={compact ? "phone" : "desktop"}
+              placeholder={
+                namedSearch
+                  ? t("web.shell.frame.searchByName")
+                  : t("web.shell.frame.searchByKey")
+              }
+              keyHint={t("web.shell.frame.searchKeyHint")}
+              emptyMessage={
+                searchFailed
+                  ? t("web.shell.frame.searchFailed")
+                  : t("web.shell.frame.searchNoMatches", {
+                      namespace: namespace.name,
+                    })
+              }
+              onQueryChange={onSearchQuery}
+              found={searchFound}
+              pending={searchPending}
+              recent={searchRecent}
+              onRetry={searchFailed ? onSearchRetry : undefined}
+              sectionSearch={
+                fallbackSearch && {
+                  label: fallbackSearch.label,
+                  onSelect: (words) => {
+                    cancelPendingSearch();
+                    // Move focus after the palette has restored its origin.
+                    const raf = requestAnimationFrame(() => {
+                      pendingSearch.current = undefined;
+                      fallbackSearch.onSelect(words);
+                    });
+                    pendingSearch.current = () => {
+                      cancelAnimationFrame(raf);
+                    };
+                  },
+                }
+              }
+              groups={searchGroups}
+              onSelect={onSearchSelect}
+            />
+          )
+        }
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
@@ -1845,52 +1893,6 @@ export function AppFrame({
               : children;
           return (
             <AgentNoticeShellContext.Provider value={setAgentNoticeShell}>
-              {canSearch && (
-                <CommandPalette
-                  open={searchOpen}
-                  initialQuery={initialSearch}
-                  shortcuts={false}
-                  onOpenChange={changeSearchOpen}
-                  mode={namedSearch ? "named" : "key"}
-                  presentation={compact ? "phone" : "desktop"}
-                  placeholder={
-                    namedSearch
-                      ? t("web.shell.frame.searchByName")
-                      : t("web.shell.frame.searchByKey")
-                  }
-                  keyHint={t("web.shell.frame.searchKeyHint")}
-                  emptyMessage={
-                    searchFailed
-                      ? t("web.shell.frame.searchFailed")
-                      : t("web.shell.frame.searchNoMatches", {
-                          namespace: namespace.name,
-                        })
-                  }
-                  onQueryChange={onSearchQuery}
-                  found={searchFound}
-                  pending={searchPending}
-                  recent={searchRecent}
-                  onRetry={searchFailed ? onSearchRetry : undefined}
-                  sectionSearch={
-                    fallbackSearch && {
-                      label: fallbackSearch.label,
-                      onSelect: (words) => {
-                        cancelPendingSearch();
-                        // Move focus after the palette has restored its origin.
-                        const raf = requestAnimationFrame(() => {
-                          pendingSearch.current = undefined;
-                          fallbackSearch.onSelect(words);
-                        });
-                        pendingSearch.current = () => {
-                          cancelAnimationFrame(raf);
-                        };
-                      },
-                    }
-                  }
-                  groups={searchGroups}
-                  onSelect={onSearchSelect}
-                />
-              )}
               <FrameCompact.Provider value={compact}>
                 <FramePhoneActions.Provider value={phoneActionsHost}>
                   <FrameSingleKeys.Provider value={singleKeyShortcuts}>

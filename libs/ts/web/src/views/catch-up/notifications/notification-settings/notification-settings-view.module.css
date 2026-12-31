@@ -158,6 +158,19 @@
   padding-block: var(--space-xs);
 }
 
+.foldNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.foldPreview {
+  padding-block: var(--space-xs) var(--space-sm);
+}
+
+.foldPreview > button {
+  inline-size: 100%;
+}
+
 .fold > a {
   display: inline-flex;
   align-items: center;

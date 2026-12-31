@@ -3,19 +3,21 @@ use lorebay_core::{
     DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges, KnowledgeError,
     KnowledgeInputError, KnowledgeTarget, LibraryState, NewKnowledgeEntry, NotMeKnowledgeInput,
     PersonRequestContent, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    ProposalRevisionsTarget, REQUEST_WITHDRAWN, RequestApproval, RequestWords,
-    VersionedKnowledgeTarget, approve_person_request, approve_request_in_namespace,
-    ask_control_operation, delete_knowledge_entry, deliver_ordinary_arrivals, erase_knowledge,
-    knowledge_version_kept, list_arrivals, list_comments, list_knowledge_rules,
-    list_knowledge_versions, list_request_revisions, not_me_knowledge, read_knowledge_entry,
-    read_knowledge_version, read_person_request, revise_person_request, roll_back_knowledge_entry,
-    rule_knowledge, submit_person_request, submit_person_requests,
+    ProposalRevisionsTarget, REQUEST_WITHDRAWN, RequestWords, VersionedKnowledgeTarget,
+    approve_person_request, ask_control_operation, delete_knowledge_entry,
+    deliver_ordinary_arrivals, erase_knowledge, knowledge_version_kept, list_arrivals,
+    list_comments, list_knowledge_rules, list_knowledge_versions, list_request_revisions,
+    not_me_knowledge, read_knowledge_entry, read_knowledge_version, read_person_request,
+    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
+    submit_person_requests,
 };
 
+use super::files::attach;
 use super::{change, create, target};
 use crate::helpers::{
     Fixture, SPACE, add_test_comment, browser, page, wait_for_events, with_postgres, with_sqlite,
 };
+use crate::person_requests::control_changes::approve;
 use crate::person_requests::relays::relay_state;
 
 #[tokio::test]
@@ -449,6 +451,31 @@ async fn withdraws_proposals(f: &Fixture) {
     );
 }
 
+#[tokio::test]
+async fn erasing_the_attaching_version_keeps_the_file_on_the_entry() {
+    with_sqlite(async |f, _| keeps_attached_file(f).await).await;
+    with_postgres(keeps_attached_file).await;
+}
+
+async fn keeps_attached_file(f: &Fixture) {
+    f.space().await;
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    let attached = attach(f, f.person.clone(), (&entry.id, 1)).await;
+    erase(f, 2).await.unwrap();
+    let current = read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(current.version, Some(1));
+    assert_eq!(current.files.len(), 1);
+    assert_eq!(current.files[0].id.to_string(), attached.file.id);
+    let next = change(&f.state, &f.person, Some("Next"), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(next.files.len(), 1);
+}
+
 async fn seed(f: &Fixture) {
     f.space().await;
     create(&f.state, &f.person, "Guide", "Summary", "Original")
@@ -519,17 +546,8 @@ async fn approve_rule_erasure(f: &Fixture, version: i64) {
         .run_write(async |w| ask_control_operation(w, &f.agent, Some(SPACE), input).await)
         .await
         .unwrap();
-    let outcome = f
-        .state
-        .run_write(async |w| {
-            approve_request_in_namespace(
-                w,
-                &browser(&f.person),
-                &asked.request.details.id,
-                RequestApproval::default(),
-            )
-            .await
-        })
+    let person = browser(&f.person);
+    let outcome = approve(&f.state, &person, &asked.request.details.id)
         .await
         .unwrap();
     let ApproveRequestOutcome::Done(decided) = outcome else {
@@ -789,6 +807,7 @@ async fn submit_and_approve_revised(
                 SPACE,
                 request_id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal_id.clone(),
                     changes: None,
                     rationale: Some("Revised secret rationale".into()),

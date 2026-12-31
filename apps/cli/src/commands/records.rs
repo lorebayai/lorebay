@@ -27,6 +27,7 @@ pub(super) enum RecordKind {
     File,
     Goal,
     Request,
+    Suggestion,
     Task,
 }
 
@@ -37,6 +38,7 @@ impl RecordKind {
             Self::File => "f",
             Self::Goal => "g",
             Self::Request => "r",
+            Self::Suggestion => "n",
             Self::Task => "t",
         }
     }
@@ -47,6 +49,7 @@ impl RecordKind {
             Self::File => "file",
             Self::Goal => "goal",
             Self::Request => "request",
+            Self::Suggestion => "suggestion",
             Self::Task => "task",
         }
     }
@@ -57,7 +60,7 @@ impl RecordKind {
             Self::File => FILE_GROUP,
             Self::Goal => GOAL_GROUP,
             Self::Request => REQUEST_GROUP,
-            Self::Task => TASK_GROUP,
+            Self::Suggestion | Self::Task => TASK_GROUP,
         }
     }
 
@@ -67,6 +70,7 @@ impl RecordKind {
             Self::File => "a file",
             Self::Goal => "a goal",
             Self::Request => "a request",
+            Self::Suggestion => "a suggestion",
             Self::Task => "a task",
         };
         Failure::local(
@@ -109,15 +113,7 @@ pub(super) async fn named(
     input: &str,
     kind: RecordKind,
 ) -> Result<Named> {
-    let given = if !input.contains("://")
-        && ((kind == RecordKind::Entry && supplied.is_some())
-            || !input.contains('/')
-            || is_qualified_reference(input))
-    {
-        Given::Reference(input)
-    } else {
-        links::given(input)?
-    };
+    let (given, fragment) = given_for_kind(input, supplied, kind)?;
     let Given::Link { raw, url } = given else {
         return Ok(Named {
             store: store.clone(),
@@ -130,13 +126,19 @@ pub(super) async fn named(
         return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
     }
     let (api, link) = links::on_server(store, raw, &url, None)?;
-    let (store, address) = match link {
-        Link::Address(address) => (store.clone(), address),
+    let (store, address, fragment) = match link {
+        Link::Address(address) => (store.clone(), address, fragment),
         Link::Short(short) => {
+            if fragment.is_some() {
+                return Err(links::not_a_link(input));
+            }
             if short.kind != kind.letter() {
                 return Err(kind.wrong_kind());
             }
             let (store, link) = read_short(store, &short, kind.link_kind(), &api).await?;
+            if kind == RecordKind::Suggestion {
+                return named_short_suggestion(&store, &link, &api).await;
+            }
             if kind == RecordKind::Request && link.get("space").is_some_and(Value::is_null) {
                 let item = link["id"].as_str().ok_or_else(Failure::not_found)?;
                 Uuid::parse_str(item).map_err(|_| Failure::not_found())?;
@@ -151,10 +153,49 @@ pub(super) async fn named(
             if matches!(kind, RecordKind::Entry | RecordKind::File) {
                 address.query.extend(short.query.iter().cloned());
             }
-            (store, address)
+            (store, address, None)
         }
     };
-    named_address(&store, &address, &api, kind).await
+    named_address(&store, &address, &api, (kind, fragment)).await
+}
+
+fn given_for_kind<'a>(
+    input: &'a str,
+    supplied: Option<&str>,
+    kind: RecordKind,
+) -> Result<(Given<'a>, Option<&'a str>)> {
+    if !input.contains("://")
+        && ((kind == RecordKind::Entry && supplied.is_some())
+            || !input.contains('/')
+            || is_qualified_reference(input))
+    {
+        return Ok((Given::Reference(input), None));
+    }
+    if kind == RecordKind::Suggestion
+        && let Some((base, fragment)) = input.split_once('#')
+    {
+        return match links::given(base)? {
+            Given::Link { raw, url } => Ok((Given::Link { raw, url }, Some(fragment))),
+            Given::Reference(_) => Ok((Given::Reference(input), None)),
+        };
+    }
+    Ok((links::given(input)?, None))
+}
+
+async fn named_short_suggestion(store: &Store, link: &Value, api: &str) -> Result<Named> {
+    let key = link["key"].as_str().ok_or_else(Failure::not_found)?;
+    let raw = link["address"].as_str().ok_or_else(Failure::not_found)?;
+    let (base, fragment) = raw.split_once('#').ok_or_else(Failure::not_found)?;
+    let address = parse_address(store, base, api)?;
+    let mut named = named_address(
+        store,
+        &address,
+        api,
+        (RecordKind::Suggestion, Some(fragment)),
+    )
+    .await?;
+    named.item = key.to_owned();
+    Ok(named)
 }
 
 /// Resolves a record argument that must live in `space`, accepting keys, IDs, addresses and short links.
@@ -299,26 +340,27 @@ async fn resolve_short(
         }
         Ok(path)
     };
-    let (session, link) = if store.agent.is_none() && store.namespace.is_none() {
-        let saved = store.read()?;
-        let sign_ins: Vec<_> = saved.on_current_server().into_iter().cloned().collect();
-        if sign_ins.is_empty() {
-            return Err(Failure::login_required());
-        }
-        read_with_each(store, sign_ins, (group, surfaces), path).await?
-    } else {
-        let session = store.session()?;
-        if !surfaces
-            .iter()
-            .all(|surface| session.sign_in.lists(surface))
-        {
-            return Err(unsupported(&[group.to_owned()]));
-        }
-        let path = path(&session.sign_in)?;
-        let http = Http::new()?;
-        let link = http.authorized(&session, Method::GET, &path, None).await?;
-        (session, link)
-    };
+    let (session, link) =
+        if store.agent.is_none() && store.token.is_none() && store.namespace.is_none() {
+            let saved = store.read()?;
+            let sign_ins: Vec<_> = saved.on_current_server().into_iter().cloned().collect();
+            if sign_ins.is_empty() {
+                return Err(Failure::login_required());
+            }
+            read_with_each(store, sign_ins, (group, surfaces), path).await?
+        } else {
+            let session = store.session()?;
+            if !surfaces
+                .iter()
+                .all(|surface| session.sign_in.lists(surface))
+            {
+                return Err(unsupported(&[group.to_owned()]));
+            }
+            let path = path(&session.sign_in)?;
+            let http = Http::new()?;
+            let link = http.authorized(&session, Method::GET, &path, None).await?;
+            (session, link)
+        };
     if link["kind"] != kind {
         return Err(Failure::not_found());
     }
@@ -327,6 +369,10 @@ async fn resolve_short(
 
 pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Result<Address> {
     let address = link["address"].as_str().ok_or_else(Failure::not_found)?;
+    parse_address(store, address, api)
+}
+
+fn parse_address(store: &Store, address: &str, api: &str) -> Result<Address> {
     let Given::Link {
         raw: canonical,
         url,
@@ -340,11 +386,30 @@ pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Resul
     Ok(address)
 }
 
+fn address_revision(
+    query: &[(String, String)],
+    kind: RecordKind,
+    target: &Target,
+) -> Result<Option<i64>> {
+    if matches!(
+        target,
+        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
+    ) {
+        return version_query(query);
+    }
+    let allowed = if kind == RecordKind::Entry {
+        knowledge_versions(query)
+    } else {
+        refuse_versions(query)
+    };
+    allowed.and_then(|()| revision(query).map(|value| value.filter(|_| kind == RecordKind::Entry)))
+}
+
 async fn named_address(
     store: &Store,
     address: &Address,
     api: &str,
-    kind: RecordKind,
+    (kind, fragment): (RecordKind, Option<&str>),
 ) -> Result<Named> {
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = address_parts(&parts)?;
@@ -356,21 +421,7 @@ async fn named_address(
     } else {
         target(rest)?
     };
-    let revision = if matches!(
-        target,
-        Target::File(_) | Target::Goal(_) | Target::TaskFile { .. }
-    ) {
-        version_query(&address.query)
-    } else {
-        let allowed = if kind == RecordKind::Entry {
-            knowledge_versions(&address.query)
-        } else {
-            refuse_versions(&address.query)
-        };
-        allowed.and_then(|()| {
-            revision(&address.query).map(|value| value.filter(|_| kind == RecordKind::Entry))
-        })
-    };
+    let revision = address_revision(&address.query, kind, &target);
     if matches!(target, Target::GoalHistory | Target::CheckFile)
         || (!rest.is_empty() && revision.is_err())
     {
@@ -384,6 +435,10 @@ async fn named_address(
         | (RecordKind::Entry, Target::Knowledge(item))
         | (RecordKind::File, Target::File(item))
         | (RecordKind::Goal, Target::Goal(item)) => item,
+        (RecordKind::Suggestion, Target::Goal(_) | Target::Task(_)) => {
+            let fragment = fragment.ok_or_else(|| kind.wrong_kind())?;
+            key_or_uuid(fragment, 'S')?
+        }
         (RecordKind::File, Target::TaskFile { task, name }) => format!("{task}/{name}"),
         (RecordKind::Goal, Target::GoalHistory) => {
             return Err(unsupported(&[GOAL_HISTORY.to_owned()]));

@@ -120,9 +120,7 @@ test("web/account/accounts: Change how I sign in", async ({
       name: "Ways to sign in",
       exact: true,
     });
-    await expect(
-      ways.getByText("Email and password", { exact: true }),
-    ).toBeVisible();
+    await expect(ways.getByText("Password", { exact: true })).toBeVisible();
     await expect(ways.getByText(/^(Set|Changed )/u)).toBeVisible();
     await expect(
       ways.getByRole("button", { name: /^(Link|Unlink) /u }),

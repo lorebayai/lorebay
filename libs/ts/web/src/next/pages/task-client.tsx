@@ -538,7 +538,7 @@ export function TaskClient({
   const retireUploads = uploads.retire;
   useEffect(() => {
     if (!fileData?.files.length) return;
-    retireUploads(new Set(fileData.files.map(({ id }) => id)));
+    retireUploads(fileData.files);
   }, [fileData, retireUploads, uploads.rows]);
   const uploadRows = uploads.rows.filter(
     (row) => !listedUpload(row, visibleFileIds),

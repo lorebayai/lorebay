@@ -9,12 +9,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
+use super::change_reading::{ChangeReading, ReadingLine};
 use super::control_operations::{
     ControlOperation, ControlRequest, NoArguments, ResolveAsk, ResolvedAsk, Verdict,
     lock_request_and_space, parse, row_space,
 };
 use super::person_request_input::PersonRequestError;
-use super::request_ask::ApprovalValue;
 use super::request_routing::lock_control_caller;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space, check_space_membership,
@@ -25,8 +25,8 @@ use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, PersonRequestEntry, TextSanitizer, Write, WriteOperation,
-    lock_tenant_for_space_state,
+    CallTarget, Caller, LibraryState, PersonRequestEntry, TenantKind, TextSanitizer, Write,
+    WriteOperation, lock_tenant_for_space_state,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -232,6 +232,23 @@ impl ControlOperation for ArchiveControl {
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         approve_archive(write, approver, row).boxed()
     }
+
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            let (space, kind) = (row_space(row)?, approver.tenant_kind);
+            let lines = archive_lines(write, space, kind, Some(row.id)).await?;
+            let action = message!(messages, "request-archive-prompt").english();
+            Ok(Some(
+                ChangeReading::builder().action(action).lines(lines).build(),
+            ))
+        }
+        .boxed()
+    }
 }
 
 fn owner_required(space: String) -> SpaceAccessError {
@@ -277,16 +294,37 @@ async fn resolve_archive(
 ) -> Result<ResolvedAsk, PersonRequestError> {
     let space = ask.space()?;
     let NoArguments {} = parse(ask.arguments)?;
-    let preview = SpaceDeparture::read(
+    let lines = archive_lines(write, space, ask.tenant_kind, None).await?;
+    // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
+    let prompt = message!(messages, "request-archive-prompt");
+    Ok(ResolvedAsk::builder()
+        .prompt(prompt.english())
+        .values(lines.into_iter().map(|line| line.value).collect::<Vec<_>>())
+        .subject(None)
+        .arguments(json!({}))
+        .removed(TextSanitizer::new())
+        .build())
+}
+
+/// What archiving would end now, then what it means for the space and who hears of it.
+async fn archive_lines(
+    write: &Write<'_>,
+    space: Uuid,
+    tenant_kind: TenantKind,
+    approval: Option<Uuid>,
+) -> Result<Vec<ReadingLine>, PersonRequestError> {
+    let mut departure = SpaceDeparture::read(
         write.transaction(),
         space,
         write.state().settings().core.texts.reason,
     )
     .await
-    .map_err(anyhow::Error::from)?
-    .preview(write, space)
-    .await?;
-    let mut values = [
+    .map_err(anyhow::Error::from)?;
+    if let Some(approval) = approval {
+        departure.leave_out(approval);
+    }
+    let preview = departure.preview(write, space).await?;
+    let mut lines = [
         (
             message!(messages, "request-archive-label-agents"),
             preview.agents_disconnected,
@@ -309,28 +347,19 @@ async fn resolve_archive(
         ),
     ]
     .into_iter()
-    .map(|(label, count)| {
-        ApprovalValue::builder()
-            .name(label.english())
-            .value(count.to_string())
-            .build()
-    })
+    .map(|(label, count)| ReadingLine::counted(label.english(), count.to_string(), [("", count)]))
     .collect::<Vec<_>>();
-    values.push(
-        ApprovalValue::builder()
-            .name(message!(messages, "request-archive-label-effect").english())
-            .value(message!(messages, "request-archive-effect").english())
-            .build(),
-    );
-    // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
-    let prompt = message!(messages, "request-archive-prompt");
-    Ok(ResolvedAsk::builder()
-        .prompt(prompt.english())
-        .values(values)
-        .subject(None)
-        .arguments(json!({}))
-        .removed(TextSanitizer::new())
-        .build())
+    lines.push(ReadingLine::stated(
+        message!(messages, "request-archive-label-effect").english(),
+        message!(messages, "request-archive-effect").english(),
+    ));
+    if tenant_kind == TenantKind::Org {
+        lines.push(ReadingLine::stated(
+            message!(messages, "request-archive-label-told").english(),
+            message!(messages, "request-archive-told").english(),
+        ));
+    }
+    Ok(lines)
 }
 
 async fn approve_archive(

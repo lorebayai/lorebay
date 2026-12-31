@@ -345,8 +345,8 @@ export const FullScreenOnAPhone: Story = {
       {
         heading: "Who takes over",
         rows: [
-          ["1 goal · Launch FAQ", "Jordan Ellis"],
-          ["1 request · Crew copy review", "Jordan Ellis"],
+          ["Crew launch · 1 goal (Launch FAQ)", "Jordan Ellis"],
+          ["Crew launch · 1 request (Crew copy review)", "Jordan Ellis"],
         ],
       },
     ],
@@ -480,7 +480,7 @@ export const SectionedEffectsOnPhone: Story = {
       },
       {
         heading: "Who takes over",
-        rows: [["1 goal in 1 private space", "Its space owner"]],
+        rows: [["1 private space · 1 goal", "Its space owner"]],
       },
     ],
   },
@@ -540,8 +540,8 @@ export const LeaveWithCountedEffectsOnPhone: Story = {
       {
         heading: "Who takes over",
         rows: [
-          ["2 goals", "Jordan Ellis"],
-          ["1 space request", "Its space owner"],
+          ["Crew launch · 2 goals", "Jordan Ellis"],
+          ["1 private space · 1 space request", "Its space owner"],
         ],
       },
     ],

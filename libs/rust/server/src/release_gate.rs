@@ -10,7 +10,7 @@ use axum::routing::MethodRouter;
 use lorebay_auth::{AuthState, MCP_SURFACE, WEB_API_SURFACE, verify_web_api_bearer};
 use lorebay_core::{
     ACTIVITY_SURFACE, COMMENTS_SURFACE, CallerError, FEED_SURFACE, RETURNED_FAILED_SURFACE,
-    entry_comment_address,
+    TRIM_SURFACE, entry_comment_address,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{ProblemResponse, feature_unsupported};
@@ -101,6 +101,31 @@ async fn check_feed(State(state): State<AppState>, request: Request, next: Next)
         next,
     )
     .await
+}
+
+pub(crate) fn gate_trim(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    if Released::from_ref(state).contains(TRIM_SURFACE) {
+        return router;
+    }
+    router
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(from_fn_with_state(state.clone(), check_trim))
+}
+
+async fn check_trim(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if request
+        .extensions()
+        .get::<MatchedPath>()
+        .is_some_and(|path| path.as_str().ends_with("/files/versions"))
+    {
+        return check(
+            State((state, TRIM_SURFACE, Some(WEB_API_SURFACE))),
+            request,
+            next,
+        )
+        .await;
+    }
+    next.run(request).await
 }
 
 pub(crate) fn gate_entry_comments(router: Router<AppState>, state: &AppState) -> Router<AppState> {
@@ -286,6 +311,10 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::FreshSignInRequired { .. }
             | CallerError::SecondStepRequired
             | CallerError::SessionEnded
+            | CallerError::TokenExpired { .. }
+            | CallerError::TokenRevoked { .. }
+            | CallerError::TokenStopped { .. }
+            | CallerError::TokensOff
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),
         ) => return WebApiError::from(caller_error).into_response(),
@@ -383,7 +412,10 @@ async fn check_other_session(
             .is_some_and(|id| id == verified.session);
         if request.method() == Method::DELETE
             && own
-            && !matches!(verified.method.as_str(), "cli_sign_in" | "agent_sign_in")
+            && !matches!(
+                verified.method.as_str(),
+                "cli_sign_in" | "agent_sign_in" | "personal_token"
+            )
         {
             return next.run(request).await;
         }

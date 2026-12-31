@@ -1,5 +1,7 @@
 //! Accounts, sign-in, sessions, tokens and the OAuth server.
 
+use std::sync::Arc;
+
 pub use account_mail::*;
 pub use account_store::*;
 pub use bot_check::*;
@@ -47,6 +49,17 @@ pub use domain::{
         cancel_waiting_operator_acts_in, find_operator_act, finish_export, list_operator_acts,
         mark_close_mailed, operator_act_actors_in, operator_act_reasons_in, read_account_export_in,
         record_export, resolve_account_target, start_account_close,
+    },
+    operator_message::{
+        MessageCounts, MessageLease, MessageRecipient, MessageRecipientState,
+        OperatorActRecipientRow, StartMessageInput, claim_operator_message,
+        mark_operator_message_recipient, operator_act_recipients, preview_operator_message,
+        release_operator_message, settle_operator_message_recipient, start_operator_message,
+    },
+    operator_org::{
+        FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook,
+        OrgOwnerHookInput, StartOrgOwnerInput, StartedOrgOwner, finish_org_owner,
+        mark_recipient_mailed, org_owner_done_recipients, start_org_owner,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
@@ -144,3 +157,11 @@ mod space_rows_purge;
 mod state;
 mod tenant_rows_purge;
 mod token_verifier;
+
+/// Registers token stopping beside the consumers that receive its emitted events.
+pub fn personal_token_consumer(
+    log: lorebay_core::EventLog,
+    clock: Arc<dyn lorebay_types::Clock>,
+) -> Arc<dyn lorebay_core::ChangeConsumer> {
+    domain::personal_token_lifecycle::consumer(log, clock)
+}

@@ -104,6 +104,7 @@ pub async fn submit_person_request_with_space(
 ) -> Result<(SubmittedPersonRequest, SpaceIdentity), PersonRequestError> {
     let request = submit_person_request(write, caller, source, content).await?;
     let space = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .space_of(&caller.tenant_id, &request.person_request.details.id)
@@ -144,6 +145,7 @@ pub async fn read_person_request_in_namespace_with_space(
                 None
             };
             let rows = PersonRequestRepository::builder()
+                .token_space(caller.token_space())
                 .connection(handle.transaction())
                 .build()
                 .namespace_key(
@@ -270,6 +272,7 @@ pub async fn read_person_request_after_withdrawal(
             CallTarget::Object(TargetKind::Request, request_id),
             async |handle| {
                 if let Some(row) = PersonRequestRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_id(request_id)
@@ -481,6 +484,7 @@ async fn add_approval_details(
     let decider =
         !caller.is_agent() && waits_on.is_some_and(|person| person.id == caller.person_id());
     let Some(row) = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .by_id(&details.id)
@@ -543,7 +547,7 @@ pub(super) fn person_is_party(person: Uuid, row: &person_request::Model) -> bool
 
 /// A private change's decision and withdrawal words go to its parties alone, on every read.
 pub(super) fn withhold_change_words(row: &mut person_request::Model, party: bool) {
-    if party || row.details.is_none() {
+    if party || row.details.is_none() || super::control_knowledge::erase_target(row).is_some() {
         return;
     }
     row.resolution_text = None;
@@ -634,6 +638,7 @@ async fn read_request_in_tenant_mode(
         .await
         .map_err(SpaceAccessError::from)?;
     let row = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .read_in_tenant(&caller.tenant_id, request_id)
@@ -654,6 +659,11 @@ async fn read_request_in_tenant_mode(
     super::space_access::check_active_person(handle, caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
+    if let Some(error) =
+        super::space_access::token_outside_space(handle.transaction(), caller, None).await?
+    {
+        return Err(error.into());
+    }
     if caller.is_agent() && !is_asking_agent(caller, &row) {
         return Err(PersonRequestError::NotFound);
     }
@@ -941,6 +951,7 @@ async fn proposal_snapshots(
                     display_name: entry.display_name,
                     summary: content.and_then(|version| version.summary.clone()),
                     content: content.and_then(|version| version.content.clone()),
+                    file_ids: content.and_then(|version| version.file_ids.clone()),
                     rule: entry.rule,
                 },
             ))
@@ -1045,10 +1056,47 @@ pub(super) async fn persist_batches(
         .insert_many(parents)
         .await?;
     persist_proposal_rows(write, batches).await?;
+    for proposal in batches.iter().flat_map(|batch| &batch.proposals) {
+        super::knowledge_files::place_proposal_files(write.transaction(), proposal)
+            .await
+            .map_err(KnowledgeError::from)?;
+    }
     if let Some(tenant_id) = tenant_id {
         write.queue_arrivals(tenant_id, arrivals);
     }
     Ok(())
+}
+
+pub(super) async fn replay_knowledge_submission(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    id: Uuid,
+) -> Result<SubmittedPersonRequest, KnowledgeError> {
+    let tx = handle.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let child = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .in_tenant_by_id(tenant, id, None)
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    let parent = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&caller.tenant_id, &child.request_id.to_string())
+        .await?
+        .ok_or(KnowledgeError::NotFound)?;
+    project_submissions(
+        (handle, state),
+        caller,
+        &[parent],
+        vec![vec![id.to_string()]],
+        None,
+    )
+    .await
+    .map_err(knowledge_error)?
+    .pop()
+    .ok_or(KnowledgeError::NotFound)
 }
 
 async fn persist_proposal_rows(
@@ -1147,6 +1195,7 @@ async fn held_void_entries(
         return Ok(BTreeSet::new());
     };
     let Some(open) = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .open_task(task)
@@ -1169,6 +1218,7 @@ async fn submission_parents(
     count: usize,
 ) -> Result<Vec<person_request::Model>, PersonRequestError> {
     let requests = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build();
     let existing = if caller.is_agent()
@@ -1223,6 +1273,7 @@ async fn open_batch(
     (id, task_id): (Uuid, Option<Uuid>),
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .locked(space, ItemRef::Id(&id.to_string()))
@@ -1236,6 +1287,7 @@ async fn open_batch(
     if !same_agent {
         if let Some(task_id) = task_id {
             PersonRequestRepository::builder()
+                .token_space(caller.token_space())
                 .connection(write.transaction())
                 .build()
                 .close_batch(task_id)
@@ -1306,13 +1358,17 @@ async fn prepare_batch(
     })
 }
 
+fn parent_space(parent: &person_request::Model) -> Result<Uuid, PersonRequestError> {
+    Ok(parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?)
+}
+
 async fn reserve_parent_number(
     write: &Write<'_>,
     parent: &mut person_request::Model,
 ) -> Result<(bool, i64), PersonRequestError> {
-    let parent_space_id = parent
-        .space_id
-        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+    let parent_space_id = parent_space(parent)?;
     let opened = parent.number == Some(0);
     // The existing counter allocator reserves each parent number before its child identities.
     if opened {
@@ -1425,6 +1481,7 @@ pub(super) async fn person_request_result_mode(
     held_edits: HeldEdits,
 ) -> Result<PersonRequest, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
+        .token_space(caller.and_then(Caller::token_space))
         .connection(handle.transaction())
         .build();
     let row = match space {
@@ -1480,6 +1537,7 @@ async fn project_request_result_mode(
     .ok_or(PersonRequestError::NotFound)?;
     let task = if let Some(task) = row.from_task_id {
         TaskRepository::builder()
+            .token_space(caller.and_then(Caller::token_space))
             .connection(handle.transaction())
             .build()
             .by_id(&task.to_string())
@@ -1572,6 +1630,7 @@ pub(super) fn new_parent(
     now: i64,
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
+        gate: None,
         text_folded: String::new(),
         id: primary_key(),
         tenant_id: require_stored_id(tenant)?,
@@ -1612,6 +1671,8 @@ pub(super) fn new_parent(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         host_kind: None,
         host_target: None,
         host_target_kind: None,
@@ -1697,9 +1758,7 @@ async fn proposed_model(
         erased_by: None,
         erased_at: None,
         tenant_id: parent.tenant_id,
-        space_id: parent
-            .space_id
-            .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?,
+        space_id: parent_space(parent)?,
         request_id: parent.id,
         action: action.to_owned(),
         knowledge_id: entry.id,
@@ -1718,6 +1777,8 @@ async fn proposed_model(
         text_folded: String::new(),
         new_content: changes.content,
         new_rule: changes.rule,
+        attached_file_ids: super::knowledge_files::stored_file_ids(&changes.files.attach),
+        removed_file_ids: super::knowledge_files::stored_file_ids(&changes.files.remove),
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
@@ -1788,6 +1849,7 @@ async fn request_in_space_mode(
     }
     let (observed, _) = tenant_space(handle.transaction(), caller, space).await?;
     let row = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .read(&observed.id.to_string(), item)
@@ -1865,9 +1927,7 @@ async fn proposal_content(
 ) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
     match content {
         PersonRequestContent::Create { entry: input, .. } => {
-            let space_id = parent
-                .space_id
-                .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+            let space_id = parent_space(parent)?;
             ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
             let derived = stored_derived_display_name(
                 &input.path,
@@ -1895,8 +1955,14 @@ async fn proposal_content(
             Ok(("create", entry, changes))
         }
         PersonRequestContent::Change {
-            target, changes, ..
-        } => Ok(("change", target_entry(&target.target, entries)?, changes)),
+            target,
+            mut changes,
+            ..
+        } => {
+            let entry = target_entry(&target.target, entries)?;
+            super::knowledge_files::resolve_kept_files(transaction, &entry, &mut changes).await?;
+            Ok(("change", entry, changes))
+        }
         PersonRequestContent::Delete { target, .. } => Ok((
             "delete",
             target_entry(&target.target, entries)?,
@@ -1906,6 +1972,7 @@ async fn proposal_content(
                 summary: None,
                 content: None,
                 rule: None,
+                files: Default::default(),
             },
         )),
     }

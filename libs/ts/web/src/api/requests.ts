@@ -2,8 +2,11 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestClosedGoalChange,
   requestGoalChange,
+  requestGoalProposal,
   requestKnowledgeReview,
+  stepUpEdit,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -28,6 +31,7 @@ const empty = z.strictObject({});
 
 const history = z
   .object({
+    id,
     deadline: time,
     server_time: time,
   })
@@ -176,7 +180,7 @@ const descriptor = z.object({
 });
 const operations = {
   answer_request: version,
-  approve_request: version,
+  approve_request: version.extend({ preview: z.string().optional() }),
   decline_request: version,
   accept_task: task,
   return_task: task,
@@ -271,6 +275,17 @@ export const asker = z.discriminatedUnion("kind", [
     vendor: vendor.optional(),
   }),
 ]);
+const handOff = z.object({
+  kind: z.enum(["hand_off", "reassigned", "passed_on"]),
+  from: member.nullable(),
+  to: member.nullable(),
+  by: member.nullable(),
+  reason: z.string(),
+  reason_code: z.string().nullish(),
+  reason_values: z.record(z.string(), z.unknown()).nullish(),
+  at: time,
+  not_me: previewOnly.nullable(),
+});
 const takenBackDecisions = z
   .array(z.object({ id, outcome: z.string(), voided_by: named }))
   .optional();
@@ -280,7 +295,7 @@ const row = ref.extend({
   short_link: z.string().nullable().default(null),
   space: space.nullable(),
   asker,
-  waits_on: named.nullable(),
+  waits_on: member.nullable(),
   target: z
     .object({
       id: z.string().min(1),
@@ -312,17 +327,7 @@ const row = ref.extend({
   acknowledged: z
     .object({ by: time, relayed: z.boolean(), not_me: previewOnly.nullable() })
     .nullable(),
-  hand_offs: z.array(
-    z.object({
-      kind: z.enum(["hand_off", "reassigned", "passed_on"]),
-      from: named.nullable(),
-      to: named.nullable(),
-      by: named.nullable(),
-      reason: z.string(),
-      at: time,
-      not_me: previewOnly.nullable(),
-    }),
-  ),
+  hand_offs: z.array(handOff),
   held_space_detail: z.string().nullable(),
   receipts: z.object({
     picked_up_at: time.nullable(),
@@ -557,7 +562,12 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, requestGoalChange]),
+          z.union([
+            requestKnowledgeReview,
+            requestGoalChange,
+            requestClosedGoalChange,
+            requestGoalProposal,
+          ]),
         ),
       }),
       words,
@@ -611,8 +621,8 @@ const requestTarget = z.object({
   version: positive.nullable(),
 });
 const requestAssignment = z.object({
-  from: personRef.nullable(),
-  to: personRef.nullable(),
+  from: member.nullable(),
+  to: member.nullable(),
   cause: z.string(),
   at: time,
 });
@@ -632,6 +642,7 @@ const stepUpDecision = requestDecision.extend({
 const requestStepUp = z.object({
   decisions: z.array(stepUpDecision),
   opener: stepUpOpener.nullable(),
+  edit: stepUpEdit.nullish(),
 });
 
 const requestKnowledgeProposal = z.object({
@@ -743,7 +754,7 @@ export const requestDetail = z.object({
   requester_agent_id: z.string().nullable(),
   requester_agent_name: z.string().nullable(),
   asker: asker.optional(),
-  waits_on: personRef.nullable(),
+  waits_on: member.nullable(),
   created_at: time,
   target: requestTarget.nullable(),
   words: detailWords,
@@ -779,6 +790,7 @@ export const requestDetail = z.object({
   decided_at: time.nullable(),
   proposals: z.array(requestKnowledgeProposal),
   assignments: z.array(requestAssignment),
+  hand_offs: z.array(handOff).optional(),
 });
 
 export type PersonRequestDetail = z.output<typeof requestDetail>;
@@ -816,13 +828,21 @@ export const openPersonRequest = {
 export const createStepUp = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/step-ups",
-  input: z.discriminatedUnion("decision", [
+  input: z.union([
     z.object({
       namespace: z.string().min(1),
       request: z.string().min(1),
       decision: z.literal("approve"),
       proposal: z.string().min(1),
       hash: z.string().min(1),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      version: z.int().positive(),
+      edit_hash: z.string().min(1).optional(),
       password: z.string().min(1).optional(),
     }),
     z.object({

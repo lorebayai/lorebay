@@ -11,15 +11,16 @@ use uuid::Uuid;
 
 use crate::entity::{
     account_email_change as email_change, account_link, agent_sign_in,
-    device_sign_in_request as device_req, hand_off, oauth_code, person_sign_in,
+    device_sign_in_request as device_req, hand_off, oauth_code, person_sign_in, personal_token,
     refresh_token_history as refresh_history, session, setup_link, setup_link_confirm,
 };
 
 const RESTORED: &str = "restored";
+const RESTORED_TOKEN_REASON: &str = "Lorebay was put back to an earlier time";
 // Keeps OR expressions well below SQLite's expression-tree depth limit of 1,000.
 const ACCOUNT_LINK_DELETE_CHUNK: usize = 100;
 
-/// Ends every live sign-in, token history, device request, code and unused link in bounded writes.
+/// Ends every live sign-in, personal token, token history, device request, code and unused link in bounded writes.
 pub async fn release_credentials(
     db: &Database,
     hold_id: Uuid,
@@ -64,6 +65,7 @@ pub async fn release_credentials(
     end!(session);
     end!(person_sign_in);
     end!(agent_sign_in);
+    end_personal_tokens(db, hold_id, now, batch).await?;
     expire!(setup_link_confirm);
     expire!(setup_link);
     delete_account_links(db, hold_id, batch).await?;
@@ -130,6 +132,43 @@ where
             .col_expr(reason, RESTORED.into())
             .filter(id.is_in(ids))
             .filter(ended_at.is_null())
+            .exec(tx)
+            .await?
+            .rows_affected)
+    })
+    .await
+}
+
+async fn end_personal_tokens(
+    db: &Database,
+    hold_id: Uuid,
+    now: DateTimeWithTimeZone,
+    batch: u64,
+) -> Result<(), ReleaseError> {
+    use personal_token::{Column as C, Entity as E};
+    run_batches(db, hold_id, async move |tx| {
+        let ids: Vec<Uuid> = E::find()
+            .select_only()
+            .column(C::Id)
+            .filter(C::EndedAt.is_null())
+            .filter(C::ExpiresAt.gt(now))
+            .order_by_asc(C::ExpiresAt)
+            .order_by_asc(C::Id)
+            .limit(batch)
+            .into_tuple()
+            .all(tx)
+            .await?;
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        Ok(E::update_many()
+            .col_expr(C::EndedAt, now.into())
+            .col_expr(C::UpdatedAt, now.into())
+            .col_expr(C::EndState, "stopped".into())
+            .col_expr(C::ReasonCode, RESTORED.into())
+            .col_expr(C::ReasonName, RESTORED_TOKEN_REASON.into())
+            .filter(C::Id.is_in(ids))
+            .filter(C::EndedAt.is_null())
             .exec(tx)
             .await?
             .rows_affected)

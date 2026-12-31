@@ -6,7 +6,7 @@ use rmcp::transport::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use url::Url;
 
-use lorebay_core::{FileStreams, LibraryState};
+use lorebay_core::{FileStreams, LibraryState, RequestSizes};
 use lorebay_database::Database;
 use lorebay_types::{Bases, Parts, Released};
 
@@ -16,6 +16,7 @@ use crate::{McpServer, McpTool, Settings, transport};
 /// What the MCP routes' handlers share: Core's state, the built transport and the bases an address needs.
 #[derive(Clone)]
 pub struct McpState {
+    pub(crate) body_limit: usize,
     pub(crate) database: Database,
     pub(crate) library: LibraryState,
     pub(crate) tools: Arc<ToolRegistry>,
@@ -37,7 +38,7 @@ impl fmt::Debug for McpState {
     }
 }
 
-/// Fails when Bases, Database, FileStreams, LibraryState or Released is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
+/// Fails when Bases, Database, FileStreams, LibraryState, Released or RequestSizes is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
 pub fn state(parts: &Parts) -> Result<McpState> {
     let library = parts
         .get::<LibraryState>()
@@ -47,14 +48,19 @@ pub fn state(parts: &Parts) -> Result<McpState> {
     let numbers = parts.get::<Settings>().unwrap_or_default();
     let tools = Arc::new(ToolRegistry::new(host_tools, library.settings(), numbers)?);
     let streams = parts.get::<FileStreams>().context("missing FileStreams")?;
+    let body_limit = parts
+        .get::<RequestSizes>()
+        .context("missing RequestSizes")?
+        .mcp;
     let transport = transport(
         &library,
         streams,
         tools.clone(),
         released,
-        REQUEST_CARD_DISPLAY_NAME,
+        (REQUEST_CARD_DISPLAY_NAME, body_limit),
     )?;
     Ok(McpState {
+        body_limit,
         database: parts.get::<Database>().context("missing Database")?,
         library,
         tools,

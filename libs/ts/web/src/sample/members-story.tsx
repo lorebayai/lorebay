@@ -2142,6 +2142,7 @@ export function OrgMembersStory({
     setDemoState("default");
   };
   const privateRolePreview = state === "host-role-private";
+  const threeLineRolePreview = state === "host-role-three-lines";
   const listsCoreRoleIds = state === "host-role-core-ids";
   const resumedPreview = state === "role-resumed-changed-preview";
   const offersHostRole =
@@ -2149,6 +2150,7 @@ export function OrgMembersStory({
     state === "host-role-lift" ||
     state === "host-role-filter" ||
     privateRolePreview ||
+    threeLineRolePreview ||
     listsCoreRoleIds ||
     resumedPreview;
   const orgRoles: readonly HostRole[] =
@@ -2458,7 +2460,7 @@ export function OrgMembersStory({
       person: { id: target.personId, role },
     });
   };
-  function readerChange(privateOnly: boolean) {
+  function readerChange(privateOnly: boolean, threeLines = false) {
     const preview: RoleChangeEffect[] = [];
     if (!privateOnly) {
       preview.push(
@@ -2501,8 +2503,13 @@ export function OrgMembersStory({
     return {
       applied: false,
       preview,
-      access: ["Takes away: writing and deciding in spaces."],
-      hostLines: ["They leave the Weekly digest list."],
+      hostLines: threeLines
+        ? [
+            "They leave the Weekly digest list.",
+            "They lose access to the quarterly forecast report.",
+            "Their scheduled summary email stops.",
+          ]
+        : ["They leave the Weekly digest list."],
     };
   }
   function liftReaderChange() {
@@ -2550,7 +2557,9 @@ export function OrgMembersStory({
     }
     if (!confirm) {
       if (roleId === readerRole.id) {
-        return Promise.resolve(readerChange(privateRolePreview));
+        return Promise.resolve(
+          readerChange(privateRolePreview, threeLineRolePreview),
+        );
       }
       if (hostRoles[target.personId] === readerRole.id) {
         return Promise.resolve(liftReaderChange());

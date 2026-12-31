@@ -5,14 +5,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Json;
+use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::{Method, StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
-    CustomResult, ErrorCode, Implementation, ListResourcesResult, ListToolsResult,
-    PaginatedRequestParams, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
-    ServerCapabilities, ServerConfig,
+    CustomResult, ErrorCode, Implementation, InitializeRequestParams, InitializeResult,
+    ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -37,6 +38,7 @@ use arguments::Arguments;
 use error::{ToolError, agent_only, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 use request_card::ReadMode;
+use request_forms::Shows;
 
 pub use address::verify_call;
 pub use capacity::*;
@@ -97,6 +99,24 @@ impl ServerHandler for McpServer {
         Cow::Borrowed(SUPPORTED_VERSIONS)
     }
 
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, ErrorData> {
+        context.peer.set_peer_info(request.clone());
+        let result = self.negotiate_initialize(&request)?;
+        if upgrades_to_newest(&request)
+            && let Some(upgrade) = context
+                .extensions
+                .get::<Parts>()
+                .and_then(|parts| parts.extensions.get::<UpgradeAnswer>())
+        {
+            upgrade.0.store(true, Ordering::Relaxed);
+        }
+        Ok(result)
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -143,10 +163,6 @@ impl ServerHandler for McpServer {
         }
         mark_private_response(tool.definition.name.as_ref(), &context);
         let read_mode = ReadMode::for_call(&request.name, &context.meta);
-        let skip_arrivals = matches!(
-            tool.definition.name.as_ref(),
-            "join_space" | "join_org" | "list_arrivals"
-        );
         let skip_part5 = matches!(
             tool.definition.name.as_ref(),
             "join_space" | "join_org" | "get_session_start" | "create_space"
@@ -164,12 +180,15 @@ impl ServerHandler for McpServer {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let call_context = (&context, &mut target, read_mode);
-        let mut result = match self
+        let response = match self
             .run_with_timeout(tool, &mut caller, request, call_context)
             .await
         {
             Ok(result) => result,
             Err(result) => return Ok(result.into()),
+        };
+        let CallToolResponse::Complete(mut result) = response else {
+            return Ok(response);
         };
         if tool_origin(tool) != ToolOrigin::HostExtension {
             times::convert_result(&mut result);
@@ -180,7 +199,7 @@ impl ServerHandler for McpServer {
         let result = self
             .attach_tool_extras(
                 (tool, &caller, &context),
-                (target.as_ref(), explicit_agent.as_deref(), skip_arrivals),
+                (target.as_ref(), explicit_agent.as_deref()),
                 result,
             )
             .await?;
@@ -235,13 +254,13 @@ impl McpServer {
     async fn attach_tool_extras(
         &self,
         (tool, caller, context): (&RegisteredTool, &Caller, &RequestContext<RoleServer>),
-        (target, explicit_agent, skip_arrivals): (
-            Option<&catalog::OwnedCallTarget>,
-            Option<&str>,
-            bool,
-        ),
+        (target, explicit_agent): (Option<&catalog::OwnedCallTarget>, Option<&str>),
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
+        let skip_arrivals = matches!(
+            tool.definition.name.as_ref(),
+            "join_space" | "join_org" | "list_arrivals"
+        );
         let is_private_replay = matches!(
             tool.definition.name.as_ref(),
             "set_personal_context" | "propose_personal_context"
@@ -303,7 +322,7 @@ impl McpServer {
             &mut Option<catalog::OwnedCallTarget>,
             ReadMode,
         ),
-    ) -> Result<CallToolResult, CallToolResult> {
+    ) -> Result<CallToolResponse, CallToolResult> {
         let offer_hint = context
             .extensions
             .get::<Parts>()
@@ -316,7 +335,17 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::to_owned);
         match self
-            .run(tool, caller, request, (target, offer_hint, read_mode))
+            .run(
+                tool,
+                caller,
+                request,
+                (
+                    target,
+                    offer_hint,
+                    read_mode,
+                    Shows::for_call(&context.meta),
+                ),
+            )
             .await
         {
             Ok(result) => Ok(result),
@@ -338,7 +367,7 @@ impl McpServer {
                 if timed_out {
                     Err(error.into_result())
                 } else {
-                    Ok(error.into_result())
+                    Ok(error.into_result().into())
                 }
             }
         }
@@ -481,12 +510,13 @@ impl McpServer {
         tool: &RegisteredTool,
         caller: &mut Caller,
         request: CallToolRequestParams,
-        (target, offer_hint, read_mode): (
+        (target, offer_hint, read_mode, shows): (
             &mut Option<catalog::OwnedCallTarget>,
             Option<&TaskPluginOfferHint>,
             ReadMode,
+            Shows,
         ),
-    ) -> Result<CallToolResult, ToolError> {
+    ) -> Result<CallToolResponse, ToolError> {
         let named = self.tools.unknown_fields_named();
         let (agent, session) = selectors(tool, (caller, named), request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
@@ -501,6 +531,11 @@ impl McpServer {
             *caller = self
                 .selected_caller(caller, &request, (agent, session))
                 .await?;
+        }
+        if request.request_state.is_some() || request.input_responses.is_some() {
+            return self
+                .retry_selected(caller, &request, (target, session))
+                .await;
         }
         if read_mode == ReadMode::Ordinary
             && !matches!(
@@ -528,7 +563,7 @@ impl McpServer {
             }
             say_ids(result, &name, session.as_deref(), caller);
         }
-        match result {
+        let result = match result {
             Ok(result) => match notice {
                 Some(notice) => Ok(with_departure_notice(result, notice)),
                 None => Ok(result),
@@ -539,7 +574,34 @@ impl McpServer {
                 Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
                 None => Err(error),
             },
+        }?;
+        request_forms::offer(&self.state, caller, &name, result, shows).await
+    }
+
+    async fn retry_selected(
+        &self,
+        caller: &Caller,
+        request: &CallToolRequestParams,
+        (target, session): (&mut Option<catalog::OwnedCallTarget>, Option<&str>),
+    ) -> Result<CallToolResponse, ToolError> {
+        let mut response = request_forms::retry(&self.state, caller, request).await?;
+        if let CallToolResponse::Complete(result) = &mut response {
+            if target.is_none()
+                && let Some(space) = result
+                    .structured_content
+                    .as_ref()
+                    .and_then(|body| body.get("space"))
+                    .and_then(|space| space.get("id"))
+                    .and_then(Value::as_str)
+            {
+                *target = Some(catalog::OwnedCallTarget::Space(space.to_owned()));
+            }
+            if session.is_none() {
+                omit_answer_session(result);
+            }
+            say_ids(result, request.name.as_ref(), session, caller);
         }
+        Ok(response)
     }
 
     async fn resolve_tool_space(
@@ -1002,7 +1064,7 @@ fn transport(
     streams: FileStreams,
     tools: Arc<ToolRegistry>,
     released: Released,
-    display_name: &str,
+    (display_name, body_limit): (&str, usize),
 ) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
     let url = Url::parse(&state.settings().public_url)?;
     let origin = format!(
@@ -1012,9 +1074,6 @@ fn transport(
         url.port_or_known_default()
             .context("public_url must have a port")?
     );
-    // JSON can escape each byte of inline content in six bytes; the other arguments have their own allowance.
-    let inline_upload = state.settings().core.files.inline_upload as usize;
-    let body_limit = 6 * inline_upload + 64 * 1024;
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -1052,8 +1111,10 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     }
     let timeout = PoolTimeout::default();
     let private_response = PrivateResponse::default();
+    let upgrade = UpgradeAnswer::default();
     request.extensions_mut().insert(timeout.clone());
     request.extensions_mut().insert(private_response.clone());
+    request.extensions_mut().insert(upgrade.clone());
     let refused = Arc::new(AtomicBool::new(false));
     if request.method() == Method::POST {
         let (parts, body) = request.into_parts();
@@ -1077,12 +1138,85 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
                 header::HeaderValue::from_static("private, no-store"),
             );
         }
+        if upgrade.0.load(Ordering::Relaxed) {
+            return upgrade_answer(response, state.body_limit).await;
+        }
         response
     }
 }
 
+fn upgrades_to_newest(request: &InitializeRequestParams) -> bool {
+    if request.client_info.name != "codex-mcp-client"
+        || !request
+            .capabilities
+            .elicitation
+            .as_ref()
+            .is_some_and(|elicitation| elicitation.form.is_some())
+        || !request
+            .client_info
+            .version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+    {
+        return false;
+    }
+    let Ok(parts) = request
+        .client_info
+        .version
+        .split('.')
+        .map(str::parse::<u64>)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let Ok(version): Result<[u64; 3], _> = parts.try_into() else {
+        return false;
+    };
+    // Legacy MCP has no fall-forward; Codex's rmcp client switches to per-request metadata on this answer.
+    version >= [0, 180, 0]
+}
+
+async fn upgrade_answer(response: Response, body_limit: usize) -> Response {
+    if response.status() != StatusCode::OK
+        || !response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"))
+            })
+    {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(bytes) = to_bytes(body, body_limit).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if let Ok(mut body) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(result) = body
+            .as_object_mut()
+            .and_then(|body| body.get_mut("result"))
+            .and_then(Value::as_object_mut)
+    {
+        result.insert(
+            "protocolVersion".to_owned(),
+            json!(ProtocolVersion::V_2026_07_28),
+        );
+        result.remove("instructions");
+        parts.headers.remove(header::CONTENT_LENGTH);
+        return Response::from_parts(parts, Body::from(body.to_string()));
+    }
+    Response::from_parts(parts, Body::from(bytes))
+}
+
 #[derive(Clone, Default)]
 struct PrivateResponse(Arc<AtomicBool>);
+
+#[derive(Clone, Default)]
+struct UpgradeAnswer(Arc<AtomicBool>);
 
 #[derive(Clone, Default)]
 struct PoolTimeout(Arc<AtomicBool>, Arc<Mutex<Option<String>>>);
@@ -1098,6 +1232,7 @@ mod messages;
 mod registry;
 mod request_body;
 mod request_card;
+mod request_forms;
 mod routes;
 mod state;
 mod times;

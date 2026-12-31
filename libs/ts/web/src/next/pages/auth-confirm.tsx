@@ -83,21 +83,26 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
     );
   }
   if (!hostedSignUpLink(kind.data, discovery)) {
-    const profileHref = releasedEntryAddress("settings_profile", released);
-    const continueHref = access.viewer
-      ? profileHref
-      : releasedEntryAddress(
+    const emailChange = kind.data === "email_change";
+    const profileHref = emailChange
+      ? releasedEntryAddress("settings_profile", released)
+      : undefined;
+    const signInTarget = emailChange
+      ? releasedEntryAddress(
           "sign_in",
           released,
           profileHref ? new URL(profileHref).pathname : undefined,
-        );
+        )
+      : kind.data === "recovery"
+        ? signInHref
+        : undefined;
     return wrap(
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
         newLinkHref={kind.data === "recovery" ? forgotPassword : signInHref}
-        signInHref={kind.data === "recovery" ? signInHref : undefined}
-        continueHref={kind.data === "email_change" ? continueHref : undefined}
+        signInHref={signInTarget}
+        profileHref={profileHref}
       />,
     );
   }

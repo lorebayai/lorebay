@@ -49,7 +49,7 @@ import {
   SignUpView,
   type SignUpDraft,
 } from "../views/account/accounts/sign-up/sign-up-view";
-import { SecurityStory } from "./account-story";
+import { SecurityStory, StoryLanguageProvider } from "./account-story";
 import {
   WaysInFreshMembers,
   waysInIdentity,
@@ -974,7 +974,13 @@ function WaysInScenario({
           />
         );
       case "sign-up:email-changed-one":
-        return <EmailChangeConfirmedView />;
+        return (
+          <EmailChangeConfirmedView
+            confirmBoth
+            continueHref={routePath("settings_profile")}
+            signedIn
+          />
+        );
       case "new-password:saved":
         return (
           <PasswordSavedView
@@ -1177,7 +1183,7 @@ function WaysInScenario({
   }
 
   return (
-    <>
+    <StoryLanguageProvider>
       <div ref={arrival}>{current()}</div>
       <details className={styles.preview}>
         <summary>Preview controls</summary>
@@ -1273,7 +1279,7 @@ function WaysInScenario({
           </Button>
         </div>
       </details>
-    </>
+    </StoryLanguageProvider>
   );
 }
 

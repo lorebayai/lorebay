@@ -149,23 +149,6 @@ function targetTermsText(
   return includeMetric ? `${metric}: ${terms}` : terms;
 }
 
-function determiningFinding(check: GoalReadCheck) {
-  if (check.state === "not_checked") return undefined;
-  return check.findings.find((f) => {
-    if (f.wording_version !== check.wording_version || !f.sets_state) {
-      return false;
-    }
-    if (check.state === "failed") return f.verdict === "failed";
-    if (check.state === "passed") {
-      return f.verdict === "passed" && f.independent && hasEvidence(f);
-    }
-    if (check.state === "claimed_pass") {
-      return f.verdict === "passed" && !f.independent && hasEvidence(f);
-    }
-    return false;
-  });
-}
-
 export function projectGoalClaimText(goal: GoalRead): string | undefined {
   if (goal.confirmation && "label" in goal.confirmation) {
     return goal.confirmation.label;
@@ -346,7 +329,7 @@ export function projectGoalChecks(
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
   return goal.checks.map((check) => {
-    const setter = determiningFinding(check);
+    const setter = check.findings.find((f) => f.id === check.state_finding);
     const others = check.findings.filter((f) => f !== setter);
     const ev = setter?.evidence;
     const liveFile = ev?.file && !ev.file.removed ? ev.file : null;

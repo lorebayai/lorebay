@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
@@ -11,7 +12,7 @@ use super::{
     GoalFindingSource, GoalInPlace, GoalReading,
 };
 use crate::domain::agent_file_stores::file_scopes;
-use crate::domain::agent_names::{agent_name, agent_names_for};
+use crate::domain::agent_names::{agent_name, agent_names_for, qualified_token_name};
 use crate::domain::file_gone::{erased_values_with_by, gone_line};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -43,6 +44,7 @@ pub(super) enum Absence {
 }
 
 /// A goal's findings, with what their checks and words need.
+#[derive(Clone, Debug)]
 pub(super) struct Board {
     /// The last finding of each check on each wording.
     latest: Vec<space_goal_finding::Model>,
@@ -58,6 +60,7 @@ pub(super) struct Board {
     owner: Uuid,
     space: String,
     today: NaiveDate,
+    as_of: Option<DateTime<FixedOffset>>,
 }
 
 impl Board {
@@ -70,9 +73,14 @@ impl Board {
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
-        let latest = repository.latest_by_wording(row.id).await?;
+        let bounds = super::periods::finding_bounds(tx, &[row.id], state.read_time()).await?;
+        let bound = bounds.get(&row.id).copied();
+        let latest = repository.latest_by_wording(row.id, bound).await?;
         let shown = state.settings().core.check_findings_shown;
-        let recent = repository.recent(row.id, version, shown).await?;
+        let mut recent = repository.recent(row.id, version, shown).await?;
+        recent.retain(|r| {
+            bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at))
+        });
         let ids: Vec<_> = latest
             .iter()
             .filter_map(|finding| finding.state_finding_id)
@@ -120,7 +128,60 @@ impl Board {
             owner: row.owner_person_id,
             space: space_name.to_owned(),
             today: state.read_time().date_naive(),
+            as_of: None,
         })
+    }
+
+    pub(super) fn at(
+        &self,
+        rows: &[space_goal_finding::Model],
+        (from, at): (Option<DateTime<FixedOffset>>, DateTime<FixedOffset>),
+        version: i64,
+        shown: usize,
+    ) -> Self {
+        let mut board = self.clone();
+        let rows = rows
+            .iter()
+            .filter(|r| {
+                from.is_none_or(|from| r.created_at >= from)
+                    && r.created_at <= at
+                    && r.wording_version <= version
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut latest = HashMap::new();
+        for row in &rows {
+            let key = (row.check_id, row.wording_version);
+            let previous: &mut space_goal_finding::Model =
+                latest.entry(key).or_insert_with(|| row.clone());
+            if row.number > previous.number {
+                *previous = row.clone();
+            }
+        }
+        board.latest = latest.into_values().collect();
+        board.setters = rows.iter().map(|r| (r.id, r.clone())).collect();
+        board.recent = rows
+            .iter()
+            .filter(|row| {
+                !rows.iter().any(|next| {
+                    next.check_id == row.check_id
+                        && next.number == row.number + 1
+                        && next.failures > 1
+                })
+            })
+            .cloned()
+            .collect();
+        board.recent.sort_by_key(|r| Reverse(r.number));
+        let mut counts = HashMap::new();
+        board.recent.retain(|r| {
+            let n = counts.entry(r.check_id).or_insert(0);
+            *n += 1;
+            *n <= shown
+        });
+        board.absent.clear();
+        board.today = at.date_naive();
+        board.as_of = Some(at);
+        board
     }
 
     /// Renames loaded agents for `reader_person`, adding another person's name.
@@ -156,6 +217,41 @@ impl Board {
         self.latest.iter().find(|finding| {
             finding.check_id == row.check_id && finding.wording_version == row.wording_version
         })
+    }
+
+    fn finding_evidence_by(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+        source: &GoalFindingSource,
+    ) -> Result<PersonRef, GoalError> {
+        let evidence_by = row
+            .evidence_agent_id
+            .map(|id| {
+                self.agent(id)
+                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
+            })
+            .transpose()?
+            .unwrap_or_else(|| source.by.clone());
+        Ok(
+            if let Some((id, (name, person_id))) = row.evidence_token_id.zip(
+                row.evidence_token_name
+                    .as_deref()
+                    .zip(row.evidence_token_person_id),
+            ) {
+                PersonRef::builder()
+                    .id(id)
+                    .name(qualified_token_name(name, &person(names, person_id)?.name))
+                    .build()
+            } else if let Some(token) = &source.token {
+                PersonRef::builder()
+                    .id(token.id)
+                    .name(qualified_token_name(&token.name, &source.by.name))
+                    .build()
+            } else {
+                evidence_by
+            },
+        )
     }
 
     /// Every finding whose author the board may name.
@@ -197,16 +293,17 @@ impl Board {
             .decider_person_id
             .map(|named| self.decider(named, names))
             .transpose()?;
-        check.state_line = match current.filter(|finding| finding.state != NOT_CHECKED) {
-            Some(finding) => {
-                let setter = self.setter(finding)?;
+        let setter = self.setter_of(row)?;
+        check.state_finding = setter.map(|finding| finding.id);
+        check.state_line = match setter {
+            Some(setter) => {
                 let author = self.author(setter, names)?;
                 let checker = self.checker(setter, names)?;
                 state_words(
                     setter,
                     self.worded(setter)?,
                     (&author, &checker),
-                    self.evidence_agent_name(setter)?,
+                    self.evidence_name(setter, names)?.as_deref(),
                 )?
             }
             None => match &check.reset {
@@ -218,17 +315,31 @@ impl Board {
             .recent
             .iter()
             .filter(on)
+            .chain(
+                setter.filter(|setter| !self.recent.iter().any(|finding| finding.id == setter.id)),
+            )
             .map(|finding| self.finding(finding, names))
             .collect::<Result<_, _>>()?;
         Ok(())
     }
 
-    fn evidence_agent_name(
+    fn evidence_name(
         &self,
         row: &space_goal_finding::Model,
-    ) -> Result<Option<&str>, GoalError> {
+        names: &Names,
+    ) -> Result<Option<String>, GoalError> {
+        if let Some((token, person_id)) = row
+            .evidence_token_name
+            .as_deref()
+            .zip(row.evidence_token_person_id)
+        {
+            return Ok(Some(qualified_token_name(
+                token,
+                &person(names, person_id)?.name,
+            )));
+        }
         row.evidence_agent_id
-            .map(|id| self.agent(id).map(|agent| agent.name.as_str()))
+            .map(|id| self.agent(id).map(|agent| agent.name.clone()))
             .transpose()
     }
 
@@ -242,25 +353,23 @@ impl Board {
             Some(id) => {
                 let agent = self.agent(id)?;
                 GoalFindingSource {
+                    token: None,
                     by: PersonRef::builder().id(id).name(agent.name.clone()).build(),
                     vendor: (!agent.vendor.is_empty()).then(|| agent.vendor.clone()),
                     sponsor: Some(attributed),
                 }
             }
             None => GoalFindingSource {
+                token: row
+                    .token_id
+                    .zip(row.token_name.as_ref())
+                    .map(|(id, name)| PersonRef::builder().id(id).name(name.clone()).build()),
                 by: attributed,
                 vendor: None,
                 sponsor: None,
             },
         };
-        let evidence_by = row
-            .evidence_agent_id
-            .map(|id| {
-                self.agent(id)
-                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
-            })
-            .transpose()?
-            .unwrap_or_else(|| source.by.clone());
+        let evidence_by = self.finding_evidence_by(row, names, &source)?;
         let file = row
             .evidence_file_id
             .and_then(|id| self.evidence_files.get(&id).cloned());
@@ -302,7 +411,7 @@ impl Board {
     ) -> Result<String, GoalError> {
         let mut words = if let Some(since) = row.failing_since.filter(|_| row.failures > 1) {
             let since = since.to_utc().date_naive();
-            let format = if (self.today - since).num_days() < WEEKDAY_DAYS {
+            let format = if self.as_of.is_none() && (self.today - since).num_days() < WEEKDAY_DAYS {
                 "%a"
             } else {
                 "%b %-d"
@@ -344,7 +453,7 @@ impl Board {
                 row,
                 worded,
                 (&author, &self.checker(row, names)?),
-                self.evidence_agent_name(row)?,
+                self.evidence_name(row, names)?.as_deref(),
             )?
         })
     }
@@ -367,7 +476,13 @@ impl Board {
     ) -> Result<String, GoalError> {
         Ok(match finding.agent_id {
             Some(id) => self.agent(id)?.name.clone(),
-            None => person(names, finding.person_id)?.name,
+            None => {
+                let person = person(names, finding.person_id)?.name;
+                finding.token_name.as_deref().map_or_else(
+                    || person.clone(),
+                    |token| qualified_token_name(token, &person),
+                )
+            }
         })
     }
 
@@ -379,7 +494,13 @@ impl Board {
     ) -> Result<String, GoalError> {
         Ok(match finding.agent_id {
             Some(id) => self.agent(id)?.label(),
-            None => person(names, finding.person_id)?.name,
+            None => {
+                let person = person(names, finding.person_id)?.name;
+                finding.token_name.as_deref().map_or_else(
+                    || person.clone(),
+                    |token| qualified_token_name(token, &person),
+                )
+            }
         })
     }
 
@@ -488,7 +609,8 @@ pub(super) fn advance(
         counts
             && previous.sets_state
             && previous.verdict == FAILED
-            && (previous.agent_id, previous.person_id) == (row.agent_id, row.person_id)
+            && (previous.agent_id, previous.person_id, previous.token_id)
+                == (row.agent_id, row.person_id, row.token_id)
     });
     row.failures = if counts {
         run.map_or(0, |run| run.failures) + 1

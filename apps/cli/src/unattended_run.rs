@@ -62,7 +62,7 @@ pub(crate) fn ended() -> Failure {
 
 pub(crate) async fn sign_in(value: &OsStr) -> Result<AgentShell> {
     let (client_id, credential) = split_credential(value)?;
-    let server = run_server()?;
+    let server = run_server(RUN_CREDENTIAL_ENV)?;
     let http = Http::new()?;
     let discovery = http.discover(&server).await.map_err(name_server)?;
     let grant = Grant::builder()
@@ -130,14 +130,14 @@ fn split_credential(value: &OsStr) -> Result<(String, Secret<String>)> {
 }
 
 // A secret set here by mistake would leave in a DNS or proxy request, so this runs before any client exists.
-fn run_server() -> Result<String> {
+pub(crate) fn run_server(beside: &str) -> Result<String> {
     let server = env::var(RUN_SERVER_ENV)
         .ok()
         .filter(|server| !server.trim().is_empty())
         .ok_or_else(|| {
             Failure::local(
                 CLI_USAGE,
-                "Set LOREBAY_SERVER to the server's address, beside LOREBAY_RUN_CREDENTIAL.",
+                format!("Set LOREBAY_SERVER to the server's address, beside {beside}."),
             )
         })?;
     match written_url(&server) {

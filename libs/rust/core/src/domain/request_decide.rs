@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
+use super::control_knowledge::keep_erase_receipt;
 use super::control_operations::{
     self, ControlOperation, ControlRequest, OwnSubject, Prepared, Verdict,
 };
@@ -37,6 +38,7 @@ use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
+use super::request_forms::{FormAnswer, FormOutcome};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_reads::conceals_request_details;
 use super::request_relays::{
@@ -96,6 +98,14 @@ pub struct RequestAnswer {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// An approval's `preview`, which only an approval's body carries.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub preview: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -104,6 +114,9 @@ pub struct RequestAnswer {
 pub struct RequestApproval {
     #[builder(default = None)]
     pub version: Option<i64>,
+    /// The confirmation value of the preview the person read; a change is approved only with one.
+    #[builder(default = None)]
+    pub preview: Option<String>,
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
@@ -120,6 +133,10 @@ pub struct RequestDecline {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    /// The ID of the caller's held pick this call was made against; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub held: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -163,6 +180,11 @@ type DecisionInput = (
     Option<space_request_hold::Model>,
     Option<RelayContext>,
 );
+
+enum AnswerSource {
+    Form { note: Option<String> },
+    Relay,
+}
 
 /// A reader's side write. Only a pickup settles a due Not me, so only it locks Knowledge entries.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -272,6 +294,7 @@ pub async fn approve_request(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            preview: input.preview,
             ..RequestAnswer::default()
         },
     )
@@ -297,6 +320,7 @@ pub async fn approve_request_in_namespace(
         RequestAnswer {
             version: input.version,
             quote: input.quote,
+            preview: input.preview,
             ..RequestAnswer::default()
         },
     )
@@ -476,6 +500,7 @@ pub async fn decline_request(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -501,6 +526,7 @@ pub async fn decline_request_in_namespace(
             version: input.version,
             text: input.reason,
             quote: input.quote,
+            held: input.held,
             ..RequestAnswer::default()
         },
     )
@@ -592,6 +618,7 @@ async fn non_web_join_approve(
         let waiting_on = non_web_join_waiting_line(write, caller, parent, target.member_id).await?;
         write.finish_without_record();
         return Ok(ApproveRequestOutcome::Waiting(StepUpWait {
+            review: None,
             waiting_on,
             request_id: Some(parent.id.to_string()),
             proposal_id: None,
@@ -1051,6 +1078,7 @@ pub(super) fn settle_or_take_back_hold_with<'a>(
         hold.deadline_at = ends_at.fixed_offset();
         if hold.state != "held" {
             hold.updated_at = now.fixed_offset();
+            write.mark_mutated();
             RequestHoldRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -2162,6 +2190,11 @@ async fn lock_outside_space(
     check_active_person(write.handle(), caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
+    if let Some(error) =
+        super::space_access::token_outside_space(write.transaction(), caller, None).await?
+    {
+        return Err(error.into());
+    }
     if let Some(kind) = kind
         && operation == WriteOperation::ApproveRequest
         && !caller.is_agent()
@@ -2187,7 +2220,7 @@ async fn decide(
     caller: &Caller,
     target: PersonRequestTarget<'_>,
     operation: WriteOperation,
-    mut input: RequestAnswer,
+    input: RequestAnswer,
 ) -> Result<DecidedRequest, PersonRequestError> {
     let call_target = decision_target(target);
     write
@@ -2195,10 +2228,107 @@ async fn decide(
         .await??;
     validate_answer_shape(caller, operation, &input)?;
     // Boxed awaits keep a debug build's frames small enough for a 2 MiB stack.
-    let (mut row, role) = Box::pin(lock_decision_target(write, caller, target, operation)).await?;
+    let locked = Box::pin(lock_decision_target(write, caller, target, operation)).await?;
+    decide_locked(
+        write,
+        caller,
+        locked,
+        (operation, input),
+        AnswerSource::Relay,
+    )
+    .await
+}
+
+pub(super) async fn decide_in_form(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: Uuid,
+    answer: FormAnswer,
+) -> Result<FormOutcome, PersonRequestError> {
+    let request = request.to_string();
+    let operation = WriteOperation::AnswerRequest;
+    write
+        .begin_operation(
+            caller,
+            operation,
+            CallTarget::Object(TargetKind::Request, &request),
+        )
+        .await??;
+    let (row, role) = Box::pin(lock_decision_target(
+        write,
+        caller,
+        PersonRequestTarget::Id(&request),
+        operation,
+    ))
+    .await?;
+    if row.kind != "question" {
+        return Err(kind_refusal(caller, &row));
+    }
+    let input = RequestAnswer {
+        option: answer.option,
+        text: answer.text,
+        version: answer.version,
+        ..RequestAnswer::default()
+    };
+    let result = Box::pin(decide_locked(
+        write,
+        caller,
+        (row.clone(), role),
+        (operation, input),
+        AnswerSource::Form { note: answer.note },
+    ))
+    .await;
+    let outcome = match result {
+        Ok(recorded) => FormOutcome::Recorded(Box::new(recorded)),
+        Err(error) => form_error(write, caller, &row, error).await?,
+    };
+    if !matches!(outcome, FormOutcome::Recorded(_)) {
+        write.finish_without_record();
+    }
+    Ok(outcome)
+}
+
+async fn form_error(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    error: PersonRequestError,
+) -> Result<FormOutcome, PersonRequestError> {
+    match error {
+        PersonRequestError::AlreadyDecided(_)
+        | PersonRequestError::AlreadyStale(_)
+        | PersonRequestError::Withdrawn(_) => Ok(FormOutcome::Outcome(error.message().english())),
+        PersonRequestError::Access(SpaceAccessError::Held { sentence, .. }) => {
+            Ok(FormOutcome::ReadOnly(sentence.english()))
+        }
+        PersonRequestError::RelayNotAllowed(sentence) => Ok(FormOutcome::Refused {
+            sentence: sentence.english(),
+            page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
+                .await?,
+        }),
+        error => Err(error),
+    }
+}
+
+async fn decide_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (mut row, role): (space_person_request::Model, Option<SpaceRole>),
+    (operation, mut input): (WriteOperation, RequestAnswer),
+    source: AnswerSource,
+) -> Result<DecidedRequest, PersonRequestError> {
     let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
+    let form = matches!(source, AnswerSource::Form { .. });
+    if form {
+        open_form_spaces(write, caller, &row, entry).await?;
+    }
+    if input.undo == Some(true) && row.status == "pending" {
+        validate_decider(write, caller, &row, operation).await?;
+        check_version(write, &row, input.version).await?;
+    }
+    check_active_pick_before_settle(write, caller, &row, &input).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
@@ -2206,11 +2336,20 @@ async fn decide(
         HoldAction::Keep
     };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
-    Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
+    let reconciled = Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
+    let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
+    if form && let Err(error) = check_closed_request(write, caller, &row).await {
+        if settled {
+            super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+        }
+        return Err(error);
+    }
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
     }
-    open_request_spaces(write, &row, entry, Some(caller)).await?;
+    if !form {
+        open_request_spaces(write, &row, entry, Some(caller)).await?;
+    }
     // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
     let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
     // Tested after the settle, which can reopen a decided request in this same call.
@@ -2218,20 +2357,19 @@ async fn decide(
         return Err(needs_click(write, caller, &row).await?);
     }
     let call = (operation, &mut input);
-    let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
+    let words = Box::pin(decision_words(write, caller, &row, call, source)).await;
+    if form && settled && matches!(words, Err(PersonRequestError::RelayNotAllowed(_))) {
+        super::goals::refresh_request_goals(write, from_ref(&row)).await?;
+    }
+    let (relay, removed) = words?;
     let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
+        check_held(caller, &row, hold.as_ref(), &input)?;
         check_version(write, &row, input.version).await?;
-        Box::pin(act(
-            write,
-            caller,
-            &mut row,
-            (operation, now),
-            (input, hold, relay),
-        ))
-        .await?;
+        let decision = (input, hold, relay);
+        Box::pin(act(write, caller, &mut row, (operation, now), decision)).await?;
     } else {
         write.finish_without_record();
     }
@@ -2239,6 +2377,25 @@ async fn decide(
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     decided_response(write, caller, &row, removed).await
+}
+
+async fn open_form_spaces(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    entry: SpaceEntry,
+) -> Result<(), PersonRequestError> {
+    if row.status != "pending"
+        && RequestHoldRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .active(row.id)
+            .await?
+            .is_none()
+    {
+        check_closed_request(write, caller, row).await?;
+    }
+    open_request_spaces(write, row, entry, Some(caller)).await
 }
 
 fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {
@@ -2251,17 +2408,26 @@ async fn decision_words(
     caller: &Caller,
     row: &space_person_request::Model,
     (operation, input): (WriteOperation, &mut RequestAnswer),
+    source: AnswerSource,
 ) -> Result<(Option<RelayContext>, Vec<String>), PersonRequestError> {
     if operation == WriteOperation::AnswerRequest && row.kind == "approval" {
         return Err(answered_approval(write, caller, row).await?);
+    }
+    if matches!(source, AnswerSource::Form { .. }) {
+        validate_answer_shape(caller, operation, input)?;
     }
     let quote = input.quote.take();
     // An agent's approve gets this far only for a closed request, which `check_state` answers.
     let relay = if caller.is_agent() && approves(row, operation) {
         None
     } else {
-        let act = (quote, relay_act(operation));
-        relay_context(write, caller, RelayTarget::Request(row), act).await?
+        match source {
+            AnswerSource::Form { note } => Some(form_relay(write, caller, row, note).await?),
+            AnswerSource::Relay => {
+                let act = (quote, relay_act(operation));
+                relay_context(write, caller, RelayTarget::Request(row), act).await?
+            }
+        }
     };
     let allow_dismiss = operation == WriteOperation::DeclineRequest
         && row.kind == "question"
@@ -2280,6 +2446,38 @@ async fn decision_words(
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
+}
+
+async fn form_relay(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    mut note: Option<String>,
+) -> Result<RelayContext, PersonRequestError> {
+    let sign_in = super::request_relays::relay_gate(
+        write,
+        caller,
+        RelayTarget::Request(row),
+        (false, RelayAct::Answer),
+    )
+    .await?
+    .ok_or(CallerError::AgentNotFound)?;
+    let mut cleaner = TextSanitizer::new();
+    cleaner.clean_optional(&mut note, "the form's note");
+    note = note.filter(|text| !text.trim().is_empty());
+    clean_optional(
+        &mut cleaner,
+        &mut note,
+        "the form's note",
+        "note",
+        write.state().settings().core.texts.note,
+    )?;
+    Ok(RelayContext {
+        sign_in,
+        quote: note,
+        channel: "form",
+        removed: cleaner.into_removals(),
+    })
 }
 
 async fn answered_approval(
@@ -2390,6 +2588,7 @@ fn validate_answer_shape(
             message!(messages, "core-validation-failed-quote-not-relaying"),
         ));
     }
+    validate_held_field(input)?;
     if operation != WriteOperation::AnswerRequest {
         return Ok(());
     }
@@ -2416,6 +2615,26 @@ fn validate_answer_shape(
         return Err(invalid(
             "option",
             message!(messages, "core-validation-failed-one-answer"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_held_field(input: &RequestAnswer) -> Result<(), PersonRequestError> {
+    if input
+        .held
+        .as_deref()
+        .is_some_and(|id| stored_id(id).is_none())
+    {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if input.hold == Some(true) && input.held.is_some() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-hold-and-held"),
         ));
     }
     Ok(())
@@ -2584,6 +2803,108 @@ fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
         }
         _ => "Use approve_request or decline_request to decide an Approval.".to_owned(),
     })
+}
+
+async fn check_active_pick_before_settle(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() || row.status != "pending" {
+        return Ok(());
+    }
+    let repo = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let Some(active) = repo.active(row.id).await? else {
+        return Ok(());
+    };
+    if active.kind != "pick" || Some(active.holder_person_id) != stored_id(caller.person_id()) {
+        return Ok(());
+    }
+    let db_now = write.pick_now().await?;
+    let Some(pick) = repo.resolve(vec![active.clone()], db_now).await?.pop() else {
+        return Ok(());
+    };
+    if pick.effective.expired_at().is_some()
+        || can_settle_hold_now(write, row, &pick).await?.is_some()
+    {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    if input.undo == Some(true) && sent.is_none() {
+        return Err(invalid(
+            "held",
+            message!(messages, "core-validation-failed-held-id"),
+        ));
+    }
+    if sent != Some(active.id) {
+        return Err(held_changed_pick(row, &active));
+    }
+    Ok(())
+}
+
+fn check_held(
+    caller: &Caller,
+    row: &space_person_request::Model,
+    hold: Option<&space_request_hold::Model>,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(());
+    }
+    let sent = input.held.as_deref().and_then(stored_id);
+    let own = hold.filter(|hold| {
+        hold.kind == "pick" && Some(hold.holder_person_id) == stored_id(caller.person_id())
+    });
+    if input.undo == Some(true) {
+        let Some(id) = sent else {
+            return Err(invalid(
+                "held",
+                message!(messages, "core-validation-failed-held-id"),
+            ));
+        };
+        return match own {
+            Some(hold) if hold.id == id && hold.state == "taken_back" => Ok(()),
+            Some(hold) if hold.id != id && matches!(hold.state.as_str(), "held" | "taken_back") => {
+                Err(held_changed_pick(row, hold))
+            }
+            _ => Err(held_changed_none(row)),
+        };
+    }
+    let current = own.filter(|hold| hold.state == "held");
+    if sent == current.map(|hold| hold.id) {
+        return Ok(());
+    }
+    Err(match current {
+        Some(hold) => held_changed_pick(row, hold),
+        None => held_changed_none(row),
+    })
+}
+
+fn held_changed_pick(
+    row: &space_person_request::Model,
+    hold: &space_request_hold::Model,
+) -> PersonRequestError {
+    let option = hold
+        .option_id
+        .and_then(|id| option_label(row, &id.to_string()))
+        .unwrap_or_default();
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-pick",
+        request = named_request(row, "the"),
+        option = Value::Text(option)
+    ))
+}
+
+fn held_changed_none(row: &space_person_request::Model) -> PersonRequestError {
+    PersonRequestError::HeldChanged(message!(
+        messages,
+        "request-held-changed-none",
+        request = named_request(row, "the")
+    ))
 }
 
 async fn check_version(
@@ -2756,12 +3077,18 @@ pub(super) fn relay_outcome(
 ) -> String {
     match relay.operation.as_str() {
         "accept_goal" | "accept_task" => "Accepted".into(),
+        "ack_goal" => message!(messages, "request-relayed-acknowledgment").english(),
         "answer_goal" => "Answered".into(),
-        "answer_request" if relay.mapped_option_id.is_none() && request.kind == "question" => {
+        "answer_request"
+            if relay.mapped_option_id.is_none()
+                && request.kind == "question"
+                && relay.channel != "form"
+                && relay.quote.is_some() =>
+        {
             message!(
                 messages,
                 "request-relayed-answer-quote",
-                quote = Value::Text(relay.quote.clone())
+                quote = Value::Text(relay.quote.clone().unwrap_or_default())
             )
             .english()
         }
@@ -2852,7 +3179,7 @@ async fn resolve_immediate(
 ) -> Result<(), PersonRequestError> {
     let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
-        control_operations::prepare_change(write, caller, row).await?
+        control_operations::prepare_change(write, caller, row, input.preview.as_deref()).await?
     } else {
         Prepared::Nothing
     };
@@ -2885,6 +3212,9 @@ async fn resolve_immediate(
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
+    if matches!(&change, Prepared::Change(..)) {
+        keep_erase_receipt(write, row).await?;
+    }
     save_request(write, row).await?;
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
@@ -2895,7 +3225,7 @@ async fn resolve_immediate(
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
-        control_operations::make_change(write, (control.as_ref(), approver), row).await?;
+        control_operations::make_change(write, (control.as_ref(), *approver), row).await?;
         reload_control_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
@@ -3248,6 +3578,9 @@ async fn close_single_sibling_join(
 }
 
 pub(super) fn decided_channel_and_device(caller: &Caller) -> (&'static str, Option<String>) {
+    if let Some(token) = &caller.token {
+        return ("cli_token", Some(token.name.clone()));
+    }
     // A person's agent decides only by relaying.
     if caller.is_agent() {
         return ("relay", None);
@@ -3558,6 +3891,14 @@ async fn stale_receipt(
     row: &space_person_request::Model,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = named_request(row, "the");
+    if let Some(reason) = crate::StoredReason::request(row) {
+        return Ok(PersonRequestError::AlreadyStale(message!(
+            messages,
+            "core-request-already-stale-reason",
+            request = request,
+            reason = Value::Message(reason.message(&write.state().settings().catalogs))
+        )));
+    }
     let task = request_task(write, row).await?;
     Ok(PersonRequestError::AlreadyStale(match task {
         Some(task) => message!(

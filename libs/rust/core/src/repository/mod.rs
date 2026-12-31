@@ -67,7 +67,8 @@ pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
     AgentFileRepository, RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest,
-    TaskFileAfter, listed_file_condition, live_version_condition, task_file_rank,
+    TaskFileAfter, listed_file_condition, live_version_condition, published_attachment_condition,
+    readable_attachment_condition, review_attachment_condition, task_file_rank,
     visible_files_query,
 };
 pub(crate) use agent_file_report::AgentFileReportRepository;
@@ -89,10 +90,12 @@ pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
     MemberRepository, agent_active_spaces, readable_spaces_subquery, reader_active_spaces,
+    reader_spaces_within,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    OutsideAsker, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    OpenGoalBlock, OutsideAsker, PersonRequestAfter, PersonRequestListRequest,
+    PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
@@ -109,6 +112,7 @@ pub(crate) use task::{
     TaskSnapshot,
 };
 pub(crate) use task_blocker::TaskBlockerRepository;
+pub(crate) use task_goal_history::TaskGoalHistoryRepository;
 pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
@@ -170,6 +174,7 @@ pub(crate) use space_hold::{
 mod space_slug;
 mod task;
 mod task_blocker;
+mod task_goal_history;
 mod task_knowledge;
 mod task_outline;
 mod task_result;
@@ -385,3 +390,10 @@ pub(crate) use goal_update::GoalUpdateRepository;
 
 mod goal_update_result;
 pub(crate) use goal_update_result::GoalUpdateResultRepository;
+
+mod trim_plan;
+mod trim_plan_version;
+mod trim_run;
+pub(crate) use trim_plan::TrimPlanRepository;
+pub(crate) use trim_plan_version::TrimPlanVersionRepository;
+pub(crate) use trim_run::TrimRunRepository;

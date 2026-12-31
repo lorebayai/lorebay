@@ -30,6 +30,9 @@ pub struct Model {
     pub role: String,
     #[sea_orm(column_type = "Text")]
     pub own_role: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub lowered_role: Option<String>,
+    pub lowered_at: Option<DateTimeWithTimeZone>,
     pub through_reach: bool,
     pub admitted_at: Option<DateTimeWithTimeZone>,
     pub removed_at: Option<DateTimeWithTimeZone>,

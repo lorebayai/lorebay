@@ -32,6 +32,8 @@ pub struct Model {
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,
     pub goal_id: Option<Uuid>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub gate: Option<Json>,
     pub waits_on: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
@@ -63,6 +65,8 @@ pub struct Model {
     pub values: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub details: Option<Json>,
+    pub acknowledged_for: Option<DateTimeWithTimeZone>,
+    pub acknowledged_decision_id: Option<Uuid>,
     pub decision_id: Option<Uuid>,
     pub resolution_option_id: Option<Uuid>,
     pub take_option_id: Option<Uuid>,

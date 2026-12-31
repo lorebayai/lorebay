@@ -34,9 +34,10 @@ pub use file_text_index::FILE_SEARCH_SURFACE;
 pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
 mod control_files;
-pub use change_reading::{ChangeReading, change_holds};
+pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
 mod control_members;
+pub use control_members::departing_agent_line;
 mod control_operations;
 pub use control_operations::{
     ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
@@ -44,7 +45,9 @@ pub use control_operations::{
 };
 mod control_agents;
 mod decision_channel;
+mod request_forms;
 pub use decision_notifications::*;
+pub use request_forms::*;
 mod decision_notifications;
 pub use comments::*;
 mod agent_spend;
@@ -53,6 +56,7 @@ mod display_caller;
 mod done_lately;
 mod export_build;
 mod export_comments;
+mod export_goals;
 mod export_storage;
 mod export_tasks;
 mod exports;
@@ -79,6 +83,8 @@ mod knowledge_diff;
 pub use knowledge_erase::*;
 pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
+mod knowledge_files;
+pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;
 pub use knowledge_history::*;
@@ -288,6 +294,18 @@ pub enum CallerError {
     Refused(Refusal),
     SecondStepRequired,
     SessionEnded,
+    TokenExpired {
+        name: String,
+        at: String,
+    },
+    TokenRevoked {
+        name: String,
+    },
+    TokenStopped {
+        name: String,
+        reason: String,
+    },
+    TokensOff,
 }
 
 impl CallerError {
@@ -313,6 +331,10 @@ impl CallerError {
             Self::Refused(refusal) => refusal.code,
             Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
+            Self::TokenExpired { .. } => "token.expired",
+            Self::TokenRevoked { .. } => "token.revoked",
+            Self::TokenStopped { .. } => "token.stopped",
+            Self::TokensOff => "server.feature_unsupported",
         }
     }
 
@@ -345,19 +367,7 @@ impl CallerError {
                 idle,
             } => cli_sign_in_ended(device, *reason, host, *idle),
             Self::InvalidCallerHeader { header, too_long } => {
-                if *too_long {
-                    message!(
-                        messages,
-                        "core-validation-failed-caller-header-too-long",
-                        header = Value::Text((*header).to_owned())
-                    )
-                } else {
-                    message!(
-                        messages,
-                        "core-validation-failed-caller-header-missing",
-                        header = Value::Text((*header).to_owned())
-                    )
-                }
+                caller_header_message(header, *too_long)
             }
             Self::InvalidSession => {
                 message!(messages, "core-validation-failed-session-key-too-long")
@@ -371,6 +381,22 @@ impl CallerError {
             Self::Refused(refusal) => refusal.sentence.clone(),
             Self::SecondStepRequired => message!(messages, "core-session-second-step-required"),
             Self::SessionEnded => message!(messages, "core-session-ended"),
+            Self::TokenExpired { name, at } => message!(
+                messages,
+                "token-expired",
+                name = Value::Text(name.clone()),
+                at = Value::Text(at.clone())
+            ),
+            Self::TokenRevoked { name } => {
+                message!(messages, "token-revoked", name = Value::Text(name.clone()))
+            }
+            Self::TokenStopped { name, reason } => message!(
+                messages,
+                "token-stopped",
+                name = Value::Text(name.clone()),
+                reason = Value::Text(reason.clone())
+            ),
+            Self::TokensOff => message!(messages, "token-off"),
         }
     }
 }
@@ -629,5 +655,26 @@ mod verdict_not_me;
 mod stored_reason;
 pub use stored_reason::StoredReason;
 
+fn caller_header_message(header: &str, too_long: bool) -> Message {
+    if too_long {
+        message!(
+            messages,
+            "core-validation-failed-caller-header-too-long",
+            header = Value::Text(header.to_owned())
+        )
+    } else {
+        message!(
+            messages,
+            "core-validation-failed-caller-header-missing",
+            header = Value::Text(header.to_owned())
+        )
+    }
+}
 mod agent_org_join;
 pub use agent_org_join::*;
+
+mod file_trim;
+pub use file_trim::*;
+
+mod file_trim_purge;
+pub use file_trim_purge::trim_purge_functions;

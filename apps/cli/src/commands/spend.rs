@@ -9,7 +9,10 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 pub(super) fn report(options: SpendOptions) -> Option<Value> {
-    if options.spend_amount.is_none()
+    if options.spend_period.is_none()
+        && options.spend_period_amount.is_none()
+        && options.spend_unsplit.is_none()
+        && options.spend_amount.is_none()
         && options.spend_unit.is_none()
         && options.spend_basis.is_none()
         && options.spend_as_of.is_none()
@@ -22,6 +25,12 @@ pub(super) fn report(options: SpendOptions) -> Option<Value> {
     }
     for (field, value) in [
         ("amount", options.spend_amount.map(|n| json!(n))),
+        ("period", options.spend_period.map(|n| json!(n))),
+        (
+            "period_amount",
+            options.spend_period_amount.map(|n| json!(n)),
+        ),
+        ("unsplit", options.spend_unsplit.map(|n| json!(n))),
         ("unit", options.spend_unit.map(Value::String)),
         ("basis", options.spend_basis.map(Value::String)),
     ] {

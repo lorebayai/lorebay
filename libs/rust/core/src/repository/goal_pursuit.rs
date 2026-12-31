@@ -9,13 +9,17 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{DepartureSpaces, agent_active_spaces, reader_active_spaces};
+use super::{
+    DepartureSpaces, RESULT_BATCH, agent_active_spaces, reader_spaces_within, unique_uuids,
+};
 use crate::StoredReason;
 use crate::entity::space_goal_pursuit::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalPursuitRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -52,6 +56,28 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::GoalId.is_in(goals.iter().copied()))
             .all(self.connection)
             .await
+    }
+
+    /// Every pursuit the given goals have had in a tenant, in start order.
+    pub async fn for_goals_in_tenant(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(goals).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::GoalId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::GoalId)
+                    .order_by_asc(Column::StartedAt)
+                    .order_by_asc(Column::Id)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     /// Reopens a pursuit that ended when its goal was prematurely confirmed.
@@ -115,7 +141,7 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::EndedAt.is_null())
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(person, self.token_space)))
             .filter(Column::SpaceId.in_subquery(agent_active_spaces(tenant, person, agent)))
             .into_tuple()
             .all(self.connection)

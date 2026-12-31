@@ -68,9 +68,15 @@ file-scan-unfinished =
     }
     .title = Scan unfinished
 file-secret-found =
-    { $place ->
-        [page] { $file } holds a secret on page { $number }; remove it and store again.
-       *[line] { $file } holds a secret on line { $number }; remove it and store again.
+    { $reader ->
+        [person] { $place ->
+            [page] { $file } holds a secret on page { $number }; remove it and attach again.
+           *[line] { $file } holds a secret on line { $number }; remove it and attach again.
+        }
+       *[agent] { $place ->
+            [page] { $file } holds a secret on page { $number }; remove it and store again.
+           *[line] { $file } holds a secret on line { $number }; remove it and store again.
+        }
     }
     .title = Secret found
 file-store-ended = The store has ended
@@ -100,6 +106,14 @@ file-restore-task-not-done = { $task } isn't Done, so its files can't be restore
 file-restore-task-file = Choose a stored file on a task.
 file-link-required = Choose a link record.
 file-version-invalid = Choose a version of this file.
+
+file-trim-confirm = Confirm this count to trim older versions.
+file-trim-plan-expired = This trim's count is out of date. Count again, then trim.
+file-trim-reason = Give a reason for trimming.
+file-trim-role = Only Owners and Admins of { $space } can trim older versions.
+file-trim-running = A trim of { $space } is already running. Try again once it ends.
+file-trim-unsupported = This server doesn't offer trimming.
+file-trim-approval = Trim older file versions in { $space }?
 export-space-archived = Archived: { $at }
 export-space-archived-by = Archived: { $at } by { $by }
 export-space-state = State: { $state }

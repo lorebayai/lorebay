@@ -51,7 +51,6 @@ pub const OSS_TABLES: &[&str] = &[
     "idempotency_item",
     "idempotency_run",
     "indexed_change",
-    "job_cursor",
     "job_lease",
     "last_look",
     "live_outbox",
@@ -70,8 +69,10 @@ pub const OSS_TABLES: &[&str] = &[
     "oauth_client",
     "oauth_code",
     "operator_act",
+    "operator_act_recipient",
     "parked_event",
     "person_sign_in",
+    "personal_token",
     "preview_grant",
     "purge_rows",
     "rate_limit",
@@ -152,6 +153,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_step_up",
     "space_task",
     "space_task_blocker",
+    "space_task_goal_history",
     "space_task_knowledge",
     "space_task_result",
     "space_task_result_decision",
@@ -163,6 +165,9 @@ pub const OSS_TABLES: &[&str] = &[
     "space_tenant",
     "space_tenant_slug",
     "token_signing_key",
+    "trim_plan",
+    "trim_plan_version",
+    "trim_run",
 ];
 
 /// Reasons startup refuses a schema before applying any migration.

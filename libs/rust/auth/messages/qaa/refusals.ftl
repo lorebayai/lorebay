@@ -16,3 +16,5 @@ step-unnamed-computer = [qaa] an unnamed computer
 
 auth-validation-failed-appearance-language = [qaa] Send one of these languages: { $tags }.
 auth-validation-failed-appearance-detection = [qaa] Send the browser language only when choosing Automatic.
+
+step-create-token = [qaa] Confirm creating token { $target } from the Lorebay CLI on { $device }? Code { $code }

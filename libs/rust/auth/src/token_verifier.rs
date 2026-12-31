@@ -15,8 +15,9 @@ use crate::domain::access::{
     AccessError, AgentVerifyContext, PersonSignIn, missing_sign_in_error, save_use, verify_agent,
 };
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
-use crate::domain::operator::{has_unmarked_waiting_close_in, record_close_use};
+use crate::domain::operator::{has_unmarked_waiting_act_in, record_act_use};
 use crate::domain::person_sign_in::{self, LoginError};
+use crate::domain::personal_tokens;
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::domain::token::{Claims, DecodedToken, TokenKind};
@@ -42,6 +43,8 @@ pub struct TokenVerifierCapabilities {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Verified {
+    #[builder(default = None)]
+    pub token: Option<lorebay_core::TokenIdentity>,
     /// Expiry authenticated by the verifier, when the verifier supplies it.
     #[builder(default = None)]
     pub expires_at: Option<DateTime<Utc>>,
@@ -70,7 +73,7 @@ pub(crate) fn qualifying_sign_in(session: &session::Model) -> Option<QualifyingS
         .map(|at| QualifyingSignIn { at: at.to_utc() })
 }
 
-/// Requires `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>` in `Parts`.
+/// Requires `Database`, `DatabaseConnection`, `Arc<Identity>`, `Arc<dyn Clock>`, `AgentSignInTimers` and `Released` in `Parts`.
 pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
     Ok(Arc::new(
         ServerTokenVerifier::builder()
@@ -81,6 +84,7 @@ pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
 
 pub(crate) const AGENT_SIGN_IN_METHOD: &str = "agent_sign_in";
 pub(crate) const CLI_SIGN_IN_METHOD: &str = "cli_sign_in";
+pub(crate) const PERSONAL_TOKEN_METHOD: &str = "personal_token";
 pub(crate) const PASSKEY_METHOD: &str = "passkey";
 
 /// An outside token may name any method, so a passkey counts only on a session Lorebay issued.
@@ -108,6 +112,9 @@ impl TokenVerifier for ServerTokenVerifier {
 
     fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
         Box::pin(async move {
+            if bearer.expose().starts_with("lbt_") {
+                return personal_tokens::verify(&self.parts, bearer).await;
+            }
             let identity = &self.parts.identity;
             let clock = self.parts.clock.as_ref();
             let claims =
@@ -153,7 +160,13 @@ async fn record_session_use(
     touch: Option<(Uuid, i64)>,
 ) -> Result<(), LoginError> {
     if needs_close_use {
-        record_close_use(&parts.database, account_id, parts.clock.now()).await?;
+        record_act_use(
+            &parts.database,
+            account_id,
+            parts.clock.now(),
+            parts.org_objectors.as_ref(),
+        )
+        .await?;
     }
     if let Some((session_id, current)) = touch {
         save_use(&parts.database, async |write| {
@@ -194,7 +207,7 @@ async fn verify_outside_session(
     else {
         return Ok(None);
     };
-    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account).await?;
+    let needs_close_use = has_unmarked_waiting_act_in(&transaction, account).await?;
     transaction.commit().await?;
     let now = unix_millis(parts.clock.now())?;
     let settings = &parts.identity.settings;
@@ -237,12 +250,23 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     let clock = parts.clock.as_ref();
-    match person_sign_in::verify(&parts.database, claims, &parts.identity.settings, clock).await {
+    match person_sign_in::verify(
+        &parts.database,
+        claims,
+        &parts.identity.settings,
+        clock,
+        parts.org_objectors.as_ref(),
+    )
+    .await
+    {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);
             }
-            let (PersonSignIn::Cli(session) | PersonSignIn::Session(session)) = caller.sign_in;
+            let session = match caller.sign_in {
+                PersonSignIn::Cli(session) | PersonSignIn::Session(session) => session,
+                PersonSignIn::Token(_) => return Ok(None),
+            };
             Ok(Some(
                 Verified::builder()
                     .expires_at(expires_at)
@@ -350,7 +374,7 @@ async fn verify_browser_session(
             });
         }
     };
-    let needs_close_use = has_unmarked_waiting_close_in(&transaction, account_id).await?;
+    let needs_close_use = has_unmarked_waiting_act_in(&transaction, account_id).await?;
     transaction.commit().await?;
     record_session_use(parts, account_id, needs_close_use, None).await?;
     Ok(Verified::builder()

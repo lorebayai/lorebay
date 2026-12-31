@@ -114,18 +114,28 @@ pub(crate) enum AgentFileCommand {
         #[arg(value_parser = parse_file_version_selector, help = "Second version")]
         to: i64,
     },
-    /// Permanently delete one file version, with a reason.
+    /// Permanently delete a file version or trim older versions, with a reason.
     Delete {
-        #[arg(long, help = "Space containing the file")]
+        #[arg(long, help = "Space containing the file or versions to trim")]
         space: Option<String>,
-        #[arg(help = "File key, ID, name, address or short link")]
-        file: String,
+        #[arg(
+            required_unless_present = "superseded",
+            conflicts_with = "superseded",
+            help = "File key, ID, name, address or short link"
+        )]
+        file: Option<String>,
         #[arg(
             long,
             value_parser = parse_positive_version,
+            conflicts_with = "superseded",
             help = "Version to delete (required unless the file link names ?v=)"
         )]
         version: Option<i64>,
+        #[arg(
+            long,
+            help = "Trim counted older versions that no check, result or pin holds"
+        )]
+        superseded: bool,
         #[arg(long)]
         reason: String,
         #[arg(long, help = "Confirm after printing the deletion preview")]
@@ -310,6 +320,26 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Acknowledge a block and promise a future answer time.
+    Ack {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
+    /// Mark a picked-up goal suggestion addressed by a plan revision ID or D-<n> round decision.
+    Address {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
+        by: String,
+    },
     /// Answer a blocked goal as its named person.
     Answer {
         #[command(flatten)]
@@ -324,11 +354,24 @@ pub(crate) enum GoalCommand {
     /// Approve the exact version of a proposed goal.
     Approve {
         #[command(flatten)]
+        edit: GoalEditOptions,
+        #[command(flatten)]
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Ask the sponsor of an agent working on a goal.
+    AskSponsor {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, help = "Agent pursuing or holding work under the goal")]
+        agent: String,
+        #[arg(long, help = "Question for the sponsor")]
+        words: String,
     },
     /// Read a goal's compact bearings.
     Bearings(GoalReference),
@@ -363,6 +406,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Send a correcting follow-up to an unanswered, read-back goal suggestion.
+    Correct {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Correction words; omit to read standard input")]
+        words: Option<String>,
+    },
     /// Read a part of the goal's dead ends.
     DeadEnds {
         #[command(flatten)]
@@ -380,6 +432,15 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Decline a picked-up goal suggestion with a reason.
+    DeclineSuggestion {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion was not taken up")]
+        reason: String,
     },
     /// Read the goal's current done condition.
     DoneCondition(GoalReference),
@@ -444,6 +505,15 @@ pub(crate) enum GoalCommand {
     Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
+    /// Restate a picked-up suggestion in one line before acting on or answering it.
+    ReadBack {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long = "as", help = "One-line restatement")]
+        as_line: String,
+    },
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -468,8 +538,43 @@ pub(crate) enum GoalCommand {
     },
     /// Report your own cumulative spending on a goal.
     Spend(GoalSpendOptions),
+    /// Repeat an active finite goal period by period.
+    Standing {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], help = "Repeating period")]
+        period: String,
+        #[arg(long, help = "Per-period budget, such as 400 usd or $400")]
+        budget: Option<String>,
+    },
+    /// Relay your person's suggestion to the pursuing agent.
+    Suggest(GoalSuggestOptions),
     /// Post a periodic update as the goal's pursuing agent
     Update(GoalUpdateOptions),
+    /// Withdraw an unpicked-up suggestion sent on a goal.
+    Withdraw {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+    },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalSuggestOptions {
+    #[arg(long, help = "Space containing the goal")]
+    pub space: Option<String>,
+    #[arg(help = "Goal key, ID, text reference, address or short link")]
+    pub goal: String,
+    #[arg(
+        long,
+        value_name = "KEY[@REV]",
+        help = "Record key or ID, optionally at its revision; repeat to select several"
+    )]
+    pub on: Vec<String>,
+    #[arg(long, help = "Suggestion words; omit to read standard input")]
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -482,6 +587,13 @@ pub(crate) struct GoalChange {
         help = "Current terms version; otherwise read and bind it for retries"
     )]
     pub version: Option<i64>,
+    #[command(flatten)]
+    pub edit: GoalEditOptions,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalEditOptions {
     #[arg(long, help = "New title")]
     pub title: Option<String>,
     #[arg(long, help = "New outcome")]
@@ -716,8 +828,15 @@ pub(crate) struct GoalSet {
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
     pub outcome: String,
-    #[arg(long, help = "Deadline in YYYY-MM-DD")]
-    pub due: String,
+    #[arg(
+        long,
+        required_unless_present = "period",
+        conflicts_with = "period",
+        help = "Deadline in YYYY-MM-DD"
+    )]
+    pub due: Option<String>,
+    #[arg(long, value_parser = ["day", "week", "two_weeks", "month"], conflicts_with = "cadence", help = "Repeat the goal with this period")]
+    pub period: Option<String>,
     #[arg(long, help = "Title; defaults to the outcome at a word boundary")]
     pub title: Option<String>,
     #[arg(long, help = "Limits on pursuing this outcome")]
@@ -890,6 +1009,11 @@ pub(crate) enum Command {
     Task {
         #[command(subcommand)]
         command: TaskCommand,
+    },
+    /// Create, list and revoke your personal tokens.
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
     },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
@@ -1399,6 +1523,17 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Acknowledge a Blocked goal request and promise an answer time.
+    Ack {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST")]
+        person_request: String,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Answer a Question.
     #[command(group(ArgGroup::new("answer_input").required(true).args(["answer", "option"])))]
     Answer {
@@ -1416,6 +1551,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Approve a Knowledge proposal or an agent's join, by key, ID, address or short link. An Approval is approved only in the browser.
     Approve {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(
             long,
             help = "Approval version printed by request show for a Knowledge proposal"
@@ -1595,6 +1732,8 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Revise your own pending request, keeping its key.
     Revise {
+        #[command(flatten)]
+        edit: GoalEditOptions,
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(
@@ -1603,7 +1742,7 @@ pub(crate) enum PersonRequestCommand {
         )]
         person_request: String,
         #[arg(long, help = "UUID of the proposal to revise")]
-        proposal_id: String,
+        proposal_id: Option<String>,
         #[command(flatten)]
         changes: KnowledgeChanges,
         #[arg(
@@ -2092,7 +2231,16 @@ pub(crate) enum TaskCommand {
         )]
         after: i64,
     },
-    /// Ask a quiet task's agent sponsor a question.
+    /// Record that a picked-up suggestion was addressed by a checkpoint or result decision.
+    Address {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
+        by: String,
+    },
+    /// Ask the sponsor of a working or failed task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
@@ -2148,6 +2296,16 @@ pub(crate) enum TaskCommand {
             help = "Latest review revision you read (defaults to 0)"
         )]
         after: i64,
+    },
+    /// Decline a picked-up suggestion with a reason.
+    #[command(name = "decline-suggestion")]
+    DeclineSuggestion {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion wasn't taken up")]
+        reason: String,
     },
     /// Finish a task you hold, with a result headline or failure reason.
     Finish(TaskFinishOptions),
@@ -2259,6 +2417,13 @@ pub(crate) enum TaskCommand {
             help = "Result version; defaults to the latest version"
         )]
         version: Option<i64>,
+    },
+    /// Withdraw an unpicked-up suggestion you or your agent sent.
+    Withdraw {
+        #[arg(long, help = "Space containing the suggestion")]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID, text reference, address or short link")]
+        suggestion: String,
     },
 }
 
@@ -2624,6 +2789,19 @@ impl PersonRequestStatus {
 #[derive(Clone, Debug, Default, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into), default = None))]
 pub(crate) struct SpendOptions {
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
+    pub spend_period: Option<i64>,
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long, help = "Spending across periods that cannot be split")]
+    pub spend_unsplit: Option<f64>,
     #[arg(long, help = "Your cumulative spend on the goal so far")]
     pub spend_amount: Option<f64>,
     #[arg(long, help = "The reported unit, without conversion")]
@@ -2637,6 +2815,19 @@ pub(crate) struct SpendOptions {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSpendOptions {
+    #[arg(
+        long,
+        help = "Standing period number, counted from the first repeating period"
+    )]
+    pub spend_period: Option<i64>,
+    #[arg(
+        long,
+        conflicts_with = "spend_unsplit",
+        help = "Spending attributed to this period"
+    )]
+    pub spend_period_amount: Option<f64>,
+    #[arg(long, help = "Spending across periods that cannot be split")]
+    pub spend_unsplit: Option<f64>,
     #[command(flatten)]
     pub target: GoalReference,
     #[arg(long)]
@@ -2670,6 +2861,24 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum TokenCommand {
+    /// Create a named personal token and show its secret once.
+    Create {
+        name: String,
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long,default_value="read",value_parser=["read","read-write"])]
+        can: String,
+        #[arg(long,default_value="30d",value_parser=["7d","30d","90d","365d"])]
+        expires: String,
+    },
+    /// List your tokens and CLI sign-ins in this namespace.
+    List(Page),
+    /// Revoke a personal token by ID or name.
+    Revoke { token: String },
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

@@ -250,17 +250,20 @@ async fn rebuild_accounts_server(
     closable_server(Server::builder(fixture.config.clone()).caller_policy(policy.clone())).await
 }
 
-async fn closable_server(builder: ServerBuilder) -> (Router, DatabaseConnection) {
-    let (send, receive) = oneshot::channel();
-    let router = builder
-        .initialize(move |state: &AppState| {
-            let _ = send.send(AuthState::from_ref(state).database.connection().clone());
-            Ok(())
-        })
-        .build()
-        .await
-        .unwrap();
-    (router, receive.await.unwrap())
+fn closable_server(builder: ServerBuilder) -> BoxFuture<'static, (Router, DatabaseConnection)> {
+    async move {
+        let (send, receive) = oneshot::channel();
+        let router = builder
+            .initialize(move |state: &AppState| {
+                let _ = send.send(AuthState::from_ref(state).database.connection().clone());
+                Ok(())
+            })
+            .build()
+            .await
+            .unwrap();
+        (router, receive.await.unwrap())
+    }
+    .boxed()
 }
 
 // A dropped router closes SQLite later, and an open meeting that close fails as "database is locked".
@@ -1680,7 +1683,11 @@ fn test_web_api_router(
         .file_streams(file_streams)
         .build();
     apply_problems(
-        web_api_routes().with_state(state),
+        web_api_routes(&lorebay_core::RequestSizes::new(
+            &state.library().settings().core,
+            lorebay_http::HttpLimits::default().body_limit,
+        ))
+        .with_state(state),
         ProblemSettings::builder()
             .exit_codes(ExitCodes::Include)
             .host("test")
@@ -1728,6 +1735,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         Root::new(&fixture.config.storage.root).unwrap(),
     );
     let caller = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         tenant_kind: TenantKind::Org,
@@ -1788,6 +1796,10 @@ async fn assert_failing_mcp_caller_resolver(
 ) {
     let mut parts = Parts::default();
     let base = Url::parse("http://localhost/").unwrap();
+    parts.insert(lorebay_core::RequestSizes::new(
+        &library.settings().core,
+        lorebay_http::HttpLimits::default().body_limit,
+    ));
     parts.insert(library);
     parts.insert(database.clone());
     parts.insert(file_streams.clone());

@@ -1,7 +1,8 @@
 import { englishTranslator } from "./translator";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
-import { agent, world } from "@lorebay/ui/story-data";
+import { agent, person, world } from "@lorebay/ui/story-data";
+import { personLabel } from "@lorebay/ui/person-label";
 import { routePath } from "../routes";
 import { agentName } from "../agent-name";
 import { knowledgeProposalName } from "../tables/request-name";
@@ -12,6 +13,7 @@ import type {
 } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
 import { reviewRequests } from "./review-evidence";
+import { octoberPrintGate } from "./inbox";
 import { spaceKnowledgeRoot } from "./knowledge";
 import { entriesIn } from "../views/spaces/knowledge/library/model";
 
@@ -139,6 +141,14 @@ export const focusedTaskApproval: Request = {
   meanwhile: "Holding the print order until approved.",
 };
 
+export const focusedGateApproval: Request = {
+  ...focusedTaskApproval,
+  approval: {
+    ...requiredFixture(focusedTaskApproval.approval, "payment approval"),
+    gate: `G-3 · Ask before: '${octoberPrintGate}'`,
+  },
+};
+
 export const focusedLongApproval: Request = {
   ...focusedTaskApproval,
   id: "R-15",
@@ -194,6 +204,16 @@ export const focusedTaskQuestion: Request = {
   ],
   why: "Support asked customers to see the Crew support notes before replying.",
   meanwhile: "Finishing the Fleet subject lines.",
+};
+
+const formerPriya = {
+  ...requiredFixture(person("priya"), "Priya Nair"),
+  former: true,
+};
+
+export const focusedPassedOnQuestion: Request = {
+  ...focusedTaskQuestion,
+  movedReason: `Passed to you from \u2068${personLabel(englishTranslator, formerPriya)}\u2069: removed from the org.`,
 };
 
 export const focusedSpacelessQuestion: Request = {

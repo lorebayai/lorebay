@@ -345,6 +345,24 @@ impl NewArrival {
         }
     }
 
+    pub(super) fn goal_acknowledged(
+        pursuit: (Uuid, Uuid),
+        (pursuit_id, request): (Uuid, Uuid),
+        actor: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            request_id: Some(request),
+            ..Self::pursuit_notice(
+                "goal_acknowledged",
+                pursuit,
+                (pursuit_id, None),
+                actor,
+                created_at,
+            )
+        }
+    }
+
     pub(super) fn goal_answered(
         pursuit: (Uuid, Uuid),
         (pursuit_id, request): (Uuid, Uuid),
@@ -881,8 +899,16 @@ async fn read_arrivals_on(
         .connection(write.transaction())
         .build();
     let mut ack = required_ack(&repo, key).await?;
+    let audience = state.request_audience(write.transaction(), caller).await?;
     if let ArrivalDelivery::Seen(Some(id)) = delivery {
-        ack = acknowledge_session(&repo, key, (person_id, id), ack, now).await?;
+        ack = acknowledge_session(
+            &repo,
+            key,
+            (person_id, id),
+            ack,
+            (now, audience == RequestAudience::SharedChannel),
+        )
+        .await?;
     }
     // READ COMMITTED gives each query a new snapshot; both scopes must cover one prefix.
     let bounds = (ack.seen_seq, repo.max_seq(key.tenant_id).await?);
@@ -1006,7 +1032,7 @@ async fn acknowledge_session(
     key: AckSessionKey<'_>,
     (person, id): (Uuid, Uuid),
     ack: AckModel,
-    now: DateTimeWithTimeZone,
+    (now, skip_suggestions): (DateTimeWithTimeZone, bool),
 ) -> Result<AckModel, DbErr> {
     let Some(seen) = repo.resolve_seen(key, person, id).await? else {
         return Ok(ack);
@@ -1014,7 +1040,8 @@ async fn acknowledge_session(
     if seen.seq <= ack.seen_seq && !repo.is_pending_archive(key, id).await? {
         return Ok(ack);
     }
-    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq)).await?;
+    repo.acknowledge_upto(key, (ack.seen_seq, seen.seq), skip_suggestions)
+        .await?;
     let ack = repo.advance_ack(ack, seen.seq, now).await?;
     Ok(ack)
 }
@@ -1288,34 +1315,39 @@ async fn load_lookups(
 ) -> Result<LoadedLookups, PersonRequestError> {
     let tx = handle.transaction();
     let tenant = require_stored_id(&caller.tenant_id)?;
+    let suggestions = load_suggestion_rows(tx, rows).await?;
     let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let (files, active_reports) = load_link_reported_files(tx, tenant, rows).await?;
     let verdicts = load_sent_back(tx, (tenant, context.agent_id), rows, &mut tasks).await?;
     let result_headlines = load_plan_result_headlines(tx, rows).await?;
-    let pursuits = load_pursuits(tx, rows).await?;
+    let pursuits = load_pursuits(tx, rows, &suggestions).await?;
     let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
-    let goals = load_goals(tx, rows, &requests, (&pursuits, &flips, &plans)).await?;
+    let goals = load_goals(
+        tx,
+        rows,
+        &requests,
+        &suggestions,
+        (&pursuits, &flips, &plans),
+    )
+    .await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let (mut proposals, stale_entries) = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_relays(tx, tenant, rows, &requests, &proposals).await?;
-    let (agents, plan_agents) = load_arrival_agents(tx, caller, &relays, &plans).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
-    let space_slugs =
-        load_space_slugs((tx, &caller.tenant_id), context, rows, (&requests, &tasks)).await?;
-    let names = load_people_names(
-        tx,
-        &caller.tenant_id,
+    let (space_slugs, names, (agents, plan_agents)) = load_arrival_labels(
+        (tx, caller),
+        context,
         rows,
         (&requests, &tasks, &assignments, &proposals),
-        &goals,
+        (&relays, &plans, &goals),
     )
     .await?;
     Ok(LoadedLookups {
-        suggestions: load_suggestion_rows(tx, rows).await?,
+        suggestions,
         names,
         space_slugs,
         tasks,
@@ -1339,6 +1371,46 @@ async fn load_lookups(
         pending_approvals,
         ..Default::default()
     })
+}
+
+type ArrivalLabelSources<'a> = (
+    &'a HashMap<Uuid, space_person_request::Model>,
+    &'a HashMap<Uuid, space_task::Model>,
+    &'a HashMap<Uuid, space_request_assignment::Model>,
+    &'a HashMap<Uuid, Vec<space_knowledge_proposal::Model>>,
+);
+
+type ArrivalGoalSources<'a> = (
+    &'a HashMap<Uuid, space_request_relay::Model>,
+    &'a HashMap<Uuid, space_goal_plan::Model>,
+    &'a HashMap<Uuid, space_goal::Model>,
+);
+
+type LoadedArrivalLabels = (
+    HashMap<Uuid, String>,
+    HashMap<String, String>,
+    (HashMap<Uuid, String>, HashMap<Uuid, String>),
+);
+
+async fn load_arrival_labels(
+    (tx, caller): (&DatabaseTransaction, &Caller),
+    context: &ArrivalContext,
+    rows: &[agent_arrival::Model],
+    (requests, tasks, assignments, proposals): ArrivalLabelSources<'_>,
+    (relays, plans, goals): ArrivalGoalSources<'_>,
+) -> Result<LoadedArrivalLabels, PersonRequestError> {
+    let agents = load_arrival_agents(tx, caller, relays, plans).await?;
+    let space_slugs =
+        load_space_slugs((tx, &caller.tenant_id), context, rows, (requests, tasks)).await?;
+    let names = load_people_names(
+        tx,
+        &caller.tenant_id,
+        rows,
+        (requests, tasks, assignments, proposals),
+        goals,
+    )
+    .await?;
+    Ok((space_slugs, names, agents))
 }
 
 async fn load_arrival_agents(
@@ -1396,6 +1468,7 @@ async fn load_plans(
 async fn load_pursuits(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
+    suggestions: &HashMap<Uuid, space_member_suggestion::Model>,
 ) -> Result<HashMap<Uuid, space_goal_pursuit::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
@@ -1403,6 +1476,7 @@ async fn load_pursuits(
             row.task_id.is_none() && is_goal_notice(&row.kind) && row.kind != CHECK_FLIPPED
         })
         .filter_map(|row| row.source_id)
+        .chain(suggestions.values().filter_map(|s| s.recipient_pursuit_id))
         .collect();
     Ok(GoalPursuitRepository::builder()
         .connection(tx)
@@ -1472,6 +1546,7 @@ fn is_goal_notice(kind: &str) -> bool {
             | "goal_reopened"
             | "goal_dropped"
             | "goal_not_yet"
+            | "goal_acknowledged"
             | "goal_answered"
             | "goal_ready"
             | "pursuit_released"
@@ -1499,6 +1574,7 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
+    suggestions: &HashMap<Uuid, space_member_suggestion::Model>,
     (pursuits, flips, plans): GoalSources<'_>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
@@ -1507,6 +1583,7 @@ async fn load_goals(
         .filter_map(|row| notice_goal_id(row, (pursuits, flips, plans)))
         .chain(plans.values().map(|plan| plan.goal_id))
         .chain(requests.values().filter_map(|row| row.goal_id))
+        .chain(suggestions.values().filter_map(|row| row.goal_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -2175,6 +2252,7 @@ fn arrival_lookups<'a>(
     ArrivalLookups {
         settings,
         suggestions: &lookups.suggestion_reads,
+        suggestion_rows: &lookups.suggestions,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
@@ -2223,11 +2301,7 @@ fn assemble_items(
             continue;
         }
         if let Some(item) = render_agent_row(&row, &format_lookups)? {
-            if row.route == "session"
-                || row.kind == "link_reported"
-                || is_archive_cancellation(&row)
-                || is_archive_answer(&row, lookups)
-            {
+            if should_acknowledge_row(&row, context, lookups) {
                 acknowledge_ids.push(row.id);
             }
             ordered.push((row.seq, item));
@@ -2244,6 +2318,21 @@ fn assemble_items(
         max_seq,
         acknowledge_ids,
     })
+}
+
+fn should_acknowledge_row(
+    row: &agent_arrival::Model,
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+) -> bool {
+    // Concealed shared-channel suggestions advance seen_seq but stay unacknowledged so a personal session can still pick them up.
+    if row.kind == "suggestion" && context.audience == RequestAudience::SharedChannel {
+        return false;
+    }
+    row.route == "session"
+        || row.kind == "link_reported"
+        || is_archive_cancellation(row)
+        || is_archive_answer(row, lookups)
 }
 
 fn render_request_row(
@@ -2295,6 +2384,11 @@ fn render_agent_row(
         "goal_reopened" => Ok(format_goal_reopened(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),
         "goal_not_yet" => Ok(format_goal_not_yet(row, lookups)),
+        "goal_acknowledged" => Ok(super::request_arrivals_format::format_goal_notice(
+            row,
+            lookups,
+            "goal_acknowledged",
+        )),
         "goal_answered" => Ok(super::request_arrivals_format::format_goal_notice(
             row,
             lookups,
@@ -2471,20 +2565,58 @@ async fn load_suggestion_reads(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let now = stored_time(write.now_millis()?)?;
+    let picked = crate::repository::MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
+        .await?;
+    let mut picked_map: HashMap<Uuid, space_member_suggestion::Model> =
+        HashMap::with_capacity(picked.len());
+    for row in picked {
+        write.record(
+            crate::WriteOperation::RecordSuggestionPickup,
+            &caller.tenant_id,
+            vec![object_refs("suggestion", row.id, Some(row.space_id))],
+        );
+        picked_map.insert(row.id, row);
+    }
     let delivered: Vec<_> = ids
         .iter()
-        .filter_map(|id| lookups.suggestions.get(id).cloned())
+        .filter_map(|id| {
+            picked_map.get(id).cloned().or_else(|| {
+                lookups
+                    .suggestions
+                    .get(id)
+                    .filter(|row| row.picked_up_at.is_some())
+                    .cloned()
+            })
+        })
         .collect();
-    let task_ids: BTreeSet<_> = delivered.iter().map(|row| row.task_id).collect();
+    hydrate_suggestion_reads((state, caller), write, lookups, delivered).await
+}
+
+async fn hydrate_suggestion_reads(
+    (state, caller): (&LibraryState, &Caller),
+    write: &mut Write<'_>,
+    lookups: &mut LoadedLookups,
+    delivered: Vec<space_member_suggestion::Model>,
+) -> Result<(), PersonRequestError> {
+    let task_ids: BTreeSet<_> = delivered.iter().filter_map(|row| row.task_id).collect();
     let tasks: Vec<_> = task_ids
         .iter()
         .filter_map(|id| lookups.tasks.get(id))
+        .collect();
+    let goal_ids: BTreeSet<_> = delivered.iter().filter_map(|row| row.goal_id).collect();
+    let goals: Vec<_> = goal_ids
+        .iter()
+        .filter_map(|id| lookups.goals.get(id))
         .collect();
     let reads = super::suggestions::hydrate_suggestions(
         state,
         write.transaction(),
         caller,
-        &tasks,
+        (&tasks, &goals),
         delivered,
     )
     .await
@@ -2494,19 +2626,6 @@ async fn load_suggestion_reads(
             .into_iter()
             .filter_map(|read| stored_id(&read.id).map(|id| (id, read))),
     );
-    let now = stored_time(write.now_millis()?)?;
-    let picked = crate::repository::MemberSuggestionRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
-        .await?;
-    for row in picked {
-        write.record(
-            crate::WriteOperation::RecordSuggestionPickup,
-            &caller.tenant_id,
-            vec![object_refs("suggestion", row.id, Some(row.space_id))],
-        );
-    }
     Ok(())
 }
 
@@ -2540,13 +2659,30 @@ fn suggestion_reaches_caller(
     row.source_id
         .and_then(|id| lookups.suggestions.get(&id))
         .is_some_and(|suggestion| {
-            suggestion.picked_up_at.is_some()
-                || row
-                    .task_id
-                    .and_then(|id| lookups.tasks.get(&id))
-                    .is_some_and(|task| {
-                        matches!(task.state.as_str(), "working" | "waiting")
-                            && task.holder == Some(context.agent_id)
-                    })
+            if suggestion.picked_up_at.is_some() {
+                return true;
+            }
+            if suggestion.withdrawn_at.is_some() {
+                return false;
+            }
+            if let Some(task_id) = suggestion.task_id {
+                return lookups.tasks.get(&task_id).is_some_and(|task| {
+                    matches!(task.state.as_str(), "working" | "waiting")
+                        && task.holder == Some(context.agent_id)
+                });
+            }
+            if let Some(goal_id) = suggestion.goal_id {
+                return lookups
+                    .goals
+                    .get(&goal_id)
+                    .is_some_and(|goal| goal.state == "active")
+                    && suggestion
+                        .recipient_pursuit_id
+                        .and_then(|id| lookups.pursuits.get(&id))
+                        .is_some_and(|pursuit| {
+                            pursuit.ended_at.is_none() && pursuit.agent_id == context.agent_id
+                        });
+            }
+            false
         })
 }

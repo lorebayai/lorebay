@@ -181,15 +181,16 @@ Usage: `lorebay file compare [OPTIONS] <FILE> <FROM> <TO>`
 
 ### `lorebay file delete`
 
-Permanently delete one file version, with a reason
+Permanently delete a file version or trim older versions, with a reason
 
-Usage: `lorebay file delete [OPTIONS] --reason <REASON> <FILE>`
+Usage: `lorebay file delete [OPTIONS] --reason <REASON> [FILE]`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<FILE>` | Yes | File key, ID, name, address or short link |
-| `--space <SPACE>` | No | Space containing the file |
+| `[FILE]` | No | File key, ID, name, address or short link |
+| `--space <SPACE>` | No | Space containing the file or versions to trim |
 | `--version <VERSION>` | No | Version to delete (required unless the file link names ?v=) |
+| `--superseded` | No | Trim counted older versions that no check, result or pin holds |
 | `--reason <REASON>` | Yes |  |
 | `--yes` | No | Confirm after printing the deletion preview |
 
@@ -533,6 +534,18 @@ Usage: `lorebay goal accept [OPTIONS] <GOAL>`
 | `--request <REQUEST>` | No |  |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal address`
+
+Mark a picked-up goal suggestion addressed by a plan revision ID or D-`<n>` round decision
+
+Usage: `lorebay goal address [OPTIONS] --by <BY> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--by <BY>` | Yes | Plan revision ID or D-`<n>` round decision key |
+
 ### `lorebay goal answer`
 
 Answer a blocked goal as its named person
@@ -556,9 +569,38 @@ Usage: `lorebay goal approve [OPTIONS] <GOAL>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--version <VERSION>` | No |  |
+| `--no-wait` | No | Print the step-up link without waiting |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal ask-sponsor`
+
+Ask the sponsor of an agent working on a goal
+
+Usage: `lorebay goal ask-sponsor [OPTIONS] --agent <AGENT> --words <WORDS> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--agent <AGENT>` | Yes | Agent pursuing or holding work under the goal |
+| `--words <WORDS>` | Yes | Question for the sponsor |
 
 ### `lorebay goal bearings`
 
@@ -658,6 +700,18 @@ Usage: `lorebay goal confirm [OPTIONS] <GOAL>`
 | `--no-wait` | No | Print the step-up link without waiting |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal correct`
+
+Send a correcting follow-up to an unanswered, read-back goal suggestion
+
+Usage: `lorebay goal correct [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--words <WORDS>` | No | Correction words; omit to read standard input |
+
 ### `lorebay goal dead-ends`
 
 Read a part of the goal's dead ends
@@ -683,6 +737,18 @@ Usage: `lorebay goal decline [OPTIONS] --reason <REASON> <GOAL>`
 | `--version <VERSION>` | No |  |
 | `--reason <REASON>` | Yes |  |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal decline-suggestion`
+
+Decline a picked-up goal suggestion with a reason
+
+Usage: `lorebay goal decline-suggestion [OPTIONS] --reason <REASON> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--reason <REASON>` | Yes | Why the suggestion was not taken up |
 
 ### `lorebay goal done-condition`
 
@@ -854,6 +920,18 @@ Usage: `lorebay goal pursue [OPTIONS] <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 
+### `lorebay goal read-back`
+
+Restate a picked-up suggestion in one line before acting on or answering it
+
+Usage: `lorebay goal read-back [OPTIONS] --as <AS_LINE> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--as <AS_LINE>` | Yes | One-line restatement |
+
 ### `lorebay goal release`
 
 Take the pursuing agent off a goal
@@ -886,6 +964,9 @@ Usage: `lorebay goal round [OPTIONS] --headline <HEADLINE> <GOAL>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -898,7 +979,7 @@ Usage: `lorebay goal round [OPTIONS] --headline <HEADLINE> <GOAL>`
 
 Set a goal with its checks and deadline
 
-Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME> --due <DUE>`
+Usage: `lorebay goal set [OPTIONS] --outcome <OUTCOME>`
 
 Requirements: at least one check is required; each `--gate` requires `--person`.
 
@@ -907,7 +988,8 @@ Requirements: at least one check is required; each `--gate` requires `--person`.
 | `--offer-to <OFFER_TO>` | No | Person invited to take ownership after the goal is set |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 | `--outcome <OUTCOME>` | Yes | Outcome to achieve |
-| `--due <DUE>` | Yes | Deadline in YYYY-MM-DD |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--period <PERIOD>` | No | Repeat the goal with this period [possible values: day, week, two_weeks, month] |
 | `--title <TITLE>` | No | Title; defaults to the outcome at a word boundary |
 | `--constraints <CONSTRAINTS>` | No | Limits on pursuing this outcome |
 | `--cadence <CADENCE>` | No | Update interval |
@@ -940,11 +1022,40 @@ Usage: `lorebay goal spend [OPTIONS] --amount <AMOUNT> --unit <UNIT> --basis <BA
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--amount <AMOUNT>` | Yes |  |
 | `--unit <UNIT>` | Yes |  |
 | `--basis <BASIS>` | Yes | [possible values: metered, estimated, subscription_share] |
 | `--as-of <AS_OF>` | No | RFC 3339 report time; defaults to now |
+
+### `lorebay goal standing`
+
+Repeat an active finite goal period by period
+
+Usage: `lorebay goal standing [OPTIONS] --period <PERIOD> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--period <PERIOD>` | Yes | Repeating period [possible values: day, week, two_weeks, month] |
+| `--budget <BUDGET>` | No | Per-period budget, such as 400 usd or $400 |
+
+### `lorebay goal suggest`
+
+Relay your person's suggestion to the pursuing agent
+
+Usage: `lorebay goal suggest [OPTIONS] <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--on <KEY[@REV]>` | No | Record key or ID, optionally at its revision; repeat to select several |
+| `--words <WORDS>` | No | Suggestion words; omit to read standard input |
 
 ### `lorebay goal update`
 
@@ -958,6 +1069,9 @@ Conflict: `--done` cannot be combined with `--stopped`.
 | --- | --- | --- |
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -967,6 +1081,17 @@ Conflict: `--done` cannot be combined with `--stopped`.
 | `--done` | No | Report done without achieving the goal |
 | `--stopped <STOPPED>` | No | Stop pursuing, with a one-line reason |
 | `--body-file <PATH\|->` | No | JSON file with plan, verified, remaining, next and results |
+
+### `lorebay goal withdraw`
+
+Withdraw an unpicked-up suggestion sent on a goal
+
+Usage: `lorebay goal withdraw [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ## `lorebay knowledge`
 
@@ -1041,7 +1166,7 @@ Conflict: `--content` cannot be combined with `--content-file`.
 
 ### `lorebay knowledge erase`
 
-Erase an entry or a decided proposal's text for good, as the space's Owner
+Erase an entry, one version, or a decided proposal's text for good, as the space's Owner
 
 Usage: `lorebay knowledge erase [OPTIONS] [ENTRY]`
 
@@ -1051,6 +1176,7 @@ Requirements: requires exactly one of `<ENTRY>` or `--proposal`.
 | --- | --- | --- |
 | `[ENTRY]` | No | Entry path, key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the entry |
+| `--version <VERSION>` | No | Version to erase |
 | `--proposal <PROPOSAL>` | No | Decided proposal ID or request reference |
 | `--name <NAME>` | No | Entry's exact name |
 | `--yes` | No | Erase without prompting |
@@ -1455,6 +1581,21 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
@@ -1591,15 +1732,30 @@ Usage: `lorebay request not-yet [OPTIONS] --reason <REASON> <REQUEST>`
 
 Revise your own pending request, keeping its key
 
-Usage: `lorebay request revise [OPTIONS] --proposal-id <PROPOSAL_ID> <REQUEST>`
+Usage: `lorebay request revise [OPTIONS] <REQUEST>`
 
 Conflict: `--content` cannot be combined with `--content-file`.
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<REQUEST>` | Yes | Request key, ID, text reference, address or short link |
+| `--title <TITLE>` | No | New title |
+| `--outcome <OUTCOME>` | No | New outcome |
+| `--constraints <CONSTRAINTS>` | No | New constraints; empty text clears them |
+| `--due <DUE>` | No | Deadline in YYYY-MM-DD |
+| `--cadence <CADENCE>` | No | Update interval |
+| `--budget <BUDGET>` | No | Amount and unit, such as 400 usd or $400 |
+| `--no-budget` | No | Clear the budget |
+| `--check <CHECK>` | No | Add a pass/fail check; repeat for more checks |
+| `--target <TARGET>` | No | Measured check: name at most/at least number unit from baseline [unit]; edits the preceding --edit-check |
+| `--edit-check <edit-check>` | No | Check key or ID to edit with following flags |
+| `--wording <WORDING>` | No | New wording for the preceding --edit-check |
+| `--kind <KIND>` | No | New kind for the preceding --edit-check: pass_fail, judgment or target |
+| `--decided-by <decided-by>` | No | Person deciding the preceding check |
+| `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
+| `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--space <SPACE>` | No | Space containing the request |
-| `--proposal-id <PROPOSAL_ID>` | Yes | UUID of the proposal to revise |
+| `--proposal-id <PROPOSAL_ID>` | No | UUID of the proposal to revise |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
 | `--summary <SUMMARY>` | No | New summary of the entry |
@@ -1929,9 +2085,21 @@ Usage: `lorebay task accept [OPTIONS] --version <VERSION> <TASK>`
 | `--version <VERSION>` | Yes | Result version you read, such as v1 or 1 |
 | `--after <AFTER>` | No | Latest review revision you read (defaults to 0) [default: 0] |
 
+### `lorebay task address`
+
+Record that a picked-up suggestion was addressed by a checkpoint or result decision
+
+Usage: `lorebay task address [OPTIONS] --by <ID> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
+| `--by <ID>` | Yes | Checkpoint or result decision ID |
+
 ### `lorebay task ask-sponsor`
 
-Ask a quiet task's agent sponsor a question
+Ask the sponsor of a working or failed task's agent a question
 
 Usage: `lorebay task ask-sponsor [OPTIONS] --words <WORDS> <TASK>`
 
@@ -1979,6 +2147,9 @@ Conflict: `--body` cannot be combined with `--body-file`.
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<TASK>` | Yes | Task key, ID, text reference, address or short link |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -2033,6 +2204,18 @@ Conditional requirement: `--of` is required when `--reason duplicate`.
 | `--of <OF>` | No | Duplicate task key, ID, address or short link in the same space |
 | `--after <AFTER>` | No | Latest review revision you read (defaults to 0) [default: 0] |
 
+### `lorebay task decline-suggestion`
+
+Decline a picked-up suggestion with a reason
+
+Usage: `lorebay task decline-suggestion [OPTIONS] --reason <REASON> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
+| `--reason <REASON>` | Yes | Why the suggestion wasn't taken up |
+
 ### `lorebay task finish`
 
 Finish a task you hold, with a result headline or failure reason
@@ -2049,6 +2232,9 @@ Conditional requirement: `--reason` is required when `--state failed`.
 | `--reason <REASON>` | No |  |
 | `--headline <HEADLINE>` | No | One-line result headline |
 | `--body-file <PATH\|->` | No | JSON file with the remaining finish fields, or - for stdin |
+| `--spend-period <SPEND_PERIOD>` | No | Standing period number, counted from the first repeating period |
+| `--spend-period-amount <SPEND_PERIOD_AMOUNT>` | No | Spending attributed to this period |
+| `--spend-unsplit <SPEND_UNSPLIT>` | No | Spending across periods that cannot be split |
 | `--spend-amount <SPEND_AMOUNT>` | No | Your cumulative spend on the goal so far |
 | `--spend-unit <SPEND_UNIT>` | No | The reported unit, without conversion |
 | `--spend-basis <SPEND_BASIS>` | No | [possible values: metered, estimated, subscription_share] |
@@ -2196,6 +2382,17 @@ Usage: `lorebay task verify [OPTIONS] <--pass|--fail> <TASK> <ITEM>`
 | `--note <NOTE>` | No | Verification note |
 | `--version <VERSION>` | No | Result version; defaults to the latest version |
 
+### `lorebay task withdraw`
+
+Withdraw an unpicked-up suggestion you or your agent sent
+
+Usage: `lorebay task withdraw [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the suggestion |
+
 ## Server executable (`lorebayd`)
 
 Global flags on `lorebayd`:
@@ -2270,7 +2467,7 @@ Usage: `lorebayd act cancel [OPTIONS] --by <BY> --reason <REASON> <ACT>`
 
 #### `lorebayd act finish`
 
-Finish a waiting account close act and start account deletion
+Finish a waiting operator act after its safety checks
 
 Usage: `lorebayd act finish [OPTIONS] --by <BY> --reason <REASON> <ACT>`
 
@@ -2314,6 +2511,42 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
+
+### `lorebayd message`
+
+Send a plain-text message to this server's verified accounts
+
+#### `lorebayd message send`
+
+Preview the recipient count, or confirm it to send or resume the same message
+
+Usage: `lorebayd message send [OPTIONS] --subject <SUBJECT> --body <BODY> --by <BY> --reason <REASON>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--subject <SUBJECT>` | Yes | One-line subject, with no control characters |
+| `--body <BODY>` | Yes | UTF-8 plain-text file, read once, limited by operator.body_limit |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the message is being sent; never include an address or anyone's content |
+| `--confirm <CONFIRM>` | No | Confirm the displayed recipient count; the same subject and text resume their fixed audience |
+
+### `lorebayd org`
+
+Operator commands for an organization
+
+#### `lorebayd org owner`
+
+Start a waiting act that adds or promotes a verified account to org admin
+
+Usage: `lorebayd org owner [OPTIONS] --by <BY> --reason <REASON> --proof <PROOFS> <ORG> <ACCOUNT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ORG>` | Yes | Org UUID or current or kept slug |
+| `<ACCOUNT>` | Yes | Account UUID or verified email address |
+| `--by <BY>` | Yes | Operator name; include no address or anyone's content |
+| `--reason <REASON>` | Yes | Reason; include no address or anyone's content |
+| `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; no address or content |
 
 ### `lorebayd restore`
 

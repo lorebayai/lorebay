@@ -891,6 +891,7 @@ async fn auth_parts(
         .concat(),
         Vec::new(),
     )?);
+    parts.insert(library.settings().released.clone());
     parts.insert(library);
     let storage = StorageConfig::builder().path(path.join("blobs")).build();
     parts.insert(default_blob_store(&storage, &StorageSettings::default()).await?);

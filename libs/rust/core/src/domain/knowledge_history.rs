@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use super::{DecisionTarget, NotMe, NotMeRead, PersonRequestPerson, read_not_me_states};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -20,8 +19,9 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::short_links::knowledge_version_not_kept_notice;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
-    KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget, KnowledgeVersionKind,
-    Page, PageOptions,
+    DecisionTarget, KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget,
+    KnowledgeVersionKind, NotMe, NotMeRead, Page, PageOptions, PersonRequestPerson,
+    read_not_me_states_within,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -152,10 +152,25 @@ pub async fn read_knowledge_version(
                     .find_by_number(&entry.id.to_string(), version)
                     .await?;
                 if let Some(kept) = kept.filter(|row| row.erased_at.is_none()) {
-                    return Ok(with_moved_notice(
+                    let past = (entry.latest_version != Some(kept.version)).then(|| {
+                        (
+                            kept.path.clone(),
+                            shown_title(
+                                &kept.path,
+                                kept.display_name.as_deref(),
+                                kept.content.as_deref(),
+                            ),
+                        )
+                    });
+                    let mut named = with_moved_notice(
                         named_entry((state, caller), handle, entry, kept).await?,
                         &target,
-                    ));
+                    );
+                    if let Some((path, name)) = past {
+                        named.path = path;
+                        named.name = name;
+                    }
+                    return Ok(named);
                 }
                 let kept = latest(handle.transaction(), &entry).await?;
                 let latest_version = kept.version;
@@ -228,6 +243,12 @@ struct VersionChange {
     previous_name: Option<String>,
 }
 
+fn shown_title(path: &str, display_name: Option<&str>, content: Option<&str>) -> String {
+    display_name
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(path, content))
+}
+
 fn row_change(current: &KnowledgeVersionRow, previous: Option<&version::Model>) -> VersionChange {
     let Some(previous) = previous else {
         return VersionChange {
@@ -237,14 +258,16 @@ fn row_change(current: &KnowledgeVersionRow, previous: Option<&version::Model>) 
     };
     let previous_path = (current.path_key != previous.path_key || current.path != previous.path)
         .then(|| previous.path.clone());
-    let previous_shown = previous
-        .display_name
-        .clone()
-        .unwrap_or_else(|| derive_knowledge_title(&previous.path, previous.content.as_deref()));
-    let current_shown = current
-        .display_name
-        .clone()
-        .unwrap_or_else(|| derive_knowledge_title(&current.path, current.content.as_deref()));
+    let previous_shown = shown_title(
+        &previous.path,
+        previous.display_name.as_deref(),
+        previous.content.as_deref(),
+    );
+    let current_shown = shown_title(
+        &current.path,
+        current.display_name.as_deref(),
+        current.content.as_deref(),
+    );
     let previous_name = (current.display_name != previous.display_name
         && current_shown != previous_shown)
         .then_some(previous_shown);
@@ -335,10 +358,13 @@ async fn history_not_me(
             })
         })
         .collect();
-    read_not_me_states(
+    read_not_me_states_within(
         handle.transaction(),
-        super::stored::require_stored_id(&caller.tenant_id)?,
-        reader,
+        (
+            super::stored::require_stored_id(&caller.tenant_id)?,
+            reader,
+            caller.token_space(),
+        ),
         &targets,
         state.settings(),
     )

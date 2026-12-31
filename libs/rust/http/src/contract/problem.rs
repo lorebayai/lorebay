@@ -18,7 +18,7 @@ use lorebay_types::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::{Config, HttpLimits, RequestLanguage, messages};
+use crate::{Config, HttpLimits, LargeBodies, RequestLanguage, messages};
 
 /// The caller did not present a valid credential.
 pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
@@ -162,6 +162,11 @@ impl ProblemResponse {
     pub fn into_problem(self) -> Problem {
         *self.0
     }
+
+    /// Borrows the inner problem document.
+    pub fn problem(&self) -> &Problem {
+        &self.0
+    }
 }
 
 /// Selects whether documents carry CLI exit codes, which host server errors name and the
@@ -179,6 +184,9 @@ pub struct ProblemSettings {
     /// The numbers each request is answered under.
     #[builder(default = HttpLimits::default())]
     pub limits: HttpLimits,
+    /// Shared accounting for request bodies across listeners.
+    #[builder(default = None)]
+    pub large_bodies: Option<LargeBodies>,
 }
 
 impl ProblemSettings {
@@ -401,6 +409,23 @@ pub async fn omit_exit_codes(mut response: Response) -> Response {
 
 const SECOND: Duration = Duration::from_secs(1);
 
+#[derive(Clone, Copy, Debug)]
+struct RenderedProblemCode(&'static str);
+
+pub(crate) fn problem_code(response: &Response) -> Option<&'static str> {
+    if let Some(problem) = response.extensions().get::<Box<Problem>>() {
+        return Some(if problem_status(problem.code).is_some() {
+            problem.code.code
+        } else {
+            server_internal().code.code
+        });
+    }
+    response
+        .extensions()
+        .get::<RenderedProblemCode>()
+        .map(|code| code.0)
+}
+
 fn problem_status(code: ErrorCode) -> Option<StatusCode> {
     StatusCode::from_u16(code.status)
         .ok()
@@ -429,6 +454,9 @@ async fn answer_problems(
     request
         .extensions_mut()
         .get_or_insert_with(|| settings.limits);
+    if let Some(large) = &settings.large_bodies {
+        request.extensions_mut().insert(large.clone());
+    }
     render_problem(next.run(request).await, &settings, language)
 }
 
@@ -463,6 +491,9 @@ fn render_problem(
         Some(status) => (status, *problem),
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
     };
+    response
+        .extensions_mut()
+        .insert(RenderedProblemCode(problem.code.code));
     fill_server_problem_detail(&mut problem, &settings.host);
     if let Some(ProblemNotice(notice)) = notice {
         prepend_problem_notice(&mut problem, &notice);

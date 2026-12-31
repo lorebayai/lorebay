@@ -224,6 +224,19 @@
   line-height: var(--tag-height);
 }
 
+.cantOpenNotice {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-3xs);
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.cantOpenNotice > svg {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
 .large {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(

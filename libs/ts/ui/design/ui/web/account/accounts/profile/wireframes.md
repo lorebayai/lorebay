@@ -18,9 +18,9 @@ opens the Me index.
 The settings sidebar lists Profile, Sign-in & security, Notifications and
 Appearance, then the entries the server adds, then Developer last, with
 Tokens, Webhooks, API reference and Plugin commands; each shows only where
-its surface is released. On a phone the header shows the photo and name on one
-line with Change photo and Edit below, start-aligned and wrapping. Export my
-spaces and Delete account show at the bottom of Profile on every device. If the
+its surface is released. Photo and Name are two separate rows in the first
+card alongside Username, Email and Time zone; the second card shows My data
+(Export) and Account (Delete). If the
 server's own rule holds the deletion back, Profile shows its refusal in the
 server's own words, and nothing is deleted. A refused export download opens
 Profile with a notice above the tray saying the export doesn't exist or isn't
@@ -69,11 +69,10 @@ Stories in Storybook
 └──────────┴────────────────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-On a phone, Profile shows the centered avatar (and `Change photo` only when
-photo saving is offered), Card 1 with whole-row tappable Name, Username and
-Email rows (56 px, value under label, trailing chevron), and a `⋯` menu for
-Time zone, Export and Delete. No desktop breadcrumb is shown above the 640 px
-centered column.
+On a phone, Profile shows the `⋯` menu in the page header (holding Time zone,
+Export and Delete) and Card 1 with Photo, Name, Username and Email rows (whole
+row tappable when editable, 56 px, value under label, trailing chevron). No
+desktop breadcrumb is shown above the 640 px centered column.
 
 ‹settingsNavItems› = the slot for the entries the server adds. (M) = you.
 
@@ -85,8 +84,10 @@ that work made in the org stays marked as from a former member when the server
 says so), and how many agents stop and tasks are canceled. Below that sits the
 shared "Passes on" list (one row per space or goal, lock icon on private
 spaces, "can read it now" only for gaining Owners of that space, one row at
-most for open requests showing its actual recipient(s)). Server refusals, organization Members links, and
-required server lines stay visible above the field. A quiet "Show N more"
+most for open requests showing its actual recipient(s)). Server refusals,
+organization links, and required server lines stay visible above the field.
+An organization with only this member links to Settings and says "Delete this
+organization first." The other organizations link to Members. A quiet "Show N more"
 button aligned with the list's start edge opens remaining "Passes on" rows and
 a second "Also ends" list (one row each, label at start, count at end) and
 moves focus to the first newly revealed row. On a phone below 600px, rows stay
@@ -114,7 +115,8 @@ email-or-username typed confirmation as Delete your account, with equal-width
 "Cancel" (returning to the safe return path or Profile) and "Delete account"
 buttons (muted while the field is empty). The confirmation requires a fresh
 sign-in and returns to this page before deletion finishes at Account deleted.
-A server refusal is shown in its own words, with no confirm action. Unknown,
+A server refusal uses the same organization links and is shown in the server's
+own words, with no confirm action. Unknown,
 lapsed and other-account links show the generic not-found page.
 
 States: Preview · Typed mismatch · Held back by the server's rule · Fresh

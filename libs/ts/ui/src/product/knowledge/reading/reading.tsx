@@ -142,6 +142,23 @@ export interface ReadingLink {
   entryId?: string;
 }
 
+export interface ReadingFixAction {
+  label: string;
+  onClick: () => void;
+  variant?: "primary" | "secondary";
+  disabled?: boolean;
+}
+
+export interface ReadingDetailRow {
+  label: string;
+  value: ReactNode;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
+}
+
 export interface ReadingProps {
   id: string;
   /** The folder's color. */
@@ -163,10 +180,19 @@ export interface ReadingProps {
   rule?: boolean;
   spaceName?: string;
   changeWaiting?: boolean;
+  /** Overrides the default waiting text when a count is included. */
+  changeWaitingText?: string;
   /** The waiting band's button, for a reader who may review. */
   changeLink?: { label: string; href: string };
-  fix?: { text: string; action: string; onFix?: () => void };
+  fix?: {
+    text: string;
+    action?: string;
+    onFix?: () => void;
+    actions?: readonly ReadingFixAction[];
+  };
   menu?: ReactNode;
+  detailRows?: readonly ReadingDetailRow[];
+  detailsNote?: string;
   details?: ReactNode;
   versionCount?: number;
   onVersions?: () => void;
@@ -270,9 +296,12 @@ export function Reading({
   rule,
   spaceName,
   changeWaiting,
+  changeWaitingText,
   changeLink,
   fix,
   menu,
+  detailRows,
+  detailsNote,
   details,
   versionCount,
   onVersions,
@@ -353,6 +382,12 @@ export function Reading({
     if (href && onAddress(href)) event.preventDefault();
   }
 
+  const fixActions: readonly ReadingFixAction[] =
+    fix?.actions ??
+    (fix?.onFix && fix.action
+      ? [{ label: fix.action, onClick: fix.onFix, variant: "secondary" }]
+      : []);
+
   return (
     <div
       ref={readingRef}
@@ -365,7 +400,9 @@ export function Reading({
           <>
             {ruleLine}
             <div className={cx(styles.waiting, coverColors(hue))}>
-              <p>{t("ui.knowledge.reading.changeWaiting")}</p>
+              <p>
+                {changeWaitingText ?? t("ui.knowledge.reading.changeWaiting")}
+              </p>
               {changeLink && (
                 <Button
                   variant="primary"
@@ -389,14 +426,20 @@ export function Reading({
         {fix && (
           <div className={styles.fix}>
             <p dir="auto">{fix.text}</p>
-            {fix.onFix && (
-              <Button
-                variant="secondary"
-                size={phone ? "touch" : "md"}
-                onClick={fix.onFix}
-              >
-                {fix.action}
-              </Button>
+            {fixActions.length > 0 && (
+              <div className={styles.fixActions}>
+                {fixActions.map((item) => (
+                  <Button
+                    key={item.label}
+                    variant={item.variant ?? "secondary"}
+                    size={phone ? "touch" : "md"}
+                    disabled={item.disabled}
+                    onClick={item.onClick}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -504,6 +547,8 @@ export function Reading({
             </Button>
           )}
           {(summary ||
+            Boolean(detailRows?.length) ||
+            Boolean(detailsNote) ||
             byline.provenance.length > 0 ||
             byline.activity ||
             details) && (
@@ -511,22 +556,47 @@ export function Reading({
               title={t("ui.knowledge.reading.details")}
               open={byline.defaultProvenanceOpen || undefined}
             >
-              {summary && (
-                <p className={styles.lede} dir="auto">
-                  {summary}
-                </p>
-              )}
-              {byline.provenance.length > 0 && (
-                <ProvenanceDetails rows={byline.provenance} />
-              )}
-              {byline.activity && (
-                <ReadCount
-                  activity={byline.activity}
-                  phone={phone}
-                  chart={false}
-                />
-              )}
-              {details}
+              <div className={styles.detailsBody}>
+                {summary && (
+                  <p className={styles.lede} dir="auto">
+                    {summary}
+                  </p>
+                )}
+                {detailRows && detailRows.length > 0 && (
+                  <dl className={styles.detailRows}>
+                    {detailRows.map((row) => (
+                      <div key={row.label} className={styles.detailRow}>
+                        <dt>{row.label}</dt>
+                        <dd>
+                          <span>{row.value}</span>
+                          {row.action && (
+                            <Button
+                              variant="ghost"
+                              size={phone ? "touch" : "sm"}
+                              disabled={row.action.disabled}
+                              onClick={row.action.onClick}
+                            >
+                              {row.action.label}
+                            </Button>
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {detailsNote && <p className={styles.note}>{detailsNote}</p>}
+                {byline.provenance.length > 0 && (
+                  <ProvenanceDetails rows={byline.provenance} phone={phone} />
+                )}
+                {byline.activity && (
+                  <ReadCount
+                    activity={byline.activity}
+                    phone={phone}
+                    chart={false}
+                  />
+                )}
+                {details}
+              </div>
             </ReadingFold>
           )}
         </div>
