@@ -48,6 +48,7 @@ export interface GoalClientProps {
   goal: GoalRead;
   stepUpToken?: string;
   inboxNoticeHref?: string;
+  hasLiveWork?: boolean;
   clock: { locale: string; now: number; timeZone: string };
 }
 
@@ -60,6 +61,7 @@ export function GoalClient({
   goal,
   stepUpToken,
   inboxNoticeHref,
+  hasLiveWork,
   clock,
 }: GoalClientProps) {
   const t = useTranslations();
@@ -323,10 +325,7 @@ export function GoalClient({
         working={projectGoalWorking(
           t,
           goal,
-          goal.doing_now ||
-            Object.values(goal.work.counts).some((count) => count > 0)
-            ? liveHref
-            : undefined,
+          hasLiveWork ? liveHref : undefined,
         )}
         waiting={waiting}
         menu={menu}

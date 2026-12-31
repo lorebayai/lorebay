@@ -7,6 +7,8 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Button } from "@lorebay/ui/button";
+import { Link } from "@lorebay/ui/link";
+import { allowedRouteHref } from "../../../../shell/route-navigation";
 import { RecordPanel, TaskBody } from "@lorebay/ui/goal-live-road";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useActorDirectory } from "./actors";
@@ -310,12 +312,23 @@ export function Opened({
       }
     />
   ) : undefined;
-  if (target.kind === "record")
+  if (target.kind === "record") {
+    const requestHref = allowedRouteHref(
+      view.webBase,
+      view.navigation,
+      thing.href,
+      "request",
+      { spaceId: scene.spaceId },
+    );
     return frame(
       thing.title,
       context,
       <RecordBody thing={thing} view={view} open={open} />,
+      requestHref && (
+        <Link href={requestHref}>{outlineWords.openRequest(t)}</Link>
+      ),
     );
+  }
 
   const ask = view.askFor(thing.id);
   const other = scene.otherAsks?.find(({ about }) => about.includes(thing.id));

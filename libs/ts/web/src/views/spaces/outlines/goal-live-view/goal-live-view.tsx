@@ -17,6 +17,7 @@ import {
   GoalViewSurface,
   GoalRoadCanvas,
   LiveHeader,
+  RecordList,
   LoadingLiveStage,
   UnassignedNotice,
 } from "@lorebay/ui/goal-live-road";
@@ -84,6 +85,7 @@ import {
   type ScopedChapter,
 } from "./records";
 import { RequestBar } from "./request-bar";
+import { WaitingRequestRow } from "./work-panel";
 import {
   type Answer,
   useMedia,
@@ -201,6 +203,13 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       return [
         {
           ...ask,
+          requestHref: allowedRouteHref(
+            base,
+            navigation,
+            ask.requestHref,
+            "request",
+            { spaceId },
+          ),
           request: {
             ...request,
             target: { ...target, href: targetHref },
@@ -798,6 +807,7 @@ function LiveSurface({
   phone,
   pin,
   spaceBanner,
+  confirmationBar,
   shortcuts,
   onBack,
   onRetry,
@@ -1191,14 +1201,27 @@ function LiveSurface({
     selected && "id" in selected && selected.kind !== "request"
       ? linkedTo(scene, selected.id)
       : undefined;
+  const readOnlyAsks = scene.otherAsks?.filter(
+    ({ requestHref }) => requestHref,
+  );
   const bar = (
-    <RequestBar
-      view={view}
-      neutral={!!selected}
-      exclude={openId}
-      open={open}
-      layout={outlined ? "outline" : "canvas"}
-    />
+    <>
+      {confirmationBar?.(outlined ? "outline" : "canvas")}
+      <RequestBar
+        view={view}
+        neutral={!!selected}
+        exclude={openId}
+        open={open}
+        layout={outlined ? "outline" : "canvas"}
+      />
+      {!!readOnlyAsks?.length && (
+        <RecordList>
+          {readOnlyAsks.map((ask) => (
+            <WaitingRequestRow key={ask.id} ask={ask} view={view} open={open} />
+          ))}
+        </RecordList>
+      )}
+    </>
   );
 
   return (
@@ -1291,7 +1314,7 @@ function LiveSurface({
                   {scene.why ? ` · ${scene.why}` : null}
                 </>
               ) : (
-                `${scene.status} · ${scene.why}`
+                `${scene.status}${scene.why ? ` · ${scene.why}` : ""}`
               ),
             },
             onOpenCanvas: () => {
@@ -1476,7 +1499,10 @@ function LiveSurface({
                             thing.state === "failed"),
                       )),
                   );
-                  const urgentNow = scene.asks.length > 0 || currentFailed;
+                  const urgentNow =
+                    Boolean(confirmationBar) ||
+                    scene.asks.length > 0 ||
+                    currentFailed;
                   const earlierPeriods = standing?.earlierPeriods ?? [];
                   const hasFolds =
                     scene.checks.length > 0 ||

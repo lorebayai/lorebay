@@ -505,10 +505,10 @@ const sharedRoutes = {
   goal_live: {
     path: "/[namespace]/[space]/goals/[key]/live",
     surface: "live_view",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["goals", "requests", "comments", "pins", "presence", "files"],
+    hints: [],
   },
   goal_check_file: {
     path: "/[namespace]/[space]/goals/[key]/checks/[check]/files/[...name]",

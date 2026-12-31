@@ -1,13 +1,14 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
-import { getGoalPage } from "../../api/goals";
+import { getGoalOutline, getGoalPage } from "../../api/goals";
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestLinkToken } from "./request-link-token";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { redirectWithPageQuery } from "../../server/page-routes";
@@ -42,7 +43,10 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
   const otherWaiting = otherWaitingRequestFor(goal, page.namespace.person_id);
   const hasClaimed = goal.checks.some((c) => c.state === "claimed_pass");
   const ids = { namespace: page.namespace.id, space: page.space.id };
-  const [stepUpRequest] = await Promise.all([
+  const recordedWork =
+    Boolean(goal.doing_now) ||
+    Object.values(goal.work.counts).some((count) => count > 0);
+  const [stepUpRequest, outline] = await Promise.all([
     achievement &&
     hasClaimed &&
     isReleased("step_up", page.navigation.released) &&
@@ -50,6 +54,16 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
       ? call(getPersonRequest, {
           ...ids,
           request: achievement.request.id,
+        }).catch(() => undefined)
+      : undefined,
+    !recordedWork &&
+    goal.pursuer &&
+    isReleased("live_view", page.navigation.released)
+      ? call(getGoalOutline, {
+          ...ids,
+          goal: goal.id,
+          order: "newest",
+          limit: String(getConfig().lists.rows),
         }).catch(() => undefined)
       : undefined,
   ]);
@@ -61,6 +75,7 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     kind: "open" as const,
     ...page,
     goal,
+    hasLiveWork: recordedWork || Boolean(outline?.header?.plan),
     stepUpToken: requestLinkToken(stepUpRequest?.short_link),
     inboxNoticeHref,
     accountId: viewer?.userId,
@@ -86,6 +101,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
     navigation,
     goal,
     stepUpToken,
+    hasLiveWork,
     inboxNoticeHref,
     accountId,
     clock,
@@ -119,6 +135,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
         reader={namespace.person_id}
         space={{ role: space.role, closed }}
         goal={goal}
+        hasLiveWork={hasLiveWork}
         stepUpToken={stepUpToken}
         inboxNoticeHref={inboxNoticeHref}
         clock={clock}

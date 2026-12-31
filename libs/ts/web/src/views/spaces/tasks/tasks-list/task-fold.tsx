@@ -50,7 +50,7 @@ export function TaskFold({
                 ? typeof label === "function"
                   ? label(open)
                   : label
-                : t.rich("web.tasks.fold.count", {
+                : t.rich("web.shell.fold.count", {
                     count,
                     label: () =>
                       typeof label === "function" ? label(open) : label,

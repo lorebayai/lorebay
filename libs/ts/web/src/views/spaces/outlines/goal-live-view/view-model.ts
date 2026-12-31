@@ -125,6 +125,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
   standing?: StandingLive;
   pin?: RecordPinControls;
   spaceBanner?: ReactNode;
+  confirmationBar?: (layout: "canvas" | "outline") => ReactNode;
   address: LiveViewAddress;
   onAddressChange: (
     update: (current: LiveViewAddress) => LiveViewAddress,

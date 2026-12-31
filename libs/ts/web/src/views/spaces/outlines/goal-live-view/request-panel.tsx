@@ -24,6 +24,7 @@ import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Link } from "@lorebay/ui/link";
+import { requestKindLabel } from "@lorebay/ui/request-chip";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   viewStateKey,
@@ -527,6 +528,26 @@ export function RequestPanel({
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<string>();
+  if (ask.requestHref) {
+    return frame(
+      ask.title,
+      requestKindLabel(t, request.kind),
+      <>
+        {ask.waitsOn && (
+          <PersonLine
+            name={ask.waitsOn}
+            words={(person) =>
+              t.rich("web.goalOutlines.record.decides", {
+                person: () => person,
+              })
+            }
+          />
+        )}
+        <p className={css.paragraph}>{ask.age}</p>
+      </>,
+      <Link href={ask.requestHref}>{outlineWords.openRequest(t)}</Link>,
+    );
+  }
   const confirmPayment =
     request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation

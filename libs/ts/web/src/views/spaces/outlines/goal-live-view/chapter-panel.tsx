@@ -10,7 +10,7 @@ import {
   StationGlyph,
 } from "@lorebay/ui/goal-live-road";
 import { PersonAttribution } from "./request-panel";
-import { type Chapter, type Thing } from "./records";
+import { type Chapter, type ScopedChapter, type Thing } from "./records";
 import css from "./panel-content.module.css";
 import type { LiveView, OpenGoalPanel, PanelSelection } from "./view-model";
 
@@ -92,7 +92,7 @@ export function ChapterRecords({
   open,
   periodPanel,
 }: {
-  chapter: Chapter;
+  chapter: Chapter & Pick<ScopedChapter, "checks">;
   view: LiveView;
   open: OpenGoalPanel;
   periodPanel?: boolean;
@@ -115,6 +115,16 @@ export function ChapterRecords({
       )}
       {chapter.ended && <p className={css.paragraph}>{chapter.ended}</p>}
       <EventRows chapter={chapter} />
+      {!chapter.live && !!chapter.checks?.length && (
+        <section className={css.group}>
+          <h3>{t("web.goalOutlines.request.checks")}</h3>
+          <RecordList>
+            {chapter.checks.map((check) => (
+              <Row key={check.id} title={check.name} line={check.words} />
+            ))}
+          </RecordList>
+        </section>
+      )}
       {groupKinds.map((group) => {
         const { kinds } = group;
         const entries = chapter.things.filter((thing) =>
