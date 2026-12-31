@@ -12,11 +12,8 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
-<<<<<<< HEAD
 import type { Outcome } from "../../../spaces/requests/request";
-=======
 import { readToEnd } from "../../../../sample/story-read-first";
->>>>>>> origin/main
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
