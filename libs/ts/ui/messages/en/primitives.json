@@ -6,12 +6,6 @@
     "people": "People",
     "summaryLabel": "{summary}, {label}"
   },
-  "backupCodeInput": {
-    "wrong": "That code didn't work. Check it and try again.",
-    "done": "Signed in.",
-    "incomplete": "A backup code has 8 characters.",
-    "verify": "Verify"
-  },
   "codeBlock": {
     "copy": "Copy",
     "copyCommand": "Copy the command",
@@ -168,20 +162,6 @@
   "qrCode": {
     "label": "QR code"
   },
-  "qrCodeSetup": {
-    "title": "Set up two-step sign-in",
-    "openApp": "Open your authenticator app",
-    "scan": "Scan this code",
-    "enterCode": "Enter the 6-digit code",
-    "addToApp": "Add {brand} to your authenticator app",
-    "openInApp": "Open in your authenticator",
-    "showCode": "Show the QR code",
-    "scanFromAnotherDevice": "Scan it from another device.",
-    "cantScan": "Can't scan? Enter this key",
-    "enterKey": "Or enter this key",
-    "copyKey": "Copy the key",
-    "symbol": "QR code for two-step sign-in"
-  },
   "relativeTime": {
     "exact": "{date} at {time}",
     "prefixed": "{prefix} {exact}"
@@ -204,12 +184,5 @@
   "toast": {
     "dismiss": "Dismiss",
     "close": "Close"
-  },
-  "toggleChips": {
-    "removeFilter": "Remove the {label} filter",
-    "labelValue": "{label}: {value}",
-    "fieldLabel": "{label}:",
-    "change": "{name}. Change",
-    "filterBy": "Filter by {label}"
   }
 }

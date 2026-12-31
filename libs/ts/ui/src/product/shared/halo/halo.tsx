@@ -37,19 +37,19 @@ function describeChange(t: Translate, change: HaloChange) {
   if ("status" in change) {
     const status = resolveStatusLabel(t, change.status)?.label;
     return status
-      ? t("ui.shared.halo.statusChanged", {
+      ? t("ui.compositions.halo.statusChanged", {
           status,
           previous: change.previousStatus,
           actor: change.actor,
           time: change.time,
         })
-      : t("ui.shared.halo.statusWas", {
+      : t("ui.compositions.halo.statusWas", {
           previous: change.previousStatus,
           actor: change.actor,
           time: change.time,
         });
   }
-  return t("ui.shared.halo.textChange", {
+  return t("ui.compositions.halo.textChange", {
     text: change.text,
     actor: change.actor,
     time: change.time,
@@ -64,7 +64,7 @@ function ChangeLine({ change }: { change: HaloChange }) {
         <>
           <StatusLabel {...change.status} />
           <span>
-            {t.rich("ui.shared.halo.was", {
+            {t.rich("ui.compositions.halo.was", {
               status: change.previousStatus,
               strong: (chunks) => <strong>{chunks}</strong>,
             })}
@@ -120,11 +120,11 @@ export function Halo({
 
   const restCount = formats.number(rest.length);
   const moreLabel = expanded
-    ? t("ui.shared.halo.fewer")
-    : t("ui.shared.halo.more", { number: rest.length, count: restCount });
+    ? t("ui.compositions.halo.fewer")
+    : t("ui.compositions.halo.more", { number: rest.length, count: restCount });
   const moreAriaLabel = expanded
-    ? t("ui.shared.halo.fewerFor", { name })
-    : t("ui.shared.halo.moreFor", {
+    ? t("ui.compositions.halo.fewerFor", { name })
+    : t("ui.compositions.halo.moreFor", {
         number: rest.length,
         count: restCount,
         name,

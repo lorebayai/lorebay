@@ -44,9 +44,6 @@
     "private": "Private",
     "archived": "Archived",
     "archivedBy": "Archived by",
-    "peopleInSpace": "People in {space}",
-    "personCount": "{count, plural, one {# person} other {# people}}",
-    "agentCount": "{count, plural, one {# agent} other {# agents}}",
     "changedSinceLooked": "Changes since you looked",
     "waitingCount": "{count, plural, one {# waiting on you} other {# waiting on you}}",
     "knowledgeCount": "Knowledge <dot>·</dot> {count, plural, one {# entry} other {# entries}}",
@@ -117,29 +114,5 @@
     "clearAll": "Clear all",
     "done": "Done",
     "tryAgain": "Try again"
-  },
-  "loading": {
-    "goals": "Goals",
-    "tasks": "Tasks",
-    "members": "Members",
-    "orgSpaces": "Spaces",
-    "knowledgeEntry": "Knowledge",
-    "loadingGoals": "Loading goals…",
-    "loadingTasks": "Loading tasks…",
-    "loadingMembers": "Loading members…",
-    "loadingOrgSpaces": "Loading spaces…",
-    "loadingKnowledgeEntry": "Loading knowledge…",
-    "loadingFile": "Loading the file…",
-    "yourSpaces": "Your spaces"
-  },
-  "recordPane": {
-    "closeRecord": "Close record",
-    "recordDetails": "Record details",
-    "details": "Details",
-    "close": "Close",
-    "cancel": "Cancel"
-  },
-  "rows": {
-    "agentToolLabel": "{name}, {tool}"
   }
 }

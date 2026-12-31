@@ -215,7 +215,7 @@ export default withAreas(
     "web.outlines",
     "web.requestReview",
     "requests",
-    "spaces",
+    "web.spaces",
     "tasks",
   ],
   TaskLivePage,

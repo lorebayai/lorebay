@@ -23,6 +23,7 @@ import library from "./library.json";
 import outlines from "./outlines.json";
 import pageServer from "./page-server.json";
 import people from "./people.json";
+import requestMove from "./request-move.json";
 import requestPages from "./request-pages.json";
 import requestProjection from "./request-projection.json";
 import requestReview from "./request-review.json";
@@ -65,6 +66,7 @@ export default {
   outlines,
   pageServer,
   people,
+  requestMove,
   requestPages,
   requestProjection,
   requestReview,

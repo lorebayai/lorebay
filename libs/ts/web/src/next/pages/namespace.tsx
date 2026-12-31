@@ -455,6 +455,7 @@ async function NamespacePage({
           "web.requestReview",
           "requests",
           "ui.spaces",
+          "ui.spaceParts",
           "web.spaceManage",
         ]}
       >
