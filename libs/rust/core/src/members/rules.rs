@@ -1444,18 +1444,18 @@ pub(crate) async fn remove_member(
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
-    let remover = removing_lead.map_or(
-        Remover::Themself {
-            operation: WriteOperation::RemoveMember,
-            goals: resolved.goals.clone(),
-            requests: resolved.requests,
-        },
-        |lead| Remover::Lead {
+    let remover = match removing_lead {
+        Some(lead) => Remover::Lead {
             lead,
             goals: resolved.goals,
             requests: resolved.requests,
         },
-    );
+        None => Remover::Themself {
+            operation: WriteOperation::RemoveMember,
+            goals: resolved.goals,
+            requests: resolved.requests,
+        },
+    };
     if confirmation == RemovalConfirmation::Preview {
         let empty = BTreeMap::new();
         let plan = remover_plan(&remover, &empty);
