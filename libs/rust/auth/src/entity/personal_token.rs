@@ -31,6 +31,7 @@ pub struct Model {
     pub reason_code: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub reason_name: Option<String>,
+    pub request_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

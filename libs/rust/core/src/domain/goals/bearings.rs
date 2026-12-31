@@ -251,7 +251,7 @@ pub(super) async fn bearings(
 
 fn fit_bearings(
     goal: &Goal,
-    mut decisions: Vec<String>,
+    (mut decisions, latest_round): (Vec<String>, i64),
     mut ends: Vec<String>,
     (mut requests, compact): (Option<String>, Option<String>),
     checks: Vec<String>,
@@ -292,7 +292,7 @@ fn fit_bearings(
             }
             if let Some(line) = decisions.first_mut() {
                 history_chars -= line.chars().count();
-                shorten_decision(line, &goal.key, text.chars().count() - CONTEXT_CAP)?;
+                shorten_decision(line, latest_round, text.chars().count() - CONTEXT_CAP)?;
                 history_chars += line.chars().count();
             }
         } else if requests != compact {
@@ -319,7 +319,10 @@ fn context(goal: &Goal, text: String) -> GoalBearings {
     }
 }
 
-async fn dead_ends(tx: &DatabaseTransaction, goal: Uuid) -> Result<Vec<String>, GoalError> {
+pub(super) async fn dead_ends(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+) -> Result<Vec<String>, GoalError> {
     let rows = GoalRoundDecisionRepository::builder()
         .connection(tx)
         .build()
@@ -395,11 +398,11 @@ async fn requests(
     ))
 }
 
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn plain(text: &GoalText) -> String {
+pub(super) fn plain(text: &GoalText) -> String {
     one_line(
         &text
             .parts
@@ -413,7 +416,7 @@ fn plain(text: &GoalText) -> String {
     )
 }
 
-fn bearing_check(check: &GoalCheck, day: Option<String>) -> String {
+pub(super) fn bearing_check(check: &GoalCheck, day: Option<String>) -> String {
     let state = one_line(&check.state_line);
     let mut line = format!("{} {} · {state}", check.key, plain(&check.wording));
     if let Some(day) = day
@@ -551,32 +554,37 @@ fn parts(lines: &[String], key: &str) -> Vec<String> {
     pages
 }
 
-async fn decision_lines(tx: &DatabaseTransaction, goal: Uuid) -> Result<Vec<String>, GoalError> {
+async fn decision_lines(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+) -> Result<(Vec<String>, i64), GoalError> {
     let repo = GoalRoundDecisionRepository::builder()
         .connection(tx)
         .build();
-    Ok(repo
-        .latest(goal)
-        .await?
-        .into_iter()
-        .map(|(d, round)| {
-            let date = round
-                .map(|r| format!(" · {}", format_month_day(r.created_at)))
-                .unwrap_or_default();
-            format!(
-                "{} {}{date}",
-                format_key(KeyKind::Decision, d.number),
-                one_line(&d.choice)
-            )
-        })
-        .collect::<Vec<_>>())
+    let rows = repo.latest(goal).await?;
+    let latest_round = rows
+        .first()
+        .and_then(|(_, r)| r.as_ref())
+        .map_or(1, |r| r.number);
+    Ok((
+        rows.into_iter()
+            .map(|(d, round)| {
+                let date = round
+                    .map(|r| format!(" · {}", format_month_day(r.created_at)))
+                    .unwrap_or_default();
+                format!(
+                    "{} {}{date}",
+                    format_key(KeyKind::Decision, d.number),
+                    one_line(&d.choice)
+                )
+            })
+            .collect::<Vec<_>>(),
+        latest_round,
+    ))
 }
 
-fn shorten_decision(line: &mut String, key: &str, excess: usize) -> Result<(), GoalError> {
-    let notice = format!(
-        "Decision text cut · ask for {}'s outline for the whole decision",
-        key
-    );
+fn shorten_decision(line: &mut String, round: i64, excess: usize) -> Result<(), GoalError> {
+    let notice = format!("Decision text cut · ask for round {round} for the whole decision");
     let overflow = excess + notice.chars().count() + 1;
 
     let (key, rest) = line

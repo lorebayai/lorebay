@@ -553,9 +553,6 @@ export const FreshAdminGrantAccepted: Story = {
     await expect(revision).toHaveTextContent(
       `${world.org.slug} · Jordan Ellis · Priya Nair · 2`,
     );
-    await userEvent.click(
-      canvas.getByRole("link", { name: "Back to Members" }),
-    );
     const priya = await canvas.findByRole("link", {
       name: /Priya Nair.*Admin/u,
     });

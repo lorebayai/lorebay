@@ -175,9 +175,7 @@ test("web/account/accounts: Finish a reset on the new password page after a seco
     recoveryAlert(plain, "We don't know yet whether your password was saved."),
   ).toBeVisible();
   await save(plain, "answer-lost");
-  await expect(
-    plain.getByText("This link expired, or was used already"),
-  ).toBeVisible();
+  await expect(plain.getByText("This link has ended")).toBeVisible();
   await bare.close();
 
   await save(page, "orchard-lantern");
@@ -245,9 +243,7 @@ test("web/account/accounts: Say a used reset link may have a newer one", async (
     `${discovery.bases.web}/auth/confirm?code=dead&kind=recovery`,
   );
   await save(page, "orchard-lantern");
-  await expect(
-    page.getByText("This link expired, or was used already"),
-  ).toBeVisible();
+  await expect(page.getByText("This link has ended")).toBeVisible();
   await expect(
     page.getByText("If a newer email from us arrived, use its link."),
   ).toBeVisible();

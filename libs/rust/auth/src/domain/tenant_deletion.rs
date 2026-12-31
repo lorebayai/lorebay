@@ -425,7 +425,7 @@ async fn stop_live_tenant_tokens(
         library.events(),
         transaction,
         live_tokens,
-        ("left_org", &line),
+        ("left_org", &line, "left_org"),
         now,
     )
     .await

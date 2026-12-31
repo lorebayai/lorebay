@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { personalFirstSpaceStory } from "../../../../sample/personal-first-space-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
@@ -94,8 +94,12 @@ export const EditMovedPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("dialog", { name: "Edit layout" });
     const grip = await within(dialog).findByRole("button", {
-      name: "Reorder Goals",
+      name: "Reorder \u2068Goals\u2069",
     });
+    // The sheet moves focus in after it opens and would take it off the grip.
+    await waitFor(() =>
+      expect(dialog.contains(dialog.ownerDocument.activeElement)).toBe(true),
+    );
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");
     await expect(dialog).toBeVisible();

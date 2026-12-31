@@ -123,6 +123,12 @@ pub struct AgentRemovalPreview {
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
     pub goals_released: u64,
+    /// Canceled tasks the preview reader may read, ordered by space and key.
+    pub canceled_tasks: Vec<crate::AgentDepartureKey>,
+    /// Returned tasks the preview reader may read, ordered by space and key.
+    pub returned_tasks: Vec<crate::AgentDepartureKey>,
+    /// Withdrawn requests the preview reader may read, ordered by space and key.
+    pub withdrawn_requests: Vec<crate::AgentDepartureKey>,
 }
 
 /// One owned goal passing to a remaining person.
@@ -1312,6 +1318,9 @@ async fn preview_agent_viewer(
                 planned_tasks_returned: effects.planned_assignments,
                 requests_withdrawn: effects.requests,
                 goals_released: effects.released_goals,
+                canceled_tasks: Vec::new(),
+                returned_tasks: Vec::new(),
+                withdrawn_requests: Vec::new(),
             }],
             requests: Vec::new(),
             requests_withdrawn: 0,
@@ -2428,10 +2437,16 @@ pub(super) async fn removal_preview_with_targets(
     )
     .await?;
     let now = write.pick_now().await?;
+    let readable = crate::departure_work_readable(write, tenant, Some(caller), &[space])
+        .await
+        .map_err(anyhow::Error::from)?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,
         &caller.tenant_id,
-        &target.account_id.to_string(),
+        (
+            &target.account_id.to_string(),
+            readable.get(&space).copied().unwrap_or_default(),
+        ),
         (target.space_id, plan.membership, plan.approval),
         now,
     )

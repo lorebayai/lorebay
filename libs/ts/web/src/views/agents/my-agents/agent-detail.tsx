@@ -1029,7 +1029,10 @@ function AgentRecordCards({
               </DrawerClose>
             }
             detail={
-              <div className={styles.phoneSheetBody} data-drawer-no-drag="">
+              <div
+                className={inPanel ? undefined : styles.phoneSheetBody}
+                data-drawer-no-drag=""
+              >
                 {disclosureSections}
               </div>
             }

@@ -230,6 +230,15 @@ pub async fn ask_request(
         .map_or(CallTarget::None, CallTarget::Space);
     write.begin_operation(caller, operation, target).await??;
     carry_kind(write, caller, &input).await?;
+    open_host_request(write, caller, input, (kind.as_ref(), operation)).await
+}
+
+pub(super) async fn open_host_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: AskHostRequest,
+    (kind, operation): (&dyn HostRequestKind, WriteOperation),
+) -> Result<AskedRequest, PersonRequestError> {
     let (mut row, task) = match input.space.as_deref() {
         Some(space) => opening(
             write,
@@ -240,15 +249,7 @@ pub async fn ask_request(
         )
         .await
         .map(|(row, task, _)| (row, task))?,
-        None => {
-            opening_in_tenant(
-                write,
-                caller,
-                (&input.to, input.task_id.as_ref()),
-                kind.as_ref(),
-            )
-            .await?
-        }
+        None => opening_in_tenant(write, caller, (&input.to, input.task_id.as_ref()), kind).await?,
     };
     let cleaner = prepare_host_words(&mut row, input.words, &write.state().settings().core.texts)?;
     let blocking = input.blocking.unwrap_or_else(|| kind.blocking());

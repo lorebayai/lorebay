@@ -15,6 +15,7 @@ export * from "./openapi";
 export * from "./outlines";
 export * from "./people";
 export * from "./personal-context";
+export * from "./previews";
 export * from "./requests";
 export * from "./search";
 export * from "./space-members";

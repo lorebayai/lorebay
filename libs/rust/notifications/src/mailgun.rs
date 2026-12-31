@@ -14,7 +14,7 @@ use thiserror::Error;
 use tracing::{error, warn};
 use url::Url;
 
-use crate::email::valid_email_url_base;
+use crate::email::{invalid_setting_char, sending_domain, valid_email_url_base};
 use crate::{
     Channel, Delivery, EmailClass, EmailSettings, Notifier, NotifierCapabilities, NotifierConfig,
     RenderedEmail,
@@ -211,10 +211,6 @@ impl Sender {
     }
 }
 
-fn invalid_setting_char(character: char) -> bool {
-    character.is_whitespace() || character.is_control()
-}
-
 fn message_form(email: &RenderedEmail) -> Result<Form, reqwest::Error> {
     let form = Form::new()
         .text("from", email.from.clone())
@@ -321,21 +317,6 @@ fn retry_after(value: &str) -> Option<Duration> {
             .duration_since(SystemTime::now())
             .unwrap_or_default(),
     )
-}
-
-fn sending_domain(address: &str) -> Option<&str> {
-    let (local, domain) = address.split_once('@')?;
-    let valid_local = !local.is_empty()
-        && !local
-            .chars()
-            .any(|character| invalid_setting_char(character) || matches!(character, '<' | '>'));
-    let valid_domain = domain.split('.').all(|label| {
-        !label.is_empty()
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-    });
-    (valid_local && valid_domain).then_some(domain)
 }
 
 #[cfg(test)]

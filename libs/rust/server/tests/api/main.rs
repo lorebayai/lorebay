@@ -37,6 +37,7 @@ mod namespaces;
 mod notifications;
 mod operator;
 mod org_directory;
+mod personal_tokens;
 mod reference_host;
 mod refusals;
 mod release;

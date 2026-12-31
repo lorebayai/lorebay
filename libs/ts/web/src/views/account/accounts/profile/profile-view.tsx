@@ -624,7 +624,6 @@ function ProfileContent({
                       : undefined
                   }
                   activateId={compact ? "name" : undefined}
-                  activateLabel={compact ? editFieldLabels.name : undefined}
                   activateDisabled={compact ? blocked : undefined}
                   action={
                     !compact
@@ -673,9 +672,6 @@ function ProfileContent({
                             : undefined
                         }
                         activateId={compact ? field : undefined}
-                        activateLabel={
-                          compact ? editFieldLabels[field] : undefined
-                        }
                         activateDisabled={compact ? blocked : undefined}
                         action={
                           !compact

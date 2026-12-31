@@ -451,7 +451,10 @@ export const MeOnAPhone: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(visibleArea(canvasElement, "me"));
-    await expect(await page.findByRole("dialog")).toBeVisible();
+    await expect(
+      await page.findByRole("link", { name: /^Profile\b/u }),
+    ).toBeVisible();
+    await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
   },
 };
 

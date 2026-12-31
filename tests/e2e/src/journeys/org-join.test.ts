@@ -1,8 +1,9 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures";
+import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliItems,
+  cliRecord,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -10,6 +11,7 @@ import {
   toolRecord,
   toolWrite,
 } from "../flows";
+import type { Org, Person, Target } from "../target";
 
 test("web/agents/my-agents: Set up an agent before the first space", async ({
   target,
@@ -18,13 +20,13 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(
+  const initial = await target.makeOrg(
     1,
     discovery.capabilities.org_join_prompt ? { own: true } : undefined,
   );
   if (
     !(await needsWithRefusals(
-      { discovery, page, org },
+      { discovery, page, org: initial },
       ...signInNeeds,
       ...agentNeeds,
       "surface.web_api",
@@ -32,24 +34,25 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     ))
   )
     return;
-  const person = personAt(org, 0);
-  const session = await signIn(org, person);
-  const address = new URL("/agents", org.web ?? discovery.bases.web);
-  address.searchParams.set("namespace", org.slug);
-  await session.page.goto(address.href);
+  const first = await signIn(initial, personAt(initial, 0));
   if (!test.needs("org_join_prompt")) {
-    await expect(offer(session.page)).toHaveCount(0);
-    const agent = await connect(org, person, "Codex");
-    await expectOrgJoinUnavailable(discovery.bases.api, org.slug, agent.token);
+    await first.page.goto(agentsAddress(initial, discovery.bases.web).href);
+    await expect(offer(first.page)).toHaveCount(0);
+    const agent = await connect(initial, personAt(initial, 0), "Codex");
+    await expectOrgJoinUnavailable(
+      discovery.bases.api,
+      initial.slug,
+      agent.token,
+    );
     return;
   }
-  const spaces = cliItems<{ readonly role?: string }>(
-    await session.cli.run("space", "list"),
+  const { org, person, session, owner, members } = await withoutMemberSpaces(
+    { org: initial, session: first },
+    target,
+    signIn,
   );
-  expect(
-    spaces.some(({ role }) => role !== undefined),
-    "org_join_prompt journey requires a fresh org with no member spaces",
-  ).toBe(false);
+  const address = agentsAddress(org, discovery.bases.web);
+  await session.page.goto(address.href);
   await checkOfflineAndConnectOffer(session.page);
   const agent = await connect(org, person, "Codex");
   await session.page.goto(address.href);
@@ -63,7 +66,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   expect(joined.join).toBe("joined");
   await session.page.goto(address.href);
   await expectJoinedAgent(session.page);
-  await spaceWith(session, "Launch room");
+  await spaceWith(owner, "Launch room", members);
   await session.page.reload();
   await expect(offer(session.page)).toHaveCount(0);
   if (!test.needs("surface.personal_spaces")) {
@@ -80,6 +83,47 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
 
 const offer = (page: Page) =>
   page.getByRole("button", { name: "Set up with your agent", exact: true });
+
+function agentsAddress(org: Org, web: string): URL {
+  const address = new URL("/agents", org.web ?? web);
+  address.searchParams.set("namespace", org.slug);
+  return address;
+}
+
+// Some servers give a new org a first space with its people, so a second person leaves theirs.
+async function withoutMemberSpaces(
+  { org, session }: { org: Org; session: Session },
+  target: Target,
+  signIn: (org: Org, person: Person) => Promise<Session>,
+) {
+  if ((await memberSpaces(session)).length === 0)
+    return {
+      org,
+      person: personAt(org, 0),
+      session,
+      owner: session,
+      members: [],
+    };
+  const seeded = await target.makeOrg(2, { own: true });
+  const person = personAt(seeded, 1);
+  const member = await signIn(seeded, person);
+  for (const { id } of await memberSpaces(member))
+    cliRecord(await member.cli.run("space", "leave", id, "--yes"));
+  expect(await memberSpaces(member)).toHaveLength(0);
+  return {
+    org: seeded,
+    person,
+    session: member,
+    owner: await signIn(seeded, personAt(seeded, 0)),
+    members: [[person, "contributor"]] as const,
+  };
+}
+
+async function memberSpaces({ cli }: Session) {
+  return cliItems<{ readonly id: string; readonly role?: string }>(
+    await cli.run("space", "list"),
+  ).filter(({ role }) => role !== undefined);
+}
 
 async function expectOrgJoinUnavailable(
   api: string,

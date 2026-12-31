@@ -1221,6 +1221,8 @@ here.
   list as raised cards (at most two; overflow collapses to a quiet row).
   Disconnected agents sit behind Display (`Disconnected`). Clicking an agent
   opens the 400px panel or its page when the reader may open it.
+  On the Agents side of Members, rows put the sponsor beside the name and
+  offer Work in Display. Select in the overflow menu reveals checkboxes.
 - **People rows.** Face, name and role on one line, sorted by name or role.
   Desktop organization rows are 50px; space rows are 52px with inset
   dividers. The phone row is 56px.

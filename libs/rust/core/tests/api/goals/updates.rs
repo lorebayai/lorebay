@@ -278,7 +278,7 @@ async fn missed_update_sets_health_and_records_one_history_entry() {
     .await;
 }
 
-struct Zone(&'static str);
+pub(super) struct Zone(pub(super) &'static str);
 impl PersonTimeZones for Zone {
     fn time_zones<'a>(
         &'a self,
@@ -398,7 +398,11 @@ async fn record_work(f: &Fixture, state: &LibraryState) -> lorebay_core::NewRoun
     }
 }
 
-async fn finish_result(state: &LibraryState, caller: &Caller, task: &lorebay_core::CreatedTask) {
+pub(super) async fn finish_result(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &lorebay_core::CreatedTask,
+) {
     let result = lorebay_core::TaskResultInput::try_new(
         lorebay_core::TaskResultDraft::builder()
             .headline(Some("Launch preparation delivered".to_owned()))

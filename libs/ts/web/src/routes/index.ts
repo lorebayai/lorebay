@@ -284,6 +284,7 @@ const sharedRoutes = {
       "display",
       "agents",
       "tasks",
+      "files",
     ],
   },
   inbox: {

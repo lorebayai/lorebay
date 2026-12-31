@@ -16,6 +16,7 @@ import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Input } from "@lorebay/ui/input";
 import { Spinner } from "@lorebay/ui/spinner";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { DialogTitle } from "@lorebay/ui/dialog";
 import {
   Disclosure,
   DisclosurePanel,
@@ -1631,6 +1632,7 @@ function AddressPanel({
                     connection={connection}
                     phone={phone}
                     offline={offline}
+                    showWhenReady={false}
                     onCheck={props.onCheck}
                   />
                 </>
@@ -1737,12 +1739,13 @@ export function JoinFlow(props: JoinFlowProps) {
     joined,
   } = props;
   if (joined) {
+    const joinedTitle = t("web.connectAi.join.joinedSpace", {
+      agent: joined.agentName,
+      space: joined.spaceName,
+    });
     return (
       <AgentPane
-        title={t("web.connectAi.join.joinedSpace", {
-          agent: joined.agentName,
-          space: joined.spaceName,
-        })}
+        title={joinedTitle}
         variant="join"
         hideHeader
         phone={phone}
@@ -1762,12 +1765,13 @@ export function JoinFlow(props: JoinFlowProps) {
               size="lg"
               hideName
             />
-            <h3 className={styles.joinedTitle}>
-              {t("web.connectAi.join.joinedSpace", {
-                agent: joined.agentName,
-                space: joined.spaceName,
-              })}
-            </h3>
+            {phone || props.overlay ? (
+              <DialogTitle className={styles.joinedTitle}>
+                {joinedTitle}
+              </DialogTitle>
+            ) : (
+              <h3 className={styles.joinedTitle}>{joinedTitle}</h3>
+            )}
           </div>
           {joined.plugin && (
             <div className={styles.joinedPlugin}>
