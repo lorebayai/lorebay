@@ -7,10 +7,7 @@ import { FrameWebBase } from "../shell/app-frame";
 
 import { useSampleMe } from "./me-navigation";
 import { agentServer, firstSpace, joinTools } from "./people";
-import {
-  ConnectAiCard,
-  ConnectedNextCard,
-} from "../views/agents/connect-ai/connect-ai";
+import { ConnectAiCard } from "../views/agents/connect-ai/connect-ai";
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
@@ -666,16 +663,44 @@ function HomeScenario({
           <SlotPlaceholder name="homeEmpty" layout="block" />
         )
       }
+      firstSteps={
+        state === "first-setup"
+          ? ({ title, description, phone }) => (
+              <ConnectAiCard
+                solo
+                headingLevel={1}
+                title={title}
+                description={description}
+                tools={joinTools(agentServer)}
+                phone={phone}
+                address={agentServer}
+                prompt={firstSpace.prompt}
+                space={world.spaces.find(({ id }) => id === "research")?.name}
+                goalHref={routePath("goals", {
+                  namespace: world.org.slug,
+                  space: "research",
+                })}
+                onChoose={() => undefined}
+              />
+            )
+          : undefined
+      }
       emptyCard={
         state === "invited-connected" ? (
-          <ConnectedNextCard
-            tool="codex"
-            label="Codex"
-            message={firstSpace.message("Codex")}
+          <ConnectAiCard
+            address={agentServer}
             phone={phone}
             tools={joinTools(agentServer)}
             onChoose={() => undefined}
-            secondary
+            next={{
+              tool: "codex",
+              label: "Codex",
+              message: firstSpace.message("Codex"),
+              phone,
+              tools: joinTools(agentServer),
+              onChoose: () => undefined,
+              secondary: true,
+            }}
           />
         ) : [
             "connect-ai",

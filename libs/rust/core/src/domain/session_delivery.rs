@@ -1,7 +1,7 @@
 use std::slice;
 use std::sync::{Arc, Mutex};
 
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Locale, Value, message};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -45,7 +45,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, DeliveryAgentCheck, IneligibleReason,
-    LibraryState, OperationHandle, PersonalContextAccess, Write, WriteOperation,
+    LibraryState, OperationHandle, PersonalContextAccess, Write, WriteOperation, messages,
     require_live_tenant,
 };
 
@@ -107,6 +107,8 @@ pub struct SessionNamespace {
 #[builder(field_defaults(setter(into)))]
 pub struct SessionStart {
     pub agent: AgentIdentity,
+    /// The person's BCP 47 language tag.
+    pub language: String,
     pub namespace: SessionNamespace,
     pub sponsor: SessionSponsor,
     pub binding: SessionBinding,
@@ -243,14 +245,25 @@ impl DeliveryError {
 pub async fn session_namespace(
     transaction: &DatabaseTransaction,
     caller: &Caller,
+    locale: Locale,
 ) -> Result<SessionNamespace, TenantError> {
     let tenant = tenants_by_id(transaction, slice::from_ref(&caller.tenant_id))
         .await?
         .remove(&caller.tenant_id)
         .ok_or(TenantError::NotFound)?;
     let identity = NamespaceIdentity::new(caller.tenant_kind, tenant);
-    // The web has English alone, so it shows what every answer gives as `name`.
-    let shown_name = identity.name.clone();
+    let shown_name = identity
+        .person_name
+        .as_ref()
+        .and_then(|person| {
+            message!(
+                messages,
+                "core-personal-namespace-name",
+                person = Value::Text(person.clone())
+            )
+            .render(&locale)
+        })
+        .unwrap_or_else(|| identity.name.clone());
     Ok(SessionNamespace {
         identity,
         shown_name,
@@ -294,10 +307,8 @@ pub async fn deliver_session(
     request: DeliveryRequest,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     validate_agent_session_key(request.session.as_deref())?;
-    let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() else {
-        return Ok(None);
-    };
-    let Some(agent) = caller.agent.clone() else {
+    let (Some(sign_in_id), Some(agent)) = (caller.agent_sign_in_id.as_deref(), &caller.agent)
+    else {
         return Ok(None);
     };
     let mut selected_caller = caller.clone();
@@ -309,14 +320,13 @@ pub async fn deliver_session(
         agent: parse_id(&agent.id)?,
     };
     let tagged_key = tagged_session_key(request.session.as_deref(), sign_in_id);
-    let snapshot = read_delivery_snapshot(
-        state,
-        &selected_caller,
-        target,
-        (&request, ids, &tagged_key),
-    )
-    .await?;
-    let Some(snapshot) = snapshot else {
+    let locale = match request.mode {
+        DeliveryMode::Direct => Some(state.person_locale(caller).await?),
+        DeliveryMode::Ordinary => None,
+    };
+    let keys = (&request, ids, tagged_key.as_str(), locale);
+    let Some(snapshot) = read_delivery_snapshot(state, &selected_caller, target, keys).await?
+    else {
         return Ok(None);
     };
     let mut delivery = match snapshot {
@@ -333,7 +343,11 @@ pub async fn deliver_session(
             delivery
         }
         SnapshotOutcome::NeedsWrite(plan) => {
-            let keys = (&request, ids, tagged_key.as_str());
+            let locale = match locale {
+                Some(locale) => locale,
+                None => state.person_locale(caller).await?,
+            };
+            let keys = (&request, ids, tagged_key.as_str(), locale);
             run_delivery_write(state, &selected_caller, keys, plan).await?
         }
     };
@@ -455,11 +469,24 @@ pub(super) fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> Str
     }
 }
 
+/// Tells the agent which language to use for new material it writes for its person.
+pub fn session_language_instruction(person: &str, locale: Locale) -> String {
+    let language = match locale.as_str() {
+        "en" => "English (en)",
+        "zh-CN" => "Simplified Chinese (zh-CN)",
+        tag => tag,
+    };
+    format!(
+        "Write your questions, results and Knowledge for {person} in {language}, unless the space or {person} says otherwise."
+    )
+}
+
 /// Says who the agent is and what waits, for an agent that has no plugin to say it.
 fn session_opening(
     (agent, person, space): (&str, &str, &str),
     waiting: &AgentWaiting,
     rules: usize,
+    locale: Locale,
 ) -> String {
     let waiting = match waiting.elsewhere + waiting.more + waiting.items.len() as u64 {
         0 => format!("Nothing is waiting on {person}."),
@@ -471,7 +498,8 @@ fn session_opening(
         1 => " Rules: 1 entry.".to_owned(),
         count => format!(" Rules: {count} entries."),
     };
-    format!("You are {agent}, {person}'s agent in {space}. {waiting}{rules}")
+    let language = session_language_instruction(person, locale);
+    format!("You are {agent}, {person}'s agent in {space}. {waiting}{rules}\n\n{language}")
 }
 
 fn parse_id(raw: &str) -> Result<Uuid, DeliveryError> {
@@ -528,7 +556,7 @@ async fn read_delivery_snapshot(
     state: &LibraryState,
     caller: &Caller,
     target: CallTarget<'_>,
-    (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
+    (request, ids, tagged_key, locale): (&DeliveryRequest, DeliveryIds, &str, Option<Locale>),
 ) -> Result<Option<SnapshotOutcome>, DeliveryError> {
     state
         .run_server_read(async |handle| {
@@ -552,12 +580,17 @@ async fn read_delivery_snapshot(
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
             else {
-                if request.mode == DeliveryMode::Ordinary {
+                let Some(locale) = locale else {
                     return Ok(Some(SnapshotOutcome::FastPath(None)));
-                }
-                let start =
-                    build_fast_path_start(state, handle, caller, (request, ids), authorized)
-                        .await?;
+                };
+                let start = build_fast_path_start(
+                    state,
+                    handle,
+                    caller,
+                    (request, ids, locale),
+                    authorized,
+                )
+                .await?;
                 return Ok(Some(SnapshotOutcome::FastPath(Some(
                     SessionDelivery::Start(Box::new(start)),
                 ))));
@@ -654,7 +687,7 @@ async fn build_fast_path_start(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (request, ids): (&DeliveryRequest, DeliveryIds),
+    (request, ids, locale): (&DeliveryRequest, DeliveryIds, Locale),
     authorized: super::space_access::AuthorizedSpace,
 ) -> Result<SessionStart, DeliveryError> {
     let tx = handle.transaction();
@@ -700,13 +733,20 @@ async fn build_fast_path_start(
         personal_context,
     )
     .await?;
-    assemble_session_start_in(state, handle, caller, (&agent, &person, posts), part5).await
+    assemble_session_start_in(
+        state,
+        handle,
+        caller,
+        (&agent, &person, posts, locale),
+        part5,
+    )
+    .await
 }
 
 async fn run_delivery_write(
     state: &LibraryState,
     caller: &Caller,
-    (request, ids, tagged_key): (&DeliveryRequest, DeliveryIds, &str),
+    (request, ids, tagged_key, locale): (&DeliveryRequest, DeliveryIds, &str, Locale),
     plan: WritePlan,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     let space_id_str = plan.space_id.to_string();
@@ -741,7 +781,7 @@ async fn run_delivery_write(
             finish_delivery_write(
                 write,
                 &verified_caller,
-                (request.mode, ids, tagged_key),
+                (request.mode, ids, tagged_key, locale),
                 (&verified.agent, verified.posts),
                 locked,
             )
@@ -841,7 +881,7 @@ async fn verify_locked_delivery_members(
 async fn finish_delivery_write(
     write: &mut Write<'_>,
     caller: &Caller,
-    (mode, ids, tagged_key): (DeliveryMode, DeliveryIds, &str),
+    (mode, ids, tagged_key, locale): (DeliveryMode, DeliveryIds, &str, Locale),
     (agent, posts): (&AgentIdentity, bool),
     locked: LockedDeliveryState,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
@@ -874,7 +914,7 @@ async fn finish_delivery_write(
     let delivery = build_delivery_result(
         write,
         caller,
-        (deliver_start, locked.space.id, &locked.person),
+        (deliver_start, locked.space.id, &locked.person, locale),
         (
             agent,
             posts,
@@ -906,7 +946,7 @@ async fn finish_delivery_write(
 async fn build_delivery_result(
     write: &mut Write<'_>,
     caller: &Caller,
-    (deliver_start, space_id, sponsor): (bool, Uuid, &space_person::Model),
+    (deliver_start, space_id, sponsor, locale): (bool, Uuid, &space_person::Model, Locale),
     (agent, posts, personal_context, first): (
         &AgentIdentity,
         bool,
@@ -938,9 +978,14 @@ async fn build_delivery_result(
         }
         return Ok(SessionDelivery::Context(Box::new(part5)));
     }
-    let mut start =
-        assemble_session_start_in(state, read_handle, caller, (agent, sponsor, posts), part5)
-            .await?;
+    let mut start = assemble_session_start_in(
+        state,
+        read_handle,
+        caller,
+        (agent, sponsor, posts, locale),
+        part5,
+    )
+    .await?;
     if first {
         add_first_goal_ask(tx, &mut start).await?;
     }
@@ -1038,7 +1083,7 @@ async fn assemble_session_start_in(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (agent, sponsor, posts): (&AgentIdentity, &space_person::Model, bool),
+    (agent, sponsor, posts, locale): (&AgentIdentity, &space_person::Model, bool, Locale),
     part5: SpacePart5,
 ) -> Result<SessionStart, DeliveryError> {
     let spaces =
@@ -1061,12 +1106,14 @@ async fn assemble_session_start_in(
         (&agent.name, &sponsor.name, &part5.space.name),
         &waiting,
         part5.rules.len(),
+        locale,
     );
     let text = join_parts([&opening, &part2.text, part5.text.expose()]);
     let space_text_len = part5.text.expose().len();
     Ok(SessionStart {
         agent: agent.clone(),
-        namespace: session_namespace(handle.transaction(), caller).await?,
+        language: locale.as_str().to_owned(),
+        namespace: session_namespace(handle.transaction(), caller, locale).await?,
         sponsor: SessionSponsor {
             id: sponsor.id.to_string(),
             name: sponsor.name.clone(),

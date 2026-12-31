@@ -1,12 +1,20 @@
 "use client";
 
-import { useDecisionOutcomes } from "./request-held";
-import { useTranslations } from "#translator";
+import { useLocale, useTimeZone, useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
-import { matchRoute } from "../../routes";
+import { isReleased } from "../../capabilities";
+import { matchRoute, type HintKind } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { rebase } from "../../shell/layout-rebase";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
@@ -48,12 +56,24 @@ import {
 import { answerRequestAction } from "../actions/request";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { ConnectAi } from "./connect-ai-client";
+import { CurrentPageHints, type PageHint } from "../layouts/current-namespace";
 import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
+import { useDecisionOutcomes } from "./request-held";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
+
+const homeHintSources: Partial<Record<HintKind, readonly HomeSource[]>> = {
+  files: ["results"],
+  figures: ["done"],
+  requests: ["waiting", "agents", "results", "done"],
+  tasks: ["waiting", "agents", "results", "done"],
+  agents: ["agents", "waiting", "results", "feed"],
+  feed: ["feed", "seen"],
+  tenant: ["waiting", "results", "feed"],
+};
 
 const templateIds: Readonly<Record<string, string>> = {
   balanced: "balanced",
@@ -231,6 +251,9 @@ export function HomeClient({
 }: HomeClientProps) {
   const t = useTranslations();
   const decisions = useDecisionOutcomes(namespace.id);
+  const locale = useLocale();
+  const timeZone = useTimeZone();
+  const registerPageHints = useContext(CurrentPageHints);
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("HomeClient requires FrameContext from FrameRoute.");
@@ -280,8 +303,10 @@ export function HomeClient({
     setHeld({ connect, inboxEmpty });
   const [hadCard, setHadCard] = useState(() => connect?.state.kind === "card");
   if (!hadCard && held.connect?.state.kind === "card") setHadCard(true);
-  // With a space, a tool signed in earlier leaves Home to Get started.
-  const start = mode !== "ready" || hadCard ? held.connect : undefined;
+  const start =
+    mode !== "ready" || hadCard || held.connect?.state.kind === "next"
+      ? held.connect
+      : undefined;
   if (served !== layout) {
     setServed(layout);
     if (layout.revision > saved.revision) setSaved(layout);
@@ -308,27 +333,64 @@ export function HomeClient({
     return address.href;
   }
 
-  const [waitingBump, setWaitingBump] = useState(0);
   const [refreshingRequest, setRefreshingRequest] = useState<{
     id: string;
     after: number;
   }>();
-  const effectiveRevision = data.asOf + waitingBump;
-  const revisionRef = useRef(effectiveRevision);
-  useEffect(() => {
-    revisionRef.current = effectiveRevision;
-  }, [effectiveRevision]);
+  const answerFeedAfter = useRef<number | undefined>(undefined);
   const {
     answers,
     unanswered,
     revisions,
-    refresh: retry,
+    targetRevision,
+    refresh,
+    reread,
+    rereadAll,
   } = useSources<HomeAnswers>(
     new Map(
       [...wantedSources()].map((source) => [source, sourceAddress(source)]),
     ),
-    effectiveRevision,
+    `${locale} ${timeZone ?? "UTC"}`,
   );
+  // Let the answer's server refresh finish before asking for indexed activity.
+  const onAnswerRefresh = useEffectEvent(() => {
+    if (
+      answerFeedAfter.current === undefined ||
+      answerFeedAfter.current === data.asOf
+    )
+      return;
+    answerFeedAfter.current = undefined;
+    reread(["feed"]);
+  });
+  useEffect(() => {
+    onAnswerRefresh();
+  }, [data.asOf]);
+  const onHint = useEffectEvent(({ kind }: PageHint) => {
+    if (kind === "members" || kind === "spaces") {
+      rereadAll();
+      return false;
+    }
+    const sources = homeHintSources[kind];
+    if (sources) reread(sources);
+    return kind === "agents";
+  });
+  const onResync = useEffectEvent(() => {
+    rereadAll();
+  });
+  useLayoutEffect(() => {
+    if (mode !== "ready") return;
+    return registerPageHints?.({
+      onHint: (hint) => onHint(hint),
+      onResync: () => {
+        onResync();
+      },
+    });
+  }, [mode, registerPageHints]);
+  const waitingTarget = targetRevision("waiting");
+  const waitingTargetRef = useRef(waitingTarget);
+  useLayoutEffect(() => {
+    waitingTargetRef.current = waitingTarget;
+  }, [waitingTarget]);
   const waitingRevision = revisions.waiting;
   if (
     refreshingRequest &&
@@ -646,7 +708,6 @@ export function HomeClient({
         latestBaseRef.current = current;
         keep(current);
         setEditing(undefined);
-        retry();
         return { current: viewLayout(current) };
       }
       if (!result.ok && result.code === "changed") {
@@ -780,6 +841,34 @@ export function HomeClient({
       (lostBanner ?? inboxBanner)
     );
 
+  function connectCard(presentation?: {
+    title: ReactNode;
+    description: ReactNode;
+    phone: boolean;
+  }) {
+    return (
+      start && (
+        <ConnectAi
+          data={start}
+          webBase={webBase}
+          released={frame.released}
+          restrictedTo={frame.restrictedTo}
+          phone={presentation?.phone ?? phone}
+          solo={presentation !== undefined}
+          headingLevel={presentation ? 1 : undefined}
+          title={presentation?.title}
+          description={presentation?.description}
+          route="home"
+          line={held.inboxEmpty}
+          onSteps={setStepsOpen}
+          secondary={
+            hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
+          }
+        />
+      )
+    );
+  }
+
   return (
     <HomePageView
       frame={frame}
@@ -811,22 +900,13 @@ export function HomeClient({
           : undefined
       }
       homeEmpty={homeEmpty}
-      emptyCard={
-        start && (
-          <ConnectAi
-            data={start}
-            webBase={webBase}
-            released={frame.released}
-            restrictedTo={frame.restrictedTo}
-            phone={phone}
-            route="home"
-            line={held.inboxEmpty}
-            onSteps={setStepsOpen}
-            secondary={
-              hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
-            }
-          />
-        )
+      emptyCard={connectCard()}
+      firstSteps={
+        start &&
+        (start.state.kind === "card" || start.state.kind === "next") &&
+        attention !== "changes"
+          ? connectCard
+          : undefined
       }
       personal={{
         state: "ready",
@@ -916,8 +996,10 @@ export function HomeClient({
         return { current: viewLayout(current) };
       }}
       onOpenAddress={open}
-      onRefresh={retry}
-      onRetryWidget={retry}
+      onRetryWidget={(kind) => {
+        const source = homeWidgets[homeWidgetCode(kind) ?? ""]?.source;
+        if (source) reread([source]);
+      }}
       widgetStates={widgetStates}
       notices={{ setup: showSetup }}
       onDismissNotice={(notice) => {
@@ -951,22 +1033,24 @@ export function HomeClient({
               idempotencyKey,
             }),
           );
-          if (!result) {
-            retry();
-            return decisions.status(request.id) === "accepted";
+          if (!result && decisions.status(request.id) !== "accepted") {
+            reread(["waiting", "agents"]);
+            return false;
           }
-          if (!result.ok) {
-            retry();
+          if (result && !result.ok) {
+            reread(["waiting", "agents"]);
             throw new SaveRefused(
               result.detail ?? t("web.shell.home.saveError"),
             );
           }
           setRefreshingRequest({
             id: request.id,
-            after: revisionRef.current,
+            after: waitingTargetRef.current,
           });
-          setWaitingBump((count) => count + 1);
-          retry();
+          reread(["waiting", "agents"]);
+          if (!isReleased("live", frame.released))
+            answerFeedAfter.current = data.asOf;
+          refresh();
           return true;
         },
       }}

@@ -18,3 +18,5 @@ auth-validation-failed-appearance-language = [qaa] Send one of these languages: 
 auth-validation-failed-appearance-detection = [qaa] Send the browser language only when choosing Automatic.
 
 step-create-token = [qaa] Confirm creating token { $target } from the Lorebay CLI on { $device }? Code { $code }
+auth-sponsor-only-agent-disconnect = [qaa] Only { $sponsor } or a Server admin can disconnect { $agent }.
+auth-sponsor-only-agent-disconnect-generic = [qaa] Only their person or a Server admin can disconnect the agent.

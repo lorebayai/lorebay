@@ -4,17 +4,14 @@ import { useTranslations } from "#translator";
 import { ChevronRight, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
-import { Button } from "../../../primitives/button";
 import { setupWords } from "../../spaces/setup-card";
 import { Rows } from "../widget-content";
-import css from "./get-started.module.css";
 
 type Props = {
   preview?: boolean;
   hidden?: boolean;
   onConnect: () => void;
   onSetGoal: () => void;
-  onHide?: () => void;
   setupCardLine?: ReactNode;
 };
 
@@ -23,7 +20,6 @@ export function HomeGetStarted({
   hidden,
   onConnect,
   onSetGoal,
-  onHide,
   setupCardLine,
 }: Props) {
   const words = setupWords(useTranslations());
@@ -71,16 +67,6 @@ export function HomeGetStarted({
         <div inert={preview} aria-hidden={preview}>
           {setupCardLine}
         </div>
-      )}
-      {onHide && !preview && (
-        <Button
-          className={css.homeHide}
-          variant="ghost"
-          size="sm"
-          onClick={onHide}
-        >
-          {words.hide}
-        </Button>
       )}
     </>
   );

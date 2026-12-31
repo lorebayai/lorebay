@@ -9,8 +9,8 @@ A host's own suite builds its config with `coreConfig` and writes its
 journeys with this package's `test`. The `lorebayd` target starts this
 checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
 generated users file, and another pair for each org a journey asks to have
-on a server of its own. The package also holds the story sweep, which
-opens every story of both Storybooks in Chromium.
+on a server of its own. The package also holds the story sweep (every story of
+both Storybooks in Chromium) and `docs-shots` (manual PNGs in `docs/images/`).
 
 ## Usage
 
@@ -21,8 +21,7 @@ moon run tests/e2e:format tests/e2e:lint tests/e2e:typecheck
 moon run tests/e2e:host-pages
 ```
 
-The journeys and the story sweep run in Playwright's Chromium, installed
-once:
+The journeys and the story sweep run in Playwright's Chromium, installed once:
 
 ```bash
 moon run tests/e2e:install-chromium
@@ -70,18 +69,19 @@ Run on a disposable Postgres 18 container with Bash.
 
 If killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find leftover servers on `LOREBAY_E2E_PORT + 4` or `+ 8` and stop each with `kill -TERM <pid>`.
 
-The story sweep builds both Storybooks and opens every story using all available cores:
+The story sweep checks both Storybooks (`pnpm exec playwright test --config
+stories.config.ts --last-failed` reruns failures); `docs-shots` saves PNGs:
 
 ```bash
 moon run tests/e2e:story-sweep
+moon run tests/e2e:docs-shots
 ```
-
-Rerun failed stories from `tests/e2e` with `pnpm exec playwright test --config stories.config.ts --last-failed`.
 
 ## Configuration
 
 | Variable | Default | Values |
 | --- | --- | --- |
+| `LOREBAY_DOCS_STORYBOOK` | `libs/ts/web/storybook-static` | Built Storybook folder for `docs-shots` (relative paths resolve from the repo root). |
 | `LOREBAY_E2E_PORT` | `27180` | The first of twelve consecutive loopback ports, up to 65524 (four each for the shared, own-org, and database-accounts servers) |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 | `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
