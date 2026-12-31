@@ -75,6 +75,29 @@ async fn result_headline_copies(
     if results.is_empty() {
         return Ok(Vec::new());
     }
+    let max_submitted = results
+        .iter()
+        .filter(|r| r.version > 0 && r.checkpoint_id.is_none())
+        .map(|r| r.version)
+        .max();
+    let mut copies = Vec::new();
+    if let Some(task_copy) = result_headline_task_copy(tx, record, &results, max_submitted).await? {
+        copies.push(task_copy);
+    }
+    if let Some(max_version) = max_submitted
+        && let Some(request_copy) = result_headline_request_copy(tx, record, max_version).await?
+    {
+        copies.push(request_copy);
+    }
+    Ok(copies)
+}
+
+async fn result_headline_task_copy(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    results: &[result::Model],
+    max_submitted: Option<i64>,
+) -> Result<Option<FieldRows>> {
     let active_draft_id: Option<Uuid> = result::Entity::find()
         .select_only()
         .column(result::Column::Id)
@@ -85,20 +108,11 @@ async fn result_headline_copies(
         .into_tuple()
         .one(tx)
         .await?;
-    let max_submitted = results
-        .iter()
-        .filter(|r| r.version > 0 && r.checkpoint_id.is_none())
-        .map(|r| r.version)
-        .max();
-    let mut copies = Vec::new();
-    let task_ids = match (active_draft_id, max_submitted) {
-        (Some(draft_id), _) => {
-            if results.iter().any(|r| r.id == draft_id) {
-                vec![record.outermost_id]
-            } else {
-                Vec::new()
-            }
+    let ids = match (active_draft_id, max_submitted) {
+        (Some(draft_id), _) if results.iter().any(|r| r.id == draft_id) => {
+            vec![record.outermost_id]
         }
+        (Some(_), _) | (None, None) => Vec::new(),
         (None, Some(max_version)) => {
             task::Entity::find()
                 .select_only()
@@ -111,35 +125,34 @@ async fn result_headline_copies(
                 .all(tx)
                 .await?
         }
-        (None, None) => Vec::new(),
     };
-    if !task_ids.is_empty() {
-        copies.push(FieldRows {
-            table: FieldTable::Task,
-            column: FieldColumn::ResultHeadline,
-            ids: task_ids,
-        });
-    }
-    if let Some(max_version) = max_submitted {
-        let ids = request::Entity::find()
-            .select_only()
-            .column(request::Column::Id)
-            .filter(request::Column::TenantId.eq(record.tenant_id))
-            .filter(request::Column::FromTaskId.eq(record.outermost_id))
-            .filter(request::Column::Kind.eq("result"))
-            .filter(request::Column::TargetVersion.lte(max_version))
-            .into_tuple()
-            .all(tx)
-            .await?;
-        if !ids.is_empty() {
-            copies.push(FieldRows {
-                table: FieldTable::Request,
-                column: FieldColumn::Prompt,
-                ids,
-            });
-        }
-    }
-    Ok(copies)
+    Ok((!ids.is_empty()).then_some(FieldRows {
+        table: FieldTable::Task,
+        column: FieldColumn::ResultHeadline,
+        ids,
+    }))
+}
+
+async fn result_headline_request_copy(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    max_version: i64,
+) -> Result<Option<FieldRows>> {
+    let ids = request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::FromTaskId.eq(record.outermost_id))
+        .filter(request::Column::Kind.eq("result"))
+        .filter(request::Column::TargetVersion.lte(max_version))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    Ok((!ids.is_empty()).then_some(FieldRows {
+        table: FieldTable::Request,
+        column: FieldColumn::Prompt,
+        ids,
+    }))
 }
 
 pub(super) async fn rewrite_names(
