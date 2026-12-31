@@ -1,5 +1,6 @@
 import { useLocale } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
+import { routePath } from "../routes";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
 import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
@@ -555,7 +556,14 @@ export function ProfileStory({
       />
     );
   if (scenario === "email-link" || scenario === "email-other-link") {
-    if (firstEmailConfirmed) return <EmailChangeConfirmedView />;
+    if (firstEmailConfirmed)
+      return (
+        <EmailChangeConfirmedView
+          confirmBoth
+          continueHref={routePath("settings_profile")}
+          signedIn
+        />
+      );
     return (
       <ConfirmEmailLinkView
         kind="email_change"
