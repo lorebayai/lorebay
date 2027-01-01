@@ -24,10 +24,12 @@ you belong to.
    waits on you.
 3. Turn **Summary email** on or off to control scheduled recap emails.
 4. With **Summary email** on, pick **How often** (**Daily** or **Weekly on
-   Monday**), choose **Time**, and turn **Skip quiet days** on or off.
-5. Choose **Preview email** to see an example message with your current
+   Monday**).
+5. Choose **Time** for when the summary arrives.
+6. Turn **Skip quiet days** on or off.
+7. Choose **Preview email** to see an example message with your current
    settings.
-6. Open **Always sent** to read which security, access, export, and decision
+8. Open **Always sent** to read which security, access, export, and decision
    emails Lorebay still sends when optional emails are off.
 
 ## What you see now
