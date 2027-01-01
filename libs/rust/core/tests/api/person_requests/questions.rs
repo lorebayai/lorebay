@@ -11,12 +11,12 @@ use lorebay_core::{
     CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
     PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
     RequestAnswer, RequestApproval, RequestDecline, RequestNotificationFacts,
-    RequestNotificationRead, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
-    ask_question, cancel_task, change_task, decline_request, delete_task, finish_task,
-    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
-    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
+    RequestNotificationRead, RequestWords, SettleHeldDecisionsJob, SpaceRole, TargetKind,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
+    ask_approval, ask_question, cancel_task, change_task, decline_request, delete_task,
+    finish_task, list_agent_waiting_requests, list_person_requests, list_waiting_requests,
+    plan_task, read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
     record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
@@ -34,9 +34,10 @@ use uuid::Uuid;
 use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
     Fixture, Gates, SPACE, browser, change_space_member_role, notification_reads, page, target,
-    title, wait_for_events, with_postgres, with_sqlite,
+    title, wait_for_events, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
+use crate::agent_file_stores::uploaded_as;
 use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
@@ -2116,9 +2117,40 @@ async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn approve_and_verify_non_party_resolution(
+    fixture: &Fixture,
+    bob: &Caller,
+    request_id: &str,
+) -> anyhow::Result<()> {
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &browser(bob),
+                SPACE,
+                request_id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Viewer).await?;
+    let seen = read_person_request(&fixture.state, &carol, SPACE, request_id).await?;
+    let res = seen
+        .details
+        .resolution
+        .as_ref()
+        .context("non-party should read approval resolution")?;
+    anyhow::ensure!(res.by.is_some());
+    anyhow::ensure!(!res.outcome.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn ask_approval_attaches_accessible_file_version() {
-    crate::helpers::with_local_blob_stores(async |store| {
+    with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
         let bob = person(fixture, "bob").await.unwrap();
@@ -2126,7 +2158,7 @@ async fn ask_approval_attaches_accessible_file_version() {
             .await
             .unwrap();
         let task = fixture.task("Publish release notes").await;
-        let file = crate::agent_file_stores::uploaded_as(
+        let file = uploaded_as(
             store,
             (&fixture.agent, SPACE),
             &task,
@@ -2147,7 +2179,7 @@ async fn ask_approval_attaches_accessible_file_version() {
             .await
             .unwrap();
         let words = match asked.request.details.words.as_ref().unwrap() {
-            lorebay_core::RequestWords::Approval(words) => words,
+            RequestWords::Approval(words) => words,
             other => panic!("expected approval words, got {other:?}"),
         };
         let attached = words.file.as_ref().expect("approval should include file");
@@ -2155,41 +2187,16 @@ async fn ask_approval_attaches_accessible_file_version() {
         assert_eq!(attached.version_number, 1);
         assert_eq!(attached.name, "release-notes.md");
         assert_eq!(attached.file_kind.as_deref(), Some("markdown"));
-
-        // Non-party resolution words stay visible when `details` holds a file ref.
-        fixture
-            .state
-            .run_write(async |write| {
-                approve_request(
-                    write,
-                    &browser(&bob),
-                    SPACE,
-                    &asked.request.details.id,
-                    RequestApproval::default(),
-                )
-                .await
-            })
+        approve_and_verify_non_party_resolution(fixture, &bob, &asked.request.details.id)
             .await
             .unwrap();
-        let carol = person(fixture, "carol").await.unwrap();
-        member(fixture, "carol", SpaceRole::Viewer).await.unwrap();
-        let seen = read_person_request(&fixture.state, &carol, SPACE, &asked.request.details.id)
-            .await
-            .unwrap();
-        let res = seen
-            .details
-            .resolution
-            .as_ref()
-            .expect("non-party should read approval resolution");
-        assert!(res.by.is_some());
-        assert!(!res.outcome.is_empty());
     })
     .await;
 }
 
 #[tokio::test]
 async fn ask_approval_rejects_file_from_other_org() {
-    crate::helpers::with_local_blob_stores(async |store| {
+    with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
         fixture.space().await;
         let missing_id = Uuid::from_u128(1).to_string();

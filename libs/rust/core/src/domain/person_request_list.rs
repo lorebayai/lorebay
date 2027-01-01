@@ -3998,52 +3998,57 @@ impl RequestProjection<'_> {
         })
     }
 
+    fn goal_proposal_words(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<RequestWords, PersonRequestError> {
+        let rationale = row.values.as_ref().and_then(|v| v["rationale"].as_str());
+        let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
+        Ok(RequestWords::Proposal(ProposalWords {
+            erased_at: None,
+            proposals: vec![ProposalWordItem {
+                id: goal.id.to_string(),
+                removes_rule: None,
+                goal: None,
+                effects: None,
+                preview: None,
+                rationale: rationale.map(str::to_owned),
+                base_version: (row.kind == "goal_change")
+                    .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
+                    .flatten(),
+                target: ProposalWordTarget {
+                    kind: "goal".into(),
+                    id: goal.id.to_string(),
+                    key: format_key(KeyKind::Goal, goal.number),
+                    short_link: super::short_links::short_link(
+                        self.settings,
+                        super::LinkKind::Goal,
+                        &goal.link_token,
+                    ),
+                },
+                difference: row
+                    .values
+                    .as_ref()
+                    .and_then(|v| v.get("lines"))
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(anyhow::Error::from)?
+                    .unwrap_or_default(),
+            }],
+            note: None,
+        }))
+    }
+
     fn request_words(
         &self,
         row: &space_person_request::Model,
         readable_goals: &HashSet<Uuid>,
     ) -> Result<Option<RequestWords>, PersonRequestError> {
-        let rationale = row.values.as_ref().and_then(|v| v["rationale"].as_str());
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
             "ownership" => self.ownership_words(row, readable_goals)?,
-            "goal_proposal" | "goal_change" => {
-                let goal = self.goal(row).ok_or(PersonRequestError::NotFound)?;
-                RequestWords::Proposal(ProposalWords {
-                    erased_at: None,
-                    proposals: vec![ProposalWordItem {
-                        id: goal.id.to_string(),
-                        removes_rule: None,
-                        goal: None,
-                        effects: None,
-                        preview: None,
-                        rationale: rationale.map(str::to_owned),
-                        base_version: (row.kind == "goal_change")
-                            .then(|| row.values.as_ref().and_then(|v| v["base_version"].as_i64()))
-                            .flatten(),
-                        target: ProposalWordTarget {
-                            kind: "goal".into(),
-                            id: goal.id.to_string(),
-                            key: format_key(KeyKind::Goal, goal.number),
-                            short_link: super::short_links::short_link(
-                                self.settings,
-                                super::LinkKind::Goal,
-                                &goal.link_token,
-                            ),
-                        },
-                        difference: row
-                            .values
-                            .as_ref()
-                            .and_then(|v| v.get("lines"))
-                            .cloned()
-                            .map(serde_json::from_value)
-                            .transpose()
-                            .map_err(anyhow::Error::from)?
-                            .unwrap_or_default(),
-                    }],
-                    note: None,
-                })
-            }
+            "goal_proposal" | "goal_change" => self.goal_proposal_words(row)?,
             "knowledge" => self.proposal_words(row)?,
             "approval"
                 if row.status == "pending" && row.operation.as_deref() == Some("leave_space") =>

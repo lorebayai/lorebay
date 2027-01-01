@@ -2125,16 +2125,18 @@ export function GoalProposal({
           </p>
           {change.preview.checks.length > 0 && (
             <>
-              <p className={css.muted}>
-                {t("web.requestReview.evidence.goal.checksPassedCount", {
-                  passed: format.number(
-                    change.preview.checks.filter(
-                      (check) => check.state === "passed",
-                    ).length,
-                  ),
-                  total: format.number(change.preview.checks.length),
-                })}
-              </p>
+              {!/\bof\b.*\bchecks?\b/iu.test(change.preview.reason) && (
+                <p className={css.muted}>
+                  {t("web.requestReview.evidence.goal.checksPassedCount", {
+                    passed: format.number(
+                      change.preview.checks.filter(
+                        (check) => check.state === "passed",
+                      ).length,
+                    ),
+                    total: format.number(change.preview.checks.length),
+                  })}
+                </p>
+              )}
               <Disclosure>
                 <DisclosureTrigger variant="detail">
                   {t("web.requestReview.evidence.goal.seeDetails")}

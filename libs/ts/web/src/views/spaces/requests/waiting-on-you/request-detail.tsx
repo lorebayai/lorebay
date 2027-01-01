@@ -409,6 +409,35 @@ export function RequestDetail({
       (row) => row.name === request.approval?.values[0]?.name,
     ),
   );
+  const paymentFromValues = (() => {
+    const vals = request.approval?.values ?? [];
+    const amount = vals.find(
+      (v) =>
+        /^(amount|total|price|cost|sum)$/iu.test(v.name.trim()) &&
+        /^[+-]?[$€£¥₹]|^[A-Z]{3}\s+\d/u.test(v.value.trim()),
+    )?.value;
+    if (!amount) return undefined;
+    return {
+      amount,
+      payee: vals.find((v) =>
+        /^(payee|to|recipient|vendor)$/iu.test(v.name.trim()),
+      )?.value,
+      period: vals.find((v) =>
+        /^(period|frequency|for|purpose)$/iu.test(v.name.trim()),
+      )?.value,
+    };
+  })();
+  const paymentAmount = request.amount ?? paymentFromValues?.amount;
+  const paymentPayee = request.payee ?? paymentFromValues?.payee;
+  const paymentPeriod = request.approvalPeriod ?? paymentFromValues?.period;
+  const remainingApprovalValues = paymentAmount
+    ? request.approval?.values.filter(
+        (v) =>
+          !/^(amount|total|price|cost|sum|payee|to|recipient|vendor|period|frequency|for|purpose)$/iu.test(
+            v.name.trim(),
+          ),
+      )
+    : request.approval?.values;
   const usesApprovalBlock =
     isCard && request.kind === "Approval" && !isEraseFacts;
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
@@ -1475,25 +1504,29 @@ export function RequestDetail({
                   )}
                 </div>
               )}
-              {request.amount ? (
+              {paymentAmount ? (
                 <AmountFigure
-                  value={request.amount}
+                  value={paymentAmount}
                   purpose={
-                    request.payee
+                    paymentPayee
                       ? t("web.requests.decisionView.toPayee", {
-                          payee: request.payee,
+                          payee: paymentPayee,
                         })
-                      : request.approvalPeriod
+                      : paymentPeriod
                   }
                 />
               ) : null}
-              <ApprovalBlock
-                values={request.approval?.values}
-                amount={request.amount ? undefined : request.amount}
-                payee={request.amount ? undefined : request.payee}
-                period={request.amount ? undefined : request.approvalPeriod}
-                preview={request.approval?.preview}
-              />
+              {(!paymentAmount ||
+                (remainingApprovalValues?.length ?? 0) > 0 ||
+                (request.approval?.preview?.length ?? 0) > 0) && (
+                <ApprovalBlock
+                  values={remainingApprovalValues}
+                  amount={paymentAmount ? undefined : request.amount}
+                  payee={paymentAmount ? undefined : request.payee}
+                  period={paymentAmount ? undefined : request.approvalPeriod}
+                  preview={request.approval?.preview}
+                />
+              )}
               {request.approval?.gate && (
                 <p className={css.subdued} dir="auto">
                   {isolateValues(request.approval.gate, "", true)}
@@ -1501,7 +1534,7 @@ export function RequestDetail({
               )}
               {showApprovalConsequence && (
                 <p className={css.consequence} dir="auto">
-                  {request.amount
+                  {paymentAmount
                     ? t.rich("web.requests.requestDetail.afterApprovePay", {
                         asker: approvalAsker,
                         brand: t("brand"),
