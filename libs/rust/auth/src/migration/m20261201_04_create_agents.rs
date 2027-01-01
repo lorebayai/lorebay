@@ -49,13 +49,18 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 11] {
+fn agent_indexes() -> [IndexCreateStatement; 12] {
     [
         hand_off_account_index(),
         index(
             "hand_off_tenant_id_agent_sign_in_id_idx",
             HandOff::Table,
             [HandOff::TenantId, HandOff::AgentSignInId],
+        ),
+        index(
+            "agent_sign_in_agent_tenant_id_agent_id_idx",
+            AgentSignInAgent::Table,
+            [AgentSignInAgent::TenantId, AgentSignInAgent::AgentId],
         ),
         index(
             "agent_sign_in_account_tenant_id_idx",
