@@ -564,12 +564,25 @@ export function exportDialog({
         : t("web.dataExport.export.dialogTitleOrg", {
             name: `\u2068${scope.name}\u2069`,
           });
+  if (scope.kind === "personal") {
+    return {
+      intent: "export",
+      title,
+      description: t("web.dataExport.export.dialogNote"),
+      children: ready ? (
+        <p className={css.dialogNote}>
+          {t("web.dataExport.export.dialogReplaceNote")}
+        </p>
+      ) : null,
+      label: t("web.dataExport.export.dialogConfirm"),
+      cancelLabel: t("web.dataExport.export.dialogCancel"),
+      backLabel: t("web.dataExport.page.backToExport"),
+    };
+  }
   const description =
     scope.kind === "space"
       ? t("web.dataExport.export.dialogDescriptionSpace")
-      : scope.kind === "personal"
-        ? t("web.dataExport.export.dialogDescriptionPersonal")
-        : t("web.dataExport.export.dialogDescriptionOrg");
+      : t("web.dataExport.export.dialogDescriptionOrg");
   return {
     intent: "export",
     title,

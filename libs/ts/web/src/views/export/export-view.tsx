@@ -1,12 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Button } from "@lorebay/ui/button";
 import { Card, CardTitle } from "@lorebay/ui/card";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import { Notice } from "@lorebay/ui/notice";
+import { useRef } from "react";
 
-import { ActionDialog } from "../../shell/dialog-parts";
+import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { SettingsSection } from "../../shell/settings-section";
 import { type ExportDialogData, type ExportRowData } from "./export-row";
 import css from "./export-progress.module.css";
@@ -27,11 +28,23 @@ export function ExportPanel({
   dialog?: ExportViewDialog;
   compact?: boolean;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const sheetAction = row.sheetAction ?? row.action;
   const sheetHint = row.sheetHint ?? row.hint;
   return (
     <>
-      <Card className={css.sheet} data-compact={compact ? "" : undefined}>
+      <Card
+        ref={cardRef}
+        className={css.sheet}
+        data-compact={compact ? "" : undefined}
+        onClickCapture={(event) => {
+          if (event.target instanceof Element) {
+            const trigger = event.target.closest<HTMLElement>("button");
+            if (trigger) openerRef.current = trigger;
+          }
+        }}
+      >
         <div className={css.sheetMain}>
           <CardTitle variant="record" className={css.sheetTitle}>
             {row.sheetTitle ?? row.label}
@@ -51,46 +64,51 @@ export function ExportPanel({
           </DialogFooter>
         )}
       </Card>
-      {dialog && (
-        <ActionDialog
-          title={dialog.title}
-          backLabel={dialog.backLabel}
-          description={dialog.description}
-          phone={compact}
-          onClose={() => {
-            if (!dialog.pending) dialog.onClose();
-          }}
-          actions={
-            <>
-              <Button
-                size="page-action"
-                disabled={dialog.pending}
-                onClick={dialog.onClose}
-              >
-                {dialog.cancelLabel}
-              </Button>
-              <Button
-                variant="primary"
-                size="page-action"
-                loading={dialog.pending}
-                loadingLabel={dialog.label}
-                onClick={() => {
-                  if (!dialog.pending) dialog.onConfirm();
-                }}
-              >
-                {dialog.label}
-              </Button>
-            </>
-          }
-        >
-          {dialog.children}
-          {dialog.error && (
-            <Notice role="alert" tone="danger" variant="tinted">
-              {dialog.error}
-            </Notice>
-          )}
-        </ActionDialog>
-      )}
+      <ConfirmDialogPresence
+        selection={dialog}
+        presentation={compact ? "sheet" : "dialog"}
+      >
+        {(current, presence) => (
+          <ConfirmDialog
+            {...presence}
+            className={css.dialog}
+            role="dialog"
+            presentation={compact ? "sheet" : "dialog"}
+            title={current.title}
+            description={current.description}
+            cancelLabel={current.cancelLabel}
+            confirmLabel={current.label}
+            confirmLoading={current.pending}
+            confirmLoadingLabel={current.label}
+            dismissible={!current.pending}
+            notice={
+              current.error ? (
+                <Notice role="alert" tone="danger" variant="tinted">
+                  {current.error}
+                </Notice>
+              ) : undefined
+            }
+            finalFocus={() => {
+              const opener = openerRef.current;
+              if (opener?.isConnected) return opener;
+              return (
+                cardRef.current?.querySelector<HTMLElement>("button") ?? null
+              );
+            }}
+            onOpenChange={(open, details) => {
+              if (open || current.pending) return;
+              if (details.returnValue !== "confirm") {
+                current.onClose();
+                return;
+              }
+              details.cancel();
+              current.onConfirm();
+            }}
+          >
+            {current.children}
+          </ConfirmDialog>
+        )}
+      </ConfirmDialogPresence>
     </>
   );
 }

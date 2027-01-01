@@ -26,7 +26,6 @@
     "dialogTitlePersonal": "Export your spaces?",
     "dialogTitleOrg": "Export {name}?",
     "dialogDescriptionSpace": "One ZIP file of this space’s current contents.",
-    "dialogDescriptionPersonal": "Your personal context isn’t in it.",
     "dialogDescriptionOrg": "This has every space, private ones too.",
     "dialogNote": "You may need to sign in again to start and download.",
     "dialogReplaceNote": "Replaces the ready export.",

@@ -183,3 +183,13 @@
   gap: 0;
   padding-block: 0;
 }
+
+.dialogNote {
+  color: var(--color-on-surface-muted);
+  font: var(--confirm-dialog-summary-typography);
+  text-wrap: pretty;
+}
+
+.dialog[data-presentation="sheet"] .dialogNote {
+  font-size: var(--confirm-dialog-summary-sheet-size);
+}
