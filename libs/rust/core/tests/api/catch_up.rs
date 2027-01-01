@@ -3,6 +3,7 @@ use std::io;
 use std::iter::once;
 use std::mem::take;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::yield_now;
@@ -41,7 +42,7 @@ use lorebay_storage::{
     Scope as ErasureScope, ScopeKind, erase, purge_functions,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -5203,5 +5204,164 @@ async fn run_mute_erasures(
             .await
             .unwrap();
         purge_parts(&f.runtime, *scope, cause).await;
+    }
+}
+
+#[tokio::test]
+async fn list_feed_makes_same_queries_when_reader_joins_more_spaces() {
+    with_postgres(check_feed_space_scaling).await;
+    with_sqlite(async |fixture, _| check_feed_space_scaling(fixture).await).await;
+}
+
+struct CountingPolicy {
+    batches: AtomicUsize,
+}
+
+impl CallerPolicy for CountingPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.allow(tx, call)
+    }
+
+    fn allow_batch<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        self.batches.fetch_add(1, Ordering::Relaxed);
+        AllowAll.allow_batch(tx, calls)
+    }
+}
+
+async fn check_feed_space_scaling(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let remote = seed_feed_space(fixture).await;
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let mut batch = events;
+    batch.push(remote);
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+
+    let statements = Arc::new(AtomicUsize::new(0));
+    let mut counted: DatabaseConnection = fixture.database.clone();
+    let counter = statements.clone();
+    counted.set_metric_callback(move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+    });
+    let policy = Arc::new(CountingPolicy {
+        batches: AtomicUsize::new(0),
+    });
+    let state = fixture.state_on(
+        &counted,
+        Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        },
+    );
+    let agent_id = fixture.agent.agent_id().unwrap();
+    let before = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(before.first_total, 3);
+    assert!(!before.second_ids.is_empty());
+    assert!(!before.agent_ids.is_empty());
+
+    for i in 0..48 {
+        let slug = format!("extra-space-{i:02}");
+        fixture
+            .state
+            .run_write(async |write| super::helpers::new_space(write, &fixture.person, &slug).await)
+            .await
+            .unwrap();
+    }
+
+    let after = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(after, before);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FeedReadSnapshot {
+    statements: usize,
+    batches: usize,
+    first_ids: Vec<Uuid>,
+    first_total: usize,
+    has_next_cursor: bool,
+    second_statements: usize,
+    second_batches: usize,
+    second_ids: Vec<Uuid>,
+    agent_statements: usize,
+    agent_batches: usize,
+    agent_ids: Vec<Uuid>,
+}
+
+async fn measure_feed_reads(
+    state: &LibraryState,
+    fixture: &Fixture,
+    statements: &AtomicUsize,
+    policy: &CountingPolicy,
+    agent_id: Uuid,
+) -> FeedReadSnapshot {
+    let stmt0 = statements.load(Ordering::Relaxed);
+    let batch0 = policy.batches.load(Ordering::Relaxed);
+    let page1 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).build(),
+    )
+    .await
+    .unwrap();
+    let stmt1 = statements.load(Ordering::Relaxed);
+    let batch1 = policy.batches.load(Ordering::Relaxed);
+
+    let cursor = page1.next_cursor.clone().unwrap();
+    let page2 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).cursor(cursor).build(),
+    )
+    .await
+    .unwrap();
+    let stmt2 = statements.load(Ordering::Relaxed);
+    let batch2 = policy.batches.load(Ordering::Relaxed);
+
+    let agent_page = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::builder().agent(agent_id).build(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let stmt3 = statements.load(Ordering::Relaxed);
+    let batch3 = policy.batches.load(Ordering::Relaxed);
+
+    FeedReadSnapshot {
+        statements: stmt1 - stmt0,
+        batches: batch1 - batch0,
+        first_ids: page1.items.iter().map(|card| card.id).collect(),
+        first_total: page1.total,
+        has_next_cursor: page1.next_cursor.is_some(),
+        second_statements: stmt2 - stmt1,
+        second_batches: batch2 - batch1,
+        second_ids: page2.items.iter().map(|card| card.id).collect(),
+        agent_statements: stmt3 - stmt2,
+        agent_batches: batch3 - batch2,
+        agent_ids: agent_page.items.iter().map(|card| card.id).collect(),
     }
 }
