@@ -1313,6 +1313,10 @@ pub struct Goal {
     pub updated_at: ApiTime,
     /// The revision raised by each write to the goal, its checks or findings.
     pub revision: i64,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = None)]
+    pub raised_request: Option<Uuid>,
 }
 
 /// A goal in a space or namespace list.
