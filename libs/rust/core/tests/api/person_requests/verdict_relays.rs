@@ -6,9 +6,9 @@ use lorebay_core::{
     AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NotMeRead, NotMeRequestInput,
     PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole, TaskEnding,
     TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
-    TaskVerdictOutcome, TaskWrite, accept_task, decode_task_id, delete_task, finish_task,
-    not_me_request, read_not_me_states, read_person_request, read_standing_task_acceptances,
-    read_task, return_task,
+    TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task, not_me_request,
+    read_not_me_states, read_person_request, read_standing_task_acceptances, read_task,
+    return_task,
 };
 use lorebay_database::begin_read;
 use lorebay_messages::Message;
@@ -499,7 +499,28 @@ async fn reads_batch_within_tenant(fixture: &Fixture) {
     void_task_verdict(&state, &fixture.person, b_id, &b_accepted.verdict.id).await;
 
     let task_c = finish_reviewed(&state, &maker, "Batch C", false).await;
-    let c_uuid = decode_task_id(task_c.read.task.task_id.expose()).unwrap();
+    let c_key = task_c.read.task.key.as_str();
+    let is_c_finished = |event: &lorebay_core::Event| {
+        event.kind == "task.finished"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_deref())
+                == Some(c_key)
+    };
+    let c_events = wait_for_events(&fixture.database, 1, is_c_finished)
+        .await
+        .unwrap();
+    let c_uuid = c_events
+        .iter()
+        .find(|event| is_c_finished(event))
+        .unwrap()
+        .refs
+        .record
+        .as_ref()
+        .unwrap()
+        .id;
 
     let tx = begin_read(&fixture.database).await.unwrap();
     let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
