@@ -875,6 +875,15 @@ pub(super) fn is_step_up_page_only(
         .is_some_and(|control| control.step_up_page_only())
 }
 
+fn step_up_approval_link(
+    settings: &LibrarySettings,
+    row: &space_person_request::Model,
+) -> Option<String> {
+    (settings.decision_pages.step_up && super::step_ups::approval_requires_step_up(row))
+        .then(|| request_short_link(settings, &row.link_token))
+        .flatten()
+}
+
 /// The page where this request's person approves it; none where this server shows no such page.
 pub(super) async fn approval_page(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
@@ -888,6 +897,9 @@ pub(super) async fn approval_page(
             .step_up
             .then(|| request_short_link(settings, &row.link_token))
             .flatten());
+    }
+    if let Some(link) = step_up_approval_link(settings, row) {
+        return Ok(Some(link));
     }
     let base = &settings.web_base;
     if let Some((space_id, number)) = row.space_id.zip(row.number)
@@ -1376,7 +1388,9 @@ async fn check_approval_page(
     let shown = if is_step_up_page_only(settings, row) {
         pages.step_up
     } else {
-        pages.inbox || (row.space_id.is_some() && pages.space)
+        step_up_approval_link(settings, row).is_some()
+            || pages.inbox
+            || (row.space_id.is_some() && pages.space)
     };
     let Some(recipient) = row.waits_on.filter(|_| row.kind == "approval" && !shown) else {
         return Ok(());

@@ -1199,6 +1199,7 @@ function TaskState({
   const gateRequest = stepUpRecords.gate;
   const approvalAsk = scene.ask?.kind === "approval" ? scene.ask : undefined;
   const approvalStepUp: TaskPageViewProps["approvalStepUp"] =
+    state === "gate-step-up" &&
     approvalAsk?.approval?.gate &&
     approvalAsk.id === gateRequest.id &&
     approvalAsk.version

@@ -603,6 +603,9 @@ fn step_up_target(input: &StepUpInput) -> Result<StepUpTarget<'_>, StepUpError> 
             .into());
         }
     }
+    if input.proposal.is_none() && input.hash.is_none() {
+        return Ok(StepUpTarget::Approval);
+    }
     let proposal = input
         .proposal
         .as_deref()
@@ -701,7 +704,9 @@ fn keyed_step_up(
     key: IdempotencyKey,
 ) -> Result<KeyedWrite, StepUpError> {
     let object_ids = match target {
-        StepUpTarget::Goal | StepUpTarget::GoalChange { .. } => vec![request_id],
+        StepUpTarget::Approval | StepUpTarget::Goal | StepUpTarget::GoalChange { .. } => {
+            vec![request_id]
+        }
         StepUpTarget::Proposal { proposal, .. } => vec![request_id, proposal],
     };
     let call = RouteCall::builder()
@@ -712,8 +717,10 @@ fn keyed_step_up(
         .build();
     // Without a password the body holds no secret, so the key binds the version read.
     let digest = if input.password.is_none()
-        || matches!(target, StepUpTarget::Goal | StepUpTarget::GoalChange { .. })
-    {
+        || matches!(
+            target,
+            StepUpTarget::Approval | StepUpTarget::Goal | StepUpTarget::GoalChange { .. }
+        ) {
         let mut body = json!({"decision": &input.decision, "hash": &input.hash});
         if input.goal.is_some() {
             body["goal"] = json!(true);

@@ -680,6 +680,7 @@ export function projectFocusedRequest(
   } = {};
   const allowedVerbs: string[] = [];
   const knowledge: Record<string, { approve?: string; decline?: string }> = {};
+  let requiresStepUp = false;
   const knowledgeResult = ctx.knowledge;
   const review =
     knowledgeResult && "kind" in knowledgeResult ? knowledgeResult : undefined;
@@ -703,6 +704,9 @@ export function projectFocusedRequest(
         decisionVersions.approve = version;
         if (typeof decision.bound.preview === "string") {
           decisionVersions.approvePreview = decision.bound.preview;
+        }
+        if (requiresInboxHandoff(decision)) {
+          requiresStepUp = true;
         }
       } else if (decision.operation === "decline_request") {
         decisionVersions.decline = version;
@@ -828,6 +832,13 @@ export function projectFocusedRequest(
     composed: composed || undefined,
     options,
     optionOnly,
+    ...(requiresStepUp
+      ? {
+          requiresStepUp: true,
+          stepUpScope: { spaceId: req.space?.id },
+          stepUpHref: req.short_link ?? undefined,
+        }
+      : {}),
     why,
     meanwhile: words?.meanwhile ?? undefined,
     alreadyHolds: req.already_holds ?? undefined,

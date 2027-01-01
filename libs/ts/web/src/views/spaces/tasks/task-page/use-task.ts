@@ -4,9 +4,11 @@ import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import {
+  allowedRouteHref,
   routeIsVisible,
   viewStateKey,
 } from "../../../../shell/route-navigation";
+import { FrameWebBase } from "../../../../shell/app-frame";
 
 import {
   scrollResultComments,
@@ -21,6 +23,7 @@ import type {
 } from "@lorebay/ui/result-reader";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -945,6 +948,7 @@ export function useTask(
     terms.payee === approval.payee &&
     terms.period === approval.period &&
     terms.gate === (approval.gate ?? "");
+  const frameBase = useContext(FrameWebBase);
   const canFocusPayment =
     !!focus &&
     !!currentFocus &&
@@ -955,6 +959,20 @@ export function useTask(
     !paymentAccepted &&
     !scopedAnswer &&
     focusState?.state === "pending";
+  const approvalHandoff =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !canFocusPayment &&
+    approvalFor("approve_request", true) &&
+    isReleased("step_up", props.navigation.released)
+      ? allowedRouteHref(
+          props.webBase ?? frameBase,
+          props.navigation,
+          approval?.stepUpHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId: props.spaceId },
+        )
+      : undefined;
   const decidedFocus =
     focusMatches &&
     focusState?.state === "decided" &&
@@ -1005,6 +1023,7 @@ export function useTask(
       canDirectApprove,
       canDirectDecline,
       canFocusPayment,
+      approvalHandoff,
     );
   if (focusKey !== undefined && request && focusKey !== paymentKey)
     setFocusKey(undefined);
@@ -1669,6 +1688,7 @@ export function useTask(
       });
     },
     approvalKey,
+    approvalHandoff,
     canApprovePayment,
     canDeclinePayment,
     decidePayment(operation: TaskApproval["operation"], reason?: string) {
