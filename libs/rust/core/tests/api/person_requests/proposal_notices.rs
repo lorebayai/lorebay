@@ -39,13 +39,46 @@ async fn request_notifications_words_knowledge_proposal_with_its_rationale() {
     with_sqlite(async |fixture, _| assert_rationale_words(fixture).await).await;
 }
 
+#[tokio::test]
+async fn request_notifications_words_knowledge_proposal_with_rationale_of_change_still_waiting() {
+    with_postgres(async |fixture| assert_waiting_words(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_waiting_words(fixture).await).await;
+}
+
+async fn assert_waiting_words(fixture: &Fixture) {
+    fixture.space().await;
+    let contents = vec![
+        explained("Guide", "The guide is out of date"),
+        explained("Checklist", "The checklist misses a step"),
+    ];
+    let approved_first = settle(fixture, "Guide", contents, None).await;
+
+    let words = open_words(fixture, approved_first.request).await;
+
+    assert_eq!(words, "The checklist misses a step");
+}
+
+fn explained(name: &str, rationale: &str) -> PersonRequestContent {
+    let (name, summary) = (name.to_owned(), "Summary".to_owned());
+    PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(name, None, summary, "Text".to_owned()).unwrap(),
+        rationale: Some(rationale.to_owned()),
+    }
+}
+
+async fn open_words(fixture: &Fixture, request: Uuid) -> String {
+    let mut reads = notification_reads(fixture, (&AllowAll, &fixture.person), &[request])
+        .await
+        .unwrap();
+    let Some(RequestNotificationRead::Open(facts)) = reads.remove(&request) else {
+        panic!("the request is not open to its reader");
+    };
+    facts.words
+}
+
 async fn assert_rationale_words(fixture: &Fixture) {
     fixture.space().await;
-    let (name, summary) = ("Guide".to_owned(), "Summary".to_owned());
-    let content = PersonRequestContent::Create {
-        entry: NewKnowledgeEntry::new(name, None, summary, "Text".to_owned()).unwrap(),
-        rationale: Some("The guide is out of date".to_owned()),
-    };
+    let content = explained("Guide", "The guide is out of date");
     let task = fixture.task("Guide").await;
     checkpoint(fixture, &fixture.state, &task).await;
     let source = PersonRequestSource::Task(target(&task));
@@ -57,13 +90,10 @@ async fn assert_rationale_words(fixture: &Fixture) {
         .await
         .unwrap();
     let request = uid(&submitted[0].person_request.details.id);
-    let mut reads = notification_reads(fixture, (&AllowAll, &fixture.person), &[request])
-        .await
-        .unwrap();
-    let Some(RequestNotificationRead::Open(facts)) = reads.remove(&request) else {
-        panic!("the request is not open to its reader");
-    };
-    assert_eq!(facts.words, "The guide is out of date");
+    assert_eq!(
+        open_words(fixture, request).await,
+        "The guide is out of date"
+    );
 }
 
 /// One decided proposal: its event, and the IDs of the proposal, its request and its entry.

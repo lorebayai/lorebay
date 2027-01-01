@@ -294,7 +294,7 @@ async fn load_open_context<'a>(
     })
 }
 
-/// The first reason given with each Knowledge request, which is all its asker wrote about it.
+/// The first reason given with a change each Knowledge request still waits on, else the first.
 async fn load_rationales(
     tx: &DatabaseTransaction,
     open: &[spr::Model],
@@ -304,11 +304,14 @@ async fn load_rationales(
         .filter(|row| row.kind == "knowledge")
         .map(|row| row.id)
         .collect();
-    let children = KnowledgeProposalRepository::builder()
+    let repo = KnowledgeProposalRepository::builder()
         .connection(tx)
-        .build()
-        .children(&ids)
-        .await?;
+        .build();
+    let mut children = Vec::new();
+    for chunk in ids.chunks(READ_BATCH) {
+        children.extend(repo.children(chunk).await?);
+    }
+    children.sort_by_key(|(child, _)| child.status != "pending");
     let mut rationales = HashMap::new();
     for (child, _) in children {
         if child.erased_at.is_none()

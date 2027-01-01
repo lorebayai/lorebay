@@ -58,6 +58,49 @@ pub(crate) fn decision_target(fields: &Fields) -> Option<DecisionTarget> {
     })
 }
 
+/// The operation as an email names it: declining a question dismisses it.
+pub(crate) fn worded_operation(decision: &DecisionFacts) -> Option<&str> {
+    Some(
+        match (
+            decision.decision.as_deref()?,
+            decision.request_kind.as_str(),
+        ) {
+            ("decline_request", "question") => "dismiss_question",
+            (operation, _) => operation,
+        },
+    )
+}
+
+pub(crate) fn approval_voider(decision: &DecisionFacts) -> Option<&str> {
+    (decision.voided && decision.decision.as_deref() == Some("approve_knowledge"))
+        .then_some(decision.voided_by.as_deref())
+        .flatten()
+}
+
+pub(crate) fn named_take_back(text: Message, by: Option<&str>) -> Message {
+    match by {
+        Some(name) => message!(
+            messages,
+            "notifications-named-take-back",
+            text = MessageValue::Message(text),
+            name = MessageValue::Text(name.to_owned())
+        ),
+        None => text,
+    }
+}
+
+/// The tool to name beside the agent, unless the agent is already named after it.
+pub(crate) fn tool_beside<'a>(
+    decision: &'a DecisionFacts,
+    agent: &MessageValue,
+) -> Option<&'a str> {
+    let agent = match agent {
+        MessageValue::Text(name) => name.as_str(),
+        _ => "",
+    };
+    lorebay_core::tool_beside(agent, decision.vendor_name.as_deref()?)
+}
+
 struct Recorded;
 
 impl TypeHandler for Recorded {
@@ -187,49 +230,6 @@ fn recorded_headline(
         voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
     );
     Some(named_take_back(headline, by))
-}
-
-/// The operation as an email names it: declining a question dismisses it.
-pub(crate) fn worded_operation(decision: &DecisionFacts) -> Option<&str> {
-    Some(
-        match (
-            decision.decision.as_deref()?,
-            decision.request_kind.as_str(),
-        ) {
-            ("decline_request", "question") => "dismiss_question",
-            (operation, _) => operation,
-        },
-    )
-}
-
-pub(crate) fn approval_voider(decision: &DecisionFacts) -> Option<&str> {
-    (decision.voided && decision.decision.as_deref() == Some("approve_knowledge"))
-        .then_some(decision.voided_by.as_deref())
-        .flatten()
-}
-
-pub(crate) fn named_take_back(text: Message, by: Option<&str>) -> Message {
-    match by {
-        Some(name) => message!(
-            messages,
-            "notifications-named-take-back",
-            text = MessageValue::Message(text),
-            name = MessageValue::Text(name.to_owned())
-        ),
-        None => text,
-    }
-}
-
-/// The tool to name beside the agent, unless the agent is already named after it.
-pub(crate) fn tool_beside<'a>(
-    decision: &'a DecisionFacts,
-    agent: &MessageValue,
-) -> Option<&'a str> {
-    let agent = match agent {
-        MessageValue::Text(name) => name.as_str(),
-        _ => "",
-    };
-    lorebay_core::tool_beside(agent, decision.vendor_name.as_deref()?)
 }
 
 fn recorded_words(decision: &DecisionFacts, limit: usize) -> MessageValue {
