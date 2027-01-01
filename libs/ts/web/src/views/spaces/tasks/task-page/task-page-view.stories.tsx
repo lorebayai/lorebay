@@ -531,7 +531,44 @@ export const FailedCheckAutoOpen: Story = {
       );
       await expect(trigger).not.toBeNull();
     });
+    const checks = canvasElement.querySelector<HTMLElement>(
+      "[data-result-checks]",
+    );
+    if (!checks) throw new Error("missing result checks");
+    const [first] = within(checks).getAllByRole("button", {
+      name: /^(Failed|Claimed pass|Not checked)/u,
+    });
+    await expect(first).toHaveAccessibleName(/^Failed/u);
   },
+};
+
+export const FailedCheckLongList: Story = {
+  name: "Failed check · 14 items with 12th failed",
+  args: { state: "failed-check-long" },
+  async play({ canvasElement }) {
+    const view = within(canvasElement);
+    const trigger = await view.findByRole("button", {
+      name: "0 of 14 checked",
+    });
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const checks = canvasElement.querySelector<HTMLElement>(
+      "[data-result-checks]",
+    );
+    if (!checks) throw new Error("missing result checks");
+    const rows = within(checks).getAllByRole("button", {
+      name: /Help center article/u,
+    });
+    await expect(rows).toHaveLength(14);
+    await expect(rows[0]).toHaveAccessibleName(/article 12\b/u);
+    await expect(rows[1]).toHaveAccessibleName(/article 1\b/u);
+  },
+};
+
+export const FailedCheckLongListPhone: Story = {
+  ...FailedCheckLongList,
+  name: "Failed check · 14 items with 12th failed on a phone",
+  args: { state: "failed-check-long", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const ServedPassagesSecondFilePhone: Story = {

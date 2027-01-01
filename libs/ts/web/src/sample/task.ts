@@ -424,6 +424,7 @@ variants["accepted-actions"] = baseVariants["accepted-others"];
 variants["returned-actions"] = baseVariants["returned-other"];
 variants["review-sheet"] = scenes.review;
 variants["review-sheet-failed"] = scenes.review;
+variants["failed-check-long"] = scenes.review;
 
 const quietOther: Scene = {
   ...baseVariants["working-quiet"],
