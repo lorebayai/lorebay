@@ -29,6 +29,11 @@
   padding-block-start: env(safe-area-inset-top);
 }
 
+.phoneEditor > footer {
+  border-block-start: 0;
+  background: transparent;
+}
+
 .editorClose {
   color: var(--cover-ink);
 }

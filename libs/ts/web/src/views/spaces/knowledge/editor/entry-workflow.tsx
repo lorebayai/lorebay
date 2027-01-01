@@ -920,12 +920,13 @@ export function EditorWaitingBand({
       {actor && (
         <span className={css.waitingBandActor}>
           {actor.type === "person" ? (
-            <Face name={actor.name} />
+            <Face name={actor.name} size={phone ? "sm" : undefined} />
           ) : (
             <Agent
               name={actor.name}
               bareName={actor.bareName}
               harness={actor.harness}
+              tileSize={phone ? "sm" : undefined}
             />
           )}
         </span>
@@ -941,6 +942,7 @@ export function EditorWaitingBand({
       <Button
         variant="secondary"
         size={phone ? "touch" : "md"}
+        density={phone ? "compact" : undefined}
         onClick={onReview}
       >
         {label}

@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -29,6 +30,7 @@ import {
   Menu,
   MenuContent,
   MenuItem,
+  MenuSeparator,
   MenuTrigger,
 } from "../../../primitives/menu";
 import { Notice } from "../../../primitives/notice";
@@ -100,22 +102,55 @@ export function EntryMenu({
       id === "/erase" ? 2 : id === "/remove" ? 1 : 0;
     return rank(a.id) - rank(b.id);
   });
+  const primary = ["/edit", "/search", "/copy-link"];
+  const reading = [
+    "/phone-links",
+    "/history",
+    "/phone-details",
+    "/entry-reads",
+    "/phone-used-by",
+    "/mark-up-to-date",
+    "/review-date",
+  ];
+  const destructive = ["/remove", "/erase"];
+  const ordered = (ids: string[]) =>
+    ids.flatMap((id) => entryActions.filter((action) => action.id === id));
+  const groups = phone
+    ? [
+        [
+          ...ordered(primary),
+          ...entryActions.filter(
+            ({ id }) =>
+              !primary.includes(id) &&
+              !reading.includes(id) &&
+              !destructive.includes(id),
+          ),
+        ],
+        ordered(reading),
+        ordered(destructive),
+      ].filter((group) => group.length)
+    : [entryActions];
 
   if (phone && pin) {
     return (
       <PinMoreSheet
         {...pin}
         trigger={trigger}
-        actions={entryActions.map(({ id, label, disabled }) => (
-          <PhoneSheetAction
-            key={id}
-            disabled={disabled}
-            onClick={() => {
-              onAction(id);
-            }}
-          >
-            {label}
-          </PhoneSheetAction>
+        actions={groups.map((group, index) => (
+          <Fragment key={group[0]?.id}>
+            {index > 0 && <hr />}
+            {group.map(({ id, label, disabled }) => (
+              <PhoneSheetAction
+                key={id}
+                disabled={disabled}
+                onClick={() => {
+                  onAction(id);
+                }}
+              >
+                {label}
+              </PhoneSheetAction>
+            ))}
+          </Fragment>
         ))}
       />
     );
@@ -125,17 +160,22 @@ export function EntryMenu({
     <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger render={trigger} />
       <MenuContent>
-        {entryActions.map(({ id, label, disabled }) => (
-          <MenuItem
-            key={id}
-            value={id}
-            disabled={disabled}
-            onSelect={() => {
-              onAction(id);
-            }}
-          >
-            {label}
-          </MenuItem>
+        {groups.map((group, index) => (
+          <Fragment key={group[0]?.id}>
+            {index > 0 && <MenuSeparator />}
+            {group.map(({ id, label, disabled }) => (
+              <MenuItem
+                key={id}
+                value={id}
+                disabled={disabled}
+                onSelect={() => {
+                  onAction(id);
+                }}
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </Fragment>
         ))}
       </MenuContent>
     </Menu>

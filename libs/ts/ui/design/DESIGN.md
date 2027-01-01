@@ -1343,13 +1343,14 @@ here.
   effect (warning when something breaks), and "The whole entry" closed, above
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line above the buttons). Rule
-  changes ask for a fresh sign-in.
+  changes ask for a fresh sign-in. An entirely empty review or health page
+  centers its seal, message, and return action on the canvas.
 - **Waiting change.** While a change waits, a band in the folder's color
   mixed lightly into the sheet sits above the Byline: the actor's mark and
   short words (`<name> wants to change this`) when known, then `Review` (or a
-  quiet `See your change` link for the sender) on the same row. It wraps only
-  on very narrow panes or enlarged text. No extra line repeats the notice or
-  adds "Agents read this version." A Rule's line stays before it in the
+  quiet `See your change` link for the sender) on the same row. Long names,
+  narrow panes, or enlarged text can make it wrap. No extra line repeats the
+  notice or adds "Agents read this version." A Rule's line stays before it in the
   reader. In the editor, the band sits above "In one sentence" with a white
   Review button in light mode. When a browser-saved draft exists for the
   entry, a quiet `"Your draft"` band with
@@ -1362,10 +1363,12 @@ here.
   wide pane, labels and counts sit at opposite ends of the row (Versions omits
   its chevron). On a phone, the entry ends after the text and attachments; Links,
   Used by, Versions and Details sit in the cover's `⋯` menu, one tap away.
+  Lines separate the entry actions, reading tools, and removal actions in
+  that menu.
   At a pane width of 1000px, the prose grows to 18px with a 1.65 line height
   and a 740px measure. The sections move beside it, with Contents first.
-  Contents and Links stay open in that column. The raised sheet fills the window
-  height on every Knowledge page with one 24px bottom inset, and the editor
+  Contents and Links stay open in that column. The Knowledge sheet fills the
+  window height with one 24px bottom inset wherever it appears, and the editor
   writes inside its full-bleed cover with a centered reading-width column and
   no empty side column. The editor title aligns vertically with the cover
   actions on a computer and uses the reader's cover height on a phone.
@@ -2222,15 +2225,18 @@ here.
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
 - **Markdown editor.** The editor shares the reading frame and cover, with
-  the editable title in the cover. The required "In one sentence" field
-  and the expanding Markdown body align with the writing column. The title
+  the editable title in the cover. While writing a new entry, the list has no
+  selected entry and the hidden heading says "New entry". The required
+  "In one sentence" field and the expanding Markdown body align with the writing
+  column. The title
   has a `target-touch` hit area on touch screens. The title, sentence, and
   body show the caret on focus. Buttons and formatting tools show the
   keyboard focus ring.
   The cover's options hold Preview, Kind, and available file and review
   date actions. On a phone, formatting tools and the folder for an existing
   entry are in the options too. "Publish" or "Send for approval" sits in the
-  cover on a computer and at the foot on a phone.
+  cover on a computer and directly on the writing surface at the foot on a
+  phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%
