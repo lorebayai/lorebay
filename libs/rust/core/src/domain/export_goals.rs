@@ -162,6 +162,39 @@ impl GoalExportBatch {
         catalogs: &Catalogs,
     ) -> Result<RenderedGoal> {
         let history = self.history.remove(&row.id).unwrap_or_default();
+        let (markdown, data) = self.render_goal_body(row, key, &history, catalogs)?;
+        let mut tasks = plans::referenced_tasks(&history.plans, &self.tasks);
+        tasks.extend(
+            history
+                .updates
+                .iter()
+                .filter_map(|row| self.results.get(&row.id))
+                .flatten()
+                .map(|result| result.task_id),
+        );
+        let requests = history
+            .proposals
+            .iter()
+            .map(|p| p.request.id)
+            .chain(history.blocked_requests)
+            .collect();
+        let people = build_export_people(history.people, &self.people);
+        Ok(RenderedGoal::builder()
+            .data(serde_json::to_vec_pretty(&data)?)
+            .markdown(markdown)
+            .tasks(tasks)
+            .requests(requests)
+            .people(people)
+            .build())
+    }
+
+    fn render_goal_body(
+        &self,
+        row: &goal::Model,
+        key: &str,
+        history: &GoalHistory,
+        catalogs: &Catalogs,
+    ) -> Result<(String, Value)> {
         let mut markdown = self.goal_header(row, key)?;
         let mut versions = Vec::with_capacity(history.terms.len());
         for version in &history.terms {
@@ -186,7 +219,7 @@ impl GoalExportBatch {
             &history.periods,
             &history.pursuits,
         )?;
-        let people = build_export_people(history.people, &self.people);
+        let people = build_export_people(history.people.iter().copied(), &self.people);
         let data = json!({
             "goal": goal_data(row, key),
             "terms": versions,
@@ -201,28 +234,7 @@ impl GoalExportBatch {
             "updates": history.updates.iter().map(|row| self.update_data(row)).collect::<Vec<_>>(),
             "people": people,
         });
-        let mut tasks = plans::referenced_tasks(&history.plans, &self.tasks);
-        tasks.extend(
-            history
-                .updates
-                .iter()
-                .filter_map(|row| self.results.get(&row.id))
-                .flatten()
-                .map(|result| result.task_id),
-        );
-        let requests: Vec<_> = history
-            .proposals
-            .iter()
-            .map(|p| p.request.id)
-            .chain(history.blocked_requests)
-            .collect();
-        Ok(RenderedGoal::builder()
-            .data(serde_json::to_vec_pretty(&data)?)
-            .markdown(markdown)
-            .tasks(tasks)
-            .requests(requests)
-            .people(people)
-            .build())
+        Ok((markdown, data))
     }
 
     fn person(&self, id: Uuid) -> String {

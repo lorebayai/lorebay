@@ -1260,12 +1260,17 @@ async fn assert_goal_change_check_erase(t: &Test, change_req_id: &str) -> Result
     Ok(())
 }
 
-async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -> Result<()> {
+async fn create_approved_goal_change(
+    t: &Test,
+    agent: &str,
+    title: &str,
+    mut change_args: serde_json::Map<String, Value>,
+) -> Result<(String, String)> {
     let goal = t
         .api(
             ("POST", "/v1/namespaces/team/spaces/team/goals"),
             json!({
-                "title": "Approved change base",
+                "title": title,
                 "outcome": "Base outcome",
                 "checks": [{"wording": "Base check"}],
                 "due": "2099-12-31",
@@ -1273,17 +1278,14 @@ async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -
             201,
         )
         .await;
-    let goal_id = goal["id"].as_str().context("approved goal id")?.to_owned();
+    let goal_id = goal["id"].as_str().context("goal id")?.to_owned();
+    change_args.insert("goal_id".into(), json!(goal_id));
+    change_args.insert("version".into(), json!(1));
     tool(
         t.public,
         agent,
         "propose_goal_change",
-        json!({
-            "goal_id": goal_id,
-            "version": 1,
-            "title": "Approved secret title",
-            "rationale": "Change title",
-        }),
+        Value::Object(change_args),
     )
     .await?;
     let list = t
@@ -1310,6 +1312,16 @@ async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -
         200,
     )
     .await;
+    Ok((goal_id, change_req_id))
+}
+
+async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -> Result<()> {
+    let args = serde_json::from_value(json!({
+        "title": "Approved secret title",
+        "rationale": "Change title",
+    }))?;
+    let (goal_id, change_req_id) =
+        create_approved_goal_change(t, agent, "Approved change base", args).await?;
     let err = Box::pin(run_cmd(
         t.cfg.clone(),
         command(&change_req_id, "versions.1.draft.title", None)?,
@@ -1344,55 +1356,12 @@ async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -
 }
 
 async fn assert_approved_drop_change_copy_refused(t: &Test, agent: &str) -> Result<()> {
-    let goal = t
-        .api(
-            ("POST", "/v1/namespaces/team/spaces/team/goals"),
-            json!({
-                "title": "Approved drop base",
-                "outcome": "Base outcome",
-                "checks": [{"wording": "Base check"}],
-                "due": "2099-12-31",
-            }),
-            201,
-        )
-        .await;
-    let goal_id = goal["id"].as_str().context("drop goal id")?.to_owned();
-    tool(
-        t.public,
-        agent,
-        "propose_goal_change",
-        json!({
-            "goal_id": goal_id,
-            "version": 1,
-            "drop": "Approved secret drop reason",
-            "rationale": "Drop goal",
-        }),
-    )
-    .await?;
-    let list = t
-        .api(
-            ("GET", "/v1/namespaces/team/spaces/team/requests"),
-            Value::Null,
-            200,
-        )
-        .await;
-    let drop_req_id = list["items"]
-        .as_array()
-        .context("request items")?
-        .iter()
-        .find(|r| r["kind"] == "proposal" && r["target"]["id"] == goal_id)
-        .and_then(|r| r["id"].as_str())
-        .context("approved drop goal_change request")?
-        .to_owned();
-    t.api(
-        (
-            "POST",
-            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
-        ),
-        json!({"request": drop_req_id, "version": 1}),
-        200,
-    )
-    .await;
+    let args = serde_json::from_value(json!({
+        "drop": "Approved secret drop reason",
+        "rationale": "Drop goal",
+    }))?;
+    let (goal_id, drop_req_id) =
+        create_approved_goal_change(t, agent, "Approved drop base", args).await?;
     let err = Box::pin(run_cmd(
         t.cfg.clone(),
         command(&drop_req_id, "versions.1.drop_reason", None)?,
