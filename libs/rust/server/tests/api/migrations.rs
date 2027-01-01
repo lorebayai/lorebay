@@ -109,7 +109,7 @@ async fn tenant_foreign_keys_carry_tenant_id() {
             {
                 continue;
             }
-            // Account-scoped rows in account_person are not tenant rows (data-model.md).
+            // Account-scoped rows in account_person are not tenant rows.
             if fk.parent_table == "account_person" {
                 continue;
             }
