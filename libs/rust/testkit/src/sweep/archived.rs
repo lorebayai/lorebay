@@ -254,11 +254,14 @@ pub(super) async fn remove_seed_comment(server: &RunningServer, target: &Target)
 
 pub(super) async fn erase_seed_entry(server: &RunningServer, target: &Target) -> Result<()> {
     let path = target.path(&format!("{SPACE}/knowledge/{{entry}}/history"))?;
-    let response = server
-        .request(Method::DELETE, &path, Some(&target.owner.browser))
-        .json(&json!({"confirm":true,"name":target.entry["name"]}))
-        .send()
-        .await?;
+    let response = confirmed_write(
+        server,
+        &target.owner.browser,
+        Method::DELETE,
+        &path,
+        json!({"name":target.entry["name"]}),
+    )
+    .await?;
     let body: Value = response.error_for_status()?.json().await?;
     ensure!(body["outcome"] == "done");
     let read_path = target.path(&format!("{SPACE}/knowledge/{{entry}}"))?;
