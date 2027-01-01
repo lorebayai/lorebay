@@ -289,8 +289,13 @@ async fn direct_add_restores_stored_name_after_limit_is_lowered() {
     assert_eq!(added.status(), StatusCode::CREATED);
     let added: Value = added.json().await.unwrap();
     let id = added["person"]["id"].as_str().unwrap();
-    crate::helpers::confirmed_empty_write(&server, &alice, Method::DELETE, &format!("{people}/{id}"))
-        .await;
+    crate::helpers::confirmed_empty_write(
+        &server,
+        &alice,
+        Method::DELETE,
+        &format!("{people}/{id}"),
+    )
+    .await;
     let directory = server.stop().await;
     let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
         config["texts"]["advanced"]["name"] = json!(40);
