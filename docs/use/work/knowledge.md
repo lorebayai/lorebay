@@ -25,11 +25,9 @@ reuse it.
    ![New entry editor showing Title, In one sentence, Folder, Body, and
    Publish](../../images/use/knowledge-new-entry.png)
 
-5. As an Owner or Admin, choose **Publish**, then confirm **Publish** in the
-   **Publish this change?** dialog.
-6. As a Contributor, choose **Send for approval**, then choose **Ask for
-   approval**. Your entry waits on **Review** until an Owner or Admin approves
-   it.
+5. Choose **Publish** and confirm **Publish** in **Publish this change?**. As a
+   Contributor, choose **Send for approval**, then **Ask for approval**; your
+   entry waits on **Review** until an Owner or Admin approves it.
 
 ## What you see now
 
