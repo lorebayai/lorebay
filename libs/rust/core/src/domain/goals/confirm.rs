@@ -880,6 +880,7 @@ async fn lock_decision_goals(
             Ok(LockedGoal {
                 goals: BTreeSet::from([row.id]),
                 goal: row,
+                open_tasks: Vec::new(),
             })
         }
     }

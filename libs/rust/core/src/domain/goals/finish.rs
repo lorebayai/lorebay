@@ -52,6 +52,7 @@ pub(super) enum PreviewCase {
 pub(super) struct LockedGoal {
     pub(super) goal: space_goal::Model,
     pub(super) goals: BTreeSet<Uuid>,
+    pub(super) open_tasks: Vec<space_task::Model>,
 }
 
 impl LockedGoal {
@@ -123,7 +124,8 @@ pub async fn drop_goal(
                 None,
             )
             .await?;
-            let (preview, confirmation, _) = drop_preview_and_token(write, caller, row).await?;
+            let (preview, confirmation, _) =
+                drop_preview_and_token(write, caller, row, &locked.open_tasks).await?;
             Err(GoalError::DropPreview {
                 goal: goal_key(row),
                 preview,
@@ -131,9 +133,8 @@ pub async fn drop_goal(
             })
         }
         RemovalConfirmation::Confirmed(token) => {
-            let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
             let (preview, confirmation, expected) =
-                drop_preview_and_token(write, caller, row).await?;
+                drop_preview_and_token(write, caller, row, &locked.open_tasks).await?;
             if !Confirmation::verify(&token, &expected) {
                 return Err(GoalError::DropPreviewChanged {
                     goal: goal_key(row),
@@ -141,11 +142,14 @@ pub async fn drop_goal(
                     confirmation,
                 });
             }
-            finish_drop_goal(write, caller, &authorized, row, (input.reason, open)).await
+            let row = locked.goal;
+            let open = locked.open_tasks;
+            finish_drop_goal(write, caller, &authorized, &row, (input.reason, open)).await
         }
         RemovalConfirmation::Approved => {
-            let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
-            finish_drop_goal(write, caller, &authorized, row, (input.reason, open)).await
+            let row = locked.goal;
+            let open = locked.open_tasks;
+            finish_drop_goal(write, caller, &authorized, &row, (input.reason, open)).await
         }
     }
 }
@@ -174,11 +178,11 @@ async fn drop_preview_and_token(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_goal::Model,
+    open: &[space_task::Model],
 ) -> Result<(Vec<Message>, String, Confirmation), GoalError> {
     let pursuer = pursuer_name(write, caller, row.id).await?;
-    let open = preview_open_with_descendants(write.transaction(), row.id).await?;
-    let preview = ending_preview_lines(row, pursuer.as_ref(), &open, PreviewCase::Separate);
-    let expected = drop_goal_confirmation(row, pursuer.as_ref(), &open)?;
+    let preview = ending_preview_lines(row, pursuer.as_ref(), open, PreviewCase::Separate);
+    let expected = drop_goal_confirmation(row, pursuer.as_ref(), open)?;
     let confirmation = expected.encode()?;
     Ok((preview, confirmation, expected))
 }
@@ -784,11 +788,14 @@ async fn lock_goal_scope(
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    if with_descendants {
-        lock_open_with_descendants(write, goal.id, &also, &locked_goals).await?;
-    }
+    let open_tasks = if with_descendants {
+        lock_open_with_descendants(write, goal.id, &also, &locked_goals).await?
+    } else {
+        Vec::new()
+    };
     Ok(LockedGoal {
         goal,
         goals: locked_goals,
+        open_tasks,
     })
 }
