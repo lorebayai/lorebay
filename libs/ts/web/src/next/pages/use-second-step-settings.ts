@@ -1,5 +1,7 @@
 "use client";
 
+import type { Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 
@@ -20,7 +22,29 @@ export type SecurityMessage = {
   messageKey?: WebMessageKey;
   detail?: string;
   fallback: "password" | "sign-out" | "two-step";
+  locked?: boolean;
+  retryAt?: string;
 };
+
+/** Formats a lock retry timestamp in the viewer's zone, or UTC with a suffix when none is available. */
+export function formatLockedRetry(
+  t: Translate,
+  format: Formats,
+  hasTimeZone: boolean,
+  retryAt: string,
+  key: "web.account.signIn.locked" | "web.account.secondStep.locked",
+): string | undefined {
+  const parsed = Date.parse(retryAt);
+  if (!Number.isFinite(parsed)) return undefined;
+  // Rounded up, so a try at the shown minute isn't refused.
+  const at = Math.ceil(parsed / 60_000) * 60_000;
+  const clock =
+    format.isoDay(at) === format.isoDay(Date.now())
+      ? format.time(at)
+      : format.dateTime(at, { dateStyle: "medium", timeStyle: "short" });
+  const retryTime = hasTimeZone ? clock : `${clock} UTC`;
+  return t(key, { retryTime });
+}
 
 export type SecurityFeedbackState =
   | {
@@ -106,11 +130,15 @@ export function useSecondStepSettings({
       startPending.current = false;
       setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
+        const locked = !result.ok && result.reason === "too_many_codes";
         setFeedback({
           kind: "refusal",
           messageKey: !result.ok ? result.messageKey : undefined,
           detail: !result.ok ? result.detail : undefined,
           fallback: "two-step",
+          ...(locked && { locked: true }),
+          ...(!result.ok &&
+            result.retryAt !== undefined && { retryAt: result.retryAt }),
         });
         if (result.ok || result.code !== "unavailable") router.refresh();
         return;
@@ -155,6 +183,7 @@ export function useSecondStepSettings({
       if (!result.ok || result.value.kind !== "done") {
         const unavailable = !result.ok && result.code === "unavailable";
         const lost = unavailable && !result.nothingRan;
+        const locked = !result.ok && result.reason === "too_many_codes";
         if (lost) {
           unread.current = true;
           setDialog((current) =>
@@ -176,9 +205,12 @@ export function useSecondStepSettings({
                 messageKey: !result.ok ? result.messageKey : undefined,
                 detail: !result.ok ? result.detail : undefined,
                 fallback: "two-step",
+                ...(locked && { locked: true }),
+                ...(!result.ok &&
+                  result.retryAt !== undefined && { retryAt: result.retryAt }),
               },
         );
-        showCode({ value: code, status: "wrong" });
+        showCode({ value: code, status: !lost && locked ? "locked" : "wrong" });
         if (!unavailable) router.refresh();
         return;
       }

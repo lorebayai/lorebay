@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { WebAuth } from "../auth";
+import type { SecondStepAnswer, WebAuth } from "../auth";
 import {
   cookieMaxAge,
   deviceCookie,
@@ -29,6 +29,13 @@ export interface WebAuthHarness {
   secondStep: boolean;
   /** A provider ID configured for this host's OIDC sign-in. */
   oidcProvider?: string;
+  /** Optional second-step refusal probes when `secondStep` is true. */
+  secondStepRefusals?: {
+    /** Calls a second-step write with a wrong code and returns the adapter's answer. */
+    wrongCode(): Promise<SecondStepAnswer>;
+    /** Forces a lock with a retry time (restoring state afterwards) and returns the adapter's answer. */
+    locked(): Promise<SecondStepAnswer>;
+  };
   /** Runs with sign-out forced to fail, verifies the server refused, and restores the fixture even if the run throws. */
   withSignOutRefused(run: () => Promise<void>): Promise<void>;
 }
@@ -124,17 +131,25 @@ function unsupportedSecondStepCases(
 ): readonly ConformanceCase[] {
   const code = { code: "000000", backup: false };
   const writes = [
-    ["verifySecondStep", () => adapter.verifySecondStep(code)],
-    ["setUpSecondStep start", () => adapter.setUpSecondStep({ step: "start" })],
+    ["verifySecondStep", () => adapter.verifySecondStep(code), false],
+    [
+      "setUpSecondStep start",
+      () => adapter.setUpSecondStep({ step: "start" }),
+      true,
+    ],
     [
       "setUpSecondStep first code",
       () => adapter.setUpSecondStep({ code: code.code }),
+      true,
     ],
-    ["newBackupCodes", () => adapter.newBackupCodes(code)],
-    ["turnOffSecondStep", () => adapter.turnOffSecondStep(code)],
+    ["newBackupCodes", () => adapter.newBackupCodes(code), true],
+    ["turnOffSecondStep", () => adapter.turnOffSecondStep(code), true],
   ] as const;
 
-  function isUnsupportedRefusal(refusal: unknown): boolean {
+  function isUnsupportedRefusal(
+    refusal: unknown,
+    expectReason: boolean,
+  ): boolean {
     return (
       typeof refusal === "object" &&
       refusal !== null &&
@@ -143,7 +158,8 @@ function unsupportedSecondStepCases(
       "code" in refusal &&
       refusal.code === "server.feature_unsupported" &&
       "sentence" in refusal &&
-      refusal.sentence === "This Lorebay server doesn't support this."
+      refusal.sentence === "This Lorebay server doesn't support this." &&
+      (!expectReason || ("reason" in refusal && refusal.reason === "other"))
     );
   }
 
@@ -160,7 +176,7 @@ function unsupportedSecondStepCases(
           await read();
         } catch (refusal) {
           check(
-            isUnsupportedRefusal(refusal),
+            isUnsupportedRefusal(refusal, false),
             "A store without second step must give the structured unsupported refusal.",
           );
           return;
@@ -171,16 +187,67 @@ function unsupportedSecondStepCases(
         );
       },
     })),
-    ...writes.map(([name, call]) => ({
+    ...writes.map(([name, call, expectReason]) => ({
       name: `${name} refuses an unsupported second step`,
       async run() {
         const result = await call();
         check(
-          isUnsupportedRefusal(result),
-          "A store without second step must give the structured unsupported refusal.",
+          isUnsupportedRefusal(result, expectReason),
+          expectReason
+            ? "A store without second step must give the structured unsupported refusal with reason other."
+            : "A store without second step must give the structured unsupported refusal.",
         );
       },
     })),
+  ];
+}
+
+function secondStepRefusalCases(
+  probes: WebAuthHarness["secondStepRefusals"],
+): readonly ConformanceCase[] {
+  if (!probes) {
+    return [
+      {
+        name: "supplies second-step refusal probes",
+        run() {
+          check(
+            false,
+            "A host with second step must supply secondStepRefusals.",
+          );
+          return Promise.resolve();
+        },
+      },
+    ];
+  }
+  return [
+    {
+      name: "refuses a wrong second-step code with its kind",
+      async run() {
+        const answer = await probes.wrongCode();
+        check(
+          answer.kind === "refused" &&
+            answer.reason === "wrong_code" &&
+            answer.code.trim().length > 0 &&
+            answer.sentence.trim().length > 0,
+          "A wrong second-step code must answer refused with reason wrong_code, code and sentence.",
+        );
+      },
+    },
+    {
+      name: "refuses a locked second-step call with its kind and retry time",
+      async run() {
+        const answer = await probes.locked();
+        check(
+          answer.kind === "refused" &&
+            answer.reason === "too_many_codes" &&
+            answer.code.trim().length > 0 &&
+            answer.sentence.trim().length > 0 &&
+            typeof answer.retryAt === "string" &&
+            Number.isFinite(Date.parse(answer.retryAt)),
+          "A locked second-step call must answer refused with reason too_many_codes, code, sentence and a valid retryAt.",
+        );
+      },
+    },
   ];
 }
 
@@ -272,6 +339,8 @@ export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
       name: "clears the session and namespace after a sign-out refusal",
       run: () => signOut(h, true),
     },
-    ...(h.secondStep ? [] : unsupportedSecondStepCases(h.adapter)),
+    ...(h.secondStep
+      ? secondStepRefusalCases(h.secondStepRefusals)
+      : unsupportedSecondStepCases(h.adapter)),
   ];
 }
