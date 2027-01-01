@@ -29,7 +29,7 @@ pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields
 pub use registry::*;
 pub(crate) use requests::{
     ANSWER_NOT_SENT_KEY, WAITING_KEY, format_email_quote, is_question, is_request_type,
-    is_waiting_question, large_words,
+    is_waiting_question, large_words, one_line,
 };
 pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub use setup_links::*;

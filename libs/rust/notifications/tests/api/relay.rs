@@ -306,6 +306,51 @@ async fn relay_copy_of_offered_goal_names_the_person_and_counts_checks() -> Resu
     .await
 }
 
+const LONG_ANSWER: &str =
+    "Refund it in full, but only after the customer has sent the damaged unit back";
+
+/// The text of one copy that covers `decisions` answers longer than the large line.
+async fn copy_of_long_answers(db: &TestDatabase, decisions: usize) -> Result<String> {
+    let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+    let mut relay = RelayScenario::new(at, "UTC")?;
+    relay
+        .directory
+        .addresses
+        .insert(ACCOUNT, TEST_ADDRESS.into());
+    let mut events = Vec::new();
+    for _ in 0..decisions {
+        let event = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
+        let facts = relay_facts("Juno", LONG_ANSWER)?;
+        relay.directory.current.insert((ACCOUNT, event.id), facts);
+        events.push(event);
+    }
+    relay.apply(db, &events).await?;
+    relay.tick(db, at, ACCOUNT, 1).await?;
+    Ok(relay.send(db, ACCOUNT).await?.text)
+}
+
+#[tokio::test]
+async fn relay_copy_quotes_whole_answer_when_large_line_cuts_it() -> Result<()> {
+    with_database(async |db| {
+        let text = copy_of_long_answers(db, 1).await?;
+
+        assert!(text.contains(LONG_ANSWER), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn relay_copy_lists_own_words_past_large_line_when_it_covers_several() -> Result<()> {
+    with_database(async |db| {
+        let text = copy_of_long_answers(db, 2).await?;
+
+        assert!(text.contains(LONG_ANSWER), "{text}");
+        Ok(())
+    })
+    .await
+}
+
 fn ownership_offer(relay: &RelayScenario, at: DateTime<Utc>) -> Event {
     let mut single = relay.event("goal.offered", at, MARKER);
     single.operation = "OfferGoal".into();

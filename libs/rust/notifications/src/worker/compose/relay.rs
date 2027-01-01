@@ -6,7 +6,7 @@ use super::*;
 
 use crate::DecisionFacts;
 use crate::card::{Answer, Button, Card, Checks, Goal, Heading, Quote, Square, Who};
-use crate::types::{approval_voider, large_words, named_take_back, worded_operation};
+use crate::types::{approval_voider, large_words, named_take_back, one_line, worded_operation};
 use crate::zone::{same_day, time_in};
 
 const NOT_ME_PARAM: &str = "not-me";
@@ -29,6 +29,8 @@ struct Recorded {
     answer: Message,
     /// `answer` without its quotation marks, for the subject.
     said: MessageValue,
+    /// `answer` as a row of a list holds it, which has no quote under it.
+    listed: Message,
     about: MessageValue,
     quote: Option<Quote>,
     not_me: Option<Button>,
@@ -66,14 +68,16 @@ impl RelayContent {
             let code = facts.vendor_codes.get(&id).map(String::as_str);
             Square::of(&agent, id, code)
         });
-        let (answer, said) = answer(decision, &context);
+        let (large, said) = answer(decision, context.quote.large);
+        let (listed, _) = answer(decision, context.quote.text);
         self.rows.push(Recorded {
             at: decision.decided_at.ok_or_else(unrenderable)?,
             agent,
             square,
             answered: is_answer(decision),
-            answer: taken_back(answer, decision),
+            answer: taken_back(large, decision),
             said,
+            listed: taken_back(listed, decision),
             about: about(decision),
             quote: quote(decision, &context),
             not_me: not_me(decision, tenant, &context),
@@ -208,7 +212,7 @@ fn several(
         .into_iter()
         .map(|row| {
             Answer::builder()
-                .answer(row.answer)
+                .answer(row.listed)
                 .about(message!(
                     messages,
                     "notifications-card-about",
@@ -278,7 +282,8 @@ fn is_answer(decision: &DecisionFacts) -> bool {
     )
 }
 
-fn answer(decision: &DecisionFacts, context: &RenderContext) -> (Message, MessageValue) {
+/// What was answered or done, own words cut after `limit` characters.
+fn answer(decision: &DecisionFacts, limit: usize) -> (Message, MessageValue) {
     if is_answer(decision) {
         if let Some(option) = &decision.option_label {
             let option = MessageValue::Text(option.clone());
@@ -291,7 +296,7 @@ fn answer(decision: &DecisionFacts, context: &RenderContext) -> (Message, Messag
         }
         let words = decision.words.as_deref().map(str::trim);
         if let Some(words) = words.filter(|words| !words.is_empty()) {
-            let words = MessageValue::Text(large_words(words, context.quote.large));
+            let words = MessageValue::Text(large_words(words, limit));
             let answer = message!(messages, "notifications-card-quoted", words = words.clone());
             return (answer, words);
         }
@@ -340,7 +345,7 @@ fn about(decision: &DecisionFacts) -> MessageValue {
 /// The reader's words, unless the large words already say them.
 fn quote(decision: &DecisionFacts, context: &RenderContext) -> Option<Quote> {
     let words = decision.words.as_deref()?.trim();
-    if words.is_empty() || repeats_decision(words, decision) {
+    if words.is_empty() || repeats_decision(words, decision, context.quote.large) {
         return None;
     }
     let words = MessageValue::Text(crate::email_quote(words, context.quote.text)?);
@@ -431,12 +436,13 @@ fn offer(decision: &DecisionFacts, context: &RenderContext) -> Option<Offer> {
     Some(Offer { name, goal })
 }
 
-fn repeats_decision(words: &str, decision: &DecisionFacts) -> bool {
+fn repeats_decision(words: &str, decision: &DecisionFacts, large: usize) -> bool {
     if let Some(option) = &decision.option_label {
         return option.trim().to_lowercase() == words.to_lowercase();
     }
     if is_answer(decision) {
-        return true;
+        // A cut large line leaves the rest of the answer to the quote.
+        return large_words(words, large) == one_line(words);
     }
     let (verb, past) = match worded_operation(decision) {
         Some("approve_request" | "approve_knowledge" | "approve_goal") => ("approve", "approved"),

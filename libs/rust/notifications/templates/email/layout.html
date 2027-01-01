@@ -245,8 +245,6 @@ action.sentence %}
                             "
                           >
                             {% if let Some(tool) = square.tool %}
-                            {# Blocked, the mark's column and row collapse and
-                            the initial centers; padding would keep them. #}
                             <table
                               role="presentation"
                               cellpadding="0"
@@ -255,29 +253,40 @@ action.sentence %}
                               align="center"
                               style="margin: 0 auto"
                             >
+                              {# The capped cell insets the initial and
+                              collapses when blocked; the fixed box holds wide
+                              initials. #}
                               <tr>
                                 <td
-                                  width="17"
+                                  width="11"
                                   align="center"
-                                  style="width: 1em; line-height: 1"
+                                  style="width: 0.65em; line-height: 0.4em"
                                 >
-                                  {{ square.initial }}
+                                  <div
+                                    style="width: 0.65em; white-space: nowrap"
+                                  >
+                                    {{ square.initial }}
+                                  </div>
                                 </td>
                                 <td></td>
                               </tr>
                               <tr>
                                 <td></td>
                                 <td style="line-height: 0">
-                                  <img
-                                    src="cid:{{ tool.name }}"
-                                    width="18"
-                                    alt=""
-                                    style="
-                                      border: 0;
-                                      width: 1.06em;
-                                      vertical-align: top;
-                                    "
-                                  />
+                                  <div
+                                    style="max-width: 0.7em; max-height: 0.47em"
+                                  >
+                                    <img
+                                      src="cid:{{ tool.name }}"
+                                      width="18"
+                                      alt=""
+                                      style="
+                                        border: 0;
+                                        width: 1.06em;
+                                        vertical-align: top;
+                                      "
+                                    />
+                                  </div>
                                 </td>
                               </tr>
                             </table>
@@ -376,7 +385,8 @@ action.sentence %}
                         cellspacing="0"
                         border="0"
                         align="{{ data.start() }}"
-                        {% if answer.not_me.is_some() %}class="answer" style="max-width: 13em; font-size: 16px"{% endif %}
+                        class="{% if answer.not_me.is_some() %}answer{% endif %}"
+                        style="{% if answer.not_me.is_some() %}max-width: 13em; font-size: 16px{% endif %}"
                       >
                         <tr>
                           <td

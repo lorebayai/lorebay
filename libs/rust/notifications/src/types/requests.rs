@@ -895,7 +895,7 @@ fn someone() -> Message {
 }
 
 /// A subject is a header, so every whitespace run, line breaks included, becomes one space.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
