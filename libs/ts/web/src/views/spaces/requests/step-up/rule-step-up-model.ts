@@ -130,7 +130,6 @@ export type GoalStepUpModel = StepUpShared & {
         goalLink: {
           credits: Partial<Record<string, GoalCheckCredit>>;
           claimants: Partial<Record<string, RuleStepUpAsker>>;
-          spendWarnings: string[];
           spendDetails: string[];
           fileEvidence: Partial<
             Record<

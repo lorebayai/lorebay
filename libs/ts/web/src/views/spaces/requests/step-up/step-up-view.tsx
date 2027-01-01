@@ -161,6 +161,7 @@ export function Frame({
   status,
   back,
   who,
+  beforeCard,
   topActions,
   closing,
   inFrame = false,
@@ -177,6 +178,7 @@ export function Frame({
   back?: ReactNode;
   /** Who asks, above the title. */
   who?: ReactNode;
+  beforeCard?: ReactNode;
   /** Trailing action in the phone header when framed. */
   topActions?: ReactNode;
   closing?: ReactNode;
@@ -206,6 +208,7 @@ export function Frame({
       }
       back={hideHeader ? undefined : back}
       trust={who}
+      beforeCard={beforeCard}
       title={
         <h1
           id={headingId}

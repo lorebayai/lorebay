@@ -62,7 +62,13 @@ export function StepUpShell({
   onRetryOnline?: () => void;
   frame?: Pick<
     ComponentProps<typeof Frame>,
-    "back" | "className" | "heading" | "showWordmark" | "status" | "who"
+    | "back"
+    | "beforeCard"
+    | "className"
+    | "heading"
+    | "showWordmark"
+    | "status"
+    | "who"
   >;
   children: ReactNode;
 }) {

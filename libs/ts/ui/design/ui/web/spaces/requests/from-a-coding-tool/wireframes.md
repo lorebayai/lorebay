@@ -371,9 +371,9 @@ the owner of a waiting finite goal sees “Is {goal} reached?” at its short
 link. The asker, check count and consequences of confirming appear above two
 equal actions. The check count opens the checks and their evidence in place.
 With more than eight checks the count is broken down by who checked them or
-the proof they used. See details opens other effects and reported spend.
-Cancellations, spend limits and how to stop the agent stay visible while
-details are closed and when the password field is open.
+the proof they used. See details opens other effects and reported spend with
+its limit and stop guidance. Cancellations stay visible while details are
+closed and when the password field is open.
 
 Claimed passes open as one question per check, with its evidence. Yes, ready
 moves to the next check or the goal. Back returns to the previous check.

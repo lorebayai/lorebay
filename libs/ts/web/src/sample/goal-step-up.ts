@@ -541,8 +541,7 @@ export function sampleGoalLink(
           .filter(({ state }) => state === "claimed_pass")
           .map(({ key }) => [key, goalLinkClaimant]),
       ),
-      spendWarnings: showEffects ? spendWarnings : [],
-      spendDetails: showEffects ? [reportedSpend] : [],
+      spendDetails: showEffects ? [reportedSpend, ...spendWarnings] : [],
       recoveryHref: options.password ? routePath("forgot_password") : undefined,
       fileEvidence: options.file
         ? {

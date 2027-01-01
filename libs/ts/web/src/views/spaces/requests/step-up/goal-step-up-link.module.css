@@ -150,14 +150,18 @@
 
 .filePreview {
   display: block;
+  align-self: start;
+  overflow: clip;
+  border-start-start-radius: var(--radius-xl);
+  border-start-end-radius: var(--radius-xl);
   background: var(--color-surface-tray);
 }
 
 .fileStill {
   display: block;
   inline-size: 100%;
+  block-size: auto;
   max-block-size: 48dvh;
-  aspect-ratio: 16 / 9;
   object-fit: contain;
 }
 
@@ -166,9 +170,15 @@
   padding: var(--space-md);
 }
 
-.withFile .filePreview {
-  margin-block: calc(-1 * var(--space-lg)) var(--space-md);
-  margin-inline: calc(-1 * var(--sheet-pad));
+.withFile [data-slot="focused-page-tray"] {
+  display: grid;
+  grid-template-rows: auto auto;
+}
+
+.withFile[data-appearance="sheet"][data-full-screen]
+  [data-slot="focused-page-card"] {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 
 .actions {
@@ -225,6 +235,13 @@
     padding-block-start: var(--space-md);
   }
 
+  .actions:not(:has(> form)) {
+    background: linear-gradient(
+      transparent,
+      var(--color-surface-raised) var(--space-md)
+    );
+  }
+
   .actions:has(> form) {
     margin-block-start: 0;
     padding-block-start: var(--space-xs);
@@ -235,23 +252,33 @@
     flex: 1;
   }
 
+  .withFile[data-appearance="sheet"][data-full-screen]
+    [data-slot="focused-page-layout"] {
+    background: var(--color-surface-tray);
+  }
+
+  .withFile [data-slot="focused-page-tray"] {
+    grid-template-rows: minmax(min-content, 1fr) auto;
+  }
+
   .withFile .filePreview {
-    padding: var(--space-md);
-    margin-block-end: 0;
+    margin: var(--space-md);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sheet);
   }
 
-  .withFile .fileStill {
-    min-block-size: 42dvh;
-    border-radius: var(--radius-lg);
-  }
-
-  .withFile .asker {
-    position: relative;
-    padding: var(--space-md) var(--sheet-pad) 0;
-    margin-block-start: calc(-1 * var(--space-sm));
-    margin-inline: calc(-1 * var(--sheet-pad));
+  .withFile[data-appearance="sheet"][data-full-screen]
+    [data-slot="focused-page-card"] {
+    z-index: 0;
     border-radius: var(--confirm-dialog-sheet-rounded)
       var(--confirm-dialog-sheet-rounded) 0 0;
-    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-float);
+  }
+
+  .withFile .actions:not(:has(> form)) {
+    position: static;
+    padding-block-start: var(--space-xs);
+    margin-block-start: 0;
+    background: none;
   }
 }

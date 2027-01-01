@@ -72,17 +72,22 @@ function CheckEvidence({
   shownFile?: string;
 }) {
   const t = useTranslations();
+  const corroboration =
+    "corroboration" in check ? check.corroboration : undefined;
+  const evidence = check.evidence.filter(
+    ({ url, attached }) => url !== shownFile || attached,
+  );
+  if (!corroboration && check.evidence.length > 0 && evidence.length === 0)
+    return null;
+
   return (
     <div className={css.evidence}>
-      {"corroboration" in check && check.corroboration && (
-        <p dir="auto">{check.corroboration}</p>
-      )}
+      {corroboration && <p dir="auto">{corroboration}</p>}
       {check.evidence.length === 0 && (
         <p>{t("web.goalStepUp.linkMissingEvidence")}</p>
       )}
-      {check.evidence.map(({ label, url, attached }, index) => {
+      {evidence.map(({ label, url, attached }, index) => {
         const shown = url != null && url === shownFile;
-        if (shown && !attached) return null;
         const source = proofSource(webBase, navigation, spaceId, url);
         return (
           <div key={index}>
@@ -236,6 +241,13 @@ export function GoalLinkQuestion({
   const continueButton = useRef<HTMLButtonElement>(null);
   const [reason, setReason] = useState(emptyReason);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const details = [
+    ...(preview?.decision_effects
+      ?.filter(({ kind }) => kind === "other")
+      .map(({ words }) => words) ?? []),
+    ...link.spendDetails,
+  ];
+  const showDetails = details.length > 0 && detailsOpen;
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -451,6 +463,17 @@ export function GoalLinkQuestion({
         heading,
         showWordmark: false,
         status: !preview && !receipt ? title : undefined,
+        beforeCard:
+          file && still && fileSource ? (
+            <ClaimFileStill
+              key={still.src}
+              href={fileSource.href}
+              name={file.name}
+              src={still.src}
+              token={still.token}
+              onRenew={onRenewEvidence}
+            />
+          ) : undefined,
         back:
           previous && !declining && !card.needsPassword && !disabled ? (
             <Button
@@ -478,16 +501,6 @@ export function GoalLinkQuestion({
           ),
         who: (
           <>
-            {file && still && fileSource && (
-              <ClaimFileStill
-                key={still.src}
-                href={fileSource.href}
-                name={file.name}
-                src={still.src}
-                token={still.token}
-                onRenew={onRenewEvidence}
-              />
-            )}
             {askerLine && (
               <div className={css.asker}>
                 {agent ? (
@@ -566,21 +579,15 @@ export function GoalLinkQuestion({
                 passed={passed}
                 phone={phone}
                 showBreakdown={!card.needsPassword}
-                showSummary={!detailsOpen}
+                showSummary={!showDetails}
                 evidence={evidenceProps}
               />
               <DecisionEffects preview={preview} />
-              {link.spendWarnings.map((line) => (
-                <p key={line} className={css.effect} dir="auto">
-                  {line}
-                </p>
-              ))}
               {!card.needsPassword && (
                 <DecisionDetails
-                  preview={preview}
-                  spend={link.spendDetails}
+                  lines={details}
                   href={model.target.href}
-                  open={detailsOpen}
+                  open={showDetails}
                   onOpenChange={setDetailsOpen}
                 />
               )}
@@ -675,31 +682,30 @@ function DecisionEffects({ preview }: { preview: GoalConfirmation }) {
 }
 
 function DecisionDetails({
-  preview,
-  spend,
+  lines,
   href,
   open,
   onOpenChange,
 }: {
-  preview: GoalConfirmation;
-  spend: string[];
+  lines: readonly string[];
   href?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useTranslations();
-  const effects =
-    preview.decision_effects?.filter(({ kind }) => kind === "other") ?? [];
-  if (!href && !effects.length && !spend.length) return null;
+  if (!lines.length) {
+    return href ? (
+      <div className={css.detailsActions}>
+        <Link variant="place" href={href}>
+          {t("web.goalStepUp.linkSeeTheGoal")}
+        </Link>
+      </div>
+    ) : null;
+  }
   return (
     <Disclosure open={open} onOpenChange={onOpenChange}>
       <DisclosurePanel>
-        {effects.map(({ words }) => (
-          <p key={words} className={css.effect} dir="auto">
-            {words}
-          </p>
-        ))}
-        {spend.map((words) => (
+        {lines.map((words) => (
           <p key={words} className={css.effect} dir="auto">
             {words}
           </p>

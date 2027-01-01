@@ -206,11 +206,14 @@ export const Withdrawn: Story = {
 export const GoalLink: Story = {
   name: "Goal link",
   args: { model: sampleGoalLink() },
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    expect(canvasElement.innerText).not.toContain(
+      "Each agent's own tool enforces its limits.",
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
     await expect(
       canvas.getByText("Each agent's own tool enforces its limits."),
     ).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
     await expect(
       canvas.getByRole("button", { name: "Hide details" }),
     ).toBeVisible();
@@ -227,10 +230,10 @@ export const GoalLink: Story = {
 };
 export const GoalLinkPhone: Story = {
   name: "Goal link on a phone",
-  args: { model: sampleGoalLink(), phone: true },
+  args: { model: sampleGoalLink({ count: 8 }), phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: async ({ canvas, userEvent }) => {
-    const checks = canvas.getByRole("button", { name: "6 of 6 checks passed" });
+    const checks = canvas.getByRole("button", { name: "8 of 8 checks passed" });
     await expect(checks).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(checks);
     await expect(
@@ -241,6 +244,17 @@ export const GoalLinkPhone: Story = {
 export const GoalLinkManyChecks: Story = {
   name: "Goal link with many checks",
   args: { model: sampleGoalLink({ count: 11 }) },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: "See the goal" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "11 of 11 checks passed" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "See details" }),
+    ).not.toBeInTheDocument();
+  },
 };
 export const GoalLinkOneCheck: Story = {
   name: "Goal link with one check",

@@ -258,6 +258,9 @@ export async function readGoalLinkStepUp(
       ? [
           spend.words,
           ...(spend.budget ? spend.other_units.map(({ words }) => words) : []),
+          ...(spend.bounds
+            ? [spend.bounds.words, spend.bounds.stop_route]
+            : []),
         ]
       : [];
   return {
@@ -265,9 +268,6 @@ export async function readGoalLinkStepUp(
     goalLink: {
       credits,
       claimants,
-      spendWarnings: spend.bounds
-        ? [spend.bounds.words, spend.bounds.stop_route]
-        : [],
       spendDetails,
       fileEvidence,
       receipt,
