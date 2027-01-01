@@ -84,6 +84,6 @@ For what each role allows, see [What each role may do](roles.md).
   Cloud): That address already received an invitation recently; Lorebay updated
   it without emailing again. Open your organization's **Members** → **Invited**
   tab to **Copy link** or **Send again** once allowed.
-- **Inviting isn't offered for this organization** (Lorebay Cloud): Your
-  organization's current setup doesn't allow inviting new people. Ask an
-  organization Owner for help.
+- **Lorebay refuses the invitation with a limit** (Lorebay Cloud): Your
+  organization can't take more people right now. Ask an organization Owner,
+  then send the same invitation again.
