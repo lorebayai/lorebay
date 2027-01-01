@@ -134,6 +134,8 @@
     "staysRemove": "Past work here, and their other spaces.",
     "staysLeave": "Past work here, and your other spaces.",
     "staysViewer": "Past work here, and read access.",
+    "leaveNoChanges": "Your work here stays, and your other spaces stay connected.",
+    "removeNoChanges": "Their work here stays, and their other spaces stay connected.",
     "previewChecking": "Checking where work goes…",
     "previewRefreshFailed": "Couldn’t check where work goes.",
     "previewRetry": "Try again",

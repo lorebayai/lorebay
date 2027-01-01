@@ -31,7 +31,6 @@ import { Goal, Inbox } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
   changeStops,
-  changeSummaryFacts,
   closedChangeStops,
   type ChangeWork,
 } from "../../../../shell/change-summary-facts";
@@ -417,21 +416,22 @@ export function RemoveSomeoneView({
   );
   const closedStops = closedChangeStops(t, format, { ...stops, agents: [] });
   const { tasksCanceled, requestsWithdrawn } = stops.totalWork;
-  const desktopFacts = changeSummaryFacts(
-    undefined,
-    {
-      label: handoffTotal
-        ? t("web.spaceManage.removeSomeone.handoffCounts", {
-            goals: goals.length,
-            requests: requestCount,
+  const workOutcome =
+    tasksCanceled && requestsWithdrawn
+      ? t("web.spaceManage.removeSomeone.phoneOutcomeBoth", {
+          tasks: tasksCanceled,
+          requests: requestsWithdrawn,
+        })
+      : tasksCanceled
+        ? t("web.spaceManage.removeSomeone.phoneOutcomeTasks", {
+            count: tasksCanceled,
           })
-        : "",
-      value: handoffTargetText,
-    },
-    tasksCanceled || requestsWithdrawn
-      ? { label: "", value: "" }
-      : closedStops.fact,
-  );
+        : requestsWithdrawn
+          ? t("web.spaceManage.removeSomeone.phoneOutcomeRequests", {
+              count: requestsWithdrawn,
+            })
+          : closedStops.phone;
+  const desktopFacts: ConfirmDialogRow[] = [];
   if (
     demoting &&
     affected.length &&
@@ -439,23 +439,10 @@ export function RemoveSomeoneView({
     tasksCanceled &&
     requestsWithdrawn
   ) {
-    desktopFacts.unshift([
-      t("web.changeSummary.canceled", { count: tasksCanceled }),
-      t("web.changeSummary.withdrawn", { count: requestsWithdrawn }),
-      "stopped-work",
-    ]);
+    desktopFacts.push([workOutcome, undefined, "stopped-work"]);
   } else {
-    if (requestsWithdrawn) {
-      desktopFacts.unshift([
-        t("web.spaceManage.removeSomeone.withdrawnRequestsRow", {
-          count: requestsWithdrawn,
-        }),
-        t("web.spaceManage.removeSomeone.withdrawn"),
-        "withdrawn-requests",
-      ]);
-    }
     if (tasksCanceled) {
-      desktopFacts.unshift([
+      desktopFacts.push([
         t("web.spaceManage.removeSomeone.canceledTasksRow", {
           count: tasksCanceled,
         }),
@@ -463,6 +450,32 @@ export function RemoveSomeoneView({
         "canceled-tasks",
       ]);
     }
+    if (requestsWithdrawn) {
+      desktopFacts.push([
+        t("web.spaceManage.removeSomeone.withdrawnRequestsRow", {
+          count: requestsWithdrawn,
+        }),
+        t("web.spaceManage.removeSomeone.withdrawn"),
+        "withdrawn-requests",
+      ]);
+    }
+  }
+  if (!tasksCanceled && !requestsWithdrawn && closedStops.fact.label) {
+    desktopFacts.push([
+      closedStops.fact.label,
+      closedStops.fact.value,
+      "stops",
+    ]);
+  }
+  if (handoffTotal) {
+    desktopFacts.push([
+      t("web.spaceManage.removeSomeone.handoffCounts", {
+        goals: goals.length,
+        requests: requestCount,
+      }),
+      handoffTargetText,
+      "passes",
+    ]);
   }
   if (demoting && affected.length) {
     const agentRow: ConfirmDialogRow = [
@@ -533,21 +546,6 @@ export function RemoveSomeoneView({
         : t("web.spaceManage.removeSomeone.phoneTargetPeople", {
             count: recipientValues.length,
           });
-  const phoneWork =
-    tasksCanceled && requestsWithdrawn
-      ? t("web.spaceManage.removeSomeone.phoneOutcomeBoth", {
-          tasks: tasksCanceled,
-          requests: requestsWithdrawn,
-        })
-      : tasksCanceled
-        ? t("web.spaceManage.removeSomeone.phoneOutcomeTasks", {
-            count: tasksCanceled,
-          })
-        : requestsWithdrawn
-          ? t("web.spaceManage.removeSomeone.phoneOutcomeRequests", {
-              count: requestsWithdrawn,
-            })
-          : closedStops.phone;
   const phoneHandoffs = handoffTotal
     ? t("web.spaceManage.removeSomeone.phoneOutcomeHandoff", {
         goals: goals.length,
@@ -565,9 +563,17 @@ export function RemoveSomeoneView({
     <>
       {serverAccess ?? access}
       {agentAccess && <> {agentAccess}</>}
-      {questionPhone && phoneWork && <> {phoneWork}</>}
+      {questionPhone && workOutcome && <> {workOutcome}</>}
       {questionPhone && phoneHandoffs && <> {phoneHandoffs}</>}
-      {!hasChanges && !demoting && <> {serverStays ?? stays}</>}
+      {!hasChanges && !demoting && (
+        <>
+          {" "}
+          {serverStays ??
+            (leaving
+              ? t("web.spaceManage.removeSomeone.leaveNoChanges")
+              : t("web.spaceManage.removeSomeone.removeNoChanges"))}
+        </>
+      )}
       {demoting && serverStays && <> {serverStays}</>}
       {serverNotes.map((line) => (
         <span key={line}> {line}</span>

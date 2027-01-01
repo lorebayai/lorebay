@@ -6,7 +6,7 @@
 
 .summary section {
   display: grid;
-  gap: var(--summary-gap, var(--space-sm));
+  row-gap: var(--summary-gap, var(--space-sm));
   padding-block: var(--summary-gap, var(--space-sm));
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }

@@ -2,12 +2,16 @@
 
 import { useTranslations } from "#translator";
 import { X } from "lucide-react";
-import { ConfirmDialog } from "../../../patterns/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogRow,
+} from "../../../patterns/confirm-dialog";
 import {
   PhoneSheet,
   PhoneSheetAction,
   PhoneSheetContent,
 } from "../../../patterns/phone-sheet";
+import { usePhonePreference } from "../../../primitives/popover";
 import { ChangeSummary } from "../../shared/change-summary";
 import {
   RolePickerRadios,
@@ -40,25 +44,57 @@ export function RemovalDialog({
   onConfirm: () => void;
 }) {
   const t = useTranslations();
+  const phone = usePhonePreference() === true;
   const first = `\u2068${firstName(member.name)}\u2069`;
   const organization = `\u2068${person.organization}\u2069`;
   const { impact } = member;
   const leaving = kind === "leave";
   const [single] = impact.agents;
   const moreAgents = impact.moreAgents ?? 0;
-  const hasEffects = Boolean(
-    impact.agents.length || moreAgents > 0 || impact.passes,
-  );
+  const agentCount = impact.agents.length + moreAgents;
+  const hasEffects = agentCount > 0 || Boolean(impact.passes);
   const stays = leaving
     ? t("ui.people.memberDialogs.leaveStays")
     : t("ui.people.memberDialogs.removeStays");
   const access = leaving
     ? t("ui.people.memberDialogs.leaveAccess")
     : t("ui.people.memberDialogs.removeAccess", { name: first });
+  const agentAccess =
+    agentCount > 0
+      ? t("ui.people.memberDialogs.agentsLoseAccess", { count: agentCount })
+      : "";
+  const facts: ConfirmDialogRow[] = [];
+  if (agentAccess) {
+    facts.push([
+      agentAccess,
+      agentCount === 1 ? single?.stops : undefined,
+      "agents",
+    ]);
+  }
+  if (impact.passes) {
+    facts.push([
+      t("ui.people.memberDialogs.passesOn"),
+      impact.passes,
+      "passes",
+    ]);
+  }
+  const description = [
+    access,
+    !hasEffects && stays,
+    phone && agentAccess,
+    phone &&
+      impact.passes &&
+      t("ui.people.memberDialogs.handoffSummary", { work: impact.passes }),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const counts =
     impact.agents.length > 1
       ? impact.agents.map(({ name, stops }) =>
-          t("ui.people.memberDialogs.agentStop", { name: `⁨${name}⁩`, stops }),
+          t("ui.people.memberDialogs.agentStop", {
+            name: `\u2068${name}\u2069`,
+            stops,
+          }),
         )
       : [];
   if (moreAgents > 0) {
@@ -82,9 +118,7 @@ export function RemovalDialog({
               organization,
             })
       }
-      cancelLabel={t("ui.people.memberDialogs.keep", {
-        name: leaving ? organization : first,
-      })}
+      cancelLabel={t("ui.people.memberDialogs.cancel")}
       confirmLabel={
         leaving
           ? t("ui.people.memberDialogs.leave", { organization })
@@ -97,15 +131,8 @@ export function RemovalDialog({
         if (!next) onClosed();
       }}
       onConfirm={onConfirm}
-      description={
-        hasEffects ? (
-          access
-        ) : (
-          <>
-            {access} {stays}
-          </>
-        )
-      }
+      description={description}
+      facts={phone ? undefined : facts}
       changes={
         hasEffects ? (
           <ChangeSummary
