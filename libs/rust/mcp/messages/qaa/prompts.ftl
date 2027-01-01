@@ -9,3 +9,5 @@ mcp-form-needs-text = [qaa] Write my own answer needs your text.
 mcp-form-why = [qaa] Why: { $why }
 mcp-form-meanwhile = [qaa] Meanwhile: { $meanwhile }
 mcp-form-if-no-answer = [qaa] If no answer by { $by }: { $text }
+mcp-open-request = [qaa] Open in Lorebay · { $key }
+mcp-open-request-unnamed = [qaa] Open in Lorebay

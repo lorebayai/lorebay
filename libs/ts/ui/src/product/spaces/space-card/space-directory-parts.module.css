@@ -271,8 +271,8 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  min-inline-size: var(--badge-height);
-  block-size: var(--badge-height);
+  min-inline-size: max(var(--badge-height), 1.4em);
+  min-block-size: max(var(--badge-height), 1.4em);
   padding-inline: var(--space-2xs);
   border-radius: var(--badge-rounded);
   background: var(--badge-background-color);

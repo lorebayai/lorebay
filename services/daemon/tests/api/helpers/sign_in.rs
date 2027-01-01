@@ -14,6 +14,8 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+use lorebay_testkit::{PKCE_CHALLENGE, PKCE_VERIFIER};
+
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use super::{
@@ -24,7 +26,6 @@ use super::{
 pub const DEVICE_A: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
-pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -734,5 +735,3 @@ pub async fn connect_personal_agent(server: &Server, session: &Value, username: 
 }
 
 pub const SECOND_LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
-
-pub const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";

@@ -33,6 +33,7 @@ import {
   type InboxOperation,
   type InboxRequest,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
@@ -242,13 +243,17 @@ function addressedRecord(
   tab: InboxFilters["tab"],
   address?: string,
   linked?: InboxRequest,
+  linkedRelayed?: RelayedDecisionItem,
 ): SelectedRecord | undefined {
   if (!address) return;
   const source =
-    windowItems(data, tab).find(
-      (item) =>
-        "row" in item && (item.row.id === address || item.row.key === address),
-    ) ?? (linked?.id === address ? { row: linked } : undefined);
+    windowItems(data, tab).find((item) =>
+      "row" in item
+        ? item.row.id === address || item.row.key === address
+        : "relayed" in item && item.relayed.id === address,
+    ) ??
+    (linked?.id === address ? { row: linked } : undefined) ??
+    (linkedRelayed?.id === address ? { relayed: linkedRelayed } : undefined);
   if (source)
     return {
       source,
@@ -257,7 +262,8 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state !== "open"
+            : "relayed" in source ||
+                ("row" in source && source.row.state !== "open")
               ? "resolved"
               : "queue",
       },
@@ -734,6 +740,8 @@ export function InboxClient({
   permissions,
   webBase,
   addressed,
+  notMe,
+  linkedRelayed,
   linked,
   linkedClosed,
   actions,
@@ -755,6 +763,9 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  /** The relayed answer the address asks to take back, as its email's Not me does. */
+  notMe?: string;
+  linkedRelayed?: RelayedDecisionItem;
   linked?: InboxRequest;
   linkedClosed?: "stale" | "withdrawn";
   inboxBanner?: ReactNode;
@@ -794,7 +805,13 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed, linked),
+    addressedRecord(
+      data,
+      filters.tab,
+      addressed ?? notMe,
+      linked,
+      linkedRelayed,
+    ),
   );
   const [leftClosedAddress, setLeftClosedAddress] = useState<string>();
   const [focus, setFocus] = useState<FocusState>();
@@ -953,6 +970,40 @@ export function InboxClient({
     setFocusAttempt((before) => before + 1);
   }
   const detail = stale ? undefined : cachedDetail;
+  const linkedAnswer =
+    detail?.kind === "relayed" && detail.item.id === notMe
+      ? detail.item
+      : undefined;
+  const linkedTakeBack =
+    linkedAnswer?.not_me?.state === "available"
+      ? {
+          subject: {
+            namespaceId: scope.namespaceId,
+            id: linkedAnswer.id,
+            spaceId: linkedAnswer.space.id,
+          },
+          binding: reversalBinding(linkedAnswer.not_me),
+          // A held take-back is sent at once, so it waits for a press here.
+          held:
+            linkedAnswer.not_me.operation === "not_me_request" &&
+            linkedAnswer.not_me.mode === "hold",
+        }
+      : undefined;
+  const [closedQuestion, setClosedQuestion] = useState<string>();
+  const heldQuestion =
+    linkedTakeBack?.held && linkedTakeBack.subject.id !== closedQuestion
+      ? linkedTakeBack
+      : undefined;
+  const previewed = useRef<string>(undefined);
+  const previewLinkedTakeBack = useEffectEvent(() => {
+    if (!linkedTakeBack || linkedTakeBack.held) return;
+    if (previewed.current === linkedTakeBack.subject.id) return;
+    previewed.current = linkedTakeBack.subject.id;
+    void takeBackFromLink(linkedTakeBack);
+  });
+  useEffect(() => {
+    previewLinkedTakeBack();
+  }, [detail]);
 
   function publishWindow(next: typeof windowState) {
     latest.current = next;
@@ -2550,6 +2601,22 @@ export function InboxClient({
     );
   }
 
+  // Only the view's own buttons run in its queue, which reports a thrown send.
+  async function takeBackFromLink({
+    subject,
+    binding,
+  }: NonNullable<typeof linkedTakeBack>) {
+    try {
+      return await reversal(subject, binding, false);
+    } catch {
+      recordError(subject.id, {
+        kind: "key",
+        key: "web.catchUp.inbox.saveFailedRetry",
+      });
+      return false;
+    }
+  }
+
   function reversal(
     subject: InboxSubject,
     binding: InboxDecisionBinding,
@@ -3207,7 +3274,42 @@ export function InboxClient({
             />
           ),
         }
-      : undefined;
+      : heldQuestion
+        ? {
+            id: heldQuestion.subject.id,
+            content: (
+              <TakeBackDialog
+                effects={[]}
+                phone={phone}
+                pending={sendingPreview}
+                confirmDisabled={
+                  errorRows[heldQuestion.subject.id]?.intent === "not-me"
+                }
+                outcome={
+                  heldNotes.outcome(heldQuestion.subject.id) ??
+                  (!sendingPreview && shownErrors[heldQuestion.subject.id]
+                    ? {
+                        kind: "refused",
+                        message: shownErrors[heldQuestion.subject.id],
+                      }
+                    : undefined)
+                }
+                onConfirm={() => {
+                  setSendingPreview(true);
+                  void takeBackFromLink(heldQuestion).then((sent) => {
+                    setSendingPreview(false);
+                    if (sent !== false)
+                      setClosedQuestion(heldQuestion.subject.id);
+                  });
+                }}
+                onClose={() => {
+                  setClosedQuestion(heldQuestion.subject.id);
+                  clearRefusal(heldQuestion.subject.id);
+                }}
+              />
+            ),
+          }
+        : undefined;
   const writeRetries = failedWrites
     .filter(
       ({ accepted }) =>
@@ -3530,7 +3632,7 @@ export function InboxClient({
       takenBack={takenBackSet}
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
-      initiallyOpen={Boolean(addressed && selection)}
+      initiallyOpen={Boolean((addressed ?? notMe) && selection)}
       initiallyResolved={query.resolvedFilter === "relayed"}
       older={older}
       onTabChange={(tab) => {

@@ -43,7 +43,7 @@ pub(super) async fn open(
     caller: &Caller,
     (space, goal): (&AuthorizedSpace, &space_goal::Model),
     (input, mut proposed, reversal): (&ProposedGoalChange, Draft, Option<uuid::Uuid>),
-) -> Result<(), GoalError> {
+) -> Result<uuid::Uuid, GoalError> {
     proposed.terms.edited = false;
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
@@ -101,7 +101,7 @@ pub(super) async fn open(
             ),
         );
     }
-    Ok(())
+    Ok(row.id)
 }
 
 pub(super) fn stale_reason(goal: &space_goal::Model) -> StoredReason {

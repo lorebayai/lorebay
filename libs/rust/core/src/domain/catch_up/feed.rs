@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::feed_query::{FeedSpace, Selection, feed_access};
+use super::feed_query::{FeedSpace, Selection, feed_access, space_in};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use super::mutes::ActiveMutes;
 use crate::domain::goals::{GoalHealthValue, GoalState};
@@ -607,17 +607,17 @@ pub(super) async fn check_people_filters(
         return Err(FeedError::NotFound);
     }
     if let Some(agent) = filters.agent {
-        let mut readable = false;
-        for chunk in spaces.chunks(100) {
-            readable |= member::Entity::find()
-                .filter(member::Column::TenantId.eq(tenant))
-                .filter(member::Column::AgentId.eq(agent))
-                .filter(member::Column::SpaceId.is_in(chunk.iter().map(|space| space.identity.id)))
-                .one(tx)
-                .await?
-                .is_some();
+        if spaces.is_empty() {
+            return Err(FeedError::NotFound);
         }
-        if !readable {
+        let exists = member::Entity::find()
+            .filter(member::Column::TenantId.eq(tenant))
+            .filter(member::Column::AgentId.eq(agent))
+            .filter(space_in(member::Column::SpaceId, spaces))
+            .one(tx)
+            .await?
+            .is_some();
+        if !exists {
             return Err(FeedError::NotFound);
         }
     }

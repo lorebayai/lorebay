@@ -32,7 +32,9 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{KeyDatabase, TIMEOUT, TestClock};
+use lorebay_testkit::TestClock;
+
+use crate::helpers::{KeyDatabase, TIMEOUT};
 
 pub struct Fixture {
     pub db: KeyDatabase,
@@ -90,7 +92,7 @@ impl Fixture {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let clock = Arc::new(TestClock::at(database_now(&db.database).await));
+        let clock = Arc::new(TestClock::new(database_now(&db.database).await));
         let records = Records::new(kind, inject);
         let mut functions = purge_functions();
         functions.push(records.clone());

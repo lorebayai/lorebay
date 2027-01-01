@@ -6,9 +6,9 @@ use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
     CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRecordRef, InboxRequestFilters,
     LibraryState, PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task,
-    TaskDeclineReason, TaskError, TaskOutlineContent, TaskOutlineInput, TaskVerdict,
-    TaskVerdictOutcome, WaitingRequestFilters, decline_task, inbox_scope_in, list_inbox_requests,
-    list_person_requests, list_waiting_requests, read_authorized_inbox_record,
+    TaskDeclineReason, TaskError, TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskVerdict,
+    TaskVerdictOutcome, WaitingRequestFilters, decline_task, delete_task, inbox_scope_in,
+    list_inbox_requests, list_person_requests, list_waiting_requests, read_authorized_inbox_record,
     read_inbox_records_in, read_person_request, read_space, read_task, read_task_outline,
     read_task_results, read_task_verdict, resolve_task_viewer,
 };
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::request_reads::RequestReadExt;
 
-use super::helpers::{Fixture, Gates, SPACE, page, uid, with_postgres, with_sqlite};
+use super::helpers::{Fixture, Gates, SPACE, page, target, uid, with_postgres, with_sqlite};
 use super::pins::tombstone;
 use super::{
     add_space_admin, create_and_finish_review, finish_and_ask_review_on_delivered, space_target,
@@ -99,6 +99,44 @@ async fn decline_task_refuses_unreadable_duplicate() {
 async fn inbox_omits_source_task_titles_for_denied_or_erased_tasks() {
     with_postgres(assert_unreadable_source_title).await;
     with_sqlite(async |fixture, _| assert_unreadable_source_title(fixture).await).await;
+}
+
+#[tokio::test]
+async fn delete_task_clears_verdict_decline_of_and_deletes_verdict_task() {
+    with_postgres(assert_delete_task_with_verdicts).await;
+    with_sqlite(async |fixture, _| assert_delete_task_with_verdicts(fixture).await).await;
+}
+
+async fn assert_delete_task_with_verdicts(fixture: &Fixture) {
+    let (bob, dup_target, verdict_task, _, _) = setup_declined_duplicate(fixture).await;
+    let dup_ref = TaskTarget {
+        path_space: Some(SPACE),
+        task_id: &dup_target.key,
+    };
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, dup_ref).await)
+        .await
+        .unwrap();
+    let dup_err = read_task(&fixture.state, &bob, SPACE, &dup_target.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(dup_err.code(), "task.not_found");
+    let read = read_task(&fixture.state, &bob, SPACE, &verdict_task.key, None)
+        .await
+        .unwrap();
+    assert_eq!(read.task.verdicts.len(), 1);
+    assert!(read.task.verdicts[0].decline_of.is_none());
+
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(&verdict_task)).await)
+        .await
+        .unwrap();
+    let verdict_err = read_task(&fixture.state, &bob, SPACE, &verdict_task.key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(verdict_err.code(), "task.not_found");
 }
 
 async fn inbox_source_title(

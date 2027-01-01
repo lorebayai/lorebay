@@ -1,6 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use lorebay_testkit::isolation_text as text;
-use lorebay_testkit::{AuthKind, OrgHandle, PersonHandle, RunningServer, TokenHandle};
+use lorebay_testkit::{
+    AuthKind, OrgHandle, PKCE_CHALLENGE, PKCE_VERIFIER, PersonHandle, RunningServer, TokenHandle,
+};
 use lorebay_testkit::{call_isolation_tool as tool, read_isolation_json as read};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -10,8 +12,6 @@ use uuid::Uuid;
 use super::{ReferenceHost, body};
 
 const REDIRECT: &str = "http://127.0.0.1:46137/callback";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 pub async fn caller_token(
     server: &RunningServer,
@@ -94,7 +94,7 @@ impl ReferenceHost {
         let oauth = format!("{}/api/oauth", self.process.public);
         let registered = self.register_client(&oauth).await?;
         let input = json!({"client_id":registered["client_id"],"redirect_uri":REDIRECT,
-            "response_type":"code","code_challenge":CHALLENGE,"code_challenge_method":"S256",
+            "response_type":"code","code_challenge":PKCE_CHALLENGE,"code_challenge_method":"S256",
             "resource":format!("{}/mcp/{}/{}",self.process.public,namespace.slug,namespace.id)});
         let pairs = input
             .as_object()
@@ -142,7 +142,7 @@ impl ReferenceHost {
                     ("client_id", text(&registered, "client_id")?),
                     ("code", &code),
                     ("redirect_uri", REDIRECT),
-                    ("code_verifier", VERIFIER),
+                    ("code_verifier", PKCE_VERIFIER),
                 ])
                 .send()
                 .await?,

@@ -54,7 +54,7 @@ use lorebay_http::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_messages::{Catalogs, Locale, Message, Value as MessageValue};
+use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -64,6 +64,7 @@ use lorebay_storage::{
 };
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, sqlite};
 use lorebay_testkit::fixture_password_hash;
+pub(super) use lorebay_testkit::{PKCE_CHALLENGE, PKCE_VERIFIER, verbatim};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
@@ -84,10 +85,8 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::{NoContext, Timestamp, Uuid};
 
-pub(super) const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub(super) const UNVERIFIED: PersonalContextAccess =
     PersonalContextAccess::Ineligible(IneligibleReason::Unverified);
-pub(super) const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const OAUTH_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
 
@@ -1539,12 +1538,6 @@ async fn migrate_schema(url: &str) -> Result<()> {
     admin.close().await?;
     migrated?;
     Ok(())
-}
-
-/// Test fixture text that reads the same in every language.
-pub(crate) fn verbatim(text: impl Into<String>) -> Message {
-    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
-    Message::verbatim(text.into())
 }
 
 #[expect(

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use futures_util::FutureExt;
 use lorebay_messages::{Message, Value, message};
-use lorebay_storage::{PurgeClass, StorageError};
+use lorebay_storage::{PurgeClass, StorageError, covering_tombstones};
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -36,6 +36,7 @@ use crate::domain::agent_file_stores::{
     ExtractFence, PreparedVersion, check_extract_fence, check_scopes, check_store_owner_pub,
     create_attachment_store, end_store, ended_store_error, goal_store_answer, part_open,
     preflight_store_hold, publish_goal_file, queue_version_bytes_for_deletion, received,
+    version_scopes,
 };
 use crate::domain::agent_files::{AttachmentParent, numbered_file_name};
 use crate::domain::id::primary_key;
@@ -427,20 +428,11 @@ pub(super) async fn insert_findings(
     if items.is_empty() {
         return Ok(Vec::new());
     }
-    let validated = validate_findings(write, caller, row, items).await?;
+    let mut validated = validate_findings(write, caller, row, items).await?;
     if operation != WriteOperation::ConfirmGoal {
-        let ids = unique_uuids(
-            &validated
-                .iter()
-                .filter_map(|item| item.evidence_version_id)
-                .collect::<Vec<_>>(),
-        );
-        AgentFileVersionRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_ids(ids)
+        keep_live_evidence_versions(write.transaction(), &mut validated)
             .await
-            .map_err(|err| (None, err.into()))?;
+            .map_err(|err| (None, err))?;
     }
     let mut context = load_write_context(write, caller, row, &validated)
         .await
@@ -479,6 +471,74 @@ pub(super) async fn insert_findings(
         }
     }
     Ok(findings)
+}
+
+async fn keep_live_evidence_versions(
+    tx: &DatabaseTransaction,
+    validated: &mut [ValidatedFinding<'_>],
+) -> Result<(), GoalError> {
+    let ids = unique_uuids(
+        &validated
+            .iter()
+            .filter_map(|item| item.evidence_version_id)
+            .collect::<Vec<_>>(),
+    );
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let locked = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_ids(ids)
+        .await?;
+    let live_ids = live_version_ids(tx, locked).await?;
+    for item in validated {
+        if item
+            .evidence_version_id
+            .is_some_and(|id| !live_ids.contains(&id))
+        {
+            item.evidence_version_id = None;
+        }
+    }
+    Ok(())
+}
+
+async fn live_version_ids(
+    tx: &DatabaseTransaction,
+    versions: Vec<space_agent_file_version::Model>,
+) -> Result<HashSet<Uuid>, GoalError> {
+    let candidates: Vec<_> = versions
+        .into_iter()
+        .filter(|version| {
+            version.completed_at.is_some()
+                && version.refused_at.is_none()
+                && version.erased_at.is_none()
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let scopes: Vec<_> = candidates
+        .iter()
+        .flat_map(version_scopes)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let covered: HashSet<_> = covering_tombstones(tx, &scopes)
+        .await
+        .map_err(AgentFileError::from)?
+        .into_iter()
+        .map(|tombstone| tombstone.scope)
+        .collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|version| {
+            version_scopes(version)
+                .into_iter()
+                .all(|scope| !covered.contains(&scope))
+        })
+        .map(|version| version.id)
+        .collect())
 }
 
 /// Renders an already-loaded finding inside an existing read transaction (avoids nested SQLite reads).
@@ -1285,6 +1345,9 @@ pub(super) async fn evidence_version(
     };
     match resolver.add(link, None).boxed().await {
         Ok(target) if target.kind == PinTargetKind::File => Ok(target.version),
+        Ok(target) if target.kind == PinTargetKind::Link => {
+            link_capture_version(write.transaction(), target.id).await
+        }
         Err(PinError::Database(error)) => Err(error.into()),
         Err(PinError::Access(error)) if error.code() == "server.internal" => Err(error.into()),
         Err(PinError::Internal(error)) => {
@@ -1302,6 +1365,33 @@ pub(super) async fn evidence_version(
         }
         _ => Ok(None),
     }
+}
+
+async fn link_capture_version(
+    tx: &DatabaseTransaction,
+    link_id: Uuid,
+) -> Result<Option<Uuid>, GoalError> {
+    let Some(link) = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(link_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(version_id) = link.link_capture_version_id else {
+        return Ok(None);
+    };
+    let Some(version) = AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(version_id, false)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let live = live_version_ids(tx, vec![version]).await?;
+    Ok(live.contains(&version_id).then_some(version_id))
 }
 
 /// Starts a person's file upload attached as evidence on a check.

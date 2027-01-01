@@ -867,13 +867,15 @@ export default async function LinkNoticePage() {
           (ruleStepUp.kind === "goal" ||
             ruleStepUp.kind === "goal-change" ||
             ruleStepUp.kind === "goal-proposal" ||
+            ruleStepUp.kind === "approval" ||
             ruleStepUp.changes.length > 0)
         ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
               ((ruleStepUp.kind === "goal-change" ||
-                ruleStepUp.kind === "goal-proposal") &&
+                ruleStepUp.kind === "goal-proposal" ||
+                ruleStepUp.kind === "approval") &&
                 !ruleStepUp.readOnly) ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =

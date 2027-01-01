@@ -31,6 +31,7 @@ request-taken-back-click = { $person } took this answer back. Only { $person } c
 request-taken-back-click-no-page = { $person } took this answer back. Only { $person } can decide it now, in the browser. A yes in chat doesn't count.
 core-server-feature-unsupported-approval-page = Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell { $person } that whoever runs this server has to turn on its web pages first.
 core-server-feature-unsupported-rule-step-up = Rule changes can't be approved here yet. You can still decline this one.
+core-server-feature-unsupported-approval-step-up = This approval can't be approved here yet. You can still decline it.
 core-offer-question = Will you take { $task }?
 core-offer-take = Take it
 core-offer-decline = No thanks
@@ -153,6 +154,7 @@ request-already-withdrawn =
 request-already-withdrawn-by = Nothing was recorded. { $actor } withdrew { $request } at { $time }.
 request-already-withdrawn-reason = Nothing was recorded. { $request } was withdrawn: { $reason }
 request-approval-rule-step-up = { $request } changes a Rule, so it steps up. Approve it on the step-up page: { $link }
+request-approval-gate-step-up = { $request } is under an Ask before on { $goal }, so it steps up. Approve it on the step-up page: { $link }
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->

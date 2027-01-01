@@ -1273,6 +1273,14 @@ fn push_link_metadata(link: &Value, values: &mut Vec<Field>) {
             format_audience(&link["audience"]),
         ));
     }
+    if link["capture"].is_object() {
+        let taken_at = display_time(&link["capture"]["taken_at"]);
+        let key = display_value(&link["capture"]["key"]);
+        values.push(Field::SingleLine(
+            "Copy",
+            format!("as of {taken_at} · {key}"),
+        ));
+    }
     values.push(Field::SingleLine(
         "Recorded for",
         person_name(

@@ -1,12 +1,12 @@
 use std::iter::once;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_database::{RetentionChild, RetentionRule};
 use lorebay_jobs::{InProcessLeases, JobRunner, jobs};
-use lorebay_types::Clock;
+use lorebay_testkit::TestClock;
 use sea_orm::sea_query::{
     Asterisk, Expr, ForeignKey, ForeignKeyAction, Func, Index, IntoTableRef, Query, Table,
 };
@@ -17,26 +17,6 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{TestDatabase, test_database};
-
-#[derive(Clone)]
-struct TestClock(Arc<Mutex<SystemTime>>);
-
-impl TestClock {
-    fn new(now: SystemTime) -> Self {
-        Self(Arc::new(Mutex::new(now)))
-    }
-
-    fn advance(&self, by: Duration) {
-        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *guard += by;
-    }
-}
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 #[tokio::test]
 async fn retention_deletes_rows_past_window_children_first() -> Result<()> {

@@ -14,10 +14,11 @@ use lorebay_core::{
     WriteSubject, live_space_names_in, preview_person_departure, short_link_address,
     tenant_content_counts_in, tenants_by_id,
 };
+use lorebay_database::is_database_timeout;
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
     SERVER_FEATURE_UNSUPPORTED, WriteOutcome, WriteResult, check_idempotency_headers, malformed,
-    payload_too_large,
+    payload_too_large, record_server_error, server_internal, server_timeout,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{PreviewItem, PreviewWords, Problem, ProblemDocument, ProblemMembers};
@@ -677,11 +678,15 @@ fn deletion_problem(error: AccountDeletionCheckError) -> AuthProblem {
         AccountDeletionCheckError::SessionEnded => CallerError::SessionEnded.into(),
         AccountDeletionCheckError::Idempotency(error) => idempotency_problem(error),
         AccountDeletionCheckError::JournalAfterCommit(error) => {
-            tracing::error!(
-                ?error,
-                "account deletion committed before journal append failed"
+            record_server_error(
+                "account deletion committed before journal append",
+                format_args!("{error:?}"),
             );
-            internal_problem(error.as_ref(), "account deletion journal").into()
+            if is_database_timeout(error.as_ref()) {
+                server_timeout().into()
+            } else {
+                server_internal().into()
+            }
         }
         AccountDeletionCheckError::Unavailable(error) => {
             internal_problem(error.as_ref(), "account deletion").into()

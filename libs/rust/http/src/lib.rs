@@ -4,6 +4,7 @@ pub use admission::*;
 pub use capacity::*;
 pub use config::*;
 pub use contract::*;
+pub use error_slot::*;
 pub use idempotency::*;
 pub use messages::*;
 pub use migration::*;
@@ -27,6 +28,7 @@ mod contract;
     reason = "sea-orm-cli emits columns in database order"
 )]
 mod entity;
+mod error_slot;
 mod idempotency;
 mod messages;
 mod migration;

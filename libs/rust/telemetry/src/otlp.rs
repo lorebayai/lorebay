@@ -217,6 +217,7 @@ const METRICS_PATH: &str = "/v1/metrics";
 const HTTP_DURATION_INSTRUMENTS: &[&str] = &[
     "http.server.request.duration",
     "lorebay.web_proxy.duration",
+    "lorebay.notifications.provider.duration",
     "lorebay.storage.operation.duration",
     "lorebay.files.scan.duration",
 ];
@@ -235,6 +236,12 @@ const LONG_RUNNING_DURATION_INSTRUMENTS: &[&str] = &[
 // Long-running operation buckets in seconds cover background jobs, workflows and renders.
 const LONG_RUNNING_DURATION_BUCKETS: &[f64] = &[
     0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
+];
+const DATABASE_DURATION_INSTRUMENTS: &[&str] =
+    &["lorebay.db.write.duration", "lorebay.db.write.begin_wait"];
+// OpenTelemetry database semantic conventions define duration buckets in seconds.
+const DATABASE_DURATION_BUCKETS: &[f64] = &[
+    0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
 ];
 
 // rmcp 3.12.1 logs full RPC payloads (including `?result` and `?message`) at trace/debug/info.
@@ -293,6 +300,7 @@ fn providers(
     let meter_provider = SdkMeterProvider::builder()
         .with_view(http_duration_view)
         .with_view(long_running_duration_view)
+        .with_view(database_duration_view)
         .with_reader(reader)
         .with_resource(resource)
         .build();
@@ -321,6 +329,14 @@ fn long_running_duration_view(instrument: &Instrument) -> Option<Stream> {
         instrument,
         LONG_RUNNING_DURATION_INSTRUMENTS,
         LONG_RUNNING_DURATION_BUCKETS,
+    )
+}
+
+fn database_duration_view(instrument: &Instrument) -> Option<Stream> {
+    bucket_view(
+        instrument,
+        DATABASE_DURATION_INSTRUMENTS,
+        DATABASE_DURATION_BUCKETS,
     )
 }
 

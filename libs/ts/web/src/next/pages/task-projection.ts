@@ -1189,6 +1189,7 @@ function waitingAsk(
         goal: "",
         goalHref: "",
         gate: words.gate,
+        ...(request.short_link ? { stepUpHref: request.short_link } : {}),
       },
     };
   }

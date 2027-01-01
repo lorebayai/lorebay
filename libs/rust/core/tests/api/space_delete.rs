@@ -8,20 +8,23 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentListFactsRequest, Caller, ChangeConsumer, CreatedTask,
-    DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
+    ActorChannel, AgentFileName, AgentIdentity, AgentListFactsRequest, Caller, ChangeConsumer,
+    CreatedTask, DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
     GoalHealthValue, GoalVerdict, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewFinding, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
+    LibraryState, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewFinding,
+    NewGoalUpdate, NewKnowledgeEntry, NewLinkCapture, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask,
-    PersonRequestRevision, PursuitTarget, RecordedPlanRevision, SPACE_DELETED, Space,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, TaskAccessError, TaskEnding,
-    TaskError, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, add_finding,
-    add_goal_update, add_round, change_goal, change_space, change_space_template, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
-    drop_goal, finish_task, get_personal_context, join_goal, list_namespace_tasks,
-    load_agent_list_facts, mark_knowledge_up_to_date, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
-    read_task, remove_agent, revise_person_request, revise_plan, set_goal,
+    PersonDetails, PersonRequestContent, PersonRequestRevision, PersonRequestSource, PursuitTarget,
+    RecordedPlanRevision, RequestAnswer, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges,
+    SpaceError, SpaceHoldScope, SpaceRole, TaskAccessError, TaskEnding, TaskError, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TaskTarget, TenantKind, add_finding, add_goal_update,
+    add_person, add_round, add_space_member, answer_request, ask_question, change_goal,
+    change_space, change_space_template, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, delete_space, drop_goal, finish_task, get_personal_context,
+    join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
+    mark_knowledge_up_to_date, parse_link_status_at, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_plan_revision, read_space, read_space_link, read_task, remove_agent,
+    revise_person_request, revise_plan, set_goal, start_agent_file_store, submit_person_request,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -49,15 +52,14 @@ use crate::events::{WAIT, eventually};
 use crate::goals::input as goal_terms;
 use crate::helpers::{
     Fixture, Gates, JournalingBlobStore, Pc, SPACE, TestCallerResolver, add_test_comment,
-    new_task_in_space, org_member, page, target, title, uid, wait_for_events,
-    with_local_blob_stores, with_postgres, with_sqlite,
+    change_space_member_role, new_task_in_space, org_member, page, target, title, uid,
+    wait_for_events, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use crate::personal_context::Harness as ContextHarness;
 use crate::pins::create_entry;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use crate::task_outline::{checkpoint, plan_child};
-use crate::tenant_foreign_keys::{seed_beaten_hold, seed_handoff_assignment, submit_task_proposal};
 use crate::tenants::observe_space_deletion;
 
 const GROUPED_WITHIN: Duration = Duration::from_secs(30 * 60);
@@ -283,7 +285,9 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
         let live_task = new_task_in_space(&f.state, &f.agent, &live.id, "Keep this evidence").await;
         let uploader = (&f.agent, live.id.as_str());
         let live_file = uploaded_as(store, uploader, &live_task, "retained.bin", b"live").await;
-        let stored = seed_file_versions(store, &task, 1).await;
+        let mut stored = seed_file_versions(store, &task, 1).await;
+        let copy = seed_deleted_space_link_copy(store, &task).await;
+        stored.push(copy);
         let port = Arc::new(StoresRecorded::durable());
         create_receipts(&f.database).await;
         let state = deletion_state(f, Some(port.clone()), Vec::new());
@@ -375,6 +379,50 @@ async fn seed_file_versions(
         rate_clock.advance(lorebay_core::AGENT_WRITE_WINDOW.as_secs());
     }
     stored
+}
+
+async fn seed_deleted_space_link_copy(
+    store: &StoreFixture,
+    task: &lorebay_core::CreatedTask,
+) -> (String, u64) {
+    let f = &store.fixture;
+    let file = NewAgentFile::builder()
+        .file_name(AgentFileName::try_from("copy.txt".to_owned()).unwrap())
+        .summary(Some("Copy".to_owned().try_into().unwrap()))
+        .capture(true)
+        .build();
+    let started = f
+        .state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &store.streams,
+                &f.agent,
+                target(task),
+                NewAgentFileStore { file, size: 4 },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put(store, task, &started, 0, b"copy".to_vec())
+        .await
+        .unwrap();
+    report(store, &f.state, task, &started, 4).await.unwrap();
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/purged".to_owned()).unwrap())
+        .capture(Some(
+            NewLinkCapture::builder()
+                .file_id(started.file_id.clone())
+                .taken_at(parse_link_status_at("2026-11-18T10:30:00Z").unwrap())
+                .build(),
+        ))
+        .build();
+    f.state
+        .run_write(async |write| link_agent_file(write, &f.agent, target(task), link).await)
+        .await
+        .unwrap();
+    (started.id, 4)
 }
 
 async fn assert_batched_steps(
@@ -1607,4 +1655,172 @@ async fn seed_goal_change(f: &Fixture, at: PursuitTarget<'_>) {
         })
         .await
         .unwrap();
+}
+
+async fn submit_task_proposal(fixture: &Fixture, task: &CreatedTask, path: &str) -> Uuid {
+    let entry =
+        NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Content".into()).unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(task)),
+                PersonRequestContent::Create {
+                    entry,
+                    rationale: Some("From task".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request
+        .details
+        .id
+        .parse()
+        .unwrap()
+}
+
+async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
+    let payload = json!({
+        "to": fixture.person.person_id,
+        "question": "Hold?",
+        "options": [{"label": "A", "recommended": true}],
+        "wait": false
+    });
+    let opened = fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                serde_json::from_value(payload).map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let req_id = opened.request.details.id;
+    let words = serde_json::to_value(opened.request.details.words.unwrap()).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap().to_owned();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let held = answer_hold(
+        fixture,
+        &web,
+        &req_id,
+        RequestAnswer {
+            option: Some(option),
+            hold: Some(true),
+            ..RequestAnswer::default()
+        },
+    )
+    .await;
+    let hold_id = held.request.details.hold.unwrap().id;
+    answer_hold(
+        fixture,
+        &fixture.person,
+        &req_id,
+        RequestAnswer {
+            text: Some("Beat".into()),
+            held: Some(hold_id),
+            ..RequestAnswer::default()
+        },
+    )
+    .await;
+    req_id.parse().unwrap()
+}
+
+async fn answer_hold(
+    fixture: &Fixture,
+    caller: &Caller,
+    req_id: &str,
+    answer: RequestAnswer,
+) -> lorebay_core::DecidedRequest {
+    fixture
+        .state
+        .run_write(async |write| answer_request(write, caller, SPACE, req_id, answer).await)
+        .await
+        .unwrap()
+}
+
+async fn seed_handoff_assignment(fixture: &Fixture) -> Uuid {
+    let carol = seed_tenant_person(fixture, "carol").await;
+    add_space_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "carol",
+        SpaceRole::Admin,
+    )
+    .await
+    .unwrap();
+    let mut found = None;
+    for idx in 0..3 {
+        let entry = NewKnowledgeEntry::new(
+            format!("Handoff {idx}"),
+            None,
+            "Summary".into(),
+            "Content".into(),
+        )
+        .unwrap();
+        let req = fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Space(SPACE),
+                    PersonRequestContent::Create {
+                        entry,
+                        rationale: Some("Rotate".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap()
+            .person_request;
+        if req.details.waits_on.as_ref().map(|p| p.id.as_str()) == Some(carol.person_id.as_str()) {
+            change_space_member_role(
+                &fixture.state,
+                &fixture.person,
+                SPACE,
+                "carol",
+                SpaceRole::Viewer,
+            )
+            .await
+            .unwrap();
+            found = Some(req.details.id.parse().unwrap());
+            break;
+        }
+    }
+    found.unwrap()
+}
+
+async fn seed_tenant_person(fixture: &Fixture, name: &str) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    fixture
+        .state
+        .run_write(async |write| {
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new(name.into(), name.into())?,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    Caller {
+        person_id: id,
+        ..fixture.person.clone()
+    }
 }

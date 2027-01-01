@@ -67,9 +67,9 @@ pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
     AgentFileRepository, RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest,
-    TaskFileAfter, listed_file_condition, live_version_condition, published_attachment_condition,
-    readable_attachment_condition, review_attachment_condition, task_file_rank,
-    visible_files_query,
+    TaskFileAfter, listed_file_condition, live_version_condition, non_capture_file_condition,
+    published_attachment_condition, readable_attachment_condition, review_attachment_condition,
+    task_file_rank, visible_files_query,
 };
 pub(crate) use agent_file_report::AgentFileReportRepository;
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};

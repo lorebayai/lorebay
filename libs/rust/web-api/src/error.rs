@@ -3,7 +3,9 @@ use std::error::Error as StdError;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError as LibraryCallerError, TenantError};
 use lorebay_database::is_database_timeout;
-use lorebay_http::{ProblemResponse, SERVER_TIMEOUT, server_internal, server_timeout};
+use lorebay_http::{
+    ProblemResponse, SERVER_TIMEOUT, record_server_error, server_internal, server_timeout,
+};
 use thiserror::Error;
 
 use crate::problems::ApiProblem;
@@ -27,7 +29,7 @@ impl WebApiError {
             tracing::warn!(%error, "{operation}");
             Self::Timeout
         } else {
-            tracing::error!(%error, "{operation}");
+            record_server_error(operation, error);
             Self::Internal
         }
     }

@@ -16,7 +16,7 @@ use super::feed::{
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
-    live_cards, readable_changes,
+    live_cards, matching_spaces, readable_changes,
 };
 use super::mapping::scopes;
 use crate::domain::agent_names::{
@@ -91,7 +91,7 @@ pub(super) async fn hydrate(
             .all(access.tx)
             .await?
     };
-    let page_spaces = page_spaces(spaces, &cards);
+    let page_spaces = matching_spaces(spaces, cards.iter().map(|row| row.space_id));
     let mut changes = changes(access, filters, &ids, &page_spaces).await?;
     let records = Records::load(
         access,
@@ -136,15 +136,6 @@ pub(super) async fn hydrate(
         items,
         words: records.words,
     })
-}
-
-fn page_spaces(spaces: &[FeedSpace], cards: &[card::Model]) -> Vec<FeedSpace> {
-    let ids = cards.iter().map(|row| row.space_id).collect::<HashSet<_>>();
-    spaces
-        .iter()
-        .filter(|space| ids.contains(&space.identity.id))
-        .cloned()
-        .collect()
 }
 
 async fn changes(

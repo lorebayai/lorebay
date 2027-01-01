@@ -11,11 +11,11 @@ use lorebay_core::{
     AccountCall, ActorChannel, CallerError, OperationWriteRecord, RecordRef, Refs, WriteOperation,
     WriteScope,
 };
-use lorebay_database::{begin_read, is_database_timeout};
+use lorebay_database::begin_read;
 use lorebay_http::{
     ApiJson, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     NOT_FOUND_GENERIC, RecordedOutcome, RequestDigest, RouteCall, claim_write, feature_unsupported,
-    server_internal, server_timeout, validation_failed,
+    internal_problem, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
@@ -413,13 +413,7 @@ pub(crate) fn settings_problem(error: SettingsError) -> AuthProblem {
 }
 
 pub(crate) fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout().into()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal().into()
-    }
+    internal_problem(error, operation).into()
 }
 
 const NOTIFICATIONS_UNSUBSCRIBE_TOKEN_INVALID: ErrorCode = ErrorCode {

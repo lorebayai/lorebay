@@ -73,6 +73,8 @@ pub struct EmailQuoteConfig {
     pub text: Option<i64>,
     /// The characters of words quoted in a subject or preview line: 20 to 200, 80 by default.
     pub line: Option<i64>,
+    /// The characters of words in an email's large line: 20 to 200, 48 by default.
+    pub large: Option<i64>,
 }
 
 /// The `emails.advanced.codes` keys, as written.
@@ -314,6 +316,9 @@ impl EmailQuoteConfig {
         settings.quote.line = group
             .count("line", self.line, settings.quote.line, QUOTE_LINE_RANGE)
             .value;
+        settings.quote.large = group
+            .count("large", self.large, settings.quote.large, QUOTE_LARGE_RANGE)
+            .value;
     }
 }
 
@@ -376,6 +381,7 @@ const DIGEST_HOUR_RANGE: RangeInclusive<u8> = 0..=23;
 const DIGEST_LINES_RANGE: RangeInclusive<usize> = 1..=50;
 const QUOTE_TEXT_RANGE: RangeInclusive<usize> = 200..=2_000;
 const QUOTE_LINE_RANGE: RangeInclusive<usize> = 20..=200;
+const QUOTE_LARGE_RANGE: RangeInclusive<usize> = 20..=200;
 const CODE_TRIES_RANGE: RangeInclusive<u8> = 2..=50;
 const CODE_CROWDING_RANGE: RangeInclusive<i64> = 16..=65_536;
 

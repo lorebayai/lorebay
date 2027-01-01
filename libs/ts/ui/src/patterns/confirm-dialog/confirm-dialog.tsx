@@ -16,7 +16,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import {
@@ -52,7 +52,6 @@ import {
 } from "../../primitives/disclosure";
 import { Drawer } from "../../primitives/drawer";
 import { Field, FieldLabel } from "../../primitives/field";
-import { IconButton } from "../../primitives/icon-button";
 import { Input } from "../../primitives/input";
 import { Notice } from "../../primitives/notice";
 import { usePhonePreference } from "../../primitives/popover/use-opens-as-sheet";
@@ -403,7 +402,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <ConfirmDialogBody
             {...props}
             sheet
-            showSheetClose={presentation === "sheet"}
             viewingDetails={viewingDetails}
             onViewingDetailsChange={setViewingDetails}
             onDraftChange={onDraftChange}
@@ -470,7 +468,6 @@ function ConfirmDialogBody(
     alertController?: boolean;
     sheet?: boolean;
     stackedActions?: boolean;
-    showSheetClose?: boolean;
     viewingDetails?: boolean;
     onViewingDetailsChange?: (open: boolean) => void;
     onDraftChange?: (hasDraft: boolean) => void;
@@ -791,20 +788,9 @@ function ConfirmDialogBody(
   );
   return (
     <>
-      {props.layout === "membership-departure" && props.showSheetClose ? (
+      {props.layout === "membership-departure" && props.sheet ? (
         <DialogHeader className={styles.departureHeader}>
           {question}
-          <DrawerClose
-            data-drawer-no-drag=""
-            disabled={confirmLoading === true}
-            render={
-              <IconButton
-                icon={X}
-                label={t("ui.patterns.confirmDialog.close")}
-                size="touch"
-              />
-            }
-          />
         </DialogHeader>
       ) : (
         question

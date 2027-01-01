@@ -14,10 +14,9 @@ use lorebay_core::{
     SpaceAccessError, SpaceRole, TaskAccessError, TaskError, TaskViewer, TenantError,
     resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    RouteLimits, apply_limits, malformed, server_internal, server_timeout, set_openapi_bearer_auth,
-    validation_failed,
+    RouteLimits, apply_limits, internal_problem, malformed, server_internal,
+    set_openapi_bearer_auth, validation_failed,
 };
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Surface;
@@ -390,13 +389,7 @@ fn task_problem(error: TaskError, operation: &'static str) -> AuthProblem {
 }
 
 fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout().into()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal().into()
-    }
+    internal_problem(error, operation).into()
 }
 
 fn stream_expiry(auth: &AuthState, expires_at: Option<DateTime<Utc>>) -> DateTime<Utc> {

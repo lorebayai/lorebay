@@ -39,7 +39,9 @@ struct PostFailConsumer(Arc<FailControl>);
 #[tokio::test]
 async fn backfill_digest_settings_fills_pages_and_respects_live_writes() -> Result<()> {
     with_database(async |db| {
-        let clock = Arc::new(TestClock::new("2026-12-04T05:00:00Z".parse()?));
+        let clock = Arc::new(TestClock::new(
+            "2026-12-04T05:00:00Z".parse::<DateTime<Utc>>()?,
+        ));
         let ctl = Arc::new(FailControl::default());
         let consumers: Vec<Arc<dyn ChangeConsumer>> = vec![
             digest_defaults_consumer(clock.clone(), EmailSettings::default()),
@@ -51,7 +53,7 @@ async fn backfill_digest_settings_fills_pages_and_respects_live_writes() -> Resu
 
         verify_live_and_rollback(db, &with_c, &no_c, &ctl).await?;
         let (accts, custom_before) = seed_multipage(db, &clock, &no_c).await?;
-        clock.set("2026-12-04T05:10:00Z".parse()?);
+        clock.set("2026-12-04T05:10:00Z".parse::<DateTime<Utc>>()?);
         let added =
             backfill_digest_settings(&db.database, clock.as_ref(), &EmailSettings::default())
                 .await?;

@@ -724,3 +724,61 @@ async fn mount_versioned_file_link(fake: &FakeServer, link_code: &str) {
         .mount(&fake.server)
         .await;
 }
+
+#[tokio::test]
+async fn file_show_prints_link_copy_line() {
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let space_id = Uuid::now_v7().to_string();
+    let file_id = Uuid::now_v7().to_string();
+    let copy_id = Uuid::now_v7().to_string();
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team"),
+        200,
+        json!({"id": space_id, "slug": "team", "name": "Team"}),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/files/F-1"),
+        200,
+        json!({
+            "id": file_id,
+            "key": "F-1",
+            "title": "Doc",
+            "kind": "link",
+            "agent_name": "Helper",
+            "task": {"task_id": Uuid::now_v7(), "key": "T-1", "title": "Task"},
+            "link": {
+                "address": "https://example.com/doc",
+                "recorded_for_person_id": Uuid::now_v7(),
+                "recorded_for_name": "Sam",
+                "capture": {
+                    "file_id": copy_id,
+                    "key": "F-12",
+                    "name": "doc.txt",
+                    "kind": "plain_text",
+                    "version": 1,
+                    "taken_at": "2026-11-18T10:30:00Z"
+                }
+            },
+            "created_at": "2026-11-18T10:31:00Z",
+            "completed_at": "2026-11-18T10:31:00Z"
+        }),
+    )
+    .await;
+    let output = timeout(
+        WAIT,
+        fake.cli(&["file", "show", "F-1", "--space", "team"])
+            .env("TZ", "UTC")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Copy:"), "{stdout}");
+    assert!(stdout.contains("as of Nov 18, 10:30 AM · F-12"), "{stdout}");
+}

@@ -10,13 +10,12 @@ use lorebay_core::{
     CallerError, OverLimit, PersonError, PersonWordPlace, Refusal, ServerWords, ServerWordsInput,
     TenantError,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED,
-    browser_only_detail, feature_unsupported, invalid_cursor, invalid_limit,
-    prepend_problem_notice, server_internal, server_timeout, validation_failed,
+    browser_only_detail, feature_unsupported, internal_problem as shared_internal_problem,
+    invalid_cursor, invalid_limit, prepend_problem_notice, record_server_error, validation_failed,
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -619,7 +618,7 @@ pub(crate) fn api_time(millis: i64) -> Option<ApiTime> {
         .filter(|time| (0..=9999).contains(&time.year()))
         .map(ApiTime);
     if time.is_none() {
-        tracing::error!(millis, "stored time is out of range");
+        record_server_error("stored time is out of range", millis);
     }
     time
 }
@@ -666,13 +665,7 @@ pub(crate) fn internal_problem(
     error: &(dyn StdError + 'static),
     operation: &'static str,
 ) -> Problem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal()
-    }
+    shared_internal_problem(error, operation)
 }
 
 pub(crate) fn internal(

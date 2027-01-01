@@ -355,6 +355,7 @@ function ScopedChangeCard({
       title={t("web.goals.changeCard.title")}
       context={context}
       phone={phone}
+      answer={phone}
       onClose={onClose}
       initialFocus={returning ? () => decline.current : undefined}
       returnFocus={origin}

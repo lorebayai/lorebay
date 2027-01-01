@@ -3,11 +3,9 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslations } from "#translator";
 import { useFormats } from "../../format";
-import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { partClassName } from "../../styles/part-class-name";
 import styles from "./steps.module.css";
@@ -52,11 +50,7 @@ export function Steps({
             aria-current={state === "current" ? "step" : undefined}
           >
             <span className={styles.marker} aria-hidden="true">
-              {state === "done" ? (
-                <Icon icon={Check} className={styles.check} />
-              ) : (
-                number(index + 1, { useGrouping: false })
-              )}
+              {number(index + 1, { useGrouping: false })}
             </span>
             <div className={styles.heading}>
               <div className={styles.title}>
