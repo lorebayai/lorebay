@@ -139,6 +139,11 @@ One page or slide fills the tray with a compact pager below it. Press the
 page count to open the scrollable strip of thumbnails and choose a page.
 On a phone, swipe across the page to move to the next or previous one.
 
+Stories in Storybook
+
+- Page images
+- Page images phone
+
 ## Preview load failure
 
 The raised sheet shows the kind, extension, size and why the preview could

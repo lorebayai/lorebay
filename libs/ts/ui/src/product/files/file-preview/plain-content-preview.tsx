@@ -256,7 +256,7 @@ export function CodeLinesPreview({
 
 function sourceCharacters(line: string) {
   const parts = line.split(
-    /([\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u115f\u1160\u2800\u3164\uffa0])/u,
+    /([\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u115f\u1160\u2800\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}])/u,
   );
   return parts.map((part, index) => {
     const code = index % 2 ? part.codePointAt(0) : undefined;

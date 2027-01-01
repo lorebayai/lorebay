@@ -2,7 +2,14 @@
 
 import { useTranslations } from "#translator";
 import { ZoomIn, ZoomOut } from "lucide-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useFormats } from "../../../format";
 import { IconButton } from "../../../primitives/icon-button";
 import { cx } from "../../../styles/cx";
@@ -32,6 +39,21 @@ export function ImagePreview({
   const format = useFormats();
   const [zoom, setZoom] = useState(100);
   const [naturalSize, setNaturalSize] = useState({ width: 0, ratio: 1 });
+  const imageWrapper = useRef<HTMLDivElement>(null);
+  const readSize = useCallback(
+    (element: HTMLImageElement | null | undefined) => {
+      if (!element?.complete || element.naturalHeight === 0) return;
+      const { naturalWidth: width, naturalHeight } = element;
+      const ratio = width / naturalHeight;
+      setNaturalSize((size) =>
+        size.width === width && size.ratio === ratio ? size : { width, ratio },
+      );
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (naturalAspect) readSize(imageWrapper.current?.querySelector("img"));
+  }, [image, naturalAspect, readSize]);
   return (
     <div className={cx(styles.frame, naturalAspect && styles.naturalFrame)}>
       <div
@@ -75,19 +97,12 @@ export function ImagePreview({
       >
         <div
           className={naturalAspect ? styles.naturalImage : styles.image}
+          ref={imageWrapper}
           onLoadCapture={
             naturalAspect
               ? (event) => {
-                  if (
-                    event.target instanceof HTMLImageElement &&
-                    event.target.naturalHeight > 0
-                  ) {
-                    const { naturalWidth, naturalHeight } = event.target;
-                    setNaturalSize({
-                      width: naturalWidth,
-                      ratio: naturalWidth / naturalHeight,
-                    });
-                  }
+                  if (event.target instanceof HTMLImageElement)
+                    readSize(event.target);
                 }
               : undefined
           }

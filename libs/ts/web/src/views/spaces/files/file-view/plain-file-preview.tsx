@@ -13,7 +13,6 @@ import {
   TablePreview,
 } from "@lorebay/ui/file-preview";
 import { useFormats } from "@lorebay/ui/format";
-import { Icon } from "@lorebay/ui/icon";
 import {
   useEffect,
   useEffectEvent,
@@ -25,11 +24,7 @@ import {
   previewPartUrl,
   type PlainFilePreview,
 } from "../../../../api/previews";
-import {
-  fileExtension,
-  formatDurationMs,
-  previewKindIcon,
-} from "../../../../file-kind";
+import { fileExtension, formatDurationMs } from "../../../../file-kind";
 import styles from "./file-view.module.css";
 
 const reduceMotionQuery = "(prefers-reduced-motion: reduce)";
@@ -56,13 +51,13 @@ function watchMotion(change: () => void) {
 }
 
 export function plainPreviewState(data: PlainFilePreview) {
+  if (data.text || data.listing || plainViewerRendition(data)) return "viewer";
   if (
-    data.text ||
-    data.listing ||
-    plainViewerRendition(data) ||
-    (data.kind === "audio" && data.preview?.facts.duration_ms != null)
+    data.kind === "audio" &&
+    data.preview?.state === "ready" &&
+    data.preview.facts.duration_ms != null
   )
-    return "viewer";
+    return "audio";
   if (data.preview?.state === "preparing") return "preparing";
   return "fallback";
 }
@@ -246,7 +241,10 @@ export function PlainPreviewViewer({
   const t = useTranslations();
   const format = useFormats();
   const reduced = useSyncExternalStore(watchMotion, reducedMotion, () => false);
-  const [brokenAddress, setBrokenAddress] = useState<string>();
+  const [failedImage, setFailedImage] = useState<{
+    address: string;
+    path: string;
+  }>();
   const part = plainViewerRendition(data);
   const facts = data.preview?.facts;
   const dimensions =
@@ -263,7 +261,7 @@ export function PlainPreviewViewer({
       "dot",
     );
   const address = data.grant?.address;
-  const broken = address !== undefined && brokenAddress === address;
+  const still = "still/960";
   const display =
     reduced &&
     data.kind === "image" &&
@@ -271,14 +269,19 @@ export function PlainPreviewViewer({
     data.preview?.renditions.some(
       ({ kind, state }) => kind === "still" && state === "ready",
     )
-      ? "still/960"
+      ? still
       : "display";
+  const imagePath =
+    part === "display" ? display : part === "still" ? still : undefined;
+  const broken =
+    failedImage !== undefined &&
+    failedImage.address === address &&
+    (!imagePath || failedImage.path === imagePath);
   const duration =
     facts?.duration_ms != null
       ? formatDurationMs(facts.duration_ms)
       : undefined;
-  const media =
-    data.kind === "video" || data.kind === "audio" || data.kind === "page";
+  const media = data.kind === "video" || data.kind === "page";
   const showMediaFact = media && (duration || !part || broken);
   const visibleHidden = data.text?.hidden_runs ?? file.hiddenRuns ?? 0;
   const image = (path: string, alt: string, strip?: boolean) =>
@@ -290,23 +293,20 @@ export function PlainPreviewViewer({
         strip={strip}
         renew={actions?.renew}
         onFailure={() => {
-          if (!strip) setBrokenAddress(address);
+          if (!strip) setFailedImage({ address, path });
         }}
         onLoad={
           strip
             ? undefined
             : () => {
-                setBrokenAddress(undefined);
+                setFailedImage(undefined);
               }
         }
       />
     );
 
   return (
-    <div
-      className={styles.plainViewer}
-      data-pages={(part === "pages" && !data.text) || undefined}
-    >
+    <div className={styles.plainViewer}>
       {!data.text && part === "pages" && visibleHidden > 0 && (
         <p className={styles.viewerFact}>
           {t("web.files.plainPreview.hiddenCount", { count: visibleHidden })}
@@ -317,7 +317,7 @@ export function PlainPreviewViewer({
           {t("web.files.plainPreview.loadFailed")}
         </p>
       )}
-      {part === "display" && (
+      {part === "display" && !broken && (
         <ImagePreview naturalAspect image={image(display, alt)} />
       )}
       {part === "pages" && facts?.pages && (
@@ -328,12 +328,11 @@ export function PlainPreviewViewer({
           }
         />
       )}
-      {part === "still" && (
-        <div className={styles.mediaPoster}>{image("still/960", alt)}</div>
+      {part === "still" && !broken && (
+        <div className={styles.mediaPoster}>{image(still, alt)}</div>
       )}
       {showMediaFact && (
         <p className={styles.viewerFact}>
-          <Icon icon={previewKindIcon(data.kind)} />
           {file.kind}
           {duration && <bdi dir="ltr">{duration}</bdi>}
         </p>

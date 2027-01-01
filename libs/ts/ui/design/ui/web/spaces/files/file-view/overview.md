@@ -13,4 +13,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Phone, a file](wireframes.md#phone-a-file)
 - [A file people attached](wireframes.md#a-file-people-attached)
 - [Rendered Markdown](wireframes.md#rendered-markdown)
+- [Pages and slides](wireframes.md#pages-and-slides)
 - [Preview load failure](wireframes.md#preview-load-failure)

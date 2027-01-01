@@ -1,4 +1,6 @@
 .root {
+  --file-reading-width: 800px;
+
   container: file-view / inline-size;
   display: flex;
   flex: 1;
@@ -127,12 +129,6 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
   overflow-wrap: anywhere;
-}
-.noPreviewActions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
 }
 .realImage {
   display: block;
@@ -367,7 +363,7 @@
   min-inline-size: 0;
 }
 .paper {
-  max-inline-size: 800px;
+  max-inline-size: var(--file-reading-width);
   margin-inline: auto;
   padding: var(--space-xl);
   background: var(--color-surface-raised);
@@ -379,7 +375,7 @@
   margin-block-end: var(--space-sm);
 }
 .sourceText pre {
-  max-inline-size: 800px;
+  max-inline-size: var(--file-reading-width);
   margin: 0 auto;
   white-space: pre-wrap;
   font: var(--type-body-lg);
@@ -674,6 +670,16 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   margin: 0;
 }
 
+.root:not([data-panel], [data-phone]) .tray ~ :is(.description, .previewNote) {
+  inline-size: 100%;
+  max-inline-size: var(--file-reading-width);
+  margin-inline: auto;
+}
+
+.previewRefresh {
+  inline-size: 100%;
+}
+
 .compareSelectors {
   align-items: flex-end;
 }
@@ -693,7 +699,7 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
-  max-inline-size: 800px;
+  max-inline-size: var(--file-reading-width);
   margin-inline: auto;
   padding: var(--space-md);
   border-radius: var(--radius-md);
@@ -733,29 +739,28 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   inline-size: 100%;
 }
 
-.tray[data-media]:has(.plainViewer[data-pages]) {
+.tray[data-file-pages] {
   align-content: stretch;
 }
 
-.root:not([data-panel]):has(.plainViewer[data-pages]) {
+.root:not([data-panel]):has(.tray[data-file-pages]) {
   padding-block-end: 0;
 }
 
-.root:not([data-panel])
-  .tray[data-media]:has(.plainViewer[data-pages]):last-child {
+.root:not([data-panel]) .tray[data-file-pages]:last-child {
   margin-block-end: calc(-1 * var(--shell-inset-bottom));
 }
 
-.plainViewer[data-pages] {
+.tray[data-file-pages] > .plainViewer {
   display: flex;
   flex-direction: column;
 }
 
-.plainViewer[data-pages] > nav {
+.tray[data-file-pages] > .plainViewer > nav {
   flex: 1;
 }
 
-.root[data-phone] .tray[data-media]:has(.plainViewer[data-pages]) {
+.root[data-phone] .tray[data-file-pages] {
   padding-inline: 0;
 }
 
@@ -798,8 +803,10 @@ section > .sheetVersions > :is(:first-child, :last-child) {
 .mediaPoster img {
   display: block;
   max-inline-size: 100%;
+  max-block-size: min(var(--file-preview-width), 65svh);
   block-size: auto;
   margin-inline: auto;
+  border-radius: var(--radius-sm);
 }
 
 @container file-view (width <= 720px) {

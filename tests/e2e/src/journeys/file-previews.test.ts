@@ -95,7 +95,7 @@ previewTest(
       "# Crew field notes",
       "*checked*  _checked_",
       "<!-- review each station -->",
-      "Photo\u200Bgraph",
+      "Photo\u200Bgraph, captions\uFFF9, notes\u{13430}",
       "",
       "![Station map](https://maps.example.com/station.png)",
       ...Array<string>(4994).fill("Station checked."),
@@ -147,6 +147,8 @@ previewTest(
       preview.getByText("<!-- review each station -->"),
     ).toBeVisible();
     await expect(preview.getByText("U+200B", { exact: true })).toBeVisible();
+    await expect(preview.getByText("U+FFF9", { exact: true })).toBeVisible();
+    await expect(preview.getByText("U+13430", { exact: true })).toBeVisible();
     await expect(
       preview.getByRole("button", { name: /Hide hidden text/u }),
     ).toHaveCount(0);
@@ -158,6 +160,56 @@ previewTest(
     const reads = requests.filter((url) => url.includes("/web/file-content"));
     expect(reads).toHaveLength(1);
     expect(new URL(reads[0] ?? "").searchParams.get("v")).toBe("1");
+  },
+);
+
+for (const [name, content] of [
+  ["handoff.mdx", "# Dock handoff"],
+  ["handoff.tsv", "Station\tOwner\nWest\tRecorder"],
+] as const) {
+  previewTest(
+    `web/spaces/files: Read extracted text from ${name}`,
+    async ({ previewFile }) => {
+      const file = await previewFile(name, "Crew handoff", content);
+      if (!file) return;
+      const { page, href } = file;
+      await page.goto(href);
+      const preview = page.getByRole("region", { name: "File preview" });
+      await expect(preview.locator("pre")).toHaveText(content);
+      await expect(
+        page.getByRole("button", { name: "Download", exact: true }).first(),
+      ).toBeVisible();
+    },
+  );
+}
+
+previewTest(
+  "web/spaces/files: Hide zoom controls when the image preview fails",
+  async ({ previewFile, discovery }) => {
+    if (!test.needs("surface.previews")) return;
+    const file = await previewFile(
+      "station-floor-plan.svg",
+      stationDescription,
+      stationSvg,
+    );
+    if (!file) return;
+    const { page, href, web } = file;
+    const origin = new URL(discovery.bases.previews ?? web).origin;
+    await page.route(
+      (url) => url.origin === origin && url.pathname.endsWith("/display"),
+      (route) => route.fulfill({ status: 502 }),
+    );
+    await page.goto(href);
+    const preview = page.getByRole("region", { name: "File preview" });
+    await expect(preview.getByRole("status")).toHaveText(
+      "This preview couldn’t be loaded.",
+    );
+    await expect(preview.getByRole("button", { name: "Zoom in" })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("button", { name: "Download", exact: true }).first(),
+    ).toBeVisible();
   },
 );
 

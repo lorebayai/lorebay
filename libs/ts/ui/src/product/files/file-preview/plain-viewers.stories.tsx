@@ -118,13 +118,15 @@ export const ArchiveListing: Story = {
   ),
 };
 
+const codeFiles = files.slice(0, 4);
+
 export const NumberedCode: Story = {
   render: () => (
     <main className={styles.stage}>
       <Card className={styles.plainCode}>
         <CodeLinesPreview
           showHidden
-          lines={files.map(({ name }, index) => ({
+          lines={codeFiles.map(({ name }, index) => ({
             number: index + 1,
             spans: [
               { text: "include ", marks: [], token: "keyword" },
@@ -135,8 +137,8 @@ export const NumberedCode: Story = {
         <CutNotice
           cut={{
             unit: "lines",
-            shown: files.length,
-            total: world.files.length,
+            shown: codeFiles.length,
+            total: files.length,
           }}
         />
       </Card>

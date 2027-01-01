@@ -75,8 +75,7 @@
 }
 
 .stripButton img {
-  aspect-ratio: var(--file-preview-paper-width) /
-    var(--file-preview-paper-height);
+  max-block-size: calc(var(--plain-page-strip-item-width) * 1.3);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -272,9 +271,7 @@
 }
 
 .tableScroll {
-  max-block-size: var(--file-preview-width);
-  overflow: auto;
-  overscroll-behavior: contain;
+  overflow-x: auto;
 }
 
 .grid {
