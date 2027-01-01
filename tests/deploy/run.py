@@ -1667,7 +1667,20 @@ class Suite:
                 "Refused setup created /srv/lorebay",
             )
         finally:
-            self.execute(host, "sh", "-c", "kill $(cat /tmp/hold443.pid) 2>/dev/null || true; rm -f /tmp/hold443.pid")
+            pid = self.execute(host, "cat", "/tmp/hold443.pid", check=False).stdout.strip()
+            if pid:
+                self.execute(host, "kill", pid, check=False)
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if self.execute(host, "kill", "-0", pid, check=False).returncode != 0:
+                        break
+                    state = self.execute(host, "ps", "-o", "stat=", "-p", pid, check=False).stdout.strip()
+                    if not state or state.startswith("Z"):
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError("Hold listener on port 443 did not exit")
+            self.execute(host, "rm", "-f", "/tmp/hold443.pid", check=False)
         self.say("PASS setup_refuses_port_443_and_leaves_nothing")
 
     def setup_interrupted_and_rerun(self, host):
