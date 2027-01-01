@@ -242,12 +242,7 @@ async fn run_goal_erase_test() -> Result<()> {
     ))
     .await?;
     let export = Box::pin(start_export(&t)).await?;
-    Box::pin(t.api(
-        ("POST", "/v1/namespaces/team/spaces/team/archive"),
-        json!({"confirm":true}),
-        200,
-    ))
-    .await;
+    Box::pin(t.archive()).await?;
     let refused = Box::pin(run_cmd(
         t.cfg.clone(),
         command(&seeded.change_req_id, "prompt", None)?,
