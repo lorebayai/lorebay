@@ -51,12 +51,12 @@ see
 
 ## If it doesn't work
 
-- **No Create a space button:** Your organization limits who creates spaces.
-  Ask an organization admin to make one or add you to an existing space.
+- **No Create a space button:** You aren't allowed to create spaces here. Ask
+  an organization admin to make one or add you to an existing space.
 - **Taken in `<org>`:** Another space already uses that address. Choose the
   suggested address or edit **Address** to an unused one.
-- **The dialog refuses the space or Private:** Your organization's rules block
-  that choice. Ask an organization admin for help.
+- **The dialog shows a line refusing the space or Private:** The line names the
+  limit that blocks it. Ask an organization admin for help.
 - **No Who can find it or Who gets in:** The space is in your **Personal**
   area, which is only for you. Make a space in an organization to share it with
   teammates.
