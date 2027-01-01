@@ -693,10 +693,10 @@ const returnToDeletion = (element: HTMLElement) => {
 };
 
 async function expectDeletionQuestion(
-  page: ReturnType<typeof within>,
+  body: HTMLElement,
   name: string | RegExp,
 ) {
-  const dialog = await page.findByRole("alertdialog", { name });
+  const dialog = await within(body).findByRole("alertdialog", { name });
   await waitFor(() => expect(within(dialog).getByText(name)).toBeVisible());
 }
 
@@ -705,9 +705,9 @@ export const DeletionOneBlocker: Story = {
   name: "Account deletion, one blocker",
   render: () => <DeletionReturnStory start={1} />,
   play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
+    const body = canvasElement.ownerDocument.body;
     await expectDeletionQuestion(
-      page,
+      body,
       /First, give .*Rowanfield.* a new owner/u,
     );
   },
@@ -718,11 +718,12 @@ export const DeletionSoloBlocker: Story = {
   name: "Account deletion, only organization member remains",
   render: () => <DeletionReturnStory start={2} keepSolo />,
   play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await expectDeletionQuestion(page, "First, settle these two");
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
     returnToDeletion(canvasElement);
     const studio = deletionRefusalSample.orgs[1];
-    await expectDeletionQuestion(page, /First, delete .*Elena’s studio/u);
+    await expectDeletionQuestion(body, /First, delete .*Elena’s studio/u);
     const organization = page.getByRole("link", {
       name: "Delete organization",
     });
@@ -739,15 +740,16 @@ export const DeletionBlockersSettled: Story = {
   name: "Account deletion, blockers settled",
   render: () => <DeletionReturnStory start={2} />,
   play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await expectDeletionQuestion(page, "First, settle these two");
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
     returnToDeletion(canvasElement);
     await expectDeletionQuestion(
-      page,
+      body,
       /First, give .*Rowanfield.* a new owner/u,
     );
     returnToDeletion(canvasElement);
-    await expectDeletionQuestion(page, "Delete your account?");
+    await expectDeletionQuestion(body, "Delete your account?");
     await expect(page.getByRole("textbox", { name: /^Type /u })).toHaveValue(
       "",
     );
@@ -759,8 +761,9 @@ export const DeletionBlockersRefreshFailed: Story = {
   name: "Account deletion, blocker refresh failed",
   render: () => <DeletionReturnStory start={2} fail />,
   play: async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await expectDeletionQuestion(page, "First, settle these two");
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
     returnToDeletion(canvasElement);
     await expect(await page.findByRole("alert")).toHaveTextContent(
       "Couldn’t check whether these are settled.",
