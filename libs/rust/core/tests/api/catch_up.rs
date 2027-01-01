@@ -4268,7 +4268,14 @@ async fn mutes_add_repeat_limit_cursor_validation_and_tombstone_exclusion() {
         let (agents, goals) = seed_mute_limit_fixture(f).await;
         assert_mute_validation_and_surface(f, &state, &person, &agents[0], goals[0].id).await;
         let ids = assert_mute_add_repeat_and_limit(&person, &state, &agents, &goals).await;
-        assert_mute_paging_tombstone_and_remove(f, &state, &person, &agents, &ids).await;
+        assert_mute_paging_tombstone_and_remove(
+            f,
+            &state,
+            &person,
+            &agents,
+            (goals[0].space.id, &ids),
+        )
+        .await;
     })
     .await;
 }
@@ -4399,7 +4406,7 @@ async fn assert_mute_paging_tombstone_and_remove(
     state: &LibraryState,
     person: &Caller,
     agents: &[Caller; 3],
-    ids: &[Uuid; 3],
+    (team_space_id, ids): (Uuid, &[Uuid; 3]),
 ) {
     let p1 = lorebay_core::list_mutes(
         state,
@@ -4442,7 +4449,7 @@ async fn assert_mute_paging_tombstone_and_remove(
         agents[2].agent_id(),
     )
     .await;
-    assert_mute_removal(f, state, person, ids[2]).await;
+    assert_mute_removal(f, state, person, team_space_id, (ids[1], ids[2])).await;
 }
 
 async fn assert_mute_tombstone_exclusion(
@@ -4484,21 +4491,52 @@ async fn assert_mute_tombstone_exclusion(
     );
 }
 
-async fn assert_mute_removal(f: &Fixture, state: &LibraryState, person: &Caller, mute_id: Uuid) {
+async fn assert_mute_removal(
+    f: &Fixture,
+    state: &LibraryState,
+    person: &Caller,
+    team_space_id: Uuid,
+    (team_mute_id, sales_mute_id): (Uuid, Uuid),
+) {
+    let mut space_token = person.clone();
+    space_token.token = Some(
+        lorebay_core::TokenIdentity::builder()
+            .id(Uuid::now_v7().to_string())
+            .name("team-bot")
+            .space(Some(team_space_id))
+            .can(lorebay_core::TokenGrant::ReadWrite)
+            .build(),
+    );
+    let sales_id = sales_mute_id.to_string();
+    let wrong_space = state
+        .run_write(async |w| lorebay_core::remove_mute(w, &space_token, SPACE, &sales_id).await)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        wrong_space,
+        FeedError::Caller(lorebay_core::CallerError::Refused(ref r)) if r.code == "token.space_only"
+    ));
+    let team_id = team_mute_id.to_string();
+    state
+        .run_write(async |w| lorebay_core::remove_mute(w, &space_token, SPACE, &team_id).await)
+        .await
+        .unwrap();
+
     let mut other = other_tenant(f).await;
     other.account_id = Some(Uuid::now_v7().to_string());
-    let id = mute_id.to_string();
     let wrong_person = state
-        .run_write(async |w| lorebay_core::remove_mute(w, &other, &other.tenant_id, &id).await)
+        .run_write(async |w| {
+            lorebay_core::remove_mute(w, &other, &other.tenant_id, &sales_id).await
+        })
         .await
         .unwrap_err();
     assert!(matches!(wrong_person, FeedError::NotFound));
     state
-        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id).await)
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &sales_id).await)
         .await
         .unwrap();
     let again = state
-        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &id).await)
+        .run_write(async |w| lorebay_core::remove_mute(w, person, SPACE, &sales_id).await)
         .await
         .unwrap_err();
     assert!(matches!(again, FeedError::NotFound));

@@ -273,7 +273,12 @@ async fn feed_mutes_routes_enforce_callers_tokens_and_idempotency() {
     let (agent_id, ops_goal_id, sales_goal_id) = seed_mute_targets(&server, &cli).await;
     assert_mute_agent_and_readonly(&server, &browser, &agent, &agent_id).await;
     let mute_id = assert_mute_idempotency(&server, &cli, &browser, &agent_id).await;
-    assert_mute_space_token(&server, &browser, (&agent_id, &ops_goal_id, &sales_goal_id)).await;
+    assert_mute_space_token(
+        &server,
+        &browser,
+        (&agent_id, &mute_id, &ops_goal_id, &sales_goal_id),
+    )
+    .await;
     assert_mute_delete(&server, &browser, &mute_id).await;
     server.stop().await;
 }
@@ -458,7 +463,7 @@ async fn assert_mute_idempotency(
 async fn assert_mute_space_token(
     server: &Server,
     browser: &Value,
-    (agent_id, ops_goal_id, sales_goal_id): (&str, &str, &str),
+    (agent_id, agent_mute_id, ops_goal_id, sales_goal_id): (&str, &str, &str, &str),
 ) {
     let space_tok: Value = server
         .internal(Method::POST, "/v1/namespaces/team/tokens", "127.0.0.1")
@@ -504,12 +509,73 @@ async fn assert_mute_space_token(
     .json()
     .await
     .unwrap();
+    let item = &space_list["items"][0];
     assert_eq!(space_list["items"].as_array().unwrap().len(), 1);
-    assert_eq!(space_list["items"][0]["target"]["id"], ops_goal_id);
-    assert_eq!(
-        space_list["items"][0]["target"]["space"],
-        space_goal_body["target"]["space"]
-    );
+    assert_eq!(item["target"]["id"], ops_goal_id);
+    assert_eq!(item["target"]["space"], space_goal_body["target"]["space"]);
+    let ops_mute_id = space_goal_body["id"].as_str().unwrap();
+    let ids = (agent_mute_id, sales_goal_id, ops_mute_id);
+    assert_mute_space_token_delete(server, browser, &space_bearer, ids).await;
+}
+
+async fn assert_mute_space_token_delete(
+    server: &Server,
+    browser: &Value,
+    space_bearer: &Value,
+    (agent_mute_id, sales_goal_id, ops_mute_id): (&str, &str, &str),
+) {
+    let sales_goal_mute: Value = mute_write(
+        server,
+        browser,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", true),
+        Some(json!({"goal": sales_goal_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let sales_mute_id = sales_goal_mute["id"].as_str().unwrap();
+    for forbidden_id in [agent_mute_id, sales_mute_id] {
+        let del_path = format!("/v1/namespaces/team/feed/mutes/{forbidden_id}");
+        let refused = mute_write(
+            server,
+            space_bearer,
+            (Method::DELETE, &del_path, false),
+            None,
+            &Uuid::now_v7().to_string(),
+        )
+        .await;
+        assert_problem(refused, StatusCode::FORBIDDEN, "token.space_only").await;
+    }
+
+    let ops_del_path = format!("/v1/namespaces/team/feed/mutes/{ops_mute_id}");
+    let del_key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let res = mute_write(
+            server,
+            space_bearer,
+            (Method::DELETE, &ops_del_path, false),
+            None,
+            &del_key,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.json::<Value>().await.unwrap()["outcome"], "done");
+    }
+
+    let after_list: Value = request(
+        server,
+        space_bearer,
+        Method::GET,
+        "/v1/namespaces/team/feed/mutes",
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(after_list["items"].as_array().unwrap().len(), 0);
 }
 
 async fn assert_mute_delete(server: &Server, browser: &Value, mute_id: &str) {

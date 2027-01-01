@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use chrono::Utc;
+use lorebay_http::{IdempotencyError, KeyedWrite, find_write_run};
 use lorebay_messages::message;
 use lorebay_storage::{
     ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, non_removal_tombstones,
@@ -234,44 +235,94 @@ pub async fn remove_mute(
     require_mutes_released(write.state())?;
     let tenant_row = check_caller_namespace(write.transaction(), caller, namespace).await?;
     require_feed_person(write.transaction(), caller).await?;
-    write
-        .begin_operation(caller, WriteOperation::RemoveMute, CallTarget::None)
-        .await??;
     let tenant = require_stored_id(&tenant_row.id)?;
     let person = require_stored_id(caller.person_id())?;
+    let owned = find_owned_mute(write.transaction(), tenant, person, mute_id).await?;
+    let goal_str;
+    let call_target = match owned.as_ref().and_then(|row| row.goal_id) {
+        Some(goal_id) => {
+            goal_str = goal_id.to_string();
+            CallTarget::Object(TargetKind::Goal, &goal_str)
+        }
+        None => CallTarget::None,
+    };
+    write
+        .begin_operation(caller, WriteOperation::RemoveMute, call_target)
+        .await??;
     let account = require_stored_id(
         caller
             .account_id
             .as_deref()
             .ok_or(CallerError::AccountDeleted)?,
     )?;
-    let Ok(id) = Uuid::parse_str(mute_id) else {
-        return Err(FeedError::NotFound);
-    };
     if !lock_display_caller::<FeedError>(write.state(), write.transaction(), caller, account)
         .await?
     {
         return Err(FeedError::NotFound);
     }
     lock_person_mutes(write.transaction(), tenant, person).await?;
-    let Some(row) = mute::Entity::find_by_id(id)
-        .filter(mute::Column::TenantId.eq(tenant))
-        .filter(mute::Column::PersonId.eq(person))
-        .one(write.transaction())
-        .await?
-    else {
+    let Some(row) = find_owned_mute(write.transaction(), tenant, person, mute_id).await? else {
         return Err(FeedError::NotFound);
     };
     let scopes = mute_scopes(account, &row);
     if !guard_display_scopes::<FeedError>(write.transaction(), &scopes).await? {
         return Err(FeedError::NotFound);
     }
-    mute::Entity::delete_by_id(id)
+    mute::Entity::delete_by_id(row.id)
         .exec(write.transaction())
         .await?;
     hint_display_account(write, account, &["display", "feed"]).await?;
     write.finish_without_record();
     Ok(())
+}
+
+/// Resolves an owned mute's goal target before authorization, falling back to a recorded
+/// idempotent outcome once the mute row is gone.
+pub async fn prepare_mute_remove(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+    mute_id: &str,
+    keyed: Option<&KeyedWrite>,
+) -> Result<Option<Uuid>, FeedError> {
+    require_mutes_released(state)?;
+    state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let tenant_row = check_caller_namespace(tx, caller, namespace).await?;
+            require_feed_person(tx, caller).await?;
+            let tenant = require_stored_id(&tenant_row.id)?;
+            let person = require_stored_id(caller.person_id())?;
+            if let Some(row) = find_owned_mute(tx, tenant, person, mute_id).await? {
+                return Ok(row.goal_id);
+            }
+            if let Some(keyed) = keyed {
+                match find_write_run(tx, keyed).await {
+                    Ok(Some(run)) => return Ok(run.outcome.result_ids.first().copied()),
+                    Ok(None) => return Ok(None),
+                    Err(IdempotencyError::Database(error)) => return Err(error.into()),
+                    Err(_) => return Ok(None),
+                }
+            }
+            Ok(None)
+        })
+        .await
+}
+
+async fn find_owned_mute(
+    tx: &impl ConnectionTrait,
+    tenant: Uuid,
+    person: Uuid,
+    mute_id: &str,
+) -> Result<Option<mute::Model>, DbErr> {
+    let Ok(id) = Uuid::parse_str(mute_id) else {
+        return Ok(None);
+    };
+    mute::Entity::find_by_id(id)
+        .filter(mute::Column::TenantId.eq(tenant))
+        .filter(mute::Column::PersonId.eq(person))
+        .one(tx)
+        .await
 }
 
 /// Re-reads one mute by ID for idempotent POST replay.

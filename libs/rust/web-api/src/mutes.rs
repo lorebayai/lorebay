@@ -5,8 +5,8 @@ use axum::routing::{delete, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, FeedMute, FeedPosition, MuteInput, TargetKind, WriteCall, WriteOperation, Written,
-    add_mute, list_mutes, remove_mute, replay_mute, replay_mute_remove, require_mutes_released,
-    write_once,
+    add_mute, list_mutes, prepare_mute_remove, remove_mute, replay_mute, replay_mute_remove,
+    require_mutes_released, write_once,
 };
 use lorebay_http::{
     IdempotencyKey, OutcomeResponse, Page, PageQuery, RecordedOutcome, WriteResult,
@@ -237,11 +237,25 @@ pub(crate) async fn remove<S: WebApiState>(
     require_mutes_released(library).map_err(feed_problem)?;
     let ids = Uuid::parse_str(&path.mute).ok().into_iter().collect();
     let keyed = keyed_write(&caller, key, ("DELETE", MUTE_ROUTE, ids), None::<&()>)?;
+    let goal_target = prepare_mute_remove(
+        library,
+        &caller,
+        &path.namespace,
+        &path.mute,
+        keyed.as_ref(),
+    )
+    .await
+    .map_err(feed_problem)?;
+    let goal_str = goal_target.map(|id| id.to_string());
+    let target = match goal_str.as_deref() {
+        Some(goal) => CallTarget::Object(TargetKind::Goal, goal),
+        None => CallTarget::None,
+    };
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::RemoveMute,
-        target: CallTarget::None,
+        target,
     };
     let written = write_once(library, call, async |write| {
         remove_mute(write, &caller, &path.namespace, &path.mute)
@@ -249,7 +263,7 @@ pub(crate) async fn remove<S: WebApiState>(
             .map_err(feed_problem)?;
         let outcome = RecordedOutcome::builder()
             .status(StatusCode::OK.as_u16())
-            .result_ids(Vec::new())
+            .result_ids(goal_target.into_iter().collect::<Vec<_>>())
             .build();
         Ok::<_, ApiProblem>(((), outcome))
     })
