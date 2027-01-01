@@ -1,15 +1,13 @@
 # @lorebay/e2e
 
 The end-to-end suite, on Playwright Test. Journeys reach a Lorebay server
-only through a `Target`, which holds what discovery can't say: the surface
-bases, the CLI under test, the trusted authority, the mailbox, the
+only through a `Target`, which holds the surface bases, CLI under test, trusted authority, mailbox,
 capabilities the server must publish, its timers, ways to make and rename an
 org, and the web adapters and fixtures for the conformance cases.
-A host's own suite builds its config with `coreConfig` and writes its
-journeys with this package's `test`. The `lorebayd` target starts this
-checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
-generated users file, and another pair for each org a journey asks to have
-on a server of its own. The package also holds the story sweep (every story of
+A host builds its config with `coreConfig` and uses this package's `test`.
+The `lorebayd` target starts this checkout's server and `@lorebay/app` with
+generated users, plus a separate pair for each org that needs its own server.
+The package also holds the story sweep (every story of
 both Storybooks in Chromium) and `docs-shots` (manual PNGs in `docs/images/<part>/`).
 
 ## Usage
@@ -31,8 +29,8 @@ moon run tests/e2e:install-chromium
 The launcher and app use `WEB__LOCALE__FIXTURE=true`, and the servers listen on loopback.
 The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
 
-`root:journeys-reference-host` runs org joining on `reference_host` with a Node
-identity provider. Nightly runs it after `root:journeys`, on its own database.
+Nightly runs `root:journeys-reference-host` after `root:journeys`. It tests org
+joining on `reference_host` with a Node identity provider and its own database.
 The host-page journeys build `@lorebay/host-pages` and start it on loopback.
 
 Run on SQLite with `DATABASE_URL` unset.
@@ -96,5 +94,7 @@ moon run tests/e2e:docs-shots
   only by its key.
 - `spawnWithBrowser` captures the URL opened by the CLI through `BROWSER`,
   which requires Linux (`webbrowser` ignores `BROWSER` on macOS).
+
+## Docs
 
 [E2E tests](../../playbook/topics/testing.md#e2e-tests)
