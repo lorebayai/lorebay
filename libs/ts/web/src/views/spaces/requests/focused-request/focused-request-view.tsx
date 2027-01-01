@@ -74,6 +74,7 @@ export interface FocusedRequestViewProps {
   closedQuestion?: ClosedQuestion;
   /** Host-provided lines rendered directly above the answer buttons. */
   inboxPaneDetails?: ReactNode;
+  advance?: { label: string; run: () => void; nextTitle?: string };
 }
 
 const emptySettled: Settled = {};
@@ -281,6 +282,7 @@ export function FocusedRequestView({
   finalFocus,
   closedQuestion,
   inboxPaneDetails,
+  advance,
 }: FocusedRequestViewProps) {
   const t = useTranslations();
   const readRestLabel = useReadRestLabel();
@@ -331,6 +333,9 @@ export function FocusedRequestView({
       restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}
       details={inboxPaneDetails}
+      onNextWaiting={advance?.run}
+      nextWaitingLabel={advance?.label}
+      nextWaitingTitle={advance?.nextTitle}
     />
   );
 

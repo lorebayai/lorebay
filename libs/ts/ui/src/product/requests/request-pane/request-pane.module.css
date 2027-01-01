@@ -133,6 +133,10 @@
   .paneCard[data-wide-card] .paneBody {
     padding-block-end: calc(var(--space-lg) + var(--space-md));
   }
+
+  .paneCard:is([data-plain-approval], [data-request-end]) .paneBody {
+    padding-block-end: var(--space-sm);
+  }
 }
 
 .paneBody > *,
@@ -317,8 +321,11 @@
 }
 
 .phonePaneBody .paneBody:has(> [data-question-center]),
-.phonePaneBody .paneBody:has(> [data-card-center]),
-.phonePaneBody .paneBody:has(> [data-phone-answered-center]) {
+.phonePaneBody
+  .paneCard:not([data-plain-approval])
+  .paneBody:has(> [data-card-center]),
+.phonePaneBody .paneBody:has(> [data-phone-answered-center]),
+.paneCard[data-request-end="closed"] > .paneBody {
   align-content: safe center;
 }
 
@@ -486,4 +493,25 @@
   ) {
   opacity: 1;
   transform: none;
+}
+
+.paneCard[data-plain-approval][data-has-top-bar] .paneBody {
+  padding-block-start: var(--space-xs);
+}
+
+.paneCard[data-plain-approval][data-unified] .decisionFoot {
+  padding-block-start: var(--space-xs);
+}
+
+.phonePaneBody
+  .paneCard:is([data-plain-approval], [data-request-end="outcome"]),
+.phonePaneBody
+  .paneCard:is([data-plain-approval], [data-request-end="outcome"])
+  .decisionFoot {
+  background: var(--color-surface-raised);
+}
+
+.paneCard[data-request-end="closed"] .decisionFoot {
+  border-block-start: 0;
+  background: transparent;
 }

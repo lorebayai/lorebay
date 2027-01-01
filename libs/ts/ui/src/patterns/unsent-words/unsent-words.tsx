@@ -15,6 +15,7 @@ export type UnsentWordsProps = {
   /** Optional dismiss handler shown beside Copy. */
   onDismiss?: () => void;
   phone?: boolean;
+  scrollable?: boolean;
   className?: string;
 };
 
@@ -24,6 +25,7 @@ export function UnsentWords({
   title,
   onDismiss,
   phone,
+  scrollable,
   className,
 }: UnsentWordsProps) {
   const t = useTranslations();
@@ -41,7 +43,13 @@ export function UnsentWords({
         </p>
       )}
       <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
-      <p ref={textRef} className={css.text} dir="auto">
+      <p
+        ref={textRef}
+        className={css.text}
+        dir="auto"
+        data-scrollable={scrollable || undefined}
+        tabIndex={scrollable ? 0 : undefined}
+      >
         {words}
       </p>
       <div className={css.actions}>

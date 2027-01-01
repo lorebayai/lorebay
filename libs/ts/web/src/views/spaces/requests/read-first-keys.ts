@@ -37,7 +37,6 @@ export function requestReadKey(request: Request): string {
             amount: request.amount,
             payee: request.payee,
             approvalPeriod: request.approvalPeriod,
-            approvalPurpose: request.approvalPurpose,
             askBefore: request.askBefore,
             removed: request.removedKnowledge?.map((item) => [
               item.id,

@@ -22,10 +22,8 @@ import {
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { AmountFigure } from "@lorebay/ui/stat-figure";
 import { StateChip } from "@lorebay/ui/state-chip";
-import { QuestionSheet } from "@lorebay/ui/waiting-card";
 import { useFormats } from "@lorebay/ui/format";
 import {
-  ArrowRight,
   FileText,
   ChevronDown,
   ChevronUp,
@@ -34,6 +32,7 @@ import {
 } from "lucide-react";
 import { ApprovalBlock } from "../approval-block";
 import { RequestCardHead } from "./request-card-head";
+import { RequestEnd } from "./request-end";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
@@ -102,6 +101,24 @@ const noReasons: Readonly<
   Record<string, DeclineReasons["entries"][number] & { requestId: string }>
 > = {};
 
+const currencies = new Set<string>(Intl.supportedValuesOf("currency"));
+const currencyAmount =
+  /^([A-Z]{3}|[A-Z]{0,3}\p{Sc})?\s*([+\u2212-]?\s*\p{Nd}+(?:[.,'’\u00a0\u202f \u066b\u066c]\p{Nd}+)*)\s*([A-Z]{3}|[A-Z]{0,3}\p{Sc})?$/u;
+
+function isCurrencyAmount(value: string): boolean {
+  const match = currencyAmount.exec(
+    value.trim().replace(/^([+\u2212-])(?=\s*\p{Sc})/u, ""),
+  );
+  const before = match?.[1];
+  const after = match?.[3];
+  const currency = before ?? after;
+  return Boolean(
+    currency &&
+    !(before && after) &&
+    (/\p{Sc}$/u.test(currency) || currencies.has(currency)),
+  );
+}
+
 export function RequestDetail({
   request: latestRequest,
   shortcuts,
@@ -151,6 +168,8 @@ export function RequestDetail({
   cardPosition,
   onNextWaiting,
   hasNextWaiting,
+  nextWaitingTitle,
+  nextWaitingLabel,
   phoneMoreTarget,
   inSplit = false,
   restLabel,
@@ -216,6 +235,8 @@ export function RequestDetail({
   };
   onNextWaiting?: () => void;
   hasNextWaiting?: boolean;
+  nextWaitingTitle?: string;
+  nextWaitingLabel?: string;
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
@@ -281,7 +302,8 @@ export function RequestDetail({
   );
   // A withdrawn or stale request keeps its draft hold until the unsent words are gone.
   const hasUnsentClosedWords = Boolean(
-    closed && (draft.trim() || declineDraft.text.trim()),
+    (closed || outcome?.byReader === false || outcome?.verb === "Withdrawn") &&
+    (draft.trim() || declineDraft.text.trim()),
   );
   useForgetOnLeave(
     (outcome || notice || closed) && !held && !hasUnsentClosedWords
@@ -392,21 +414,21 @@ export function RequestDetail({
         ]),
       )
     : undefined;
+  const plainApproval =
+    request.kind === "Approval" &&
+    !request.goalAction &&
+    !request.review &&
+    !request.reviewError &&
+    !request.changes &&
+    !request.removedKnowledge?.length &&
+    !request.ownAgentApproval;
   const isQuestionCard =
-    Boolean(closed) ||
-    (request.kind === "Question" && !stepUp && !currentReceipt);
+    request.kind === "Question" && !stepUp && !currentReceipt;
   const isCard =
-    Boolean(closed) ||
-    (!stepUp &&
-      !currentReceipt &&
-      (request.kind === "Question" ||
-        Boolean(request.goalAction) ||
-        (request.kind === "Approval" &&
-          !request.review &&
-          !request.reviewError &&
-          !request.changes &&
-          !request.removedKnowledge?.length &&
-          !request.ownAgentApproval)));
+    !currentReceipt &&
+    (plainApproval ||
+      isQuestionCard ||
+      (!stepUp && Boolean(request.goalAction)));
   const isEraseFacts = Boolean(
     request.approval &&
     request.target.section === "knowledge" &&
@@ -415,56 +437,27 @@ export function RequestDetail({
       (row) => row.name === request.approval?.values[0]?.name,
     ),
   );
-  const isPaymentApproval = Boolean(request.amount && request.payee);
-  const paymentAmount = isPaymentApproval ? request.amount : undefined;
-  const paymentPayee = isPaymentApproval ? request.payee : undefined;
-  const paymentPeriod = isPaymentApproval ? request.approvalPeriod : undefined;
-  const paymentPurpose = isPaymentApproval
-    ? request.approvalPurpose
-    : undefined;
-  const remainingApprovalValues = (() => {
-    const vals = request.approval?.values;
-    if (!vals || !isPaymentApproval) return vals;
-    const consumed = new Set<number>();
-    const consumeOne = (pattern: RegExp, value: string | undefined) => {
-      if (value === undefined) return;
-      const idx = vals.findIndex(
-        (entry, i) =>
-          !consumed.has(i) &&
-          pattern.test(entry.name.trim()) &&
-          entry.value === value,
-      );
-      if (idx >= 0) consumed.add(idx);
-    };
-    consumeOne(/^amount$/iu, paymentAmount);
-    consumeOne(/^payee$/iu, paymentPayee);
-    consumeOne(/^(period|frequency)$/iu, paymentPeriod);
-    consumeOne(/^(for|purpose)$/iu, paymentPurpose);
-    return vals.filter((_, i) => !consumed.has(i));
-  })();
-  const usesApprovalBlock =
-    !closed &&
-    !currentReceipt &&
-    request.kind === "Approval" &&
-    !isEraseFacts &&
-    !request.review &&
-    !request.reviewError &&
-    !request.changes &&
-    !request.removedKnowledge?.length &&
-    !request.ownAgentApproval;
-  const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
+  const approvalValues = request.approval?.values ?? [];
+  const moneyValues = approvalValues.filter(({ value }) =>
+    isCurrencyAmount(value),
+  );
+  const leadAmount = moneyValues.length === 1 ? moneyValues[0] : undefined;
+  const remainingApprovalValues = approvalValues.filter(
+    (entry) => entry !== leadAmount,
+  );
+  const approvalFile = request.approval?.file;
+  const limit = request.approval?.gateWording;
+  const usesApprovalBlock = plainApproval && !isEraseFacts;
+  const isTrueAnswer = outcome?.verb === "Answered";
   const advance = onNextWaiting;
   const nextLabel =
-    hasNextWaiting === false
-      ? phone
-        ? t("web.requests.requestDetail.backToList")
-        : undefined
-      : t(
-          phone
-            ? "web.requests.requestDetail.nextQuestion"
-            : "web.requests.requestDetail.next",
-        );
-  const showNextButton = Boolean(advance && nextLabel);
+    nextWaitingLabel ??
+    t(
+      hasNextWaiting === false
+        ? "web.requests.requestDetail.backToInbox"
+        : "web.requests.requestDetail.nextRequest",
+    );
+  const showNextButton = Boolean(advance);
   function dismissQuestion() {
     if (actionsSuspended) return;
     onDecision("Dismissed", request.question, true);
@@ -534,31 +527,194 @@ export function RequestDetail({
       normalizeTitle(request.question);
   const showApprovalConsequence =
     waiting &&
-    !actionOverride &&
-    !readOnlyHint &&
-    isCard &&
-    request.kind === "Approval" &&
-    !request.goalAction &&
-    request.target.section !== "knowledge" &&
-    !request.serverWorded &&
     !request.serverActed &&
-    !request.agentJoin &&
-    !request.changes &&
-    !request.removedKnowledge?.length &&
-    !request.ownAgentApproval &&
-    isDecisionAllowed("Approved");
+    request.kind === "Approval" &&
+    moneyValues.length > 0;
   const evidence = useRef<HTMLDivElement>(null);
+  const isEndable = request.kind === "Question" || plainApproval;
+  const endReason =
+    closed?.reason ??
+    (isEndable && !held && !receipt?.action
+      ? outcome?.verb === "Withdrawn"
+        ? "withdrawn"
+        : outcome?.verb === "Out of date"
+          ? "stale"
+          : outcome?.byReader === false &&
+              ["Answered", "Approved", "Declined", "Dismissed"].includes(
+                outcome.verb,
+              )
+            ? "decided"
+            : undefined
+      : undefined);
+  const outcomeTitle =
+    outcome?.verb === "Approved"
+      ? "approved"
+      : outcome?.verb === "Declined"
+        ? "declined"
+        : outcome?.verb === "Answered"
+          ? "answered"
+          : outcome?.verb === "Dismissed"
+            ? "dismissed"
+            : undefined;
+  const ownOutcome =
+    isEndable &&
+    outcomeTitle &&
+    !held &&
+    !notice &&
+    !receipt?.action &&
+    !endReason;
   const nextButton = showNextButton ? (
     <Button
       variant="primary"
-      size={phone ? "touch" : "md"}
-      leadingIcon={phone ? undefined : ArrowRight}
-      className={phone ? css.nextButtonPhone : css.nextButton}
+      size="touch"
+      className={css.nextButton}
       onClick={advance}
     >
       {nextLabel}
     </Button>
   ) : null;
+  const file = approvalFile && (
+    <div className={css.approvalFile}>
+      <Icon icon={FileText} size="sm" />
+      <div className={css.approvalFileText}>
+        <span className={css.approvalFileName} dir="auto">
+          <bdi>{approvalFile.name}</bdi>
+        </span>
+        {approvalFile.sizeBytes !== undefined && (
+          <span className={css.subdued}>
+            {fmt.size(approvalFile.sizeBytes)}
+          </span>
+        )}
+      </div>
+      {approvalFile.downloadHref && (
+        <Link variant="place" href={approvalFile.downloadHref}>
+          {t("web.requests.requestDetail.downloadFile")}
+        </Link>
+      )}
+    </div>
+  );
+  if (endReason || ownOutcome) {
+    const noAccess = endReason === "no-access";
+    const unsentText = draft.trim()
+      ? draft
+      : declineDraft.text.trim()
+        ? declineDraft.text
+        : "";
+    const form = request.kind === "Approval" ? "approval" : "question";
+    const name =
+      endReason === "withdrawn"
+        ? (closed?.asker ?? request.asker)
+        : outcome?.actor;
+    const endVerb = outcomeTitle ?? "answered";
+    const title =
+      endReason === "withdrawn"
+        ? name
+          ? t.rich("web.requests.requestDetail.tookBackRequest", {
+              name,
+              who: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.requests.requestDetail.linkedWithdrawn")
+        : endReason === "decided" && name
+          ? t.rich("web.requests.requestDetail.decidedElsewhere", {
+              name,
+              verb: endVerb,
+              form,
+              who: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : endReason
+            ? t(
+                noAccess
+                  ? "web.requests.requestDetail.closedNoAccess"
+                  : endReason === "stale"
+                    ? "web.requests.requestDetail.closedStale"
+                    : "web.requests.requestDetail.closedDecided",
+                { form, hasDraft: "no" },
+              )
+            : t("web.requests.requestDetail.outcomeTitle", { verb: endVerb });
+    const when = receipt?.when || notice?.when || outcome?.when;
+    const target = shownTarget(request.target);
+    const targetHref = target && requestTargetHref(base, navigation, target);
+    const answer =
+      outcome?.answer && (endVerb === "answered" || outcome?.byReader === false)
+        ? outcome.answer
+        : undefined;
+    const consequence =
+      outcome?.message ??
+      (ownOutcome
+        ? t("web.requests.requestDetail.outcomeEffect", { verb: endVerb })
+        : undefined);
+    const waitingForPickup =
+      ownOutcome &&
+      endVerb !== "dismissed" &&
+      actor.type === "agent" &&
+      !request.serverActed &&
+      !outcome?.pickedUp &&
+      !receipt?.trail?.pickedUp;
+    const nextHint = endReason && nextWaitingTitle && (
+      <p className={css.subdued} dir="auto">
+        {t.rich("web.requests.requestDetail.nextWaitingTitle", {
+          title: nextWaitingTitle,
+          name: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
+    );
+    return (
+      <RequestEnd
+        title={title}
+        pageHeading={pageHeading}
+        phone={phone}
+        closed={Boolean(endReason)}
+        action={nextButton}
+        hint={nextHint}
+      >
+        {!noAccess && (
+          <>
+            {endReason && request.question && (
+              <p className={css.subdued}>
+                <bdi>{request.question}</bdi>
+              </p>
+            )}
+            {endReason && when && (
+              <LtrValue className={css.subdued}>{when}</LtrValue>
+            )}
+            {(answer || consequence || (!endReason && when)) && (
+              <div className={css.endFacts}>
+                {answer && <bdi>{answer}</bdi>}
+                {consequence && consequence !== answer && (
+                  <bdi>{consequence}</bdi>
+                )}
+                {!endReason && when && (
+                  <LtrValue className={css.subdued}>{when}</LtrValue>
+                )}
+              </div>
+            )}
+            {targetHref && target && (
+              <Link
+                variant="place"
+                href={targetHref}
+                onClick={(event) =>
+                  followRouteLink(event, targetHref, navigation.onNavigate)
+                }
+              >
+                <bdi>{target.title}</bdi>
+              </Link>
+            )}
+            {waitingForPickup && (
+              <p className={css.subdued}>
+                {t("web.requests.requestDetail.hearsAtNextCall", {
+                  asker: shortAsker,
+                })}
+              </p>
+            )}
+            {file}
+          </>
+        )}
+        {endReason && (
+          <UnsentWords words={unsentText} phone={phone} scrollable />
+        )}
+      </RequestEnd>
+    );
+  }
   const resolved = currentReceipt ? (
     <div className={css.answeredStack}>
       <OutcomeLine
@@ -903,7 +1059,7 @@ export function RequestDetail({
         request={request}
         space={space}
         navigation={navigation}
-        showKey
+        showKey={!plainApproval || request.target.section !== "goals"}
       />
       <ProvenanceLine segments={provenance} />
       <p className={css.subdued}>
@@ -1004,16 +1160,16 @@ export function RequestDetail({
   const footer =
     !inlineDesktopQuestionActions &&
     (!declining || actionOverride || currentReceipt || outcome) &&
-    (error ||
+    ((error && (!phone || !plainApproval)) ||
       blocked ||
-      (!isQuestionCard && detailsDisclosure) ||
+      (!isQuestionCard && !plainApproval && detailsDisclosure) ||
       shownActions ||
-      phoneDetailsTrigger ||
+      (!plainApproval && phoneDetailsTrigger) ||
       declineRemaining ||
       details ||
       afterActions) ? (
       <>
-        {error && (
+        {error && (!phone || !plainApproval) && (
           <Notice tone="danger" role="alert">
             {error}
           </Notice>
@@ -1028,11 +1184,11 @@ export function RequestDetail({
             )}
           </CapabilityLine>
         )}
-        {!isQuestionCard && detailsDisclosure}
+        {!isQuestionCard && !plainApproval && detailsDisclosure}
+        {!plainApproval && phoneDetailsTrigger}
         {keptDecline && resolved}
         {details && <div className={css.hostDetails}>{details}</div>}
         {shownActions}
-        {phoneDetailsTrigger}
         {declineRemaining}
         {afterActions}
       </>
@@ -1071,43 +1227,23 @@ export function RequestDetail({
         </span>
       </>
     ) : undefined;
-  const noAccess = closed?.reason === "no-access";
-  const unsentClosedText = draft.trim()
-    ? draft
-    : declineDraft.text.trim()
-      ? declineDraft.text
-      : "";
-  const hasDraftWords = draft.trim()
-    ? "yes"
-    : declineDraft.text.trim()
-      ? "decline"
-      : "no";
-  const closedForm = request.kind === "Approval" ? "approval" : "question";
-  const closedLine = closed
-    ? closed.reason === "withdrawn"
-      ? t.rich("web.requests.requestDetail.closedWithdrawn", {
-          named: closed.asker ? "yes" : "no",
-          asker: closed.asker ?? "",
-          form: closedForm,
-          hasDraft: hasDraftWords,
-          who: (chunks) => <bdi>{chunks}</bdi>,
-        })
-      : closed.reason === "stale"
-        ? t("web.requests.requestDetail.closedStale")
-        : t(
-            closed.reason === "decided"
-              ? "web.requests.requestDetail.closedDecided"
-              : "web.requests.requestDetail.closedNoAccess",
-            { form: closedForm, hasDraft: hasDraftWords },
-          )
-    : undefined;
-  const askerSubline = space
-    ? request.blocking && !inSplit && !receipt && !outcome && !closed
-      ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
-      : space.label
-    : undefined;
-  const asksLine =
-    request.goalAction === "confirm"
+  const askerSubline =
+    !plainApproval && space
+      ? request.blocking && !inSplit && !receipt && !outcome && !closed
+        ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
+        : space.label
+      : undefined;
+  const asksLine = plainApproval
+    ? t(
+        space
+          ? "web.requests.requestDetail.asksInSpace"
+          : "web.requests.requestDetail.asks",
+        {
+          name: isolatedApprovalAsker,
+          space: space ? `⁨${space.label}⁩` : "",
+        },
+      )
+    : request.goalAction === "confirm"
       ? t(
           outcome || closed
             ? "web.requests.requestDetail.saidGoalReached"
@@ -1142,7 +1278,9 @@ export function RequestDetail({
       scrollBodyRef={paneBodyRef}
       data-request-resolved={(inSplit && decisionRecorded) || undefined}
       unified={!phone && (isCard || (inSplit && decisionRecorded))}
-      wideCard={isCard && !isQuestionCard}
+      className={plainApproval ? css.plainApproval : undefined}
+      data-plain-approval={plainApproval || undefined}
+      wideCard={isCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
         closed || (!recovered && !footer) ? undefined : (
@@ -1174,67 +1312,61 @@ export function RequestDetail({
           className={isQuestionCard ? css.questionCenter : css.cardHead}
           data-question-center={isQuestionCard ? "" : undefined}
           data-card-center={hasPinnedQuestion ? "" : undefined}
-          data-closed-card={closed ? "" : undefined}
           data-phone={phone || undefined}
         >
-          {!noAccess && !closed && (
-            <RequestCardHead
-              actor={actor}
-              shortAsker={shortAsker}
-              asksLine={asksLine}
-              askerSubline={askerSubline}
-              question={request.question}
-              wrapValues={wrapValues}
-              pageHeading={pageHeading}
-              showPhoneMenu={phone && !receipt && !outcome}
-              effectiveManagement={effectiveManagement}
-              phoneMoreTarget={phoneMoreTarget}
-            />
+          <RequestCardHead
+            actor={actor}
+            shortAsker={shortAsker}
+            asksLine={asksLine}
+            askerSubline={askerSubline}
+            question={request.question}
+            wrapValues={wrapValues}
+            pageHeading={pageHeading}
+            showPhoneMenu={phone && !receipt && !outcome}
+            effectiveManagement={effectiveManagement}
+            phoneMoreTarget={phoneMoreTarget}
+          />
+          {plainApproval && phone && error && (
+            <Notice tone="danger" role="alert">
+              {error}
+            </Notice>
           )}
-          {closed ? (
-            <QuestionSheet slim title={closedLine} actions={nextButton}>
-              <UnsentWords words={unsentClosedText} phone={phone} />
-            </QuestionSheet>
-          ) : (
-            <>
-              {request.movedReason && <Notice>{request.movedReason}</Notice>}
-              {showOfferNote && why}
-              {isQuestionCard && detailsDisclosure}
-              {inlineDesktopQuestionActions && (
-                <div className={css.inlineQuestionActions}>
-                  {error && (
-                    <Notice tone="danger" role="alert">
-                      {error}
-                    </Notice>
-                  )}
-                  {blocked && (
-                    <CapabilityLine cause="unsupported" className={css.blocked}>
-                      {t(
-                        isReleased("goal_check_forms", navigation.released) &&
-                          routeIsVisible(navigation, "goal")
-                          ? "web.requests.stepUp.claimedRecordPass"
-                          : "web.requests.stepUp.claimedNotHere",
-                      )}
-                    </CapabilityLine>
-                  )}
-                  {details && <div className={css.hostDetails}>{details}</div>}
-                  {shownActions}
-                  {afterActions}
-                </div>
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
+          {showOfferNote && why}
+          {isQuestionCard && detailsDisclosure}
+          {inlineDesktopQuestionActions && (
+            <div className={css.inlineQuestionActions}>
+              {error && (
+                <Notice tone="danger" role="alert">
+                  {error}
+                </Notice>
               )}
-              {phone && (
-                <PhoneSheet
-                  open={phoneDetailsOpen}
-                  onOpenChange={setPhoneDetailsOpen}
-                >
-                  <PhoneSheetContent
-                    title={t("web.requests.requestDetail.seeDetails")}
-                  >
-                    {secondaryDetails}
-                  </PhoneSheetContent>
-                </PhoneSheet>
+              {blocked && (
+                <CapabilityLine cause="unsupported" className={css.blocked}>
+                  {t(
+                    isReleased("goal_check_forms", navigation.released) &&
+                      routeIsVisible(navigation, "goal")
+                      ? "web.requests.stepUp.claimedRecordPass"
+                      : "web.requests.stepUp.claimedNotHere",
+                  )}
+                </CapabilityLine>
               )}
-            </>
+              {details && <div className={css.hostDetails}>{details}</div>}
+              {shownActions}
+              {afterActions}
+            </div>
+          )}
+          {phone && (
+            <PhoneSheet
+              open={phoneDetailsOpen}
+              onOpenChange={setPhoneDetailsOpen}
+            >
+              <PhoneSheetContent
+                title={t("web.requests.requestDetail.seeDetails")}
+              >
+                {secondaryDetails}
+              </PhoneSheetContent>
+            </PhoneSheet>
           )}
         </div>
       ) : (
@@ -1500,137 +1632,29 @@ export function RequestDetail({
               }}
             />
           ))}
+          {file}
+          {leadAmount && (
+            <div className={css.leadAmount}>
+              <AmountFigure value={leadAmount.value} />
+            </div>
+          )}
           {usesApprovalBlock ? (
-            <>
-              {request.approval?.file && (
-                <div className={css.approvalFile}>
-                  <Icon icon={FileText} size="sm" />
-                  <div className={css.approvalFileText}>
-                    <span className={css.approvalFileName} dir="auto">
-                      <bdi>{request.approval.file.name}</bdi>
-                    </span>
-                    <span className={css.subdued}>
-                      <DotValues
-                        leads
-                        values={[
-                          t("web.requests.requestDetail.fileVersion", {
-                            version: request.approval.file.versionNumber,
-                          }),
-                          request.approval.file.sizeBytes !== undefined
-                            ? fmt.size(request.approval.file.sizeBytes)
-                            : undefined,
-                        ]}
-                      />
-                    </span>
-                  </div>
-                  {request.approval.file.downloadHref && (
-                    <Link
-                      variant="place"
-                      href={request.approval.file.downloadHref}
-                    >
-                      {t("web.requests.requestDetail.downloadFile")}
-                    </Link>
-                  )}
-                </div>
-              )}
-              {paymentAmount ? (
-                <AmountFigure
-                  value={paymentAmount}
-                  purpose={
-                    paymentPayee || paymentPeriod || paymentPurpose ? (
-                      <DotValues
-                        leads
-                        values={[
-                          paymentPayee
-                            ? t("web.requests.decisionView.toPayee", {
-                                payee: paymentPayee,
-                              })
-                            : undefined,
-                          paymentPurpose,
-                          paymentPeriod,
-                        ]}
-                      />
-                    ) : undefined
-                  }
-                />
-              ) : null}
-              {(!paymentAmount ||
-                (remainingApprovalValues?.length ?? 0) > 0 ||
-                (request.approval?.preview?.length ?? 0) > 0) && (
-                <ApprovalBlock
-                  values={remainingApprovalValues}
-                  amount={paymentAmount ? undefined : request.amount}
-                  payee={paymentAmount ? undefined : request.payee}
-                  period={paymentAmount ? undefined : request.approvalPeriod}
-                  preview={request.approval?.preview}
-                />
-              )}
-              {request.approval?.gateWording ? (
-                <p className={css.gateQuote} dir="auto">
-                  {t.rich("web.requests.requestDetail.youSaidGate", {
-                    v: () => (
-                      <bdi>
-                        {isolateValues(
-                          request.approval?.gateWording ?? "",
-                          "",
-                          true,
-                        )}
-                      </bdi>
-                    ),
-                  })}
-                </p>
-              ) : (
-                request.approval?.gate && (
-                  <p className={css.subdued} dir="auto">
-                    {isolateValues(request.approval.gate, "", true)}
-                  </p>
-                )
-              )}
-              {showApprovalConsequence && (
-                <p className={css.consequence} dir="auto">
-                  {paymentAmount
-                    ? t.rich("web.requests.requestDetail.afterApprovePay", {
-                        asker: approvalAsker,
-                        brand: t("brand"),
-                        who: (chunks) => <bdi>{chunks}</bdi>,
-                      })
-                    : t.rich("web.requests.requestDetail.afterApprove", {
-                        asker: approvalAsker,
-                        brand: t("brand"),
-                        who: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                </p>
-              )}
-            </>
+            <ApprovalBlock
+              values={remainingApprovalValues}
+              className={leadAmount ? css.amountFacts : undefined}
+              amount={leadAmount ? undefined : request.amount}
+              payee={request.payee}
+              period={request.approvalPeriod}
+              preview={request.approval?.preview}
+            />
           ) : (
             request.approval && (
               <>
-                {request.approval.values.length > 0 && (
+                {remainingApprovalValues.length > 0 && (
                   <ApprovalFacts
-                    values={request.approval.values}
-                    compactCounts={request.target.section === "knowledge"}
+                    values={remainingApprovalValues}
+                    compactCounts={isEraseFacts}
                   />
-                )}
-                {request.approval.gateWording ? (
-                  <p className={css.gateQuote} dir="auto">
-                    {t.rich("web.requests.requestDetail.youSaidGate", {
-                      v: () => (
-                        <bdi>
-                          {isolateValues(
-                            request.approval?.gateWording ?? "",
-                            "",
-                            true,
-                          )}
-                        </bdi>
-                      ),
-                    })}
-                  </p>
-                ) : (
-                  request.approval.gate && (
-                    <p className={css.subdued} dir="auto">
-                      {isolateValues(request.approval.gate, "", true)}
-                    </p>
-                  )
                 )}
                 {!!request.approval.preview?.length && (
                   <ul>
@@ -1643,6 +1667,22 @@ export function RequestDetail({
                 )}
               </>
             )
+          )}
+          {limit && (
+            <p className={css.gateQuote} dir="auto">
+              {t.rich("web.requests.requestDetail.youSaidGate", {
+                v: () => <bdi>{isolateValues(limit, "", true)}</bdi>,
+              })}
+            </p>
+          )}
+          {showApprovalConsequence && (
+            <p className={css.consequence} dir="auto">
+              {t.rich("web.requests.requestDetail.afterApprovePay", {
+                asker: approvalAsker,
+                brand: t("brand"),
+                who: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </p>
           )}
           {receipt?.trail && (
             <ol
@@ -1715,6 +1755,7 @@ export function RequestDetail({
               })}
             </p>
           )}
+          {plainApproval && (phoneDetailsTrigger || detailsDisclosure)}
           {!phone && isCard && !isQuestionCard && desktopDetailsOpen && (
             <div ref={desktopDetailsRef} className={css.expandedCardDetails}>
               {secondaryDetails}

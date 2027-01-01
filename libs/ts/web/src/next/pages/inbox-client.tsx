@@ -1130,16 +1130,17 @@ export function InboxClient({
             );
             if (
               result.value.row.state === "withdrawn" ||
+              result.value.row.state === "stale" ||
               (result.value.row.state === "resolved" &&
                 !pendingOwnAnswer &&
                 !answeredHere.current.has(rowId) &&
                 !heldNotes.lost.has(rowId))
             ) {
               pinClosedCard(
-                selected,
-                result.value.row.state === "withdrawn"
-                  ? "withdrawn"
-                  : "decided",
+                { row: result.value.row },
+                result.value.row.state === "resolved"
+                  ? "decided"
+                  : result.value.row.state,
                 result.value.row.asker.name,
               );
               return;
@@ -1787,6 +1788,26 @@ export function InboxClient({
 
   function loadOlder() {
     void loadPage(latest.current.data.cursor, setOlder, appendPage);
+  }
+
+  async function loadNextWaiting() {
+    const known = new Set(
+      latest.current.data.waiting?.items.map(({ id }) => id),
+    );
+    let cursor = latest.current.data.cursor;
+    while (cursor?.tab === "waiting") {
+      const page = await loadPage(cursor, setOlder, appendPage);
+      if (!page) return;
+      const row = page.waiting?.items.find(
+        (item) =>
+          item.state === "open" &&
+          !(item.hold?.kind === "pick" && item.hold.state === "held") &&
+          !known.has(item.id),
+      );
+      if (row) return row.id;
+      cursor = page.cursor;
+    }
+    return null;
   }
 
   function loadNewWork() {
@@ -2443,6 +2464,8 @@ export function InboxClient({
           : {
               verb,
               answer: hold?.kind === "pick" ? hold.option.label : answer,
+              when: activityTime(locale, Date.now(), 0, displayTimeZone).clock,
+              byReader: true,
             };
       if (hold?.kind === "pick") {
         const until = deadlineOf(hold);
@@ -2794,7 +2817,12 @@ export function InboxClient({
       displayTimeZone,
       webBase,
     );
-  const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
+  const outcomeOf = (row: InboxRequest) =>
+    resolutionOutcome(t, row, reader, {
+      locale,
+      now: time,
+      timeZone: displayTimeZone,
+    });
   const actualRow = (raw: InboxRequest) =>
     focusedRequest?.row.id === raw.id ? focusedRequest.row : raw;
   const outcomes: Record<string, Outcome | undefined> = {};
@@ -3131,6 +3159,13 @@ export function InboxClient({
     unread.add(focusedActivity.id);
   if (focusedRequest && focusedRequest.row.state !== "open")
     outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
+  else if (
+    isClosedCard &&
+    selected &&
+    "row" in selected &&
+    selected.row.state !== "open"
+  )
+    outcomes[selected.row.id] = outcomeOf(selected.row);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
@@ -3570,6 +3605,12 @@ export function InboxClient({
       receipt={shownReceipt}
       closed={closedCard}
       canReadSpace={canReadSpace}
+      onLeaveLinkedClosed={() => {
+        setLeftClosedAddress(addressed);
+        const url = new URL(window.location.href);
+        url.searchParams.delete("request");
+        window.history.replaceState(null, "", url);
+      }}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));
@@ -3677,7 +3718,10 @@ export function InboxClient({
       }}
       viewerId={scope.viewer}
       onSelect={(next) => {
-        const source = rows.find((item) => itemId(item) === next.id);
+        const source =
+          windowItems(latest.current.data, latest.current.filters.tab).find(
+            (item) => itemId(item) === next.id,
+          ) ?? rows.find((item) => itemId(item) === next.id);
         if (!source) return;
         if (showLinkedNotice) setLeftClosedAddress(addressed);
         select({ position: next, source });
@@ -3705,6 +3749,9 @@ export function InboxClient({
       onReadChange={mark}
       onMarkAllRead={mark}
       onLoadOlder={loadOlder}
+      onLoadNextWaiting={
+        current.cursor?.tab === "waiting" ? loadNextWaiting : undefined
+      }
       newWorkOlder={
         windowState.matches && (current.newWorkCursor || newOlder === "done")
           ? newOlder

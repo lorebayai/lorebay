@@ -196,6 +196,7 @@ interface InboxContentProps {
   /** Set once the open question stops accepting answers while on screen. */
   closed?: ClosedQuestion & { id: string };
   onCloseClosed?: (id: string) => void;
+  onLeaveLinkedClosed?: () => void;
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
@@ -246,6 +247,7 @@ interface InboxContentProps {
   onReadChange: (subject: InboxSubject, read: boolean) => void | Promise<void>;
   onMarkAllRead: (through: InboxSubject) => void | Promise<void>;
   onLoadOlder?: () => void;
+  onLoadNextWaiting?: () => Promise<string | null | undefined>;
   onRetry: (target: "list" | "space" | "connection") => void;
   onTransfer?: (
     subject: InboxRequestSubject,

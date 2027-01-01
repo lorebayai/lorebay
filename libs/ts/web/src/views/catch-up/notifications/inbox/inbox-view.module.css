@@ -340,6 +340,9 @@
   );
 
   max-block-size: var(--pane-height);
+  max-inline-size: 820px;
+  margin-inline: auto;
+  inline-size: 100%;
 }
 
 .index,
@@ -533,8 +536,18 @@
   flex-wrap: nowrap;
 }
 
+.queueScroll[data-waiting-list] {
+  display: flex;
+  flex-direction: column;
+}
+
+.page:not([data-phone]) .queueScroll[data-waiting-list] {
+  min-block-size: max(0px, 100dvh - var(--pane-start, 6rem) - var(--space-lg));
+}
+
 .resolved {
-  margin-block-start: var(--space-sm);
+  margin-block-start: auto;
+  padding-block-start: var(--space-md);
 }
 
 .resolved .resolvedItem {
@@ -571,6 +584,10 @@
 .resolved .resolvedHead > svg {
   order: -1;
   transform: rotate(-90deg);
+}
+
+:global([dir="rtl"]) .resolved .resolvedHead > svg {
+  transform: rotate(90deg);
 }
 
 .resolved .resolvedHead[data-open] > svg {
@@ -777,4 +794,32 @@
 .unsentBlock {
   display: grid;
   gap: var(--space-xs);
+}
+
+.closedAddress {
+  min-block-size: min(70dvh, 40rem);
+  display: grid;
+}
+
+.closedAddress > section {
+  min-block-size: 100%;
+}
+
+.closedAddress button {
+  inline-size: min(100%, 260px);
+}
+
+.page[data-phone] .closedAddress button {
+  inline-size: 100%;
+}
+
+.centeredEnd {
+  display: grid;
+  justify-items: start;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-block-size: calc(100dvh - 5rem);
+}
+
+.centeredEnd > section {
+  inline-size: 100%;
 }

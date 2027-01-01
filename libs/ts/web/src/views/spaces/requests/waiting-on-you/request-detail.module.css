@@ -342,7 +342,7 @@
 
 .phoneDetailsRow {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
 }
 
 .phoneHeldSummary {
@@ -368,7 +368,6 @@
   min-inline-size: 0;
   padding: var(--space-md);
   border-radius: var(--radius-lg);
-  background: var(--color-success-subtle);
 }
 
 .answeredCheck {
@@ -378,7 +377,6 @@
   inline-size: 28px;
   block-size: 28px;
   border-radius: var(--radius-full);
-  color: var(--color-success);
 }
 
 .answeredWords {
@@ -409,7 +407,7 @@
 
 .nextButton {
   inline-size: 100%;
-  min-block-size: var(--space-control-lg, 40px);
+  min-block-size: var(--request-pane-action-phone-height);
   border-radius: var(--radius-lg);
 }
 
@@ -517,4 +515,68 @@
   color: var(--color-on-surface);
   font: var(--type-body-md);
   overflow-wrap: anywhere;
+}
+
+.plainApproval :global([data-ends-as-dialog]) :is(button, a) {
+  min-block-size: var(--request-pane-action-phone-height);
+}
+
+.endSummary {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.endFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  justify-content: space-between;
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.endPane[data-request-end="closed"] {
+  border: 0;
+  background: transparent;
+}
+
+.endPane[data-request-end="closed"] .endSummary {
+  justify-items: center;
+  text-align: center;
+}
+
+.endPane[data-request-end="closed"] .endSummary :global([data-unsent-words]) {
+  text-align: start;
+}
+
+.endPane[data-request-end="closed"] .endFacts {
+  justify-content: center;
+  border-block: 0;
+}
+
+.endPane[data-request-end="closed"]:not(:global([data-request-phone-pane]) *)
+  .nextButton {
+  max-inline-size: 260px;
+}
+
+.endPane[data-request-end="closed"] .question {
+  font: var(--type-headline-lg);
+  text-wrap: balance;
+}
+
+.endPane[data-request-end="closed"] :global([data-unsent-words]) {
+  inline-size: min(100%, 36rem);
+}
+
+.leadAmount {
+  --amount-figure-size: 6rem;
+  --amount-figure-typography: 600 min(15cqi, var(--amount-figure-size)) / 1
+    var(--font-fraunces);
+}
+
+.amountFacts {
+  background: transparent;
+  padding: 0;
 }

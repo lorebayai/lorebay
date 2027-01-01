@@ -45,3 +45,9 @@
 .root[data-phone] .actions > button {
   inline-size: 100%;
 }
+
+.text[data-scrollable] {
+  max-block-size: min(27dvh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

@@ -358,11 +358,12 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 340px list beside open card adds a second line for who; for large text
+  (Inbox titles wrap to two lines, and the 340px list beside its card also shows who asked; for large text
   see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
-  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
+  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. Inbox shows
+  Display as text alone. **Edit layout**
   (grid icon) arranges cards. Both sit in ⋯ on phones. State is said once (group title or row mark,
   never both plus words); row words only when something waits, failed, is blocked or went quiet,
   with wait time past a day at the end. Keys and versions sit only in Details, and in search when
@@ -960,7 +961,8 @@ here.
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
   at the end once over a day). Desktop Inbox exception: the 340px list beside
-  the open card adds a second line for who asked. Phones show one line only.
+  the open card uses two-line titles and shows who asked. Phone Inbox titles wrap
+  to two lines, too.
 - **Inbox.** Title, tabs and Display in one line; 340px list beside the open
   card. "New for you" stays open with linked task names. "Holding up work" and
   "Other requests" use two-line titles and no dividers. The first blocking request

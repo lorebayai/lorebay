@@ -3,6 +3,7 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useProposalNotMe } from "./proposal-not-me";
 
+import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -20,9 +21,14 @@ import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import { RecentVisit } from "../../shell/recent-visits";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import { FrameWebBase } from "../../shell/app-frame";
+import {
+  basedRouteHref,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
-import { notMeRequestAction } from "../actions/request";
+import { nextWaitingRequest, notMeRequestAction } from "../actions/request";
 import type {
   ClosedQuestion,
   DecisionDetails,
@@ -93,6 +99,7 @@ function showClientError(
 }
 
 type OptimisticOutcome = {
+  when?: string;
   verb: string;
   answer: string;
   reason?: string;
@@ -168,6 +175,11 @@ export function FocusedRequestClient({
   inboxPaneDetails?: ReactNode;
 }) {
   const t = useTranslations();
+  const fmt = useFormats();
+  const webBase = useContext(FrameWebBase);
+  const inboxHref = routeIsVisible(navigation, "inbox")
+    ? basedRouteHref(webBase, "inbox")
+    : undefined;
   const notMeMessages = useNotMeMessages();
   const forgetDraft = useForgetKeptDraft();
   const router = useRouter();
@@ -210,6 +222,40 @@ export function FocusedRequestClient({
       ? closedCardFor(model.id, model.status, model.request.asker)
       : undefined,
   );
+  const [nextWaiting, setNextWaiting] = useState<{
+    forRequest: string;
+    id: string;
+    title?: string;
+  }>();
+  const nextFrom = model?.id;
+  const nextNamespace = model?.writeTarget.namespace;
+  const simple =
+    model &&
+    (model.request.kind === "Question" ||
+      (model.request.kind === "Approval" &&
+        !model.request.review &&
+        !model.request.ownAgentApproval));
+  const canLookAhead = Boolean(
+    inboxHref &&
+    simple &&
+    (model?.status !== "pending" || optimisticOutcome || closedCard),
+  );
+  useEffect(() => {
+    if (!canLookAhead || !nextFrom || !nextNamespace) return;
+    let active = true;
+    void nextWaitingRequest(nextNamespace, nextFrom).then(
+      (next) => {
+        if (active)
+          setNextWaiting(next ? { forRequest: nextFrom, ...next } : undefined);
+      },
+      () => {
+        if (active) setNextWaiting(undefined);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [canLookAhead, nextFrom, nextNamespace]);
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [errorIntent, setErrorIntent] = useState<WriteIntent["kind"]>();
@@ -353,6 +399,8 @@ export function FocusedRequestClient({
   const renderedOptimistic: Outcome | undefined = optimisticOutcome
     ? {
         verb: optimisticOutcome.verb,
+        byReader: true,
+        when: optimisticOutcome.when,
         answer: optimisticOutcome.answer,
         message:
           optimisticOutcome.reason !== undefined
@@ -449,23 +497,33 @@ export function FocusedRequestClient({
           if (nextHold) {
             setHold(nextHold);
             setOptimisticOutcome({
+              when: fmt.time(new Date()),
               verb: "Answered",
               answer: nextHold.optionLabel,
             });
             return;
           }
           setAcceptedSend(currentModel.id);
-          setOptimisticOutcome({ verb: "Answered", answer: intent.label });
+          setOptimisticOutcome({
+            when: fmt.time(new Date()),
+            verb: "Answered",
+            answer: intent.label,
+          });
           router.refresh();
           return;
         }
         case "text":
           setAcceptedSend(currentModel.id);
-          setOptimisticOutcome({ verb: "Answered", answer: intent.text });
+          setOptimisticOutcome({
+            when: fmt.time(new Date()),
+            verb: "Answered",
+            answer: intent.text,
+          });
           router.refresh();
           return;
         case "approve":
           setOptimisticOutcome({
+            when: fmt.time(new Date()),
             verb: "Approved",
             answer: currentModel.request.question,
           });
@@ -474,6 +532,7 @@ export function FocusedRequestClient({
         case "decline": {
           const verb = intent.dismiss ? "Dismissed" : "Declined";
           setOptimisticOutcome({
+            when: fmt.time(new Date()),
             verb,
             answer: currentModel.request.question,
             reason: intent.reason || undefined,
@@ -834,6 +893,28 @@ export function FocusedRequestClient({
           }
       : undefined;
 
+  const nextRequest =
+    nextWaiting?.forRequest === currentModel.id ? nextWaiting : undefined;
+  const advance = inboxHref
+    ? {
+        label: t(
+          nextRequest
+            ? "web.requests.requestDetail.nextRequest"
+            : "web.requests.requestDetail.backToInbox",
+        ),
+        run: () => {
+          const search = new URLSearchParams({
+            namespace: currentModel.writeTarget.namespace,
+          });
+          if (nextRequest) search.set("request", nextRequest.id);
+          onNavigate(`${inboxHref}?${search}`);
+        },
+        nextTitle: nextRequest?.title,
+      }
+    : back
+      ? { label: back.label, run: () => onNavigate(back.href) }
+      : undefined;
+
   const view = (
     <FocusedRequestView
       variant={variant}
@@ -873,6 +954,7 @@ export function FocusedRequestClient({
         closedCard?.id === currentModel.id ? closedCard : undefined
       }
       inboxPaneDetails={inboxPaneDetails}
+      advance={advance}
     />
   );
   return (

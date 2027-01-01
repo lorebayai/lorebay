@@ -381,41 +381,6 @@ function removedKnowledgeFromRow(
   });
 }
 
-const paymentAction =
-  /^\s*(pay|reimburse|wire|send\s+(?:a\s+)?payment|transfer\s+(?:funds|money))\b/iu;
-const amountKey = /^amount$/iu;
-const currencyAmount = /^[+-]?[$€£¥₹]\s*\d|^[A-Z]{3}\s+\d/u;
-const payeeKey = /^payee$/iu;
-const periodKey = /^(period|frequency)$/iu;
-const purposeKey = /^(for|purpose)$/iu;
-
-export function approvalPayment(
-  values: readonly { name: string; value: string }[],
-  action?: string,
-): {
-  amount?: string;
-  payee?: string;
-  approvalPeriod?: string;
-  approvalPurpose?: string;
-} {
-  if (!action || !paymentAction.test(action)) return {};
-  const amount = values.find(
-    (entry) =>
-      amountKey.test(entry.name.trim()) &&
-      currencyAmount.test(entry.value.trim()),
-  )?.value;
-  const payee = values.find((entry) => payeeKey.test(entry.name.trim()))?.value;
-  if (!amount || !payee) return {};
-  return {
-    amount,
-    payee,
-    approvalPeriod: values.find((entry) => periodKey.test(entry.name.trim()))
-      ?.value,
-    approvalPurpose: values.find((entry) => purposeKey.test(entry.name.trim()))
-      ?.value,
-  };
-}
-
 export function projectApprovalFile(
   file:
     | {
@@ -617,7 +582,6 @@ export function requestView(
             ),
           }
         : undefined,
-    ...("action" in words ? approvalPayment(words.values, words.action) : {}),
     serverWorded:
       "action" in words ? Boolean(words.server_worded) || undefined : undefined,
     serverActed:
@@ -698,10 +662,21 @@ export function resolutionOutcome(
   t: Translate,
   row: InboxRequest,
   reader: string | undefined,
+  times?: { locale: string; now: number; timeZone: string },
 ): Outcome | undefined {
+  const clock = (at: string | null | undefined) =>
+    at && times
+      ? activityTime(
+          times.locale,
+          times.now,
+          (times.now - Date.parse(at)) / minute,
+          times.timeZone,
+        ).clock
+      : undefined;
   if (row.state === "stale")
     return {
       verb: "Out of date",
+      when: clock(row.decided_at),
       answer: row.reason ?? t("web.catchUp.inbox.requestClosed"),
       channel: "",
     };
@@ -712,6 +687,7 @@ export function resolutionOutcome(
       t("web.catchUp.inbox.askerWithdrew");
     return {
       verb: "Withdrawn",
+      when: clock(row.decided_at),
       answer,
       channel: "",
       knowledgeDecisions: withdrawnBatchDecisions(t, row),
@@ -748,6 +724,9 @@ export function resolutionOutcome(
   return {
     verb,
     actor: resolution.by?.name,
+    byReader: Boolean(reader && resolution.by?.id === reader),
+    when: clock(resolution.resolved_at),
+    pickedUp: Boolean(row.receipts.picked_up_at),
     answer,
     channel: channelWords(t, resolution),
     message: resolution.by ? undefined : resolution.outcome,

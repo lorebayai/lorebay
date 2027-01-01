@@ -28,8 +28,8 @@ export const StaleRequestAddress: Story = {
       await canvas.findByText("The request you opened no longer applies."),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("region", { name: "Selected record" }),
-    ).not.toBeInTheDocument();
+      canvas.getByRole("region", { name: "Selected record" }),
+    ).toBeVisible();
   },
 };
 
@@ -38,16 +38,11 @@ export const StaleRequestAddressPhone: Story = {
   ...onPhone(StaleRequestAddress),
   async play(context) {
     await StaleRequestAddress.play?.(context);
-    const tabs = context.canvas.getByRole("tablist");
-    const all = within(tabs).getByRole("tab", { name: /^All$/u });
-    await expect(tabs.closest('[data-page-column="record"]')).toHaveAttribute(
-      "data-phone",
-      "true",
-    );
-    await expect(all).toBeVisible();
     await expect(
-      Math.floor(all.getBoundingClientRect().right),
-    ).toBeLessThanOrEqual(Math.ceil(tabs.getBoundingClientRect().right));
+      context.canvas.getByRole("button", {
+        name: /Next request|Back to Inbox/u,
+      }),
+    ).toBeVisible();
   },
 };
 
@@ -57,10 +52,8 @@ export const StaleRequestAddressAll: Story = {
   async play(context) {
     await StaleRequestAddress.play?.(context);
     await expect(
-      context.canvas.getByRole("tab", { name: "All", selected: true }),
+      context.canvas.getByRole("button", { name: "Back to Inbox" }),
     ).toBeVisible();
-    const list = context.canvasElement.querySelector("[data-no-pane]");
-    await expect(list).toBeVisible();
   },
 };
 
@@ -197,7 +190,7 @@ export const ClosedWithdrawnInInbox: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeInInboxThenClose(canvasElement);
     await expect(
-      await canvas.findByText(/withdrew this question\./i),
+      await canvas.findByText(/took this request back/i),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
@@ -214,7 +207,7 @@ export const ClosedWithdrawnInInboxPhone: Story = {
     await typeInInboxThenClose(canvasElement, true);
     const body = within(canvasElement.ownerDocument.body);
     await expect(
-      await body.findByText(/withdrew this question\./i),
+      await body.findByText(/took this request back/i),
     ).toBeVisible();
     await expect(body.getByText(focusedUnsentAnswer)).toBeVisible();
   },

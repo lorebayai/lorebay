@@ -357,7 +357,8 @@ function initialOutcomes(
 ): Readonly<Record<string, Outcome>> {
   if (state === "held" || state === "offline" || state === "undo-offline")
     return { "R-31": pick };
-  if (state === "resolved-elsewhere") return { "R-31": elsewhere };
+  if (state === "resolved-elsewhere")
+    return { "R-31": { ...elsewhere, byReader: false, when: "November 25" } };
   if (state === "lost")
     return {
       "R-31": {

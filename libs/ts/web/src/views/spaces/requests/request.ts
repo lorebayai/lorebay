@@ -145,7 +145,6 @@ export type Request = {
   amount?: string;
   payee?: string;
   approvalPeriod?: string;
-  approvalPurpose?: string;
   result?: ResultEvidence & { name: string };
   changes?: Changes;
   knowledgeEntries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -217,6 +216,9 @@ export type Outcome = {
   answer: string;
   actor?: string;
   channel?: string;
+  byReader?: boolean;
+  when?: string;
+  pickedUp?: boolean;
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;

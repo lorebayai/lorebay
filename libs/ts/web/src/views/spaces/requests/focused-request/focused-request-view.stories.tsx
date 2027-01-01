@@ -474,7 +474,11 @@ export const StalePagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
+async function typeThenClose(
+  canvasElement: HTMLElement,
+  phone: boolean,
+  words = focusedUnsentAnswer,
+) {
   const canvas = within(canvasElement);
   if (phone) {
     await userEvent.click(
@@ -485,7 +489,8 @@ async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
+  await userEvent.click(await body.findByRole("textbox"));
+  await userEvent.paste(words);
   reviseInStory();
 }
 
@@ -494,15 +499,18 @@ export const ClosedWithdrawnNamed: Story = {
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+    advance: {
+      label: "Next request",
+      run: () => undefined,
+      nextTitle: "Which handouts need printing?",
+    },
   },
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
     await expect(
-      await canvas.findByText(
-        (_content, element) =>
-          element?.getAttribute("role") === "status" &&
-          /Harbor withdrew this question\./i.test(element.textContent),
-      ),
+      await canvas.findByRole("heading", {
+        name: "Harbor took this request back",
+      }),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
@@ -520,13 +528,34 @@ export const ClosedWithdrawnNamedPhone: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, true);
     await expect(
-      await canvas.findByText(
-        (_content, element) =>
-          element?.getAttribute("role") === "status" &&
-          /Harbor withdrew this question\./i.test(element.textContent),
-      ),
+      await canvas.findByRole("heading", {
+        name: "Harbor took this request back",
+      }),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
+  },
+};
+
+export const ClosedWithdrawnLongLandscape: Story = {
+  name: "Landscape phone · copy a long draft from a withdrawn question",
+  args: { ...ClosedWithdrawnNamed.args, phone: true },
+  globals: { viewport: { value: "phoneLandscape", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    const words = Array.from({ length: 18 }, () => focusedUnsentAnswer).join(
+      "\n\n",
+    );
+    await typeThenClose(canvasElement, true, words);
+    const draft = await canvas.findByText(words, {
+      normalizer: (value) => value,
+    });
+    await expect(draft).toHaveTextContent(words, {
+      normalizeWhitespace: false,
+    });
+    await expect(draft.scrollHeight).toBeGreaterThan(draft.clientHeight);
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Next request" }),
+    ).toBeVisible();
   },
 };
 
@@ -569,6 +598,7 @@ export const ClosedNoAccess: Story = {
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "no-access" },
+    advance: { label: "Back to Inbox", run: () => undefined },
   },
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
