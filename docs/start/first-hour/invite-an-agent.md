@@ -20,16 +20,16 @@ ask for decisions.
 
 2. In the dialog named **Connect** and your tool's name, choose **Copy
    message** (for chat tools, follow the on-screen connector steps instead).
-3. Paste the message into a new chat in your AI tool, and answer if it asks
-   before connecting.
-4. When your browser opens, review what the tool can access and choose
+3. Paste the message into a new chat in your AI tool.
+4. If your AI tool asks before connecting, approve it.
+5. When your browser opens, review what the tool can access and choose
    **Connect** (followed by your tool's name).
 
    ![Browser consent screen showing tool access and
    Connect](../../images/start/invite-an-agent-sign-in.png)
 
-5. Return to your AI tool and finish any prompt it shows until it connects.
-6. If you're in no space yet, answer your agent when it asks what your first
+6. Return to your AI tool and finish any prompt it shows until it connects.
+7. If you're in no space yet, answer your agent when it asks what your first
    space is for and what to call it.
 
 Or open a space yourself (or choose **Create a space** from **My agents**,
