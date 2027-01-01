@@ -1,8 +1,8 @@
 # lorebay-mcp
 
-MCP tools, request cards and Question forms with sealed retries on 2026-07-28,
-authorized namespace addresses and protected resource metadata. Hosts register
-their own tools through `McpTool` and the server builder.
+MCP tools, request cards, Question forms and URL rounds that open a request's
+page, with sealed retries on 2026-07-28, authorized namespace addresses and
+protected resource metadata; Hosts register tools via `McpTool` and the builder.
 
 ## Usage
 

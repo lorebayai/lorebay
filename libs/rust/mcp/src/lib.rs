@@ -24,6 +24,7 @@ use serde::Serialize;
 use serde_json::{Value, json, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
+use uuid::Uuid;
 
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
@@ -588,7 +589,7 @@ impl McpServer {
         }
         if request.request_state.is_some() || request.input_responses.is_some() {
             return self
-                .retry_selected(caller, &request, (target, session))
+                .retry_selected(caller, &request, (target, session, shows))
                 .await;
         }
         if read_mode == ReadMode::Ordinary
@@ -608,24 +609,24 @@ impl McpServer {
             None
         };
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
-        let mut result = self
+        let mut selected = self
             .run_selected(tool, caller, request, (target, offer_hint, read_mode))
             .await;
-        if let Ok(result) = &mut result {
+        if let Ok((result, _)) = &mut selected {
             if session.is_none() && origin == ToolOrigin::ServerBuiltIn {
                 omit_answer_session(result);
             }
             say_ids(result, &name, session.as_deref(), caller);
         }
-        let result = match result {
-            Ok(result) => match notice {
-                Some(notice) => Ok(with_departure_notice(result, notice)),
-                None => Ok(result),
+        let result = match selected {
+            Ok((result, raised)) => match notice {
+                Some(notice) => Ok((with_departure_notice(result, notice), raised)),
+                None => Ok((result, raised)),
             },
             Err(mut error) => match notice.or_else(|| error.take_notice()) {
                 Some(notice) if error.repeats_notice(&notice) => Err(error),
                 Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
-                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
+                Some(notice) => Ok((with_departure_notice(error.into_result(), notice), None)),
                 None => Err(error),
             },
         }?;
@@ -636,9 +637,9 @@ impl McpServer {
         &self,
         caller: &Caller,
         request: &CallToolRequestParams,
-        (target, session): (&mut Option<catalog::OwnedCallTarget>, Option<&str>),
+        (target, session, shows): (&mut Option<catalog::OwnedCallTarget>, Option<&str>, Shows),
     ) -> Result<CallToolResponse, ToolError> {
-        let mut response = request_forms::retry(&self.state, caller, request).await?;
+        let mut response = request_forms::retry(&self.state, caller, request, shows).await?;
         if let CallToolResponse::Complete(result) = &mut response {
             if target.is_none()
                 && let Some(space) = result
@@ -811,7 +812,7 @@ impl McpServer {
             Option<&TaskPluginOfferHint>,
             ReadMode,
         ),
-    ) -> Result<CallToolResult, ToolError> {
+    ) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
                 let resolved_space = self
@@ -856,7 +857,7 @@ impl McpServer {
                 let arguments = Value::Object(values);
                 (host.handler)(caller.clone(), arguments)
                     .await
-                    .map(CallToolResult::structured)
+                    .map(|result| (CallToolResult::structured(result), None))
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
         }

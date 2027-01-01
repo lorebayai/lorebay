@@ -149,14 +149,17 @@ pub async fn propose_goal_change(
         write.state().settings().core.texts.reason,
     )?;
     let result = proposed_draft(write, caller, (&space, &row), &mut input).await?;
-    super::change_proposal::open(write, caller, (&space, &row), (&input, result, None)).await?;
-    render(
+    let request_id =
+        super::change_proposal::open(write, caller, (&space, &row), (&input, result, None)).await?;
+    let mut goal = render(
         (write.transaction(), write.state(), caller),
         row,
         &space,
         None,
     )
-    .await
+    .await?;
+    goal.raised_request = Some(request_id);
+    Ok(goal)
 }
 
 impl ProposedGoalFields {
