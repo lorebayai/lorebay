@@ -566,7 +566,11 @@
 }
 
 .endPane[data-phone-end][data-request-end="outcome"] {
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
+}
+
+.endFooter .subdued {
+  margin-block: 0;
 }
 
 .endPane[data-request-end="closed"]:not([data-phone-end]) .nextButton {
@@ -610,5 +614,9 @@
 
   .endPane[data-phone-end][data-request-end="closed"] .endSummary {
     gap: var(--space-2xs);
+  }
+
+  .endPane[data-phone-end] .endSummary > .subdued {
+    margin-block: 0;
   }
 }

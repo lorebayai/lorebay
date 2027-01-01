@@ -13,7 +13,7 @@ import type {
 } from "../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
-import type { ClosedQuestion } from "../views/spaces/requests/request";
+import type { ClosedQuestion, Outcome } from "../views/spaces/requests/request";
 import { useStoryRevision } from "./story-revision";
 import { SampleAppFrame } from "./frame-search";
 import { sampleCounts, sampleNavigation, sharedFrame } from "./frame";
@@ -95,6 +95,7 @@ export type InboxStatesStoryProps = {
   staleAddress?: boolean;
   /** Closes the first question once the story types an answer. */
   closeFirstQuestion?: ClosedQuestion;
+  closedOutcome?: Outcome;
 };
 
 const firstPage = 4;
@@ -149,6 +150,7 @@ export function InboxStatesStory({
   takeBackEnds,
   staleAddress,
   closeFirstQuestion,
+  closedOutcome,
 }: InboxStatesStoryProps) {
   const revised = useStoryRevision();
   const [tab, setTab] = useState(initialTab);
@@ -304,7 +306,11 @@ export function InboxStatesStory({
           }),
         )}
         resolved={[]}
-        outcomes={{}}
+        outcomes={
+          closedState && closedOutcome
+            ? { [closedState.id]: closedOutcome }
+            : {}
+        }
         heldPicks={{}}
         recentOutcomes={new Set()}
         settledChanges={{}}

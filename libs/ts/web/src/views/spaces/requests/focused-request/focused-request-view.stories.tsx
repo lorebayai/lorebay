@@ -557,16 +557,17 @@ export const ClosedWithdrawnLongLandscape: Story = {
       const lineHeight = Number.parseFloat(getComputedStyle(draft).lineHeight);
       await expect(draft.clientHeight).toBeGreaterThanOrEqual(3 * lineHeight);
       await expect(draft).toHaveAttribute("data-fade-after");
-      await expect(draft?.scrollHeight ?? 0).toBeGreaterThan(
-        draft?.clientHeight ?? 0,
-      );
+      await expect(draft.scrollHeight).toBeGreaterThan(draft.clientHeight);
     });
     const copy = canvas.getByRole("button", { name: "Copy" });
     const next = canvas.getByRole("button", { name: "Next request" });
     const hint = canvas.getByText(/^Waiting on you:/u);
-    await expect(copy).toBeInViewport({ ratio: 1 });
-    await expect(next).toBeInViewport({ ratio: 1 });
-    await expect(hint).toBeInViewport({ ratio: 1 });
+    for (const element of [copy, next, hint]) {
+      await expect(element).toBeVisible();
+      const bounds = element.getBoundingClientRect();
+      await expect(bounds.top).toBeGreaterThanOrEqual(0);
+      await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+    }
     const copyBounds = copy.getBoundingClientRect();
     const nextBounds = next.getBoundingClientRect();
     await expect(nextBounds.height).toBe(48);

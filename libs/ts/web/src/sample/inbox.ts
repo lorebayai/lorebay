@@ -1638,7 +1638,7 @@ const decisionStories = {
   "approval-declined": {
     base: "decision",
     outcome: {
-      ...decisionFixture("Declined", "$1,240.00"),
+      ...decisionFixture("Declined", "Confirm the revised quote first."),
       byReader: true,
       when: "10:42 AM",
     },

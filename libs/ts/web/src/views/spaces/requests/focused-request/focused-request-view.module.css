@@ -313,3 +313,17 @@ a.backLink,
   flex: 1 1 0;
   max-block-size: 100%;
 }
+
+.page[data-phone]:has([data-request-end="outcome"]) {
+  padding-inline: 0;
+  background: var(--color-surface-raised);
+}
+
+.page[data-phone]:has([data-request-end="outcome"]) .pageHeader {
+  padding-inline: var(--space-md);
+}
+
+.page[data-phone] .pageCard > section[data-request-end="outcome"] {
+  border: 0;
+  border-radius: 0;
+}

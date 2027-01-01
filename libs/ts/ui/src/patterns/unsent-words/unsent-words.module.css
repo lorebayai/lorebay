@@ -56,6 +56,11 @@
   }
 
   .root[data-phone] .text[data-scrollable] {
-    max-block-size: 5lh;
+    max-block-size: 5.5lh;
+  }
+
+  .root[data-phone] .text[data-fade-after] {
+    --fade-after: var(--space-md);
+    --fade-after-edge: var(--space-2xs);
   }
 }

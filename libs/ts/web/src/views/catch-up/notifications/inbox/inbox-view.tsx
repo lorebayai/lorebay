@@ -243,7 +243,6 @@ function InboxFrame({
     | "onInboxNavigate"
     | "phoneWorkspaceFooter"
     | "phoneHeaderEnd"
-    | "phonePage"
     | "title"
   >
 >) {
@@ -962,12 +961,11 @@ function InboxContent(projection: InboxViewProps) {
     (open ? activities : allRows).find(({ id }) => id === selectedId) ??
     focused ??
     (open && addressed?.id === selectedId ? addressed : undefined);
+  const allRecord = keptActivity ?? allRows[0];
   const activeAll =
-    !view.linkedClosed &&
-    !paneDismissed &&
-    (keptActivity || allRows.length || (phone && open))
-      ? (keptActivity ?? allRows[0])
-      : undefined;
+    view.linkedClosed || allRecord?.id === dismissedPane
+      ? undefined
+      : allRecord;
   const vanished =
     open &&
     selectedId &&
@@ -1168,6 +1166,7 @@ function InboxContent(projection: InboxViewProps) {
   ) {
     advanceAttempt.current = undefined;
     setDismissedPane(undefined);
+    setPhonePosition(undefined);
     endClosed(id);
     view.onSelect({ id, section });
     setOpen(true);
@@ -2064,7 +2063,6 @@ function InboxContent(projection: InboxViewProps) {
     <InboxFrame
       view={view}
       title={undefined}
-      phonePage={phone && centeredEnd ? "full" : undefined}
       onInboxKey={onInboxKey}
       onInboxNavigate={() => {
         setOpen(false);

@@ -1543,7 +1543,12 @@ export function InboxStory({
               Object.entries(previous).filter(([key]) => key !== id),
             ),
           );
-          const outcome = { verb, answer, message: details?.message };
+          const outcome = {
+            verb,
+            answer,
+            message: details?.message,
+            when: request.kind === "Approval" ? "10:42 AM" : undefined,
+          };
           const until = Date.now() + (refusal ? 600 : holdTime);
           setOutcomes((previous) =>
             previous[id]

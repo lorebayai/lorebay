@@ -182,7 +182,7 @@
   }
 
   .paneCard[data-question-sheet]:has(> .topBar) > .paneBody {
-    padding-block-start: var(--space-sm);
+    padding-block-start: var(--space-2xs);
   }
 
   .paneCard[data-question-sheet] > .paneBody:last-child,
@@ -317,8 +317,10 @@
   background: var(--color-surface);
 }
 
-.phoneDecision:has([data-request-end="outcome"]) {
-  background: var(--color-surface);
+.phoneDecision:has([data-request-end="outcome"]),
+.phonePaneBody .paneCard[data-request-end="outcome"],
+.paneCard[data-phone-end][data-request-end="outcome"] > .decisionFoot {
+  background: var(--color-surface-raised);
 }
 
 .phonePaneBody .paneCard .decisionFoot {

@@ -214,6 +214,46 @@ export const ClosedWithdrawnInInboxPhone: Story = {
   },
 };
 
+export const ClosedDecidedInInbox: Story = {
+  name: "Question closed while open in Inbox · answered in chat",
+  args: {
+    closeFirstQuestion: { reason: "decided" },
+    closedOutcome: {
+      verb: "Answered",
+      answer: "Use the Rule as written",
+      actor: "Priya Nair",
+      byReader: false,
+      channel: "In chat at 10:24 AM",
+    },
+  },
+  async play({ canvasElement }) {
+    await typeInInboxThenClose(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByRole("heading", { name: "Priya Nair answered this" }),
+    ).toBeVisible();
+    await expect(body.getByText("Use the Rule as written")).toBeVisible();
+    await expect(body.getByText("In chat at 10:24 AM")).toBeVisible();
+  },
+};
+
+export const ClosedDecidedInInboxPhone: Story = {
+  name: "Question closed while open in Inbox · answered in chat · phone",
+  ...onPhone(ClosedDecidedInInbox),
+  async play({ canvasElement }) {
+    await typeInInboxThenClose(canvasElement, true);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByRole("heading", { name: "Priya Nair answered this" }),
+    ).toBeVisible();
+    await expect(body.queryByRole("button", { name: "Search" })).toBeNull();
+    await expect(
+      body.getByRole("button", { name: "More actions" }),
+    ).toBeVisible();
+    await expect(body.getByText("Use the Rule as written")).toBeVisible();
+  },
+};
+
 export const ClosedNoAccessInInbox: Story = {
   name: "Question closed while open in Inbox · access refused",
   args: {

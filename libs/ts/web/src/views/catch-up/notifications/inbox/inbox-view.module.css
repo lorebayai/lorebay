@@ -848,6 +848,10 @@
   padding-block-end: 0;
 }
 
+:global([data-page-frame]):has(.endBar[data-phone-header]) > header {
+  display: none;
+}
+
 .page[data-phone] .centeredEnd {
   flex: 1;
   min-block-size: 0;
