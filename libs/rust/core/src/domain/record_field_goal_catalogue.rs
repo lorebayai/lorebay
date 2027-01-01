@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, bail, ensure};
-use sea_orm::sea_query::{Expr, ExprTrait, Iden, Query, SelectStatement, UpdateStatement};
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Iden, Query, UpdateStatement};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    QueryResult, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1281,79 +1283,168 @@ pub(super) async fn apply_composite_key_rows(
     text: &str,
 ) -> Result<()> {
     use FieldColumn as C;
-    for key in &rows.keys {
-        if let Some(target) = &rows.target {
-            let mut query = select(rows.table, tenant);
-            filter_by_key(&mut query, key);
-            let Some(row) = tx.query_one(&query).await? else {
-                continue;
-            };
-            let Some(val) = row.try_get::<Option<Value>>("", &rows.column.to_string())? else {
-                continue;
-            };
-            let Some(next) = rewrite_json_target(val, target, text)? else {
-                continue;
-            };
-            let mut update = Query::update();
-            update
-                .table(rows.table)
-                .value(rows.column, next)
-                .and_where(Expr::col(C::TenantId).eq(tenant));
-            filter_update_by_key(&mut update, key);
-            tx.execute(&update).await?;
-        } else {
-            let mut update = Query::update();
-            update
-                .table(rows.table)
-                .value(rows.column, text)
-                .and_where(Expr::col(C::TenantId).eq(tenant))
-                .and_where(Expr::col(rows.column).is_not_null())
-                .and_where(Expr::col(rows.column).ne(""));
-            filter_update_by_key(&mut update, key);
-            tx.execute(&update).await?;
-        }
+    if rows.keys.is_empty() {
+        return Ok(());
+    }
+    let cond = composite_keys_condition(&rows.keys);
+    let Some(target) = &rows.target else {
+        let mut update = Query::update();
+        update
+            .table(rows.table)
+            .value(rows.column, text)
+            .and_where(Expr::col(C::TenantId).eq(tenant))
+            .and_where(Expr::col(rows.column).is_not_null())
+            .and_where(Expr::col(rows.column).ne(""))
+            .cond_where(cond);
+        tx.execute(&update).await?;
+        return Ok(());
+    };
+    let mut query = select(rows.table, tenant);
+    query.cond_where(cond);
+    // Each row holds a distinct JSON payload; update modified rows individually after the bulk select.
+    for row in tx.query_all(&query).await? {
+        let key = row_key_from_result(rows.table, &row)?;
+        let Some(val) = row.try_get::<Option<Value>>("", &rows.column.to_string())? else {
+            continue;
+        };
+        let Some(next) = rewrite_json_target(val, target, text)? else {
+            continue;
+        };
+        let mut update = Query::update();
+        update
+            .table(rows.table)
+            .value(rows.column, next)
+            .and_where(Expr::col(C::TenantId).eq(tenant));
+        filter_update_by_key(&mut update, &key);
+        tx.execute(&update).await?;
     }
     Ok(())
 }
 
-fn filter_by_key(query: &mut SelectStatement, key: &RowKey) {
+fn grouped_in<K: Ord, V: Into<sea_orm::Value>>(
+    groups: BTreeMap<K, Vec<V>>,
+    col: FieldColumn,
+    prefix: impl Fn(&K) -> Condition,
+) -> Condition {
+    let mut any = Condition::any();
+    for (key, vals) in groups {
+        any = any.add(prefix(&key).add(Expr::col(col).is_in(vals)));
+    }
+    any
+}
+
+fn composite_keys_condition(keys: &[RowKey]) -> Condition {
     use FieldColumn as C;
-    match key {
-        RowKey::GoalTermCheck {
-            goal_id,
-            version,
-            check_id,
-        } => {
-            query
-                .and_where(Expr::col(C::GoalId).eq(*goal_id))
-                .and_where(Expr::col(C::Version).eq(*version))
-                .and_where(Expr::col(C::CheckId).eq(*check_id));
+    match keys.first() {
+        Some(RowKey::GoalTermCheck { .. }) => {
+            let mut groups: BTreeMap<(Uuid, Uuid), Vec<i64>> = BTreeMap::new();
+            for key in keys {
+                if let RowKey::GoalTermCheck {
+                    goal_id,
+                    version,
+                    check_id,
+                } = key
+                {
+                    groups
+                        .entry((*goal_id, *check_id))
+                        .or_default()
+                        .push(*version);
+                }
+            }
+            grouped_in(groups, C::Version, |(goal_id, check_id)| {
+                Condition::all()
+                    .add(Expr::col(C::GoalId).eq(*goal_id))
+                    .add(Expr::col(C::CheckId).eq(*check_id))
+            })
         }
-        RowKey::PlanItem { plan_id, task_id } => {
-            query
-                .and_where(Expr::col(C::PlanId).eq(*plan_id))
-                .and_where(Expr::col(C::TaskId).eq(*task_id));
+        Some(RowKey::ProposalVersion { .. }) => {
+            let mut groups: BTreeMap<Uuid, Vec<i64>> = BTreeMap::new();
+            for key in keys {
+                if let RowKey::ProposalVersion {
+                    request_id,
+                    version,
+                } = key
+                {
+                    groups.entry(*request_id).or_default().push(*version);
+                }
+            }
+            grouped_in(groups, C::Version, |request_id| {
+                Condition::all().add(Expr::col(C::RequestId).eq(*request_id))
+            })
         }
-        RowKey::PlanMilestone { plan_id, number } => {
-            query
-                .and_where(Expr::col(C::PlanId).eq(*plan_id))
-                .and_where(Expr::col(C::Number).eq(*number));
+        _ => composite_plan_or_round_condition(keys),
+    }
+}
+
+fn composite_plan_or_round_condition(keys: &[RowKey]) -> Condition {
+    use FieldColumn as C;
+    match keys.first() {
+        Some(RowKey::PlanItem { .. }) => {
+            let mut groups: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+            for key in keys {
+                if let RowKey::PlanItem { plan_id, task_id } = key {
+                    groups.entry(*task_id).or_default().push(*plan_id);
+                }
+            }
+            grouped_in(groups, C::PlanId, |task_id| {
+                Condition::all().add(Expr::col(C::TaskId).eq(*task_id))
+            })
         }
-        RowKey::ProposalVersion {
-            request_id,
-            version,
-        } => {
-            query
-                .and_where(Expr::col(C::RequestId).eq(*request_id))
-                .and_where(Expr::col(C::Version).eq(*version));
+        Some(RowKey::PlanMilestone { .. }) => {
+            let mut groups: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
+            for key in keys {
+                if let RowKey::PlanMilestone { plan_id, number } = key {
+                    groups.entry(*number).or_default().push(*plan_id);
+                }
+            }
+            grouped_in(groups, C::PlanId, |number| {
+                Condition::all().add(Expr::col(C::Number).eq(*number))
+            })
         }
-        RowKey::RoundDecision { round_id, position }
-        | RowKey::RoundFound { round_id, position } => {
-            query
-                .and_where(Expr::col(C::RoundId).eq(*round_id))
-                .and_where(Expr::col(C::Position).eq(*position));
+        _ => {
+            let mut groups: BTreeMap<Uuid, Vec<i32>> = BTreeMap::new();
+            for key in keys {
+                if let RowKey::RoundDecision { round_id, position }
+                | RowKey::RoundFound { round_id, position } = key
+                {
+                    groups.entry(*round_id).or_default().push(*position);
+                }
+            }
+            grouped_in(groups, C::Position, |round_id| {
+                Condition::all().add(Expr::col(C::RoundId).eq(*round_id))
+            })
         }
     }
+}
+
+fn row_key_from_result(table: FieldTable, row: &QueryResult) -> Result<RowKey> {
+    Ok(match table {
+        FieldTable::GoalTermCheck => RowKey::GoalTermCheck {
+            goal_id: row.try_get("", "goal_id")?,
+            version: row.try_get("", "version")?,
+            check_id: row.try_get("", "check_id")?,
+        },
+        FieldTable::GoalPlanItem => RowKey::PlanItem {
+            plan_id: row.try_get("", "plan_id")?,
+            task_id: row.try_get("", "task_id")?,
+        },
+        FieldTable::GoalPlanMilestone => RowKey::PlanMilestone {
+            plan_id: row.try_get("", "plan_id")?,
+            number: row.try_get("", "number")?,
+        },
+        FieldTable::GoalProposalVersion => RowKey::ProposalVersion {
+            request_id: row.try_get("", "request_id")?,
+            version: row.try_get("", "version")?,
+        },
+        FieldTable::GoalRoundDecision => RowKey::RoundDecision {
+            round_id: row.try_get("", "round_id")?,
+            position: row.try_get("", "position")?,
+        },
+        _ => RowKey::RoundFound {
+            round_id: row.try_get("", "round_id")?,
+            position: row.try_get("", "position")?,
+        },
+    })
 }
 
 fn filter_update_by_key(query: &mut UpdateStatement, key: &RowKey) {
