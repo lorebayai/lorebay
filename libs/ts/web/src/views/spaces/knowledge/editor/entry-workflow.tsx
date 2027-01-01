@@ -363,6 +363,10 @@ export function EntryHistory({
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
   const current = versions.find(({ n }) => n === currentVersion);
+  const phoneRemovalVersion =
+    phone && entry.removed && current?.kind === "removed"
+      ? current.n
+      : undefined;
   const isNow = Boolean(chosen && current && chosen.n === current.n);
   const canCompareNow = Boolean(
     chosen &&
@@ -442,7 +446,12 @@ export function EntryHistory({
               <VisuallyHidden>
                 {t("web.library.history.versionShort", { version: item.n })}
               </VisuallyHidden>
-              {status && <span className={css.versionStatus}>{status}</span>}
+              {status &&
+                (item.n === phoneRemovalVersion ? (
+                  <VisuallyHidden>{status}</VisuallyHidden>
+                ) : (
+                  <span className={css.versionStatus}>{status}</span>
+                ))}
               {!phone && (
                 <span className={css.versionActor}>
                   {renderRowAvatar(item)}
@@ -522,7 +531,6 @@ export function EntryHistory({
         className={css.page}
         data-workflow="history"
         data-phone=""
-        data-phone-header=""
         data-step="list"
       >
         <Cover
@@ -547,7 +555,6 @@ export function EntryHistory({
       className={css.page}
       data-workflow="history"
       data-phone={phone || undefined}
-      data-phone-header={(phone && Boolean(chosen)) || undefined}
       data-step={phone ? "detail" : undefined}
     >
       {!phone && (
@@ -661,15 +668,17 @@ export function EntryHistory({
             })}
           >
             <div className={css.historyMain}>
-              <div className={css.versionByline}>
-                <div className={css.versionIdentity}>
-                  {renderBylineAvatar(chosen)}
-                  <div>
-                    <strong>{chosen.person}</strong>
-                    <p>{versionWords(t, chosen)}</p>
+              {chosen.n !== phoneRemovalVersion && (
+                <div className={css.versionByline}>
+                  <div className={css.versionIdentity}>
+                    {renderBylineAvatar(chosen)}
+                    <div>
+                      <strong>{chosen.person}</strong>
+                      <p>{versionWords(t, chosen)}</p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               {copiedLink && (
                 <>
                   <Notice
