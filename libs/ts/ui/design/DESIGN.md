@@ -1960,8 +1960,7 @@ here.
   the 372px question with a 32px gap. Give the preview a soft shadow and
   light paper, dimmed in dark mode. Markdown and single-page documents show
   at their natural height. On a phone, give the preview a 16px top and side
-  inset above a question sheet that hugs its content at the bottom. The
-  decision screen keeps the question in view while reading a long file.
+  inset above a question sheet that hugs its content at the bottom.
 - **Password step.** Keep the question and losses in place and add the
   56px field to their card. “Forgot it?” goes above the field at its end.
   “Use Google instead” goes underneath for a person who signs in that way.
