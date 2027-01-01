@@ -26,8 +26,9 @@ reuse it.
    Publish](../../images/use/knowledge-new-entry.png)
 
 5. Choose **Publish** (**Send for approval** if you're a Contributor), then
-   confirm **Publish** in **Publish this change?** or **Ask for approval**. A
-   Contributor's entry waits on **Review** until an Owner or Admin approves it.
+   confirm with **Publish** (or **Ask for approval**). A Contributor's entry
+   waits on **Review** until another Owner, Admin, or Contributor in the space
+   approves it.
 
 ## What you see now
 
