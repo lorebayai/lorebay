@@ -54,10 +54,6 @@ export const docShots: readonly DocShot[] = [
     file: "use/goals-new-goal.png",
   },
   {
-    story: "spaces-goals-goal-page--new",
-    file: "use/goals-page.png",
-  },
-  {
     story: "spaces-tasks-task-page-task-record--delivered-verdict",
     file: "use/tasks-review.png",
   },
