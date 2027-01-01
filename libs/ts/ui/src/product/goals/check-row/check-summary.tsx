@@ -57,7 +57,7 @@ export function CheckProgress({
         max={Math.max(1, total)}
         value={done}
         aria-labelledby={labelId}
-        getValueLabel={() => count}
+        aria-valuetext={count}
       >
         <MeterTrack>
           <MeterIndicator />

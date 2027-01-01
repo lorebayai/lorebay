@@ -1,5 +1,6 @@
 .list {
   display: grid;
+  container: steps / inline-size;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -15,6 +16,12 @@
   align-items: baseline;
   min-inline-size: 0;
   padding-block: var(--space-md);
+}
+
+@container steps (width <= 14rem) {
+  .step {
+    grid-template-columns: minmax(1ch, max-content) minmax(0, 1fr);
+  }
 }
 
 .step + .step {

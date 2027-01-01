@@ -115,6 +115,23 @@ export const storyDecision = {
   },
 } as const;
 
+const printContract = {
+  heading: "Print contract",
+  organization: `${world.org.name} and ${payment.payment.payee}`,
+  blocks: [
+    {
+      id: "work",
+      kind: "text",
+      text: "2,000 printed leaflets, delivered by December 8.",
+    },
+    {
+      id: "price",
+      kind: "text",
+      text: `${dollars.format(payment.payment.amount)}, payable within 14 days.`,
+    },
+  ],
+} as const;
+
 export const storyDecisionFiles = {
   policy: {
     file: {
@@ -149,24 +166,7 @@ When one item is wrong, refund that item and keep the rest of the order.`,
     },
     content: {
       kind: "pdf",
-      pages: [
-        {
-          heading: "Print contract",
-          organization: `${world.org.name} and ${payment.payment.payee}`,
-          blocks: [
-            {
-              id: "work",
-              kind: "text",
-              text: "2,000 printed leaflets, delivered by December 8.",
-            },
-            {
-              id: "price",
-              kind: "text",
-              text: `${dollars.format(payment.payment.amount)}, payable within 14 days.`,
-            },
-          ],
-        },
-      ],
+      pages: [printContract],
     },
   },
 } satisfies Record<
@@ -222,7 +222,37 @@ has the reference.`,
     content: {
       kind: "pdf",
       pages: [
-        ...storyDecisionFiles.invoice.content.pages,
+        {
+          ...printContract,
+          blocks: [
+            ...printContract.blocks,
+            {
+              id: "paper",
+              kind: "text",
+              text: "Print both sides on 170 gsm matte paper. Use the approved two-color artwork and trim it to A5.",
+            },
+            {
+              id: "approve-proof",
+              kind: "text",
+              text: "Send a printed proof to the buyer before the full run. The buyer will confirm artwork and quantities by November 30.",
+            },
+            {
+              id: "packing",
+              kind: "text",
+              text: "Pack the leaflets in marked bundles of 100. Include one sample and the proof with the first carton.",
+            },
+            {
+              id: "delivery",
+              kind: "text",
+              text: "Deliver to the receiving desk by 3 p.m. on December 8. Ask the receiving team to sign for the number of cartons.",
+            },
+            {
+              id: "record",
+              kind: "text",
+              text: "Send the signed receipt with the invoice. The buyer will check the receipt against the original order before paying.",
+            },
+          ],
+        },
         {
           heading: "Proof and delivery",
           blocks: [
