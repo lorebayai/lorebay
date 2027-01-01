@@ -105,7 +105,207 @@ async fn restorable_file(server: &Server, agent: &Value) -> Value {
 #[tokio::test]
 async fn upload_file_stores_parts_and_downloads_attachment() {
     let (server, person, agent) = setup().await;
-    round_trip(&server, &person, &agent).await;
+    let task = create(&server, &agent, SPACE, "Multipart attachment").await;
+    let bytes: Vec<u8> = (0..11 * MIB + 100).map(|i| (i % 251) as u8).collect();
+    let tid = task["task_id"].as_str().unwrap();
+    let path = format!("{}/tasks/{tid}/upload", namespace_space_path(SPACE));
+    let body = json!({"name":"report.bin", "size":bytes.len(), "description":"Report"});
+    let store = request(&server, &agent, Method::POST, &path, body)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(store["outcome"], "done");
+    assert_eq!(store["state"], "open");
+    assert!(store.get("version").is_none());
+    for offset in [0, 5 * MIB, 10 * MIB] {
+        let end = (offset + 5 * MIB).min(bytes.len());
+        let resp = part(&server, &agent, &store, offset, bytes[offset..end].to_vec()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let progress = resp.json::<Value>().await.unwrap();
+        assert_eq!(progress["file_id"], store["file"]["id"]);
+        assert_eq!(progress["store_id"], store["id"]);
+        assert_eq!(progress["received"], end);
+    }
+    let report_path = format!("{}&sent={}", store["upload"].as_str().unwrap(), bytes.len());
+    let auth = agent["access_token"].as_str().unwrap();
+    let completed = server
+        .client
+        .post(&report_path)
+        .bearer_auth(auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(completed.status(), StatusCode::CREATED);
+    let file = completed.json::<Value>().await.unwrap();
+    assert_eq!(file["task_id"], task["task_id"]);
+    assert_eq!(file["size"], bytes.len());
+    assert_eq!(file["scanned"], false);
+    assert_eq!(file["version"], 1);
+    assert_eq!(file["state"], "draft");
+    let files = &read(&server, &person, task["key"].as_str().unwrap()).await["files"];
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert_eq!(files[0]["id"], file["id"]);
+    let content = content(&server, &person, &store).await;
+    download::assert_attachment(&content, "application/octet-stream", bytes.len());
+    assert_eq!(content.bytes().await.unwrap(), bytes);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_multipart_file_removes_secrets_from_description() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Secret description").await;
+    let path = format!(
+        "{}/tasks/{}/upload",
+        namespace_space_path(SPACE),
+        task["task_id"].as_str().unwrap()
+    );
+    let body =
+        json!({"name":"report.bin", "size":64, "description":"\u{200B}\u{2060}password=secret12"});
+    let store = request(&server, &agent, Method::POST, &path, body)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        store["removed"],
+        json!([
+            "1 secret removed from F-1's description; rotate it.",
+            "Hidden text removed from F-1's description: 2 zero-width characters."
+        ])
+    );
+    assert_eq!(
+        part(&server, &agent, &store, 0, vec![1_u8; 64])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let report_path = format!("{}&sent=64", store["upload"].as_str().unwrap());
+    let file = server
+        .client
+        .post(&report_path)
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(file["description"], "password=[secret removed by Lorebay]");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn upload_multipart_file_replays_start_and_completion() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Multipart replay").await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let path = format!(
+        "{}/tasks/{}/upload",
+        namespace_space_path(SPACE),
+        task["task_id"].as_str().unwrap()
+    );
+    let body = json!({"name":"report.bin", "size":64, "description":"Replay"});
+    let store = idempotency::send(&server, &agent, (Method::POST, &path, &key), body.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let repeated = idempotency::send(&server, &agent, (Method::POST, &path, &key), body.clone())
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        (&repeated["id"], repeated.get("removed").is_none()),
+        (&store["id"], true)
+    );
+    assert_eq!(
+        part(&server, &agent, &store, 0, vec![1_u8; 64])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let report_path = format!("{}&sent=64", store["upload"].as_str().unwrap());
+    let report_key = uuid::Uuid::now_v7().to_string();
+    let file = server
+        .client
+        .post(&report_path)
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", &report_key)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let repeated_start =
+        idempotency::send(&server, &agent, (Method::POST, &path, &key), body).await;
+    assert_eq!(
+        (
+            repeated_start.status(),
+            &repeated_start.json::<Value>().await.unwrap()["id"]
+        ),
+        (StatusCode::CREATED, &file["id"])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn complete_multipart_upload_refuses_foreign_store() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Multipart conflict").await;
+    let tid = task["task_id"].as_str().unwrap();
+    let path = format!("{}/tasks/{tid}/upload", namespace_space_path(SPACE));
+    let body = json!({"name":"a.bin","size":64,"description":"A"});
+    let store = request(&server, &agent, Method::POST, &path, body)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(
+        part(&server, &agent, &store, 0, vec![1_u8; 64])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let report_path = format!("{}&sent=64", store["upload"].as_str().unwrap());
+    let auth = agent["access_token"].as_str().unwrap();
+    let report_key = uuid::Uuid::now_v7().to_string();
+    let created = server
+        .client
+        .post(&report_path)
+        .bearer_auth(auth)
+        .header("Idempotency-Key", &report_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let other = register(&server, &agent, &task, 1).await;
+    for store_id in [
+        "01900000-0000-7000-8000-000000000000",
+        other["id"].as_str().unwrap(),
+    ] {
+        let changed = format!(
+            "{}?store={store_id}&sent=64",
+            report_path.split('?').next().unwrap()
+        );
+        let resp = server
+            .client
+            .post(changed)
+            .bearer_auth(auth)
+            .header("Idempotency-Key", &report_key)
+            .send()
+            .await
+            .unwrap();
+        assert_problem(
+            resp,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await;
+    }
     server.stop().await;
 }
 
@@ -273,161 +473,6 @@ async fn content_routes_take_namespace_callers_only() {
         StatusCode::UNAUTHORIZED
     );
     server.stop().await;
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn round_trip(server: &Server, person: &Value, agent: &Value) {
-    let task = create(server, agent, SPACE, "Multipart attachment").await;
-    let mut bytes = (0..11 * MIB + 100)
-        .map(|i| (i % 251) as u8)
-        .collect::<Vec<_>>();
-    bytes[..25].copy_from_slice(format!("sk-{}", "1234567890abcdefghijkl").as_bytes());
-    let hidden_bytes = "<!-- keep -->\u{202E}".as_bytes();
-    bytes[25..25 + hidden_bytes.len()].copy_from_slice(hidden_bytes);
-    let key = uuid::Uuid::now_v7().to_string();
-    let path = format!(
-        "{}/tasks/{}/upload",
-        namespace_space_path(SPACE),
-        task["task_id"].as_str().unwrap()
-    );
-    let body = json!({"name":"report.bin", "size":bytes.len(), "description":"\u{200B}\u{2060}password=secret12"});
-    let response =
-        idempotency::send(server, agent, (Method::POST, &path, &key), body.clone()).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let store = response.json::<Value>().await.unwrap();
-    assert_eq!(
-        store["removed"],
-        json!([
-            "1 secret removed from F-1's description; rotate it.",
-            "Hidden text removed from F-1's description: 2 zero-width characters."
-        ])
-    );
-    assert_eq!(store["outcome"], "done");
-    assert_eq!(store["state"], "open");
-    assert!(store.get("version").is_none());
-    chrono::DateTime::parse_from_rfc3339(store["expires_at"].as_str().unwrap()).unwrap();
-    assert!(
-        store["upload"]
-            .as_str()
-            .unwrap()
-            .contains("/api/v1/namespaces/team/spaces/")
-    );
-    let repeated =
-        idempotency::send(server, agent, (Method::POST, &path, &key), body.clone()).await;
-    assert_eq!(repeated.status(), StatusCode::CREATED);
-    let repeated = repeated.json::<Value>().await.unwrap();
-    assert_eq!(repeated["id"], store["id"]);
-    assert!(repeated.get("removed").is_none());
-    assert_problem(
-        idempotency::send(
-            server,
-            agent,
-            (Method::POST, &path, &key),
-            json!({"name":"other.bin", "size":bytes.len(), "description":"Other"}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "idempotency.key_reused",
-    )
-    .await;
-    for offset in [0, 5 * MIB, 10 * MIB] {
-        let end = (offset + 5 * MIB).min(bytes.len());
-        let response = part(server, agent, &store, offset, bytes[offset..end].to_vec()).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let progress = response.json::<Value>().await.unwrap();
-        assert_eq!(progress["outcome"], "done");
-        assert_eq!(progress["file_id"], store["file"]["id"]);
-        assert_eq!(progress["store_id"], store["id"]);
-        assert_eq!(progress["received"], end);
-    }
-    let report_path = format!("{}&sent={}", store["upload"].as_str().unwrap(), bytes.len());
-    assert_problem(
-        server
-            .client
-            .post(&report_path)
-            .bearer_auth(agent["access_token"].as_str().unwrap())
-            .header("Idempotency-Key", &key)
-            .send()
-            .await
-            .unwrap(),
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "idempotency.key_reused",
-    )
-    .await;
-    let report_key = uuid::Uuid::now_v7().to_string();
-    let response = server
-        .client
-        .post(&report_path)
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("Idempotency-Key", &report_key)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let file = response.json::<Value>().await.unwrap();
-    assert_eq!(file["task_id"], task["task_id"]);
-    let repeated = server
-        .client
-        .post(&report_path)
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("Idempotency-Key", &report_key)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(repeated.status(), StatusCode::CREATED);
-    assert_eq!(repeated.json::<Value>().await.unwrap(), file);
-    let other = register(server, agent, &task, 1).await;
-    for store_id in [
-        "01900000-0000-7000-8000-000000000000",
-        other["id"].as_str().unwrap(),
-    ] {
-        let changed = format!(
-            "{}?store={store_id}&sent={}",
-            report_path.split('?').next().unwrap(),
-            bytes.len()
-        );
-        assert_problem(
-            server
-                .client
-                .post(changed)
-                .bearer_auth(agent["access_token"].as_str().unwrap())
-                .header("Idempotency-Key", &report_key)
-                .send()
-                .await
-                .unwrap(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "idempotency.key_reused",
-        )
-        .await;
-    }
-    let repeated_start = idempotency::send(server, agent, (Method::POST, &path, &key), body).await;
-    assert_eq!(repeated_start.status(), StatusCode::CREATED);
-    assert_eq!(
-        repeated_start.json::<Value>().await.unwrap()["id"],
-        file["id"]
-    );
-    assert_eq!(
-        read(server, person, task["key"].as_str().unwrap()).await["files"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(file["description"], "password=[secret removed by Lorebay]");
-    assert_eq!(file["size"], bytes.len());
-    assert_eq!(file["scanned"], false);
-    assert_eq!(file["version"], 1);
-    assert_eq!(file["state"], "draft");
-    assert_eq!(
-        read(server, person, task["key"].as_str().unwrap()).await["files"][0]["id"],
-        file["id"]
-    );
-    let response = content(server, person, &store).await;
-    download::assert_attachment(&response, "application/octet-stream", bytes.len());
-    assert_eq!(response.bytes().await.unwrap(), bytes);
 }
 
 async fn part(

@@ -68,7 +68,6 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
         entries[1]
     );
     assert_foreign_left_path(&server, &alice, &browser).await;
-    assert_foreign_file(&server, &alice, &browser).await;
     server.stop().await;
 }
 
@@ -284,69 +283,59 @@ async fn assert_foreign_knowledge_routes(server: &Server, alice: &Value, foreign
     .await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one foreign-namespace file isolation scenario with explicit agent admission"
-)]
-async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
+#[tokio::test]
+async fn foreign_namespace_file_is_hidden_from_other_namespace() {
+    use crate::helpers::{DEVICE_A, create_password_session_ok};
+
+    let release = |c: &mut Value| c["release"]["personal_spaces"] = json!(true);
+    let server = Server::executable_configured(None, release).await;
+    let alice = server.tokens().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let tok = browser["access_token"].as_str().unwrap();
     let client = server.register_client("Personal files").await;
-    let alice_id = server
-        .namespace_id(Some(browser["access_token"].as_str().unwrap()), "alice")
-        .await;
-    let resource = format!("{}/alice/{alice_id}", server.mcp_resource);
-    let code = server
-        .approve_code_for(
-            &client,
-            browser["access_token"].as_str().unwrap(),
-            Some(&resource),
-        )
-        .await;
+    let alice_id = server.namespace_id(Some(tok), "alice").await;
+    internal_record(
+        &server,
+        &browser,
+        Method::POST,
+        "/v1/namespaces/alice/spaces",
+        json!({"name":"Boundary"}),
+    )
+    .await;
+    let res = format!("{}/alice/{alice_id}", server.mcp_resource);
+    let code = server.approve_code_for(&client, tok, Some(&res)).await;
     let agent = server
         .exchange_code(&client, &code)
         .await
         .json::<Value>()
         .await
         .unwrap();
-    join_agent_in_namespace(
-        server,
-        browser,
-        &agent,
-        ("alice", "boundary"),
-        "Personal files",
-    )
-    .await;
+    let ns = ("alice", "boundary");
+    join_agent_in_namespace(&server, &browser, &agent, ns, "Personal files").await;
     let root = "/v1/namespaces/alice/spaces/boundary";
-    let task = body(
-        request(
-            server,
-            &agent,
-            Method::POST,
-            &format!("{root}/tasks"),
-            json!({"title":"Personal file"}),
-        )
-        .await,
-        StatusCode::CREATED,
+    let task_r = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{root}/tasks"),
+        json!({"title":"F"}),
     )
     .await;
-    let task_id = task["task_id"].as_str().unwrap();
-    let file = body(request(server, &agent, Method::POST, &format!("{root}/tasks/{task_id}/upload"), json!({"name":"private.txt","size":1,"description":"Private","content":"x","encoding":"utf-8"})).await, StatusCode::CREATED).await;
-    let id = file["id"].as_str().unwrap();
-    assert_problem(
-        request(
-            server,
-            alice,
-            Method::GET,
-            &format!("/v1/namespaces/team/spaces/boundary/files/{id}"),
-            Value::Null,
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
+    let task = body(task_r, StatusCode::CREATED).await;
+    let upload = format!("{root}/tasks/{}/upload", task["task_id"].as_str().unwrap());
+    let file_json =
+        json!({"name":"p.txt","size":1,"description":"P","content":"x","encoding":"utf-8"});
+    let file_r = request(&server, &agent, Method::POST, &upload, file_json).await;
+    let file = body(file_r, StatusCode::CREATED).await;
+    let foreign = format!(
+        "/v1/namespaces/team/spaces/boundary/files/{}",
+        file["id"].as_str().unwrap()
+    );
+    let denied = request(&server, &alice, Method::GET, &foreign, Value::Null).await;
+    assert_problem(denied, StatusCode::NOT_FOUND, "not_found.generic").await;
     let own = internal_record(
-        server,
-        browser,
+        &server,
+        &browser,
         Method::GET,
         &format!("{root}/files/F-1"),
         Value::Null,
@@ -354,6 +343,7 @@ async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
     .await;
     assert_eq!(own["id"], file["id"]);
     assert_eq!(own["kind"], "plain_text");
+    server.stop().await;
 }
 
 #[tokio::test]

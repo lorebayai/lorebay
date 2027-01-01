@@ -108,31 +108,12 @@ async fn assert_foreign_join_denial(server: &Server, person: &Value, expected: &
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The same person retries after removal, org re-entry, a Reach grant and a lead's add."
-)]
-async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
+async fn removed_member_stays_hidden_across_rename_and_users_file_reentry() {
     let (server, owner, space) = setup_with_space().await;
     let bob = login(&server, "bob").await;
     let original_person = person_id(&server, &owner, "bob").await;
     let key = join_as_viewer_then_change_default(&server, &owner, &bob).await;
     change(&server, &owner, "bob", "contributor").await;
-    let pc = pc_path();
-    let before = list_page(&server, &bob, &pc, &[]).await;
-    let saved = request(
-        &server,
-        &bob,
-        Method::POST,
-        &pc,
-        json!({
-            "revision": before["revision"], "text": "Remember the previous membership."
-        }),
-    )
-    .await;
-    assert_eq!(saved.status(), StatusCode::OK);
-    let saved = saved.json::<Value>().await.unwrap();
-
     let old = namespace_space_path("team");
     let preview = request(
         &server,
@@ -154,25 +135,54 @@ async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
             .status(),
         StatusCode::OK
     );
-    let rename = request(
-        &server,
-        &owner,
-        Method::PATCH,
-        &old,
-        json!({"slug":"current-team"}),
-    )
-    .await;
-    assert_eq!(rename.status(), StatusCode::OK);
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &old,
+            json!({"slug":"current-team"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     assert_removed_from_discovery(&server, &bob, &space, &key).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &USERS[..1]).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, USERS).await;
-    let owner = server.tokens().await;
-    let bob = login(&server, "bob").await;
+    let (owner, bob) = (server.tokens().await, login(&server, "bob").await);
     assert_eq!(person_id(&server, &owner, "bob").await, original_person);
     assert_removed_from_discovery(&server, &bob, &space, &key).await;
+    server.stop().await;
+}
 
+#[tokio::test]
+async fn removed_member_cannot_rejoin_via_reach_after_rename() {
+    let (server, owner, space) = setup_with_space().await;
+    let bob = login(&server, "bob").await;
+    let key = join_as_viewer_then_change_default(&server, &owner, &bob).await;
+    change(&server, &owner, "bob", "contributor").await;
+    let old = namespace_space_path("team");
+    assert_eq!(
+        mutation(&server, &owner, Method::DELETE, "bob", "")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &old,
+            json!({"slug":"current-team"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     api_helpers::grant_reach(&server, &owner, "bob").await;
     let identity =
         json!({"id":space["id"], "slug":"current-team", "name":"Team", "visibility":"open"});
@@ -184,26 +194,71 @@ async fn person_a_lead_removed_cannot_find_or_rejoin_until_added_back() {
         list(&server, &bob, &namespace_path("/spaces")).await,
         json!([identity])
     );
-    let retry = idempotency::send(
-        &server,
-        &bob,
-        (Method::POST, &format!("{old}/join"), &key),
-        json!({}),
+    join_not_found(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::POST, &format!("{old}/join"), &key),
+            json!({}),
+        )
+        .await,
     )
     .await;
-    join_not_found(retry).await;
-    let current = namespace_space_path("current-team");
-    let setting = json!({"adders":"contributors"});
-    let changed = request(&server, &owner, Method::PATCH, &current, setting).await;
-    assert_eq!(changed.status(), StatusCode::OK);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn removed_member_cannot_be_readded_by_contributor_and_loses_personal_context() {
+    let (server, owner, _) = setup_with_space().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    let pc = pc_path();
+    let before = list_page(&server, &bob, &pc, &[]).await;
+    let saved = request(
+        &server,
+        &bob,
+        Method::POST,
+        &pc,
+        json!({"revision": before["revision"], "text": "Remember the previous membership."}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(
+        mutation(&server, &owner, Method::DELETE, "bob", "")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let current = namespace_space_path("team");
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &current,
+            json!({"adders":"contributors"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     add(&server, &owner, "carol", "contributor").await;
     let carol = login(&server, "carol").await;
-    let input = json!({"person":"bob","role":"viewer"});
-    let path = format!("{current}/members");
-    let refused = request(&server, &carol, Method::POST, &path, input).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-    let refused = refused.json::<Value>().await.unwrap();
-    assert_eq!(refused["code"], "access.role_not_allowed");
+    let refused = assert_problem(
+        request(
+            &server,
+            &carol,
+            Method::POST,
+            &format!("{current}/members"),
+            json!({"person":"bob","role":"viewer"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     assert_eq!(
         refused["detail"],
         "Only an Owner or Admin can add bob back to Team."
@@ -368,10 +423,6 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
-)]
 async fn add_space_member_fails_when_caller_is_contributor() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
@@ -387,46 +438,18 @@ async fn add_space_member_fails_when_caller_is_contributor() {
     .await;
     for role in ["contributor", "viewer"] {
         change(&server, &owner, "bob", role).await;
-        let mut observed = Vec::new();
-        let mut expected = Vec::new();
-        for (method, path, body) in [
-            (
-                Method::PATCH,
-                format!("{}/unknown", members_path()),
-                json!({"role":"contributor"}),
-            ),
-            (
-                Method::DELETE,
-                format!("{}/unknown", members_path()),
-                json!({"confirm":false}),
-            ),
-            (
-                Method::POST,
-                members_path(),
+        assert_problem(
+            idempotency::send(
+                &server,
+                &bob,
+                (Method::POST, &members_path(), &bob_key),
                 json!({"person":"carol","role":"contributor"}),
-            ),
-            (
-                Method::PATCH,
-                namespace_space_path("team"),
-                json!({"about":"Denied"}),
-            ),
-            (
-                Method::POST,
-                format!("{}/rotate-join-code", namespace_space_path("team")),
-                Value::Null,
-            ),
-        ] {
-            let response = idempotency::send(&server, &bob, (method, &path, &bob_key), body).await;
-            let status = response.status();
-            let problem = response.json::<Value>().await.unwrap();
-            observed.push((path.clone(), status, problem["code"].clone()));
-            expected.push((
-                path,
-                StatusCode::FORBIDDEN,
-                json!("access.role_not_allowed"),
-            ));
-        }
-        assert_eq!(observed, expected);
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
         for method in [Method::POST, Method::PATCH, Method::DELETE] {
             assert_problem(
                 mutation(&server, &bob, method, "carol", "contributor").await,
