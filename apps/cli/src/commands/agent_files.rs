@@ -1496,6 +1496,7 @@ async fn delete(
             action: "Delete",
             target: &target_label,
             yes,
+            require_preview: true,
             view,
         },
     )

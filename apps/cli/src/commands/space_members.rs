@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode, Page, Role};
 use crate::constants::{
-    CLI_ALREADY_MEMBER, CLI_CANCELLED, CLI_USAGE, MEMBER_GROUP, REQUEST_PREVIEW_CHANGED,
-    VALIDATION_FAILED,
+    CLI_ALREADY_MEMBER, CLI_CANCELLED, CLI_CONNECTION, CLI_USAGE, MEMBER_GROUP,
+    REQUEST_PREVIEW_CHANGED, VALIDATION_FAILED,
 };
 use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::Failure;
@@ -201,6 +201,7 @@ async fn remove(
             action: "Remove",
             target: &target_label,
             yes,
+            require_preview: false,
             view,
         },
     )
@@ -220,6 +221,7 @@ pub(super) struct ConfirmPrompt<'a> {
     pub action: &'a str,
     pub target: &'a str,
     pub yes: bool,
+    pub require_preview: bool,
     pub view: PreviewRender,
 }
 
@@ -267,6 +269,12 @@ pub(super) async fn confirmed_write(
         return send_explicit_confirmation(&target, token, prompt.view).await;
     }
     let (preview, confirmation) = match fetch_preview(&target).await? {
+        PreviewStep::Done(_) if prompt.require_preview => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
         PreviewStep::Done(body) => return Ok(body),
         PreviewStep::NeedsConfirm(preview, confirmation) => (preview, confirmation),
     };
@@ -593,6 +601,7 @@ async fn make_viewer(
             action: "Make",
             target: &target_label,
             yes,
+            require_preview: false,
             view,
         },
     )
