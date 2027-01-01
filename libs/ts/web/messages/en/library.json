@@ -169,11 +169,7 @@
     "removeAttachment": "Remove {name}",
     "attachFile": "Attach a file",
     "draftSaved": "Draft saved",
-    "deleteDraft": "Delete draft",
-    "draftBaseErased": "The version your draft started from was erased. Your draft was removed.",
-    "draftConflictOtherTab": "Another tab saved a newer draft.",
-    "loadOtherTabDraft": "Load other draft",
-    "replaceOtherTabDraft": "Keep mine"
+    "deleteDraft": "Delete draft"
   },
   "history": {
     "removed": "Removed",

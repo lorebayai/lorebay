@@ -416,7 +416,6 @@ export function EntryEditor({
   hasSavedDraft = false,
   onDeleteDraft,
   waitingBand,
-  draftNotice,
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -453,7 +452,6 @@ export function EntryEditor({
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
   waitingBand?: ReactNode;
-  draftNotice?: ReactNode;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1049,7 +1047,6 @@ export function EntryEditor({
       {header?.(titleField, editorOptions)}
       {!header && titleField}
       {waitingBand}
-      {draftNotice}
       <div className={css.editorIdentity}>
         {similar.length > 0 && (
           <details className={css.similar}>

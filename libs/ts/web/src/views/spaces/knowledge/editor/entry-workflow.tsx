@@ -890,7 +890,6 @@ export type EntryEditorPageProps = SceneNavigation & {
   draftSaved?: boolean;
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
-  draftNotice?: ReactNode;
   waitingBand?: ReactNode;
 };
 
@@ -987,7 +986,6 @@ export function EntryEditorPage({
   draftSaved = false,
   hasSavedDraft = false,
   onDeleteDraft,
-  draftNotice,
   waitingBand,
   ...scope
 }: EntryEditorPageProps) {
@@ -1061,7 +1059,6 @@ export function EntryEditorPage({
       hasSavedDraft={hasSavedDraft}
       onDeleteDraft={onDeleteDraft}
       waitingBand={waitingBand}
-      draftNotice={draftNotice}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}

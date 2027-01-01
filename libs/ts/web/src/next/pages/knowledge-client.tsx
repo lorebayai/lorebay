@@ -172,17 +172,13 @@ import {
 } from "../../views/spaces/knowledge/review/review-view";
 import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
-  deleteKnowledgeDraftIfMatch,
-  matchesSavedDraft,
-  readKnowledgeDraft,
-  rehydrateDraft,
-  saveKnowledgeDraftIfUnchanged,
-  useKnowledgeDraft,
-  type StoredEntryDraft,
-} from "../../views/spaces/knowledge/editor/entry-draft-store";
+  KeptDraftOwner,
+  readKeptDraft,
+  useForgetKeptDraft,
+  useKeptDraft,
+} from "../../shell/kept-draft";
 import {
   approveProposalAction,
-  checkDraftBaseAction,
   declineProposalAction,
   dismissProposalAction,
   eraseEntryAction,
@@ -276,8 +272,31 @@ const emptyDraft: Draft = {
   rule: false,
 };
 
+type KeptEntryDraft = {
+  name: string;
+  summary: string;
+  body: string;
+  folder: string;
+  folderPath?: string[];
+  rule: boolean;
+  reviewBy?: string;
+  baseVersion: number;
+};
+
+function toKeptEntryDraft(draft: Draft, baseVersion: number): KeptEntryDraft {
+  return {
+    name: draft.name,
+    summary: draft.summary,
+    body: draft.body,
+    folder: draft.folder,
+    ...(draft.folderPath ? { folderPath: [...draft.folderPath] } : {}),
+    rule: Boolean(draft.rule),
+    ...(draft.reviewBy !== undefined ? { reviewBy: draft.reviewBy } : {}),
+    baseVersion,
+  };
+}
+
 type EditorSession = {
-  sessionId?: number;
   creating: boolean;
   namesFolder?: boolean;
   recordId: string;
@@ -937,166 +956,32 @@ function KnowledgeWorkspace({
       window.removeEventListener("online", clear);
     };
   }, [attachmentOffline]);
-  const editorSessionSeqRef = useRef(0);
-  const draftRevisionRef = useRef<{
-    sessionId: number;
-    revision: string | null;
-  }>({ sessionId: 0, revision: null });
-  const erasedCheckRef = useRef<Set<string>>(new Set());
-  const [otherTabDraft, setOtherTabDraft] = useState<{
-    sessionId: number;
-    entryId: string;
-    current: StoredEntryDraft;
-  }>();
+  const keptOwner = useContext(KeptDraftOwner);
+  const forgetKeptDraft = useForgetKeptDraft();
   const isPersistedDraftKind = editor !== undefined && !editor.proposal;
-  const savedEntryDraft = useKnowledgeDraft(
-    viewerPersonId,
-    scene.namespaceId,
-    scene.spaceId,
-    currentEntry?.id,
+  const entryDraftKey = currentEntry
+    ? `knowledge:${scene.spaceId}:entry:${currentEntry.id}`
+    : undefined;
+  const activeDraftKey = isPersistedDraftKind
+    ? editor.creating
+      ? `knowledge:${scene.spaceId}:new`
+      : `knowledge:${scene.spaceId}:entry:${editor.recordId}`
+    : undefined;
+  const [savedEntryDraft] = useKeptDraft<KeptEntryDraft | undefined>(
+    entryDraftKey,
+    "draft",
+    undefined,
   );
-  const activeSavedDraft = useKnowledgeDraft(
-    viewerPersonId,
-    scene.namespaceId,
-    scene.spaceId,
-    isPersistedDraftKind ? editor.recordId : undefined,
-  );
+  const [, setKeptDraft, , keptDraftSaved] = useKeptDraft<
+    KeptEntryDraft | undefined
+  >(activeDraftKey, "draft", undefined);
   const draftDirty =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
-  const activeOtherTabDraft =
-    editor &&
-    otherTabDraft &&
-    otherTabDraft.sessionId === (editor.sessionId ?? 0) &&
-    otherTabDraft.entryId === editor.recordId
-      ? otherTabDraft.current
-      : undefined;
   const draftSaved =
     isPersistedDraftKind &&
     draftDirty &&
-    !activeOtherTabDraft &&
-    matchesSavedDraft(
-      activeSavedDraft,
-      editor.draft,
-      editor.base,
-      editor.version,
-    );
-  useEffect(() => {
-    if (
-      editor ||
-      !currentEntry ||
-      !savedEntryDraft ||
-      resolved.mode !== "entry"
-    )
-      return;
-    const liveVersion = resolved.version ?? 1;
-    if (savedEntryDraft.baseVersion === liveVersion) return;
-    const checkKey = `${currentEntry.id}:${String(savedEntryDraft.baseVersion)}`;
-    if (erasedCheckRef.current.has(checkKey)) return;
-    erasedCheckRef.current.add(checkKey);
-    void checkDraftBaseAction({
-      namespace: scene.namespace,
-      space: scene.spaceSlug,
-      entry: currentEntry.id,
-      version: savedEntryDraft.baseVersion,
-    }).then((answer) => {
-      if (answer.status === "erased") {
-        const deleted = deleteKnowledgeDraftIfMatch(
-          viewerPersonId,
-          scene.namespaceId,
-          scene.spaceId,
-          currentEntry.id,
-          (stored) => stored.baseVersion === savedEntryDraft.baseVersion,
-        );
-        if (deleted) {
-          setReceipt({
-            tone: "info",
-            title: t("web.library.editor.draftBaseErased"),
-          });
-        }
-      } else if (answer.status === "unknown") {
-        erasedCheckRef.current.delete(checkKey);
-      }
-    });
-  }, [
-    currentEntry,
-    editor,
-    resolved,
-    savedEntryDraft,
-    scene.namespace,
-    scene.namespaceId,
-    scene.spaceSlug,
-    scene.spaceId,
-    t,
-    viewerPersonId,
-  ]);
-  useEffect(() => {
-    if (!isPersistedDraftKind) return;
-    const sessionId = editor.sessionId ?? 0;
-    const tracked = draftRevisionRef.current;
-    const expectedRevision =
-      tracked.sessionId === sessionId ? tracked.revision : null;
-    if (!draftDirty) {
-      if (expectedRevision !== null) {
-        const deleted = deleteKnowledgeDraftIfMatch(
-          viewerPersonId,
-          scene.namespaceId,
-          scene.spaceId,
-          editor.recordId,
-          expectedRevision,
-        );
-        if (deleted) {
-          draftRevisionRef.current = { sessionId, revision: null };
-        }
-      }
-      return;
-    }
-    if (editor.draft.attachmentFile !== undefined) return;
-    if (activeOtherTabDraft) return;
-    const existing = readKnowledgeDraft(
-      viewerPersonId,
-      scene.namespaceId,
-      scene.spaceId,
-      editor.recordId,
-    );
-    if (
-      matchesSavedDraft(existing, editor.draft, editor.base, editor.version)
-    ) {
-      draftRevisionRef.current = {
-        sessionId,
-        revision: existing?.revision ?? expectedRevision,
-      };
-      return;
-    }
-    const result = saveKnowledgeDraftIfUnchanged(
-      viewerPersonId,
-      scene.namespaceId,
-      scene.spaceId,
-      editor.recordId,
-      {
-        draft: editor.draft,
-        base: editor.base,
-        baseVersion: editor.version,
-      },
-      expectedRevision,
-    );
-    if (result.ok) {
-      draftRevisionRef.current = { sessionId, revision: result.entry.revision };
-    } else if (result.reason === "conflict") {
-      setOtherTabDraft({
-        sessionId,
-        entryId: editor.recordId,
-        current: result.current,
-      });
-    }
-  }, [
-    activeOtherTabDraft,
-    isPersistedDraftKind,
-    editor,
-    draftDirty,
-    viewerPersonId,
-    scene.namespaceId,
-    scene.spaceId,
-  ]);
+    keptDraftSaved &&
+    editor.draft.attachmentFile === undefined;
   const unsaved =
     draftDirty &&
     (Boolean(editor.proposal) ||
@@ -1354,6 +1239,16 @@ function KnowledgeWorkspace({
       )
     : undefined;
 
+  function draftGoneFromEntry(
+    entry: Extract<typeof resolved, { mode: "entry" }>,
+    stored: KeptEntryDraft,
+  ) {
+    return (
+      entry.notKeptVersion?.requested === stored.baseVersion ||
+      (entry.version !== undefined && stored.baseVersion > entry.version)
+    );
+  }
+
   function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
@@ -1369,82 +1264,16 @@ function KnowledgeWorkspace({
     };
     const stored = namesFolder
       ? undefined
-      : readKnowledgeDraft(
-          viewerPersonId,
-          scene.namespaceId,
-          scene.spaceId,
-          "new",
-        );
-    editorSessionSeqRef.current += 1;
-    const sessionId = editorSessionSeqRef.current;
-    draftRevisionRef.current = {
-      sessionId,
-      revision: stored?.revision ?? null,
-    };
-    setOtherTabDraft(undefined);
+      : (readKeptDraft(keptOwner, `knowledge:${scene.spaceId}:new`, "draft") as
+          KeptEntryDraft | undefined);
     setDialog(undefined);
     setEditor({
-      sessionId,
       creating: true,
       namesFolder,
       recordId: "new",
       version: 1,
-      base: stored ? rehydrateDraft(stored.base, {}) : base,
-      draft: stored ? rehydrateDraft(stored.draft, {}) : base,
-    });
-  }
-
-  function applyOpenedEntryEditor(
-    entry: Extract<typeof resolved, { mode: "entry" }>,
-    stored: StoredEntryDraft | undefined,
-  ) {
-    const livePath = [...entry.path, entry.entry.slug ?? entry.entry.id].join(
-      "/",
-    );
-    const liveBase: Draft = {
-      path: livePath,
-      folder: folderLabel(entry.root, entry.path, rootName),
-      folderPath: [...entry.path],
-      name: entry.entry.name,
-      summary: entry.entry.summary,
-      body: entry.entry.body,
-      rule: Boolean(entry.entry.rule),
-      attachments: entry.entry.attachments,
-    };
-    const rehydrated = stored
-      ? {
-          base: rehydrateDraft(stored.base, {
-            path: livePath,
-            attachments: entry.entry.attachments,
-          }),
-          draft: rehydrateDraft(stored.draft, {
-            path: livePath,
-            attachments: entry.entry.attachments,
-          }),
-          version: stored.baseVersion,
-        }
-      : {
-          base: liveBase,
-          draft: liveBase,
-          version: entry.version ?? 1,
-        };
-    editorSessionSeqRef.current += 1;
-    const sessionId = editorSessionSeqRef.current;
-    draftRevisionRef.current = {
-      sessionId,
-      revision: stored?.revision ?? null,
-    };
-    setOtherTabDraft(undefined);
-    setDialog(undefined);
-    // Keep stored.baseVersion without synthesizing a local conflict so submission runs server merge first.
-    setEditor({
-      sessionId,
-      creating: false,
-      recordId: entry.entry.id,
-      recordKey: entry.key,
-      version: rehydrated.version,
-      base: rehydrated.base,
-      draft: rehydrated.draft,
+      base,
+      draft: stored ? { ...base, ...stored } : base,
     });
   }
 
@@ -1456,41 +1285,36 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
-    const entry = resolved;
-    const liveVersion = entry.version ?? 1;
-    const stored = readKnowledgeDraft(
-      viewerPersonId,
-      scene.namespaceId,
-      scene.spaceId,
-      entry.entry.id,
-    );
-    if (stored && stored.baseVersion !== liveVersion) {
-      void checkDraftBaseAction({
-        namespace: scene.namespace,
-        space: scene.spaceSlug,
-        entry: entry.entry.id,
-        version: stored.baseVersion,
-      }).then((answer) => {
-        if (answer.status === "erased") {
-          deleteKnowledgeDraftIfMatch(
-            viewerPersonId,
-            scene.namespaceId,
-            scene.spaceId,
-            entry.entry.id,
-            (item) => item.baseVersion === stored.baseVersion,
-          );
-          setReceipt({
-            tone: "info",
-            title: t("web.library.editor.draftBaseErased"),
-          });
-          applyOpenedEntryEditor(entry, undefined);
-          return;
-        }
-        applyOpenedEntryEditor(entry, stored);
-      });
-      return;
-    }
-    applyOpenedEntryEditor(entry, stored);
+    const entryKey = `knowledge:${scene.spaceId}:entry:${resolved.entry.id}`;
+    const stored = readKeptDraft(keptOwner, entryKey, "draft") as
+      KeptEntryDraft | undefined;
+    const usable =
+      stored && !draftGoneFromEntry(resolved, stored) ? stored : undefined;
+    if (stored && !usable) forgetKeptDraft(entryKey);
+    const livePath = [
+      ...resolved.path,
+      resolved.entry.slug ?? resolved.entry.id,
+    ].join("/");
+    const liveBase: Draft = {
+      path: livePath,
+      folder: folderLabel(resolved.root, resolved.path, rootName),
+      folderPath: [...resolved.path],
+      name: resolved.entry.name,
+      summary: resolved.entry.summary,
+      body: resolved.entry.body,
+      rule: Boolean(resolved.entry.rule),
+      attachments: resolved.entry.attachments,
+    };
+    setDialog(undefined);
+    // Keep stored.baseVersion without fabricating a local conflict so submission runs server merge first.
+    setEditor({
+      creating: false,
+      recordId: resolved.entry.id,
+      recordKey: resolved.key,
+      version: usable?.baseVersion ?? resolved.version ?? 1,
+      base: liveBase,
+      draft: usable ? { ...liveBase, ...usable } : liveBase,
+    });
   }
 
   const signInHref = (href?: string) =>
@@ -1813,58 +1637,12 @@ function KnowledgeWorkspace({
     }
     if (
       dirty &&
-      (Boolean(editor.proposal) || editor.draft.attachmentFile !== undefined)
+      (Boolean(editor.proposal) ||
+        editor.draft.attachmentFile !== undefined ||
+        !keptDraftSaved)
     ) {
       setDialog("discard");
       return;
-    }
-    if (dirty) {
-      if (activeOtherTabDraft) {
-        setDialog("discard");
-        return;
-      }
-      const sessionId = editor.sessionId ?? 0;
-      const expectedRevision =
-        draftRevisionRef.current.sessionId === sessionId
-          ? draftRevisionRef.current.revision
-          : null;
-      const existing = readKnowledgeDraft(
-        viewerPersonId,
-        scene.namespaceId,
-        scene.spaceId,
-        editor.recordId,
-      );
-      if (
-        !matchesSavedDraft(existing, editor.draft, editor.base, editor.version)
-      ) {
-        const result = saveKnowledgeDraftIfUnchanged(
-          viewerPersonId,
-          scene.namespaceId,
-          scene.spaceId,
-          editor.recordId,
-          {
-            draft: editor.draft,
-            base: editor.base,
-            baseVersion: editor.version,
-          },
-          expectedRevision,
-        );
-        if (!result.ok) {
-          if (result.reason === "conflict") {
-            setOtherTabDraft({
-              sessionId,
-              entryId: editor.recordId,
-              current: result.current,
-            });
-          }
-          setDialog("discard");
-          return;
-        }
-        draftRevisionRef.current = {
-          sessionId,
-          revision: result.entry.revision,
-        };
-      }
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
@@ -2864,24 +2642,7 @@ function KnowledgeWorkspace({
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
-            if (editor && !editor.proposal) {
-              const sessionId = editor.sessionId ?? 0;
-              const expectedRevision =
-                draftRevisionRef.current.sessionId === sessionId
-                  ? draftRevisionRef.current.revision
-                  : null;
-              if (expectedRevision !== null) {
-                deleteKnowledgeDraftIfMatch(
-                  viewerPersonId,
-                  scene.namespaceId,
-                  scene.spaceId,
-                  editor.recordId,
-                  expectedRevision,
-                );
-                draftRevisionRef.current = { sessionId, revision: null };
-              }
-            }
-            setOtherTabDraft(undefined);
+            if (activeDraftKey) forgetKeptDraft(activeDraftKey);
             await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
@@ -2916,7 +2677,6 @@ function KnowledgeWorkspace({
             const key = idempotencyKeyFor(targetKey);
             const unconfirmed = eraseWrite === "unknown";
             const attempt = attemptRef.current;
-            const actionStartedAt = Date.now();
             erasingRef.current = true;
             setEraseWrite("sending");
             try {
@@ -2981,13 +2741,6 @@ function KnowledgeWorkspace({
                 eraseTarget.kind === "entry" ||
                 (eraseTarget.kind === "version" && liveOnlyVersion)
               ) {
-                deleteKnowledgeDraftIfMatch(
-                  viewerPersonId,
-                  scene.namespaceId,
-                  scene.spaceId,
-                  eraseTarget.entryId,
-                  (stored) => stored.savedAt <= actionStartedAt,
-                );
                 forgetRecentVisits(reader, scene.namespaceId, [
                   eraseTarget.entryId,
                 ]);
@@ -3037,13 +2790,6 @@ function KnowledgeWorkspace({
                 }
                 return undefined;
               }
-              deleteKnowledgeDraftIfMatch(
-                viewerPersonId,
-                scene.namespaceId,
-                scene.spaceId,
-                eraseTarget.entryId,
-                (stored) => stored.baseVersion === eraseTarget.version,
-              );
               setReceipt({
                 tone: "success",
                 title: t("web.library.client.versionErased"),
@@ -3080,7 +2826,6 @@ function KnowledgeWorkspace({
             );
             const unconfirmed = removeWrite === "unknown";
             const attempt = attemptRef.current;
-            const actionStartedAt = Date.now();
             setRemoveWrite("sending");
             try {
               const result = await removeEntryAction({
@@ -3113,15 +2858,6 @@ function KnowledgeWorkspace({
                 return undefined;
               }
               if ("path" in result.value && entryHref) {
-                deleteKnowledgeDraftIfMatch(
-                  viewerPersonId,
-                  scene.namespaceId,
-                  scene.spaceId,
-                  removeTarget.entryId,
-                  (stored) =>
-                    stored.baseVersion <= removeTarget.version &&
-                    stored.savedAt <= actionStartedAt,
-                );
                 const title =
                   result.value.removed.length > 0
                     ? result.value.removed.join(" ")
@@ -3173,7 +2909,6 @@ function KnowledgeWorkspace({
                   };
             restoreAttemptRef.current = pinned;
             setRestoreAttempt(pinned);
-            const actionStartedAt = Date.now();
             const result = await restoreEntryAction({
               namespace: scene.namespaceId,
               space: scene.spaceId,
@@ -3201,15 +2936,6 @@ function KnowledgeWorkspace({
               applyProposedReceipt(result.value, { backHref: entryHref });
               return undefined;
             }
-            deleteKnowledgeDraftIfMatch(
-              viewerPersonId,
-              scene.namespaceId,
-              scene.spaceId,
-              pinned.entryId,
-              (stored) =>
-                stored.baseVersion <= pinned.version &&
-                stored.savedAt <= actionStartedAt,
-            );
             navigateToEntryTarget(
               result.value,
               t("web.library.client.restoredFrom", { version: pinned.from }),
@@ -3570,23 +3296,12 @@ function KnowledgeWorkspace({
             );
             if (closesEditor) {
               if (!submitted.proposal) {
-                const sessionId = submitted.sessionId ?? 0;
-                const expectedRevision =
-                  draftRevisionRef.current.sessionId === sessionId
-                    ? draftRevisionRef.current.revision
-                    : null;
-                if (expectedRevision !== null) {
-                  deleteKnowledgeDraftIfMatch(
-                    viewerPersonId,
-                    scene.namespaceId,
-                    scene.spaceId,
-                    submitted.recordId,
-                    expectedRevision,
-                  );
-                  draftRevisionRef.current = { sessionId, revision: null };
-                }
+                forgetKeptDraft(
+                  submitted.creating
+                    ? `knowledge:${scene.spaceId}:new`
+                    : `knowledge:${scene.spaceId}:entry:${submitted.recordId}`,
+                );
               }
-              setOtherTabDraft(undefined);
               await leaveBackStep();
               releaseLeaveGuard();
               skipUnloadRef.current = true;
@@ -3657,23 +3372,12 @@ function KnowledgeWorkspace({
           }
 
           if (!submitted.proposal) {
-            const sessionId = submitted.sessionId ?? 0;
-            const expectedRevision =
-              draftRevisionRef.current.sessionId === sessionId
-                ? draftRevisionRef.current.revision
-                : null;
-            if (expectedRevision !== null) {
-              deleteKnowledgeDraftIfMatch(
-                viewerPersonId,
-                scene.namespaceId,
-                scene.spaceId,
-                submitted.recordId,
-                expectedRevision,
-              );
-              draftRevisionRef.current = { sessionId, revision: null };
-            }
+            forgetKeptDraft(
+              submitted.creating
+                ? `knowledge:${scene.spaceId}:new`
+                : `knowledge:${scene.spaceId}:entry:${submitted.recordId}`,
+            );
           }
-          setOtherTabDraft(undefined);
           await leaveBackStep();
           releaseLeaveGuard();
           skipUnloadRef.current = true;
@@ -4368,74 +4072,11 @@ function KnowledgeWorkspace({
       removalNotice ||
       receipt?.removal);
   function handleDeleteDraft() {
-    if (!editor || !isPersistedDraftKind) return;
-    const sessionId = editor.sessionId ?? 0;
-    const expectedRevision =
-      draftRevisionRef.current.sessionId === sessionId
-        ? draftRevisionRef.current.revision
-        : null;
-    if (expectedRevision !== null) {
-      deleteKnowledgeDraftIfMatch(
-        viewerPersonId,
-        scene.namespaceId,
-        scene.spaceId,
-        editor.recordId,
-        expectedRevision,
-      );
-      draftRevisionRef.current = { sessionId, revision: null };
-    }
-    setOtherTabDraft(undefined);
+    if (activeDraftKey) forgetKeptDraft(activeDraftKey);
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
       setEditor(undefined);
     });
-  }
-
-  function handleLoadOtherTabDraft() {
-    if (!editor || !activeOtherTabDraft) return;
-    const sessionId = editor.sessionId ?? 0;
-    const next = activeOtherTabDraft;
-    const livePath = editor.base.path;
-    const liveAttachments = editor.base.attachments;
-    draftRevisionRef.current = { sessionId, revision: next.revision };
-    setOtherTabDraft(undefined);
-    setEditor((active) =>
-      active && active.sessionId === editor.sessionId
-        ? {
-            ...active,
-            version: next.baseVersion,
-            base: rehydrateDraft(next.base, {
-              path: livePath,
-              attachments: liveAttachments,
-            }),
-            draft: rehydrateDraft(next.draft, {
-              path: livePath,
-              attachments: liveAttachments,
-            }),
-          }
-        : active,
-    );
-  }
-
-  function handleReplaceOtherTabDraft() {
-    if (!editor) return;
-    const sessionId = editor.sessionId ?? 0;
-    const result = saveKnowledgeDraftIfUnchanged(
-      viewerPersonId,
-      scene.namespaceId,
-      scene.spaceId,
-      editor.recordId,
-      {
-        draft: editor.draft,
-        base: editor.base,
-        baseVersion: editor.version,
-      },
-      undefined,
-    );
-    if (result.ok) {
-      draftRevisionRef.current = { sessionId, revision: result.entry.revision };
-      setOtherTabDraft(undefined);
-    }
   }
 
   const goneMessage =
@@ -4526,6 +4167,7 @@ function KnowledgeWorkspace({
               !resolved.entry.removed &&
               !resolved.entry.proposed &&
               savedEntryDraft &&
+              !draftGoneFromEntry(resolved, savedEntryDraft) &&
               !editor
                 ? openEditEditor
                 : undefined
@@ -4660,33 +4302,11 @@ function KnowledgeWorkspace({
                   hasSavedDraft={
                     isPersistedDraftKind &&
                     (draftSaved ||
-                      activeSavedDraft !== undefined ||
-                      (savedEntryDraft !== undefined &&
-                        editor.recordId === currentEntry?.id))
+                      keptDraftSaved ||
+                      savedEntryDraft !== undefined)
                   }
                   onDeleteDraft={
                     isPersistedDraftKind ? handleDeleteDraft : undefined
-                  }
-                  draftNotice={
-                    activeOtherTabDraft ? (
-                      <Notice
-                        tone="warning"
-                        role="status"
-                        action={{
-                          label: t("web.library.editor.loadOtherTabDraft"),
-                          onClick: handleLoadOtherTabDraft,
-                        }}
-                      >
-                        {t("web.library.editor.draftConflictOtherTab")}{" "}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={handleReplaceOtherTabDraft}
-                        >
-                          {t("web.library.editor.replaceOtherTabDraft")}
-                        </Button>
-                      </Notice>
-                    ) : undefined
                   }
                   waitingBand={
                     !editor.creating &&
@@ -4871,6 +4491,14 @@ function KnowledgeWorkspace({
                     setUnansweredMarker(undefined);
                   }}
                   onUpdate={(draft) => {
+                    if (isPersistedDraftKind) {
+                      setKeptDraft(
+                        hasDraftChanges(draft, editor.base) &&
+                          draft.attachmentFile === undefined
+                          ? toKeptEntryDraft(draft, editor.version)
+                          : undefined,
+                      );
+                    }
                     setEditor((current) =>
                       current
                         ? { ...current, draft, beforeUsingLatest: undefined }
