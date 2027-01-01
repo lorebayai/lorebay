@@ -126,6 +126,7 @@ export const fullDeparture = {
     },
   ],
   privateTasks: undefined,
+  privateGoals: undefined,
 } satisfies RemovalImpact;
 
 const heldBack = ({ name, role }: MemberRecord) =>

@@ -959,9 +959,12 @@ export const RemovalFullFace: Story = {
         name: /Aleksandra Wiśniewska-Kowalczyk.* takes over/u,
       }),
     );
-    await waitFor(() =>
-      expect(page.getByRole("button", { name: "Show all 5" })).toBeVisible(),
-    );
+    const showAll = await page.findByRole("button", { name: "Show all 5" });
+    await waitFor(() => {
+      if (!showAll.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The successor’s list is still opening.");
+      }
+    });
   },
 };
 export const RemovalNamedWithdrawal: Story = {
@@ -972,13 +975,14 @@ export const RemovalNamedWithdrawal: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "3 Tasks canceled" }),
     );
-    await waitFor(() =>
-      expect(
-        page.getByRole("link", {
-          name: "Merge the two discount rules into one",
-        }),
-      ).toBeVisible(),
-    );
+    const withdrawal = await page.findByRole("link", {
+      name: "Merge the two discount rules into one",
+    });
+    await waitFor(() => {
+      if (!withdrawal.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The withdrawn request is still opening.");
+      }
+    });
     await expect(page.queryByRole("button", { name: /Show all/u })).toBeNull();
   },
 };
