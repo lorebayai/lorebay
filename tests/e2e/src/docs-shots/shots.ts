@@ -26,22 +26,6 @@ export const docShots: readonly DocShot[] = [
     file: "start/invite-an-agent-cloud-card.png",
   },
   {
-    story: "spaces-spaces-create-a-space--create",
-    file: "start/invite-an-agent-create-space.png",
-  },
-  {
-    story: "spaces-spaces-members--no-agents",
-    file: "start/invite-an-agent-agents-tab.png",
-  },
-  {
-    story: "agents-join-prompt-join-and-connect--pick-a-tool",
-    file: "start/invite-an-agent-choose-tool.png",
-  },
-  {
-    story: "agents-join-prompt-join-and-connect--connect-a-tool",
-    file: "start/invite-an-agent-copy-message.png",
-  },
-  {
     story: "agents-joining--this-computer",
     file: "start/invite-an-agent-sign-in.png",
   },
