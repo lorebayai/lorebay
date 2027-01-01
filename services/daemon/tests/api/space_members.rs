@@ -458,6 +458,18 @@ async fn add_space_member_fails_when_caller_is_contributor() {
             )
             .await;
         }
+        let team = namespace_space_path("team");
+        for (method, path, body) in [
+            (Method::PATCH, team.clone(), json!({"about":"Denied"})),
+            (
+                Method::POST,
+                format!("{team}/rotate-join-code"),
+                Value::Null,
+            ),
+        ] {
+            let resp = request(&server, &bob, method, &path, body).await;
+            assert_problem(resp, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+        }
         assert_target_role(&server, &owner, "bob", role).await;
         assert_target_role(&server, &owner, "carol", "viewer").await;
     }
