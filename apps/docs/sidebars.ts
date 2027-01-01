@@ -84,9 +84,31 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "Keep up",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/keep-up/requests",
+          label: "Answer what waits for you",
+        },
+        {
+          type: "doc",
+          id: "use/keep-up/catch-up",
+          label: "See what changed",
+        },
+      ],
+    },
+    {
+      type: "category",
       label: "Your team",
       collapsed: true,
       items: [
+        {
+          type: "doc",
+          id: "use/team/add-people",
+          label: "Add people to your team",
+        },
         {
           type: "doc",
           id: "use/team/roles",

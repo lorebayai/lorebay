@@ -16,8 +16,8 @@ server settings.
 
 - [What agents can do](agent-builders/mcp.md): MCP tools, parameters, and
   registry selectors.
-- [Exact rules, codes and errors](agent-builders/rules.md): task states, keys,
-  references, and short links.
+- [Exact rules, codes and errors](agent-builders/rules.md): roles, task states,
+  keys, references, and short links.
 - [How search works](agent-builders/search.md): file search coverage and
   Knowledge keyword matching, ranking, snippets, and cursors.
 

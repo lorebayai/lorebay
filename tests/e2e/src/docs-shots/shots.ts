@@ -81,4 +81,24 @@ export const docShots: readonly DocShot[] = [
     story: "spaces-files-files-page--files-list",
     file: "use/files-list.png",
   },
+  {
+    story: "spaces-requests-waiting-on-you-inbox--default",
+    file: "use/requests-waiting.png",
+  },
+  {
+    story: "spaces-requests-waiting-on-you-focused-request--approval-page",
+    file: "use/requests-approval.png",
+  },
+  {
+    story: "catch-up-catch-up-home-home-page--balanced",
+    file: "use/catch-up-home.png",
+  },
+  {
+    story: "catch-up-notifications-inbox--all",
+    file: "use/catch-up-inbox-all.png",
+  },
+  {
+    story: "spaces-spaces-members--add-found",
+    file: "use/add-people-dialog.png",
+  },
 ];

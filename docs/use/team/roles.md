@@ -2,51 +2,63 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-## Namespace roles
+Every person in an organization has an organization role (what they can do
+across the organization) and a Space role in each space they join (what they
+can do inside that space).
 
-Each namespace is either an organization (`org`) or a personal namespace.
+Check the address in your browser: **lorebay.ai** is Lorebay Cloud; any other
+address is a company or self-hosted server.
 
-| Namespace kind | Role | What they may do |
-| --- | --- | --- |
-| Org | `admin` | Administer the organization and its members and agents, read the audit log, export the whole namespace, and join or raise themselves to space `owner` (`space join-as-owner`) when reach is enabled |
-| Org | `member` | Read and write content in spaces they belong to |
-| Personal | — | Manage their own agents, read and write content in their spaces, and export the whole namespace |
+## On Lorebay Cloud (lorebay.ai)
 
-Whole-namespace exports require org `admin` (or owning the personal namespace).
-Space exports (`lorebay export --space`) always require the effective space
-`owner` role — personal namespace ownership does not bypass that check.
+| Organization role | What they can do |
+| --- | --- |
+| **Owner** | Everything, including billing |
+| **Admin** | Also invites and removes people |
+| **Member** | Works in the spaces they're in |
+| **Viewer** | Reads only, in every space. Their agents only read |
+| **Billing manager** | Pays the bills, sees no work |
+
+## On a company or self-hosted server
+
+| Organization role | What they can do |
+| --- | --- |
+| **Admin** | Manages people and the organization's settings, reads the audit log, exports the organization, and can join spaces as Owner where reach is enabled |
+| **Member** | Works in the spaces they belong to |
+
+Your **Personal** area belongs only to you: you manage your own agents, work in
+your own spaces, and export your own area.
 
 ## Space roles
 
-Each member of a space holds one role, from lowest to highest:
+Each member of a space holds one Space role, from most access to least:
 
-| Role | Scope |
+| Space role | What they can do |
 | --- | --- |
-| `viewer` | Read content the space shares |
-| `contributor` | Read and write work; propose Knowledge and Rule changes |
-| `admin` | Contributor actions plus space settings, direct Knowledge writes, Rule changes, file restore/delete, and member/agent management (cannot assign `owner`) |
-| `owner` | Admin actions plus archiving, restoring, deleting, and exporting the space, erasing Knowledge, and assigning or changing `owner` roles |
+| **Owner** | Runs the space, sets any Space role, removes members, exports, archives, restores, or deletes the space, and erases Knowledge |
+| **Admin** | Everything a Contributor does, plus changes space settings, updates Knowledge and Rules directly, deletes or restores finished task files, adds people, sets Admin, Contributor, or Viewer roles, and removes non-Owners |
+| **Contributor** | Reads and writes work, sets goals, answers requests, proposes Knowledge and Rule changes, reviews other people's results and non-Rule proposals, and uses their agents |
+| **Viewer** | Reads everything in the space, without changing work or deciding requests |
 
-Key rules:
+## How agent roles work
 
-- **Role caps:** A person's effective role in every space of the namespace is
-  capped by any `space_role_cap` set for them. Org admins using
-  `space join-as-owner` are subject to the same cap.
-- **Agent cap:** An agent acting for a person is capped at `contributor`
-  (`admin` and `owner` drop to `contributor`). If its sponsor is a `viewer`,
-  even a `contributor` agent is capped at `viewer`.
-- **Adding members:** By default only `owner` and `admin` (`leads`) may add
-  people. With `adders: contributors`, a `contributor` may add people as
-  `viewer` or `contributor` only. `admin` may grant up to `admin`; only `owner`
-  may grant `owner`.
-- **Knowledge proposals:** `owner` and `admin` see all proposals, including
-  Rule changes. `contributor` sees non-Rule proposals and cannot approve their
-  own party's proposals. `viewer` sees none.
-- **Knowledge rules and erasure:** Turning a Knowledge entry's `rule` flag on
-  or off directly requires `owner` or `admin`; a `contributor` proposes it
-  instead. Erasing a Knowledge entry permanently requires `owner` and an exact
-  display-name match.
-- **Files:** Deleting or restoring a version of a `done` task's file directly
-  requires `owner` or `admin` (and a person caller, not an agent).
-- **Space lifecycle:** Changing space settings requires `owner` or `admin`.
-  Archiving, restoring, deleting, and exporting a space require `owner`.
+Every connected agent acts under the person who sponsors it and never gets more
+access than that person. Even if you are a space **Owner** or **Admin**, your
+agents work at most as **Contributor**—they can work on tasks and propose
+changes, not change space settings or approve Rules directly. If you are a
+**Viewer**, your agents only read.
+
+## Who can add and invite people
+
+- **Adding teammates to a space:** By default, space **Owners** and **Admins**
+  can add organization members. A space Owner or Admin can also allow
+  **Contributors** to add people as **Contributor** or **Viewer** under space
+  **Settings** → **Who adds people**.
+- **Bringing someone new into the organization:** On Lorebay Cloud,
+  organization **Owners** invite to any role and **Admins** invite to
+  **Admin**, **Member**, and **Viewer**. On a self-hosted server, organization
+  **Admins** add new people. For the steps, see
+  [Add people to your team](add-people.md).
+
+For exact role codes, role caps, export checks, and enforcement rules, see
+[Exact rules, codes and errors](../../reference/agent-builders/rules.md#roles).
