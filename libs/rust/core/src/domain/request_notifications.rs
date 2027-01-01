@@ -56,7 +56,6 @@ pub enum RequestNotificationRead {
 #[builder(field_defaults(setter(into)))]
 pub struct RequestNotificationFacts {
     pub space_id: Option<Uuid>,
-    pub relayable: bool,
     pub asker_agent_id: Option<Uuid>,
     pub asker_person_id: Uuid,
     pub kind: String,
@@ -615,7 +614,6 @@ fn build_open_facts(
     };
     Some(RequestNotificationFacts {
         space_id: row.space_id,
-        relayable: is_relayable(row),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
@@ -631,21 +629,6 @@ fn build_open_facts(
         identical_open,
         offer: row.take_option_id.is_some(),
     })
-}
-
-fn is_relayable(row: &spr::Model) -> bool {
-    let kind_ok = matches!(
-        row.kind.as_str(),
-        "knowledge"
-            | "question"
-            | "approval"
-            | "goal_proposal"
-            | "goal_change"
-            | "blocked_goal"
-            | "ownership"
-    ) || (row.kind == "achievement"
-        && AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
-    kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()
 }
 
 async fn load_goal_targets(
@@ -726,47 +709,4 @@ fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
-}
-
-/// Returns the spaces in which the person's live agents may relay a decision.
-pub async fn relaying_agent_spaces_in(
-    connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    person_id: Uuid,
-    agents: &[Uuid],
-    spaces: &[Uuid],
-) -> Result<HashSet<Uuid>, DbErr> {
-    if agents.is_empty() || spaces.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let agents = unique_ids(agents);
-    let spaces = unique_ids(spaces);
-    let repository = crate::repository::MemberRepository::builder()
-        .connection(connection)
-        .build();
-    let mut result = HashSet::new();
-    for chunk in spaces.chunks(READ_BATCH) {
-        let sponsors: HashSet<_> = repository
-            .active_sponsors_in_spaces(chunk, &[person_id])
-            .await?
-            .into_iter()
-            .filter(|row| row.tenant_id == tenant_id && row.role != "viewer")
-            .map(|row| row.space_id)
-            .collect();
-        for agents in agents.chunks(READ_BATCH) {
-            result.extend(
-                repository
-                    .active_for_agents(chunk, agents)
-                    .await?
-                    .into_iter()
-                    .filter(|row| {
-                        row.tenant_id == tenant_id
-                            && row.role != "viewer"
-                            && sponsors.contains(&row.space_id)
-                    })
-                    .map(|row| row.space_id),
-            );
-        }
-    }
-    Ok(result)
 }

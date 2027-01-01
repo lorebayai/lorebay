@@ -2,69 +2,93 @@
 
 The Relay copy email screen's text wireframes, one state per heading. [Core screens](../../../overview.md#reading-a-frame) explains how to read them.
 
-The copy covers decisions recorded in the person's name, sent on the server's
-relay-copy schedule. The subject and heading name the agents, count
-and spaces. Each entry gives the decision first in bold, then the request or
-entry with its key last, then the time and provenance in muted text. Reported
-words appear below only if they differ beyond case. Not me is on the page the
-link opens. The plain-text part gives the same words with the full URL after
-each link label or the button label.
+The copy covers decisions recorded for the person, sent on the server's
+relay-copy schedule, in
+[DESIGN.md's email layout](../../../../../DESIGN.md#email). Not me opens the
+Inbox's Recorded by agents view with the take-back question ready; the press in
+the email decides nothing. An answer that can't be taken back has no Not me.
+The copy can't be turned off, so it has no settings or unsubscribe link.
 
 ## The relay copy email
 
-For several decisions each entry has its own Open in Lorebay link. R-12 links to `https://lorebay.example.com/r/7hq2xk4p` and R-16 to
-`https://lorebay.example.com/r/6hk3vt9s`.
+The large line is the count. Each row gives the answer in quotes when it is
+words, then what it was about. With one agent, its square stands beside the
+first line.
 
 ```text
-┌─ Email ────────────────────────────────────────────────────────────────────────────┐
-│ From: Lorebay                                                                      │
-│ Subject: Juno recorded 2 answers in your name · Annual plans                       │
-│                                                                                    │
-│ Lorebay                                                                            │
-│ Juno recorded 2 answers in your name · Annual plans                                │
-│                                                                                    │
-│ You answered "Refund $500"                                                         │
-│ Harbor's question on T-41 Refunds batch 3 · R-12                                   │
-│ 10:24 AM Berlin time · in chat, relayed by Juno (Claude)                           │
-│ Open in Lorebay                                                                    │
-│                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ You answered "Skip it"                                                             │
-│ Harbor's question on T-49 Refunds batch 4 · R-16                                   │
-│ 10:26 AM Berlin time · in chat, relayed by Juno (Claude)                           │
-│ Open in Lorebay                                                                    │
-│                                                                                    │
-│ Not you? Open it and choose Not me.                                                │
-│                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Lorebay always sends this copy.                                                    │
-│ You're receiving this email because it's about your Lorebay account.               │
-└────────────────────────────────────────────────────────────────────────────────────┘
+┌ Email ─────────────────────────────────────────────────────────────────┐
+│ From: Lorebay                                                          │
+│ Subject: Juno recorded 2 answers for you                               │
+│ ────────────────────────────────────────────────────────────────────── │
+│ Lorebay                                                                │
+│ [J] Juno recorded these for you                                        │
+│     Acme · Dec 4, 10:24 AM to 10:26 AM Berlin time                     │
+│                                                                        │
+│ 2 answers                                                              │
+│                                                                        │
+│ “Refund $500”                                              [ Not me ]  │
+│ Refunds batch 3                                                        │
+│ ────────────────────────────────────────────────────────────────────── │
+│ “Skip it”                                                  [ Not me ]  │
+│ Refunds batch 4                                                        │
+│                                                                        │
+│ Not you? Undo it in Lorebay.                                           │
+│ Was it you? Then you are done.                                         │
+└────────────────────────────────────────────────────────────────────────┘
+  We always send this, for your safety.
 ```
 
 ## The relay copy email for one decision
 
-Open in Lorebay is the email's one navigation button. It opens
-`https://lorebay.example.com/r/7hq2xk4p`.
+The recorded answer is the large line. Below it stand what it was about, the
+person's own words as a quote and where they said them. The quote is left out
+when it only repeats the answer.
 
 ```text
-┌─ Email ────────────────────────────────────────────────────────────────────────────┐
-│ From: Lorebay                                                                      │
-│ Subject: Juno recorded 1 answer in your name · Annual plans                        │
-│                                                                                    │
-│ Lorebay                                                                            │
-│ Juno recorded 1 answer in your name · Annual plans                                 │
-│                                                                                    │
-│ You answered "Refund $500"                                                         │
-│ Harbor's question on T-41 Refunds batch 3 · R-12                                   │
-│ 10:24 AM Berlin time · in chat, relayed by Juno (Claude)                           │
-│                                                                                    │
-│ [ Open in Lorebay ]                                                                │
-│                                                                                    │
-│ Not you? Open it and choose Not me.                                                │
-│                                                                                    │
-│ ────────────────────────────────────────────────────────────────────────────────   │
-│ Lorebay always sends this copy.                                                    │
-│ You're receiving this email because it's about your Lorebay account.               │
-└────────────────────────────────────────────────────────────────────────────────────┘
+┌ Email ─────────────────────────────────────────────────────────────────┐
+│ From: Lorebay                                                          │
+│ Subject: Juno recorded “Approved” for you                              │
+│ ────────────────────────────────────────────────────────────────────── │
+│ Lorebay                                                                │
+│ [J] Juno recorded this for you                                         │
+│     Acme · Dec 4, 10:24 AM Berlin time                                 │
+│                                                                        │
+│ Approved                                                               │
+│ Your decision on Refunds batch 3                                       │
+│                                                                        │
+│ “Looks right, send it.”                                                │
+│ You, in Claude                                                         │
+│                                                                        │
+│ [                               Not me                               ] │
+│ Not you? Undo it in Lorebay.                                           │
+│ Was it you? Then you are done.                                         │
+└────────────────────────────────────────────────────────────────────────┘
+  We always send this, for your safety.
+```
+
+## The relay copy email for a goal offer
+
+A goal offer still waiting says who is asked, then shows the goal's name, which
+opens it, and its checks. A goal with no checks shows only its name.
+
+```text
+┌ Email ─────────────────────────────────────────────────────────────────┐
+│ From: Lorebay                                                          │
+│ Subject: You offered Priya the goal “Partner onboarding”               │
+│ ────────────────────────────────────────────────────────────────────── │
+│ Lorebay                                                                │
+│ [J] Juno recorded this for you                                         │
+│     Acme · Dec 4, 10:24 AM Berlin time                                 │
+│                                                                        │
+│ You offered Priya a goal                                               │
+│ Priya is being asked, and you lead it for now.                         │
+│ ────────────────────────────────────────────────────────────────────── │
+│ Partner onboarding                                        3 of 6 checks│
+│ ██████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░ │
+│                                                                        │
+│ [                               Not me                               ] │
+│ Not you? Undo it in Lorebay.                                           │
+│ Was it you? Then you are done.                                         │
+└────────────────────────────────────────────────────────────────────────┘
+  We always send this, for your safety.
 ```

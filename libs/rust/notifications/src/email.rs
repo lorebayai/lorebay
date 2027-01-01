@@ -1,8 +1,10 @@
+use std::iter;
+
 use askama::{Error, Template};
-use lorebay_messages::{Locale, Message, Value, message};
-use typed_builder::TypedBuilder;
+use lorebay_messages::{Locale, Message, message};
 use url::{Host, Url};
 
+use crate::card::Card;
 use crate::types::format_email_quote;
 use crate::{
     Category, EmailClass, EmailRule, InlineImage, NotificationClass, Notifier, RenderedEmail,
@@ -57,11 +59,12 @@ pub(crate) struct EmailContext<'a> {
     pub(crate) title: Option<&'a Message>,
     pub(crate) body_paragraphs: bool,
     /// The footer's page for turning off the category the email belongs to.
-    pub(crate) unsubscribe_page: Option<(Category, Url)>,
+    pub(crate) unsubscribe_page: Option<Url>,
     pub(crate) settings: Option<Url>,
     /// Where the logo leads.
     pub(crate) home: Option<Url>,
-    pub(crate) relay_entries: &'a [RenderedText],
+    /// Takes the place of the notice's title, lines and action.
+    pub(crate) card: Option<&'a Card>,
     pub(crate) digest: Option<&'a DigestBody>,
 }
 
@@ -77,25 +80,13 @@ pub(crate) struct Envelope<'a> {
     pub(crate) reply_to: Option<String>,
 }
 
-/// What the footer of a request or reminder email states of why it was sent.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct RequestWhy {
-    /// The request's kind, which picks the sentence.
-    pub(crate) kind: Value,
-    pub(crate) namespace: Value,
-    pub(crate) has_chat: bool,
-}
-
 pub(crate) enum EmailFooter<'a> {
     Notification {
         class: NotificationClass,
         rule: &'a EmailRule,
         reason: Option<Message>,
     },
-    RelayCopy {
-        show_not_me: bool,
-    },
+    Safety,
 }
 
 /// Explains why the reader gets the email and any always-sent policy.
@@ -144,46 +135,15 @@ pub(crate) fn footer(
     }
 }
 
-fn request_footer(why: &RequestWhy) -> Vec<Message> {
-    let mut lines = vec![message!(
-        messages,
-        "notifications-why-request",
-        kind = why.kind.clone(),
-        namespace = why.namespace.clone(),
-    )];
-    if why.has_chat {
-        lines.push(message!(messages, "notifications-why-request-chat"));
-    }
-    lines
-}
-
 /// The footer's lines: when a digest comes, then why the reader gets the email.
-pub(crate) fn footer_lines(
-    kind: EmailFooter<'_>,
-    request: Option<&RequestWhy>,
-    digest: Option<&DigestBody>,
-) -> Vec<Message> {
-    let mut lines = match (kind, request) {
-        (EmailFooter::Notification { .. }, Some(why)) => request_footer(why),
-        (
-            EmailFooter::Notification {
-                class,
-                rule,
-                reason,
-            },
-            None,
-        ) => footer(&class, rule, reason),
-        (EmailFooter::RelayCopy { show_not_me }, _) => {
-            let mut lines = Vec::new();
-            if show_not_me {
-                lines.push(message!(messages, "notifications-relay-not-me"));
-            }
-            lines.extend([
-                message!(messages, "notifications-relay-always"),
-                message!(messages, "notifications-why-relay"),
-            ]);
-            lines
-        }
+pub(crate) fn footer_lines(kind: EmailFooter<'_>, digest: Option<&DigestBody>) -> Vec<Message> {
+    let mut lines = match kind {
+        EmailFooter::Notification {
+            class,
+            rule,
+            reason,
+        } => footer(&class, rule, reason),
+        EmailFooter::Safety => vec![message!(messages, "notifications-always-safety")],
     };
     lines.splice(0..0, digest.map(|digest| digest.schedule.clone()));
     lines
@@ -212,21 +172,23 @@ pub(crate) fn render_email(
         body_paragraphs: context.body_paragraphs,
         preheader: preheader(rendered, context, locale)?,
         rendered,
-        title: context
-            .digest
-            .map_or(context.title.unwrap_or(&rendered.subject), |digest| {
-                &digest.title
-            }),
+        card: context.card,
+        title: context.digest.map_or_else(
+            || match context.card {
+                Some(_) => envelope.subject,
+                None => context.title.unwrap_or(&rendered.subject),
+            },
+            |digest| &digest.title,
+        ),
         logo: LOGO.name,
         home: context.home.as_ref(),
         footer,
-        entries: context.relay_entries,
         sections: context.digest.map_or(&[][..], |digest| &digest.sections),
         unsubscribe: context
             .unsubscribe_page
             .as_ref()
-            .map(|(category, url)| UnsubscribeLink {
-                words: unsubscribe_words(*category),
+            .map(|url| UnsubscribeLink {
+                words: message!(messages, "notifications-unsubscribe"),
                 url,
             }),
         settings: context.settings.as_ref(),
@@ -245,7 +207,9 @@ pub(crate) fn render_email(
         html,
         unsubscribe: envelope.unsubscribe,
         reply_to: envelope.reply_to,
-        inline_images: vec![LOGO],
+        inline_images: iter::once(LOGO)
+            .chain(context.card.and_then(Card::tool_mark))
+            .collect(),
     })
 }
 
@@ -352,11 +316,11 @@ struct Layout<'a> {
     body_paragraphs: bool,
     preheader: Option<String>,
     rendered: &'a RenderedText,
+    card: Option<&'a Card>,
     title: &'a Message,
     logo: &'static str,
     home: Option<&'a Url>,
     footer: &'a [Message],
-    entries: &'a [RenderedText],
     sections: &'a [DigestSection],
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,
@@ -369,6 +333,23 @@ impl Layout<'_> {
             "rtl"
         } else {
             "ltr"
+        }
+    }
+
+    /// The side text starts on, for the properties clients know no logical form of.
+    fn start(&self) -> &'static str {
+        if self.locale.is_right_to_left() {
+            "right"
+        } else {
+            "left"
+        }
+    }
+
+    fn end(&self) -> &'static str {
+        if self.locale.is_right_to_left() {
+            "left"
+        } else {
+            "right"
         }
     }
 
@@ -391,19 +372,12 @@ struct UnsubscribeLink<'a> {
     url: &'a Url,
 }
 
-fn unsubscribe_words(category: Category) -> Message {
-    match category {
-        Category::Digest => message!(messages, "notifications-unsubscribe-digest"),
-        Category::WaitingOnYou => message!(messages, "notifications-unsubscribe-waiting"),
-    }
-}
-
 mod filters {
     use std::fmt::Display;
 
     use askama::filters::Safe;
     use askama::{Error, Result, Values};
-    use lorebay_messages::{Locale, Message};
+    use lorebay_messages::{Locale, Message, Value};
 
     #[askama::filter_fn]
     pub fn break_lines(
@@ -434,20 +408,63 @@ mod filters {
             .ok_or(Error::ValueMissing)
     }
 
+    #[askama::filter_fn]
+    pub fn number(value: &Value, _: &dyn Values, locale: &Locale) -> Result<String> {
+        value.render(locale).ok_or(Error::ValueMissing)
+    }
+
     /// Keeps each key such as T-41 in the HTML's text on one line.
     #[askama::filter_fn]
     pub fn whole_keys(html: impl Display, _: &dyn Values) -> Result<Safe<String>> {
-        let html = html.to_string();
+        Ok(Safe(over_text(&html.to_string(), keep_keys)))
+    }
+
+    /// Sets a large line's numbers in Times, since Georgia's digits drop below the line.
+    #[askama::filter_fn]
+    pub fn figures(html: impl Display, _: &dyn Values) -> Result<Safe<String>> {
+        Ok(Safe(over_text(&html.to_string(), set_figures)))
+    }
+
+    /// Rewrites the HTML's text, leaving its tags.
+    fn over_text(html: &str, rewrite: fn(&str, &mut String)) -> String {
         let mut marked = String::with_capacity(html.len());
-        let mut rest = html.as_str();
+        let mut rest = html;
         while !rest.is_empty() {
             let (text, tags) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
-            keep_keys(text, &mut marked);
+            rewrite(text, &mut marked);
             let (tag, after) = tags.split_at(tags.find('>').map_or(tags.len(), |end| end + 1));
             marked.push_str(tag);
             rest = after;
         }
-        Ok(Safe(marked))
+        marked
+    }
+
+    /// Wraps each number that is no part of a word or a character reference.
+    fn set_figures(text: &str, marked: &mut String) {
+        let mut rest = text;
+        while let Some(at) = rest.find(|one: char| one.is_ascii_digit()) {
+            let (before, from) = rest.split_at(at);
+            let end = from
+                .find(|one: char| !(one.is_ascii_digit() || ",.:".contains(one)))
+                .unwrap_or(from.len());
+            let (run, after) = from.split_at(end);
+            let number = run.trim_end_matches([',', '.', ':']);
+            let joined = before
+                .chars()
+                .next_back()
+                .is_some_and(|one| one.is_alphanumeric() || "&#_".contains(one));
+            marked.push_str(before);
+            if joined {
+                marked.push_str(number);
+            } else {
+                marked.push_str("<span style=\"font-family: 'Times New Roman', Times, serif\">");
+                marked.push_str(number);
+                marked.push_str("</span>");
+            }
+            marked.push_str(&run[number.len()..]);
+            rest = after;
+        }
+        marked.push_str(rest);
     }
 
     /// Wraps each key that no ASCII letter, digit or hyphen touches, in any language's text.

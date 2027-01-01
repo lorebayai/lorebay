@@ -3,9 +3,107 @@ notifications-recorded-answer = [qaa] Answered
 
 # The IDs tests read in the fixture language.
 notifications-kind-security = [qaa] Security
-notifications-why-waiting = [qaa] You're receiving this email because of your Waiting on you setting.
-notifications-unsubscribe-waiting = [qaa] Unsubscribe from Waiting on you email
-notifications-manage = [qaa] Manage email notifications
+notifications-why-waiting = [qaa] Sent because this is waiting on you.
+notifications-unsubscribe = [qaa] Unsubscribe
+notifications-manage = [qaa] Email settings
+notifications-always-safety = [qaa] We always send this, for your safety.
+notifications-your-agent-first = [qaa] Your agent
+notifications-card-request-subject = [qaa] { $asker } asks: { $words }
+notifications-card-asks = [qaa] { $asker } asks you
+notifications-card-asks-approval = [qaa] { $asker } asks you to approve
+notifications-card-asks-confirm = [qaa] { $asker } asks you to confirm
+notifications-card-place = [qaa] { $space } · { $org }
+notifications-card-org = [qaa] { $org }
+notifications-card-own = [qaa] Own { $title }?
+notifications-card-blocked = [qaa] { $asker } has been blocked since { $since }.
+notifications-card-waited = [qaa] { $asker } has waited since { $since }.
+notifications-card-passed-by = [qaa] Passed on to you by { $actor }.
+notifications-card-your-account = [qaa] Your Lorebay account
+notifications-card-new-sign-in = [qaa] New sign-in
+notifications-card-sign-in-on = [qaa] New sign-in on { $device }
+notifications-card-device = { $system ->
+        [android] [qaa] an Android device
+        [chromeos] [qaa] a Chromebook
+        [ios] [qaa] an iPhone or iPad
+        [linux] [qaa] a Linux computer
+        [macos] [qaa] a Mac
+        [windows] [qaa] a Windows computer
+       *[other] [qaa] a device
+    }
+notifications-card-browser-on-device = [qaa] { $browser } on { $device }
+notifications-card-browser = [qaa] { $browser }
+notifications-card-on-device = [qaa] On { $device }
+notifications-card-time = [qaa] { $time }
+notifications-card-not-me = [qaa] Not me
+notifications-card-secure = [qaa] Not you? Secure your account.
+notifications-card-was-you = [qaa] Was it you? Then you are done.
+notifications-card-recorded = [qaa] { $agent } recorded this for you
+notifications-card-recorded-several = [qaa] { $agent } recorded these for you
+notifications-card-recorded-at = [qaa] { $org } · { $time }
+notifications-card-recorded-range = [qaa] { $org } · { $from } to { $to }
+notifications-card-recorded-subject = [qaa] { $agent } recorded “{ $answer }” for you
+notifications-card-answers = { $count ->
+        [one] [qaa] answer
+       *[other] [qaa] answers
+    }
+notifications-card-decisions = { $count ->
+        [one] [qaa] decision
+       *[other] [qaa] decisions
+    }
+notifications-card-answers-subject = { $count ->
+        [one] [qaa] { $agent } recorded { $count } answer for you
+       *[other] [qaa] { $agent } recorded { $count } answers for you
+    }
+notifications-card-decisions-subject = { $count ->
+        [one] [qaa] { $agent } recorded { $count } decision for you
+       *[other] [qaa] { $agent } recorded { $count } decisions for you
+    }
+notifications-card-option = [qaa] { $option }
+notifications-card-quoted = [qaa] “{ $words }”
+notifications-card-answer = { $operation ->
+        [ack_goal] [qaa] Acknowledged
+        [offer_goal] [qaa] Offered
+        [accept_goal] [qaa] Accepted
+        [answer_goal] [qaa] Answered
+        [answer_request] [qaa] Answered
+        [decline_request] [qaa] Declined
+        [dismiss_question] [qaa] Dismissed
+        [approve_request] [qaa] Approved
+        [approve_knowledge] [qaa] Approved
+        [decline_knowledge] [qaa] Declined
+        [accept_task] [qaa] Accepted
+        [decline_task] [qaa] Declined
+        [return_task] [qaa] Returned
+        [approve_goal] [qaa] Approved
+        [decline_goal] [qaa] Declined
+        [confirm_goal] [qaa] Confirmed
+        [not_yet_goal] [qaa] Not yet
+        [up_to_date_knowledge] [qaa] Marked up to date
+       *[other] [qaa] Decided
+    }
+notifications-card-taken-back = [qaa] { $text } · taken back
+notifications-card-answer-on = [qaa] Your answer on { $target }
+notifications-card-decision-on = [qaa] Your decision on { $target }
+notifications-card-about = [qaa] { $target }
+notifications-card-you = [qaa] You
+notifications-card-you-in = [qaa] You, in { $tool }
+notifications-card-undo = [qaa] Not you? Undo it in Lorebay.
+notifications-card-offered = [qaa] You offered { $name } a goal
+notifications-card-offered-subject = [qaa] You offered { $name } the goal “{ $goal }”
+notifications-card-goal = [qaa] { $title }
+notifications-card-offer-note = [qaa] { $name } is being asked, and you lead it for now.
+notifications-card-your-agent = [qaa] Your agent in { $org }
+notifications-card-new-tool = [qaa] { $agent } signed in from a new tool
+notifications-card-tool = [qaa] It is { $tool }.
+notifications-card-tool-said = [qaa] It says it is { $tool }.
+notifications-card-tool-unconfirmed = [qaa] We can’t confirm that.
+notifications-card-disconnect = [qaa] Disconnect { $agent }
+notifications-card-expected = [qaa] Did you expect this? Then you are done.
+notifications-card-checks-figure = [qaa] { $passed } of { $total }
+notifications-card-checks = { $total ->
+        [one] [qaa] check
+       *[other] [qaa] checks
+    }
 notifications-account-new-sign-in = [qaa] New sign-in to your Lorebay account
 notifications-account-at = [qaa] { $time }.
 notifications-account-from-browser = [qaa] { $time } from { $browser }.
@@ -44,32 +142,6 @@ notifications-relayed-decision = [qaa]
         [true] { " " }(taken back)
        *[false] { "" }
     }
-
-notifications-relay-entry-decision = [qaa]
-    Your { $operation ->
-        [ack_goal] acknowledgment
-        [offer_goal] offer
-        [accept_goal] acceptance
-        [answer_goal] answer
-        [answer_request] answer
-        [decline_request] decline
-        [dismiss_question] dismissal
-        [approve_request] approval
-        [approve_knowledge] approval
-        [decline_knowledge] decline
-        [accept_task] acceptance
-        [decline_task] decline
-        [return_task] return
-        [approve_goal] approval
-        [decline_goal] decline
-        [confirm_goal] confirmation
-        [not_yet_goal] Not yet
-        [up_to_date_knowledge] mark
-       *[other] decision
-    } was recorded{ $voided ->
-        [true] { " " }(taken back)
-       *[false] { "" }
-    }.
 
 notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }: the goal changed owners.
 notifications-always-operator-message = [qaa] Lorebay always sends messages from the server's operator.

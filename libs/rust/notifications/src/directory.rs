@@ -5,7 +5,8 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, ProposalFacts, TargetKind,
+    Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask, OfferedGoal, ProposalFacts,
+    TargetKind,
 };
 use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
@@ -300,6 +301,9 @@ pub enum CurrentNotification {
 pub struct NotificationFacts {
     /// Display names by ID, including proposal entry titles.
     pub names: BTreeMap<Uuid, Value>,
+    /// The AI tool's vendor code of each agent or agent sign-in the email marks, by its ID.
+    #[builder(default)]
+    pub vendor_codes: BTreeMap<Uuid, String>,
     /// The approved entry path or decline reason visible to this reader.
     #[builder(default = None)]
     pub proposal: Option<ProposalFacts>,
@@ -368,6 +372,12 @@ impl Debug for CommentNoticeFacts {
 #[builder(field_defaults(setter(into)))]
 pub struct RequestFacts {
     pub asker_id: Uuid,
+    /// The agent that asked, where one did.
+    #[builder(default = None)]
+    pub asker_agent_id: Option<Uuid>,
+    /// That agent's name alone, for the email that says "Lark asks you".
+    #[builder(default = None)]
+    pub asker_agent_name: Option<Value>,
     /// The asker as this reader calls them: a name, or a phrase such as `qualified_agent` builds.
     pub provenance: Value,
     pub target_key: Option<String>,
@@ -386,8 +396,6 @@ pub struct RequestFacts {
     /// The request's short link, opening its target with the request in view; on the server's web
     /// base, or the email omits it.
     pub link: Url,
-    /// Whether the reader has a chat for the request, for the footer's "or in your own agent's chat".
-    pub has_chat: bool,
     /// For a request passed on, the person it waited on before.
     pub passed_from: Option<Uuid>,
     /// True for a task offer, which accepts only one of its two options and no written answer.
@@ -422,6 +430,11 @@ pub struct DecisionFacts {
     pub asker_id: Option<Uuid>,
     #[builder(default = false)]
     pub can_not_me: bool,
+    /// The recorded answer, where an agent recorded it.
+    #[builder(default)]
+    pub decision_id: Option<Uuid>,
+    #[builder(default)]
+    pub offered_goal: Option<OfferedGoal>,
 }
 
 impl Debug for AccountEmailState {

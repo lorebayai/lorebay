@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
-use lorebay_messages::{Message, Value as MessageValue, message};
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
@@ -11,13 +11,15 @@ use super::{
     Action, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType, RenderContext,
     RenderedText, SIGN_IN_SECURITY, TypeHandler, UpdateKind, WEBHOOKS,
 };
+use crate::card::{Button, Card, Heading, Who};
 use crate::email::action_url;
 use crate::messages;
-use crate::zone::zoned_time;
+use crate::zone::{time_in, zoned_time};
 
 pub const ACCOUNT_CONTENT_ERASED_TYPE_KEY: &str = "account.content_erased";
 pub const ACCOUNT_EXPORTED_TYPE_KEY: &str = "account.exported";
 const OPERATOR_ACT: &str = "operator_act";
+const NEW_BROWSER_SIGN_IN_KEY: &str = "account.new_browser_sign_in";
 
 pub(super) fn types() -> Vec<NotificationType> {
     use AccountEvent::{
@@ -27,7 +29,7 @@ pub(super) fn types() -> Vec<NotificationType> {
 
     let mut types: Vec<_> = [
         (
-            "account.new_browser_sign_in",
+            NEW_BROWSER_SIGN_IN_KEY,
             "account.signed_in",
             NewBrowserSignIn,
         ),
@@ -235,6 +237,92 @@ impl TypeHandler for AccountNotice {
             action: Some(account_action(context)),
         })
     }
+}
+
+/// The card of the new-browser email; `None` for any other type.
+pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> Option<Card> {
+    if type_key != NEW_BROWSER_SIGN_IN_KEY {
+        return None;
+    }
+    let fields = &fields.0;
+    let at = fields.get("at")?.as_str()?.parse::<DateTime<Utc>>().ok()?;
+    let (system, _) = detail(fields.get("system"), SYSTEMS).unzip();
+    let device = system.map(|system| {
+        let system = MessageValue::Text(system.into());
+        message!(messages, "notifications-card-device", system = system)
+    });
+    let browser =
+        label(fields.get("browser"), BROWSERS).map(|name| MessageValue::Text(name.into()));
+    let mut lines: Vec<_> = match (browser, device.clone()) {
+        (Some(browser), Some(device)) => Some(message!(
+            messages,
+            "notifications-card-browser-on-device",
+            browser = browser,
+            device = MessageValue::Message(device),
+        )),
+        (Some(browser), None) => Some(message!(
+            messages,
+            "notifications-card-browser",
+            browser = browser
+        )),
+        (None, Some(device)) => Some(message!(
+            messages,
+            "notifications-card-on-device",
+            device = MessageValue::Message(device)
+        )),
+        (None, None) => None,
+    }
+    .into_iter()
+    .collect();
+    let time = time_in(at, &context.zone, TimeStyle::DateClock);
+    lines.push(message!(messages, "notifications-card-time", time = time));
+    let (button, doubt) = secure_button(context);
+    let subject = device.map(|device| {
+        let device = MessageValue::Message(device);
+        message!(messages, "notifications-card-sign-in-on", device = device)
+    });
+    let who = Who::builder()
+        .name(message!(messages, "notifications-card-your-account"))
+        .build();
+    Some(
+        Card::builder()
+            .subject(subject)
+            .who(who)
+            .heading(Heading::Words(message!(
+                messages,
+                "notifications-card-new-sign-in"
+            )))
+            .lines(lines)
+            .button(button)
+            .under(vec![
+                doubt,
+                message!(messages, "notifications-card-was-you"),
+            ])
+            .build(),
+    )
+}
+
+/// The "Not me" button where a page can act on it, and the line for a reader it wasn't.
+fn secure_button(context: &RenderContext) -> (Option<Button>, Message) {
+    let path = if (context.released)(SIGN_IN_SECURITY) {
+        SIGN_IN_SECURITY_PATH
+    } else if context.offers_email {
+        FORGOT_PASSWORD_PATH
+    } else {
+        return (None, message!(messages, "notifications-account-ask-admin"));
+    };
+    let button = context
+        .web_base
+        .as_ref()
+        .and_then(|base| action_url(base, path))
+        .map(|url| {
+            Button::builder()
+                .label(message!(messages, "notifications-card-not-me"))
+                .url(url)
+                .quiet(true)
+                .build()
+        });
+    (button, message!(messages, "notifications-card-secure"))
 }
 
 impl AccountEvent {

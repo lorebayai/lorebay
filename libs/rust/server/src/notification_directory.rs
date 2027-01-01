@@ -12,6 +12,7 @@ use lorebay_auth::{
     agent_sponsors_in, deleting_accounts_in, notification_accounts_in,
     notification_tenant_links_in, operator_act_reasons_in, person_identities_in,
     personal_namespaces_in, personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
+    tool_codes_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, DecisionNotificationRead, FactsReader, IdenticalQuestionAsk, InboxTask,
@@ -281,6 +282,7 @@ impl ServerNotificationDirectory {
         });
         word_namespaces(tx, names).await?;
         name_agent_sponsors(tx, candidates, &mut out).await?;
+        add_tool_codes(tx, &mut out).await?;
         Ok(out)
     }
 
@@ -582,6 +584,8 @@ fn decision_notification(read: DecisionNotificationRead) -> CurrentNotification 
         space_id: read.space_id,
         decided_at: read.decided_at,
         link: read.link,
+        decision_id: read.decision_id,
+        offered_goal: read.offered_goal,
     };
     CurrentNotification::Ready(
         NotificationFacts::builder()
@@ -612,14 +616,11 @@ async fn read_notifications_on(
     let extra = resolve_names(conn, &ids).await?;
     if let Some(person_id) = r.person_id {
         if !prepared.requests.is_empty() {
-            let relay_spaces = relaying_request_spaces(conn, r, &prepared.requests).await?;
             for (candidate_id, facts) in prepared.requests {
                 let Some(decision) = dec.remove(&candidate_id) else {
                     continue;
                 };
-                if let Some(current) =
-                    map_request_current(facts, decision, &extra, (person_id, &relay_spaces))
-                {
+                if let Some(current) = map_request_current(facts, decision, &extra, person_id) {
                     out.insert(candidate_id, current);
                 }
             }
@@ -646,7 +647,31 @@ async fn read_notifications_on(
     });
     word_namespaces(conn, names).await?;
     name_agent_sponsors(conn, cands, &mut out).await?;
+    add_tool_codes(conn, &mut out).await?;
     Ok(out)
+}
+
+/// Adds the tool of each agent and sign-in the facts name, for its mark.
+async fn add_tool_codes<C: ConnectionTrait + Sync>(
+    conn: &C,
+    out: &mut HashMap<Uuid, CurrentNotification>,
+) -> Result<()> {
+    let ready = |current: &CurrentNotification| match current {
+        CurrentNotification::Ready(facts) => Some(facts.names.keys().copied().collect::<Vec<_>>()),
+        _ => None,
+    };
+    let ids: Vec<Uuid> = out.values().filter_map(ready).flatten().collect();
+    let codes = tool_codes_in(conn, &ids).await?;
+    for current in out.values_mut() {
+        if let CurrentNotification::Ready(facts) = current {
+            facts.vendor_codes = facts
+                .names
+                .keys()
+                .filter_map(|id| Some((*id, codes.get(id)?.clone())))
+                .collect();
+        }
+    }
+    Ok(())
 }
 
 /// Adds the person of each update's agent, unless that person was erased. A request already
@@ -695,29 +720,6 @@ async fn present_people<C: ConnectionTrait + Sync>(
         }
     }
     Ok(people.into_iter().collect())
-}
-
-async fn relaying_request_spaces(
-    conn: &impl ConnectionTrait,
-    reader: &NotificationReader,
-    requests: &HashMap<Uuid, RequestNotificationFacts>,
-) -> Result<HashSet<Uuid>> {
-    let spaces: Vec<_> = requests
-        .values()
-        .filter(|facts| facts.relayable)
-        .filter_map(|facts| facts.space_id)
-        .collect();
-    let Some((tenant, person)) = reader
-        .tenant_id
-        .zip(reader.person_id)
-        .filter(|_| !spaces.is_empty())
-    else {
-        return Ok(HashSet::new());
-    };
-    let agents =
-        lorebay_auth::relaying_agents_in(conn, tenant, person, lorebay_types::now_millis()?)
-            .await?;
-    Ok(lorebay_core::relaying_agent_spaces_in(conn, tenant, person, &agents, &spaces).await?)
 }
 
 #[derive(Default)]
@@ -863,7 +865,7 @@ fn map_request_current(
     facts: RequestNotificationFacts,
     decision: NotificationReadDecision,
     extra: &BTreeMap<Uuid, String>,
-    (reader_person_id, relay_spaces): (Uuid, &HashSet<Uuid>),
+    reader_person_id: Uuid,
 ) -> Option<CurrentNotification> {
     let NotificationReadDecision::Ready {
         mut names,
@@ -880,6 +882,8 @@ fn map_request_current(
     }
     let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
     let mut names = as_values(names);
+    // The provenance below takes the agent's place among the names.
+    let asker_agent_name = facts.asker_agent_id.and_then(|id| names.get(&id).cloned());
     let provenance = request_provenance(&facts, &names, reader_person_id)?;
     if let Some(agent_id) = facts.asker_agent_id {
         names.insert(agent_id, provenance.clone());
@@ -887,6 +891,8 @@ fn map_request_current(
     let link = Url::parse(&facts.link).ok()?;
     let request = RequestFacts {
         asker_id,
+        asker_agent_id: facts.asker_agent_id,
+        asker_agent_name,
         provenance,
         target_key: facts.target_key,
         target_title: facts.target_title,
@@ -896,7 +902,6 @@ fn map_request_current(
         blocking_since: facts.blocking_since,
         waiting_since: facts.waiting_since,
         link,
-        has_chat: facts.relayable && facts.space_id.is_some_and(|id| relay_spaces.contains(&id)),
         passed_from: facts.passed_from,
         offer: facts.offer,
     };

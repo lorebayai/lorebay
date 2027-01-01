@@ -22,14 +22,6 @@ pub(crate) struct AgentRepository<'a, C> {
     pub connection: &'a C,
 }
 
-/// Which of a person's connected tools a read keeps.
-#[derive(Clone, Copy)]
-enum Tools {
-    All,
-    /// Those that don't post, so the person's chat carries a notice to them.
-    Relaying,
-}
-
 impl<C: ConnectionTrait> AgentRepository<'_, C> {
     pub async fn connected_for(
         &self,
@@ -37,7 +29,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        let agents = self.connected_with(tenant, person, now, Tools::All)?;
+        let agents = self.connected_with(tenant, person, now)?;
         agents.all(self.connection).await
     }
 
@@ -48,22 +40,12 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, now, Tools::All)?
+        self.connected_with(tenant, person, now)?
             .filter(Column::RefusalCode.is_null())
             .order_by_asc(Column::NameKey)
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
-    }
-
-    pub async fn relaying_for(
-        &self,
-        tenant: Uuid,
-        person: Uuid,
-        now: i64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let agents = self.connected_with(tenant, person, now, Tools::Relaying)?;
-        agents.all(self.connection).await
     }
 
     pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
@@ -80,15 +62,11 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         tenant: Uuid,
         person: Uuid,
         now: i64,
-        tools: Tools,
     ) -> Result<Select<Entity>, DbErr> {
         let mut connections = live_connections(tenant);
         connections
             .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
             .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
-        if matches!(tools, Tools::Relaying) {
-            connections.and_where(sign_in::Column::Posts.eq(false));
-        }
         Ok(connected_agents(tenant, connections).filter(Column::SponsorPersonId.eq(person)))
     }
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
@@ -158,6 +136,21 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .select_only()
             .columns([Column::Id, Column::Name])
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    /// Each agent's `(id, vendor_code)`, where it has one.
+    pub async fn vendor_codes_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::VendorCode])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::VendorCode.is_not_null())
             .into_tuple()
             .all(self.connection)
             .await

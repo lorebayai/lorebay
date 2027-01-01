@@ -342,6 +342,7 @@ retention setting deletes older records at the next cleanup pass.
 | `emails.advanced.retry.jitter` | `20` | `0` to `100` | Random jitter percentage applied either way to email retry waits. |
 | `emails.advanced.quote.text` | `300` | `200` to `2000` | Characters of quoted text kept in an email body. |
 | `emails.advanced.quote.line` | `80` | `20` to `200` | Characters of quoted text kept in an email subject or preview line. |
+| `emails.advanced.quote.large` | `48` | `20` to `200` | Characters of quoted text kept in the large line of an email, cut at the end of a word. |
 | `emails.advanced.codes.tries` | `8` | `2` to `50` | Taken draws before an account's update codes grow longer. |
 | `emails.advanced.codes.crowding` | `1024` | `16` to `65536` | Codes of one length grow when usage reaches one in this many. |
 

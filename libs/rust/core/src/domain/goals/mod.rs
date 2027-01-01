@@ -93,7 +93,7 @@ pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
-pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use read::{check_counts, summaries_with_updates};
 pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod ack;

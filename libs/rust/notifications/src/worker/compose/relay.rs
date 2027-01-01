@@ -1,21 +1,51 @@
+use chrono::{DateTime, DurationRound, TimeDelta, Utc};
+use lorebay_core::OfferedGoal;
+use lorebay_messages::TimeStyle;
+
 use super::*;
 
 use crate::DecisionFacts;
-use crate::types::{approval_voider, named_take_back, tool_beside};
-use crate::zone::zoned_time;
+use crate::card::{Answer, Button, Card, Checks, Goal, Heading, Quote, Square, Who};
+use crate::types::{approval_voider, large_words, named_take_back};
+use crate::zone::{same_day, time_in};
+
+const NOT_ME_PARAM: &str = "not-me";
 
 #[derive(Default)]
 pub(super) struct RelayContent {
+    org: Option<MessageValue>,
     agents: BTreeMap<String, MessageValue>,
-    spaces: BTreeMap<String, MessageValue>,
-    entries: Vec<RenderedText>,
-    show_not_me: bool,
+    rows: Vec<Recorded>,
+}
+
+/// One recorded answer as the copy words it.
+struct Recorded {
+    at: DateTime<Utc>,
+    agent: MessageValue,
+    square: Option<Square>,
+    /// It answers a question, not approves or decides something else.
+    answered: bool,
+    /// The large words: the chosen option, the reader's words or what was done.
+    answer: Message,
+    /// `answer` without its quotation marks, for the subject.
+    said: MessageValue,
+    about: MessageValue,
+    quote: Option<Quote>,
+    not_me: Option<Button>,
+    offer: Option<Offer>,
+}
+
+/// A goal offer still waiting on the person it asks.
+struct Offer {
+    name: MessageValue,
+    goal: Goal,
 }
 
 impl RelayContent {
     pub(super) fn add(
         &mut self,
         facts: &NotificationFacts,
+        tenant: Uuid,
         context: &RenderContext,
     ) -> Result<(), Resolution> {
         let decision = facts
@@ -26,45 +56,42 @@ impl RelayContent {
             names: facts.names.clone(),
             ..context.clone()
         };
-        let agent = context.name_or(
-            decision.agent_id,
-            message!(messages, "notifications-someone-first"),
-        );
-        let space = named(
-            &facts.names,
-            decision.space_id.ok_or_else(Resolution::unavailable)?,
-        )?;
-        let english = |name: &MessageValue| name.render(&Locale::ENGLISH).unwrap_or_default();
-        self.agents.insert(english(&agent), agent.clone());
-        self.spaces.insert(english(&space), space.clone());
-        let mut entry = entry(decision, &context, agent).ok_or_else(unrenderable)?;
-        entry.lines.push(message!(
-            messages,
-            "notifications-relay-entry-space",
-            space = space
-        ));
-        self.entries.push(entry);
-        self.show_not_me |= decision.can_not_me;
+        let missing = message!(messages, "notifications-your-org");
+        self.org = Some(context.name_or(Some(tenant), missing));
+        let missing = message!(messages, "notifications-someone-first");
+        let agent = context.name_or(decision.agent_id, missing);
+        let english = agent.render(&Locale::ENGLISH).unwrap_or_default();
+        self.agents.insert(english, agent.clone());
+        let square = decision.agent_id.map(|id| {
+            let code = facts.vendor_codes.get(&id).map(String::as_str);
+            Square::of(&agent, id, code)
+        });
+        let (answer, said) = answer(decision, &context);
+        self.rows.push(Recorded {
+            at: decision.decided_at.ok_or_else(unrenderable)?,
+            agent,
+            square,
+            answered: is_answer(decision),
+            answer: taken_back(answer, decision),
+            said,
+            about: about(decision),
+            quote: quote(decision, &context),
+            not_me: not_me(decision, tenant, &context),
+            offer: offer(decision, &context),
+        });
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<Content, Resolution> {
-        let count = self.entries.len();
-        if self.spaces.len() == 1 {
-            for entry in &mut self.entries {
-                entry.lines.pop();
-            }
-        }
-        let (Some(agents), Some(spaces)) = (listed(self.agents), listed(self.spaces)) else {
+    pub(super) fn finish(mut self, context: &RenderContext) -> Result<Content, Resolution> {
+        let (Some(agents), Some(org)) = (listed(self.agents), self.org) else {
             return Err(Resolution::Skipped(Reason::NoAccess));
         };
-        let subject = message!(
-            messages,
-            "notifications-relay-subject",
-            count = MessageValue::Count(i64::try_from(count).map_err(|_| unrenderable())?),
-            agents = agents,
-            spaces = spaces
-        );
+        self.rows.sort_by_key(|row| row.at);
+        let card = match <[Recorded; 1]>::try_from(self.rows) {
+            Ok([row]) => single(row, org, context),
+            Err(rows) => several(rows, agents, org, context)?,
+        };
+        let subject = card.subject.clone().ok_or_else(unrenderable)?;
         let text = RenderedText {
             subject,
             preheader: None,
@@ -72,126 +99,333 @@ impl RelayContent {
             action: None,
         };
         Ok(Content {
-            entries: self.entries,
-            show_not_me: self.show_not_me,
+            card: Some(card),
             ..Content::from(text)
         })
     }
 }
 
-fn entry(
-    decision: &DecisionFacts,
-    context: &RenderContext,
-    agent: MessageValue,
-) -> Option<RenderedText> {
-    let operation = match (
-        decision.decision.as_deref()?,
-        decision.request_kind.as_str(),
-    ) {
-        ("decline_request", "question") => "dismiss_question",
-        (operation, _) => operation,
-    };
-    let subject = entry_subject(decision, context, operation);
-    let mut lines = vec![entry_target(decision, context)];
-    let tool = tool_beside(decision, &agent);
-    lines.push(message!(
+fn single(row: Recorded, org: MessageValue, context: &RenderContext) -> Card {
+    let who = message!(
         messages,
-        "notifications-relay-entry-provenance",
-        time = zoned_time(decision.decided_at?, &context.zone),
-        agent = agent,
-        vendor = MessageValue::Text(tool.unwrap_or_default().to_owned()),
-        has_vendor = MessageValue::Text(tool.is_some().to_string())
-    ));
-    if let Some(words) = decision
-        .words
-        .as_deref()
-        .filter(|words| !words.trim().is_empty())
-        && !repeats_decision(words.trim(), decision)
-    {
-        lines.push(message!(
+        "notifications-card-recorded",
+        agent = row.agent.clone()
+    );
+    let time = time_in(row.at, &context.zone, TimeStyle::DateClock);
+    let line = message!(
+        messages,
+        "notifications-card-recorded-at",
+        org = org,
+        time = time
+    );
+    let who = Who::builder()
+        .name(who)
+        .line(Some(line))
+        .square(row.square)
+        .build();
+    let under = under(row.not_me.is_some());
+    if let Some(offer) = row.offer {
+        let subject = message!(
             messages,
-            "notifications-relay-entry-words",
-            words = MessageValue::Text(crate::email_quote(words, context.quote.text)?)
-        ));
-    }
-    let action = decision.link.clone().and_then(|url| {
-        Action::button(Some(crate::Link {
-            label: message!(messages, "notifications-relay-open"),
-            url,
-        }))
-    });
-    Some(RenderedText {
-        subject,
-        preheader: None,
-        lines,
-        action,
-    })
-}
-
-fn entry_subject(decision: &DecisionFacts, context: &RenderContext, operation: &str) -> Message {
-    if operation == "answer_request"
-        && let Some(answer) = decision
-            .option_label
-            .as_deref()
-            .or(decision.words.as_deref())
-    {
-        return message!(
-            messages,
-            "notifications-relay-entry-answer",
-            answer = MessageValue::Text(
-                crate::email_quote(answer, context.quote.text).unwrap_or_default()
-            ),
-            voided = MessageValue::Text(decision.voided.to_string())
+            "notifications-card-offered-subject",
+            name = offer.name.clone(),
+            goal = MessageValue::Message(offer.goal.name.clone())
         );
+        let note = message!(
+            messages,
+            "notifications-card-offer-note",
+            name = offer.name.clone()
+        );
+        let heading = message!(messages, "notifications-card-offered", name = offer.name);
+        return Card::builder()
+            .subject(Some(subject))
+            .who(who)
+            .heading(Heading::Words(heading))
+            .lines(vec![note])
+            .goal(Some(offer.goal))
+            .button(row.not_me)
+            .under(under)
+            .build();
     }
-    let by = approval_voider(decision);
     let subject = message!(
         messages,
-        "notifications-relay-entry-decision",
-        operation = MessageValue::Text(operation.into()),
-        voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
+        "notifications-card-recorded-subject",
+        agent = row.agent,
+        answer = row.said
     );
-    named_take_back(subject, by)
+    let on = if row.answered {
+        message!(messages, "notifications-card-answer-on", target = row.about)
+    } else {
+        message!(
+            messages,
+            "notifications-card-decision-on",
+            target = row.about
+        )
+    };
+    Card::builder()
+        .subject(Some(subject))
+        .who(who)
+        .heading(Heading::Words(row.answer))
+        .lines(vec![on])
+        .quote(row.quote)
+        .button(row.not_me)
+        .under(under)
+        .build()
 }
 
-fn entry_target(decision: &DecisionFacts, context: &RenderContext) -> Message {
-    let target = [
-        decision.target_title.as_deref(),
-        decision.target_key.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    let target = if target.is_empty() {
-        MessageValue::Message(message!(
+fn several(
+    rows: Vec<Recorded>,
+    agents: MessageValue,
+    org: MessageValue,
+    context: &RenderContext,
+) -> Result<Card, Resolution> {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return Err(Resolution::Skipped(Reason::NoAccess));
+    };
+    let line = recorded_line(org, [first.at, last.at], context);
+    let name = message!(
+        messages,
+        "notifications-card-recorded-several",
+        agent = agents.clone()
+    );
+    let one_agent = rows.iter().all(|row| row.agent == first.agent);
+    let who = Who::builder()
+        .name(name)
+        .line(Some(line))
+        .square(one_agent.then(|| first.square.clone()).flatten())
+        .build();
+    let count = i64::try_from(rows.len()).map_err(|_| unrenderable())?;
+    let answered = rows.iter().all(|row| row.answered);
+    let words = if answered {
+        message!(
             messages,
-            "notifications-relay-entry-record",
-            kind = MessageValue::Text(decision.request_kind.clone())
-        ))
+            "notifications-card-answers",
+            count = MessageValue::Count(count)
+        )
     } else {
-        MessageValue::Text(target)
+        message!(
+            messages,
+            "notifications-card-decisions",
+            count = MessageValue::Count(count)
+        )
+    };
+    let subject = if answered {
+        message!(
+            messages,
+            "notifications-card-answers-subject",
+            agent = agents,
+            count = MessageValue::Count(count)
+        )
+    } else {
+        message!(
+            messages,
+            "notifications-card-decisions-subject",
+            agent = agents,
+            count = MessageValue::Count(count)
+        )
+    };
+    let under = under(rows.iter().any(|row| row.not_me.is_some()));
+    let answers = rows
+        .into_iter()
+        .map(|row| {
+            Answer::builder()
+                .answer(row.answer)
+                .about(message!(
+                    messages,
+                    "notifications-card-about",
+                    target = row.about
+                ))
+                .not_me(row.not_me)
+                .build()
+        })
+        .collect::<Vec<_>>();
+    Ok(Card::builder()
+        .subject(Some(subject))
+        .who(who)
+        .heading(Heading::Count {
+            count: MessageValue::Count(count),
+            words,
+        })
+        .answers(answers)
+        .under(under)
+        .build())
+}
+
+fn under(can_undo: bool) -> Vec<Message> {
+    if !can_undo {
+        return Vec::new();
+    }
+    vec![
+        message!(messages, "notifications-card-undo"),
+        message!(messages, "notifications-card-was-you"),
+    ]
+}
+
+fn is_answer(decision: &DecisionFacts) -> bool {
+    matches!(
+        decision.decision.as_deref(),
+        Some("answer_request" | "answer_goal")
+    )
+}
+
+fn answer(decision: &DecisionFacts, context: &RenderContext) -> (Message, MessageValue) {
+    if is_answer(decision) {
+        if let Some(option) = &decision.option_label {
+            let option = MessageValue::Text(option.clone());
+            let answer = message!(
+                messages,
+                "notifications-card-option",
+                option = option.clone()
+            );
+            return (answer, option);
+        }
+        let words = decision.words.as_deref().map(str::trim);
+        if let Some(words) = words.filter(|words| !words.is_empty()) {
+            let words = MessageValue::Text(large_words(words, context.quote.large));
+            let answer = message!(messages, "notifications-card-quoted", words = words.clone());
+            return (answer, words);
+        }
+    }
+    let operation = decision.decision.clone().unwrap_or_default();
+    let done = message!(
+        messages,
+        "notifications-card-answer",
+        operation = MessageValue::Text(operation)
+    );
+    (done.clone(), MessageValue::Message(done))
+}
+
+fn taken_back(answer: Message, decision: &DecisionFacts) -> Message {
+    if let Some(by) = approval_voider(decision) {
+        return named_take_back(answer, Some(by));
+    }
+    if !decision.voided {
+        return answer;
+    }
+    message!(
+        messages,
+        "notifications-card-taken-back",
+        text = MessageValue::Message(answer)
+    )
+}
+
+/// The target's title or key; its kind where neither is left.
+fn about(decision: &DecisionFacts) -> MessageValue {
+    let title = decision
+        .target_title
+        .clone()
+        .or(decision.target_key.clone());
+    title.map_or_else(
+        || {
+            MessageValue::Message(message!(
+                messages,
+                "notifications-relay-entry-record",
+                kind = MessageValue::Text(decision.request_kind.clone())
+            ))
+        },
+        MessageValue::Text,
+    )
+}
+
+/// The reader's words, unless the large words already say them.
+fn quote(decision: &DecisionFacts, context: &RenderContext) -> Option<Quote> {
+    let words = decision.words.as_deref()?.trim();
+    if words.is_empty() || repeats_decision(words, decision) {
+        return None;
+    }
+    let words = MessageValue::Text(crate::email_quote(words, context.quote.text)?);
+    let source = match &decision.vendor_name {
+        Some(tool) => message!(
+            messages,
+            "notifications-card-you-in",
+            tool = MessageValue::Text(tool.clone())
+        ),
+        None => message!(messages, "notifications-card-you"),
+    };
+    Some(
+        Quote::builder()
+            .words(message!(
+                messages,
+                "notifications-card-quoted",
+                words = words
+            ))
+            .source(source)
+            .build(),
+    )
+}
+
+fn not_me(decision: &DecisionFacts, tenant: Uuid, context: &RenderContext) -> Option<Button> {
+    let id = decision
+        .decision_id
+        .filter(|_| decision.can_not_me && !decision.voided)?;
+    let mut url = action_url(context.web_base.as_ref()?, "/inbox")?;
+    url.query_pairs_mut()
+        .append_pair("namespace", &tenant.to_string())
+        .append_pair("view", "relayed")
+        .append_pair(NOT_ME_PARAM, &id.to_string());
+    Some(
+        Button::builder()
+            .label(message!(messages, "notifications-card-not-me"))
+            .url(url)
+            .quiet(true)
+            .build(),
+    )
+}
+
+fn recorded_line(
+    org: MessageValue,
+    [first, last]: [DateTime<Utc>; 2],
+    context: &RenderContext,
+) -> Message {
+    let from = time_in(first, &context.zone, TimeStyle::DateClock);
+    if first.duration_trunc(TimeDelta::minutes(1)) == last.duration_trunc(TimeDelta::minutes(1)) {
+        return message!(
+            messages,
+            "notifications-card-recorded-at",
+            org = org,
+            time = from
+        );
+    }
+    let last_style = if same_day(first, last, &context.zone) {
+        TimeStyle::Clock
+    } else {
+        TimeStyle::DateClock
     };
     message!(
         messages,
-        "notifications-relay-entry-target",
-        asker = context.name_or(
-            decision.asker_id,
-            message!(messages, "notifications-someone-first")
-        ),
-        target = target,
-        has_asker = MessageValue::Text(decision.asker_id.is_some().to_string())
+        "notifications-card-recorded-range",
+        org = org,
+        from = from,
+        to = time_in(last, &context.zone, last_style)
     )
+}
+
+fn offer(decision: &DecisionFacts, context: &RenderContext) -> Option<Offer> {
+    let offered: &OfferedGoal = decision
+        .offered_goal
+        .as_ref()
+        .filter(|_| !decision.voided)?;
+    let name = context.name_value(offered.person_id)?;
+    let title = MessageValue::Text(decision.target_title.clone()?);
+    let checks = (offered.checks_total > 0).then(|| {
+        Checks::builder()
+            .passed(offered.checks_passed)
+            .total(offered.checks_total)
+            .build()
+    });
+    let goal = Goal::builder()
+        .name(message!(messages, "notifications-card-goal", title = title))
+        .url(offered.link.clone())
+        .checks(checks)
+        .build();
+    Some(Offer { name, goal })
 }
 
 fn repeats_decision(words: &str, decision: &DecisionFacts) -> bool {
     if let Some(option) = &decision.option_label {
         return option.trim().to_lowercase() == words.to_lowercase();
     }
-    if matches!(
-        decision.decision.as_deref(),
-        Some("answer_request" | "answer_goal")
-    ) {
+    if is_answer(decision) {
         return true;
     }
     let (verb, past) = match decision.decision.as_deref() {

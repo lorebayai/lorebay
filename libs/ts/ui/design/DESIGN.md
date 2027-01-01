@@ -3686,43 +3686,45 @@ layout, so they read as the same product.
   It stays legible when a client darkens it: no text but the logo's is set
   in an image, and the logo has a transparent background with a thin edge in
   the light page color, so it stands out on a darkened page.
-- The layout is one column, at most `dialog-max` wide, centered on `surface`.
-  The content sits on `surface-raised` with an `outline-subtle` border,
-  `lg` corners and `lg` padding. Layout uses tables and inline styles,
-  because clients strip stylesheets.
+- The layout is one column, at most 560px wide, centered on `surface`. The
+  content sits on `surface-raised` with an `outline-subtle` border, 16px
+  corners and 28px padding, 40px by 44px from 600px wide. Layout uses tables
+  and inline styles, because clients strip stylesheets.
 - The light lockup sits above the content, 32px tall, linked to Lorebay,
   with the alt text "Lorebay". Email carries no seal.
-- The title is `headline-md` and the body `body-lg`, with sizes in px,
-  because some clients ignore rem. Email loads no font, so they render in
-  the Typography fallbacks.
-- No line repeats another. The title says what happened; the body adds only
-  what is new, and no sentence says what the button says.
-- Near the top, show who asks, one large line and one 52px primary button.
-  Its label says where it goes. Build it with a table cell so it renders
-  without images or stylesheet support. Any list follows the button.
-  Body links use ink with a thin underline. A relay with several recorded
-  answers gives each answer its own “Not me” link.
-- Email has no icons or file pictures. A face or agent mark may identify
-  who asks or acts. The content stays readable with images off.
+- The large line is 36px serif and the body 18px, with sizes in px, because
+  some clients ignore rem. Email loads no font, so they render in fallbacks.
+- No line repeats another. The large line says what happened; the other lines
+  add only what is new, and no sentence says what the button says.
+- A request, sign-in or relay email reads from the top: who asks or acts and
+  where, with the time and its zone; one large line; a short line or two; the
+  reader's or agent's words in quotes with who said them; one button. Other
+  emails read title, body, button. Any list follows the button.
+- A button is a 52px table cell across the content, so it renders without
+  images or stylesheet support. Its label says where it goes or what it
+  undoes. A button that takes something back is white with an outline. Body
+  links use ink with a thin underline.
+- Several recorded answers show their count large, then a row each with its
+  own white “Not me” button.
+- A goal offer says who is asked, then below a rule shows the goal's
+  underlined name and its checks as a figure and a bar.
+- Email has no icons or file pictures. A 40px square in the agent's color,
+  with its initial and its tool's mark, may stand beside who acts. The initial
+  still reads with images off.
 - A digest request or goal row starts with the underlined title link.
   The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
   after the quote in muted `body-sm`. Use words for spend and time. Separate
   rows with `md` spacing and sections with `lg` spacing and a rule, each
   under a semibold `body-lg` heading.
-- In a relay copy, each entry gives the decision in bold `body-lg`, then
-  its request or entry title (no key), then its provenance in muted
-  `body-sm`. Reported words follow in body ink when they differ beyond
-  case. The one-decision copy uses the navigation button. For several
-  decisions, each entry uses its own underlined text link.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
   when nothing waits. A goal's confirmation uses its row's line, since its
   words are the goal's checks and not the asker's.
 - The footer sits below the content, in `body-sm` and `on-surface-muted`.
-- Email Lorebay sends has a plain-text part with the same title, body,
-  action label with its URL, and footer.
+- Email Lorebay sends has a plain-text part with the same lines in the same
+  order, each button's label with its URL, and footer.
 - Images travel inside the message and are addressed by `cid:`, so they show
   when the server can't be reached and load nothing from the network.
 

@@ -8,23 +8,24 @@ use sea_orm::ActiveEnum;
 use url::Url;
 use uuid::Uuid;
 
+use crate::card::Card;
 use crate::delivery::{
     ACCOUNT_RECIPIENT, BATCHED_PURPOSE, DIGEST_PURPOSE, DIGEST_TYPE_KEY, NOTICE_PURPOSE,
     RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestBody, EmailContext, EmailFooter, Envelope, RequestWhy, action_url, footer_lines,
-    is_local_target, render_email, retain_local_action, sender, valid_email_url_base,
+    DigestBody, EmailContext, EmailFooter, Envelope, action_url, footer_lines, is_local_target,
+    render_email, retain_local_action, sender, valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
+use crate::types::email_card;
 use crate::{
     Action, AddressedSend, Category, CurrentNotification, DeliveryWorker, EmailClass, EmailPace,
     EmailRule, EventPolicy, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
     NotificationType, RenderContext, RenderedEmail, RenderedText, TaskNames, is_request_type,
-    messages, one_click_unsubscribe, stored_kind, unsubscribe_page, unsubscribe_token,
-    with_moment_facts,
+    messages, one_click_unsubscribe, unsubscribe_page, unsubscribe_token, with_moment_facts,
 };
 
 use super::claim::{Reason, Resolution};
@@ -103,7 +104,11 @@ impl DeliveryWorker {
             }
         };
         if row.purpose == REQUEST_PURPOSE && identical > 1 {
-            content.text.lines.push(message!(
+            let lines = match &mut content.card {
+                Some(card) => &mut card.under,
+                None => &mut content.text.lines,
+            };
+            lines.push(message!(
                 messages,
                 "notifications-identical-requests",
                 count = MessageValue::Count(identical.into()),
@@ -127,13 +132,14 @@ impl DeliveryWorker {
         let locale = self.settings.catalogs.pick(&content.language);
         let (mut context, unsubscribe) = self.category_links(row, policy.category(), &locale)?;
         context.home.clone_from(&self.settings.web_base);
-        context.relay_entries = &content.entries;
+        context.card = content.card.as_ref();
         context.digest = content.digest.as_ref();
-        let footer = footer_lines(
-            policy.footer(content.show_not_me),
-            content.request_why.as_ref(),
-            context.digest,
-        );
+        let sent_under = match &content.card {
+            // A card outside the categories is a receipt or a security notice.
+            Some(_) if policy.category().is_none() => EmailFooter::Safety,
+            _ => policy.footer(),
+        };
+        let footer = footer_lines(sent_under, context.digest);
         let envelope = Envelope {
             class,
             from,
@@ -168,7 +174,7 @@ impl DeliveryWorker {
         let token =
             unsubscribe_token(keys, row.recipient_id, category).map_err(|_| unrenderable())?;
         let context = EmailContext {
-            unsubscribe_page: Some((category, unsubscribe_page(base, &token, locale))),
+            unsubscribe_page: Some(unsubscribe_page(base, &token, locale)),
             settings: action_url(base, "/settings/notifications"),
             ..EmailContext::default()
         };
@@ -188,6 +194,7 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
+            vendor_codes: facts.vendor_codes,
             recipient_person_id: None,
             proposal: facts.proposal,
             space_paths: BTreeMap::new(),
@@ -273,7 +280,10 @@ impl DeliveryWorker {
         let mut content = Content::from(text);
         content.subject = subject;
         content.language = language;
-        content.request_why = request_why(row, &fields, context);
+        content.card = email_card(&row.type_key, &fields, &recipient_context);
+        if let Some(subject) = content.card.as_ref().and_then(|card| card.subject.clone()) {
+            content.subject = subject;
+        }
         Ok(content)
     }
 
@@ -331,11 +341,11 @@ impl DeliveryWorker {
         for candidate in candidates {
             match current.get(&candidate.id) {
                 Some(CurrentNotification::Denied) => {}
-                Some(CurrentNotification::Ready(facts)) => relay.add(facts, context)?,
+                Some(CurrentNotification::Ready(facts)) => relay.add(facts, tenant, context)?,
                 _ => return Err(Resolution::unavailable()),
             }
         }
-        relay.finish()
+        relay.finish(context)
     }
 
     fn too_late(&self, row: &Model) -> Option<Resolution> {
@@ -371,18 +381,17 @@ struct Content {
     subject: Message,
     /// The reader's; for a recipient with no account, the one the addressed send carries.
     language: AccountLanguage,
-    request_why: Option<RequestWhy>,
     text: RenderedText,
-    entries: Vec<RenderedText>,
+    /// Takes the place of the text in the email's body.
+    card: Option<Card>,
     digest: Option<DigestBody>,
-    show_not_me: bool,
 }
 
 impl Content {
     fn retain_local_links(&mut self, base: &Url) {
         retain_local_action(&mut self.text, base);
-        for entry in &mut self.entries {
-            retain_local_action(entry, base);
+        if let Some(card) = &mut self.card {
+            card.retain_links(|url| is_local_target(url, base));
         }
         let sections = self
             .digest
@@ -405,11 +414,9 @@ impl From<RenderedText> for Content {
         Self {
             subject: text.subject.clone(),
             language: AccountLanguage::default(),
-            request_why: None,
             text,
-            entries: Vec::new(),
+            card: None,
             digest: None,
-            show_not_me: false,
         }
     }
 }
@@ -439,7 +446,7 @@ impl<'a> Policy<'a> {
         }
     }
 
-    fn footer(&self, show_not_me: bool) -> EmailFooter<'_> {
+    fn footer(&self) -> EmailFooter<'_> {
         const DIGEST_RULE: EmailRule = EmailRule::ByCategory {
             pace: EmailPace::Gathered,
         };
@@ -455,7 +462,7 @@ impl<'a> Policy<'a> {
                 rule: &DIGEST_RULE,
                 reason: None,
             },
-            Self::Relay => EmailFooter::RelayCopy { show_not_me },
+            Self::Relay => EmailFooter::Safety,
         }
     }
 }
@@ -512,21 +519,6 @@ async fn recipient(
 fn is_request_row(row: &Model) -> bool {
     matches!(row.purpose.as_str(), REQUEST_PURPOSE | REMINDER_PURPOSE)
         && is_request_type(&row.type_key)
-}
-
-fn request_why(row: &Model, fields: &Fields, context: &RenderContext) -> Option<RequestWhy> {
-    if !is_request_row(row) {
-        return None;
-    }
-    let request = context.request.as_deref()?;
-    let your_org = message!(messages, "notifications-your-org");
-    Some(
-        RequestWhy::builder()
-            .kind(stored_kind(fields))
-            .namespace(context.name_or(row.tenant_id, your_org))
-            .has_chat(request.has_chat)
-            .build(),
-    )
 }
 
 async fn addressed_action(

@@ -23,6 +23,14 @@ pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Value {
     time_in(at, zone, TimeStyle::ShortDate)
 }
 
+pub(crate) fn same_day(first: DateTime<Utc>, second: DateTime<Utc>, zone: &TimeZone) -> bool {
+    let date = |at: DateTime<Utc>| {
+        let at = Timestamp::from_second(at.timestamp()).ok()?;
+        Some(at.to_zoned_datetime(zone.clone()).date())
+    };
+    date(first) == date(second)
+}
+
 /// When a request began waiting: the time on the day the reminder fell due, else the weekday.
 pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &TimeZone) -> Value {
     let (Ok(started_at), Ok(due_at)) = (
