@@ -2,6 +2,10 @@
   min-inline-size: 105px;
 }
 
+.startTrigger.startTrigger {
+  padding-inline-start: 0;
+}
+
 .popover {
   inline-size: 280px;
   padding: var(--space-2xs);
