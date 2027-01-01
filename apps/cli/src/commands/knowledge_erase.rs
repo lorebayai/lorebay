@@ -108,7 +108,7 @@ async fn erase_as_agent(
     let (space, path, entry) =
         erase_path(store, supplied.as_deref(), (entry, proposal, version)).await?;
     let http = Http::for_session(&space.session)?;
-    let name = resolve_agent_erase_name(&http, &space, entry.as_deref(), name).await?;
+    let name = resolve_agent_erase_name(&space, entry.as_deref(), name).await?;
     if name.is_empty() {
         return Err(confirm_mismatch_error(target));
     }
@@ -263,12 +263,10 @@ fn confirm_mismatch_error(target: &str) -> Failure {
 }
 
 async fn resolve_agent_erase_name(
-    http: &Http,
     space: &Space,
     entry: Option<&str>,
     name: Option<String>,
 ) -> Result<String> {
-    let _ = http;
     match name {
         Some(name) => Ok(name),
         None => super::knowledge::read(

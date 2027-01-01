@@ -170,16 +170,6 @@ async fn mount_lost_person_remove(proxy: &Proxy, anna_id: &str, bobby_id: &str) 
         .await;
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
-        .and(body_json(json!({"confirm": false})))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
-            "code": "validation.failed",
-            "preview": [{"kind": "access_loss"}],
-            "confirmation": "tok1",
-        })))
-        .mount(&proxy.server.server)
-        .await;
-    Mock::given(method("DELETE"))
-        .and(path(format!("{ns_path}/people/{anna_id}")))
         .and(body_json(json!({"confirm": true, "confirmation": "tok1"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
         .mount(&proxy.server.server)
