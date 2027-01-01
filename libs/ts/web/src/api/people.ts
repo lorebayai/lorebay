@@ -103,6 +103,7 @@ export const removePerson = endpoint({
     person: z.string(),
     confirm: z.boolean(),
     added_at: timestamp.optional(),
+    confirmation: z.string().optional(),
   }),
   answer: z.object({
     outcome: z.literal("done"),
@@ -211,6 +212,7 @@ export type PersonRemovalPreview = {
   access: string;
   items: PersonRemovalRecord[];
   hostLines: string[];
+  confirmation?: string;
 };
 
 const previewWire = z

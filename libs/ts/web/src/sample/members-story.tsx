@@ -2370,9 +2370,12 @@ export function OrgMembersStory({
             }))
         : undefined;
     return {
-      access: transfersPriyaWork
-        ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
-        : undefined,
+      access:
+        row.id === viewerId
+          ? `You lose access to ${namespace.name} now; your work stays as a former member’s.`
+          : transfersPriyaWork
+            ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
+            : undefined,
       spaceOwners,
       privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
@@ -2751,7 +2754,7 @@ export function OrgMembersStory({
             preview: (target) => {
               const row = targetRecord(target);
               return Promise.resolve(
-                canManage && row
+                (canManage || target.personId === viewerId) && row
                   ? removalImpact(row)
                   : {
                       refusal: "This member is no longer available to remove.",
@@ -2759,7 +2762,10 @@ export function OrgMembersStory({
               );
             },
             confirm: (target) => {
-              if (!canManage || !targetRecord(target))
+              if (
+                (!canManage && target.personId !== viewerId) ||
+                !targetRecord(target)
+              )
                 return Promise.resolve({
                   refusal: "This member is no longer available to remove.",
                 });

@@ -26,7 +26,12 @@ import { readNamespaces } from "../../server/namespace";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
-import { isConfirmPreviewError, parseConfirmPreview } from "./confirm-preview";
+import {
+  isConfirmPreviewError,
+  isPreviewChangedError,
+  parseConfirmPreview,
+  previewConfirmation,
+} from "./confirm-preview";
 
 const unavailableMessage = {
   detail: "Lorebay couldn’t get the result of this change. Try again.",
@@ -90,6 +95,7 @@ const removeSchema = z.strictObject({
   person: z.string().trim().min(1),
   confirm: z.literal(true).optional(),
   addedAt: z.iso.datetime({ offset: true }).optional(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -208,25 +214,33 @@ export async function removePersonAction(
         return { local: localRefusals.pageUnavailable };
       }
       try {
-        const { addedAt, ...rest } = body;
+        const { addedAt, confirmation, ...rest } = body;
         await call(
           removePerson,
           {
             ...rest,
             confirm: rest.confirm ?? false,
             ...(addedAt !== undefined && { added_at: addedAt }),
+            ...(rest.confirm && confirmation !== undefined && { confirmation }),
           },
           { idempotencyKey },
         );
         return { done: { kind: "removed" } };
       } catch (error) {
-        if (body.confirm || !isConfirmPreviewError(error)) {
+        if (
+          !isPreviewChangedError(error) &&
+          !(
+            (!body.confirm || body.confirmation === undefined) &&
+            isConfirmPreviewError(error)
+          )
+        ) {
           throw error;
         }
         return {
           done: {
             kind: "preview",
             ...parseConfirmPreview(error.preview, parsePersonRemovalPreview),
+            confirmation: previewConfirmation(error),
           },
         };
       }

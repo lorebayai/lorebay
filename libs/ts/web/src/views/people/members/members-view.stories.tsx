@@ -248,11 +248,13 @@ const openRemoval = async ({
       name: "Remove…",
     }),
   );
-  const dialog = await page.findByRole("alertdialog", { name: /Remove/ });
-  await waitFor(async () => {
-    await expect(dialog).toBeVisible();
+  return waitFor(async () => {
+    const dialog = within(page.getByRole("alertdialog", { name: /Remove/u }));
+    await expect(
+      dialog.getByRole("button", { name: /^Remove \S/u }),
+    ).toBeEnabled();
+    return dialog;
   });
-  return within(dialog);
 };
 
 export const RemoveMember: Story = {
@@ -260,14 +262,60 @@ export const RemoveMember: Story = {
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
-    await expect(
-      dialog.getByText("Task canceled", { exact: true }),
-    ).toBeVisible();
-    await expect(dialog.getByText("Can now read")).toBeVisible();
-    await expect(
-      dialog.getByText("Past work stays. Sign-ins and tokens end."),
-    ).toBeVisible();
+    for (const effect of [
+      "Task canceled",
+      "Can now read",
+      "Past work stays. Sign-ins and tokens end.",
+    ]) {
+      await waitFor(() =>
+        expect(
+          dialog.getByText(effect, { exact: true }).checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }),
+        ).toBe(true),
+      );
+    }
   },
+};
+
+export const LeaveOrganization: Story = {
+  name: "Leave your organization",
+  args: { actorId: "dana", addressedUsername: "dana" },
+  play: async ({ args, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    if (args.phone) {
+      await userEvent.click(
+        await page.findByRole("button", { name: "Member actions" }),
+      );
+    }
+    await userEvent.click(
+      await page.findByRole(args.phone ? "menuitem" : "button", {
+        name: "Leave…",
+      }),
+    );
+    await waitFor(async () => {
+      const dialog = within(
+        page.getByRole("alertdialog", { name: /^Leave /u }),
+      );
+      await expect(
+        dialog.getByRole("button", { name: /^Leave$/u }),
+      ).toBeEnabled();
+      await expect(
+        dialog.getByRole("button", { name: /^Cancel$/u }).checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }),
+      ).toBe(true);
+    });
+  },
+};
+
+export const LeaveOrganizationOnAPhone: Story = {
+  ...LeaveOrganization,
+  name: "Leave your organization on a phone",
+  args: { ...LeaveOrganization.args, phone: true },
+  globals: phone,
 };
 
 export const RemoveMemberClosed: Story = {
