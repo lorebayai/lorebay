@@ -1984,25 +1984,29 @@ here.
   amount is 56px, or 40px from ten digits, and says what it is for. A quote
   includes quotation marks, uses 34px type and has 1.16 line height.
 - **Checks.** Put a 6px bar with a quiet neutral track below the 40px serif
-  count and its small gray noun. The bar fills once in 300ms and appears
+  count and its muted 16px noun. The bar fills once in 300ms and appears
   immediately with reduced motion. A plain row has a 12–16px mark on the
-  first line, the check name, a state word at the end and 12px block padding.
-  A tick and muted name mean done. The selected name uses full ink. Passed
-  checks can fold under a count aligned with the names. On wide screens
-  the open check and its real file stand 48px beside the 316px list.
+  first line, a 15px check name 14px from the mark, a 14px state word at
+  the end and 12px block padding. A tick and muted name mean done. The
+  selected name uses full ink. Passed checks can fold under a 15px count
+  aligned with the names. On wide screens the open check and its real
+  file stand 48px beside the 316px list.
 - **Gone page.** A 48px title (36px on phones) says what happened. One line
   in 16px type gives the actor, date and reason. One button at least 260px
-  by 48px leads on as the primary action and fills the width on phones. Center
-  “See details” beneath the button in both states. At enlarged text sizes,
+  by 48px leads on as the primary action and fills the width between 32px
+  phone insets. Center the 15px “See details” beneath the button in both
+  states. At enlarged text sizes,
   cap the title by the available width on phones and computers. The page
   uses words alone on its surface.
-- **Steps.** Use 34px serif numbers and hairlines between steps. The active
-  step uses 28px serif text and holds the button. Completed steps keep their
-  numeral in muted ink. Cap the title and numeral in narrow columns at
-  enlarged text sizes so the step title wraps at word breaks.
-- **Choice in a sentence.** An underlined picker takes the height and weight
-  of its title. A long value wraps, and the chevron stays at its end. The
-  options open beside the title or in the select sheet on a small touch screen.
+- **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
+  use 17px type. The active step uses 28px serif text and gives its action
+  more room above and below. Completed steps keep their numeral in muted
+  ink. Cap the title and numeral in narrow columns at enlarged text sizes
+  so the step title wraps at word breaks.
+- **Choice in a sentence.** The picker takes the height and weight of its
+  title, with a 2px muted underline clear of the letters. A long value wraps
+  and the chevron stays at its end. The options open beside the title or in
+  the select sheet on a small touch screen.
 - **Manual.** The developer pages sit under “For developers” with short
   page names grouped in words. A how-to may show a cut-out with one ring
   around the control.
@@ -2340,8 +2344,10 @@ components:
   entity-picker-chip: {height: 26px}
   entity-picker-field-icon: {size: 14px}
   steps-number: {width: 2.5rem, size: 2.125rem, typography: "600 var(--steps-number-size)/1 var(--font-fraunces)"}
-  steps-active: {size: 1.75rem, typography: "600 var(--steps-active-size)/1.15 var(--font-fraunces)"}
-  steps-quiet: {typography: "{typography.body-lg}"}
+  steps-row: {padding: 18px}
+  steps-active: {size: 1.75rem, padding: "{spacing.control-sm}", typography: "600 var(--steps-active-size)/1.15 var(--font-fraunces)"}
+  steps-quiet: {typography: "400 1.0625rem/1.5 var(--font-instrument-sans)"}
+  steps-body: {padding: 20px}
   steps-story: {width: 616px}
   steps-story-action: {width: 200px}
   steps-story-tool: {size: 0.8em}
@@ -2921,6 +2927,8 @@ components:
   select-handle: {height: 5px}
   select-chevron: {width: 14px}
   select-title-chevron: {size: 0.65em}
+  select-title-underline: {size: "{spacing.3xs}"}
+  select-title-underline-offset: {size: 0.15em}
   combobox: {width: 288px, rounded: 12px}
   combobox-trigger: {width: 280px}
   combobox-list: {height: 316px}
@@ -3437,8 +3445,10 @@ components:
   avatar-stack-sheet-row: {typography: "400 0.9375rem/1.3 var(--font-instrument-sans)"}
   meter: {backgroundColor: "{colors.surface-hover}", height: "{spacing.xs}"}
   check-summary-count: {size: 2.5rem, typography: "600 var(--check-summary-count-size)/1 var(--font-fraunces)"}
-  check-summary-row: {padding: "{spacing.sm}"}
+  check-summary-row: {padding: "{spacing.sm}", typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  check-summary-row-gap: {size: 14px}
   check-summary-mark: {size: "{spacing.md}"}
+  check-summary-tick-stroke: {size: 2.25px}
   check-summary-dot: {size: "{spacing.sm}"}
   check-summary-waiting: {textColor: "light-dark(color-mix(in oklab, var(--color-accent) 88%, var(--color-on-surface)), var(--color-accent))"}
   checks-layout-list: {width: 316px}

@@ -15,11 +15,15 @@
   column-gap: var(--space-sm);
   align-items: baseline;
   min-inline-size: 0;
-  padding-block: var(--space-md);
+  padding-block: var(--steps-row-padding);
 }
 
 .step + .step {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.step[data-state="current"] {
+  padding-block-end: var(--steps-active-padding);
 }
 
 .marker {
@@ -29,6 +33,7 @@
   font: var(--steps-number-typography);
   font-variant-numeric: tabular-nums;
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
 }
 
 .step[data-state="current"] .marker {
@@ -51,11 +56,12 @@
   color: var(--color-on-surface);
   font: var(--steps-active-typography);
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
 }
 
 @container steps (width <= 14rem) {
   .step {
-    grid-template-columns: minmax(1ch, max-content) minmax(0, 1fr);
+    grid-template-columns: 2ch minmax(0, 1fr);
   }
 
   .marker {
@@ -74,5 +80,5 @@
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   gap: var(--space-sm);
-  margin-block-start: var(--space-sm);
+  margin-block-start: var(--steps-body-padding);
 }

@@ -25,9 +25,11 @@
 .title {
   inline-size: 100%;
   margin: 0;
+  margin-block-end: var(--space-2xs);
   font: var(--gone-page-title-typography);
   font-size: clamp(1.75rem, 10cqi, var(--gone-page-title-size));
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
   text-wrap: balance;
 }
 
@@ -58,6 +60,7 @@
   inline-size: auto;
   gap: var(--space-2xs);
   margin-inline: auto;
+  font: var(--type-label-button-touch);
 }
 
 .detailsTrigger[data-variant="detail"] > span {
@@ -69,8 +72,8 @@
     min-block-size: min(100%, 100dvh);
     padding-block: max(var(--space-xl), env(safe-area-inset-top))
       max(var(--space-xl), env(safe-area-inset-bottom));
-    padding-left: max(var(--space-lg), env(safe-area-inset-left));
-    padding-right: max(var(--space-lg), env(safe-area-inset-right));
+    padding-left: max(var(--space-xl), env(safe-area-inset-left));
+    padding-right: max(var(--space-xl), env(safe-area-inset-right));
   }
 
   .title {

@@ -127,8 +127,9 @@
   line-height: inherit;
   text-overflow: clip;
   text-decoration: underline;
-  text-decoration-thickness: var(--space-border);
-  text-underline-offset: var(--space-3xs);
+  text-decoration-color: var(--color-outline-strong);
+  text-decoration-thickness: var(--select-title-underline-size);
+  text-underline-offset: var(--select-title-underline-offset-size);
 }
 
 .trigger[data-variant="title"] .chevron,
@@ -137,7 +138,7 @@
 }
 
 .trigger[data-variant="title"] .leading {
-  margin-inline-end: var(--space-2xs);
+  margin-inline-end: var(--space-xs);
 }
 
 .trigger[data-variant="title"] .chevron {
