@@ -1,7 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
-import { formats, type Formats } from "@lorebay/ui/format";
+import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
@@ -29,7 +29,10 @@ import {
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 import {
-  formatLockedRetry,
+  formatSecondStepRetry,
+  useSecondStepClock,
+} from "./use-second-step-lock";
+import {
   useSecondStepSettings,
   type SecurityFeedbackState,
   type SecurityMessage,
@@ -62,18 +65,10 @@ function lockedText(
   hasTimeZone: boolean,
   message: SecurityMessage,
 ): string {
-  return (
-    (message.retryAt &&
-      formatLockedRetry(
-        t,
-        format,
-        hasTimeZone,
-        message.retryAt,
-        "web.account.signIn.locked",
-      )) ||
-    refusalText(t, message) ||
-    t("web.account.security.code.locked")
-  );
+  const retryTime = formatSecondStepRetry(format, hasTimeZone, message.retryAt);
+  return retryTime
+    ? t("web.account.signIn.locked", { retryTime })
+    : t("web.account.security.code.lockedLater");
 }
 
 function messageText(
@@ -175,8 +170,7 @@ export function SettingsSecurityClient({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const hasTimeZone = timeZone !== undefined;
-  const format = formats(locale, timeZone ?? "UTC");
+  const { format, hasTimeZone } = useSecondStepClock(locale, timeZone);
   const router = useRouter();
   const refresh = useAppRefresh();
   const [browsers, setBrowsers] = useState(initialBrowsers);
@@ -397,6 +391,10 @@ export function SettingsSecurityClient({
   };
 
   const handleSubmit = (submission: SecuritySubmission, webBase: string) => {
+    if (submission.kind === "setup-done") {
+      secondStep.done();
+      return;
+    }
     if (submission.kind === "backup-saved") {
       secondStep.saved();
       return;
@@ -537,6 +535,11 @@ export function SettingsSecurityClient({
           ...renderedDialog.setup,
           verification: {
             ...renderedDialog.setup.verification,
+            retryTime: formatSecondStepRetry(
+              format,
+              hasTimeZone,
+              renderedDialog.setup.verification?.retryAt,
+            ),
             message: renderedError,
           },
         },
@@ -577,7 +580,6 @@ export function SettingsSecurityClient({
           feedback={feedbackText(t, format, hasTimeZone, feedback)}
           onOpen={openChange}
           onClose={closeDialog}
-          onQrOpenChange={secondStep.setQrOpen}
           onSubmit={(submission) => {
             handleSubmit(submission, webBase);
           }}

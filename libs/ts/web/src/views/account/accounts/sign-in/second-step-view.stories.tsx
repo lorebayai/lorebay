@@ -7,6 +7,7 @@ import type { ComponentProps } from "react";
 import { action } from "storybook/actions";
 import {
   authenticatorCodeRule,
+  codeSetup,
   previewFirstCodes,
   setupData,
 } from "../../../../sample/account";
@@ -218,10 +219,7 @@ export const SetUpAgainRefused: Story = {
   ),
 };
 
-const setup = {
-  ...setupData,
-  authenticatorHref: `otpauth://totp/Lorebay:elena?secret=${setupData.key}&issuer=Lorebay`,
-};
+const setup = setupData;
 const keyOnly = {
   setup: { ...setup, qrPayload: undefined, authenticatorHref: undefined },
 };
@@ -239,7 +237,6 @@ function setUpStory(
         setup={setup}
         controls={controls}
         backHref={signIn}
-        onQrOpenChange={action("Show the QR code")}
         onClose={action("Close")}
         onVerify={action("Verify")}
         {...props}
@@ -257,8 +254,8 @@ export const NewAuthenticatorPhone: Story = {
   name: "New authenticator on a phone",
 };
 export const NewAuthenticatorQrPhone: Story = {
-  ...setUpStory(true, { setup: { ...setup, qrOpen: true } }),
-  name: "New authenticator, the QR code open on a phone",
+  ...setUpStory(true, { setup: { ...setup, initialManual: true } }),
+  name: "New authenticator, the key open on a phone",
 };
 export const NewAuthenticatorKeyOnly: Story = {
   ...setUpStory(false, keyOnly),
@@ -270,17 +267,15 @@ export const NewAuthenticatorKeyOnlyPhone: Story = {
 };
 export const NewAuthenticatorRefused: Story = {
   ...setUpStory(false, {
-    notice: {
-      message: "That code didn’t work. Enter the newest code from your app.",
-    },
+    setup: { ...codeSetup, verification: { status: "wrong" } },
   }),
   name: "New authenticator, wrong code",
 };
 export const NewAuthenticatorEmptyPhone: Story = {
   ...setUpStory(true, {
     setup: {
-      ...setup,
-      verification: { status: "wrong", value: "", message: "Enter a code." },
+      ...codeSetup,
+      verification: { status: "other", message: "Type all 6 digits" },
     },
   }),
   name: "New authenticator, no code typed on a phone",
@@ -308,4 +303,31 @@ export const SaveBackupCodesWithoutScript: Story = {
       nextHref="#home"
     />
   ),
+};
+
+export const NewAuthenticatorNoScript: Story = {
+  ...setUpStory(false, { native: true }),
+  name: "New authenticator without script",
+};
+
+export const NewAuthenticatorLocked: Story = {
+  ...setUpStory(false, {
+    setup: {
+      ...codeSetup,
+      verification: { status: "locked", retryTime: "Jan 2, 12:01 AM" },
+    },
+  }),
+  name: "New authenticator locked",
+};
+
+export const NewAuthenticatorLockWithoutTime: Story = {
+  ...setUpStory(true, {
+    setup: { ...codeSetup, verification: { status: "locked" } },
+  }),
+  name: "New authenticator locked without a time",
+};
+
+export const LockedWithoutTime: Story = {
+  ...story("locked-no-time"),
+  name: "Locked without a retry time",
 };

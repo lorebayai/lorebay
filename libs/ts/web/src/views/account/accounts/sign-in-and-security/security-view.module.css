@@ -1,7 +1,5 @@
 .page,
 .form,
-.scan,
-.manual,
 .codeField {
   display: grid;
   min-inline-size: 0;
@@ -33,8 +31,7 @@
   text-wrap: pretty;
 }
 
-.browserFacts,
-.manualRow {
+.browserFacts {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -73,8 +70,6 @@
 }
 
 .codeField label,
-.scan > p:first-child,
-.manual[data-alone] > span,
 .methods legend {
   color: var(--color-on-surface);
   font: var(--type-label-md);
@@ -148,106 +143,6 @@
   gap: var(--space-sm);
 }
 
-/* AccountForm hides the required mark, which the settings dialogs show. */
-.form[data-required-marker] {
-  --field-required-marker: initial;
-}
-
-.scan,
-.codeField {
-  gap: var(--space-sm);
-}
-
-.setupDialog[data-presentation="dialog"] {
-  inline-size: min(460px, 100%);
-}
-
-.pinnedError {
-  display: flex;
-  flex-shrink: 0;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  line-height: max(var(--space-icon-md), 1.45em);
-  overflow-wrap: anywhere;
-}
-
-.pinnedError svg {
-  flex: none;
-  margin-block-start: var(--space-3xs);
-}
-
-.pinnedError[data-status="wrong"] {
-  color: var(--color-danger);
-}
-
-.setupGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: var(--space-md);
-}
-
-.setupGrid .scan {
-  justify-items: center;
-  text-align: center;
-}
-
-.setupGrid .manualRow {
-  justify-content: center;
-}
-
-.setupGrid .qrTrigger {
-  margin-inline: auto;
-}
-
-.setupGrid .codeField {
-  inline-size: 100%;
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block-start: var(--space-sm);
-}
-
-/* A touch screen can't scan its own QR code, and without script Copy can't copy the key. */
-.appLink {
-  display: none;
-}
-
-@media (scripting: none), (pointer: coarse) {
-  .appLink {
-    display: block;
-  }
-}
-
-.manual {
-  gap: var(--space-3xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.manualRow {
-  align-items: center;
-  gap: var(--space-2xs);
-}
-
-.manualRow code {
-  color: var(--color-on-surface);
-  font: var(--type-mono-md);
-}
-
-.form[data-recovery] .scan {
-  text-align: center;
-}
-
-.form[data-recovery] .manualRow {
-  justify-content: center;
-}
-
-.form[data-recovery] .qrTrigger {
-  margin-inline: auto;
-}
-
 .codeField {
   align-content: start;
   gap: var(--space-xs);
@@ -304,11 +199,6 @@
   gap: var(--space-2xs);
 }
 
-.recoveryLead {
-  margin: 0;
-  text-align: center;
-}
-
 @media (width <= 640px), (pointer: coarse) and (height <= 500px) {
   .methods {
     display: grid;
@@ -316,15 +206,167 @@
   }
 }
 
-.qrPreview {
-  display: grid;
-  gap: var(--space-xs);
-  padding-block: var(--space-xs);
-  padding-inline: var(--space-border);
-  text-align: center;
+.setupDialog[data-layout="form"] {
+  --dialog-width: var(--account-setup-width);
 }
 
-.form[data-recovery] .scan > svg,
-.qrPreview > svg {
-  justify-self: center;
+.setupDialog[data-layout="form"] > .setupHeader[data-slot="dialog-header"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.setupProgress,
+.setupStep,
+.setupManual {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.setupTransition {
+  --setup-step-animation: setup-enter;
+
+  animation: var(--setup-step-animation) var(--duration-setup-step)
+    var(--easing-setup-step) both;
+}
+
+@keyframes setup-enter {
+  from {
+    opacity: 0;
+    translate: 0 var(--offset-setup-step);
+  }
+}
+
+@keyframes setup-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setupTransition {
+    --setup-step-animation: setup-fade;
+  }
+}
+
+:global([data-motion="reduce"]) .setupTransition {
+  --setup-step-animation: setup-fade;
+}
+
+.setupTitle {
+  display: block;
+  font: var(--account-setup-heading-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.setupProgress {
+  inline-size: 100%;
+}
+
+.setupDialog[data-layout="form"] [data-slot="dialog-title"] {
+  font: var(--account-setup-heading-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.setupDialog [data-slot="dialog-title"]:focus,
+.setupRecovery h1:focus {
+  outline: none;
+}
+
+.setupDialog[data-presentation="sheet"],
+.setupRecovery:has(.setupRecoveryActions[data-phone]) {
+  --account-setup-title-size: var(--account-setup-title-phone-size);
+}
+
+.setupLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: start;
+}
+
+.setupLabel .setupCancel {
+  flex: none;
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-2xs);
+}
+
+.setupStep p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: start;
+  text-wrap: pretty;
+}
+
+.setupStep .setupError {
+  max-inline-size: var(--account-setup-error-width);
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+
+.setupKey {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  border-radius: var(--radius-md);
+  padding: var(--space-2xs) var(--space-xs);
+  background: var(--color-surface-sunken);
+}
+
+.setupKey > button[data-variant] {
+  color: var(--color-primary);
+}
+
+.setupKey code {
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+}
+
+.setupDevice {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .setupComputer {
+    display: none;
+  }
+
+  .setupDevice {
+    display: inline;
+  }
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="code"] {
+  gap: var(--space-sm);
+  max-block-size: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+      max(var(--space-xs), env(safe-area-inset-top))
+  );
+}
+
+.setupRecovery[data-appearance="outcome"] {
+  --focused-page-width: var(--account-setup-width);
+}
+
+.setupRecoveryActions {
+  display: flex;
+  justify-content: stretch;
+  gap: var(--space-xs);
+}
+
+.setupRecoveryActions > * {
+  flex: 1;
+}
+
+.setupRecoveryActions[data-phone] {
+  flex-direction: column;
 }

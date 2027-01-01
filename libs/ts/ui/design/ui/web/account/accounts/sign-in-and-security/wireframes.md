@@ -33,23 +33,51 @@ way's Unlink gives its place to the line saying why.
 
 ## Set up two-step sign-in
 
-Where the account store offers `second_step`, Set up opens two-step
-sign-in. On a desktop dialog, center the QR code and place the manual setup
-key behind a closed “Can’t scan it?” disclosure (leaving the key open in the
-key-only fallback), then enter the code the app shows. On a phone, the
-authenticator link and key come first, with the QR code available for another
-device. The code field is 44px tall with body-large text, and Cancel sits full
-width under the main action as a secondary touch-size button. Turn on and view
-codes opens the backup codes.
+Set up opens a centered 460px dialog on a computer and a bottom sheet on a
+phone. Put Two-step sign-in above the progress bars and use a separate
+heading for each step. Phone sheets keep one scrolling body at large text
+sizes. The first two steps can swipe closed. Closing drops the setup key.
 
-Story: Set up two-step sign-in.
+**Scan.** Show the QR on a white plate in both themes. Can’t scan it? opens
+the grouped key and its Copy action. On a computer or wider touch screen,
+Open it follows the key. A phone leads with Open my app and offers I’ve
+added it below. Cancel sits beside the progress label on a phone. If the
+store supplies no link, show the key plate and use Cancel and Continue.
+Back from the code step keeps the same key.
 
+**Enter the authenticator code.** Keep the warning about other browsers
+above the input. Six digits start checking automatically and Turn on also
+submits. Back is unavailable while checking. Use a plain field and the
+store’s rule for another format. Put an early press, a wrong code, an
+unanswered change or another refusal below the input. A wrong code clears
+and refocuses the boxes. During a lock replace the boxes with the viewer’s
+retry time, or Try again later, and Close. At the actual deadline restore
+empty boxes for the same key. Show the date if the displayed time is on
+another day.
+
+Stories: Set up two-step sign-in · Scan with the setup key open · Only a
+setup key · Long account name and setup key · Scan at 200 percent text size ·
+Enter the authenticator code · Checking the authenticator code · Turn on
+pressed before six digits · Wrong authenticator code · Authenticator code
+locked · Authenticator code locked without a time · No answer from the
+account store · Account store refuses the change · Enter a code from a
+store with another format · Setup without backup codes.
 
 ## Save your backup codes
 
-Where the account store offers backup codes with `second_step`, shown
-once, after two-step sign-in turns on, and after New codes.
-Each code works once in place of a code from the app. Save the codes
-manually, with Copy, or with Download. I saved them closes the dialog.
+The one-time receipt shows the codes in two columns on a plate with Copy
+and Download as its last row. I saved them advances to Done. Only this
+action closes the receipt. The New codes receipt uses the same plate and
+requires successful Copy or Download before acknowledgement.
 
-Story: Save your backup codes.
+Stories: Save your backup codes · Save replacement backup codes.
+
+## Two-step sign-in is on
+
+Done states that signing in now takes a code and that other browsers were
+signed out. Done closes and refreshes the settings page so it shows the
+store’s activation date, remaining backup codes and current browser. A
+store without backup codes shows two progress bars during setup and goes
+directly from a successful code to Done.
+
+Stories: Two-step sign-in is on · Security settings after setup.

@@ -55,7 +55,7 @@ export const OnPhone: Story = {
   render: () => <PhoneExample />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
-export const CodeRevealedOnPhone: Story = {
+export const KeyRevealedOnPhone: Story = {
   ...OnPhone,
   render: () => <PhoneExample open />,
 };

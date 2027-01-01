@@ -37,6 +37,7 @@ import styles from "./security-view.module.css";
 type Authenticator = {
   since: string;
   backupCodesLeft: number;
+  backupCodesOffered?: boolean;
 };
 
 export type SecurityViewProps = AccountPageProps & {
@@ -53,7 +54,6 @@ export type SecurityViewProps = AccountPageProps & {
   section?: "sessions" | "two-step";
   onOpen: (change: SecurityChange) => void;
   onClose: () => void;
-  onQrOpenChange: (open: boolean) => void;
   onSubmit: (action: SecuritySubmission) => void;
 };
 
@@ -171,7 +171,6 @@ export function SecurityView({
   section,
   onOpen,
   onClose,
-  onQrOpenChange,
   onSubmit,
   ...page
 }: SecurityViewProps) {
@@ -192,6 +191,14 @@ export function SecurityView({
   );
   const [currentExpanded, setCurrentExpanded] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
+  const twoStepSection = useRef<HTMLDivElement>(null);
+  const previousDialog = useRef(activeDialog?.kind);
+  useEffect(() => {
+    if (!activeDialog && previousDialog.current === "setup-done") {
+      twoStepSection.current?.focus({ preventScroll: true });
+    }
+    previousDialog.current = activeDialog?.kind;
+  }, [activeDialog]);
   useEffect(() => {
     if (feedback) status.current?.focus({ preventScroll: true });
   }, [feedback]);
@@ -230,7 +237,9 @@ export function SecurityView({
         const twoStepRows = showSecondStep && (
           <div
             ref={
-              section === "two-step" && !activeDialog ? focusSection : undefined
+              section === "two-step" && !activeDialog
+                ? focusSection
+                : twoStepSection
             }
             tabIndex={-1}
             className={styles.section}
@@ -296,7 +305,7 @@ export function SecurityView({
                   )
                 }
               />
-              {authenticator && (
+              {authenticator && authenticator.backupCodesOffered !== false && (
                 <SettingsRow
                   variant="sign-in"
                   label={t("web.account.security.twoStep.backupCodes")}
@@ -531,7 +540,9 @@ export function SecurityView({
                     mode={
                       offline &&
                       activeDialog === dialog &&
-                      dialog.kind !== "backup"
+                      dialog.kind !== "setup" &&
+                      dialog.kind !== "backup" &&
+                      dialog.kind !== "setup-done"
                         ? "hidden"
                         : "visible"
                     }
@@ -546,11 +557,8 @@ export function SecurityView({
                       agentsHref={agentsHref}
                       onNavigate={page.frame.onNavigate}
                       onClose={onClose}
-                      onQrOpenChange={(open) => {
-                        if (allowed) onQrOpenChange(open);
-                      }}
                       onSubmit={
-                        dialog.kind === "backup"
+                        dialog.kind === "backup" || dialog.kind === "setup-done"
                           ? onSubmit
                           : guardChange((action) => {
                               if (allowed) onSubmit(action);

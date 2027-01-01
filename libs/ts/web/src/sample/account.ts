@@ -65,11 +65,14 @@ export const sixProviders = [
   { id: "foundation", name: "Example Foundation for Regional Research" },
 ];
 
+const previewSetupKey = "JBSWY3DPEHPK3PXP";
+const previewSetupUri = `otpauth://totp/Lorebay:${encodeURIComponent(world.me.email)}?secret=${previewSetupKey}&issuer=Lorebay`;
 export const setupData: AuthenticatorSetup = {
   codeRule: authenticatorCodeRule,
   codeFormat: "six-digits",
-  key: "JBSWY3DPEHPK3PXP",
-  qrPayload: "https://example.invalid/lorebay-authenticator-preview",
+  key: previewSetupKey,
+  qrPayload: previewSetupUri,
+  authenticatorHref: previewSetupUri,
 };
 
 const regularBrowsers = [
@@ -109,6 +112,7 @@ export function browsersFor(state: string): readonly BrowserSession[] {
     [
       "current-only",
       "backup-codes",
+      "setup-complete",
       "signed-out",
       "recovered",
       "recovered-last",
@@ -191,34 +195,100 @@ export const previewRotatedCodes = [
 ];
 export const wrongAuthenticator =
   "That code didn't work. Enter the newest code from your app.";
-export const lockedAuthenticator =
-  "Too many codes tried. Try again after 10:15 AM.";
+export const lockedAuthenticator = "Too many tries. Try again at 9:58 AM.";
+
+export const codeSetup = { ...setupData, initialStep: "code" } as const;
+const longSetupKey = `${previewSetupKey}MFRGGZDFMZTWQ2LK`;
+const longSetupUri = `otpauth://totp/Lorebay:${encodeURIComponent(longAccountEmail)}?secret=${longSetupKey}&issuer=Lorebay`;
+const longAuthenticatorSetup = {
+  ...setupData,
+  initialManual: true,
+  key: longSetupKey,
+  qrPayload: longSetupUri,
+  authenticatorHref: longSetupUri,
+};
 
 export const initialSecurityDialogs: Readonly<Record<string, SecurityDialog>> =
   {
     setup: { kind: "setup", setup: setupData },
-    "setup-qr": { kind: "setup", setup: { ...setupData, qrOpen: true } },
-    "wrong-code": {
+    "setup-qr": { kind: "setup", setup: { ...setupData, initialManual: true } },
+    "setup-long": { kind: "setup", setup: longAuthenticatorSetup },
+    "setup-no-link": {
       kind: "setup",
       setup: {
         ...setupData,
-        verification: {
-          value: "111111",
-          status: "wrong",
-          message: wrongAuthenticator,
-        },
+        qrPayload: undefined,
+        authenticatorHref: undefined,
       },
+    },
+    "setup-no-backup": {
+      kind: "setup",
+      setup: { ...setupData, backupCodesOffered: false },
+    },
+    "setup-plain": {
+      kind: "setup",
+      setup: {
+        ...codeSetup,
+        codeFormat: undefined,
+        codeRule:
+          "Enter the code displayed by your authenticator, including any letters.",
+      },
+    },
+    "setup-partial": {
+      kind: "setup",
+      setup: { ...codeSetup, verification: { value: previewCode.slice(0, 4) } },
+    },
+    "setup-code": { kind: "setup", setup: codeSetup },
+    "setup-checking": {
+      kind: "setup",
+      busy: true,
+      setup: {
+        ...codeSetup,
+        verification: { status: "verifying", value: previewCode },
+      },
+    },
+    "wrong-code": {
+      kind: "setup",
+      setup: { ...codeSetup, verification: { status: "wrong", attempt: 1 } },
     },
     "locked-code": {
       kind: "setup",
       setup: {
-        ...setupData,
+        ...codeSetup,
+        verification: { status: "locked", retryTime: "9:58 AM" },
+      },
+    },
+    "locked-no-time": {
+      kind: "setup",
+      setup: { ...codeSetup, verification: { status: "locked" } },
+    },
+    "setup-no-answer": {
+      kind: "setup",
+      setup: {
+        ...codeSetup,
         verification: {
-          value: "111111",
-          status: "locked",
-          message: lockedAuthenticator,
+          status: "other",
+          value: previewCode,
+          message: "We didn’t hear back. The change may have gone through.",
         },
       },
+    },
+    "setup-other": {
+      kind: "setup",
+      setup: {
+        ...codeSetup,
+        verification: {
+          status: "other",
+          value: previewCode,
+          message:
+            "Your session needs a fresh sign-in to complete this change.",
+        },
+      },
+    },
+    "setup-done": { kind: "setup-done" },
+    "replacement-codes": {
+      kind: "backup",
+      codes: { id: "preview-backup-replacement", values: previewRotatedCodes },
     },
     "backup-codes": {
       kind: "backup",

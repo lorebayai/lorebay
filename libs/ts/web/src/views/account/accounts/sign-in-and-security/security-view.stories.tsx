@@ -65,11 +65,11 @@ export const SetupPhone: Story = {
 
 export const SetupQr: Story = {
   ...story("setup-qr"),
-  name: "Scan from another device",
+  name: "Scan with the setup key open",
 };
 export const SetupQrPhone: Story = {
   ...story("setup-qr", true),
-  name: "Scan from another device on a phone",
+  name: "Scan with the setup key open on a phone",
 };
 
 export const WrongCode: Story = {
@@ -384,4 +384,130 @@ export const BackupCodesCopyRefused: Story = {
       ).toBeNull();
     });
   },
+};
+
+export const EnterCode: Story = {
+  ...story("setup-code"),
+  name: "Enter the authenticator code",
+};
+export const EnterCodePhone: Story = {
+  ...story("setup-code", true),
+  name: "Enter the authenticator code on a phone",
+};
+export const CheckingCode: Story = {
+  ...story("setup-checking"),
+  name: "Checking the authenticator code",
+};
+export const CheckingCodePhone: Story = {
+  ...story("setup-checking", true),
+  name: "Checking the authenticator code on a phone",
+};
+export const LockedWithoutTime: Story = {
+  ...story("locked-no-time"),
+  name: "Authenticator code locked without a time",
+};
+export const NoAnswer: Story = {
+  ...story("setup-no-answer"),
+  name: "No answer from the account store",
+};
+export const OtherRefusal: Story = {
+  ...story("setup-other"),
+  name: "Account store refuses the change",
+};
+export const PlainCode: Story = {
+  ...story("setup-plain"),
+  name: "Enter a code from a store with another format",
+};
+export const KeyOnly: Story = {
+  ...story("setup-no-link", true),
+  name: "Only a setup key",
+};
+export const LongKey: Story = {
+  ...story("setup-long", true),
+  name: "Long account name and setup key",
+};
+export const NoBackupCodes: Story = {
+  ...story("setup-no-backup"),
+  name: "Setup without backup codes",
+};
+export const ReplacementCodes: Story = {
+  ...story("replacement-codes"),
+  name: "Save replacement backup codes",
+};
+export const SetupDone: Story = {
+  ...story("setup-done"),
+  name: "Two-step sign-in is on",
+};
+export const SetupDonePhone: Story = {
+  ...story("setup-done", true),
+  name: "Two-step sign-in is on on a phone",
+};
+export const FreshSignInLocked: Story = {
+  ...story("fresh-locked"),
+  name: "Fresh sign-in code locked",
+};
+
+export const PressedTooEarly: Story = {
+  ...EnterCode,
+  name: "Turn on pressed before six digits",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Turn on$/u }),
+    );
+    await expect(page.getByRole("alert")).toHaveTextContent(
+      "Type all 6 digits",
+    );
+  },
+};
+
+export const ScanAtDoubleText: Story = {
+  ...SetupQrPhone,
+  name: "Scan at 200 percent text size",
+  beforeEach: () => {
+    const root = document.documentElement;
+    const size = root.style.fontSize;
+    root.style.fontSize = "200%";
+    return () => {
+      root.style.fontSize = size;
+    };
+  },
+};
+
+export const PartialCode: Story = {
+  ...story("setup-partial"),
+  name: "Partially typed authenticator code",
+  tags: ["rtl"],
+};
+export const PartialCodePhone: Story = {
+  ...story("setup-partial", true),
+  name: "Partially typed authenticator code on a phone",
+  tags: ["rtl"],
+};
+export const LongLanguageScan: Story = {
+  ...SetupQrPhone,
+  name: "Scan in the longer test language on a phone",
+  globals: { ...SetupQrPhone.globals, locale: "qaa" },
+};
+export const PhoneWithNumberKeys: Story = {
+  ...PartialCodePhone,
+  name: "Code above the number keyboard on a short phone",
+  beforeEach: () => {
+    const root = document.documentElement;
+    const height = root.style.getPropertyValue("--visual-viewport-height");
+    root.style.setProperty("--visual-viewport-height", "395px");
+    return () => {
+      if (height) root.style.setProperty("--visual-viewport-height", height);
+      else root.style.removeProperty("--visual-viewport-height");
+    };
+  },
+};
+
+export const AfterSetup: Story = {
+  ...story("setup-complete"),
+  name: "Security settings after setup",
+};
+export const AfterSetupPhone: Story = {
+  ...story("setup-complete", true),
+  name: "Security settings after setup on a phone",
 };

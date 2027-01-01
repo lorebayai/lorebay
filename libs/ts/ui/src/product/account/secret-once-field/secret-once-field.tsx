@@ -1,18 +1,18 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Check, Download, KeyRound, Lock } from "lucide-react";
+import { Check, KeyRound, Lock } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
-import { Button, type ButtonProps } from "../../../primitives/button";
+import { StepProgress } from "../../../patterns/steps";
+import { Button } from "../../../primitives/button";
 import { CopyButton } from "../../../primitives/copy-button";
 import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import {
@@ -144,6 +144,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   const lastOpenId = useRef<string | undefined>(undefined);
   const selection = useRef<HTMLElement>(null);
   const descriptionId = useId();
+  const progressId = useId();
 
   useLayoutEffect(() => {
     current.current = open ? id : undefined;
@@ -426,8 +427,18 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         dismissible={false}
       >
         <DialogBackdrop />
-        <DialogContent layout="form" initialFocus="content" finalFocus={focus}>
-          <DialogHeader>
+        <DialogContent
+          className={styles.setupDialog}
+          layout="form"
+          initialFocus="content"
+          finalFocus={focus}
+          aria-describedby={progressId}
+        >
+          <DialogHeader className={styles.setupHeader}>
+            <div className={styles.setupProgress}>
+              <span>{t("ui.account.secretOnceField.setupLabel")}</span>
+              <StepProgress step={3} total={3} id={progressId} />
+            </div>
             <DialogTitle>{backupTitle}</DialogTitle>
           </DialogHeader>
           {contents}
@@ -470,50 +481,26 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   );
 }
 
-/** Backup codes on a page of their own, whose main action follows them. */
 export function BackupCodesPanel({
   codes,
   copyable = true,
-  primaryAction,
 }: {
   codes: readonly string[];
-  /** False where the page has no script to copy or download with. */
   copyable?: boolean;
-  /** Optional main action placed right after Copy and Download so all three pin together on phone. */
-  primaryAction?: ReactNode;
 }) {
-  return (
-    <div className={styles.setupCodes} data-variant="page">
-      <CodeList
-        values={codes}
-        size="page-action"
-        copyable={copyable}
-        confirmDownload
-        primaryAction={primaryAction}
-        downloadFirst={primaryAction !== undefined}
-      />
-    </div>
-  );
+  return <CodeList values={codes} copyable={copyable} />;
 }
 
 function CodeList({
   values,
-  size,
   copyRef,
   copyable,
-  confirmDownload,
   onSave,
-  primaryAction,
-  downloadFirst,
 }: {
   values: readonly string[] | undefined;
-  size: ButtonProps["size"];
   copyRef?: RefObject<HTMLButtonElement | null>;
   copyable: boolean;
-  confirmDownload: boolean;
   onSave?: () => void;
-  primaryAction?: ReactNode;
-  downloadFirst?: boolean;
 }) {
   const t = useTranslations();
   const [download, setDownload] = useState<"idle" | "success" | "failed">(
@@ -560,7 +547,9 @@ function CodeList({
       <CopyButton
         ref={copyRef}
         text={text}
-        size={size}
+        size="page-action"
+        variant="ghost"
+        hideIcon
         selectionRef={codeList}
         onResult={finishCopy}
       />
@@ -568,12 +557,10 @@ function CodeList({
   );
   const downloadButton = (
     <Button
-      size={size}
-      leadingIcon={Download}
-      successful={confirmDownload && download === "success"}
-      successLabel={
-        confirmDownload ? t("ui.account.secretOnceField.downloaded") : undefined
-      }
+      size="page-action"
+      variant="ghost"
+      successful={download === "success"}
+      successLabel={t("ui.account.secretOnceField.downloaded")}
       onClick={downloadCodes}
     >
       {t("ui.account.secretOnceField.download")}
@@ -582,40 +569,31 @@ function CodeList({
 
   return (
     <>
-      <ol
-        className={styles.codes}
-        aria-label={t("ui.account.secretOnceField.backupListLabel", { count })}
-        role="list"
-        {...overflowAttrs}
-        ref={(element) => {
-          measureCodes(element);
-          codeList.current = element;
-        }}
-      >
-        {values?.map((code) => (
-          <li key={code}>{code}</li>
-        ))}
-      </ol>
-      {(copyable || primaryAction != null) && (
-        <div
-          className={styles.actions}
-          data-pinned-actions={primaryAction != null ? "" : undefined}
+      <div className={styles.codePlate}>
+        <ol
+          className={styles.codes}
+          aria-label={t("ui.account.secretOnceField.backupListLabel", {
+            count,
+          })}
+          role="list"
+          dir="ltr"
+          {...overflowAttrs}
+          ref={(element) => {
+            measureCodes(element);
+            codeList.current = element;
+          }}
         >
-          {copyable &&
-            (downloadFirst ? (
-              <>
-                {downloadButton}
-                {copyButton}
-              </>
-            ) : (
-              <>
-                {copyButton}
-                {downloadButton}
-              </>
-            ))}
-          {primaryAction}
-        </div>
-      )}
+          {values?.map((code) => (
+            <li key={code}>{code}</li>
+          ))}
+        </ol>
+        {copyable && (
+          <div className={styles.actions}>
+            {copyButton}
+            {downloadButton}
+          </div>
+        )}
+      </div>
       <VisuallyHidden role="status">
         {download === "success" &&
           t("ui.account.secretOnceField.downloadedFile", {
@@ -654,10 +632,8 @@ function BackupCodes({
   const contents = (
     <CodeList
       values={codes?.values}
-      size={setup ? (sheet ? "page-action" : "md") : sheet ? "touch" : "sm"}
       copyRef={copyRef}
       copyable
-      confirmDownload={!setup}
       onSave={onSave}
     />
   );
@@ -678,16 +654,11 @@ function BackupCodes({
   if (setup) {
     return (
       <>
-        <DialogBody>
+        <DialogBody scrollFade>
           <DialogDescription>
             {t("ui.account.secretOnceField.setupDescription")}
           </DialogDescription>
-          <div
-            className={styles.setupCodes}
-            data-variant={sheet ? "sheet" : "dialog"}
-          >
-            {contents}
-          </div>
+          {contents}
         </DialogBody>
         <DialogFooter>{acknowledgement}</DialogFooter>
       </>

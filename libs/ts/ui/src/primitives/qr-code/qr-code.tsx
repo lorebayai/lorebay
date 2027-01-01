@@ -9,8 +9,10 @@ import {
 import qrcode from "qrcode-generator";
 import {
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
@@ -30,6 +32,10 @@ export type QrCodeProps = Omit<PartProps<"svg">, "children" | "value"> & {
 
 const quietZone = 4;
 const maxPayloadBytes = 2953;
+
+export function fitsQrCode(value: string): boolean {
+  return new TextEncoder().encode(value).length <= maxPayloadBytes;
+}
 
 function makeSymbol(value: string) {
   const bytes = new TextEncoder().encode(value);
@@ -54,7 +60,7 @@ function makeSymbol(value: string) {
     }
   }
 
-  return { path: path.join(""), size: count + 2 * quietZone + 1 };
+  return { path: path.join(""), count };
 }
 
 export function QrCode({
@@ -65,9 +71,34 @@ export function QrCode({
   ...props
 }: QrCodeProps) {
   const t = useTranslations();
-  const { path, size } = useMemo(() => makeSymbol(value), [value]);
+  const { path, count } = useMemo(() => makeSymbol(value), [value]);
+  const plate = useRef<HTMLDivElement>(null);
+  const [dotSize, setDotSize] = useState<number>();
+  const auth = variant === "authenticator";
+  const size = count + 2 * quietZone + 1;
 
-  return renderElement(
+  useLayoutEffect(() => {
+    const element = plate.current;
+    if (!element) return;
+    const measure = () => {
+      const nominal = Number.parseInt(
+        getComputedStyle(element).getPropertyValue("--qr-authenticator-dot"),
+        10,
+      );
+      const available = element.clientWidth - 2 * quietZone * nominal;
+      setDotSize(Math.max(1, Math.min(nominal, Math.floor(available / count))));
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [auth, count]);
+
+  const symbol = renderElement(
     "svg",
     mergeProps(
       {
@@ -78,15 +109,27 @@ export function QrCode({
       },
       props,
       {
-        viewBox: `-0.5 -0.5 ${String(size)} ${String(size)}`,
+        viewBox: auth
+          ? `${String(quietZone)} ${String(quietZone)} ${String(count)} ${String(count)}`
+          : `-0.5 -0.5 ${String(size)} ${String(size)}`,
         shapeRendering: "crispEdges",
         style: {
           "--qr-code-viewbox-size": `${String(size)}px`,
+          "--qr-authenticator-grid": count,
+          "--qr-authenticator-rendered-dot":
+            dotSize === undefined ? undefined : `${String(dotSize)}px`,
         } as CSSProperties,
         children: <path d={path} />,
       },
     ),
     render,
+  );
+  return auth ? (
+    <div ref={plate} className={styles.authenticatorPlate}>
+      {symbol}
+    </div>
+  ) : (
+    symbol
   );
 }
 
@@ -192,7 +235,13 @@ function SetupContent(
 ) {
   const { labels } = props;
   const verificationId = useId();
-  const symbol = <QrCode value={props.value} aria-label={labels.symbol} />;
+  const symbol = (
+    <QrCode
+      variant="authenticator"
+      value={props.value}
+      aria-label={labels.symbol}
+    />
+  );
 
   if (props.variant === "phone") {
     return (
@@ -205,18 +254,21 @@ function SetupContent(
           >
             {labels.openInApp}
           </Button>
-          <SetupKey value={props.setupKey} variant="phone" labels={labels} />
+          {symbol}
           <Disclosure
             className={styles.disclosure}
             defaultOpen={props.defaultOpen}
           >
             <DisclosureTrigger className={styles.trigger}>
-              {labels.showCode}
+              {labels.cantScan}
             </DisclosureTrigger>
             <DisclosurePanel>
               <div className={styles.panelContent}>
-                {symbol}
-                <p className={styles.hint}>{labels.scanFromAnotherDevice}</p>
+                <SetupKey
+                  value={props.setupKey}
+                  variant="phone"
+                  labels={labels}
+                />
               </div>
             </DisclosurePanel>
           </Disclosure>
@@ -235,7 +287,7 @@ function SetupContent(
         <Step number={1} label={labels.openApp} />
         <Step number={2} label={labels.scan}>
           <div className={styles.pair}>
-            {symbol}
+            <QrCode value={props.value} aria-label={labels.symbol} />
             <SetupKey value={props.setupKey} variant="paired" labels={labels} />
           </div>
         </Step>

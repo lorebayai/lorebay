@@ -794,16 +794,19 @@ export function AccountAuthPanel({
 
 export function AccountFocused({
   title,
+  titleDescribedBy,
   footer,
   ...props
-}: Omit<ComponentProps<typeof FocusedPage>, "brand" | "fullScreen">) {
+}: Omit<ComponentProps<typeof FocusedPage>, "brand" | "fullScreen"> & {
+  titleDescribedBy?: string;
+}) {
   const language = useContext(LanguageSlotContext);
   return (
     <FocusedPage
       {...props}
       fullScreen
       brand={<Logo size="lg" />}
-      title={<h1>{title}</h1>}
+      title={<h1 aria-describedby={titleDescribedBy}>{title}</h1>}
       footer={footer}
       bottom={
         language != null ? (

@@ -11,8 +11,51 @@
   background: light-dark(var(--color-surface-raised), var(--color-on-surface));
 }
 
-.symbol[data-variant="authenticator"] {
-  --qr-code-size: var(--account-authenticator-qr-size);
+.authenticatorPlate {
+  --qr-authenticator-dot: var(--qr-authenticator-size);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: calc(4 * var(--qr-authenticator-dot));
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--qr-code-rounded);
+  background: var(--qr-authenticator-background-color);
+}
+
+.authenticatorPlate .symbol[data-variant="authenticator"] {
+  --qr-authenticator-rendered-dot: var(--qr-authenticator-dot);
+  inline-size: calc(
+    var(--qr-authenticator-grid) * var(--qr-authenticator-rendered-dot)
+  );
+  min-inline-size: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+}
+
+.authenticatorPlate .symbol[data-variant="authenticator"] path {
+  fill: var(--qr-authenticator-text-color);
+}
+
+@media (height <= 760px) {
+  .authenticatorPlate {
+    --qr-authenticator-dot: var(--qr-authenticator-short-size);
+  }
+}
+
+@media (width <= 640px) {
+  .authenticatorPlate {
+    --qr-authenticator-dot: var(--qr-authenticator-phone-size);
+  }
+}
+
+@media (width <= 640px) and (height <= 720px) {
+  .authenticatorPlate {
+    --qr-authenticator-dot: var(--qr-authenticator-phone-short-size);
+  }
 }
 
 .symbol path {

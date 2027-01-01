@@ -15,5 +15,46 @@
       "unknownOutcome": "[qaa] We don’t know yet whether your account was deleted. Try again in a moment.",
       "freshSignInInterrupted": "[qaa] Sign in again didn’t go through. Choose Delete account to try again."
     }
+  },
+  "security": {
+    "setup": {
+      "progress": "[Two-step account sign-in]",
+      "scanTitle": "[Scan with the camera on your phone]",
+      "phoneTitle": "[Connect an authenticator application]",
+      "scanLead": "[Use an app that makes sign-in codes, such as Google Authenticator or 1Password. — Use]",
+      "phoneLead": "[It makes your sign-in codes. Google Authenticator and 1Password both work. — It]",
+      "continueSetup": "[Continue — Continue]",
+      "openApp": "[Open my app — Open]",
+      "added": "[I've added it — I've]",
+      "keyHint": "[Type or paste this key into your app. — Type]",
+      "openOnComputer": "[Is your authenticator application on this computer? <open>Open your application</open>]",
+      "openOnDevice": "[Is your authenticator application on this device? <open>Open your application</open>]",
+      "codeTitle": "[Enter the code — Enter]",
+      "digitsTitle": "[Enter the 6-digit code — Enter]",
+      "codeLead": "[Your authenticator application shows it next to {brand}. Turning this on signs out your other browsers.]",
+      "back": "[Back — Back]",
+      "checking": "[Checking… — Checking…]",
+      "lockTitle": "[Try again at {retryTime} — Try]",
+      "lockLater": "[Try again later — Try]",
+      "lockLead": "[Too many wrong codes. Leave this open until then, or start again later. — Too]",
+      "lockNoTime": "[Too many wrong codes. — Too]",
+      "close": "[Close — Close]",
+      "doneTitle": "[Two-step sign-in is on — Two-step]",
+      "doneLead": "[Signing in now also takes a code from your app. Your other browsers are signed out. — Signing]",
+      "done": "[Done — Done]"
+    },
+    "code": {
+      "tooShort": "[Type all 6 digits — Type]",
+      "empty": "[Enter the code from your app. — Enter]",
+      "wrongSetup": "[That code didn't work. Enter the newest code from your app. — That]",
+      "lockedLater": "[Too many tries. Try again later. — Too]"
+    },
+    "twoStep": {
+      "unconfirmed": "[The account store did not answer. The change to two-step sign-in may have gone through.]"
+    }
+  },
+  "secondStep": {
+    "lockedLater": "[Too many attempts. Try again later, once more.]",
+    "backupCodesLead": "[If you lose your mobile phone, each backup code signs you in one time. You only see these codes now.]"
   }
 }

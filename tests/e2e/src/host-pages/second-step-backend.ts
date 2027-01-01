@@ -21,11 +21,13 @@ export function answerSecondStep(
   input: { call: string; code?: string; backup?: boolean; next?: string },
   web: string,
   lock?: { retryAt?: string },
+  backupCodesOffered = true,
 ): { step: SecondStep; answer: unknown } {
   const state = (current: SecondStep) => ({
     onSince: current === "off" ? null : "2026-11-19T12:00:00Z",
     waitingForAuthenticator: current === "backup",
-    backupCodesLeft: 10,
+    backupCodesLeft: backupCodesOffered ? 10 : 0,
+    backupCodesOffered,
     requiredBy: [],
   });
   const done = (current: SecondStep, backupCodes?: readonly string[]) => ({
@@ -46,15 +48,16 @@ export function answerSecondStep(
     (input.call === "start" ||
       input.call === "finish" ||
       input.call === "new" ||
-      input.call === "off")
+      input.call === "off" ||
+      input.call === "verify")
   ) {
     return {
       step,
       answer: {
         kind: "refused",
-        code: "second_step.locked",
+        code: input.call === "verify" ? "sign_in.locked" : "second_step.locked",
         sentence: secondStepFixture.lockedRefusal,
-        reason: "too_many_codes",
+        ...(input.call !== "verify" && { reason: "too_many_codes" }),
         ...(lock.retryAt !== undefined && { retryAt: lock.retryAt }),
       },
     };
@@ -74,6 +77,7 @@ export function answerSecondStep(
         answer: {
           kind: "set_up",
           secret: secondStepFixture.setupKey,
+          backupCodesOffered,
           uri: `otpauth://totp/Lorebay:elena?secret=${secondStepFixture.setupKey}&issuer=Lorebay`,
         },
       };
@@ -103,7 +107,10 @@ export function answerSecondStep(
         },
       };
     case "finish":
-      return done(step === "backup" ? "passed" : "on", secondStepFixture.codes);
+      return done(
+        step === "backup" ? "passed" : "on",
+        backupCodesOffered ? secondStepFixture.codes : undefined,
+      );
     case "new":
       return done(step, secondStepFixture.newCodes);
     default:

@@ -12,3 +12,12 @@
 .actionShape {
   min-block-size: var(--space-2xl);
 }
+
+.backupProgress {
+  inline-size: 100%;
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: start;
+}
