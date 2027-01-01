@@ -2213,7 +2213,7 @@ components:
   question-sheet: {width: 820px, padding: 40px}
   question-sheet-inline: {padding: "{spacing.2xl}"}
   question-sheet-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
-  question-sheet-phone-title: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  question-sheet-phone-title: {size: 1.6875rem, typography: "600 var(--question-sheet-phone-title-size)/1.12 var(--font-fraunces)"}
   question-sheet-slim-min: {width: 480px}
   question-sheet-slim-max: {width: 664px}
   question-sheet-fade: {size: 150ms}

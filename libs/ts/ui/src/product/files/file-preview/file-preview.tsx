@@ -433,11 +433,12 @@ function SinglePreview({
               {source ? (
                 <pre className={styles.markdownSource}>{content.markdown}</pre>
               ) : (
-                <MarkdownView
-                  className={styles.markdownPage}
-                  markdown={content.markdown}
-                  entries={content.entries}
-                />
+                <div className={styles.markdownPage}>
+                  <MarkdownView
+                    markdown={content.markdown}
+                    entries={content.entries}
+                  />
+                </div>
               )}
             </div>
           </div>
