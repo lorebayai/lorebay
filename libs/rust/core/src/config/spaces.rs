@@ -21,6 +21,8 @@ pub struct SpacesConfig {
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct SpacesAdvanced {
+    /// Mutes one person keeps per namespace, 1 to 500; 100 by default.
+    pub feed_mutes: Option<i64>,
     /// The pins one person's Home holds, 1 to 500; 100 by default.
     pub home_pins: Option<i64>,
     /// The widgets of one Home or space layout, 6 to 200; 50 by default.
@@ -61,6 +63,7 @@ pub struct DiffConfig {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct SpaceLimits {
+    pub feed_mutes: usize,
     pub home_pins: usize,
     pub home_widgets: usize,
     pub home_filter_values: usize,
@@ -118,6 +121,12 @@ impl SpacesConfig {
 impl SpacesAdvanced {
     fn check_counts(&self, group: &mut Group<'_>, spaces: &mut SpaceLimits) {
         for (key, written, value, allowed) in [
+            (
+                "feed_mutes",
+                self.feed_mutes,
+                &mut spaces.feed_mutes,
+                FEED_MUTES_RANGE,
+            ),
             (
                 "home_pins",
                 self.home_pins,
@@ -191,6 +200,7 @@ impl DiffConfig {
 impl Default for SpaceLimits {
     fn default() -> Self {
         Self {
+            feed_mutes: 100,
             home_pins: 100,
             home_widgets: 50,
             home_filter_values: 50,
@@ -216,6 +226,7 @@ impl Default for DiffSettings {
 }
 
 const DEFAULT_OLD_NAMES_KEPT: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const FEED_MUTES_RANGE: RangeInclusive<usize> = 1..=500;
 const HOME_PINS_RANGE: RangeInclusive<usize> = 1..=500;
 const HOME_LIST_RANGE: RangeInclusive<usize> = 1..=200;
 const HOME_WIDGETS_RANGE: RangeInclusive<usize> = 6..=200;

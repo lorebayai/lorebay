@@ -256,6 +256,7 @@ alone changes nothing:
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `spaces.advanced.feed_mutes` | `100` | `1` to `500` | Maximum Feed mutes kept per person and namespace. |
 | `spaces.advanced.home_pins` | `100` | `1` to `500` | Maximum pins kept on one person's Home. |
 | `spaces.advanced.home_widgets` | `50` | `6` to `200` | Maximum widgets in a Home or space layout. |
 | `spaces.advanced.home_filter_values` | `50` | `1` to `200` | Maximum filter values offered on Home. |

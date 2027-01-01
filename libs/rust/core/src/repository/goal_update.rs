@@ -25,15 +25,17 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
     pub async fn latest_for(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.latest_in(ids, None).await
+        self.latest_in(ids, None, &[]).await
     }
 
     pub async fn latest_before(
         &self,
         ids: &[Uuid],
         end: DateTime<Utc>,
+        excluded_agents: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        self.latest_in(ids, Some((end, false))).await
+        self.latest_in(ids, Some((end, false)), excluded_agents)
+            .await
     }
 
     pub async fn latest_through(
@@ -41,13 +43,14 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
         ids: &[Uuid],
         end: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
-        self.latest_in(ids, Some((end, true))).await
+        self.latest_in(ids, Some((end, true)), &[]).await
     }
 
     async fn latest_in(
         &self,
         ids: &[Uuid],
         end: Option<(DateTime<Utc>, bool)>,
+        excluded_agents: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -69,6 +72,13 @@ impl<C: ConnectionTrait> GoalUpdateRepository<'_, C> {
             )
             .to_owned();
         let mut query = Entity::find().filter(Column::GoalId.is_in(ids.iter().copied()));
+        if !excluded_agents.is_empty() {
+            newer.and_where(
+                Expr::col((later.clone(), Column::AgentId))
+                    .is_not_in(excluded_agents.iter().copied()),
+            );
+            query = query.filter(Column::AgentId.is_not_in(excluded_agents.iter().copied()));
+        }
         if let Some((end, inclusive)) = end {
             let end = end.fixed_offset();
             if inclusive {
