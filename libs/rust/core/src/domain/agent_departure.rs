@@ -3577,7 +3577,8 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     );
     let visible: Vec<_> = visible.into_iter().collect();
     let readable = readable_work_spaces(state, transaction, caller, &visible).await?;
-    let outside = request_access(transaction, caller, state.caller_policy(), &rows.host_joins).await?;
+    let outside =
+        request_access(transaction, caller, state.caller_policy(), &rows.host_joins).await?;
     preview.agents = previews.into_values().collect();
     filter_sponsored_names(&mut preview.agents, &readable, &outside);
     Ok(preview)
@@ -3589,11 +3590,21 @@ fn filter_sponsored_names(
     outside: &HashSet<Uuid>,
 ) {
     for agent in agents {
-        agent.canceled_tasks.retain(|item| tasks.contains(&item.space_id));
-        agent.returned_tasks.retain(|item| tasks.contains(&item.space_id));
-        agent.released_goals.retain(|item| goals.contains(&item.space_id));
-        agent.withdrawn_requests.retain(|item| requests.contains(&item.space_id));
-        agent.outside_withdrawn_requests.retain(|item| Uuid::parse_str(&item.id).is_ok_and(|id| outside.contains(&id)));
+        agent
+            .canceled_tasks
+            .retain(|item| tasks.contains(&item.space_id));
+        agent
+            .returned_tasks
+            .retain(|item| tasks.contains(&item.space_id));
+        agent
+            .released_goals
+            .retain(|item| goals.contains(&item.space_id));
+        agent
+            .withdrawn_requests
+            .retain(|item| requests.contains(&item.space_id));
+        agent
+            .outside_withdrawn_requests
+            .retain(|item| Uuid::parse_str(&item.id).is_ok_and(|id| outside.contains(&id)));
         agent.canceled_tasks.sort();
         agent.returned_tasks.sort();
         agent.released_goals.sort();
