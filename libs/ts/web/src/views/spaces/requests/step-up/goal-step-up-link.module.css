@@ -15,6 +15,7 @@
 .reviewDetails {
   display: grid;
   gap: var(--space-sm);
+  font: var(--type-body-lg);
 }
 
 .asker {
@@ -45,7 +46,6 @@
 }
 
 .lead,
-.effect,
 .evidence,
 .closedReason,
 .receipt,
@@ -53,9 +53,8 @@
   font: var(--type-body-md);
 }
 
-.effect,
-.receipt {
-  padding-block: var(--space-xs);
+.effect {
+  padding-block: var(--space-sm);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
@@ -63,7 +62,9 @@
   display: flex;
   justify-content: space-between;
   gap: var(--space-xs);
+  padding-block: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .receipt time,
@@ -97,7 +98,7 @@
 .checkList > li,
 .creditList > li,
 .detailChecks > li {
-  padding-block: var(--space-xs);
+  padding-block: var(--space-sm);
 }
 
 :is(.creditList, .detailChecks) > li + li,
@@ -140,6 +141,11 @@
   font: var(--large-number-typography);
 }
 
+.countLabel,
+.reviewDetails .evidence {
+  font: var(--type-body-lg);
+}
+
 .detailsActions {
   display: flex;
   align-items: center;
@@ -149,6 +155,11 @@
 
 .detailsTrigger[data-variant="detail"] {
   inline-size: fit-content;
+}
+
+.detailsTrigger[data-variant="detail"],
+.detailsActions a {
+  font: var(--type-body-lg);
 }
 
 .evidence {
@@ -190,7 +201,7 @@
   display: none;
 }
 
-.actions:not(:has(> form)) {
+.actions:is(:not(:has(> form)), [data-password-evidence]) {
   position: sticky;
   inset-block-end: 0;
   padding-block: var(--space-md) var(--sheet-pad);
@@ -266,16 +277,18 @@
     padding-block-start: var(--space-md);
   }
 
-  .actions:not(:has(> form)) {
+  .actions:is(:not(:has(> form)), [data-password-evidence]) {
     margin-block-start: auto;
   }
 
-  .actions:has(> form) {
+  .actions:has(> form):not([data-password-evidence]) {
     margin-block-start: 0;
     padding-block-start: var(--space-xs);
   }
 
-  .actions:has(> form [data-slot="password-input"]) {
+  .actions:has(> form [data-slot="password-input"]):not(
+      [data-password-evidence]
+    ) {
     display: flex;
     flex: 1;
   }

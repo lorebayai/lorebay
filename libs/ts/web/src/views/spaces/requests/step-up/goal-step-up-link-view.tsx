@@ -177,11 +177,13 @@ function GoalReviewDetails({
 }) {
   const t = useTranslations();
   const panelId = useId();
+  const countButton = useRef<HTMLButtonElement>(null);
+  const detailsButton = useRef<HTMLButtonElement>(null);
   const { checks } = preview;
   const total = checks.length;
   const count = { passed, total };
   const grouped = total > detailedCheckLimit;
-  const expandableCount = password || (phone && !grouped);
+  const expandableCount = password || (!grouped && (phone || open));
   const number = t("web.goalStepUp.linkCheckNumber", count);
   const noun = t(
     grouped && !password
@@ -189,29 +191,51 @@ function GoalReviewDetails({
       : "web.goalStepUp.linkChecksPassed",
     { total },
   );
-  const lines = [
-    ...(preview.decision_effects
-      ?.filter(({ kind }) => kind === "other")
-      .map(({ words }) => words) ?? []),
-    ...spend,
-  ];
+  const cancellations =
+    preview.decision_effects
+      ?.filter(({ kind }) => kind === "cancel")
+      .map(({ words }) => words) ?? preview.effects;
+  const effects =
+    open && !password
+      ? [
+          ...cancellations,
+          ...(preview.decision_effects
+            ?.filter(({ kind }) => kind === "other")
+            .map(({ words }) => words) ?? []),
+          ...spend,
+        ]
+      : cancellations;
 
   return (
     <Disclosure
       className={css.reviewDetails}
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (
+          !next &&
+          !password &&
+          !phone &&
+          document.activeElement === countButton.current
+        )
+          detailsButton.current?.focus();
+        onOpenChange(next);
+      }}
     >
       {expandableCount ? (
         <DisclosureTrigger
+          ref={countButton}
           variant="detail"
           className={css.countTrigger}
           aria-controls={panelId}
         >
-          <span className={css.countNumber}>{number}</span> {noun}
+          <span className={css.countNumber}>{number}</span>{" "}
+          <span className={css.countLabel}>{noun}</span>
         </DisclosureTrigger>
       ) : (
-        <LargeNumber value={number} noun={noun} />
+        <LargeNumber
+          value={number}
+          noun={<span className={css.countLabel}>{noun}</span>}
+        />
       )}
       <Meter
         max={total}
@@ -225,10 +249,9 @@ function GoalReviewDetails({
       {!open && !password && (grouped || !phone) && (
         <CheckSummary checks={checks} credits={credits} grouped={grouped} />
       )}
-      <DecisionEffects preview={preview} />
-      {open && !password && lines.length > 0 && (
+      {effects.length > 0 && (
         <div>
-          {lines.map((words) => (
+          {effects.map((words) => (
             <p key={words} className={css.effect} dir="auto">
               {words}
             </p>
@@ -238,6 +261,7 @@ function GoalReviewDetails({
       {!password && (
         <div className={css.detailsActions}>
           <DisclosureTrigger
+            ref={detailsButton}
             variant="detail"
             className={css.detailsTrigger}
             aria-controls={panelId}
@@ -317,6 +341,9 @@ export function GoalLinkQuestion({
       ({ state, key }) => state === "passed" || passes.has(key),
     ).length ?? 0;
   const declining = card.mode === "declining";
+  const passwordStep = Boolean(
+    preview && !refreshFailed && !declining && card.needsPassword && !claim,
+  );
   const disabled = !online || card.pending;
   const readyAfterSignIn =
     card.mode === "confirming" &&
@@ -446,7 +473,7 @@ export function GoalLinkQuestion({
           }}
         />
       );
-    } else if (card.needsPassword && !claim) {
+    } else if (passwordStep) {
       actions = (
         <PasswordStep
           value={card.password}
@@ -672,7 +699,11 @@ export function GoalLinkQuestion({
             request={false}
           />
         )}
-        <div ref={passwordField} className={css.actions}>
+        <div
+          ref={passwordField}
+          className={css.actions}
+          data-password-evidence={passwordStep && detailsOpen ? "" : undefined}
+        >
           {actions}
         </div>
       </div>
@@ -736,16 +767,4 @@ function ClaimFileStill({
       )}
     </a>
   );
-}
-
-function DecisionEffects({ preview }: { preview: GoalConfirmation }) {
-  const visible =
-    preview.decision_effects
-      ?.filter(({ kind }) => kind === "cancel")
-      .map(({ words }) => words) ?? preview.effects;
-  return visible.map((line) => (
-    <p key={line} className={css.effect} dir="auto">
-      {line}
-    </p>
-  ));
 }

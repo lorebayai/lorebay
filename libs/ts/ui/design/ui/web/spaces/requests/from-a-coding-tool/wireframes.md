@@ -370,18 +370,19 @@ Where Achievement requests are off and step-up and short links are released,
 the owner of a waiting finite goal sees “Is {goal} reached?” at its short
 link. The asker, check count and consequences of confirming appear above two
 equal actions. See details opens checks and evidence in place, even without
-other effects or reported spend. On phones the count also opens those
-details for up to eight checks. With more checks, groups below the count show
-who checked them or which proof they used. While details are open, the owner's
-name appears and the evidence replaces the summary. Other effects and
-reported spend appear with the limit and stop guidance. Cancellation stays
-visible in both states and during password entry.
+other effects or reported spend. For up to eight checks the count opens
+those details on phones and closes them on computers once open. With more
+checks, groups below the count show who checked them or which proof they used.
+While details are open, the owner's name appears and the evidence replaces
+the summary. Other effects and reported spend appear with the limit and stop
+guidance. Cancellation stays visible in both states and during password entry.
 
 Claimed passes open as one question per check, with its evidence. Yes, ready
 moves to the next check or the goal. Back returns to the previous check.
 The passes are recorded with the goal only when the owner confirms. If
 confirmation asks for a password, the field replaces See details and the
-count can still open check evidence.
+count can still open check evidence. While evidence is open it scrolls
+behind the pinned password field and its two actions.
 Returning from fresh sign-in restores the reviewed checks and leaves Confirm
 for the owner to press. Not yet opens “What is missing?” and sends the owner's
 reason without recording passes.

@@ -206,20 +206,32 @@ export const Withdrawn: Story = {
 export const GoalLink: Story = {
   name: "Goal link",
   args: { model: sampleGoalLink() },
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ args, canvas, canvasElement, userEvent }) => {
     await expect(canvasElement.innerText).not.toContain(
       "Each agent's own tool enforces its limits.",
     );
-    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    const count = { name: "6 of 6 checks passed" };
+    const seeDetails = canvas.getByRole("button", { name: "See details" });
+    if (!args.phone)
+      await expect(canvas.queryByRole("button", count)).not.toBeInTheDocument();
+    await userEvent.click(seeDetails);
     await expect(
       canvas.getByText("Each agent's own tool enforces its limits."),
     ).toBeVisible();
     await expect(
       canvas.getAllByRole("link", { name: "crew-launch-preview.key" }),
     ).toHaveLength(6);
-    await expect(
-      canvas.getByRole("button", { name: "Hide details" }),
-    ).toBeVisible();
+    const hideDetails = canvas.getByRole("button", { name: "Hide details" });
+    const openedCount = canvas.getByRole("button", count);
+    await expect(hideDetails).toBeVisible();
+    await expect(openedCount).toHaveAttribute("aria-expanded", "true");
+    await expect(openedCount).toHaveAttribute(
+      "aria-controls",
+      requiredFixture(
+        hideDetails.getAttribute("aria-controls"),
+        "check evidence panel",
+      ),
+    );
     await expect(
       canvas.getAllByText(/one planned task|1 planned task/u),
     ).toHaveLength(1);
@@ -229,6 +241,12 @@ export const GoalLink: Story = {
     await expect(
       canvas.getByRole("button", { name: /^Confirm$/u }),
     ).toBeVisible();
+    if (!args.phone) {
+      openedCount.focus();
+      await userEvent.keyboard("{Enter}");
+      await expect(seeDetails).toHaveFocus();
+      await userEvent.click(seeDetails);
+    }
   },
 };
 export const GoalLinkPhone: Story = {
@@ -324,13 +342,28 @@ const goalLinkPassword = {
 export const GoalLinkPassword: Story = {
   name: "Goal link password",
   args: goalLinkPassword,
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const count = canvas.getByRole("button", { name: "6 of 6 checks passed" });
     await userEvent.click(count);
     await expect(
       canvas.getAllByRole("link", { name: "crew-launch-preview.key" }),
     ).toHaveLength(6);
-    await expect(canvas.getByLabelText("Your password")).toBeVisible();
+    const field = canvas.getByLabelText("Your password");
+    const confirm = canvas.getByRole("button", { name: /^Confirm$/u });
+    const back = canvas.getByRole("button", { name: /^Back$/u });
+    const viewport = requiredFixture(
+      canvasElement.ownerDocument.defaultView,
+      "story window",
+    );
+    await waitFor(async () => {
+      await expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+      await expect(confirm.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport.innerHeight,
+      );
+      await expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport.innerHeight,
+      );
+    });
     await expect(
       canvas.queryByText("Each agent's own tool enforces its limits."),
     ).not.toBeInTheDocument();
