@@ -33,7 +33,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{policy_readable_entries, readable_entries, readable_entries_by_policy};
 use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
-use super::knowledge_proposals::review_entry_links;
+use super::knowledge_proposals::{KnowledgeProposalEntryFile, review_entry_links};
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
@@ -660,6 +660,13 @@ pub struct KnowledgeProposal {
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
     pub decisions: Vec<RequestDecision>,
     pub created_at: i64,
+    /// The files the change attaches and removes, as this reader may see them.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<KnowledgeProposalEntryFile>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -3575,6 +3582,10 @@ impl RequestProjection<'_> {
             short_link: self.entry_short_link(entry),
             path: entry.path.clone(),
         });
+        if let Some(difference) = self.differences.get(&child.id) {
+            result.attached.clone_from(&difference.attached);
+            result.removed.clone_from(&difference.removed);
+        }
         result.relayed = self.relayed_proposal(child, row)?;
         if let Some(channel) = direct_proposal_channel(child) {
             result.channel = Some(channel.message().english());
@@ -3727,6 +3738,8 @@ impl RequestProjection<'_> {
             decline_duplicate_of: None,
             decisions: self.decisions(child, entry, hash, reverses),
             created_at: wire_time(child.created_at),
+            attached: Vec::new(),
+            removed: Vec::new(),
         })
     }
 

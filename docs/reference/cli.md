@@ -212,7 +212,7 @@ Usage: `lorebay file download [OPTIONS] <FILE>`
 
 ### `lorebay file list`
 
-List one page of a space's files by task, or one task's files
+List one page of a space's files by task, check or entry, or one task's files
 
 Usage: `lorebay file list [OPTIONS]`
 
@@ -1158,6 +1158,18 @@ Conflict: `--content`, `--content-file`, and `--body-file` cannot be combined.
 | `--body-file <PATH\|->` | No | Read approval content from a file or standard input |
 | `--no-wait` | No | Print the destination and exit without waiting for a browser OK |
 
+### `lorebay knowledge attach`
+
+Attach a file to an entry; a Contributor's attachment is a proposal
+
+Usage: `lorebay knowledge attach [OPTIONS] <ENTRY> <PATH>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ENTRY>` | Yes | Entry path, key, ID, text reference, address or short link |
+| `<PATH>` | Yes | File to attach |
+| `--space <SPACE>` | No | Space containing the entry |
+
 ### `lorebay knowledge decline`
 
 Decline a Knowledge proposal
@@ -1188,9 +1200,9 @@ Usage: `lorebay knowledge dismiss [OPTIONS] <PROPOSAL>`
 
 ### `lorebay knowledge edit`
 
-Change an entry's name, summary or content
+Change an entry's name, summary or content, or remove its files
 
-Usage: `lorebay knowledge edit [OPTIONS] --version <VERSION> <--name <NAME>|--summary <SUMMARY>|--content <CONTENT>|--content-file <PATH|->> <ENTRY>`
+Usage: `lorebay knowledge edit [OPTIONS] --version <VERSION> <--name <NAME>|--summary <SUMMARY>|--content <CONTENT>|--content-file <PATH|->|--remove-file <ID|NAME>> <ENTRY>`
 
 Conflict: `--content` cannot be combined with `--content-file`.
 
@@ -1201,6 +1213,7 @@ Conflict: `--content` cannot be combined with `--content-file`.
 | `--version <VERSION>` | Yes | Current version being replaced |
 | `--name <NAME>` | At least one of group | New display name |
 | `--summary <SUMMARY>` | At least one of group | New summary of the entry |
+| `--remove-file <ID\|NAME>` | At least one of group | Attached file to remove, by ID, key or name; repeat for more |
 | `--content <CONTENT>` | At least one of group | UTF-8 content text |
 | `--content-file <PATH\|->` | At least one of group | Read UTF-8 content from a file, or '-' for standard input |
 

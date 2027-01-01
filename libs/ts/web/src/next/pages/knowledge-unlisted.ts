@@ -168,6 +168,8 @@ export async function withUnlisted(
                 item.action === "delete"
                   ? content !== ""
                   : (item.new_content ?? content) !== content,
+              attached: item.attached,
+              removed: item.removed,
             },
             ...(mine ? { mine } : {}),
             ...ownChangeRights(space, { mine, open: pending, approves: false }),

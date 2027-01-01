@@ -72,6 +72,7 @@ import {
 } from "../library/model";
 import { shownWhole } from "../review/review-model";
 import {
+  attachmentKey,
   draftChanges,
   hasDraftChanges,
   ruleImpact,
@@ -1601,10 +1602,18 @@ export function EntryConfirmation({
     verb = review.verb;
   }
 
-  const size = review ? "answer" : phone ? "touch" : "lg";
+  const removedFiles =
+    base.attachments?.filter(
+      (file) =>
+        !target.attachments?.some(
+          (kept) => attachmentKey(kept) === attachmentKey(file),
+        ),
+    ) ?? [];
+
+  const size = review || !phone ? "answer" : "touch";
   const cancel = (
     <Button
-      variant={review ? "secondary" : "ghost"}
+      variant={review || !phone ? "secondary" : "ghost"}
       size={size}
       disabled={sendingPublish}
       onClick={onClose}
@@ -1633,18 +1642,12 @@ export function EntryConfirmation({
       {verb}
     </ReadFirstButton>
   );
-  const action =
-    phone || review ? (
-      <>
-        {cancel}
-        {decide}
-      </>
-    ) : (
-      <>
-        {decide}
-        {cancel}
-      </>
-    );
+  const action = (
+    <>
+      {cancel}
+      {decide}
+    </>
+  );
   const details = (
     <form
       noValidate
@@ -1758,13 +1761,25 @@ export function EntryConfirmation({
           {review.limit.restriction}
         </Notice>
       )}
-      {target.attachment && (
-        <p>
-          {t.rich("web.library.confirm.attaches", {
-            name: target.attachment,
-            file: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
+      {(target.attachmentFile || removedFiles.length > 0) && (
+        <div className={css.fileChanges}>
+          {target.attachmentFile && (
+            <p>
+              {t.rich("web.library.confirm.attaches", {
+                name: target.attachmentFile.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          )}
+          {removedFiles.map((file) => (
+            <p key={attachmentKey(file)}>
+              {t.rich("web.library.confirm.removes", {
+                name: file.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          ))}
+        </div>
       )}
       {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
@@ -1786,6 +1801,7 @@ export function EntryConfirmation({
     <Modal
       phone
       scrollBody
+      question
       title={title}
       description={description}
       action={action}
@@ -1798,7 +1814,6 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      answers={Boolean(review)}
       onClose={sendingPublish ? undefined : onClose}
     >
       {details}
@@ -1810,14 +1825,12 @@ function InlineConfirmation({
   title,
   description,
   action,
-  answers,
   onClose,
   children,
 }: {
   title: string;
   description: ReactNode;
   action: ReactNode;
-  answers: boolean;
   onClose?: () => void;
   children: ReactNode;
 }) {
@@ -1855,12 +1868,7 @@ function InlineConfirmation({
       </div>
       {description && <p>{description}</p>}
       {children}
-      <div
-        className={css.confirmationActions}
-        data-answers={answers || undefined}
-      >
-        {action}
-      </div>
+      <div className={css.confirmationActions}>{action}</div>
     </section>
   );
 }

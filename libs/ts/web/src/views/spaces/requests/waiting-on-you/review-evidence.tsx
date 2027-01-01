@@ -18,7 +18,6 @@ import {
 } from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
-import { Link } from "@lorebay/ui/link";
 import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
@@ -32,25 +31,14 @@ import { StatusLabel } from "@lorebay/ui/status-label";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useFormats, type Formats } from "@lorebay/ui/format";
-import {
-  useContext,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type {
   DecisionReview,
   KnowledgeReview,
   ReviewEvidence,
 } from "../../../../api/decision-review";
-import { FrameWebBase } from "../../../../shell/app-frame";
-import {
-  allowedRouteHref,
-  followRouteLink,
-  type RouteNavigation,
-} from "../../../../shell/route-navigation";
+import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { DecisionDetails, Request } from "../request";
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { goalDate, money } from "../../goals/goal-page/goal-model";
@@ -68,6 +56,11 @@ import {
   type ChangeAct,
   type ChangeFacts,
 } from "../../knowledge/review/change-to-decide";
+import {
+  FileChange,
+  FileLink,
+  ReviewLink,
+} from "../../knowledge/review/changed-files";
 import { TakeBack } from "../../knowledge/review/review-change-actions";
 import { redoLine } from "../../knowledge/review/review-model";
 import { ActionRow } from "./action-row";
@@ -131,30 +124,6 @@ export type KnowledgeReviewActions = {
   /** Set where the reader may take the change back. */
   takeBack?: (id: string) => (() => Promise<GoalDecisionResult>) | undefined;
 };
-
-function ReviewLink({
-  url,
-  navigation,
-  spaceId,
-  children,
-}: ReviewNavigation & { url?: string | null; children: ReactNode }) {
-  const base = useContext(FrameWebBase);
-  const href = allowedRouteHref(base, navigation, url ?? undefined, undefined, {
-    spaceId: spaceId || undefined,
-  });
-  return href ? (
-    <Link
-      href={href}
-      onClick={(event) => {
-        followRouteLink(event, href, navigation.onNavigate);
-      }}
-    >
-      {children}
-    </Link>
-  ) : (
-    children
-  );
-}
 
 function Evidence({
   fact,
@@ -764,48 +733,45 @@ type Proposal = Extract<
   { kind: "knowledge" }
 >["proposals"][number];
 
-// The lines above say what these rows of Core's say; any other row is a server's own, such as a file's.
+// The lines above and the file rows say what these rows of Core's say; any other row is a server's own.
 const saidRow =
-  /^(Creates |Moves .+ to |Name: |Summary: |(Becomes a|Takes off) Rule$|Removes summary$)/u;
+  /^(Attaches |Creates |Moves .+ to |Name: |Removes |Summary: |(Becomes a|Takes off) Rule$)/u;
 
-/** The server's other rows and the files the entry will hold, as links. */
-function Attached({
+type EntryFiles = NonNullable<Proposal["change"]["entry"]>["files"];
+
+/** File links, the files a change attaches and removes, then the server's other rows. */
+function FileRows({
   rows = [],
-  files,
+  files = [],
+  attached = [],
+  removed = [],
   ...context
 }: ReviewNavigation & {
   rows?: readonly string[];
-  files: NonNullable<Proposal["change"]["entry"]>["files"];
+  files?: EntryFiles;
+  attached?: EntryFiles;
+  removed?: EntryFiles;
 }) {
-  const t = useTranslations();
-  const attaches = (name: string) => `Attaches ${name}`;
-  const others = rows.filter(
-    (row) => !files.some(({ name }) => row === attaches(name)),
-  );
-  if (!files.length && !others.length) return null;
+  if (!files.length && !attached.length && !removed.length && !rows.length)
+    return null;
   return (
     <ul className={css.lines} role="list">
-      {files.map((file) => {
-        const link = (
-          <ReviewLink {...context} url={file.short_link}>
-            <bdi>{file.name}</bdi>
-          </ReviewLink>
-        );
-        return (
-          <li key={file.id} dir="auto">
-            {rows.includes(attaches(file.name)) ? (
-              t.rich("web.requestReview.evidence.attaches", {
-                file: () => link,
-              })
-            ) : (
-              <>
-                <span className={css.key}>{file.key}</span> {link}
-              </>
-            )}
-          </li>
-        );
-      })}
-      {others.map((row) => (
+      {files.map((file) => (
+        <li key={file.id} dir="auto">
+          <FileLink {...context} file={file} />
+        </li>
+      ))}
+      {attached.map((file) => (
+        <li key={file.id} dir="auto">
+          <FileChange {...context} change="attaches" file={file} />
+        </li>
+      ))}
+      {removed.map((file) => (
+        <li key={file.id} dir="auto">
+          <FileChange {...context} change="removes" file={file} />
+        </li>
+      ))}
+      {rows.map((row) => (
         <li key={row} dir="auto">
           {row}
         </li>
@@ -1064,10 +1030,10 @@ export function KnowledgeProposal({
   const spacing = fullBody ? [] : marked.spacing;
   // The last row compares the text when it changed.
   const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
-    (row) =>
-      !markedRevision(row).marked &&
-      !saidRow.test(row) &&
-      (entry || !row.startsWith("Removes ")),
+    (row) => !markedRevision(row).marked && !saidRow.test(row),
+  );
+  const keptFiles = (entry?.files ?? []).filter(
+    ({ id }) => !change.attached?.some((file) => file.id === id),
   );
   const eligibleRuleSheet = Boolean(sheet && ruleSheet?.eligible);
   const listedRuleSheet = Boolean(
@@ -1316,7 +1282,12 @@ export function KnowledgeProposal({
             : undefined
         }
         attachments={
-          <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
+          <FileRows
+            {...context}
+            rows={serverRows}
+            attached={change.attached}
+            removed={change.removed}
+          />
         }
         end={<TextEnd textKey={readKey} />}
         context={
@@ -1390,7 +1361,11 @@ export function KnowledgeProposal({
             : facts
         }
         details={
-          listedRuleSheet && wholeTextOnCard ? undefined : (
+          listedRuleSheet && wholeTextOnCard ? (
+            keptFiles.length ? (
+              <FileRows {...context} files={keptFiles} />
+            ) : undefined
+          ) : (
             <>
               {!listedRuleSheet && (
                 <>
@@ -1461,7 +1436,7 @@ export function KnowledgeProposal({
                     ) : (
                       <LargeText which="text" {...entry.body.too_large} />
                     )}
-                    <Attached {...context} files={entry.files} />
+                    <FileRows {...context} files={entry.files} />
                   </>
                 ) : (
                   <p>{t("web.requestReview.evidence.removesEntry")}</p>

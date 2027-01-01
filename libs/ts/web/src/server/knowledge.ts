@@ -13,6 +13,7 @@ import {
   type KnowledgeProvenance,
   type KnowledgeVersionItem,
 } from "../api/knowledge";
+import { routePath } from "../routes";
 import { removedChange } from "../tables/notice-change";
 import type { ProvenanceFact } from "@lorebay/ui/byline";
 import { formats } from "@lorebay/ui/format";
@@ -249,6 +250,7 @@ export function projectEntry(
   locale: string,
   entry: KnowledgeEntry,
   timeZone: string,
+  scope: SpaceScope,
 ): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
@@ -301,7 +303,24 @@ export function projectEntry(
         : undefined,
     ...credit,
     dailyReads: [],
+    attachments: entryFiles(locale, entry.files, timeZone, scope),
   };
+}
+
+export function entryFiles(
+  locale: string,
+  files: KnowledgeEntry["files"],
+  timeZone: string,
+  { namespace, space }: SpaceScope,
+): Entry["attachments"] {
+  if (!files.length) return undefined;
+  return files.map((file) => ({
+    id: file.id,
+    name: file.name,
+    href: routePath("file", { namespace, space, path: file.id }),
+    by: file.attached_by.name,
+    date: formats(locale, timeZone).date(file.attached_at, Date.now()),
+  }));
 }
 
 /** Who put a version in force: its removal actor, approver, or else whoever wrote it directly. */
@@ -722,7 +741,7 @@ async function resolveEntryAddress(
 
       const { root, entry } = mergeEntry(
         tree,
-        projectEntry(t, locale, current, timeZone),
+        projectEntry(t, locale, current, timeZone, scope),
       );
       const path = entry.canonicalPath ?? [];
       const levels = levelsAt(root, path);
@@ -843,6 +862,7 @@ async function resolveEntryAddress(
           ? latestEntry
           : { ...requestedEntry, path: latestEntry.path },
         timeZone,
+        scope,
       ),
     );
     return {
@@ -865,7 +885,7 @@ async function resolveEntryAddress(
   }
   const { root, entry } = mergeEntry(
     tree,
-    projectEntry(t, locale, current, timeZone),
+    projectEntry(t, locale, current, timeZone, scope),
   );
   return {
     mode: "entry",

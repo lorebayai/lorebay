@@ -236,7 +236,7 @@ export function Row(props: RowProps) {
 }
 
 export function AttachmentRow(
-  props: Pick<RowProps, "title" | "reason" | "leading" | "onOpen">,
+  props: Pick<RowProps, "title" | "reason" | "leading" | "onOpen" | "controls">,
 ) {
   return <RowRecord {...props} attachment />;
 }

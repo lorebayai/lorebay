@@ -341,6 +341,7 @@ export function GoalSetupView({
   initialKind = "pass-fail",
   repeats,
   allowRepeating = true,
+  allowCheckKinds = true,
   showBudgetUnit = false,
   showSettings,
   initial,
@@ -364,6 +365,7 @@ export function GoalSetupView({
   initialKind?: CheckKind;
   repeats?: boolean;
   allowRepeating?: boolean;
+  allowCheckKinds?: boolean;
   showBudgetUnit?: boolean;
   showSettings?: boolean;
   initial?: InitialGoalTerms;
@@ -401,7 +403,9 @@ export function GoalSetupView({
         ...members.map(({ name }) => name).filter((name) => name !== owner),
       ]);
   const checkKinds =
-    !requireFutureDue && isReleased("goal_check_forms", released);
+    allowCheckKinds &&
+    !requireFutureDue &&
+    isReleased("goal_check_forms", released);
   const errorsRef = useRef<HTMLDivElement>(null);
   const checkCounter = useRef(Math.max(2, (initial?.checks.length ?? 0) + 1));
   const headingRef = useRef<HTMLHeadingElement>(null);

@@ -103,6 +103,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
         }}
         webBase={host.bases.web}
         reader={namespace.person_id}
+        accountId={accountId}
         space={{ role: space.role, closed }}
         spaceName={space.name}
         goal={goal}

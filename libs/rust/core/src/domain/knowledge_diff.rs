@@ -1,11 +1,13 @@
 use lorebay_messages::{Value, message};
 use serde::Serialize;
+use serde_json::Value as Json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
 use super::knowledge_files::{ReviewFiles, file_ids};
 use super::knowledge_input::derive_knowledge_title;
+use super::knowledge_proposals::KnowledgeProposalEntryFile;
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
@@ -29,6 +31,8 @@ pub(super) struct ProposalDifference {
     pub rows: Vec<String>,
     pub text_changed: bool,
     pub removes_rule: bool,
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    pub removed: Vec<KnowledgeProposalEntryFile>,
 }
 
 enum DiffOp<'a> {
@@ -63,6 +67,8 @@ pub(super) fn proposal_difference(
             rows: Vec::new(),
             text_changed: false,
             removes_rule: false,
+            attached: Vec::new(),
+            removed: Vec::new(),
         };
     }
     let DifferenceDraft {
@@ -74,7 +80,9 @@ pub(super) fn proposal_difference(
         "delete" => delete_difference(child, entry, versions),
         _ => change_difference(child, entry, versions),
     };
-    rows.extend(file_rows(child, files));
+    let attached = listed_files(child.attached_file_ids.as_ref(), files);
+    let removed = listed_files(child.removed_file_ids.as_ref(), files);
+    rows.extend(file_rows(&attached, &removed));
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body(old, new, rule_change, limits));
     }
@@ -82,38 +90,40 @@ pub(super) fn proposal_difference(
         rows,
         text_changed: body_diff.is_some(),
         removes_rule,
+        attached,
+        removed,
     }
 }
 
-fn file_rows(child: &proposal::Model, files: &ReviewFiles) -> Vec<String> {
-    [
-        (true, &child.attached_file_ids),
-        (false, &child.removed_file_ids),
-    ]
-    .into_iter()
-    .flat_map(|(attaches, ids)| {
-        file_ids(ids.as_ref())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(move |id| {
-                let file = &files.get(&id)?.file;
-                let name = escape_marks(&file.name);
-                let value = match &file.short_link {
-                    Some(link) => {
-                        format!("[{}]({link})", name.replace('[', "\\[").replace(']', "\\]"))
-                    }
-                    None => name,
-                };
-                let file = Value::Text(value);
-                let row = if attaches {
-                    message!(messages, "knowledge-difference-attaches-file", file = file)
-                } else {
-                    message!(messages, "knowledge-difference-removes-file", file = file)
-                };
-                Some(row.english())
-            })
-    })
-    .collect()
+fn listed_files(ids: Option<&Json>, files: &ReviewFiles) -> Vec<KnowledgeProposalEntryFile> {
+    file_ids(ids)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| files.get(&id).map(|file| file.file.clone()))
+        .collect()
+}
+
+fn file_rows(
+    attached: &[KnowledgeProposalEntryFile],
+    removed: &[KnowledgeProposalEntryFile],
+) -> Vec<String> {
+    let attaches = attached.iter().map(|file| {
+        let file = Value::Text(file_link(file));
+        message!(messages, "knowledge-difference-attaches-file", file = file).english()
+    });
+    let removes = removed.iter().map(|file| {
+        let file = Value::Text(file_link(file));
+        message!(messages, "knowledge-difference-removes-file", file = file).english()
+    });
+    attaches.chain(removes).collect()
+}
+
+fn file_link(file: &KnowledgeProposalEntryFile) -> String {
+    let name = escape_marks(&file.name);
+    match &file.short_link {
+        Some(link) => format!("[{}]({link})", name.replace('[', "\\[").replace(']', "\\]")),
+        None => name,
+    }
 }
 
 /// Nothing for a new entry or an unavailable baseline.

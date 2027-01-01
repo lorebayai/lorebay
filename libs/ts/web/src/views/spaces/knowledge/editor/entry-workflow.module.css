@@ -537,6 +537,11 @@
   font: var(--type-headline-sm);
 }
 
+.confirmationHead h2 {
+  font: var(--confirm-dialog-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
 .historyHeading p {
   margin: 0;
 }
@@ -566,12 +571,8 @@
 }
 
 .confirmationActions {
-  justify-content: start;
-}
-
-.confirmationActions[data-answers] > button {
-  flex: 1 1 0;
-  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .confirmationForm {
@@ -586,8 +587,14 @@
   min-inline-size: 0;
 }
 
-.confirmation > p {
+.confirmation > p,
+.fileChanges p {
   margin: 0;
+}
+
+.fileChanges {
+  display: grid;
+  gap: var(--space-xs);
 }
 
 .revision p {

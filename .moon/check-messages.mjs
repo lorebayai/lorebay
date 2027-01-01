@@ -197,7 +197,7 @@ const owners = [
     ["requests", "requestPages"],
   ],
   [/^server\/knowledge(-review)?\./, ["knowledge", "knowledgeServer"]],
-  [/^next\/pages\/knowledge/, "library"],
+  [/^next\/pages\/knowledge/, ["library", "knowledge"]],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
   [byName("knowledge"), "knowledge"],
   [/^next\/pages\/home\./, ["shell", "pageServer"]],

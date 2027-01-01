@@ -54,8 +54,8 @@ use crate::entity::{
 };
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PinRepository, published_attachment_condition,
-    review_attachment_condition,
+    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestRepository, PinRepository,
+    published_attachment_condition, review_attachment_condition,
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, CompletedUpload,
@@ -950,9 +950,17 @@ async fn load_attachment_proposal(
         .in_tenant_by_id(file.tenant_id, id, Some((file.space_id, entry)))
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    let number = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&file.tenant_id.to_string(), &row.request_id.to_string())
+        .await?
+        .and_then(|request| request.number)
+        .ok_or(AgentFileError::NotFound)?;
     Ok(Some(AttachmentProposal {
         id,
         request_id: row.request_id,
+        request_key: format_key(KeyKind::Request, number),
     }))
 }
 
@@ -1369,6 +1377,27 @@ pub(super) async fn review_files<'a>(
                 file.short_link = None;
             }
             (row.id, ReviewFile { file, live })
+        })
+        .collect())
+}
+
+/// Reads hide a removed entry's files, but a restore keeps them: its review names them unlinked.
+pub(super) async fn kept_files(
+    tx: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<ReviewFiles, DbErr> {
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let rows = files.in_tenant(tenant, ids).await?;
+    let visibility = FileVisibility::load(tx, &rows).await?;
+    Ok(rows
+        .iter()
+        .filter(|row| row.knowledge_name.is_some() && visibility.visible(row))
+        .map(|row| {
+            let mut file = proposal_file(settings, row);
+            file.short_link = None;
+            (row.id, ReviewFile { file, live: true })
         })
         .collect())
 }

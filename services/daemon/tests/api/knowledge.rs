@@ -1399,3 +1399,18 @@ async fn lowering_knowledge_entry_keeps_merged_proposal_over_limit() {
     assert_eq!(read(&server, &owner, &doc).await["content"], merged);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn list_space_files_heads_attached_file_with_its_entry() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = resource(&by_key(entry["key"].as_str().unwrap()), "attach");
+    let note = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":"Note"});
+    let attached = request(&server, &owner, Method::POST, &path, note).await;
+    assert_eq!(attached.status(), StatusCode::CREATED);
+    let files = format!("{}/files", namespace_space_path("team"));
+    let listed = read(&server, &owner, &files).await;
+    assert_eq!(listed["items"][0]["entry"]["key"], entry["key"], "{listed}");
+    assert_eq!(listed["items"][0]["files"][0]["name"], "note.txt");
+    server.stop().await;
+}
