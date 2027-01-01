@@ -28,8 +28,8 @@ use crate::entity::{
     space_slug as spslug, space_task as stask,
 };
 use crate::repository::{
-    GoalRepository, PersonRequestRepository, TaskRepository, WaitingRequestRepository,
-    WaitingSelection,
+    GoalRepository, KnowledgeProposalRepository, PersonRequestRepository, TaskRepository,
+    WaitingRequestRepository, WaitingSelection,
 };
 use crate::{Caller, CallerPolicy, HostTarget, TargetKind};
 
@@ -56,7 +56,6 @@ pub enum RequestNotificationRead {
 #[builder(field_defaults(setter(into)))]
 pub struct RequestNotificationFacts {
     pub space_id: Option<Uuid>,
-    pub relayable: bool,
     pub asker_agent_id: Option<Uuid>,
     pub asker_person_id: Uuid,
     pub kind: String,
@@ -98,6 +97,7 @@ struct OpenContext<'a> {
     space_names: HashMap<Uuid, String>,
     agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
+    rationales: HashMap<Uuid, String>,
 }
 
 pub(super) type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
@@ -276,6 +276,7 @@ async fn load_open_context<'a>(
     let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
+    let rationales = load_rationales(tx, open).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -289,7 +290,37 @@ async fn load_open_context<'a>(
         space_names,
         agent_names,
         identical_counts,
+        rationales,
     })
+}
+
+/// The first reason given with a change each Knowledge request still waits on, else the first.
+async fn load_rationales(
+    tx: &DatabaseTransaction,
+    open: &[spr::Model],
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let ids: Vec<Uuid> = open
+        .iter()
+        .filter(|row| row.kind == "knowledge")
+        .map(|row| row.id)
+        .collect();
+    let repo = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build();
+    let mut children = Vec::new();
+    for chunk in ids.chunks(READ_BATCH) {
+        children.extend(repo.children(chunk).await?);
+    }
+    children.sort_by_key(|(child, _)| child.status != "pending");
+    let mut rationales = HashMap::new();
+    for (child, _) in children {
+        if child.erased_at.is_none()
+            && let Some(rationale) = child.rationale
+        {
+            rationales.entry(child.request_id).or_insert(rationale);
+        }
+    }
+    Ok(rationales)
 }
 
 async fn load_task_targets(
@@ -563,6 +594,7 @@ fn open_request_words(
             )
             .english()
         }
+        "knowledge" => context.rationales.get(&row.id).cloned().unwrap_or_default(),
         _ => request_row_words(row)?,
     })
 }
@@ -615,7 +647,6 @@ fn build_open_facts(
     };
     Some(RequestNotificationFacts {
         space_id: row.space_id,
-        relayable: is_relayable(row),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
@@ -631,21 +662,6 @@ fn build_open_facts(
         identical_open,
         offer: row.take_option_id.is_some(),
     })
-}
-
-fn is_relayable(row: &spr::Model) -> bool {
-    let kind_ok = matches!(
-        row.kind.as_str(),
-        "knowledge"
-            | "question"
-            | "approval"
-            | "goal_proposal"
-            | "goal_change"
-            | "blocked_goal"
-            | "ownership"
-    ) || (row.kind == "achievement"
-        && AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
-    kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()
 }
 
 async fn load_goal_targets(
@@ -726,47 +742,4 @@ fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
-}
-
-/// Returns the spaces in which the person's live agents may relay a decision.
-pub async fn relaying_agent_spaces_in(
-    connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    person_id: Uuid,
-    agents: &[Uuid],
-    spaces: &[Uuid],
-) -> Result<HashSet<Uuid>, DbErr> {
-    if agents.is_empty() || spaces.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let agents = unique_ids(agents);
-    let spaces = unique_ids(spaces);
-    let repository = crate::repository::MemberRepository::builder()
-        .connection(connection)
-        .build();
-    let mut result = HashSet::new();
-    for chunk in spaces.chunks(READ_BATCH) {
-        let sponsors: HashSet<_> = repository
-            .active_sponsors_in_spaces(chunk, &[person_id])
-            .await?
-            .into_iter()
-            .filter(|row| row.tenant_id == tenant_id && row.role != "viewer")
-            .map(|row| row.space_id)
-            .collect();
-        for agents in agents.chunks(READ_BATCH) {
-            result.extend(
-                repository
-                    .active_for_agents(chunk, agents)
-                    .await?
-                    .into_iter()
-                    .filter(|row| {
-                        row.tenant_id == tenant_id
-                            && row.role != "viewer"
-                            && sponsors.contains(&row.space_id)
-                    })
-                    .map(|row| row.space_id),
-            );
-        }
-    }
-    Ok(result)
 }

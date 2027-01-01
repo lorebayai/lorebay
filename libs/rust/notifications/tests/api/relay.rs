@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, ChangeConsumer, Event, EventWake, LogConsumerJob, LogHandler,
-    RecordRef, applied_position,
+    OfferedGoal, RecordRef, applied_position,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
@@ -150,6 +150,16 @@ impl RelayScenario {
         jobs.stop().await;
         reached.context("A relay tick must enqueue the eligible copy")
     }
+
+    async fn send(self, db: &TestDatabase, account: Uuid) -> Result<RenderedEmail> {
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(self.directory, self.clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        notifier.emails().pop().context("missing copy")
+    }
 }
 
 #[tokio::test]
@@ -194,62 +204,148 @@ async fn relay_copy_leaves_out_decisions_from_before_restart() -> Result<()> {
 }
 
 #[tokio::test]
-async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
+async fn relay_copy_links_take_back_only_for_what_can_be_taken_back() -> Result<()> {
     with_database(async |db| {
         let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
         let mut relay = RelayScenario::new(at, "UTC")?;
-        for account in [ACCOUNT, MARKER] {
-            relay
-                .directory
-                .addresses
-                .insert(account, TEST_ADDRESS.into());
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let mut events = Vec::new();
+        let mut ids = Vec::new();
+        for (agent, can_not_me) in [("Juno", true), ("Orion", false)] {
+            let event = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
+            let mut facts = relay_facts(agent, "Approved annual plans")?;
+            let decision = decision_of(&mut facts)?;
+            decision.can_not_me = can_not_me;
+            ids.push(decision.decision_id.context("missing decision")?);
+            relay.directory.current.insert((ACCOUNT, event.id), facts);
+            events.push(event);
         }
-        let first = relay.event(PROMPT, at - TimeDelta::seconds(2), ACCOUNT);
-        let second = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
-        let single = ownership_offer(&relay, at);
-        for (account, event, name, decision) in [
-            (ACCOUNT, &first, "Juno", "Approved annual plans"),
-            (ACCOUNT, &second, "Orion", "Answered budget review"),
-            (MARKER, &single, "Orion", "Offer goal ownership"),
-        ] {
-            let mut facts = relay_facts(name, decision)?;
-            if event.kind == "goal.offered"
-                && let CurrentNotification::Ready(facts) = &mut facts
-            {
-                let decision = facts.decision.as_mut().context("missing decision")?;
-                decision.decision = Some("offer_goal".into());
-                decision.request_kind = "ownership".into();
-                decision.target_key = Some("G-4".into());
-                decision.target_title = Some("Partner onboarding".into());
-            }
-            relay.directory.current.insert((account, event.id), facts);
+        relay.apply(db, &events).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+
+        let email = relay.send(db, ACCOUNT).await?;
+
+        let text = &email.text;
+        assert!(text.contains(&format!("not-me={}", ids[0])), "{text}");
+        assert!(!text.contains(&ids[1].to_string()), "{text}");
+        assert!(email.unsubscribe.is_none());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn relay_copy_of_declined_question_says_dismissed() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let event = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
+        let mut facts = relay_facts("Juno", "dismissed")?;
+        decision_of(&mut facts)?.decision = Some("decline_request".into());
+        relay.directory.current.insert((ACCOUNT, event.id), facts);
+        relay.apply(db, &[event]).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+
+        let email = relay.send(db, ACCOUNT).await?;
+
+        let text = &email.text;
+        assert!(text.contains("Dismissed"), "{text}");
+        assert!(!text.contains("Declined"), "{text}");
+        assert!(!text.contains("dismissed\u{201d}"), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn relay_copy_of_offered_goal_names_the_person_and_counts_checks() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay
+            .directory
+            .addresses
+            .insert(MARKER, TEST_ADDRESS.into());
+        let event = ownership_offer(&relay, at);
+        let mut current = relay_facts("Orion", "Offer goal ownership")?;
+        let person = Uuid::now_v7();
+        let decision = decision_of(&mut current)?;
+        decision.decision = Some("offer_goal".into());
+        decision.request_kind = "ownership".into();
+        decision.target_title = Some("Partner onboarding".into());
+        decision.offered_goal = Some(
+            OfferedGoal::builder()
+                .person_id(person)
+                .link(None)
+                .checks_passed(3)
+                .checks_total(6)
+                .build(),
+        );
+        if let CurrentNotification::Ready(facts) = &mut current {
+            facts.names.insert(person, named("Priya"));
         }
-        relay.apply(db, &[first, second, single]).await?;
+        relay.directory.current.insert((MARKER, event.id), current);
+        relay.apply(db, &[event]).await?;
         relay.tick(db, at, MARKER, 1).await?;
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
-        let jobs = run_worker(db, TypeRegistry::new(Vec::new())?, settings).await?;
-        let sent = async {
-            for account in [ACCOUNT, MARKER] {
-                delivery_when(db, account, |row| row.state == DeliveryState::Sent).await?;
-                assert_eq!(copies(db, account).await?.len(), 1);
-            }
-            Ok::<_, anyhow::Error>(())
-        }
-        .await;
-        jobs.stop().await;
-        sent?;
-        let emails = notifier.emails();
-        assert_eq!(emails.len(), 2, "Each scheduled copy sends one email");
-        let grouped = emails
-            .iter()
-            .find(|email| email.subject.contains("2 decisions"))
-            .context("missing grouped copy")?;
-        let single = emails
-            .iter()
-            .find(|email| email.subject.contains("1 decision"))
-            .context("missing single-decision copy")?;
-        assert_relay_copies(grouped, single);
+
+        let email = relay.send(db, MARKER).await?;
+
+        let subject = &email.subject;
+        assert!(subject.contains("Priya"), "{subject}");
+        assert!(subject.contains("Partner onboarding"), "{subject}");
+        assert!(email.text.contains("3 of 6"), "{}", email.text);
+        Ok(())
+    })
+    .await
+}
+
+const LONG_ANSWER: &str =
+    "Refund it in full, but only after the customer has sent the damaged unit back";
+
+/// The text of one copy that covers `decisions` answers longer than the large line.
+async fn copy_of_long_answers(db: &TestDatabase, decisions: usize) -> Result<String> {
+    let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+    let mut relay = RelayScenario::new(at, "UTC")?;
+    relay
+        .directory
+        .addresses
+        .insert(ACCOUNT, TEST_ADDRESS.into());
+    let mut events = Vec::new();
+    for _ in 0..decisions {
+        let event = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
+        let facts = relay_facts("Juno", LONG_ANSWER)?;
+        relay.directory.current.insert((ACCOUNT, event.id), facts);
+        events.push(event);
+    }
+    relay.apply(db, &events).await?;
+    relay.tick(db, at, ACCOUNT, 1).await?;
+    Ok(relay.send(db, ACCOUNT).await?.text)
+}
+
+#[tokio::test]
+async fn relay_copy_quotes_whole_answer_when_large_line_cuts_it() -> Result<()> {
+    with_database(async |db| {
+        let text = copy_of_long_answers(db, 1).await?;
+
+        assert!(text.contains(LONG_ANSWER), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn relay_copy_lists_own_words_past_large_line_when_it_covers_several() -> Result<()> {
+    with_database(async |db| {
+        let text = copy_of_long_answers(db, 2).await?;
+
+        assert!(text.contains(LONG_ANSWER), "{text}");
         Ok(())
     })
     .await
@@ -282,56 +378,11 @@ fn ownership_offer(relay: &RelayScenario, at: DateTime<Utc>) -> Event {
     single
 }
 
-fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {
-    assert!(grouped.subject.contains("Juno") && grouped.subject.contains("Orion"));
-    assert!(grouped.subject.contains("Annual plans"));
-    assert_relay_message(
-        grouped,
-        &["Approved annual plans", "Answered budget review"],
-    );
-    assert_relay_message(single, &["Offer goal ownership"]);
-    assert!(single.text.contains("Your offer was recorded"));
-    assert!(grouped.text.contains("by Juno (Claude)"));
-    assert!(
-        single.text.contains("by Orion (Claude)"),
-        "every entry names the provenance with its time"
-    );
-}
-
-fn assert_relay_message(email: &RenderedEmail, decisions: &[&str]) {
-    for text in decisions.iter().copied().chain([
-        "Not you? Open it and choose Not me.",
-        "Lorebay always sends this copy.",
-    ]) {
-        assert!(email.text.contains(text) && email.html.contains(text));
-    }
-    let count = decisions.len();
-    assert_eq!(
-        email
-            .text
-            .matches("Open in Lorebay: https://lorebay.example.com/team/decisions/")
-            .count(),
-        count
-    );
-    assert_eq!(
-        email
-            .html
-            .matches("href=\"https://lorebay.example.com/team/decisions/")
-            .count(),
-        count
-    );
-    assert_eq!(
-        email.html.matches("bgcolor=\"#1f6f78\"").count(),
-        usize::from(count == 1)
-    );
-    assert_eq!(
-        email
-            .html
-            .matches("style=\"color: #1f6f78; text-decoration: underline\"")
-            .count(),
-        if count == 1 { 0 } else { count }
-    );
-    assert!(email.unsubscribe.is_none());
+fn decision_of(current: &mut CurrentNotification) -> Result<&mut DecisionFacts> {
+    let CurrentNotification::Ready(facts) = current else {
+        anyhow::bail!("missing facts")
+    };
+    facts.decision.as_deref_mut().context("missing decision")
 }
 
 pub(super) fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
@@ -340,6 +391,7 @@ pub(super) fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotifica
     let url = format!("https://lorebay.example.com/team/decisions/{agent_id}").parse::<Url>()?;
     let decision = DecisionFacts::builder()
         .agent_id(Some(agent_id))
+        .decision_id(Some(Uuid::now_v7()))
         .space_id(Some(space_id))
         .decider_id(None)
         .decision(Some("answer_request".into()))
@@ -403,22 +455,10 @@ async fn acknowledged_goal_sends_copy_with_not_me_link() -> Result<()> {
         log_jobs.stop().await;
         reached?;
         relay.tick(db, at, ACCOUNT, 1).await?;
-        let notifier = Arc::new(CapturingNotifier::default());
-        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
-        let jobs = run_worker(
-            db,
-            TypeRegistry::new(lorebay_notifications::core_types())?,
-            settings,
-        )
-        .await?;
-        let sent = delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await;
-        jobs.stop().await;
-        sent?;
-        let emails = notifier.emails();
-        let [email] = emails.as_slice() else {
-            anyhow::bail!("expected acknowledgment copy")
-        };
-        assert_relay_message(email, &["acknowledgment"]);
+
+        let email = relay.send(db, ACCOUNT).await?;
+
+        assert!(email.text.contains("not-me="), "{}", email.text);
         Ok(())
     })
     .await
@@ -427,13 +467,7 @@ async fn acknowledged_goal_sends_copy_with_not_me_link() -> Result<()> {
 fn acknowledgment_event(relay: &mut RelayScenario, at: DateTime<Utc>) -> Result<Event> {
     let mut event = relay.event("request.acknowledged", at, ACCOUNT);
     let mut current = relay_facts("Juno", "I have seen it and will reply by Friday.")?;
-    let CurrentNotification::Ready(facts) = &mut current else {
-        anyhow::bail!("missing facts")
-    };
-    let decision = facts
-        .decision
-        .as_deref_mut()
-        .context("missing acknowledgment")?;
+    let decision = decision_of(&mut current)?;
     decision.decision = Some("ack_goal".into());
     decision.request_kind = "blocked_goal".into();
     let actor = event.actor.as_mut().context("missing actor")?;

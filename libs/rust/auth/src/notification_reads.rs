@@ -414,6 +414,24 @@ pub async fn agent_names_in(
     Ok(names)
 }
 
+/// Reads the vendor code of each ID that names an agent or an agent sign-in, across all tenants.
+pub async fn tool_codes_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let ids = unique_ids(ids);
+    let agents = AgentRepository::builder().connection(connection).build();
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(connection)
+        .build();
+    let mut codes = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        codes.extend(agents.vendor_codes_by_ids(batch).await?);
+        codes.extend(sign_ins.vendor_codes_by_ids(batch).await?);
+    }
+    Ok(codes)
+}
+
 /// Reads each agent's person ID by agent ID, across all tenants.
 pub async fn agent_sponsors_in(
     connection: &impl ConnectionTrait,
@@ -522,21 +540,4 @@ async fn live_account_status(
     Ok(LiveAccountStatus::Active {
         time_zone: account.time_zone,
     })
-}
-
-/// Returns connected agents with a live sign-in that posts only to its person.
-pub async fn relaying_agents_in(
-    connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    person_id: Uuid,
-    now: i64,
-) -> Result<Vec<Uuid>, DbErr> {
-    Ok(AgentRepository::builder()
-        .connection(connection)
-        .build()
-        .relaying_for(tenant_id, person_id, now)
-        .await?
-        .into_iter()
-        .map(|agent| agent.id)
-        .collect())
 }

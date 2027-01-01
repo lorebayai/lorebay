@@ -178,6 +178,21 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
+    /// Each sign-in's `(id, vendor_code)`, where it has one.
+    pub async fn vendor_codes_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::VendorCode])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::VendorCode.is_not_null())
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_ids_with_client(
         &self,
         tenant: Uuid,
