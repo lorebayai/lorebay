@@ -562,6 +562,15 @@ async fn assert_file_and_comment_rollback(fixture: &helpers::Fixture) {
             .unwrap();
     assert_eq!(agent_file_stores::support::bytes(content).await, b"result");
     assert_eq!(helpers::test_comment_count(fixture, thread).await, 1);
+    fixture
+        .state
+        .run_write(async |w| delete_task(w, &fixture.person, target(&task)).await)
+        .await
+        .unwrap();
+    let error = lorebay_core::list_comments(&fixture.state, &fixture.person, thread, page())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, lorebay_core::CommentError::NotFound));
 }
 
 #[tokio::test]
