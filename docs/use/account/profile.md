@@ -24,8 +24,9 @@ from **Settings**.
    and choose **Change password** (or **Set password**).
 6. Under **Where you're signed in**, choose **Sign out** next to another
    browser and confirm **Sign out browser**.
-7. To sign out every other browser and command-line sign-in at once, choose
-   **Sign out everywhere else…** and confirm **Sign out**.
+7. To sign out every other browser and end your command-line sign-ins and
+   personal tokens at once, choose **Sign out everywhere else…** and confirm
+   **Sign out**.
 
 To create, list, or revoke personal tokens for scripts, see the
 [command-line token reference](../../reference/scripts/cli.md#lorebay-token).
