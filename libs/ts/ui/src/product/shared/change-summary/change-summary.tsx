@@ -18,11 +18,12 @@ import type { ChangeSummaryRecipient } from "./change-summary-data";
 import styles from "./change-summary.module.css";
 import { LossRows, type LossRowItem } from "./loss-rows";
 
-type ChangeSummaryHandoffRow = {
+export type ChangeSummaryHandoffRow = {
   id: string;
   icon: LucideIcon;
   label: ReactNode;
   control: ReactNode;
+  note?: ReactNode;
 };
 
 export type ChangeSummaryAgent = Pick<
@@ -44,6 +45,7 @@ export type ChangeSummaryProps = {
     recipients?: readonly ChangeSummaryRecipient[];
     handoffs?: readonly ChangeSummaryHandoffRow[];
     otherOwner?: string;
+    summary?: ReactNode;
   };
   stops?: {
     agents?: readonly ChangeSummaryAgent[];
@@ -224,6 +226,9 @@ function LegacyChangeSummary({
   const recipients = (passesOn?.recipients ?? []).toSorted(
     (a, b) => Number(hasNewAccess(b)) - Number(hasNewAccess(a)),
   );
+  const hasStructuredHandoffs = Boolean(
+    recipients.length || passesOn?.handoffs?.length || passesOn?.otherOwner,
+  );
   const agents = stops?.agents ?? [];
   const [single] = agents;
   const counts = stops?.counts ?? [];
@@ -237,11 +242,10 @@ function LegacyChangeSummary({
   );
   return (
     <div className={styles.summary}>
-      {(recipients.length > 0 ||
-        (passesOn?.handoffs?.length ?? 0) > 0 ||
-        passesOn?.otherOwner) && (
-        <section>
+      {(hasStructuredHandoffs || passesOn?.summary) && (
+        <section className={hasStructuredHandoffs ? undefined : styles.row}>
           <Heading>{t("ui.shared.changeSummary.passesOn")}</Heading>
+          {passesOn?.summary && <span>{passesOn.summary}</span>}
           {recipients.map((recipient) => (
             <Recipient
               key={recipient.person.id}
@@ -249,13 +253,16 @@ function LegacyChangeSummary({
               recipients={recipients}
             />
           ))}
-          {passesOn?.handoffs?.map(({ id, icon, label, control }) => (
-            <div className={cx(styles.row, styles.handoff)} key={id}>
-              <span className={styles.identity}>
-                <Icon icon={icon} />
-                {label}
-              </span>
-              <div>{control}</div>
+          {passesOn?.handoffs?.map(({ id, icon, label, control, note }) => (
+            <div key={id}>
+              <div className={cx(styles.row, styles.handoff)}>
+                <span className={styles.identity}>
+                  <Icon icon={icon} />
+                  {label}
+                </span>
+                <div>{control}</div>
+              </div>
+              {note && <div className={styles.handoffNote}>{note}</div>}
             </div>
           ))}
           {passesOn?.otherOwner && (

@@ -1,8 +1,11 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { FocusedPageLead } from "@lorebay/ui/focused-page";
 import { Seal } from "@lorebay/ui/seal";
 import { useTranslations } from "#translator";
+import { useId } from "react";
+import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAuthPanel,
   AccountFocused,
@@ -14,6 +17,9 @@ import {
 } from "../sign-up/account-parts";
 
 export type NewPasswordViewProps = {
+  accountEmail?: string;
+  /** Warns that saving replaces another account's active browser session. */
+  switchesBrowser?: boolean;
   initialPassword?: string;
   passwordRule?: string;
   /** Hides the password hint when the password error already states the same rule. */
@@ -34,6 +40,8 @@ export type NewPasswordViewProps = {
 };
 
 export function NewPasswordView({
+  accountEmail,
+  switchesBrowser,
   initialPassword = "",
   passwordRule,
   passwordHintHidden,
@@ -50,6 +58,7 @@ export function NewPasswordView({
   controls,
 }: NewPasswordViewProps) {
   const t = useTranslations();
+  const accountLeadId = useId();
   const [password, setPassword] = useRefusablePassword(
     initialPassword,
     refused,
@@ -60,6 +69,21 @@ export function NewPasswordView({
     <AccountAuthPanel
       align={confirm ? undefined : "center"}
       title={t("web.account.newPassword.title")}
+      description={
+        accountEmail ? (
+          <FocusedPageLead
+            id={accountLeadId}
+            lines={[
+              t.rich("web.account.newPassword.forAccount", {
+                address: () => <EmailAddress address={accountEmail} />,
+              }),
+              ...(switchesBrowser
+                ? [t("web.account.newPassword.switchesBrowser")]
+                : []),
+            ]}
+          />
+        ) : undefined
+      }
       errors={error ?? confirm?.error}
       focusKey={focusKey}
       notice={notice}
@@ -76,6 +100,7 @@ export function NewPasswordView({
       <AccountPasswordField
         label={t("web.account.newPassword.label")}
         autoComplete="new-password"
+        aria-describedby={accountEmail ? accountLeadId : undefined}
         value={password}
         onChange={(value) => {
           setPassword(value);

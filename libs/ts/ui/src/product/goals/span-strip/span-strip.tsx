@@ -196,13 +196,15 @@ function PeriodCell({
       <ChecksBar {...period} />
       {compact && !period.live ? (
         <p className={styles.tally}>
-          <span>
-            {t.rich("ui.goalCards.spanStrip.endedCompact", {
-              number: period.tasksEnded,
-              count: formats.number(period.tasksEnded),
-              mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
-            })}
-          </span>
+          {period.tasksEnded > 0 && (
+            <span>
+              {t.rich("ui.goalCards.spanStrip.endedCompact", {
+                number: period.tasksEnded,
+                count: formats.number(period.tasksEnded),
+                mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
+              })}
+            </span>
+          )}
           {failure}
           <span className={styles.mono}>
             {t.rich("ui.goalCards.spanStrip.checksCompact", {
@@ -214,27 +216,30 @@ function PeriodCell({
         </p>
       ) : (
         <p className={styles.tally}>
-          <span>
-            {period.live ? (
-              <>
-                {failure}
-                {failed > 0 && " · "}
-                {t("ui.goalCards.spanStrip.liveCount", {
-                  number: liveTasks?.length ?? 0,
-                  count: formats.number(liveTasks?.length ?? 0),
-                })}
-              </>
-            ) : (
-              <>
-                {t("ui.goalCards.spanStrip.tasksEnded", {
-                  number: period.tasksEnded,
-                  count: formats.number(period.tasksEnded),
-                })}
-                {failed > 0 && " · "}
-                {failure}
-              </>
-            )}
-          </span>
+          {(period.live || period.tasksEnded > 0 || failed > 0) && (
+            <span>
+              {period.live ? (
+                <>
+                  {failure}
+                  {failed > 0 && " · "}
+                  {t("ui.goalCards.spanStrip.liveCount", {
+                    number: liveTasks?.length ?? 0,
+                    count: formats.number(liveTasks?.length ?? 0),
+                  })}
+                </>
+              ) : (
+                <>
+                  {period.tasksEnded > 0 &&
+                    t("ui.goalCards.spanStrip.tasksEnded", {
+                      number: period.tasksEnded,
+                      count: formats.number(period.tasksEnded),
+                    })}
+                  {period.tasksEnded > 0 && failed > 0 && " · "}
+                  {failure}
+                </>
+              )}
+            </span>
+          )}
           <span>
             {t.rich("ui.goalCards.spanStrip.checks", {
               passed: formats.number(period.checks.passed),

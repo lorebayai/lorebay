@@ -45,7 +45,7 @@ The Postgres scenarios use Docker.
 
 ## Configuration
 
-The server's [`capacity` keys](../../../docs/configuration.md#everyday-settings)
+The server's [`capacity` keys](../../../docs/reference/server-owners/configuration.md#everyday-settings)
 set the pool's size and wait, the write time and SQLite's check interval.
 `DatabaseOptions::from_url` keeps their defaults.
 

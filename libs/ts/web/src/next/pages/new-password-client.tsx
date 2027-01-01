@@ -42,11 +42,15 @@ export function NewPasswordClient({
   action,
   passwordRule,
   signInHref,
+  accountEmail,
+  switchesBrowser,
   recovery,
 }: {
   action: NewPassword;
   passwordRule?: string;
   signInHref?: string;
+  accountEmail?: string;
+  switchesBrowser?: boolean;
   /** A recovery asks twice and ends on this page; a setup link does neither. */
   recovery?: {
     forgotPasswordHref: string;
@@ -168,6 +172,8 @@ export function NewPasswordClient({
         }
       />
       <NewPasswordView
+        accountEmail={accountEmail}
+        switchesBrowser={switchesBrowser}
         passwordRule={passwordRule}
         passwordHintHidden={Boolean(result?.fields?.password?.isRule)}
         error={errors?.password}

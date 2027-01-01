@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **283** (234 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **284** (234 public, 50 internal).
 Conditional endpoints (disabled by default): **1** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -20,7 +20,7 @@ called out in Notes. Errors return `application/problem+json`.
 ## Sections
 
 - [Server metadata](#server-metadata) (3)
-- [Account and sign-in](#account-and-sign-in) (34)
+- [Account and sign-in](#account-and-sign-in) (35)
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
 - [Namespaces and spaces](#namespaces-and-spaces) (42)
@@ -70,6 +70,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/me/profile` | `get_profile` | Bearer | Public | 200, 401, 403, 404, 500, 501, 503 | — |
 | `PATCH` | `/v1/me/profile` | `change_profile` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | `Idempotency-Key` required when changing email (with database accounts and email changes enabled) |
 | `POST` | `/v1/me/recovery-links` | `create_recovery_link` | None | Internal | 200, 400, 413, 415, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/me/recovery-links/state` | `read_recovery_link_state` | None | Internal | 200, 400, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/me/sessions` | `list_sessions` | Bearer | Public | 200, 401, 403, 422, 500, 501, 503 | — |
 | `POST` | `/v1/me/sessions` | `create_session` | None (password/email_link/recovery) or Bearer (hosted) | Internal | 200, 201, 400, 401, 403, 404, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/me/sessions/refresh` | `refresh_session` | None | Internal | 200, 400, 401, 413, 415, 422, 500, 501, 503 | — |

@@ -14,7 +14,7 @@ moon run libs/rust/telemetry:format libs/rust/telemetry:lint libs/rust/telemetry
 
 ## Configuration
 
-See [Telemetry](../../../docs/configuration.md#telemetry) in the configuration
+See [Telemetry](../../../docs/reference/server-owners/configuration.md#telemetry) in the configuration
 reference for `telemetry.*` keys, defaults and ranges.
 
 ## Invariants

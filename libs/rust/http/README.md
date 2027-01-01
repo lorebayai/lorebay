@@ -48,5 +48,5 @@ check this crate's entities.
 
 ## Configuration
 
-See [HTTP](../../../docs/configuration.md#http) in the configuration reference
+See [HTTP](../../../docs/reference/server-owners/configuration.md#http) in the configuration reference
 for `http.trusted_proxies` and `http.accept_language_entries`.

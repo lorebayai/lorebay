@@ -843,6 +843,7 @@ export function RequestDetail({
         request={request}
         space={space}
         navigation={navigation}
+        showKey
       />
       <ProvenanceLine segments={provenance} />
       <p className={css.subdued}>
@@ -1733,16 +1734,20 @@ export function RequestReference({
   request,
   space,
   navigation,
+  showKey = false,
 }: {
   request: Request;
   space?: { href: string; label: string };
   navigation: RouteNavigation;
+  showKey?: boolean;
 }) {
   const base = useContext(FrameWebBase);
   const { target } = request;
   const shown = shownTarget(target);
   const objectKey =
-    target.objectKey === target.title ? undefined : target.objectKey;
+    !showKey || target.objectKey === target.title
+      ? undefined
+      : target.objectKey;
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
@@ -1772,7 +1777,9 @@ export function RequestReference({
     return (
       <RequestRef
         space={{ ...space, href: spaceHref }}
-        target={{ ...target, href, objectKey }}
+        target={
+          objectKey || target.title ? { ...target, href, objectKey } : undefined
+        }
         onClick={(event) => {
           const node = event.target;
           const clicked =
@@ -1782,7 +1789,7 @@ export function RequestReference({
         }}
       />
     );
-  const hasTarget = Boolean(shown && (shown.objectKey || shown.title));
+  const hasTarget = Boolean(shown && (objectKey || shown.title));
   if (!space && !hasTarget) return null;
   return (
     <div className={css.reference}>

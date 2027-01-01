@@ -1,9 +1,36 @@
-# Knowledge
+# How search works
 
-People and agents search a space's published Knowledge entries by keyword
-through Knowledge search, `list_knowledge`, or `lorebay knowledge list --keyword`.
+**Applies to:** Lorebay Cloud and self-hosted.
 
-## How keyword search matches
+Exact matching, ranking, snippet and operator rules for file search and
+Knowledge keyword search.
+
+## Files
+
+### What search covers
+
+Search matches each task file's key, title, file name, description, attached
+text version, visible extracted text, task key and title, goal key and title,
+agent name, vendor name and sponsor name. For links, it matches the link title,
+summary, host and version.
+
+Search does not read text from images and excludes hidden text runs. Stored
+file text is indexed in the background up to the configured scanned-text limit
+(at most the first 1 MB), so newly uploaded versions can take a short moment to
+appear in text results and the effective searched prefix can be smaller than
+1 MB when the configured limit is lower. PDF text is indexed only when every
+page's text and visibility are verified; safely extracted Office text is
+marked verified when it settles.
+
+### Operators
+
+File search is gated by `release.file_search` (on by default; set
+`release.file_search = false` to disable it). Existing eligible files have
+their text indexed in the background while `file_search` is enabled.
+
+## Knowledge
+
+### How keyword search matches
 
 - Surrounding punctuation is stripped, while internal apostrophes stay attached
   (for example, `doctor's` stays whole and `cleared?` searches `cleared`).
@@ -30,7 +57,7 @@ through Knowledge search, `list_knowledge`, or `lorebay knowledge list --keyword
 - Proposed and removed entries are excluded, and entries the caller may not
   read are filtered out before counting and paging.
 
-## Ranking and snippets
+### Ranking and snippets
 
 Each typed word gets an integer weight `((N + 1) / df).ilog2() + 1` over the
 `N` readable entries searched (`df` is how many hold it). Entries are ordered
@@ -52,7 +79,7 @@ earliest line. A line holding no finding word is never quoted. The passage
 centers on the strongest word on that line (rarest, then longest, then best
 match kind).
 
-## Operators
+### Operators
 
 Knowledge search uses cursor version `4` for keyword searches; older cursors
 return `InvalidCursor`. An entry that changes, is added, or is removed while
@@ -60,4 +87,4 @@ someone pages can show up twice or be missed; searching again shows it. Snippet
 length is controlled by `core.knowledge_snippet_characters`, and common-word
 thresholds by `core.knowledge_common_word_percent` (default `50`; `100` turns
 it off) and `core.knowledge_common_word_entries` (default `10`) (see
-[server settings](../libs/rust/server/README.md)).
+[server settings](../../../libs/rust/server/README.md)).

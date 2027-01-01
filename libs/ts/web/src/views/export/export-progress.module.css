@@ -76,7 +76,120 @@
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
+.exportProgress[data-variant="sheet"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.exportProgress[data-variant="sheet"] .exportMeter {
+  inline-size: 100%;
+}
+
+.sheet[data-compact] .sheetBody:has(.exportProgress) .sheetHint {
+  order: -1;
+}
+
+.sheet[data-compact] .exportProgress[data-variant="sheet"] .exportMeter {
+  inline-size: min(15rem, 100%);
+  margin-inline: auto;
+}
+
+.sheet.sheet {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: min(var(--confirm-dialog-width), 100%);
+  margin-inline: auto;
+  padding: var(--space-lg);
+}
+
+.sheet.sheet[data-compact] {
+  flex: 1 1 auto;
+  inline-size: 100%;
+  border-radius: 0;
+  padding: var(--space-md) 0 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.sheetMain {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheet[data-compact] .sheetMain {
+  justify-items: center;
+  margin-block: auto;
+  text-align: center;
+}
+
+.sheet[data-compact] .sheetValue {
+  inline-size: 100%;
+}
+
+.sheet[data-compact] .exportStatus {
+  justify-content: center;
+}
+
+.sheetTitle {
+  margin: 0;
+  font-variation-settings: var(--type-headline-md-variation);
+  overflow-wrap: anywhere;
+}
+
+.sheetBody {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.sheetValue,
+.sheetHint {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.sheetHint p {
+  margin: 0;
+}
+
+.sheetActions.sheetActions {
+  margin-block-start: var(--space-2xs);
+}
+
+.sheet[data-compact] .sheetActions.sheetActions {
+  margin-block-start: 0;
+}
+
+.sheetActions.sheetActions[data-row]:not([data-measuring]) > * {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.sheetActions.sheetActions[data-compact]:not([data-measuring]) {
+  flex-direction: column;
+}
+
+.sheetActions.sheetActions[data-compact]:not([data-measuring]) > * {
+  --button-height: var(--space-2xl);
+
+  inline-size: 100%;
+}
+
 .rows.rows {
   gap: 0;
   padding-block: 0;
+}
+
+.dialogNote {
+  color: var(--color-on-surface-muted);
+  font: var(--confirm-dialog-summary-typography);
+  text-wrap: pretty;
+}
+
+.dialog[data-presentation="sheet"] .dialogNote {
+  font-size: var(--confirm-dialog-summary-sheet-size);
 }

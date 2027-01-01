@@ -537,6 +537,7 @@ export function AccountPasswordField({
   error,
   hint,
   hintHidden = false,
+  "aria-describedby": describedBy,
   autoComplete,
   aside,
   readOnly,
@@ -562,7 +563,7 @@ export function AccountPasswordField({
         readOnly={readOnly}
         required={required}
       >
-        <PasswordInputControl aria-required />
+        <PasswordInputControl aria-required aria-describedby={describedBy} />
         <PasswordInputToggle />
       </PasswordInput>
       {hint && !hintHidden && <FieldDescription>{hint}</FieldDescription>}

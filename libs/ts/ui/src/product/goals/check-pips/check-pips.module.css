@@ -288,6 +288,10 @@
   box-shadow: none;
 }
 
+.segments[data-size="compact"] .segment[data-state="failed"] {
+  min-inline-size: var(--check-pips-compact-height);
+}
+
 .segments[data-size="pips"] .segment[data-state="says"] {
   background: linear-gradient(
     calc(90deg * var(--inline-direction-sign)),
