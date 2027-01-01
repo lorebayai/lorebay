@@ -10,7 +10,7 @@ use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
-    FakeServer, Server, WAIT, api, assert_cancelled, assert_foreign_knowledge_id,
+    CliHome, FakeServer, Server, WAIT, api, assert_cancelled, assert_foreign_knowledge_id,
     assert_json_error, assert_success, body, create, create_entry, knowledge_key, list_items,
     output_args, piped_yes, show_entry, terminal, without_health_fields,
 };
@@ -242,6 +242,29 @@ async fn knowledge_attach_sends_file_to_shown_version() {
         .await;
 
     assert_success(&output);
+}
+
+#[tokio::test]
+async fn knowledge_attach_rejects_oversized_file_without_reading_to_eof() {
+    let home = CliHome::new();
+    let output = home
+        .run(&[
+            "knowledge",
+            "attach",
+            "Guide",
+            "/dev/zero",
+            "--space",
+            "team",
+            "--json",
+        ])
+        .await;
+    let err = assert_json_error(&output, 2, "cli.usage");
+    assert!(
+        err["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("1 MiB")),
+        "{err}"
+    );
 }
 
 #[tokio::test]
