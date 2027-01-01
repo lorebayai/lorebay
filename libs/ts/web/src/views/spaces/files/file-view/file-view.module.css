@@ -722,7 +722,7 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   gap: var(--space-sm);
 }
 .compareDownloads {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 .compareSource {
   display: grid;
