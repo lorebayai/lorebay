@@ -79,6 +79,10 @@
   color: var(--color-on-surface);
 }
 
+.phoneEditor .waitingBand > button {
+  --button-padding: var(--space-xs);
+}
+
 .editorPublish {
   --button-primary-background-color: var(--color-surface-raised);
   --button-primary-hover-background-color: var(--color-surface-hover);
