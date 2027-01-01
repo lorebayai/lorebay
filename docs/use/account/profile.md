@@ -8,7 +8,8 @@ from **Settings**.
 ## What you need
 
 - A signed-in Lorebay account.
-- Database accounts on your server to change your password or email.
+- To change your password or email: a server that keeps its own accounts (not a
+  users file), with outgoing email turned on for email changes.
 
 ## Steps
 
