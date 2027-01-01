@@ -1940,8 +1940,9 @@ here.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
   when it shows impacts. The question is 32px serif on a computer and 27px
-  on a phone, with one 48px face when it concerns a person or agent. Show
-  up to three figures at 60px on a computer and 48px on a phone, with 16px
+  on a phone, with one round face when it concerns a person or agent. The
+  face is 48px on a computer and 44px on a phone. Show up to three figures
+  at 60px on a computer and 48px on a phone, with 16px
   and 15px labels respectively. Use danger ink for losses and muted ink for
   work that needs someone or stays. Omit zero figures. A number with names
   opens a list below it and gets a 3px underline. Show the first three names
@@ -1959,8 +1960,9 @@ here.
   edge-to-edge `warning-subtle` band for new private access, with a lock beside
   the heading, an aligned person column, and the space as the link. The gray
   15px line says what stays and which access ends. Separate it from a takeover
-  list when there is no access band. It stays above the answers when the list
-  scrolls at normal text size.
+  list when there is no access band. On a computer it stays above the answers
+  when the list scrolls at normal text size. On a phone it scrolls with the
+  effects.
   On a phone the 20px-corner sheet opens lists in place. The confirmation
   field, refusal notice and answers stay in sight above the scroll edge at
   normal text sizes. The typed confirmation label, asking terminal caption and
@@ -3708,7 +3710,9 @@ components:
   impact-summary-row: {height: 36px, size: 1rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
-  confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  confirm-dialog-sheet-question: {size: "{spacing.target-touch}", typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  account-deletion-title: {typography: "600 2.1875rem/1.1 var(--font-fraunces)"}
+  account-deletion-phone-title: {typography: "600 1.84375rem/1.1 var(--font-fraunces)"}
   confirm-dialog-scale: {size: 0.97}
   change-summary: {width: 42%}
   change-summary-picker: {width: 14rem}

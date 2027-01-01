@@ -242,7 +242,12 @@ export function deletionImpact(
     figureAside:
       personal?.spaces && exportHref
         ? (open: string | undefined) => (
-            <Link href={exportHref} target="_blank" rel="noopener noreferrer">
+            <Link
+              className={styles.exportLink}
+              href={exportHref}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {t(
                 open === "spaces"
                   ? "web.account.profile.delete.exportOpen"

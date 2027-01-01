@@ -76,6 +76,10 @@
   gap: var(--space-sm);
 }
 
+.content[data-layout="impact"]:not([data-width="reading"]) .title[data-slot] {
+  text-wrap: balance;
+}
+
 .content[data-layout="impact"][data-presentation="sheet"] {
   --impact-inline-padding: var(--confirm-dialog-impact-sheet-padding);
 
@@ -138,6 +142,11 @@
   display: inline-flex;
   width: var(--confirm-dialog-question-size);
   height: var(--confirm-dialog-question-size);
+}
+
+.content[data-presentation="sheet"] .face {
+  width: var(--confirm-dialog-sheet-question-size);
+  height: var(--confirm-dialog-sheet-question-size);
 }
 
 .face > * {

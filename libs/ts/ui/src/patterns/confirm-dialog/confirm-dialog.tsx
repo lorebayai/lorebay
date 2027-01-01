@@ -689,6 +689,10 @@ function ConfirmDialogBody(
   const desktopChanges = changes != null && !props.sheet;
   const desktopOpen = desktopChanges && viewingDetails;
   const pinConfirmation = impact || props.sheet || desktopChanges;
+  const scrollEffectsNote = impact && props.sheet;
+  const note = effectsNote != null && (
+    <p className={styles.effectsNote}>{effectsNote}</p>
+  );
   const question = (
     <Title
       aria-labelledby={`${id}-question`}
@@ -863,6 +867,7 @@ function ConfirmDialogBody(
           </Disclosure>
         )}
         {children}
+        {scrollEffectsNote && note}
       </div>
       {showDetailsView && (
         <DialogFooter
@@ -900,9 +905,7 @@ function ConfirmDialogBody(
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
       )}
-      {effectsNote != null && (
-        <p className={styles.effectsNote}>{effectsNote}</p>
-      )}
+      {!scrollEffectsNote && note}
       {pinConfirmation && confirmationField}
       {notice != null && (
         <div

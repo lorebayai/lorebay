@@ -2049,7 +2049,7 @@ function Roster({
                 layout="impact"
                 presentation={questionPhone ? "sheet" : "dialog"}
                 title={t("web.spaceManage.leave.ownerFirst", {
-                  space: `\u2068${space}\u2069`,
+                  space: `\u2068${space.replaceAll(" ", "\u00a0")}\u2069`,
                 })}
                 description={t("web.spaceManage.leave.ownerFirstDetail")}
                 cancelLabel={t("web.spaceManage.leave.close")}

@@ -83,6 +83,11 @@
   min-inline-size: 0;
 }
 
+.question[data-confirming] {
+  font: var(--account-deletion-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
 @media (width < 600px) {
   .page[data-full-screen] {
@@ -101,6 +106,11 @@
 
   .content {
     gap: var(--space-xs);
+  }
+
+  .question[data-confirming] {
+    font: var(--account-deletion-phone-title-typography);
+    font-variation-settings: var(--type-headline-lg-variation);
   }
 
   .actions {
@@ -146,9 +156,11 @@
   align-items: center;
   text-align: start;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .question > [data-slot="avatar"] {
+  flex: none;
   inline-size: var(--confirm-dialog-question-size);
   block-size: var(--confirm-dialog-question-size);
 }

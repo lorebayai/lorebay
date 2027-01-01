@@ -125,7 +125,12 @@ export function DeletionStepUpView({
   return (
     <AccountFocused
       title={
-        <span className={styles.question} tabIndex={-1} ref={titleRef}>
+        <span
+          className={styles.question}
+          data-confirming={action != null || undefined}
+          tabIndex={-1}
+          ref={titleRef}
+        >
           {action && account && <ImpactFace {...account} />}
           <span>{title}</span>
         </span>

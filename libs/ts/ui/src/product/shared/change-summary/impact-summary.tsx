@@ -2,7 +2,13 @@
 
 import { ChevronDown, ChevronUp, LockOpen } from "lucide-react";
 import { useTranslations } from "#translator";
-import { type ReactNode, useId, useState } from "react";
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
@@ -203,6 +209,37 @@ function focusRevealed(row: HTMLLIElement | null) {
   row?.focus();
 }
 
+function TakeoverName({
+  children,
+  title,
+}: {
+  children: string;
+  title?: string;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const name = ref.current;
+    if (!name) return;
+    const fit = () => {
+      name.removeAttribute("data-compact");
+      name.toggleAttribute("data-compact", name.scrollWidth > name.clientWidth);
+    };
+    const resize = new ResizeObserver(fit);
+    resize.observe(name);
+    name.ownerDocument.fonts.addEventListener("loadingdone", fit);
+    fit();
+    return () => {
+      resize.disconnect();
+      name.ownerDocument.fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [children]);
+  return (
+    <bdi className={styles.personName} ref={ref} title={title}>
+      {children}
+    </bdi>
+  );
+}
+
 function ImpactPeople({
   people,
   open,
@@ -253,9 +290,9 @@ function ImpactPeople({
         <span className={styles.personContent} aria-hidden="true">
           <ImpactFace {...person} />
           <span className={styles.personWords}>
-            <bdi className={styles.personName} title={person.name}>
+            <TakeoverName title={person.name}>
               {person.isYou ? t("ui.shared.impactSummary.you") : shortName}
-            </bdi>
+            </TakeoverName>
             {person.organization && <small>{person.organization}</small>}
           </span>
         </span>
@@ -327,9 +364,7 @@ function ImpactPeople({
               <span className={styles.more}>
                 {`+${format.number(others.length)}`}
               </span>{" "}
-              <span className={styles.personName}>
-                {t("ui.shared.impactSummary.others")}
-              </span>
+              <TakeoverName>{t("ui.shared.impactSummary.others")}</TakeoverName>
             </span>
           </Button>
         )}

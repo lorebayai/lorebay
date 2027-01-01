@@ -25,6 +25,11 @@
   border-block-start: 1px solid var(--color-outline-subtle);
 }
 
+.organization strong,
+.exportLink[data-variant] {
+  font: var(--type-headline-sm);
+}
+
 .deleteOrganization[data-slot] {
   color: var(--color-danger);
 }

@@ -85,7 +85,7 @@
 .value {
   display: flex;
   align-items: center;
-  gap: var(--space-3xs);
+  gap: var(--space-2xs);
   font: var(--impact-summary-figure-typography);
   font-variation-settings: var(--type-headline-lg-variation);
   font-variant-numeric: lining-nums tabular-nums;
@@ -100,7 +100,14 @@
 }
 
 .value svg {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
   color: var(--color-on-surface-muted);
+}
+
+.access svg {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
 }
 
 .label {
@@ -143,7 +150,6 @@
 
 .faces[data-others] {
   grid-auto-columns: minmax(0, 1fr);
-  justify-items: center;
 }
 
 .faces[hidden] {
@@ -158,9 +164,10 @@
   min-inline-size: var(--impact-summary-face-size);
   max-inline-size: 100%;
   block-size: auto;
-  padding: var(--space-3xs);
+  padding: var(--space-3xs) 0;
   overflow: visible;
   color: var(--color-on-surface);
+  text-align: start;
 }
 
 .personWords {
@@ -175,19 +182,23 @@
   font: inherit;
 }
 
-.person[aria-expanded="true"] .personName {
-  font-weight: 600;
+.personName {
+  font: var(--type-headline-sm);
 }
 
 .personContent {
   display: grid;
-  justify-items: center;
+  justify-items: start;
   align-items: center;
   gap: var(--space-2xs);
-  font: var(--type-body-md);
+  font: var(--type-lead);
 }
 
-.face[data-slot],
+.personContent > :is(.personWords, .personName) {
+  justify-self: stretch;
+}
+
+.person .face[data-slot],
 .more {
   inline-size: var(--impact-summary-face-size);
   block-size: var(--impact-summary-face-size);
@@ -215,8 +226,7 @@
 
 .faces:is([data-single], [data-stack]) .personContent {
   grid-template-columns: auto minmax(0, 1fr);
-  justify-items: start;
-  text-align: start;
+  column-gap: var(--confirm-dialog-section-gap-size);
 }
 
 .textButton[data-slot] {
@@ -224,8 +234,7 @@
   padding-inline: 0;
   block-size: auto;
   color: var(--color-primary);
-  font: var(--type-body-md);
-  font-weight: 600;
+  font: var(--type-headline-sm);
 }
 
 .actionText {
@@ -233,7 +242,8 @@
   align-items: center;
   gap: var(--space-2xs);
   color: var(--color-on-surface);
-  font-size: var(--impact-summary-label-size);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 .list {
@@ -310,8 +320,7 @@
 .listTitle,
 .accessHeading {
   margin: 0;
-  font: var(--type-body-md);
-  font-weight: 600;
+  font: var(--type-headline-sm);
 }
 
 .detail {
@@ -367,6 +376,23 @@
   }
 }
 
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Match the below-600px confirmation sheet. */
+@media (width < 600px) {
+  @container impact (width >= 19rem) {
+    .faces:not([data-single], [data-stack]) .personName {
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    .faces:not([data-single], [data-stack]) .personName[data-compact] {
+      overflow: visible;
+      font-size: 0.875rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
 @container impact (width < 19rem) {
   .figures {
     --impact-figure-span: 1 / -1;
@@ -381,13 +407,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .faces[data-others] {
-    justify-items: start;
-  }
-
   .personContent {
     grid-template-columns: auto minmax(0, 1fr);
-    justify-items: start;
-    text-align: start;
+    column-gap: var(--confirm-dialog-section-gap-size);
   }
 }
