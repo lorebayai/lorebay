@@ -173,7 +173,7 @@ export function RecordPane({
         ) : (
           <div className={css.paneFooter}>
             <DrawerClose render={<Button size="touch" variant="primary" />}>
-              {t("ui.spaces.toolbar.done")}
+              {t("ui.spaceParts.recordPane.done")}
             </DrawerClose>
           </div>
         )}
@@ -295,11 +295,11 @@ export function Modal({
       <DialogFooter className={css.actions} data-phone-actions="">
         {scrollBody ? (
           <DrawerClose render={<Button size="touch" variant="primary" />}>
-            {t("ui.spaces.toolbar.done")}
+            {t("ui.spaceParts.recordPane.done")}
           </DrawerClose>
         ) : (
           <DialogClose render={<Button size="touch" variant="primary" />}>
-            {t("ui.spaces.toolbar.done")}
+            {t("ui.spaceParts.recordPane.done")}
           </DialogClose>
         )}
       </DialogFooter>

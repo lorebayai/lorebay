@@ -18,7 +18,8 @@
     "recordDetails": "Record details",
     "details": "Details",
     "close": "Close",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "done": "Done"
   },
   "rows": {
     "agentToolLabel": "{name}, {tool}"

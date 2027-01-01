@@ -87,10 +87,9 @@ export function SpaceRecord({
         : t("web.spaces.spaceRecord.join")}
     </Button>
   );
-  const hasTwoActions = Boolean(
-    space.archived && canRestore && !offline && openHref,
-  );
-  const actionFooter = hasTwoActions ? (
+  const showRestore = Boolean(space.archived && canRestore && !offline);
+  const hasTwoActions = Boolean(showRestore && openHref);
+  const actionFooter = showRestore ? (
     <>
       {open}
       <Button
