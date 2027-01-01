@@ -142,7 +142,7 @@ export function TaskFolds({
               {view.documents.some((doc) => !doc.singleVersion) && (
                 <Button
                   variant="ghost"
-                  size={view.buttonSize}
+                  size={view.phone ? "touch" : "md"}
                   onClick={() => {
                     view.openCompare();
                   }}
