@@ -1325,13 +1325,8 @@ async fn withdraw_held_pick(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap()
         .to_owned();
     let words = serde_json::to_value(withdrawn.request.details.words.as_ref().unwrap())?;
-    answer(
-        fixture,
-        &holder,
-        withdrawn_id,
-        json!({"option":words["options"][0]["id"],"hold":true}),
-    )
-    .await?;
+    let body = json!({"option": words["options"][0]["id"], "hold": true});
+    answer(fixture, &holder, withdrawn_id, body).await?;
     let res = fixture
         .state
         .run_write(async |w| {
@@ -1350,7 +1345,16 @@ async fn withdraw_held_pick(fixture: &Fixture) -> anyhow::Result<()> {
     let task = lorebay_core::read_task_by_id(&fixture.state, &fixture.agent, &withdrawn_task, None)
         .await?;
     assert_eq!(task.task.state.as_str(), "working");
+    let control = hold_question(fixture, &holder).await?;
+    let control_id = &control.request.details.id;
+    let control_words = serde_json::to_value(control.request.details.words.as_ref().unwrap())?;
+    let control_body = json!({"option": control_words["options"][0]["id"], "hold": true});
+    answer(fixture, &holder, control_id, control_body).await?;
     backdate(fixture, withdrawn_id).await?;
+    backdate(fixture, control_id).await?;
+    let jobs = settlement_job(fixture).await?;
+    resolved_request_events(fixture, control_id).await?;
+    jobs.stop().await;
     assert!(request_events(fixture).await?.iter().all(|event| {
         event.kind != "request.resolved"
             || event
