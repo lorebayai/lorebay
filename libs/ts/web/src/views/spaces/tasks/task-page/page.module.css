@@ -167,6 +167,12 @@
   gap: var(--space-xs);
 }
 
+/* Flex shares would differ: the switcher has no start padding. */
+.versionControls[data-phone]:has(> button ~ button) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .detailsBody {
   --fact-list-padding-inline: 0px;
   --fact-list-row-padding-inline: 0px;

@@ -12,3 +12,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.previewActions {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
