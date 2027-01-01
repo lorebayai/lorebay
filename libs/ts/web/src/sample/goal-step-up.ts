@@ -3,7 +3,7 @@ import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
 import { quotedWords } from "./goal-words";
 import { requiredFixture } from "./required-fixture";
-import { world } from "@lorebay/ui/story-data";
+import { taskFileMedia, world } from "@lorebay/ui/story-data";
 import {
   goalEditSourceFromTerms,
   type GoalEditMember,
@@ -439,6 +439,7 @@ export function sampleGoalLink(
   options: {
     count?: number;
     claimed?: number;
+    file?: boolean;
     long?: boolean;
     receipt?: "confirmed" | "notYet";
   } = {},
@@ -498,7 +499,16 @@ export function sampleGoalLink(
       : sampleGoalStepUp.asker,
     goalLink: {
       credits,
-      fileEvidence: {},
+      fileEvidence:
+        options.file && sampleGoalStepUp.target.href
+          ? {
+              "C-1": {
+                name: goalLinkProof.name,
+                href: sampleGoalStepUp.target.href,
+                previewHref: taskFileMedia.poster,
+              },
+            }
+          : {},
       receipt: receipt ? { kind: receipt } : undefined,
     },
     preview: receipt

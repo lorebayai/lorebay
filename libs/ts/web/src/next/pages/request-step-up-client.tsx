@@ -669,8 +669,21 @@ export function RequestStepUpClient({
     if (model.kind !== "goal" || !model.preview) return;
     const card = cards[cardId] ?? initialCardState;
     if (card.pending || offline || locked) return;
-    const key = newIdempotencyKey();
-    takeRuleStepUpResumes(scopeOf(model));
+    const scope = scopeOf(model);
+    const resume = new URL(window.location.href).searchParams.get("resume");
+    const held =
+      model.goalLink && resume ? inspectRuleStepUpResume(resume) : undefined;
+    const resumed =
+      held?.kind === "valid" &&
+      held.entry.action === "confirmGoal" &&
+      !held.entry.sent &&
+      held.entry.viewerId === viewerId &&
+      matchesRuleStepUpScope(held.entry, scope) &&
+      held.entry.revision === model.preview.revision
+        ? held.entry
+        : undefined;
+    takeRuleStepUpResumes(scope);
+    if (model.goalLink && resume && !resumed) stripResumeParam();
     setSignInNotice(undefined);
     updateCard(cardId, (state) => ({
       ...state,
@@ -678,21 +691,23 @@ export function RequestStepUpClient({
       pending: true,
       refusal: undefined,
     }));
-    void sendApproval(
-      {
-        ...scopeOf(model),
-        action: "confirmGoal",
-        goal: model.goal,
-        revision: model.preview.revision,
-        passes: claimedChecks(model.preview).filter((key) => passes.has(key)),
-        key: newIdempotencyKey(),
-        confirmKey: key,
-        viewerId,
-        sent: false,
-        made: Date.now(),
-      },
-      { password: card.needsPassword ? card.password : undefined },
-    );
+    const entry: RuleStepUpResumeEntry = {
+      ...scope,
+      action: "confirmGoal",
+      goal: model.goal,
+      revision: model.preview.revision,
+      passes: claimedChecks(model.preview).filter((key) => passes.has(key)),
+      key: resumed?.key ?? newIdempotencyKey(),
+      confirmKey: resumed?.confirmKey ?? newIdempotencyKey(),
+      viewerId,
+      sent: Boolean(resumed),
+      made: resumed?.made ?? Date.now(),
+    };
+    if (resumed) saveResume(entry);
+    void sendApproval(entry, {
+      password: card.needsPassword ? card.password : undefined,
+      resumed: Boolean(resumed),
+    });
   }
   async function handleGoalNotYet(reason: string) {
     if (model.kind !== "goal") return;
@@ -957,21 +972,21 @@ export function RequestStepUpClient({
         dropResume(entry.key);
         stripResumeParam();
         setSignInNotice(entry.sent ? "other_account_sent" : "other_account");
-      } else if (entry.goalId) {
-        dropResume(entry.key);
-        stripResumeParam();
+      } else if (entry.goalId && !entry.sent) {
         if (
           model.kind === "goal" &&
-          model.preview &&
-          entry.action === "confirmGoal"
+          entry.action === "confirmGoal" &&
+          model.preview?.revision === entry.revision
         ) {
-          if (model.preview.revision === entry.revision) {
-            setPasses(new Set(entry.passes));
-            updateCard(cardId, () => ({
-              ...initialCardState,
-              mode: "confirming",
-            }));
-          } else {
+          setPasses(new Set(entry.passes));
+          updateCard(cardId, () => ({
+            ...initialCardState,
+            mode: "confirming",
+          }));
+        } else {
+          dropResume(entry.key);
+          stripResumeParam();
+          if (model.status === "pending")
             updateCard(cardId, () => ({
               ...initialCardState,
               refusal: {
@@ -979,7 +994,6 @@ export function RequestStepUpClient({
                 messageKey: "web.goalStepUp.goalChanged",
               },
             }));
-          }
         }
       } else {
         // Persist `sent` before dispatch so any reload treats the outcome as unknown.
@@ -1249,7 +1263,11 @@ export function RequestStepUpLost({
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
     const inspected = inspectRuleStepUpResume(key);
-    if (inspected.kind === "missing" || inspected.entry.token !== token) {
+    if (
+      inspected.kind === "missing" ||
+      inspected.entry.token !== token ||
+      (targetKind === "goal" && !inspected.entry.goalId)
+    ) {
       return;
     }
     setKind(
@@ -1289,14 +1307,16 @@ export function RequestStepUpLost({
     note === "other_account"
       ? t("web.stepUp.signInOtherAccount")
       : note === "other_account_sent"
-        ? t(
-            kind === "goal-decision"
-              ? "web.goalStepUp.decisionSignInOtherAccountSent"
-              : kind === "goal"
-                ? "web.goalStepUp.signInOtherAccountSent"
-                : "web.requestStepUp.dialog.signInOtherAccountSent",
-            { kind },
-          )
+        ? targetKind === "goal"
+          ? t("web.goalStepUp.linkOtherAccountSent")
+          : t(
+              kind === "goal-decision"
+                ? "web.goalStepUp.decisionSignInOtherAccountSent"
+                : kind === "goal"
+                  ? "web.goalStepUp.signInOtherAccountSent"
+                  : "web.requestStepUp.dialog.signInOtherAccountSent",
+              { kind },
+            )
         : undefined;
 
   if (note && viewerEmail) {

@@ -16,11 +16,11 @@ import { Notice } from "@lorebay/ui/notice";
 import { LargeNumber } from "@lorebay/ui/stat-figure";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { ArrowLeft } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { goalTextPlain } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { basedRouteHref } from "../../../../shell/route-navigation";
-import { ReasonForm } from "../waiting-on-you/decision-reason";
+import { emptyReason, ReasonForm } from "../waiting-on-you/decision-reason";
 import { TermWords } from "../waiting-on-you/review-evidence";
 import { PersonMark, proofSource } from "./evidence";
 import type { GoalStepUpViewProps } from "./goal-step-up-view";
@@ -49,7 +49,8 @@ function checkCredits(
 ) {
   const groups = new Map<string, { credit?: GoalCheckCredit; count: number }>();
   for (const check of checks) {
-    const credit = credits[check.key];
+    const credit: GoalCheckCredit | undefined =
+      check.state === "claimed_pass" ? { kind: "you" } : credits[check.key];
     const key =
       !credit || credit.kind === "you"
         ? (credit?.kind ?? "other")
@@ -105,11 +106,13 @@ function CheckOverview({
   passed,
   phone,
   credits,
+  showBreakdown,
 }: {
   preview: GoalConfirmation;
   passed: number;
   phone: boolean;
   credits: LinkDetails["credits"];
+  showBreakdown: boolean;
 }) {
   const t = useTranslations();
   const total = preview.checks.length;
@@ -118,7 +121,7 @@ function CheckOverview({
   const summary = (
     <LargeNumber
       value={t("web.goalStepUp.linkCheckNumber", count)}
-      noun={t("web.goalStepUp.linkChecksPassed")}
+      noun={t("web.goalStepUp.linkChecksPassed", { total })}
     />
   );
   const checkList = (
@@ -142,11 +145,21 @@ function CheckOverview({
       </MeterTrack>
     </Meter>
   );
+  if (!showBreakdown)
+    return (
+      <>
+        {summary}
+        {meter}
+      </>
+    );
   if (compact && phone) {
     return (
       <Disclosure>
         <DisclosureTrigger variant="detail" className={css.countTrigger}>
-          {t("web.goalStepUp.linkProgress", count)}
+          <span className={css.countNumber}>
+            {t("web.goalStepUp.linkCheckNumber", count)}
+          </span>{" "}
+          {t("web.goalStepUp.linkChecksPassed", { total })}
         </DisclosureTrigger>
         {meter}
         <DisclosurePanel>{checkList}</DisclosurePanel>
@@ -214,6 +227,8 @@ export function GoalLinkQuestion({
     { [cardId]: card },
   );
   const heading = useRef<HTMLHeadingElement>(null);
+  const continueButton = useRef<HTMLButtonElement>(null);
+  const [reason, setReason] = useState(emptyReason);
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -225,6 +240,14 @@ export function GoalLinkQuestion({
     ).length ?? 0;
   const declining = card.mode === "declining";
   const disabled = !online || card.pending;
+  const readyAfterSignIn =
+    card.mode === "confirming" &&
+    !card.needsPassword &&
+    !claim &&
+    !card.refusal;
+  useEffect(() => {
+    if (readyAfterSignIn) continueButton.current?.focus();
+  }, [readyAfterSignIn]);
   const receipt = link.receipt;
   const asker = model.asker;
   const agent = asker.kind === "agent";
@@ -294,12 +317,14 @@ export function GoalLinkQuestion({
           phone={phone}
           actionSize="page-action"
           footer={SheetActions}
-          focused={{ disabled, focusOnOpen: true }}
+          focused={{ disabled, hideLabel: true }}
+          draft={{ value: reason, onValueChange: setReason, focus: true }}
           disabled={disabled}
           error={resolveDeclineError(t, card.declineError)}
           onClearError={onClearError}
           send={onNotYet}
           cancel={() => {
+            setReason(emptyReason);
             onMode("idle");
             focusNextHeading();
           }}
@@ -324,39 +349,46 @@ export function GoalLinkQuestion({
         />
       );
     } else {
+      const confirmButton = (
+        <Button
+          ref={continueButton}
+          variant="primary"
+          size="page-action"
+          disabled={disabled}
+          data-continue-action=""
+          onClick={
+            claim
+              ? () => {
+                  onPasses(claim.key, true);
+                  focusNextHeading();
+                }
+              : confirm
+          }
+        >
+          {t(
+            claim
+              ? "web.goalStepUp.linkYesReady"
+              : "web.goalStepUp.confirmAchieved",
+          )}
+        </Button>
+      );
+      const notYet = (
+        <Button
+          variant="secondary"
+          size="page-action"
+          disabled={disabled}
+          data-decline-action=""
+          onClick={() => {
+            onMode("declining");
+          }}
+        >
+          {t("web.goalStepUp.notYet")}
+        </Button>
+      );
       actions = (
         <SheetActions>
-          <Button
-            variant="primary"
-            size="page-action"
-            disabled={disabled}
-            data-continue-action=""
-            onClick={
-              claim
-                ? () => {
-                    onPasses(claim.key, true);
-                    focusNextHeading();
-                  }
-                : confirm
-            }
-          >
-            {t(
-              claim
-                ? "web.goalStepUp.linkYesReady"
-                : "web.goalStepUp.confirmAchieved",
-            )}
-          </Button>
-          <Button
-            variant="secondary"
-            size="page-action"
-            disabled={disabled}
-            data-decline-action=""
-            onClick={() => {
-              onMode("declining");
-            }}
-          >
-            {t("web.goalStepUp.notYet")}
-          </Button>
+          {phone ? confirmButton : notYet}
+          {phone ? notYet : confirmButton}
         </SheetActions>
       );
     }
@@ -377,6 +409,8 @@ export function GoalLinkQuestion({
       frame={{
         className: css.page,
         heading,
+        showWordmark: false,
+        status: !preview && !receipt ? title : undefined,
         back:
           previous && !declining && !card.needsPassword && !disabled ? (
             <Button
@@ -412,7 +446,6 @@ export function GoalLinkQuestion({
                 rel="noreferrer"
                 className={css.filePreview}
               >
-                {/* The preview is served by the file's existing rendition grant. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={file.previewHref} alt={file.name} />
               </a>
@@ -488,6 +521,7 @@ export function GoalLinkQuestion({
                 credits={link.credits}
                 passed={passed}
                 phone={phone}
+                showBreakdown={!card.needsPassword}
               />
               <DecisionEffects preview={preview} />
               {!card.needsPassword && (

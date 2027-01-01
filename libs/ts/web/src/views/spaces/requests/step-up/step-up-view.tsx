@@ -165,6 +165,7 @@ export function Frame({
   closing,
   inFrame = false,
   hideHeader = false,
+  showWordmark = true,
   className,
   children,
 }: {
@@ -183,6 +184,7 @@ export function Frame({
   inFrame?: boolean;
   /** Omits the back link and wordmark bar above the card. */
   hideHeader?: boolean;
+  showWordmark?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -195,7 +197,13 @@ export function Frame({
       data-phone-header={inFrame ? "" : undefined}
       data-phone-no-dock={inFrame ? "" : undefined}
       data-phone-bleed={inFrame ? "" : undefined}
-      brand={hideHeader ? undefined : inFrame ? topActions : <Logo size="lg" />}
+      brand={
+        hideHeader
+          ? undefined
+          : inFrame
+            ? topActions
+            : showWordmark && <Logo size="lg" />
+      }
       back={hideHeader ? undefined : back}
       trust={who}
       title={

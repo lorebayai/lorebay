@@ -123,12 +123,6 @@
   display: none;
 }
 
-@media (width > 640px) {
-  .actions [data-ends-as-dialog] > button[data-continue-action] {
-    order: 1;
-  }
-}
-
 @media (width <= 640px) {
   .page [data-slot="focused-page-card"] > div:last-of-type,
   .content {

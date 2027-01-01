@@ -46,7 +46,7 @@ export function StepUpShell({
   frame,
   children,
 }: {
-  model: StepUpShared;
+  model: StepUpShared & { goalLink?: object };
   title: string;
   headingId?: string;
   subtitle?: ReactNode;
@@ -62,7 +62,7 @@ export function StepUpShell({
   onRetryOnline?: () => void;
   frame?: Pick<
     ComponentProps<typeof Frame>,
-    "back" | "className" | "heading" | "status" | "who"
+    "back" | "className" | "heading" | "showWordmark" | "status" | "who"
   >;
   children: ReactNode;
 }) {
@@ -116,6 +116,7 @@ export function StepUpShell({
           },
         );
       case "check_request":
+        if (model.goalLink) return t("web.goalStepUp.linkCheckOutcome");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInCheckRequest"
@@ -125,6 +126,7 @@ export function StepUpShell({
           { kind },
         );
       case "check_request_expired":
+        if (model.goalLink) return t("web.goalStepUp.linkCheckOutcomeExpired");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInCheckRequestExpired"
@@ -134,6 +136,7 @@ export function StepUpShell({
           { kind },
         );
       case "other_account_sent":
+        if (model.goalLink) return t("web.goalStepUp.linkOtherAccountSent");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInOtherAccountSent"
@@ -143,7 +146,11 @@ export function StepUpShell({
           { kind },
         );
       case "missing":
-        return t("web.stepUp.signInMissing");
+        return t(
+          model.goalLink
+            ? "web.goalStepUp.linkSignInMissing"
+            : "web.stepUp.signInMissing",
+        );
     }
   }
 

@@ -5,12 +5,18 @@ import { formats } from "@lorebay/ui/format";
 import { getLocale } from "next-intl/server";
 import { getSpaceFile } from "../api/files";
 import { goalConfirmationPreview } from "../api/goal-confirmation";
-import { getGoalPage, type GoalReadCheck } from "../api/goals";
+import {
+  getGoalPage,
+  hasGoalBackedWait,
+  type GoalReadCheck,
+} from "../api/goals";
 import { targetWrites } from "../api/inbox-decisions";
 import { getLink } from "../api/keys";
+import { getNamespace } from "../api/namespaces";
 import { previewPartUrl } from "../api/previews";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
+import { inboxAddress } from "../next/pages/notice-namespace";
 import { newIdempotencyKey } from "../shell/action-result";
 import type {
   GoalCheckCredit,
@@ -141,12 +147,18 @@ export async function readGoalLinkStepUp(
   released: ReadonlySet<string>,
   allowClosed: boolean,
 ): Promise<GoalStepUpModel | undefined> {
-  const goal = await call(getGoalPage, link.input);
-  const reader = link.space.caller_person;
-  if (goal.owner.id !== reader || goal.kind !== "finite") return undefined;
+  const sourceNamespace = await pageNamespace();
+  const [goal, namespace] = await Promise.all([
+    call(getGoalPage, link.input),
+    sourceNamespace.id === link.input.namespace
+      ? sourceNamespace
+      : call(getNamespace, { namespace: link.input.namespace }),
+  ]);
+  const reader = namespace.person_id;
+  if (!reader || goal.owner.id !== reader || goal.kind !== "finite")
+    return undefined;
   const confirmation = goal.confirmation;
-  const waiting =
-    goal.state === "active" && confirmation !== null && "label" in confirmation;
+  const waiting = goal.state === "active" && hasGoalBackedWait(goal);
   if (!waiting && !allowClosed) return undefined;
 
   const [preview, locale, timeZone] = await Promise.all([
@@ -179,30 +191,35 @@ export async function readGoalLinkStepUp(
   const credits: Record<string, GoalCheckCredit> = {};
   const fileEvidence = Object.fromEntries(
     await Promise.all(
-      goal.checks.flatMap((check) => {
-        const finding = check.findings.find(
-          ({ id }) => check.state_finding === id,
-        );
-        const credit = creditOf(finding, reader);
-        if (credit) credits[check.key] = credit;
-        const file = finding?.evidence?.file;
-        const claimed = preview?.checks.find(
-          ({ key, state }) => key === check.key && state === "claimed_pass",
-        );
-        if (
-          !file?.short_link ||
-          file.removed ||
-          !claimed?.evidence.some(({ url }) => url === file.short_link)
-        )
-          return [];
-        const href = file.short_link;
-        return [
-          claimFilePreview(link, file.id).then(
-            (previewHref) =>
-              [check.key, { name: file.name, href, previewHref }] as const,
-          ),
-        ];
-      }),
+      (preview && preview.revision <= goal.revision ? goal.checks : []).flatMap(
+        (check) => {
+          const finding = check.findings.find(
+            ({ id }) => check.state_finding === id,
+          );
+          const credit = creditOf(finding, reader);
+          if (credit) credits[check.key] = credit;
+          const file = finding?.evidence?.file;
+          const claimed = preview?.checks.find(
+            ({ key, state }) => key === check.key && state === "claimed_pass",
+          );
+          if (
+            !file?.short_link ||
+            file.removed ||
+            !claimed?.evidence.some(({ url }) => url === file.short_link)
+          )
+            return [];
+          const href = file.short_link;
+          return [
+            (isReleased("previews", released)
+              ? claimFilePreview(link, file.id)
+              : Promise.resolve(undefined)
+            ).then(
+              (previewHref) =>
+                [check.key, { name: file.name, href, previewHref }] as const,
+            ),
+          ];
+        },
+      ),
     ),
   );
 
@@ -251,7 +268,7 @@ export async function readGoalLinkStepUp(
     waitsOnReader: Boolean(preview),
     target: { title: goal.title, href: link.href, space: link.space.name },
     inboxHref: isReleased("inbox", released)
-      ? webAddress(host.bases, routePath("inbox")).href
+      ? inboxAddress(link.namespaceSlug).href
       : undefined,
     released: [...released],
     navigation: { permissions: [], restrictedTo: null, spaces: [] },

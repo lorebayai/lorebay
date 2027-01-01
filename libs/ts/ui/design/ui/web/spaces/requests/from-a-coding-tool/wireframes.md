@@ -393,6 +393,7 @@ Stories in Storybook, under Goal step-up
 - Goal link with many checks
 - Goal link with one check
 - Goal link claimed checks
+- Goal link claimed check with a file
 - Goal link password
 - Goal link wrong password
 - Goal link Not yet

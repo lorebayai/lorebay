@@ -252,6 +252,10 @@ export const GoalLinkClaimed: Story = {
     ).toHaveFocus();
   },
 };
+export const GoalLinkClaimedWithFile: Story = {
+  name: "Goal link claimed check with a file",
+  args: { model: sampleGoalLink({ claimed: 1, file: true }) },
+};
 export const GoalLinkPassword: Story = {
   name: "Goal link password",
   args: { model: sampleGoalLink(), ...password },

@@ -220,6 +220,16 @@ export type GoalRead = z.output<typeof goalRead>;
 export type GoalReadCheck = z.output<typeof goalCheck>;
 export type GoalReadWaiting = z.output<typeof goalWaiting>;
 
+export function hasGoalBackedWait(goal: GoalRead): boolean {
+  return (
+    goal.confirmation !== null &&
+    "label" in goal.confirmation &&
+    !goal.waiting.some(
+      (wait) => "request" in wait && wait.kind === "achievement",
+    )
+  );
+}
+
 export const getGoalPage = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
