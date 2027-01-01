@@ -575,15 +575,16 @@ export function SettingsSecurityClient({
           authenticator={authenticator}
           setupStarting={secondStep.starting}
           setupLocked={Boolean(secondStep.startLock)}
-          requiredBy={requiredBy}
-          tokenCount={0}
-          dialog={renderedDialog}
-          feedback={feedbackText(
+          setupLockMessage={feedbackText(
             t,
             format,
             hasTimeZone,
-            secondStep.startLock ?? feedback,
+            secondStep.startLock,
           )}
+          requiredBy={requiredBy}
+          tokenCount={0}
+          dialog={renderedDialog}
+          feedback={feedbackText(t, format, hasTimeZone, feedback)}
           onOpen={openChange}
           onClose={closeDialog}
           onSubmit={(submission) => {

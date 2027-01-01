@@ -47,6 +47,7 @@ export type SecurityViewProps = AccountPageProps & {
   authenticator?: Authenticator;
   setupStarting?: boolean;
   setupLocked?: boolean;
+  setupLockMessage?: string;
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
@@ -165,6 +166,7 @@ export function SecurityView({
   authenticator,
   setupStarting,
   setupLocked,
+  setupLockMessage,
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
@@ -253,6 +255,11 @@ export function SecurityView({
                 {t("web.account.security.twoStep.requiredBy", {
                   org: isolate(required),
                 })}
+              </p>
+            )}
+            {setupLockMessage && !authenticator && (
+              <p className={styles.requiredNote} role="status">
+                {setupLockMessage}
               </p>
             )}
             <SettingsRows>

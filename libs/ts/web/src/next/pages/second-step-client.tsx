@@ -146,7 +146,7 @@ export function SecondStepClient({
     return {
       action: formAction,
       onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
-        if (locked && values.intent === "start") {
+        if (hydrated && locked && values.intent === "start") {
           event.preventDefault();
           return;
         }
@@ -214,7 +214,7 @@ export function SecondStepClient({
       return (
         <SetUpAgainView
           busy={pending}
-          locked={locked}
+          locked={hydrated && locked}
           notice={
             locked
               ? { tone: "warning", message: lockedMessage }

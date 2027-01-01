@@ -154,7 +154,6 @@ export function useSecondStepSettings({
             result.retryAt !== undefined && { retryAt: result.retryAt }),
         } as const;
         if (locked) {
-          setFeedback(undefined);
           setStartLock(refusal);
         } else {
           setFeedback(refusal);

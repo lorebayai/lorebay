@@ -344,6 +344,74 @@ test("web/account/accounts: Keep recovery setup locked until its start deadline"
   expect(hostRun.backend.counts.startSetup).toBe(2);
 });
 
+test("web/account/accounts: Retry a refused recovery setup without JavaScript", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+  openContext,
+}) => {
+  const org = await target.makeOrg(1);
+  const signedIn = await signIn(org, personAt(org, 0));
+  const context = await openContext(
+    await signedIn.page.context().storageState(),
+    { javaScriptEnabled: false },
+  );
+  const page = await context.newPage();
+  hostRun.backend.set({ secondStep: "backup", secondStepLock: { retryAt } });
+  await page.goto(secondStepAddress(discovery.bases.web));
+  const start = page.getByRole("button", { name: "Set up authenticator" });
+  await start.click();
+  const notice = page.getByText(/Too many tries/u);
+  await expect(notice).toBeVisible();
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(notice).toBeVisible();
+  expect(hostRun.backend.counts.startSetup).toBe(2);
+
+  hostRun.backend.set({ secondStepLock: undefined });
+  await start.click();
+  await expect(
+    page.getByRole("img", { name: "Authenticator setup QR code" }),
+  ).toBeVisible();
+  expect(hostRun.backend.counts.startSetup).toBe(3);
+});
+
+test("web/account/accounts: Announce a password change while authenticator setup is locked", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  await page.goto(discovery.bases.web + settings);
+  hostRun.backend.set({ secondStepLock: {} });
+  const start = page.getByRole("button", { name: "Set up", exact: true });
+  await start.click();
+  const notice = page
+    .getByRole("group", { name: "Two-step sign-in" })
+    .getByRole("status")
+    .filter({ hasText: "Too many tries. Try again later." });
+  await expect(notice).toBeVisible();
+
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByLabel("New password", { exact: true })
+    .fill("another-good-password");
+  await dialog
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  const confirmation = page.getByText(
+    "Password changed. Other browsers are signed out.",
+  );
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toBeFocused();
+  await expect(notice).toBeVisible();
+  await expect(start).toBeDisabled();
+});
+
 test("web/account/accounts: Unlock settings setup at the server deadline with the same key", async ({
   target,
   discovery,
