@@ -18,7 +18,6 @@ import { useFormats } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
 import type { Translate } from "@lorebay/ui/messages";
 import { SlugInput, slugFromName, slugShape } from "@lorebay/ui/slug-field";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { isReservedRoot } from "../../../../routes/reserved";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
@@ -97,11 +96,7 @@ function sheetTitle(t: Translate, field: ProfileField, compact?: boolean) {
           : "web.account.profile.editor.titleUsername",
       );
     case "zone":
-      return t(
-        compact
-          ? "web.account.profile.fields.zone"
-          : "web.account.profile.editField.zone",
-      );
+      return t("web.account.profile.editField.zone");
     case "email":
       return t(
         compact
@@ -177,6 +172,7 @@ export function ProfileEditor({
     : undefined;
   const message =
     error ?? (!edited && save?.state === "error" ? save.message : undefined);
+  const showsSavedZone = field === "zone" && !sameTimeZone(draft, value);
   const label =
     field === "email"
       ? t("web.account.profile.editor.newEmail")
@@ -286,15 +282,10 @@ export function ProfileEditor({
     >
       <form className={styles.sheetForm} noValidate onSubmit={handleFormSubmit}>
         {field === "zone" ? (
-          <div className={styles.zoneField}>
-            {!sameTimeZone(draft, value) && (
-              <p className={styles.savedZone}>
-                {t("web.account.profile.savedZone", {
-                  zone: timeZoneLabel(value),
-                })}
-              </p>
-            )}
-            <VisuallyHidden id={id}>{label}</VisuallyHidden>
+          <Field className={styles.zoneField} invalid={!!message}>
+            <FieldLabel id={id} render={<span />}>
+              {label}
+            </FieldLabel>
             <Combobox
               value={draft}
               open={zoneOpen}
@@ -323,7 +314,11 @@ export function ProfileEditor({
                   .join(" ")}
                 data-confirm-field=""
                 aria-labelledby={`${id} ${id}-value`}
-                aria-describedby={message ? `${id}-error` : undefined}
+                aria-describedby={
+                  [showsSavedZone && `${id}-saved`, message && `${id}-error`]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 aria-invalid={!!message || undefined}
               >
                 <span id={`${id}-value`} className={styles.zoneValue}>
@@ -364,12 +359,19 @@ export function ProfileEditor({
                 </ComboboxEmpty>
               </ComboboxContent>
             </Combobox>
+            {showsSavedZone && (
+              <p id={`${id}-saved`} className={styles.savedZone}>
+                {t("web.account.profile.savedZone", {
+                  zone: timeZoneLabel(value),
+                })}
+              </p>
+            )}
             {message && (
               <p id={`${id}-error`} className={styles.fieldError} role="alert">
                 {message}
               </p>
             )}
-          </div>
+          </Field>
         ) : (
           <Field invalid={!!message}>
             <FieldLabel>{label}</FieldLabel>

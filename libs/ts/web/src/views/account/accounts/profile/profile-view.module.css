@@ -76,11 +76,9 @@
   min-block-size: var(--space-control-lg);
 }
 
-.zoneField {
-  display: grid;
-  min-inline-size: 0;
+.sheetForm .zoneField {
   margin-block-start: var(--space-md);
-  gap: var(--space-2xs);
+  gap: var(--space-sm);
 }
 
 .zoneTrigger[data-variant="field"] {

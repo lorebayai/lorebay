@@ -17,6 +17,7 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
@@ -387,9 +388,9 @@ function ProfileContent({
       ? props.deviceZoneOffer
       : undefined;
   const zoneActions = offer ? (
-    <div className={styles.actions}>
+    <DialogFooter data-sheet={compact || undefined}>
       <Button
-        size="lg"
+        data-dialog-submit=""
         variant={compact && !active ? "primary" : "secondary"}
         disabled={blocked || active !== null}
         onClick={() => {
@@ -399,7 +400,6 @@ function ProfileContent({
         {t("web.account.profile.zoneOffer.update")}
       </Button>
       <Button
-        size="lg"
         variant={compact ? "secondary" : "ghost"}
         disabled={blocked}
         onClick={() => {
@@ -408,7 +408,7 @@ function ProfileContent({
       >
         {t("web.account.profile.zoneOffer.dismiss")}
       </Button>
-    </div>
+    </DialogFooter>
   ) : null;
 
   const zoneEditable = !editable || editable.has("zone");
@@ -425,7 +425,7 @@ function ProfileContent({
     Boolean(showDesktopDeletionRow) ||
     showPhoneRefusalRow;
   const zoneOfferBanner = offer && (
-    <div className={styles.zoneOffer}>
+    <div className={styles.zoneOffer} data-ends-as-dialog="">
       <Notice tone="info" title={t("web.account.profile.zoneOffer.title")}>
         <p>
           {t.rich("web.account.profile.zoneOffer.description", {
