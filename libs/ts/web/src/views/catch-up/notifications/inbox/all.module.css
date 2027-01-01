@@ -471,7 +471,8 @@
   grid-row: 1 / -1;
 }
 
-.activityList .activityRow:not([data-phone]):has(.activityRead):is(:hover, :focus-within)
+.activityList
+  .activityRow:not([data-phone]):has(.activityRead):is(:hover, :focus-within)
   .activityContext {
   grid-column-end: time-start;
 }

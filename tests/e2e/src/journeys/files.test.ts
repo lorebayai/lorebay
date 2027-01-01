@@ -397,7 +397,9 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
   await page.keyboard.press("Escape");
   await expect(details).toBeHidden();
   const reloaded = await openVersions(page);
-  await expect(reloaded.getByRole("link", { name: /^Version 3/u })).toBeVisible();
+  await expect(
+    reloaded.getByRole("link", { name: /^Version 3/u }),
+  ).toBeVisible();
   await expect(reloaded.getByRole("link", { name: /^Version 4/u })).toHaveCount(
     0,
   );

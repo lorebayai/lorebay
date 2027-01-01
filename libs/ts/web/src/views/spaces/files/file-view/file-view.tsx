@@ -2053,6 +2053,7 @@ function FileRecordView({
   }
 
   const canDownload = opening && onDownload && !comparisonDownloadsCopy;
+  const canTransfer = canDownload || (canShare && onDownload);
   const downloadButton = canDownload && (
     <Button
       size={actionSize}
@@ -2063,7 +2064,7 @@ function FileRecordView({
       {t("web.files.fileView.download")}
     </Button>
   );
-  const primary = opening && (reviewing || canDownload) && (
+  const primary = opening && (reviewing || canTransfer) && (
     <Button
       size={actionSize}
       variant={phone && comparing ? "ghost" : "primary"}
@@ -2141,7 +2142,7 @@ function FileRecordView({
   }
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
-  const transferInMenu = phone && reviewing && canDownload;
+  const transferInMenu = phone && opening && reviewing && canTransfer;
   if (previews && opening && !comparing && !file.preview && doc) {
     const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
