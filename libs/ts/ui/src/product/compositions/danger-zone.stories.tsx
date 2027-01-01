@@ -326,7 +326,7 @@ function QuietZone({
                         title={`Archive ${target.name}?`}
                         description="The space becomes read-only. Running tasks stop and agents can no longer work here."
                         confirmLabel="Archive the space"
-                        cancelLabel="Keep the space open"
+                        cancelLabel="Cancel"
                         pendingLabel="Archiving"
                         defaultOpen={openDialog === "archive"}
                         onConfirm={async () => {
@@ -381,7 +381,7 @@ function DeleteSpace({
       title={`Delete ${target.name} for good?`}
       description="This happens now and cannot be undone."
       confirmLabel={`Delete ${target.name} and its data`}
-      cancelLabel={`Keep ${target.name}`}
+      cancelLabel="Cancel"
       pendingLabel="Deleting"
       trigger={trigger}
       onConfirm={onConfirm}

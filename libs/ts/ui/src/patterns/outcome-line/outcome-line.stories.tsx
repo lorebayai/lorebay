@@ -18,6 +18,7 @@ function RenameReportForm({
   const titleId = useId();
   return (
     <Card
+      data-ends-as-dialog=""
       render={
         <form
           aria-labelledby={titleId}
@@ -34,15 +35,10 @@ function RenameReportForm({
       </Field>
       {children}
       <DialogFooter>
-        <Button type="reset" variant="secondary" size="page-action">
+        <Button type="reset" variant="secondary">
           Cancel
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          size="page-action"
-          loading={loading}
-        >
+        <Button type="submit" variant="primary" loading={loading}>
           Save
         </Button>
       </DialogFooter>

@@ -327,3 +327,6 @@
   background: transparent;
   font: var(--type-body-md);
 }
+.actionSlot {
+  display: contents;
+}

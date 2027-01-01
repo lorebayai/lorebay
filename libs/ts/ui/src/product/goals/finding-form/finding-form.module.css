@@ -237,21 +237,12 @@
   opacity: 1;
 }
 
-.actions,
 .receipt {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs) var(--space-sm);
   min-inline-size: 0;
-}
-
-.form[data-variant="dialog"] .actions {
-  justify-content: flex-end;
-}
-
-.dialogButtons {
-  flex-basis: 100%;
 }
 
 .receipt[hidden] {
@@ -266,7 +257,6 @@
 
 .reasons {
   display: grid;
-  flex: 1 1 var(--finding-form-reason-width);
   gap: var(--space-border);
   color: var(--color-on-surface-muted);
 }

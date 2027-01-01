@@ -2,6 +2,11 @@
   display: grid;
   gap: var(--space-xs);
   min-inline-size: 0;
+}
+
+.well {
+  display: grid;
+  gap: var(--space-xs);
   padding: var(--space-sm) var(--space-md);
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-md);
@@ -28,20 +33,4 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  gap: var(--space-xs);
-}
-
-.root[data-phone] .actions {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.root[data-phone] .actions > button {
-  inline-size: 100%;
 }

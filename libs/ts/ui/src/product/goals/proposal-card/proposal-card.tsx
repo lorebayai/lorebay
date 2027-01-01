@@ -7,7 +7,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { Check, GitCompare } from "lucide-react";
+import { Check, Ellipsis, GitCompare } from "lucide-react";
 import {
   useEffectEvent,
   useLayoutEffect,
@@ -20,9 +20,17 @@ import { Icon } from "../../../icon";
 import { ReasonField } from "../../../patterns/reason-field";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { DialogFooter } from "../../../primitives/dialog";
 import { Field, FieldLabel } from "../../../primitives/field";
+import { IconButton } from "../../../primitives/icon-button";
 import { Input } from "../../../primitives/input";
 import { Link } from "../../../primitives/link";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
@@ -159,9 +167,11 @@ function ProposalQuote({
 function ProposalHeader({
   proposal,
   state = "waiting",
+  actions,
 }: {
   proposal: GoalProposal | ProposalRedline;
   state?: StatusState<"request">;
+  actions?: ReactNode;
 }) {
   const t = useTranslations();
   const redline = "words" in proposal;
@@ -176,6 +186,7 @@ function ProposalHeader({
           who={proposal.decider}
           viewer={proposal.forViewer ? proposal.decider.trim() : undefined}
         />
+        {actions}
       </div>
       <h3 className={styles.title} data-proposal-focus="title" tabIndex={-1}>
         {redline
@@ -206,6 +217,36 @@ function ProposalHeader({
   );
 }
 
+function ProposalMenu({
+  onEdit,
+  disabled,
+}: {
+  onEdit: () => void;
+  disabled?: boolean;
+}) {
+  const t = useTranslations();
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <IconButton
+            className={styles.more}
+            icon={Ellipsis}
+            label={t("ui.goalCards.proposalCard.moreActions")}
+            data-proposal-focus="edit"
+            disabled={disabled}
+          />
+        }
+      />
+      <MenuContent align="end">
+        <MenuItem value="edit" onSelect={onEdit}>
+          {t("ui.goalCards.proposalCard.editThenApprove")}
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
 function Sentence({ proposal, variant, actions }: SentenceProps) {
   const t = useTranslations();
   const formats = useFormats();
@@ -215,8 +256,19 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
     (actions.activeRevision === proposal.revision &&
       actions.activeGoalVersion === proposal.baseVersion);
   return (
-    <Card className={styles.card} data-phone={variant === "phone" || undefined}>
-      <ProposalHeader proposal={proposal} />
+    <Card
+      className={styles.card}
+      data-phone={variant === "phone" || undefined}
+      data-ends-as-dialog=""
+    >
+      <ProposalHeader
+        proposal={proposal}
+        actions={
+          actions?.onEdit && (
+            <ProposalMenu onEdit={actions.onEdit} disabled={!active} />
+          )
+        }
+      />
       <p className={styles.sentence}>
         {t.rich("ui.goalCards.proposalCard.sentence", {
           before: proposal.change.deadline.before,
@@ -240,44 +292,30 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
           )}
         </b>
       </p>
-      <div className={styles.actions}>
-        <span inert={!actions}>
-          <Button
-            variant="primary"
-            disabled={!active}
-            onClick={
-              actions &&
-              (() => {
-                actions.onApprove(approval);
-              })
-            }
-          >
-            {t("ui.goalCards.proposalCard.approveVersion", {
-              version: String(approval.version),
-            })}
-          </Button>
-        </span>
-        {variant === "phone" && (
-          <span inert={!actions}>
-            <Button
-              variant="ghost"
-              disabled={!active}
-              onClick={actions?.onEdit}
-            >
-              {t("ui.goalCards.proposalCard.editThenApprove")}
-            </Button>
-          </span>
-        )}
-        <span inert={!actions}>
-          <Button
-            variant="ghost"
-            disabled={!active}
-            onClick={actions?.onDecline}
-          >
-            {t("ui.goalCards.proposalCard.declineEllipsis")}
-          </Button>
-        </span>
-      </div>
+      <DialogFooter data-sheet={variant === "phone" || undefined}>
+        <Button
+          inert={!actions}
+          disabled={!active}
+          onClick={actions?.onDecline}
+        >
+          {t("ui.goalCards.proposalCard.declineEllipsis")}
+        </Button>
+        <Button
+          inert={!actions}
+          variant="primary"
+          disabled={!active}
+          onClick={
+            actions &&
+            (() => {
+              actions.onApprove(approval);
+            })
+          }
+        >
+          {t("ui.goalCards.proposalCard.approveVersion", {
+            version: String(approval.version),
+          })}
+        </Button>
+      </DialogFooter>
     </Card>
   );
 }
@@ -407,20 +445,16 @@ function ProposalForm(props: FormProps) {
           }}
         />
       )}
-      <div className={styles.actions}>
-        <Button
-          type="submit"
-          variant={edit ? "primary" : "secondary"}
-          disabled={!canSubmit}
-        >
+      <DialogFooter>
+        <Button onClick={onCancel}>
+          {t("ui.goalCards.proposalCard.cancel")}
+        </Button>
+        <Button type="submit" variant="primary" disabled={!canSubmit}>
           {edit
             ? t("ui.goalCards.proposalCard.approveWithEdits", { version })
             : t("ui.goalCards.proposalCard.declineWithReason")}
         </Button>
-        <Button variant="ghost" onClick={onCancel}>
-          {t("ui.goalCards.proposalCard.cancel")}
-        </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
@@ -613,11 +647,11 @@ function FieldTable({
             })}
           </p>
         </div>
-        <div className={styles.actions}>
+        <DialogFooter>
           <Button disabled={!onDismiss} onClick={onDismiss}>
             {t("ui.goalCards.proposalCard.dismiss")}
           </Button>
-        </div>
+        </DialogFooter>
       </>
     );
   } else if (mode === "stale") {
@@ -772,7 +806,15 @@ function FieldTable({
             }}
           />
         ) : (
-          <div className={styles.actions}>
+          <DialogFooter>
+            <Button
+              data-proposal-focus="decline"
+              onClick={() => {
+                transition({ kind: "decline" }, "reason");
+              }}
+            >
+              {t("ui.goalCards.proposalCard.declineEllipsis")}
+            </Button>
             <Button
               data-proposal-focus="approve"
               variant="primary"
@@ -785,24 +827,7 @@ function FieldTable({
                 version: nextVersion,
               })}
             </Button>
-            <Button
-              data-proposal-focus="edit"
-              onClick={() => {
-                transition({ kind: "edit" }, "editor");
-              }}
-            >
-              {t("ui.goalCards.proposalCard.editThenApprove")}
-            </Button>
-            <Button
-              data-proposal-focus="decline"
-              variant="ghost"
-              onClick={() => {
-                transition({ kind: "decline" }, "reason");
-              }}
-            >
-              {t("ui.goalCards.proposalCard.declineEllipsis")}
-            </Button>
-          </div>
+          </DialogFooter>
         )}
       </>
     );
@@ -823,6 +848,7 @@ function FieldTable({
   return (
     <Card
       className={styles.card}
+      data-ends-as-dialog=""
       ref={root}
       data-stale={state === "stale" || undefined}
       onFocusCapture={() => {
@@ -836,7 +862,19 @@ function FieldTable({
           hadFocus.current = false;
       }}
     >
-      <ProposalHeader proposal={proposal} state={state} />
+      <ProposalHeader
+        proposal={proposal}
+        state={state}
+        actions={
+          (mode === "waiting" || mode === "preview") && (
+            <ProposalMenu
+              onEdit={() => {
+                transition({ kind: "edit" }, "editor");
+              }}
+            />
+          )
+        }
+      />
       {content}
       <VisuallyHidden role="status">{announcementText}</VisuallyHidden>
     </Card>

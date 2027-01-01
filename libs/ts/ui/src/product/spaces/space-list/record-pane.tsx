@@ -282,10 +282,7 @@ export function Modal({
     </div>
   );
   const footer = action && (
-    <DialogFooter
-      className={css.actions}
-      data-phone-actions={phone || undefined}
-    >
+    <DialogFooter data-sheet={phone || undefined}>
       {orderFooterActions(action, phone)}
     </DialogFooter>
   );

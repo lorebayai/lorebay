@@ -274,17 +274,12 @@ export function AddPeople({
       scrollBody
       action={
         <>
-          <Button
-            variant="ghost"
-            size={phone ? "touch" : "lg"}
-            onClick={onClose}
-          >
+          <Button onClick={onClose}>
             {t("web.spaceManage.addPeople.cancel")}
           </Button>
           {actionsTaken === 0 && (
             <Button
               variant="primary"
-              size={phone ? "touch" : "lg"}
               type="submit"
               form={form}
               disabled={!canAdd}
@@ -292,7 +287,11 @@ export function AddPeople({
               {t("web.spaceManage.addPeople.add")}
             </Button>
           )}
-          <span ref={setActionSlot} className={css.actionSlot} />
+          <span
+            ref={setActionSlot}
+            className={css.actionSlot}
+            data-dialog-submit={actionsTaken > 0 ? "" : undefined}
+          />
         </>
       }
     >
