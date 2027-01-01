@@ -6,7 +6,6 @@
     "backToSpace": "Back to {name}",
     "close": "Close",
     "request": "Request",
-    "requestWithId": "Request {id}",
     "declineOutcome": "{verb, select, Dismissed {Dismissed} other {Declined}} · {reason}"
   }
 }
