@@ -76,32 +76,33 @@ async fn checkpoint_records_used_results_in_input_order() {
         let agent = &fixture.agent;
         let state = &fixture.state;
         let parent = goal_parent(state, agent, "Review the work").await;
-        let adopted = goal_parent(state, agent, "Check the delivery").await;
+        let delivery = finish_planned_task(state, agent, &parent, "Check the delivery").await;
         let planned = finish_planned_task(state, agent, &parent, "Prepare notes").await;
-        adopt_checkpoint_source(fixture, &goal, &adopted).await?;
-        claim_and_finish_task(state, agent, &adopted, "Delivery checked").await;
         let checkpoint = checkpoint_uses(
             fixture,
             &parent,
             vec![
-                used_version(&adopted.key),
+                used_version(&delivery.key),
                 used_version(&planned.key),
-                used_version(adopted.task_id.expose()),
+                used_version(delivery.task_id.expose()),
             ],
         )
         .await?;
-        let adopted_id = finished_result_id(fixture, &adopted.key).await?;
+        let delivery_id = finished_result_id(fixture, &delivery.key).await?;
         let planned_id = finished_result_id(fixture, &planned.key).await?;
         let metadata = checkpoint_metadata(fixture, &checkpoint).await?;
         assert_eq!(metadata["goal_id"], json!(goal.id));
-        assert_eq!(metadata["used_result_ids"], json!([adopted_id, planned_id]));
-        let again = checkpoint_uses(fixture, &parent, vec![used_version(&adopted.key)]).await?;
+        assert_eq!(
+            metadata["used_result_ids"],
+            json!([delivery_id, planned_id])
+        );
+        let again = checkpoint_uses(fixture, &parent, vec![used_version(&delivery.key)]).await?;
         assert_eq!(
             checkpoint_metadata(fixture, &again).await?["used_result_ids"],
-            json!([adopted_id])
+            json!([delivery_id])
         );
         let results =
-            read_task_results(state, &fixture.person, SPACE, &adopted.key, page()).await?;
+            read_task_results(state, &fixture.person, SPACE, &delivery.key, page()).await?;
         assert_eq!(
             results.items[0]
                 .used_by
@@ -109,6 +110,48 @@ async fn checkpoint_records_used_results_in_input_order() {
                 .map(|agent| agent.id.clone()),
             agent.agent_id().map(|id| id.to_string())
         );
+        Ok(())
+    }
+    with_sqlite(async |fixture, _| verify(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| verify(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn checkpoint_refuses_result_from_adopted_task_without_planner() {
+    async fn verify(fixture: &Fixture) -> anyhow::Result<()> {
+        fixture.space().await;
+        let goal = checkpoint_goal(fixture).await?;
+        let state = &fixture.state;
+        let agent = &fixture.agent;
+        let parent = goal_parent(state, agent, "Review the work").await;
+        let source = goal_parent(state, agent, "Check the delivery").await;
+        let pursuit = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: &goal.key,
+        };
+        state
+            .run_write(async |write| pursue_goal(write, agent, pursuit).await)
+            .await?;
+        let revision = NewPlanRevision {
+            reason: "Add the delivery check".into(),
+            items: vec![NewPlanItem {
+                task: Some(source.key.clone()),
+                brief: Some("Check the delivered notes.".into()),
+                ..NewPlanItem::default()
+            }],
+            ..NewPlanRevision::default()
+        };
+        state
+            .run_write(async |write| revise_plan(write, agent, pursuit, revision).await)
+            .await?;
+        claim_and_finish_task(state, agent, &source, "Delivery checked").await;
+        let refused = checkpoint_uses(
+            fixture,
+            &parent,
+            vec![used_version(source.task_id.expose())],
+        )
+        .await;
+        assert_use_refused(refused, "used.0.task");
         Ok(())
     }
     with_sqlite(async |fixture, _| verify(fixture).await.unwrap()).await;
@@ -214,35 +257,6 @@ async fn checkpoint_goal(fixture: &Fixture) -> Result<Goal, GoalError> {
         .state
         .run_write(async |write| set_goal(write, &fixture.person, SPACE, goal_input()).await)
         .await
-}
-
-async fn adopt_checkpoint_source(
-    fixture: &Fixture,
-    goal: &Goal,
-    task: &CreatedTask,
-) -> Result<(), GoalError> {
-    let target = PursuitTarget {
-        path_space: Some(SPACE),
-        goal_id: &goal.key,
-    };
-    fixture
-        .state
-        .run_write(async |write| pursue_goal(write, &fixture.agent, target).await)
-        .await?;
-    let new = NewPlanRevision {
-        reason: "Add the delivery check".into(),
-        items: vec![NewPlanItem {
-            task: Some(task.key.clone()),
-            brief: Some("Check the delivered notes.".into()),
-            ..NewPlanItem::default()
-        }],
-        ..NewPlanRevision::default()
-    };
-    fixture
-        .state
-        .run_write(async |write| revise_plan(write, &fixture.agent, target, new).await)
-        .await?;
-    Ok(())
 }
 
 async fn checkpoint_uses(

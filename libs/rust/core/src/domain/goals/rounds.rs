@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, Set};
 use serde_json::json;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::change::{draft, goal_key, require_state};
@@ -59,10 +60,13 @@ impl PursuerAction {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(in crate::domain) struct UsedResults {
     count: usize,
+    #[builder(default)]
     pub result_ids: Vec<Uuid>,
+    #[builder(default)]
     pub task_ids: Vec<Uuid>,
 }
 
@@ -488,7 +492,6 @@ pub(in crate::domain) async fn validate_used_results(
     let locked: HashMap<_, _> = locked.iter().map(|task| (task.id, task)).collect();
     let plans = GoalPlanItemRepository::builder().connection(tx).build();
     let held = plans.tasks_held_in_goal(row.id, &ids).await?;
-    let adopted = checkpoint_plan_agents(&plans, row.id, locked.values().copied(), planner).await?;
     let results: HashMap<_, _> = TaskResultRepository::builder()
         .connection(tx)
         .build()
@@ -497,10 +500,7 @@ pub(in crate::domain) async fn validate_used_results(
         .into_iter()
         .map(|result| ((result.task_id, result.version), result.id))
         .collect();
-    let mut chosen = UsedResults {
-        count: used.len(),
-        ..UsedResults::default()
-    };
+    let mut chosen = UsedResults::builder().count(used.len()).build();
     let mut seen = HashSet::new();
     let mut seen_tasks = HashSet::new();
     let goal = (row.id, goal_key(row));
@@ -511,16 +511,13 @@ pub(in crate::domain) async fn validate_used_results(
             None => return Err(GoalError::NotFound),
         };
         let in_plan = task.planner_person_id.is_some() || held.contains(&task.id);
-        let planned_by = task
-            .planner_agent_id
-            .or_else(|| adopted.get(&task.id).copied());
         let result_id = check_used_item(
             (goal.0, &goal.1),
             (idx, item),
             (
                 task,
                 in_plan,
-                planner.is_none_or(|agent| planned_by == Some(agent)),
+                planner.is_none_or(|agent| task.planner_agent_id == Some(agent)),
             ),
             &results,
         )?;
@@ -532,22 +529,6 @@ pub(in crate::domain) async fn validate_used_results(
         }
     }
     Ok(chosen)
-}
-
-async fn checkpoint_plan_agents<'a>(
-    plans: &GoalPlanItemRepository<'_, DatabaseTransaction>,
-    goal: Uuid,
-    tasks: impl Iterator<Item = &'a space_task::Model>,
-    planner: Option<Uuid>,
-) -> Result<HashMap<Uuid, Uuid>, GoalError> {
-    if planner.is_none() {
-        return Ok(HashMap::new());
-    }
-    let adopted: Vec<_> = tasks
-        .filter(|task| task.planner_agent_id.is_none())
-        .map(|task| task.id)
-        .collect();
-    Ok(plans.earliest_plan_agents(goal, &adopted).await?)
 }
 
 fn check_used_item(

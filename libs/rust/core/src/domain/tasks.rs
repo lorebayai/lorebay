@@ -51,7 +51,7 @@ use super::task_access::{
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_holds::sponsor_can_write;
-use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
+use super::task_leases::{check_live_claim, task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
@@ -1204,10 +1204,10 @@ pub async fn add_checkpoint(
         let ids: Vec<_> = goal.into_iter().map(|row| row.id).collect();
         hold_after_close(write, &ids).await?;
     }
-    super::task_leases::renew(write, caller, &mut task).await?;
     let uses = if input.used.is_empty() {
         UsedResults::default()
     } else {
+        check_live_claim(write, caller, &mut task).await?;
         let goal = goal.ok_or_else(|| GoalError::Validation {
             field: "used".into(),
             detail: message!(
@@ -1228,6 +1228,7 @@ pub async fn add_checkpoint(
             error => error.into(),
         })?
     };
+    super::task_leases::renew(write, caller, &mut task).await?;
     save_checkpoint(write, caller, task, goal, (input, uses, agent_id)).await
 }
 

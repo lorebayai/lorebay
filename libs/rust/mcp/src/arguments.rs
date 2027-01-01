@@ -52,7 +52,8 @@ pub(crate) struct Arguments {
     pages: PageSizes,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoundUsedArguments {
     task_id: String,
