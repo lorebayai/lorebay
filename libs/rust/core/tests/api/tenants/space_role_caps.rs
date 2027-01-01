@@ -309,7 +309,29 @@ async fn assert_reader_preview(fixture: &Fixture, task_key: &str) -> anyhow::Res
         .context("Review agent")?;
     assert_eq!(hidden["canceled_tasks"], json!([]));
     assert_eq!(hidden["tasks_canceled"], 1);
-    assert_reader_mismatch(fixture, &reader, preview.confirmation.clone()).await
+    assert_reader_mismatch(fixture, &reader, reader_confirmation).await
+}
+
+async fn cap_with_reader(
+    fixture: &Fixture,
+    caller: Option<&Caller>,
+    confirm: RemovalConfirmation,
+) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &fixture.person.person_id,
+                caller,
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
+                confirm,
+            )
+            .await
+        })
+        .await
 }
 
 async fn assert_reader_mismatch(
@@ -317,34 +339,23 @@ async fn assert_reader_mismatch(
     reader: &Caller,
     reader_confirmation: String,
 ) -> anyhow::Result<()> {
-    let cap_with = |caller: Option<&Caller>, confirm| async move {
-        fixture
-            .state
-            .run_write(async |write| {
-                change_space_role_cap(
-                    write,
-                    &fixture.person.tenant_id,
-                    TenantKind::Org,
-                    &fixture.person.person_id,
-                    caller,
-                    SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
-                    confirm,
-                )
-                .await
-            })
-            .await
-    };
-    let mismatched_none = cap_with(None, RemovalConfirmation::Confirmed(reader_confirmation)).await;
+    let mismatched_none = cap_with_reader(
+        fixture,
+        None,
+        RemovalConfirmation::Confirmed(reader_confirmation),
+    )
+    .await;
     assert!(
         matches!(mismatched_none, Err(SpaceRoleCapError::PreviewChanged(_))),
         "confirming a reader preview without the reader must refuse: {mismatched_none:?}"
     );
     let Err(SpaceRoleCapError::Preview(none_preview)) =
-        cap_with(None, RemovalConfirmation::Preview).await
+        cap_with_reader(fixture, None, RemovalConfirmation::Preview).await
     else {
         anyhow::bail!("expected a cap preview without reader");
     };
-    let mismatched_reader = cap_with(
+    let mismatched_reader = cap_with_reader(
+        fixture,
         Some(reader),
         RemovalConfirmation::Confirmed(none_preview.confirmation),
     )
