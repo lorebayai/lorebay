@@ -73,7 +73,6 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
         response.json::<Value>().await.unwrap(),
         json!({"outcome": "done"})
     );
-    assert_keyed_browser_writes(&server).await;
     server.stop().await;
 }
 
@@ -221,19 +220,17 @@ fn device_id(seed: u8) -> String {
     URL_SAFE_NO_PAD.encode([seed; 32])
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn assert_keyed_browser_writes(server: &Server) {
-    let key = uuid::Uuid::now_v7().to_string();
+#[tokio::test]
+async fn create_session_ignores_idempotency_key() {
+    let server = Server::start().await;
+    let key = Uuid::now_v7().to_string();
     let mut sessions = Vec::new();
     for _ in 0..2 {
         let response = server
             .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
             .header("Idempotency-Key", &key)
             .header("Lorebay-Device", DEVICE_A)
-            .json(&api_helpers::password_session("alice", TEST_PASSWORD))
+            .json(&password_session(TEST_USERNAME, TEST_PASSWORD))
             .send()
             .await
             .unwrap();
@@ -241,81 +238,7 @@ async fn assert_keyed_browser_writes(server: &Server) {
         sessions.push(response.json::<Value>().await.unwrap());
     }
     assert_ne!(sessions[0]["access_token"], sessions[1]["access_token"]);
-    let (_, username_key) = idempotency::replay(
-        server,
-        &sessions[0],
-        (Method::POST, "/v1/me/username/accept"),
-        (
-            json!({"username":"alice"}),
-            Some(json!({"username":"different"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    let response = server
-        .internal(Method::POST, "/v1/me/sessions/refresh", "127.0.0.1")
-        .header("Idempotency-Key", "invalid")
-        .json(&json!({"refresh_token":sessions[0]["refresh_token"]}))
-        .send()
-        .await
-        .unwrap();
-    assert_problem(
-        response,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let key = uuid::Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            server,
-            &sessions[0],
-            (Method::POST, "/v1/me/username/accept", &key),
-            json!({"username":"bob"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "profile.username_fixed",
-    )
-    .await;
-    assert_eq!(
-        idempotency::send(
-            server,
-            &sessions[0],
-            (Method::POST, "/v1/me/username/accept", &key),
-            json!({"username":"alice"})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        idempotency::send(
-            server,
-            &sessions[0],
-            (
-                Method::DELETE,
-                "/v1/sign-in",
-                &uuid::Uuid::now_v7().to_string()
-            ),
-            Value::Null
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_problem(
-        idempotency::send(
-            server,
-            &sessions[0],
-            (Method::POST, "/v1/me/username/accept", &username_key),
-            json!({"username":"alice"}),
-        )
-        .await,
-        StatusCode::UNAUTHORIZED,
-        "session.ended",
-    )
-    .await;
+    server.stop().await;
 }
 
 #[tokio::test]

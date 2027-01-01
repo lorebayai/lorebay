@@ -64,11 +64,7 @@ async fn read_task_result_keeps_structured_provenance_and_deliverables() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "scenario verifies membership filtering and result history pagination"
-)]
-async fn read_task_results_checks_membership_and_history_queries() {
+async fn read_task_results_checks_membership() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared results").await;
     finish_done(
@@ -90,42 +86,27 @@ async fn read_task_results_checks_membership_and_history_queries() {
     .await;
     space_member(&server, &person, Method::POST, "viewer").await;
     join_agent_in_space(&server, &bob, &viewer, server.space_id(), "Reader").await;
-    for caller in [&bob, &viewer] {
-        let history = list_page(&server, caller, &path, &[("include_results", "true")]).await;
-        assert_eq!(
-            history["results"]["items"][0]["result"],
-            json!({
-                "headline":"Shared",
-                "deliverables":[],
-                "decisions":[],
-                "verified":[],
-                "open":[],
-                "next":"Shared next",
-                "confidence":null,
-                "empty_sections":["deliverables","decisions","verified","open","confidence"]
-            })
-        );
-    }
-    let task = call(
+    let mcp = call(
         &server,
         &viewer,
         "get_task",
-        json!({
-            "task_id":task["task_id"],"include_results":true
-        }),
+        json!({"task_id":task["task_id"],"include_results":true}),
     )
     .await;
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
+    assert_eq!(
+        web["items"][0]["result"],
+        json!({"headline":"Shared","deliverables":[],"decisions":[],"verified":[],"open":[],"next":"Shared next","confidence":null,"empty_sections":["deliverables","decisions","verified","open","confidence"]})
+    );
     let mut expected = without_marks(web["items"].clone());
     for item in expected.as_array_mut().unwrap() {
         item["agent_name"] = json!("alice's Research agent");
     }
     assert_eq!(
-        (&task["results"]["items"], &task["results"]["next_cursor"]),
+        (&mcp["results"]["items"], &mcp["results"]["next_cursor"]),
         (&expected, &web["next_cursor"])
     );
-    check_history_queries(&server, &viewer).await;
     space_member(&server, &person, Method::DELETE, "").await;
     assert_problem(
         request(&server, &viewer, Method::GET, &results, Value::Null).await,
@@ -133,6 +114,44 @@ async fn read_task_results_checks_membership_and_history_queries() {
         "space.sponsor_removed",
     )
     .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn read_task_results_refuses_invalid_history_queries() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Shared results").await;
+    let task_id = task["task_id"].clone();
+    for query in [
+        "include_results=true&include_outline=true",
+        "include_results=true&cursor=invalid",
+        "include_results=true&limit=0",
+    ] {
+        assert_problem(
+            request(
+                &server,
+                &agent,
+                Method::GET,
+                &format!("{}/{}?{query}", tasks_path(), task_key(1)),
+                Value::Null,
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    for mut args in [
+        json!({"include_results":true,"include_outline":true}),
+        json!({"include_results":true,"cursor":"invalid"}),
+        json!({"include_results":true,"limit":0}),
+    ] {
+        args["task_id"] = task_id.clone();
+        assert_eq!(
+            call_error(&server, &agent, "get_task", args).await["code"],
+            "validation.failed"
+        );
+    }
     server.stop().await;
 }
 
@@ -170,41 +189,6 @@ async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -
     assert_task_space(server, agent, &changed).await;
     assert_eq!(changed["task_id"], task["task_id"]);
     changed
-}
-
-async fn check_history_queries(server: &Server, agent: &Value) {
-    let task_id = read(server, agent, &task_key(1)).await["task_id"].clone();
-    for query in [
-        "include_results=true&include_outline=true",
-        "include_results=true&cursor=invalid",
-        "include_results=true&limit=0",
-    ] {
-        assert_problem(
-            request(
-                server,
-                agent,
-                Method::GET,
-                &format!("{}/{}?{query}", tasks_path(), task_key(1)),
-                Value::Null,
-            )
-            .await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    for arguments in [
-        json!({"include_results":true,"include_outline":true}),
-        json!({"include_results":true,"cursor":"invalid"}),
-        json!({"include_results":true,"limit":0}),
-    ] {
-        let mut arguments = arguments;
-        arguments["task_id"] = task_id.clone();
-        assert_eq!(
-            call_error(server, agent, "get_task", arguments).await["code"],
-            "validation.failed"
-        );
-    }
 }
 
 #[tokio::test]

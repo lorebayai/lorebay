@@ -227,11 +227,7 @@ async fn pending_join_survives_demotion(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pending admission cancellation checks membership and replay"
-)]
-async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()> {
+async fn setup_pending_join(fixture: &Fixture, original: &Caller) -> Result<(Caller, String)> {
     let sponsor = Caller {
         person_id: Uuid::now_v7().to_string(),
         agent: None,
@@ -264,13 +260,18 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
             id: Uuid::now_v7().to_string(),
             name: "Canceled join".into(),
         }),
-        ..sponsor.clone()
+        ..sponsor
     };
     fixture.join_agent(&caller, SPACE).await;
     let admission = read_agent_admissions(&fixture.state, &fixture.person, caller.agent()?)
         .await?
         .remove(0);
     let id = admission.request.context("pending request")?;
+    Ok((caller, id))
+}
+
+async fn withdraw_pending_join(fixture: &Fixture, original: &Caller) -> Result<()> {
+    let (caller, id) = setup_pending_join(fixture, original).await?;
     assert_join_hidden(fixture, &caller, &id).await;
     assert!(
         read_person_request_after_withdrawal(&fixture.state, &caller, &id)
@@ -278,18 +279,16 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
             .is_err()
     );
     let withdraw = async |proposal| {
+        let target = PersonRequestTarget::Id(&id);
         fixture
             .state
-            .run_write(async |write| {
-                withdraw_person_request(write, &caller, PersonRequestTarget::Id(&id), proposal)
-                    .await
-            })
+            .run_write(async |w| withdraw_person_request(w, &caller, target, proposal).await)
             .await
     };
     assert!(
         withdraw(Some("not-a-proposal"))
             .await
-            .is_err_and(|error| error.code() == "validation.failed")
+            .is_err_and(|e| e.code() == "validation.failed")
     );
     let first = withdraw(None).await?;
     let repeated = withdraw(None).await?;
@@ -297,29 +296,29 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
         serde_json::to_value(&first)?,
         serde_json::to_value(repeated)?
     );
-    assert_eq!(first.details.status, PersonRequestStatus::Withdrawn);
+    let admission = read_agent_admissions(&fixture.state, &fixture.person, caller.agent()?)
+        .await?
+        .remove(0);
+    let reread = read_person_request_after_withdrawal(&fixture.state, &caller, &id).await?;
     assert_eq!(
-        first
-            .details
-            .agent_join
-            .as_ref()
-            .context("join admission")?
-            .state,
-        "removed"
-    );
-    assert_eq!(
-        read_agent_admissions(&fixture.state, &fixture.person, caller.agent()?)
-            .await?
-            .remove(0)
-            .state,
-        "removed"
-    );
-    assert_eq!(
-        read_person_request_after_withdrawal(&fixture.state, &caller, &id)
-            .await?
-            .details
-            .status,
-        PersonRequestStatus::Withdrawn
+        (
+            first.details.status,
+            first
+                .details
+                .agent_join
+                .as_ref()
+                .context("join admission")?
+                .state
+                .as_str(),
+            admission.state.as_str(),
+            reread.details.status
+        ),
+        (
+            PersonRequestStatus::Withdrawn,
+            "removed",
+            "removed",
+            PersonRequestStatus::Withdrawn
+        )
     );
     assert_join_hidden(fixture, &caller, &id).await;
     authorize_repeat(
@@ -329,17 +328,43 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
         CallTarget::Object(TargetKind::Request, &id),
     )
     .await?;
+    Ok(())
+}
+
+async fn withdrawn_join_refuses_decision_and_removal(
+    fixture: &Fixture,
+    original: &Caller,
+) -> Result<()> {
+    let (caller, id) = setup_pending_join(fixture, original).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            withdraw_person_request(write, &caller, PersonRequestTarget::Id(&id), None).await
+        })
+        .await?;
+    assert!(matches!(
+        decide_agent_join(&fixture.state, &fixture.person, &id, true).await,
+        Err(lorebay_core::AgentMembershipError::Withdrawn(_))
+    ));
     helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "canceler")
         .await?;
     assert!(
-        withdraw(None)
+        fixture
+            .state
+            .run_write(async |write| withdraw_person_request(
+                write,
+                &caller,
+                PersonRequestTarget::Id(&id),
+                None
+            )
+            .await)
             .await
-            .is_err_and(|error| matches!(error, lorebay_core::PersonRequestError::NotFound))
+            .is_err_and(|e| matches!(e, lorebay_core::PersonRequestError::NotFound))
     );
     assert!(
         read_person_request_after_withdrawal(&fixture.state, &caller, &id)
             .await
-            .is_err_and(|error| matches!(error, lorebay_core::PersonRequestError::NotFound))
+            .is_err_and(|e| matches!(e, lorebay_core::PersonRequestError::NotFound))
     );
     assert!(
         authorize_repeat(
@@ -351,10 +376,6 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
         .await
         .is_err()
     );
-    assert!(matches!(
-        decide_agent_join(&fixture.state, &fixture.person, &id, true).await,
-        Err(lorebay_core::AgentMembershipError::Withdrawn(_))
-    ));
     Ok(())
 }
 
@@ -688,10 +709,16 @@ async fn run_pending_demotion(fixture: &Fixture) -> Result<()> {
     pending_join_survives_demotion(fixture, &demotion).await
 }
 
-async fn run_cancel_pending_join(fixture: &Fixture) -> Result<()> {
+async fn run_withdraw_pending_join(fixture: &Fixture) -> Result<()> {
     fixture.space().await;
     require_join_approval(fixture).await?;
-    cancel_pending_join(fixture, &fixture.agent).await
+    withdraw_pending_join(fixture, &fixture.agent).await
+}
+
+async fn run_withdrawn_join_refusals(fixture: &Fixture) -> Result<()> {
+    fixture.space().await;
+    require_join_approval(fixture).await?;
+    withdrawn_join_refuses_decision_and_removal(fixture, &fixture.agent).await
 }
 
 async fn run_removed_join_requests_refuse_access(fixture: &Fixture) -> Result<()> {
@@ -737,8 +764,15 @@ async fn assert_latest_departure(fixture: &Fixture) -> Result<()> {
 
 #[tokio::test]
 async fn withdraw_pending_agent_join_hides_request_and_removes_admission() {
-    super::with_postgres(async |fixture| run_cancel_pending_join(fixture).await.unwrap()).await;
-    super::with_sqlite(async |fixture, _| run_cancel_pending_join(fixture).await.unwrap()).await;
+    super::with_postgres(async |fixture| run_withdraw_pending_join(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| run_withdraw_pending_join(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn withdrawn_agent_join_refuses_decision_and_removal_hides_request() {
+    super::with_postgres(async |fixture| run_withdrawn_join_refusals(fixture).await.unwrap()).await;
+    super::with_sqlite(async |fixture, _| run_withdrawn_join_refusals(fixture).await.unwrap())
+        .await;
 }
 
 #[tokio::test]
