@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::TaskTextError;
 use super::agent_members::AgentMembershipError;
+use super::decision_notifications::request_access;
 use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -96,6 +97,27 @@ pub struct AgentDepartureKey {
     // Stored removal facts name work by space and key alone.
     #[serde(skip)]
     pub id: String,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DepartureRequestName {
+    pub id: String,
+    pub title: String,
+    pub space_id: Option<String>,
+    pub key: Option<String>,
+}
+
+pub(crate) fn departure_request_name(row: &space_person_request::Model) -> DepartureRequestName {
+    let key = row
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let title = super::request_notifications::request_row_words(row).unwrap_or_default();
+    DepartureRequestName {
+        id: row.id.to_string(),
+        title,
+        space_id: row.space_id.map(|id| id.to_string()),
+        key,
+    }
 }
 
 impl AgentDeparture {
@@ -3331,7 +3353,7 @@ async fn archive_goals(
     Ok((frozen, goals))
 }
 
-async fn readable_work_spaces(
+pub(crate) async fn readable_work_spaces(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -3504,9 +3526,11 @@ pub(crate) struct SponsoredDeparturePreview {
 pub(crate) async fn preview_org_sponsored_agent_departures(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
-    (tenant, person, viewer): (&str, &str, &str),
+    caller: &Caller,
+    person: &str,
     (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<SponsoredDeparturePreview> {
+    let tenant = &caller.tenant_id;
     let members = sponsored_members(transaction, tenant, person, None).await?;
     let mut previews = agent_removal_previews(&members);
     let agents: Vec<_> = members
@@ -3528,22 +3552,12 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     .await?;
     rows.requests.retain(|row| Some(row.id) != approval);
     let tasks = departure_task_agents(&rows, &agents);
-    let visible = sponsored_visible_spaces(transaction, &rows, viewer).await?;
+    let visible = sponsored_visible_spaces(transaction, &rows, caller.person_id()).await?;
     let mut preview = SponsoredDeparturePreview {
         ended_members: rows.members.iter().map(|row| row.id).collect(),
         ..Default::default()
     };
-    for task in &rows.tasks {
-        let returned = rows.returns(task);
-        if !visible.contains(&task.space_id) {
-            preview.private_spaces.insert(task.space_id);
-            preview.private_work.tasks_canceled += u64::from(!returned);
-            preview.private_work.planned_tasks_returned += u64::from(returned);
-        } else if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
-            preview.tasks_canceled += u64::from(!returned);
-            preview.planned_tasks_returned += u64::from(returned);
-        }
-    }
+    count_sponsored_tasks(&rows, &mut preview, &mut previews, &tasks, &visible);
     count_sponsored_releases(&rows, (&mut preview, &mut previews), &visible);
     let approvals = withdrawal_approvals(transaction, &rows).await?;
     preview.withdrawn = sponsored_withdrawals(
@@ -3561,8 +3575,56 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         (&tasks, &approvals),
         &visible,
     );
+    let visible: Vec<_> = visible.into_iter().collect();
+    let readable = readable_work_spaces(state, transaction, caller, &visible).await?;
+    let outside = request_access(transaction, caller, state.caller_policy(), &rows.host_joins).await?;
     preview.agents = previews.into_values().collect();
+    filter_sponsored_names(&mut preview.agents, &readable, &outside);
     Ok(preview)
+}
+
+fn filter_sponsored_names(
+    agents: &mut [crate::AgentRemovalPreview],
+    (tasks, requests, goals): &(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>),
+    outside: &HashSet<Uuid>,
+) {
+    for agent in agents {
+        agent.canceled_tasks.retain(|item| tasks.contains(&item.space_id));
+        agent.returned_tasks.retain(|item| tasks.contains(&item.space_id));
+        agent.released_goals.retain(|item| goals.contains(&item.space_id));
+        agent.withdrawn_requests.retain(|item| requests.contains(&item.space_id));
+        agent.outside_withdrawn_requests.retain(|item| Uuid::parse_str(&item.id).is_ok_and(|id| outside.contains(&id)));
+        agent.canceled_tasks.sort();
+        agent.returned_tasks.sort();
+        agent.released_goals.sort();
+        agent.withdrawn_requests.sort();
+        agent.outside_withdrawn_requests.sort();
+    }
+}
+
+fn count_sponsored_tasks(
+    rows: &DepartureRows,
+    preview: &mut SponsoredDeparturePreview,
+    agents: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    tasks: &BTreeMap<Uuid, Uuid>,
+    visible: &BTreeSet<Uuid>,
+) {
+    for task in &rows.tasks {
+        let returned = rows.returns(task);
+        if !visible.contains(&task.space_id) {
+            preview.private_spaces.insert(task.space_id);
+            preview.private_work.tasks_canceled += u64::from(!returned);
+            preview.private_work.planned_tasks_returned += u64::from(returned);
+        } else if let Some(agent) = tasks.get(&task.id).and_then(|id| agents.get_mut(id)) {
+            if returned {
+                agent.planned_tasks_returned += 1;
+                agent.returned_tasks.push(task_departure_key(task));
+            } else {
+                agent.tasks_canceled += 1;
+                agent.canceled_tasks.push(task_departure_key(task));
+            }
+        }
+    }
 }
 
 fn count_sponsored_releases(
@@ -3573,12 +3635,20 @@ fn count_sponsored_releases(
     ),
     visible: &BTreeSet<Uuid>,
 ) {
+    let goals: BTreeMap<_, _> = rows
+        .pursued_goals
+        .iter()
+        .map(|goal| (goal.id, goal))
+        .collect();
     for pursuit in &rows.pursuits {
         if !visible.contains(&pursuit.space_id) {
             preview.private_spaces.insert(pursuit.space_id);
             preview.private_work.goals_released += 1;
         } else if let Some(agent) = agents.get_mut(&pursuit.agent_id) {
             agent.goals_released += 1;
+            if let Some(goal) = goals.get(&pursuit.goal_id) {
+                agent.released_goals.push(goal_departure_key(goal));
+            }
         }
     }
 }
@@ -3699,6 +3769,13 @@ fn count_sponsored_withdrawals(
             .or_else(|| attachments.iter().find_map(|member| member.agent_id));
         if let Some(agent) = agent.and_then(|id| agents.get_mut(&id)) {
             agent.requests_withdrawn += 1;
+            if let Some(key) = request_departure_key(request) {
+                agent.withdrawn_requests.push(key);
+            } else if spaces.iter().all(|id| visible.contains(id)) {
+                agent
+                    .outside_withdrawn_requests
+                    .push(departure_request_name(request));
+            }
         }
     }
 }
@@ -3720,7 +3797,9 @@ pub(super) fn agent_removal_previews(
                     goals_released: 0,
                     canceled_tasks: Vec::new(),
                     returned_tasks: Vec::new(),
+                    released_goals: Vec::new(),
                     withdrawn_requests: Vec::new(),
+                    outside_withdrawn_requests: Vec::new(),
                 },
             ))
         })

@@ -1998,8 +1998,16 @@ pub(super) async fn response_json(response: Response, expected: StatusCode) -> R
 }
 
 pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
+    cli_sign_in_named(state, username, None).await
+}
+
+pub(super) async fn cli_sign_in_named(
+    state: &AuthState,
+    username: &str,
+    name: Option<&str>,
+) -> Result<Value> {
     let session = create_browser_session(state, username).await?;
-    let code = approved_device_code(state, token(&session)?, None).await?;
+    let code = approve_device_code(state, token(&session)?, None, name).await?;
     let tokens = response_json(
         auth_request(
             state,
@@ -2240,10 +2248,17 @@ pub(super) async fn join_agent_setup(
 }
 
 pub(super) async fn pending_device_code(state: &AuthState) -> Result<(String, String)> {
+    pending_named_device_code(state, None).await
+}
+
+async fn pending_named_device_code(
+    state: &AuthState,
+    name: Option<&str>,
+) -> Result<(String, String)> {
     let codes = auth_json(
         state,
         (Method::POST, "/oauth/device"),
-        json!({ "client_id": "lorebay-cli" }),
+        json!({ "client_id": "lorebay-cli", "device_name": name }),
         None,
         StatusCode::OK,
     )
@@ -2261,7 +2276,16 @@ pub(super) async fn approved_device_code(
     bearer: &str,
     cli: Option<&str>,
 ) -> Result<String> {
-    let (path, device_code) = pending_device_code(state).await?;
+    approve_device_code(state, bearer, cli, None).await
+}
+
+async fn approve_device_code(
+    state: &AuthState,
+    bearer: &str,
+    cli: Option<&str>,
+    name: Option<&str>,
+) -> Result<String> {
+    let (path, device_code) = pending_named_device_code(state, name).await?;
     let details = response_json(
         auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?,
         StatusCode::OK,

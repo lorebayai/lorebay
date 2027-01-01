@@ -764,7 +764,6 @@ fn hand_off_kind() -> Cond {
                 .add(Expr::col(HandOff::AgentId).is_null())
                 .add(Expr::col(HandOff::SpaceId).is_null())
                 .add(Expr::col(HandOff::JoinCode).is_null())
-                .add(Expr::col(HandOff::Name).is_null())
                 .add(Expr::col(HandOff::Answer).is_null()),
         )
 }

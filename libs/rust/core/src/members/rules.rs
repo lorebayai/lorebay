@@ -162,8 +162,13 @@ pub struct AgentRemovalPreview {
     pub canceled_tasks: Vec<crate::AgentDepartureKey>,
     /// Returned tasks the preview reader may read, ordered by space and key.
     pub returned_tasks: Vec<crate::AgentDepartureKey>,
+    /// Released goals the preview reader may read, ordered by space and key.
+    #[builder(default)]
+    pub released_goals: Vec<crate::AgentDepartureKey>,
     /// Withdrawn requests the preview reader may read, ordered by space and key.
     pub withdrawn_requests: Vec<crate::AgentDepartureKey>,
+    #[builder(default)]
+    pub outside_withdrawn_requests: Vec<crate::DepartureRequestName>,
 }
 
 /// One owned goal passing to a remaining person.
@@ -1536,7 +1541,9 @@ fn agent_viewer_preview(
             goals_released: effects.released_goals,
             canceled_tasks: Vec::new(),
             returned_tasks: Vec::new(),
+            released_goals: Vec::new(),
             withdrawn_requests: Vec::new(),
+            outside_withdrawn_requests: Vec::new(),
         }],
         requests: Vec::new(),
         requests_withdrawn: 0,

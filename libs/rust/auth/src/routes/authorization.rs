@@ -1021,7 +1021,11 @@ async fn step_up_link(
         .ok_or_else(not_found_problem)?;
     Ok((
         no_store_headers(),
-        Json(serde_json::json!({"kind":"step_up_hand_off","decision":row.decision})),
+        Json(serde_json::json!({
+            "kind": "step_up_hand_off",
+            "decision": row.decision,
+            "name": row.name,
+        })),
     )
         .into_response())
 }

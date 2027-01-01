@@ -1235,7 +1235,9 @@ async fn lowered_agent_line(
         requests_withdrawn: effects.requests,
         canceled_tasks: Vec::new(),
         returned_tasks: Vec::new(),
+        released_goals: Vec::new(),
         withdrawn_requests: Vec::new(),
+        outside_withdrawn_requests: Vec::new(),
     };
     Ok(departing_agent_line(preview, ""))
 }

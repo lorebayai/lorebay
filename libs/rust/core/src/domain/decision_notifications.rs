@@ -298,7 +298,7 @@ async fn authorize_requests(
     Ok(())
 }
 
-async fn request_access(
+pub(crate) async fn request_access(
     tx: &DatabaseTransaction,
     caller: &Caller,
     policy: &dyn CallerPolicy,
