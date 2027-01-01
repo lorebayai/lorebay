@@ -969,43 +969,43 @@ pub(crate) const SETUP_LINK_PERSON_ONLY: ErrorCode = ErrorCode {
     title: "Person required",
     exit_code: 1,
 };
-const SIGN_IN_ALREADY_USED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_ALREADY_USED: ErrorCode = ErrorCode {
     code: "sign_in.already_used",
     status: 409,
     title: "Already used",
     exit_code: 1,
 };
-const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
     code: "sign_in.app_refused",
     status: 422,
     title: "App can't connect",
     exit_code: 2,
 };
-const SIGN_IN_EMAIL_UNCONFIRMED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_EMAIL_UNCONFIRMED: ErrorCode = ErrorCode {
     code: "sign_in.email_unconfirmed",
     status: 403,
     title: "Email unconfirmed",
     exit_code: 1,
 };
-const SIGN_IN_FAILED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_FAILED: ErrorCode = ErrorCode {
     code: "sign_in.failed",
     status: 401,
     title: "Sign-in failed",
     exit_code: 3,
 };
-const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
     code: "sign_in.locked",
     status: 429,
     title: "Too many tries",
     exit_code: 1,
 };
-const SIGN_IN_TOO_MANY_APP_CHECKS: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_TOO_MANY_APP_CHECKS: ErrorCode = ErrorCode {
     code: "sign_in.too_many_app_checks",
     status: 429,
     title: "Too many app checks",
     exit_code: 1,
 };
-const SIGN_IN_WRONG_ACCOUNT: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_WRONG_ACCOUNT: ErrorCode = ErrorCode {
     code: "sign_in.wrong_account",
     status: 403,
     title: "Wrong account",

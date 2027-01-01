@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use lorebay_core::CallerError;
-use lorebay_http::RequestId;
+use lorebay_http::{AUTH_UNAUTHORIZED, RequestId};
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
     SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
@@ -10,8 +10,26 @@ use opentelemetry::metrics::Counter;
 use opentelemetry::{KeyValue, global};
 use tracing::warn;
 
+use crate::domain::step_up::STEP_UP_PASSWORD_MISMATCH;
 use crate::oauth::OAuthError;
-use crate::problem::AuthProblem;
+use crate::problem::{
+    AuthProblem, BOT_CHECK_FAILED, SESSION_PROVIDER_SIGN_IN_REQUIRED, SIGN_IN_ALREADY_USED,
+    SIGN_IN_APP_REFUSED, SIGN_IN_EMAIL_UNCONFIRMED, SIGN_IN_FAILED, SIGN_IN_LOCKED,
+    SIGN_IN_TOO_MANY_APP_CHECKS, SIGN_IN_WRONG_ACCOUNT, SIGN_OUT_ONLY_BROWSER,
+};
+
+const AUTH_UNAUTHORIZED_CODE: &str = AUTH_UNAUTHORIZED.code;
+const BOT_CHECK_FAILED_CODE: &str = BOT_CHECK_FAILED.code;
+const SESSION_PROVIDER_SIGN_IN_REQUIRED_CODE: &str = SESSION_PROVIDER_SIGN_IN_REQUIRED.code;
+const SIGN_IN_ALREADY_USED_CODE: &str = SIGN_IN_ALREADY_USED.code;
+const SIGN_IN_APP_REFUSED_CODE: &str = SIGN_IN_APP_REFUSED.code;
+const SIGN_IN_EMAIL_UNCONFIRMED_CODE: &str = SIGN_IN_EMAIL_UNCONFIRMED.code;
+const SIGN_IN_FAILED_CODE: &str = SIGN_IN_FAILED.code;
+const SIGN_IN_LOCKED_CODE: &str = SIGN_IN_LOCKED.code;
+const SIGN_IN_TOO_MANY_APP_CHECKS_CODE: &str = SIGN_IN_TOO_MANY_APP_CHECKS.code;
+const SIGN_IN_WRONG_ACCOUNT_CODE: &str = SIGN_IN_WRONG_ACCOUNT.code;
+const SIGN_OUT_ONLY_BROWSER_CODE: &str = SIGN_OUT_ONLY_BROWSER.code;
+const STEP_UP_PASSWORD_MISMATCH_CODE: &str = STEP_UP_PASSWORD_MISMATCH.code;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AuthFlow {
@@ -126,19 +144,19 @@ pub(crate) fn problem_outcome(code: &str) -> Option<AuthOutcome> {
         return Some(AuthOutcome::Denied);
     }
     match code {
-        "sign_in.failed" | "step_up.password_mismatch" | "auth.unauthorized" => {
+        SIGN_IN_FAILED_CODE | STEP_UP_PASSWORD_MISMATCH_CODE | AUTH_UNAUTHORIZED_CODE => {
             Some(AuthOutcome::InvalidCredentials)
         }
-        "sign_in.locked" | "sign_in.too_many_app_checks" => Some(AuthOutcome::RateLimited),
-        "sign_in.app_refused"
-        | "sign_in.wrong_account"
-        | "sign_in.email_unconfirmed"
+        SIGN_IN_LOCKED_CODE | SIGN_IN_TOO_MANY_APP_CHECKS_CODE => Some(AuthOutcome::RateLimited),
+        SIGN_IN_APP_REFUSED_CODE
+        | SIGN_IN_WRONG_ACCOUNT_CODE
+        | SIGN_IN_EMAIL_UNCONFIRMED_CODE
         | CALLER_ACCOUNT_STOPPED_CODE
         | CALLER_ACCOUNT_DELETED_CODE
-        | "bot_check.failed"
-        | "sign_out.only_browser"
-        | "session.provider_sign_in_required" => Some(AuthOutcome::Denied),
-        "sign_in.already_used"
+        | BOT_CHECK_FAILED_CODE
+        | SIGN_OUT_ONLY_BROWSER_CODE
+        | SESSION_PROVIDER_SIGN_IN_REQUIRED_CODE => Some(AuthOutcome::Denied),
+        SIGN_IN_ALREADY_USED_CODE
         | SESSION_ENDED_CODE
         | SESSION_FRESH_SIGN_IN_REQUIRED_CODE
         | CLI_SIGN_IN_ENDED_CODE
