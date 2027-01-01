@@ -59,7 +59,7 @@ name, task, or text (see
   tasks do not accept new files.
 - **A refusal appears under the file (such as a secret found or Too big):**
   Remove any secret or reduce the file size, then try adding it again.
-- **You cannot open a saved web link:** Choose **I can't open this** on the
+- **You cannot open a saved web link:** Choose **I can’t open this** on the
   link card so the person who shared it knows you need access.
-- **Search shows Files didn't load:** Choose **Load again** to retry; your
+- **Search shows Files didn’t load:** Choose **Load again** to retry; your
   search words stay in place.
