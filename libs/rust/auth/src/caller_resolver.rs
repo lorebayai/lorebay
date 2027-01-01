@@ -48,6 +48,8 @@ use crate::notification_reads::{
 use crate::problem::agent_only;
 use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
 use crate::repository::agent::AgentRepository;
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, PERSONAL_TOKEN_METHOD, TokenVerifier,
@@ -1193,8 +1195,6 @@ async fn load_agent_admission_facts(
     agent_ids: &[Uuid],
     sign_in_id: Option<Uuid>,
 ) -> Result<HashMap<Uuid, AgentAdmissionFacts>> {
-    use crate::repository::agent_sign_in::AgentSignInRepository;
-
     if agent_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -1248,10 +1248,6 @@ async fn admission_tools_for_agents(
     tenant_id: Uuid,
     agent_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, &'static str>> {
-    use crate::repository::{
-        agent_sign_in::AgentSignInRepository, agent_sign_in_agent::AgentSignInAgentRepository,
-    };
-
     let links = AgentSignInAgentRepository::builder()
         .connection(transaction)
         .build()

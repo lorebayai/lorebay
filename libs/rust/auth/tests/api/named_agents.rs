@@ -4996,7 +4996,9 @@ async fn wait_for_agent_event(
         e.kind.as_str() == kind
             && e.refs.record.as_ref().is_some_and(|r| r.id == agent_id)
             && state.is_none_or(|(key, value)| {
-                e.metadata[key] == value || e.metadata[key]["state"] == value
+                e.metadata
+                    .get(key)
+                    .is_some_and(|item| item == value || item["state"] == value)
             })
     })
     .await?;

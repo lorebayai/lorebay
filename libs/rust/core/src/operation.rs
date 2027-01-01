@@ -4242,12 +4242,16 @@ fn is_admission_event(record: &OperationWriteRecord) -> bool {
     }
     kind == MEMBER_CHANGED
         && is_agent
-        && matches!(
-            record.operation,
-            WriteOperation::ChangeMember | WriteOperation::ApproveRequest
-        )
+        && record.operation == WriteOperation::ChangeMember
         && state_field(&record.metadata, "before") == Some("pending")
         && state_field(&record.metadata, "after") == Some("active")
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct AdmissionKey {
+    tenant_id: Uuid,
+    agent_id: Uuid,
+    sign_in_id: Option<Uuid>,
 }
 
 fn state_field<'a>(metadata: &'a BTreeMap<String, JsonValue>, key: &str) -> Option<&'a str> {
@@ -4257,7 +4261,7 @@ fn state_field<'a>(metadata: &'a BTreeMap<String, JsonValue>, key: &str) -> Opti
         .and_then(JsonValue::as_str)
 }
 
-fn admission_lookup_key(record: &OperationWriteRecord) -> Option<(Uuid, Uuid, Option<Uuid>)> {
+fn admission_lookup_key(record: &OperationWriteRecord) -> Option<AdmissionKey> {
     let WriteScope::Tenant(tenant) = &record.scope else {
         return None;
     };
@@ -4280,7 +4284,11 @@ fn admission_lookup_key(record: &OperationWriteRecord) -> Option<(Uuid, Uuid, Op
             .and_then(stored_id)
     })
     .flatten();
-    Some((tenant_id, agent_id, sign_in_id))
+    Some(AdmissionKey {
+        tenant_id,
+        agent_id,
+        sign_in_id,
+    })
 }
 
 async fn enrich_admission_events<'a>(
@@ -4289,7 +4297,7 @@ async fn enrich_admission_events<'a>(
     records: &'a [OperationWriteRecord],
 ) -> InterfaceResult<Cow<'a, [OperationWriteRecord]>> {
     let mut batches: BTreeMap<(Uuid, Option<Uuid>), BTreeSet<Uuid>> = BTreeMap::new();
-    let mut targets: Vec<(usize, (Uuid, Uuid, Option<Uuid>))> = Vec::new();
+    let mut targets: Vec<(usize, AdmissionKey)> = Vec::new();
     for (index, record) in records.iter().enumerate() {
         if !is_admission_event(record) {
             continue;
@@ -4297,20 +4305,30 @@ async fn enrich_admission_events<'a>(
         let Some(key) = admission_lookup_key(record) else {
             continue;
         };
-        batches.entry((key.0, key.2)).or_default().insert(key.1);
+        batches
+            .entry((key.tenant_id, key.sign_in_id))
+            .or_default()
+            .insert(key.agent_id);
         targets.push((index, key));
     }
     if targets.is_empty() {
         return Ok(Cow::Borrowed(records));
     }
-    let mut loaded: HashMap<(Uuid, Uuid, Option<Uuid>), AgentAdmissionFacts> = HashMap::new();
+    let mut loaded: HashMap<AdmissionKey, AgentAdmissionFacts> = HashMap::new();
     for ((tenant_id, sign_in_id), agent_ids) in batches {
         let ids: Vec<Uuid> = agent_ids.into_iter().collect();
         let facts = state
             .agent_admission_facts(transaction, tenant_id, &ids, sign_in_id)
             .await?;
         for (agent_id, fact) in facts {
-            loaded.insert((tenant_id, agent_id, sign_in_id), fact);
+            loaded.insert(
+                AdmissionKey {
+                    tenant_id,
+                    agent_id,
+                    sign_in_id,
+                },
+                fact,
+            );
         }
     }
     let mut owned = records.to_vec();
