@@ -1942,6 +1942,7 @@ async fn task_resumes_clock_order(fixture: &Fixture) -> anyhow::Result<()> {
             .await?
             .task;
     assert_eq!(inside_undo.state, lorebay_core::TaskState::Waiting);
+    assert!(inside_undo.claim.is_none());
     let deadline = backdate(fixture, id).await?;
     let lease_start = deadline + pick_clock_offset(fixture, id).await?;
     assert!(
@@ -1959,6 +1960,9 @@ async fn task_resumes_clock_order(fixture: &Fixture) -> anyhow::Result<()> {
         resumed.claim.unwrap().lapses_at,
         lease_start.timestamp_millis() + 1_800_000
     );
+    let jobs = settlement_job_with(fixture, delayed).await?;
+    resolved_request_events(fixture, id).await?;
+    jobs.stop().await;
     Ok(())
 }
 
