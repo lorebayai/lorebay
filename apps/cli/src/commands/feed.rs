@@ -313,21 +313,33 @@ async fn load_space_agents(session: &Session, space_ref: &str) -> Result<Vec<Age
         "members",
     ])?;
     let mut by_id = BTreeMap::new();
-    collect_pages(session, &path, &[("kind", "agent")], |body| {
-        for group in body["items"].as_array().into_iter().flatten() {
-            for entry in group["agents"].as_array().into_iter().flatten() {
-                let agent = &entry["agent"];
-                if let (Some(id), Some(name)) = (agent["id"].as_str(), agent["name"].as_str()) {
-                    by_id.entry(id.to_owned()).or_insert_with(|| AgentTarget {
-                        id: id.to_owned(),
-                        name: name.to_owned(),
-                    });
-                }
-            }
-        }
-    })
-    .await?;
+    for query in [
+        [("kind", "agent")].as_slice(),
+        &[("kind", "agent"), ("former", "true")],
+    ] {
+        collect_pages(session, &path, query, |body| {
+            collect_agent_targets(body, &mut by_id);
+        })
+        .await?;
+    }
     Ok(by_id.into_values().collect())
+}
+
+fn collect_agent_targets(body: &Value, by_id: &mut BTreeMap<String, AgentTarget>) {
+    for entry in body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["agents"].as_array().into_iter().flatten())
+    {
+        let agent = &entry["agent"];
+        if let (Some(id), Some(name)) = (agent["id"].as_str(), agent["name"].as_str()) {
+            by_id.entry(id.to_owned()).or_insert_with(|| AgentTarget {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+    }
 }
 
 async fn collect_pages(

@@ -108,6 +108,45 @@ async fn feed_remove_mute_unmutes_and_restores_feed_cards() {
     );
 }
 
+#[tokio::test]
+async fn feed_add_mute_resolves_former_agent_with_space() {
+    let server = Server::signed_in().await;
+    let ops = create(&server, "Ops").await;
+    server.agent("Harbor").await;
+
+    let credentials = server.credentials();
+    let members = server
+        .json(
+            Method::GET,
+            &api(&format!("/namespaces/team/spaces/{ops}/members?kind=agent")),
+            Value::Null,
+            credentials["access_token"].as_str(),
+        )
+        .await;
+    let agent_id = members["items"][0]["agents"][0]["agent"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    let removed = server
+        .run(&["agent", "remove", &agent_id, "--space", &ops, "--yes"])
+        .await;
+    assert_success(&removed);
+
+    let added = server
+        .run(&["feed", "add-mute", &agent_id, "--space", &ops, "--json"])
+        .await;
+    assert_success(&added);
+    let mute = body(&added);
+    assert_eq!(mute["target"]["kind"], "agent");
+    assert_eq!(mute["target"]["id"], agent_id);
+
+    let listed = server.run(&["feed", "mutes"]).await;
+    assert_success(&listed);
+    let table = String::from_utf8_lossy(&listed.stdout);
+    assert!(table.contains("Harbor\tagent\t"), "{table}");
+}
+
 struct FeedMuteFixture {
     goal_id: String,
     agent_id: String,
