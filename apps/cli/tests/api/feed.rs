@@ -8,23 +8,43 @@ use crate::helpers::{
 };
 
 #[tokio::test]
-async fn feed_mutes_add_list_remove_and_include_muted() {
+async fn feed_add_mute_mutes_agent_by_name_and_repeats() {
     let server = Server::signed_in().await;
-    let ops = seed_feed_mute_fixture(&server).await;
+    let _ops = create(&server, "Ops").await;
+    server.agent("Harbor").await;
 
-    let added_agent = server.run(&["feed", "add-mute", "Harbor"]).await;
-    assert_success(&added_agent);
-    assert_eq!(
-        String::from_utf8_lossy(&added_agent.stdout),
-        "Muted Harbor.\n"
-    );
+    let added = server.run(&["feed", "add-mute", "Harbor"]).await;
+    assert_success(&added);
+    assert_eq!(String::from_utf8_lossy(&added.stdout), "Muted Harbor.\n");
 
-    let repeat_agent = server.run(&["feed", "add-mute", "Harbor"]).await;
-    assert_success(&repeat_agent);
+    let repeated = server.run(&["feed", "add-mute", "Harbor"]).await;
+    assert_success(&repeated);
     assert_eq!(
-        String::from_utf8_lossy(&repeat_agent.stdout),
+        String::from_utf8_lossy(&repeated.stdout),
         "Already muted Harbor.\n"
     );
+}
+
+#[tokio::test]
+async fn feed_add_mute_resolves_goal_key_with_space() {
+    let server = Server::signed_in().await;
+    let ops = create(&server, "Ops").await;
+    let goal_id = create_goal(&server, &ops).await;
+
+    let added = server
+        .run(&["feed", "add-mute", "G-1", "--space", &ops, "--json"])
+        .await;
+    assert_success(&added);
+    let mute = body(&added);
+    assert_eq!(mute["target"]["kind"], "goal");
+    assert_eq!(mute["target"]["id"], goal_id);
+}
+
+#[tokio::test]
+async fn feed_list_include_muted_shows_muted_cards() {
+    let server = Server::signed_in().await;
+    let fixture = seed_feed_mute_fixture(&server).await;
+    mute_via_api(&server, json!({"agent": fixture.agent_id})).await;
 
     let muted_feed = server.run(&["feed", "list", "--json"]).await;
     assert_success(&muted_feed);
@@ -43,50 +63,14 @@ async fn feed_mutes_add_list_remove_and_include_muted() {
             .iter()
             .any(|card| card["record"]["key"] == "T-1")
     );
-
-    assert_goal_mute_list_and_unmute(&server, &ops).await;
 }
 
-async fn seed_feed_mute_fixture(server: &Server) -> String {
-    let ops = create(server, "Ops").await;
-    let tokens = server.agent("Harbor").await;
-    let set_goal = server
-        .run(&[
-            "goal",
-            "set",
-            "--space",
-            &ops,
-            "--title",
-            "Ship v1",
-            "--outcome",
-            "Release v1 to users",
-            "--check",
-            "Checks green",
-            "--due",
-            "2027-12-31",
-            "--json",
-        ])
-        .await;
-    assert_success(&set_goal);
-
-    let started = server
-        .json(
-            Method::POST,
-            &api(&format!("/namespaces/team/spaces/{ops}/tasks")),
-            json!({"title": "Check feed mutes"}),
-            tokens["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(started["key"], "T-1");
-    ops
-}
-
-async fn assert_goal_mute_list_and_unmute(server: &Server, ops: &str) {
-    let added_goal = server
-        .run(&["feed", "add-mute", "G-1", "--space", ops, "--json"])
-        .await;
-    assert_success(&added_goal);
-    assert_eq!(body(&added_goal)["target"]["kind"], "goal");
+#[tokio::test]
+async fn feed_mutes_lists_goal_and_agent_targets() {
+    let server = Server::signed_in().await;
+    let fixture = seed_feed_mute_fixture(&server).await;
+    mute_via_api(&server, json!({"agent": fixture.agent_id})).await;
+    mute_via_api(&server, json!({"goal": fixture.goal_id})).await;
 
     let listed_human = server.run(&["feed", "mutes"]).await;
     assert_success(&listed_human);
@@ -100,9 +84,18 @@ async fn assert_goal_mute_list_and_unmute(server: &Server, ops: &str) {
     assert_success(&listed_json);
     let mutes = list_items(&listed_json);
     assert_eq!(mutes.len(), 2);
-    let agent_mute_id = mutes[1]["id"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(mutes[0]["target"]["kind"], "goal");
+    assert_eq!(mutes[1]["target"]["kind"], "agent");
+}
 
-    let removed = server.run(&["feed", "remove-mute", &agent_mute_id]).await;
+#[tokio::test]
+async fn feed_remove_mute_unmutes_and_restores_feed_cards() {
+    let server = Server::signed_in().await;
+    let fixture = seed_feed_mute_fixture(&server).await;
+    let mute = mute_via_api(&server, json!({"agent": fixture.agent_id})).await;
+    let mute_id = mute["id"].as_str().unwrap_or_default();
+
+    let removed = server.run(&["feed", "remove-mute", mute_id]).await;
     assert_success(&removed);
     assert_eq!(String::from_utf8_lossy(&removed.stdout), "Unmuted.\n");
 
@@ -115,10 +108,82 @@ async fn assert_goal_mute_list_and_unmute(server: &Server, ops: &str) {
     );
 }
 
-#[tokio::test]
-async fn feed_surface_gating_next_flag_and_ambiguous_agent() {
-    let fake = FakeServer::start().await;
+struct FeedMuteFixture {
+    goal_id: String,
+    agent_id: String,
+}
 
+async fn seed_feed_mute_fixture(server: &Server) -> FeedMuteFixture {
+    let ops = create(server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let goal_id = create_goal(server, &ops).await;
+
+    let started = server
+        .json(
+            Method::POST,
+            &api(&format!("/namespaces/team/spaces/{ops}/tasks")),
+            json!({"title": "Check feed mutes"}),
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(started["key"], "T-1");
+
+    let credentials = server.credentials();
+    let members = server
+        .json(
+            Method::GET,
+            &api(&format!("/namespaces/team/spaces/{ops}/members?kind=agent")),
+            Value::Null,
+            credentials["access_token"].as_str(),
+        )
+        .await;
+    let agent_id = members["items"][0]["agents"][0]["agent"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    FeedMuteFixture { goal_id, agent_id }
+}
+
+async fn create_goal(server: &Server, space: &str) -> String {
+    let set_goal = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            space,
+            "--title",
+            "Ship v1",
+            "--outcome",
+            "Release v1 to users",
+            "--check",
+            "Checks green",
+            "--due",
+            "2027-12-31",
+            "--json",
+        ])
+        .await;
+    assert_success(&set_goal);
+    body(&set_goal)["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+async fn mute_via_api(server: &Server, payload: Value) -> Value {
+    let credentials = server.credentials();
+    server
+        .json(
+            Method::POST,
+            &api("/namespaces/team/feed/mutes"),
+            payload,
+            credentials["access_token"].as_str(),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn feed_help_keeps_mute_commands_when_feed_surface_is_off() {
+    let fake = FakeServer::start().await;
     let mut mutes_only = fake.credentials();
     mutes_only["surfaces"] = json!(["web_api", "mutes"]);
     fake.save_credentials(&mutes_only);
@@ -130,23 +195,34 @@ async fn feed_surface_gating_next_flag_and_ambiguous_agent() {
     assert!(stdout.contains("add-mute"));
     assert!(stdout.contains("remove-mute"));
     assert!(!stdout.contains("\n  list "));
+}
+
+#[tokio::test]
+async fn feed_list_returns_unsupported_when_feed_surface_is_off() {
+    let fake = FakeServer::start().await;
+    let mut mutes_only = fake.credentials();
+    mutes_only["surfaces"] = json!(["web_api", "mutes"]);
+    fake.save_credentials(&mutes_only);
 
     let list_unsupported = fake.run(&["feed", "list", "--json"]).await;
     assert_json_error(&list_unsupported, 7, "server.feature_unsupported");
+}
 
+#[tokio::test]
+async fn feed_mutes_returns_unsupported_when_mutes_surface_is_off() {
+    let fake = FakeServer::start().await;
     let mut feed_only = fake.credentials();
     feed_only["surfaces"] = json!(["web_api", "feed"]);
     fake.save_credentials(&feed_only);
 
     let mutes_unsupported = fake.run(&["feed", "mutes", "--json"]).await;
     assert_json_error(&mutes_unsupported, 7, "server.feature_unsupported");
+}
 
-    let mut restored = fake.credentials();
-    restored["surfaces"] = fake.default_discovery()["surfaces"].clone();
-    fake.save_credentials(&restored);
-
+#[tokio::test]
+async fn feed_list_preserves_include_muted_in_next_command() {
+    let fake = FakeServer::start().await;
     mount_next_feed(&fake).await;
-    mount_duplicate_agents(&fake).await;
 
     let page = fake
         .run(&["feed", "list", "--include-muted", "--json"])
@@ -154,6 +230,12 @@ async fn feed_surface_gating_next_flag_and_ambiguous_agent() {
     assert_success(&page);
     let next = next_command(&page).unwrap_or_default();
     assert!(next.contains("--include-muted"), "{next}");
+}
+
+#[tokio::test]
+async fn feed_add_mute_requires_space_when_agent_name_is_ambiguous() {
+    let fake = FakeServer::start().await;
+    mount_duplicate_agents(&fake).await;
 
     let ambiguous = fake.run(&["feed", "add-mute", "Harbor", "--json"]).await;
     assert_usage(&ambiguous);
