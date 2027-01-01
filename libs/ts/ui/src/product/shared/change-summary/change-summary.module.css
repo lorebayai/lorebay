@@ -78,6 +78,10 @@
   row-gap: var(--summary-agent-gap, var(--space-xs));
 }
 
+.handoff {
+  align-items: center;
+}
+
 .handoff > :last-child {
   --select-width: var(
     --summary-picker-width,
