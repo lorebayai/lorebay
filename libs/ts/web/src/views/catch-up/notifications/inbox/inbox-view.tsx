@@ -933,9 +933,10 @@ function InboxContent(projection: InboxViewProps) {
       ? (requests.find(({ id }) => id === selectedId) ??
         also.find(({ id }) => id === selectedId))
       : undefined;
+  const paneDismissed =
+    dismissedPane !== undefined && selectedId === dismissedPane;
   const queueRecord =
-    view.linkedClosed ||
-    (dismissedPane !== undefined && selectedId === dismissedPane)
+    view.linkedClosed || paneDismissed
       ? undefined
       : picked
         ? picked.request
@@ -962,7 +963,9 @@ function InboxContent(projection: InboxViewProps) {
     focused ??
     (open && addressed?.id === selectedId ? addressed : undefined);
   const activeAll =
-    !view.linkedClosed && (keptActivity || allRows.length || (phone && open))
+    !view.linkedClosed &&
+    !paneDismissed &&
+    (keptActivity || allRows.length || (phone && open))
       ? (keptActivity ?? allRows[0])
       : undefined;
   const vanished =

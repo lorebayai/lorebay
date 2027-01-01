@@ -107,7 +107,7 @@ const currencyAmount =
 
 function isCurrencyAmount(value: string): boolean {
   const match = currencyAmount.exec(
-    value.trim().replace(/^([+\u2212-])(?=\s*\p{Sc})/u, ""),
+    value.trim().replace(/^([+\u2212-])(?=\s*(?:\p{Sc}|[A-Z]{3}))/u, ""),
   );
   const before = match?.[1];
   const after = match?.[3];
@@ -527,8 +527,12 @@ export function RequestDetail({
       normalizeTitle(request.question);
   const showApprovalConsequence =
     waiting &&
+    !actionOverride &&
+    !readOnlyHint &&
+    isDecisionAllowed("Approved") &&
+    plainApproval &&
+    !request.agentJoin &&
     !request.serverActed &&
-    request.kind === "Approval" &&
     moneyValues.length > 0;
   const evidence = useRef<HTMLDivElement>(null);
   const isEndable = request.kind === "Question" || plainApproval;
@@ -563,6 +567,18 @@ export function RequestDetail({
     !notice &&
     !receipt?.action &&
     !endReason;
+  const waitingForPickup =
+    actor.type === "agent" &&
+    !request.serverActed &&
+    !request.ownAgentApproval &&
+    !outcome?.pickedUp &&
+    !receipt?.trail?.pickedUp &&
+    outcome?.verb !== "Dismissed";
+  const pickupLine = waitingForPickup && (
+    <p className={css.subdued} dir="auto">
+      {t("web.requests.requestDetail.hearsAtNextCall", { asker: shortAsker })}
+    </p>
+  );
   const nextButton = showNextButton ? (
     <Button
       variant="primary"
@@ -635,7 +651,10 @@ export function RequestDetail({
     const target = shownTarget(request.target);
     const targetHref = target && requestTargetHref(base, navigation, target);
     const answer =
-      outcome?.answer && (endVerb === "answered" || outcome.byReader === false)
+      outcome?.answer &&
+      (endVerb === "answered" ||
+        endVerb === "declined" ||
+        outcome.byReader === false)
         ? outcome.answer
         : undefined;
     const consequence =
@@ -643,13 +662,6 @@ export function RequestDetail({
       (ownOutcome
         ? t("web.requests.requestDetail.outcomeEffect", { verb: endVerb })
         : undefined);
-    const waitingForPickup =
-      ownOutcome &&
-      endVerb !== "dismissed" &&
-      actor.type === "agent" &&
-      !request.serverActed &&
-      !outcome?.pickedUp &&
-      !receipt?.trail?.pickedUp;
     const nextHint = endReason && nextWaitingTitle && (
       <p className={css.subdued} dir="auto">
         {t.rich("web.requests.requestDetail.nextWaitingTitle", {
@@ -670,7 +682,7 @@ export function RequestDetail({
       >
         {!noAccess && (
           <>
-            {endReason && request.question && (
+            {request.question && (
               <p className={css.subdued}>
                 <bdi>{request.question}</bdi>
               </p>
@@ -700,13 +712,7 @@ export function RequestDetail({
                 <bdi>{target.title}</bdi>
               </Link>
             )}
-            {waitingForPickup && (
-              <p className={css.subdued}>
-                {t("web.requests.requestDetail.hearsAtNextCall", {
-                  asker: shortAsker,
-                })}
-              </p>
-            )}
+            {ownOutcome && pickupLine}
             {file}
           </>
         )}
@@ -728,16 +734,7 @@ export function RequestDetail({
         detail={currentReceipt.detail}
         action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
-      {!closed &&
-        !notice &&
-        actor.type !== "person" &&
-        !receipt?.trail?.pickedUp && (
-          <p className={css.subdued} dir="auto">
-            {t("web.requests.requestDetail.hearsAtNextCall", {
-              asker: shortAsker,
-            })}
-          </p>
-        )}
+      {!closed && !notice && pickupLine}
       {!notice && nextButton}
     </div>
   ) : isTrueAnswer && phone && request.kind === "Question" ? (
@@ -811,16 +808,7 @@ export function RequestDetail({
             : undefined
         }
       />
-      {!held &&
-        !closed &&
-        actor.type !== "person" &&
-        !receipt?.trail?.pickedUp && (
-          <p className={css.subdued} dir="auto">
-            {t("web.requests.requestDetail.hearsAtNextCall", {
-              asker: shortAsker,
-            })}
-          </p>
-        )}
+      {!held && !closed && pickupLine}
       {nextButton}
     </div>
   ) : undefined;
@@ -1959,6 +1947,21 @@ export function RequestReference({
   const spaceHref = allowedRouteHref(base, navigation, space?.href, "space", {
     spaceId: target.spaceId,
   });
+  if (!objectKey && shown && space && shown.title === space.label) {
+    const linkHref = href ?? spaceHref;
+    return linkHref ? (
+      <RequestRef
+        space={{ label: space.label, href: linkHref }}
+        onClick={(event) => {
+          followRouteLink(event, linkHref, navigation.onNavigate);
+        }}
+      />
+    ) : (
+      <div className={css.reference}>
+        <bdi>{space.label}</bdi>
+      </div>
+    );
+  }
   if (spaceHref && space && !shown)
     return (
       <RequestRef

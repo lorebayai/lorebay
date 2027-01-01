@@ -39,7 +39,7 @@ export function RequestEnd({
       unified={!phone && !closed}
       footer={atFoot ? action : undefined}
     >
-      <div className={css.endSummary}>
+      <div className={css.endSummary} role={closed ? undefined : "status"}>
         <Heading
           ref={heading}
           data-pane-heading

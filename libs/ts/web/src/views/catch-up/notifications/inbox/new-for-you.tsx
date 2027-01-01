@@ -150,7 +150,7 @@ export function NewForYou({
           ))}
         </ul>
       )}
-      {all && view.newWorkOlder && (
+      {(all || !folded) && view.newWorkOlder && (
         <LoadMore
           state={pagingStates[view.newWorkOlder]}
           label={t("web.catchUp.moreFinished")}
