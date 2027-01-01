@@ -1423,6 +1423,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                     &fixture.agent,
                     target(&cadence),
                     lorebay_core::NewCheckpoint {
+                        used: Vec::new(),
                         spend: None,
                         headline: "Progress".to_owned().try_into().unwrap(),
                         body: None,
@@ -1884,6 +1885,7 @@ async fn assert_canceled_time(fixture: &Fixture) {
         ),
     ] {
         let content = NewCheckpoint {
+            used: Vec::new(),
             spend: None,
             headline: "Late".to_owned().try_into().unwrap(),
             body: None,

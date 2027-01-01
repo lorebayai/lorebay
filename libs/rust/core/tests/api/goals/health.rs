@@ -408,6 +408,7 @@ async fn record_task_activity(
     match activity {
         TaskActivity::Checkpoint => {
             let input = lorebay_core::NewCheckpoint {
+                used: Vec::new(),
                 headline: "Release prepared".to_owned().try_into().unwrap(),
                 body: None,
                 steps: None,

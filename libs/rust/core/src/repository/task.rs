@@ -1309,6 +1309,21 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(row)
     }
 
+    pub async fn deletion_dependents(&self, space_id: Uuid, id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        self.query()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(
+                Condition::any()
+                    .add(Column::ParentId.eq(id))
+                    .add(Column::CancelOf.eq(id)),
+            )
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<(), DbErr> {
         for column in [Column::ParentId, Column::CancelOf] {
             Entity::update_many()

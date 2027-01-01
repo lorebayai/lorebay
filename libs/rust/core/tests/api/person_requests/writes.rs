@@ -3377,6 +3377,7 @@ async fn assert_holder_writes_move_session(
     (req_1, req_2): (&str, &str),
 ) -> anyhow::Result<CreatedTask> {
     let checkpoint = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: "Moved to sess-1".to_owned().try_into()?,
         body: None,

@@ -20,7 +20,7 @@ mod plans;
 mod proposed_changes;
 mod proposing;
 mod pursuit;
-mod rounds;
+pub(crate) mod rounds;
 mod spend;
 mod sponsor_questions;
 mod standing;

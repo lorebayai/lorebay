@@ -39,8 +39,9 @@ use lorebay_core::{
     get_space_join_prompt_for_tool, goals_to_file_under, list_namespace_tasks, list_task_groups,
     plan_task, read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, resolve_result_passages, resolve_verified_item_id,
-    return_task as core_return_task, review_task, take_over_task, verify_task,
+    record_task_opening_if_needed, resolve_checkpoint_sources, resolve_result_passages,
+    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
+    verify_task,
 };
 use lorebay_core::{
     ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
@@ -71,6 +72,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
+use crate::goals::rounds::RoundUsedRequest;
 use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
 use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
@@ -178,6 +180,10 @@ pub(crate) struct AddCheckpointRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     result: Option<TaskResultRequest>,
+    /// Submitted result versions from tasks the caller planned under this task's goal.
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    used: Vec<RoundUsedRequest>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -1468,6 +1474,10 @@ pub(crate) struct CheckpointAddedResponse {
     next: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    /// Public IDs of source tasks, in first-seen order.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    used_task_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1690,6 +1700,7 @@ impl TryFrom<AddCheckpointRequest> for NewCheckpoint {
                 .map_err(ApiProblem::from)?,
             result: request.result.map(TryInto::try_into).transpose()?,
             spend: request.spend,
+            used: request.used.into_iter().map(Into::into).collect(),
         })
     }
 }
@@ -2804,6 +2815,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
             )
             .next(checkpoint.next)
             .removed(checkpoint.removed)
+            .used_task_ids(checkpoint.used_task_ids)
             .build())
     }
 }
@@ -3563,11 +3575,25 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<AddCheckpointRequest>,
+    ApiJson(mut request): ApiJson<AddCheckpointRequest>,
 ) -> Result<(StatusCode, Json<CheckpointAddedResponse>), ApiProblem> {
     let mut changes: NewCheckpoint = request.clone().try_into()?;
     caller.agent()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    if key.is_some() && !changes.used.is_empty() {
+        let sources =
+            resolve_checkpoint_sources(state.library(), &caller, target, &changes.used).await?;
+        for ((wire, input), source) in request.used.iter_mut().zip(&mut changes.used).zip(sources) {
+            if let Some(source) = source {
+                wire.task.clone_from(&source);
+                input.task = source;
+            }
+        }
+    }
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
@@ -3580,37 +3606,48 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
         operation: WriteOperation::AddCheckpoint,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let target = TaskTarget {
-        path_space: Some(&space),
-        task_id: &task_id,
-    };
     resolve_passages_if_fresh(&state, &call, target, changes.result.as_mut()).await?;
     let written = write_once(state.library(), call, async |write| {
         let checkpoint = add_checkpoint(write, &caller, target, changes).await?;
-        let outcome = RecordedOutcome {
-            status: 201_u16,
-            result_ids: vec![
-                task_record(checkpoint.task_id.expose())?,
-                Uuid::parse_str(&checkpoint.checkpoint.id).map_err(anyhow::Error::from)?,
-            ],
-            erasure_entry_id: None,
-        };
+        let outcome = checkpoint_receipt(&checkpoint)?;
         Ok::<_, ApiProblem>((checkpoint, outcome))
     })
     .await?;
     let checkpoint = match written {
         Written::First(checkpoint) => checkpoint,
         Written::Repeated(outcome) => {
-            read_checkpoint(
+            let mut checkpoint = read_checkpoint(
                 state.library(),
                 &caller,
                 &encode_task_id(outcome.result_ids[0]),
                 &outcome.result_ids[1].to_string(),
             )
-            .await?
+            .await?;
+            checkpoint.used_task_ids = outcome
+                .result_ids
+                .into_iter()
+                .skip(2)
+                .map(encode_task_id)
+                .collect();
+            checkpoint
         }
     };
     Ok((StatusCode::CREATED, Json(checkpoint.try_into()?)))
+}
+
+fn checkpoint_receipt(checkpoint: &CheckpointAdded) -> Result<RecordedOutcome, ApiProblem> {
+    let mut result_ids = vec![
+        task_record(checkpoint.task_id.expose())?,
+        Uuid::parse_str(&checkpoint.checkpoint.id).map_err(anyhow::Error::from)?,
+    ];
+    for source in &checkpoint.used_task_ids {
+        result_ids.push(task_record(source)?);
+    }
+    Ok(RecordedOutcome {
+        status: 201,
+        result_ids,
+        erasure_entry_id: None,
+    })
 }
 
 #[utoipa::path(

@@ -561,6 +561,7 @@ async fn checkpoint_spend_updates_goal_total_before_task_finishes() {
         let state = setup(f, 400.0).await;
         let task = start(&state, &f.agent, SPACE, "Draft launch", Some("G-1")).await;
         let checkpoint = NewCheckpoint {
+            used: Vec::new(),
             headline: "Draft ready".to_owned().try_into().unwrap(),
             body: None,
             steps: None,

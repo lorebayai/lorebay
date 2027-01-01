@@ -113,7 +113,7 @@ pub(crate) struct RoundFindingRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoundUsedRequest {
     /// The task's key or ID.
-    task: String,
+    pub(crate) task: String,
     /// The task result version number, 1 or more.
     version: i64,
 }

@@ -647,13 +647,25 @@ async fn append(
     let written = write_once(state, call, async |write| {
         let checkpoint = add_checkpoint(write, caller, target(&task_id), input).await?;
         let id = record_id(&checkpoint.checkpoint.id)?;
-        Ok::<_, ToolError>((checkpoint, recorded(id)))
+        let mut ids = vec![id];
+        for source in &checkpoint.used_task_ids {
+            ids.push(decode_task_id(source).ok_or_else(ToolError::internal)?);
+        }
+        Ok::<_, ToolError>((checkpoint, recorded_ids(ids)))
     })
     .await?;
     let checkpoint = match written {
         Written::First(checkpoint) => checkpoint,
         Written::Repeated(outcome) => {
-            read_checkpoint(state, caller, &task_id, &first_id(&outcome)?.to_string()).await?
+            let mut checkpoint =
+                read_checkpoint(state, caller, &task_id, &first_id(&outcome)?.to_string()).await?;
+            checkpoint.used_task_ids = outcome
+                .result_ids
+                .into_iter()
+                .skip(1)
+                .map(encode_task_id)
+                .collect();
+            checkpoint
         }
     };
     let mut response = value(checkpoint)?;

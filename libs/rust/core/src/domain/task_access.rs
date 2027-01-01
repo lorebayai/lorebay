@@ -7,6 +7,7 @@ use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 use uuid::Uuid;
 
+use super::goals::lookup_used_tasks;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::live::readable_live_tasks;
 use super::people::people_names;
@@ -22,7 +23,9 @@ use crate::operation::{OperationAccess, boxed};
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
-use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
+use crate::{
+    Caller, LibraryState, NewRoundUsed, OperationHandle, SpaceEntry, messages, open_space,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -148,9 +151,12 @@ pub(super) struct TaskCheck<'a> {
 pub(super) struct GoalLocks {
     pub current: Option<space_goal::Model>,
     pub target: Option<space_goal::Model>,
+    #[builder(default = Vec::new())]
+    pub used_tasks: Vec<Option<Model>>,
 }
 
 enum GoalLock<'a> {
+    Checkpoint(&'a [NewRoundUsed]),
     Filing(Option<&'a str>),
     None,
     PlannedChild(&'a [Uuid]),
@@ -190,6 +196,20 @@ pub(super) async fn check_task_with_goal(
     let (task, goals, _) =
         boxed(|| checked_task(access, caller, check, GoalLock::PlannedChild(also_lock))).await?;
     Ok((task, goals.current))
+}
+
+pub(super) async fn check_checkpoint_task(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    used: &[NewRoundUsed],
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let lock = if used.is_empty() {
+        GoalLock::PlannedChild(&[])
+    } else {
+        GoalLock::Checkpoint(used)
+    };
+    boxed(|| checked_task(access, caller, check, lock)).await
 }
 
 /// Locks open descendants together with the root in ascending ID order for `TaskAction::Cancel`.
@@ -372,26 +392,102 @@ async fn lock_task_with_goals(
     if action == TaskAction::Cancel {
         return lock_cancel_task(access, observed).await;
     }
-    let (goals, also_lock) = match goal_lock {
+    let (task, goals, related) = match goal_lock {
         GoalLock::None => {
-            let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
-            return Ok((task, GoalLocks::default(), descendants));
+            let (task, related) = if action == TaskAction::Delete {
+                (lock_delete_task(write, observed).await?, Vec::new())
+            } else {
+                lock_task(handle, observed, (action, &[])).await?
+            };
+            return Ok((task, GoalLocks::default(), related));
         }
+        GoalLock::Checkpoint(used) => lock_checkpoint_tasks(handle, &observed, used).await?,
         GoalLock::PlannedChild(also_lock) => {
             let current = lock_goal_by_id(connection, observed.goal_id).await?;
-            (GoalLocks::builder().current(current).build(), also_lock)
+            let (task, related) = lock_task(handle, observed.clone(), (action, also_lock)).await?;
+            (task, GoalLocks::builder().current(current).build(), related)
         }
-        GoalLock::Filing(target_ref) => (
-            lock_filing_goals(connection, &observed, target_ref).await?,
-            &[][..],
-        ),
+        GoalLock::Filing(target_ref) => {
+            let goals = lock_filing_goals(connection, &observed, target_ref).await?;
+            let (task, related) = lock_task(handle, observed.clone(), (action, &[])).await?;
+            (task, goals, related)
+        }
     };
-    let (task, descendants) = lock_task(handle, observed.clone(), (action, also_lock)).await?;
     if task.goal_id != observed.goal_id {
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    Ok((task, goals, descendants))
+    Ok((task, goals, related))
+}
+
+async fn lock_checkpoint_tasks(
+    handle: OperationHandle<'_>,
+    observed: &Model,
+    used: &[NewRoundUsed],
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let tx = handle.transaction();
+    let current = lock_goal_by_id(tx, observed.goal_id).await?;
+    let used_tasks = if current.is_some() {
+        lookup_used_tasks(tx, observed.space_id, used).await?
+    } else {
+        Vec::new()
+    };
+    let ids = used_tasks
+        .iter()
+        .flatten()
+        .filter(|task| task.goal_id == observed.goal_id)
+        .map(|task| task.id);
+    let (task, mut locked) = lock_task_and_related(tx, observed.id, ids).await?;
+    locked.push(task.clone());
+    Ok((
+        task,
+        GoalLocks::builder()
+            .current(current)
+            .used_tasks(used_tasks)
+            .build(),
+        locked,
+    ))
+}
+
+async fn lock_delete_task(
+    write: &crate::Write<'_>,
+    observed: Model,
+) -> Result<Model, TaskAccessError> {
+    let repo = TaskRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let ids = repo
+        .deletion_dependents(observed.space_id, observed.id)
+        .await?;
+    let (task, rows) =
+        lock_task_and_related(write.transaction(), observed.id, ids.into_iter()).await?;
+    let dependents = repo.deletion_dependents(task.space_id, task.id).await?;
+    if dependents
+        .iter()
+        .any(|id| rows.binary_search_by_key(id, |row| row.id).is_err())
+    {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(task)
+}
+
+// Take the root's stronger lock at its UUID position, interleaved with other task writers.
+async fn lock_task_and_related(
+    tx: &DatabaseTransaction,
+    root: Uuid,
+    related: impl Iterator<Item = Uuid>,
+) -> Result<(Model, Vec<Model>), TaskAccessError> {
+    let repo = TaskRepository::builder().connection(tx).build();
+    let (before, after): (Vec<_>, Vec<_>) =
+        related.filter(|id| *id != root).partition(|id| *id < root);
+    let mut rows = repo.lock_no_key_update(&before).await?;
+    let task = repo
+        .lock_by_id(&root.to_string())
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
+    rows.extend(repo.lock_no_key_update(&after).await?);
+    Ok((task, rows))
 }
 
 async fn lock_goal_by_id(
@@ -426,7 +522,7 @@ async fn lock_filing_goals(
         .goal_id
         .and_then(|id| rows.iter().find(|row| row.id == id).cloned());
     let target = target_id.and_then(|id| rows.iter().find(|row| row.id == id).cloned());
-    Ok(GoalLocks { current, target })
+    Ok(GoalLocks::builder().current(current).target(target).build())
 }
 
 async fn check_named_party(

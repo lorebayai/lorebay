@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem::take;
 
 use chrono::{DateTime, Utc};
@@ -59,6 +59,13 @@ impl PursuerAction {
     }
 }
 
+#[derive(Default)]
+pub(in crate::domain) struct UsedResults {
+    count: usize,
+    pub result_ids: Vec<Uuid>,
+    pub task_ids: Vec<Uuid>,
+}
+
 struct CleanedRound {
     headline: String,
     plan_read_back: Option<String>,
@@ -98,12 +105,12 @@ pub async fn add_round(
         input.decisions,
         input.found,
     )?;
-    let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
+    let used_results = resolve_round_used(write.transaction(), &row, &input.used).await?;
     let now = health::now(write)?;
     apply_round_read_backs(write, caller, &row, input.read_backs, now).await?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
-    mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
+    mark_used_results(write, pursuit.row.agent_id, &used_results.result_ids, now).await?;
     let goal = (&row, &pursuit.row);
     let (findings, synced) =
         record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
@@ -437,52 +444,116 @@ fn char_len(text: Option<&str>) -> usize {
     text.map_or(0, |value| value.chars().count())
 }
 
-async fn resolve_used(
-    write: &Write<'_>,
-    (row, space): (&space_goal::Model, &space::Model),
+pub(in crate::domain) async fn lookup_used_tasks(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
     used: &[NewRoundUsed],
-) -> Result<Vec<Uuid>, GoalError> {
+) -> Result<Vec<Option<space_task::Model>>, sea_orm::DbErr> {
+    let references: Vec<_> = used.iter().map(|item| item.task.clone()).collect();
+    tasks_by_reference(tx, &space_id.to_string(), &references).await
+}
+
+async fn resolve_round_used(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    used: &[NewRoundUsed],
+) -> Result<UsedResults, GoalError> {
     if used.is_empty() {
-        return Ok(Vec::new());
+        return Ok(UsedResults::default());
     }
-    let tx = write.transaction();
-    let goal = goal_key(row);
-    let resolved = resolve_used_tasks(tx, space.id, &goal, used).await?;
-    let locked: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
+    let found = lookup_used_tasks(tx, row.space_id, used).await?;
+    let ids: Vec<_> = found
+        .iter()
+        .flatten()
+        .filter(|task| task.goal_id == Some(row.id))
+        .map(|task| task.id)
+        .collect();
+    let locked = TaskRepository::builder()
         .connection(tx)
         .build()
-        .lock_no_key_update(&resolved)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, task))
-        .collect();
+        .lock_no_key_update(&ids)
+        .await?;
+    validate_used_results(tx, row, (used, &found), &locked, None).await
+}
+
+pub(in crate::domain) async fn validate_used_results(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    (used, found): (&[NewRoundUsed], &[Option<space_task::Model>]),
+    locked: &[space_task::Model],
+    planner: Option<Uuid>,
+) -> Result<UsedResults, GoalError> {
+    let tasks = named_used_tasks(row, used, found)?;
+    let ids: Vec<_> = locked.iter().map(|task| task.id).collect();
+    let locked: HashMap<_, _> = locked.iter().map(|task| (task.id, task)).collect();
+    let plans = GoalPlanItemRepository::builder().connection(tx).build();
+    let held = plans.tasks_held_in_goal(row.id, &ids).await?;
+    let adopted = checkpoint_plan_agents(&plans, row.id, locked.values().copied(), planner).await?;
     let results: HashMap<_, _> = TaskResultRepository::builder()
         .connection(tx)
         .build()
-        .for_tasks(&resolved)
+        .for_tasks(&ids)
         .await?
         .into_iter()
         .map(|result| ((result.task_id, result.version), result.id))
         .collect();
-    let held_in_plan = GoalPlanItemRepository::builder()
-        .connection(tx)
-        .build()
-        .tasks_held_in_goal(row.id, &resolved)
-        .await?;
-    let mut result_ids = Vec::with_capacity(used.len());
-    for (idx, (item, task_id)) in used.iter().zip(resolved).enumerate() {
-        let task = locked.get(&task_id).ok_or(GoalError::NotFound)?;
-        let in_plan = task.planner_person_id.is_some() || held_in_plan.contains(&task.id);
-        let result_id = check_used_item((row.id, &goal), (idx, item), (task, in_plan), &results)?;
-        result_ids.push(result_id);
+    let mut chosen = UsedResults {
+        count: used.len(),
+        ..UsedResults::default()
+    };
+    let mut seen = HashSet::new();
+    let mut seen_tasks = HashSet::new();
+    let goal = (row.id, goal_key(row));
+    for (idx, (item, observed)) in used.iter().zip(tasks).enumerate() {
+        let task = match locked.get(&observed.id) {
+            Some(task) => *task,
+            None if observed.goal_id != Some(row.id) => observed,
+            None => return Err(GoalError::NotFound),
+        };
+        let in_plan = task.planner_person_id.is_some() || held.contains(&task.id);
+        let planned_by = task
+            .planner_agent_id
+            .or_else(|| adopted.get(&task.id).copied());
+        let result_id = check_used_item(
+            (goal.0, &goal.1),
+            (idx, item),
+            (
+                task,
+                in_plan,
+                planner.is_none_or(|agent| planned_by == Some(agent)),
+            ),
+            &results,
+        )?;
+        if seen.insert(result_id) {
+            chosen.result_ids.push(result_id);
+        }
+        if seen_tasks.insert(task.random_id) {
+            chosen.task_ids.push(task.random_id);
+        }
     }
-    Ok(result_ids)
+    Ok(chosen)
+}
+
+async fn checkpoint_plan_agents<'a>(
+    plans: &GoalPlanItemRepository<'_, DatabaseTransaction>,
+    goal: Uuid,
+    tasks: impl Iterator<Item = &'a space_task::Model>,
+    planner: Option<Uuid>,
+) -> Result<HashMap<Uuid, Uuid>, GoalError> {
+    if planner.is_none() {
+        return Ok(HashMap::new());
+    }
+    let adopted: Vec<_> = tasks
+        .filter(|task| task.planner_agent_id.is_none())
+        .map(|task| task.id)
+        .collect();
+    Ok(plans.earliest_plan_agents(goal, &adopted).await?)
 }
 
 fn check_used_item(
     (goal_id, goal): (Uuid, &str),
     (idx, item): (usize, &NewRoundUsed),
-    (task, in_plan): (&space_task::Model, bool),
+    (task, in_plan, caller_planned): (&space_task::Model, bool, bool),
     results: &HashMap<(Uuid, i64), Uuid>,
 ) -> Result<Uuid, GoalError> {
     let task_key = format_key(KeyKind::Task, task.number);
@@ -494,6 +565,15 @@ fn check_used_item(
                 "core-validation-failed-goal-not-planned-task",
                 task = MessageValue::Text(task_key),
                 goal = MessageValue::Text(goal.to_owned()),
+            ),
+        ));
+    }
+    if !caller_planned {
+        return Err(invalid(
+            format!("used.{idx}.task"),
+            message!(
+                messages,
+                "core-validation-failed-checkpoint-use-own-planned-task"
             ),
         ));
     }
@@ -517,31 +597,29 @@ fn check_used_item(
         .ok_or_else(no_result)
 }
 
-async fn resolve_used_tasks(
-    tx: &DatabaseTransaction,
-    space_id: Uuid,
-    goal: &str,
+fn named_used_tasks<'a>(
+    row: &space_goal::Model,
     used: &[NewRoundUsed],
-) -> Result<Vec<Uuid>, GoalError> {
-    let references: Vec<_> = used.iter().map(|item| item.task.clone()).collect();
-    let found = tasks_by_reference(tx, &space_id.to_string(), &references).await?;
+    found: &'a [Option<space_task::Model>],
+) -> Result<Vec<&'a space_task::Model>, GoalError> {
+    let goal = goal_key(row);
     used.iter()
         .zip(found)
         .enumerate()
         .map(|(idx, (item, task))| {
-            task.map(|task| task.id).ok_or_else(|| {
+            task.as_ref().ok_or_else(|| {
                 let detail = if item.task.trim().is_empty() {
                     message!(
                         messages,
                         "core-validation-failed-goal-planned-task-required",
-                        goal = MessageValue::Text(goal.to_owned()),
+                        goal = MessageValue::Text(goal.clone()),
                     )
                 } else {
                     message!(
                         messages,
                         "core-validation-failed-goal-not-planned-task",
                         task = MessageValue::Text(item.task.clone()),
-                        goal = MessageValue::Text(goal.to_owned()),
+                        goal = MessageValue::Text(goal.clone()),
                     )
                 };
                 invalid(format!("used.{idx}.task"), detail)
@@ -658,7 +736,7 @@ fn round_finding_error(index: usize, error: GoalError) -> GoalError {
     }
 }
 
-async fn mark_used_results(
+pub(in crate::domain) async fn mark_used_results(
     write: &Write<'_>,
     agent_id: Uuid,
     result_ids: &[Uuid],
@@ -680,14 +758,16 @@ fn record_round_event(
     caller: &Caller,
     row: &space_goal::Model,
     round: &space_goal_round::Model,
-    (findings, used_results): (&[space_goal_finding::Model], &[Uuid]),
+    (findings, used): (&[space_goal_finding::Model], &UsedResults),
 ) {
     let metadata = BTreeMap::from([
         ("round_id".into(), json!(round.id)),
         ("number".into(), json!(round.number)),
         ("headline".into(), json!(round.headline)),
         ("findings".into(), json!(findings.len())),
-        ("used".into(), json!(used_results.len())),
+        ("used".into(), json!(used.count)),
+        ("goal_id".into(), json!(row.id)),
+        ("used_result_ids".into(), json!(used.result_ids)),
     ]);
     write.record_metadata(
         WriteOperation::AddRound,

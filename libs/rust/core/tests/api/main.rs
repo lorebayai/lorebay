@@ -331,6 +331,7 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
             appender
                 .run_write(async |write| {
                     let content = NewCheckpoint {
+                        used: Vec::new(),
                         spend: None,
                         headline: "After closure".to_owned().try_into().unwrap(),
                         body: None,

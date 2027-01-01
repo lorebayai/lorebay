@@ -50,6 +50,7 @@ async fn save_checkpoint(
     body: Option<&str>,
 ) {
     let checkpoint = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: CheckpointHeadline::try_from(headline.to_owned()).unwrap(),
         body: body.map(|b| CheckpointBody::try_from(b.to_owned()).unwrap()),
@@ -620,6 +621,7 @@ async fn seed_task_outline_suggestions(fixture: &Fixture, state: &LibraryState) 
         .await
         .unwrap();
     let cp = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: CheckpointHeadline::try_from("Started region rollout".to_owned()).unwrap(),
         body: None,
