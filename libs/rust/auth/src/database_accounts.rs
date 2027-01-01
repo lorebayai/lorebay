@@ -10,7 +10,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
 use lorebay_database::{Database, DatabaseTimeout, begin_read};
-use lorebay_http::{IdempotencyKey, RateLimitReservation, RateLimitStore};
+use lorebay_http::{IdempotencyKey, RateLimitReservation, RateLimitStore, record_server_error};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, HashKey, Secret, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -633,12 +633,12 @@ fn password_change_error(error: PasswordError) -> AccountChangeError {
 }
 
 fn platform_failure(error: impl Display) -> AccountChangeError {
-    tracing::error!(error = %error, "database password change failed");
+    record_server_error("database password change", error);
     AccountChangeError::PlatformFailure
 }
 
 fn read_failure(error: impl Display) -> AccountChangeError {
-    tracing::error!(error = %error, "database ways-to-sign-in read failed");
+    record_server_error("database ways-to-sign-in read", error);
     AccountChangeError::PlatformFailure
 }
 

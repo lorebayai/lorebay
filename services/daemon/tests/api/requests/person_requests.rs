@@ -295,11 +295,60 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keeps both refusals and the fresh-key approval in one scenario."
-)]
 async fn read_person_request_rebases_disjoint_entry_changes() {
+    let (server, owner) = setup().await;
+    seed(&server, &owner, "Guide").await;
+    let init_req =
+        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposed"});
+    let initial = submit(&server, &owner, init_req).await;
+    change_entry(
+        &server,
+        &owner,
+        &knowledge_key(1),
+        json!({"summary":"Changed"}),
+    )
+    .await;
+    let rebased = read(&server, &owner, &request_key(1)).await;
+    let prop = &rebased["proposals"][0];
+    assert_eq!(
+        (&prop["outdated"], &prop["base_version"]),
+        (&json!(false), &json!(2))
+    );
+    assert_ne!(prop["hash"], initial["proposals"][0]["hash"]);
+    let path = proposal_path(&server, &request_key(1)).await;
+    let stale_body = json!({"hash":initial["proposals"][0]["hash"]});
+    let stale = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{path}/approve"),
+        stale_body,
+    )
+    .await;
+    let problem = assert_problem(stale, StatusCode::CONFLICT, "knowledge.proposal_changed").await;
+    assert!(problem["proposal"]["difference"].is_array());
+    let mut returned = problem["proposal"].clone();
+    returned.as_object_mut().unwrap().remove("difference");
+    assert_eq!(&returned, prop);
+    let approve = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{path}/approve"),
+        json!({"hash":prop["hash"]}),
+    )
+    .await;
+    body(approve, StatusCode::OK).await;
+    let result = entry(&server, &owner, &knowledge_key(1)).await;
+    assert_eq!(
+        (&result["summary"], &result["content"]),
+        (&json!("Changed"), &json!("Proposed"))
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn decline_person_request_refuses_stale_hash_with_rebased_diff() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
     let initial = submit(
@@ -316,55 +365,23 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
     )
     .await;
     let rebased = read(&server, &owner, &request_key(1)).await;
-    assert_eq!(rebased["proposals"][0]["outdated"], false);
-    assert_eq!(rebased["proposals"][0]["base_version"], 2);
-    assert_ne!(
-        rebased["proposals"][0]["hash"],
-        initial["proposals"][0]["hash"]
-    );
-    for action in ["approve", "decline"] {
-        let key = uuid::Uuid::now_v7().to_string();
-        let problem = assert_problem(
-            idempotency::send(
-                &server,
-                &owner,
-                (
-                    Method::POST,
-                    &format!("{}/{action}", proposal_path(&server, &request_key(1)).await),
-                    &key,
-                ),
-                json!({"hash":initial["proposals"][0]["hash"]}),
-            )
-            .await,
-            StatusCode::CONFLICT,
-            "knowledge.proposal_changed",
-        )
-        .await;
-        assert!(problem["proposal"]["difference"].is_array());
-        let mut returned = problem["proposal"].clone();
-        returned.as_object_mut().unwrap().remove("difference");
-        assert_eq!(returned, rebased["proposals"][0]);
-        assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
-    }
-    let key = uuid::Uuid::now_v7().to_string();
-    body(
-        idempotency::send(
+    let path = proposal_path(&server, &request_key(1)).await;
+    let problem = assert_problem(
+        request(
             &server,
             &owner,
-            (
-                Method::POST,
-                &format!("{}/approve", proposal_path(&server, &request_key(1)).await),
-                &key,
-            ),
-            json!({"hash":rebased["proposals"][0]["hash"]}),
+            Method::POST,
+            &format!("{path}/decline"),
+            json!({"hash":initial["proposals"][0]["hash"]}),
         )
         .await,
-        StatusCode::OK,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_changed",
     )
     .await;
-    let result = entry(&server, &owner, &knowledge_key(1)).await;
-    assert_eq!(result["summary"], "Changed");
-    assert_eq!(result["content"], "Proposed");
+    assert!(problem["proposal"]["difference"].is_array());
+    assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
+    server.stop().await;
 }
 
 #[tokio::test]

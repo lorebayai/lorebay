@@ -9,8 +9,8 @@ use std::thread;
 
 use anyhow::{Result, ensure};
 use chrono::{TimeDelta, Utc};
-use lorebay_testkit::DbBackend;
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, postgres};
+use lorebay_testkit::{DbBackend, TEST_HASH_KEY};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use serde_json::{Value, json};
@@ -234,7 +234,7 @@ async fn migrate_daemon(url: &str) -> Result<()> {
         json!({
             "data_directory": directory.path().join("data"),
             "database_url": url,
-            "identity": {"hash_key": Server::TEST_HASH_KEY},
+            "identity": {"hash_key": TEST_HASH_KEY},
             "org": {"bootstrap": false}
         })
         .to_string(),

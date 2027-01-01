@@ -317,6 +317,10 @@
   gap: var(--space-xs);
 }
 
+.page:not([data-phone]) .coverTools {
+  --icon-button-size: var(--button-height);
+}
+
 .coverEdit,
 .coverComment {
   --button-ghost-text-color: var(--cover-ink);

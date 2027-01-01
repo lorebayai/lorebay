@@ -4,7 +4,14 @@ import { DialogFooter } from "@lorebay/ui/dialog";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -36,13 +43,14 @@ export function StepUpShell({
   decisionStatus,
   navigation,
   onRetryOnline,
+  frame,
   children,
 }: {
-  model: StepUpShared;
+  model: StepUpShared & { goalLink?: object };
   title: string;
   headingId?: string;
   subtitle?: ReactNode;
-  kind?: "rule" | "goal" | "goal-decision";
+  kind?: "rule" | "goal" | "goal-decision" | "approval";
   hideAskerPrefix?: boolean;
   isReversal?: boolean;
   online: boolean;
@@ -52,6 +60,16 @@ export function StepUpShell({
   decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
+  frame?: Pick<
+    ComponentProps<typeof Frame>,
+    | "back"
+    | "beforeCard"
+    | "className"
+    | "heading"
+    | "showWordmark"
+    | "status"
+    | "who"
+  >;
   children: ReactNode;
 }) {
   const t = useTranslations();
@@ -96,7 +114,9 @@ export function StepUpShell({
             ? "web.goalStepUp.decisionSignInCantApprove"
             : kind === "goal"
               ? "web.goalStepUp.signInCantApprove"
-              : "web.requestStepUp.dialog.signInCantApprove",
+              : kind === "approval"
+                ? "web.stepUp.approvalSignInCantApprove"
+                : "web.requestStepUp.dialog.signInCantApprove",
           {
             brand: t("brand"),
             kind,
@@ -104,6 +124,7 @@ export function StepUpShell({
           },
         );
       case "check_request":
+        if (model.goalLink) return t("web.goalStepUp.linkCheckOutcome");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInCheckRequest"
@@ -113,6 +134,7 @@ export function StepUpShell({
           { kind },
         );
       case "check_request_expired":
+        if (model.goalLink) return t("web.goalStepUp.linkCheckOutcomeExpired");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInCheckRequestExpired"
@@ -122,6 +144,7 @@ export function StepUpShell({
           { kind },
         );
       case "other_account_sent":
+        if (model.goalLink) return t("web.goalStepUp.linkOtherAccountSent");
         return t(
           kind === "goal-decision"
             ? "web.goalStepUp.decisionSignInOtherAccountSent"
@@ -131,7 +154,11 @@ export function StepUpShell({
           { kind },
         );
       case "missing":
-        return t("web.stepUp.signInMissing");
+        return t(
+          model.goalLink
+            ? "web.goalStepUp.linkSignInMissing"
+            : "web.stepUp.signInMissing",
+        );
     }
   }
 
@@ -173,6 +200,7 @@ export function StepUpShell({
           navigation={navigation}
         />
       }
+      {...frame}
     >
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
@@ -282,9 +310,11 @@ export function resolveDeclineError(
 export function StepUpRefusal({
   refusal,
   onReload,
+  request = true,
 }: {
   refusal?: RuleStepUpRefusal;
   onReload?: () => void;
+  request?: boolean;
 }) {
   const t = useTranslations();
   if (!refusal) return null;
@@ -313,7 +343,7 @@ export function StepUpRefusal({
                   : undefined)}
             </p>
           )}
-          {refusal.code === "step_up.password_mismatch" && (
+          {request && refusal.code === "step_up.password_mismatch" && (
             <p>{t("web.stepUp.stillOpen")}</p>
           )}
         </div>

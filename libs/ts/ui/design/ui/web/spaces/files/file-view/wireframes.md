@@ -118,3 +118,41 @@ Stories in Storybook
 
 - A file in an open proposal
 - A file in an open proposal on a phone
+
+## Rendered Markdown
+
+The preview sheet uses serif headings above the file's body and tables.
+Source and the control for revealing hidden runs sit together at the end of
+the first row, beside the leading heading where it fits. Source shows numbered
+lines and keeps the run count in the header. The preview limit appears below
+both views.
+An image in Markdown shows its alt text and address. Opening the address
+is a separate choice.
+
+Stories in Storybook
+
+- Rendered Markdown
+- Rendered Markdown on a phone
+
+## Pages and slides
+
+One page or slide fills the tray with a compact pager below it. Press the
+page count to open the scrollable strip of thumbnails and choose a page.
+On a phone, swipe across the page to move to the next or previous one.
+
+Stories in Storybook
+
+- Page images
+- Page images phone
+
+## Preview load failure
+
+The raised sheet names the kind and size and explains why the preview could
+not load. For an unknown kind, show its extension. The explanation for a
+known reason uses the reader's language. Download is available from the sheet
+or the phone dock.
+
+Stories in Storybook
+
+- Preview load failure
+- Preview load failure on a phone

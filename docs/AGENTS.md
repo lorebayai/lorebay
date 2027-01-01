@@ -62,7 +62,7 @@ docs/
     set-up/            install, https, accounts, storage, settings, security
     keep-running/      update, back-up-and-restore, health-and-errors
     internals/         account-commands, data
-  reference/                          Reference
+  reference/                          For developers
     scripts/           cli, web-api
     agent-builders/    mcp, rules, search
     server-owners/     configuration
@@ -83,22 +83,22 @@ Each part also has its opening page, `index.md`.
 
 ## Page limits
 
-These limits apply to a page that shows how to do something. Reference pages
-and pages that only explain are exempt from 1 to 6.
+These limits apply to a page that shows how to do something. For developers
+pages and pages that only explain are exempt from 1 to 6.
 
 | # | Limit |
 | ---: | --- |
 | 1 | At most 8 numbered steps, one action each |
 | 2 | At most 3 commands to finish the task, 5 on the whole page |
 | 3 | A command is one line of at most 100 characters: no `\`, no pipe, no `$( )`, no text typed into a file |
-| 4 | The reader fills in at most 2 values, makes no secret by hand and edits no file (one, where the task is to change a setting) |
+| 4 | The reader fills in at most 2 configuration or CLI placeholder values (required authored-content fields in web forms do not count), makes no secret by hand and edits no file (one, where the task is to change a setting) |
 | 5 | At most 80 words before the first action |
 | 6 | At most 500 words, "If it doesn't work" not counted, with at most 5 entries there |
 | 7 | One way to do it. Another way is one tab or one link |
 | 8 | **What you see now** names something visible: words on the screen or one line of output |
 | 9 | A warning about data stands before the command |
 | 10 | The task ends on its own page, never with "see another page for the commands" |
-| 11 | Headings go no deeper than `###`. Commands appear only in Run your own server, Reference and **Do it by hand** |
+| 11 | Headings go no deeper than `###`. Commands appear only in Run your own server, For developers and **Do it by hand** |
 
 A task that can't be described within these limits is a fault of the product:
 file an issue for a better default, a button or a short command instead of

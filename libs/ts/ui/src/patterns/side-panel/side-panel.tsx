@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
+import { DialogFooter } from "../../primitives/dialog";
 import {
   Drawer,
   DrawerBackdrop,
@@ -81,6 +82,7 @@ export type SidePanelProps = PushProps | OverlayProps;
 const PanelActionsContext = createContext<{
   element: HTMLElement | null;
   phone: boolean;
+  stacked?: boolean;
   close?: () => void;
 }>({ element: null, phone: false });
 
@@ -107,14 +109,23 @@ export function SidePanelActions({
   onPhone = "pinned",
   inlineWithoutPanel,
 }: SidePanelActionsProps) {
-  const { element, phone } = useContext(PanelActionsContext);
+  const { element, phone, stacked } = useContext(PanelActionsContext);
   const actions = [
     <Fragment key="other">{other}</Fragment>,
     <Fragment key="main">{main}</Fragment>,
   ];
-  const ordered = phone ? actions.reverse() : actions;
+  const ordered = phone || stacked ? actions.reverse() : actions;
   if (phone && onPhone === "inline") {
-    return <div className={styles.inlineActions}>{ordered}</div>;
+    return (
+      <DialogFooter
+        className={styles.inlineActions}
+        data-ends-as-dialog=""
+        data-sheet
+        keepOrder
+      >
+        {ordered}
+      </DialogFooter>
+    );
   }
   if (!element) return inlineWithoutPanel ? ordered : null;
   return createPortal(ordered, element);
@@ -358,6 +369,7 @@ function PushPanel({
   const opener = useRef<HTMLElement | null>(null);
   const current = useRef<HTMLElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const [stacked, setStacked] = useState(false);
   const expand = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -530,6 +542,7 @@ function PushPanel({
         </div>
         <aside
           className={styles.pushPanel}
+          data-ends-as-dialog=""
           aria-label={label}
           inert={!open}
           // Some Safari versions place a fixed box against a query container; the top layer always fills the screen.
@@ -568,7 +581,7 @@ function PushPanel({
               {phoneActions}
             </div>
             <PanelActionsContext.Provider
-              value={{ element: actions, phone, close }}
+              value={{ element: actions, phone, stacked, close }}
             >
               {/* A pinned panel's route draws its new record at once, so a fade would hide it. */}
               <PanelBody
@@ -578,14 +591,14 @@ function PushPanel({
                 {children}
               </PanelBody>
             </PanelActionsContext.Provider>
-            {footer != null ? (
-              <div className={styles.footer}>{footer}</div>
-            ) : (
-              <div
-                ref={setActions}
-                className={cx(styles.footer, styles.actions)}
-              />
-            )}
+            <DialogFooter
+              ref={footer == null ? setActions : undefined}
+              className={cx(styles.footer, footer == null && styles.actions)}
+              data-sheet={phone || undefined}
+              onStackedChange={setStacked}
+            >
+              {footer}
+            </DialogFooter>
             {phoneFooter != null && (
               <div className={styles.phoneFooter}>{phoneFooter}</div>
             )}
@@ -615,6 +628,7 @@ function OverlayPanel(props: OverlayProps) {
   } = displayed;
   const phone = useSidePanelPhone();
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const [stacked, setStacked] = useState(false);
   const expand = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -682,15 +696,20 @@ function OverlayPanel(props: OverlayProps) {
         <PanelBody open={open} contentKey={contentKey} retainDuringExit>
           {!phone && (!record || !displayed.recordHeader) && heading}
           {!phone && description}
-          <PanelActionsContext.Provider value={{ element: actions, phone }}>
+          <PanelActionsContext.Provider
+            value={{ element: actions, phone, stacked }}
+          >
             {children}
           </PanelActionsContext.Provider>
         </PanelBody>
-        {footer != null ? (
-          <div className={styles.footer}>{footer}</div>
-        ) : (
-          <div ref={setActions} className={cx(styles.footer, styles.actions)} />
-        )}
+        <DialogFooter
+          ref={footer == null ? setActions : undefined}
+          className={cx(styles.footer, footer == null && styles.actions)}
+          data-sheet={phone || undefined}
+          onStackedChange={setStacked}
+        >
+          {footer}
+        </DialogFooter>
       </DrawerContent>
     </Drawer>
   );

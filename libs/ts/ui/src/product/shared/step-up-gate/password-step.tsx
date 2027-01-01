@@ -93,6 +93,11 @@ export function PasswordStep({
           />
           <PasswordInputToggle />
         </PasswordInput>
+        {error && (
+          <Notice id={errorId} role="alert" tone="danger">
+            {error}
+          </Notice>
+        )}
         {(googleHref || frequencyNote != null) && (
           <div className={styles.passwordLinks}>
             {googleHref && (
@@ -107,11 +112,6 @@ export function PasswordStep({
         )}
       </Field>
       <div className={styles.passwordActions}>
-        {error && (
-          <Notice id={errorId} role="alert" tone="danger">
-            {error}
-          </Notice>
-        )}
         <QuestionActions>
           <Button
             type="button"

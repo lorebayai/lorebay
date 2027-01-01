@@ -1,3 +1,29 @@
+{% if let Some(card) = data.card -%}
+{{ card.who.name|plain(data.locale) }}{% if let Some(line) = card.who.line %}
+{{ line|plain(data.locale) }}{% endif %}
+
+{% if let Some(count) = card.heading.count() %}{{ count|number(data.locale) }} {% endif %}{{ card.heading.words()|plain(data.locale) }}
+{%- for line in card.lines %}
+{{ line|plain(data.locale) }}{% endfor %}
+{%- if let Some(quote) = card.quote %}
+
+{{ quote.words|plain(data.locale) }}
+{{ quote.source|plain(data.locale) }}{% endif %}
+{%- for answer in card.answers %}
+
+{{ answer.answer|plain(data.locale) }}
+{{ answer.about|plain(data.locale) }}{% if let Some(button) = answer.not_me %}
+{{ button.label|plain(data.locale) }}: {{ button.url }}{% endif %}{% endfor %}
+{%- if let Some(goal) = card.goal %}
+
+{{ goal.name|plain(data.locale) }}{% if let Some(checks) = goal.checks %} · {{ (&checks.figure())|plain(data.locale) }} {{ (&checks.noun())|plain(data.locale) }}{% endif %}{% if let Some(url) = goal.url %}
+{{ url }}{% endif %}{% endif %}
+{%- if let Some(button) = card.button %}
+
+{{ button.label|plain(data.locale) }}: {{ button.url }}{% endif %}
+{%- for line in card.under %}
+{{ line|plain(data.locale) }}{% endfor %}
+{% else -%}
 {{ data.title|plain(data.locale) }}
 {% for line in data.rendered.body_lines(data.locale) %}
 {{ line|plain(data.locale) }}{% if data.body_paragraphs && !loop.last %}{{ "\n" }}{% endif %}{%- endfor %}
@@ -17,17 +43,10 @@
 {%- if let Some(link) = data.second_link %}
 {{ link.label|plain(data.locale) }}
 {{ link.url }}{% endif %}
-{% for entry in data.entries %}
-{{ entry.subject|plain(data.locale) }}{% for line in entry.body_lines(data.locale) %}
-{{ line|plain(data.locale) }}{%- endfor %}{% if let Some(action) = entry.action %}
-{%- if let Some(sentence) = action.sentence %}
-{{ sentence|plain(data.locale) }}{%- endif %}{% if let Some(link) = action.link %}
-{{ link.label|plain(data.locale) }}: {{ link.url }}{% endif %}
-{%- endif %}
-{%- endfor %}
-{% for line in data.footer %}
+{% endif %}
+{%- for line in data.footer %}
 {{ line|plain(data.locale) }}{%- endfor %}
-{%- if let Some(link) = data.unsubscribe %}
-{{ link.words|plain(data.locale) }}: {{ link.url }}{%- endif %}
 {%- if let Some(url) = data.settings %}
 {{ data.manage|plain(data.locale) }}: {{ url }}{%- endif %}
+{%- if let Some(link) = data.unsubscribe %}
+{{ link.words|plain(data.locale) }}: {{ link.url }}{%- endif %}{{ "\n" }}

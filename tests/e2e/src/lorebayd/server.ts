@@ -383,8 +383,9 @@ function serverConfig(
     bases: options.previewBase
       ? { web: options.at.web, previews: options.previewBase }
       : { web: options.at.web },
-    ...(options.previewBase && {
-      previews: { grant_key: grantKey },
+    previews: { grant_key: grantKey },
+    ...(process.env.LOREBAY_E2E_ACHIEVEMENT_REQUESTS === "false" && {
+      release: { achievement_requests: false },
     }),
     org,
     audit: true,
@@ -395,6 +396,9 @@ function serverConfig(
         ? { hash_key: hashKey, sign_up: "invite_only" }
         : { hash_key: hashKey },
     sign_in: {
+      ...(process.env.LOREBAY_E2E_SIGN_IN_FRESH_FOR && {
+        fresh_for: process.env.LOREBAY_E2E_SIGN_IN_FRESH_FOR,
+      }),
       advanced: {
         // Every journey signs its people in from one address.
         registration: { per_hour: 1000 },
@@ -477,6 +481,9 @@ export async function startServerUntilClose(
         HOSTNAME: "127.0.0.1",
         PORT: String(at.ports[3]),
         ...webEnvironment(at),
+        ...(options.previewBase && {
+          WEB__BASES__PREVIEWS: options.previewBase,
+        }),
         NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       },
       folder,

@@ -3,24 +3,10 @@
 import { useTranslations } from "#translator";
 import type { TaskResult } from "../../api/tasks";
 import type { TaskFilesRead } from "../handlers/task-results";
+import { fileContentUrl } from "./files-data";
 import { readingFiles } from "./task-reading";
 import type { TaskSource } from "./task-session";
 import { useFreshRead } from "./use-fresh-read";
-
-export function taskFileContentUrl(
-  { webBase, namespace, space }: TaskSource,
-  file: string,
-  version: number,
-): URL {
-  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-content`);
-  url.search = new URLSearchParams({
-    namespace,
-    space,
-    file,
-    v: String(version),
-  }).toString();
-  return url;
-}
 
 export type FailedResultFile = {
   id: string;
@@ -85,13 +71,10 @@ export function useTaskFiles(
       readingFiles(result).map(async ({ id, version: fileVersion }) => {
         const meta = deliverableNames.get(id);
         try {
-          const file = await fetch(
-            taskFileContentUrl(source, id, fileVersion),
-            {
-              signal,
-              cache: "no-store",
-            },
-          );
+          const file = await fetch(fileContentUrl(source, id, fileVersion), {
+            signal,
+            cache: "no-store",
+          });
           if (file.ok)
             texts.set(`${id}:${String(fileVersion)}`, await file.text());
           else if ([401, 403, 404, 409].includes(file.status))

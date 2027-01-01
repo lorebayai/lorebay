@@ -6,8 +6,7 @@ The Confirm achieved screen's text wireframes, one state per heading. [Goals scr
 
 Confirm achieved opens for the owner of a finite goal when every check
 passes independently. It shows the evidence, final spend and the effect
-of confirming. Not yet takes a reason. Where `achievement_requests` isn't
-released, the goal's short link opens this view alone on the step-up page.
+of confirming. Not yet takes a reason. The goal’s short link opens the [focused goal question](../../requests/from-a-coding-tool/wireframes.md#goal-step-up-goal-link) when confirmation waits for its owner.
 
 Stories in Storybook
 
@@ -22,9 +21,7 @@ Review checks & confirm opens when each check is passed or has a
 claimed pass with evidence, and at least one is claimed. Each claimed
 check gets a Pass box. Confirm achieved becomes available after the
 owner ticks every box, and records the findings and the confirmation
-together. A failed check is recorded with Check this. Where
-`achievement_requests` isn't released, the goal's short link opens this
-view alone on the step-up page.
+together. A failed check is recorded with Check this. On the goal’s short link, each claimed check opens as its own question before the goal question.
 
 Stories in Storybook
 

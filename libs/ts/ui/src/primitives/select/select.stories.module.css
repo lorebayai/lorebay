@@ -57,3 +57,9 @@
     margin-inline: auto;
   }
 }
+
+.sentenceTitle {
+  max-inline-size: 20ch;
+  margin: 0;
+  font: var(--type-headline-lg);
+}

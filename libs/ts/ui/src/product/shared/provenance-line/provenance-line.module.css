@@ -117,23 +117,6 @@
   inline-size: 100%;
 }
 
-.confirmActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-xs);
-}
-
-.confirmActions[data-stacked] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-[data-presentation="sheet"] .confirmActions > button {
-  min-block-size: var(--space-target-touch);
-  font: var(--type-label-md);
-}
-
 .undo {
   display: flex;
   align-items: center;

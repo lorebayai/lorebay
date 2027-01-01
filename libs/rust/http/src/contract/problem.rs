@@ -18,7 +18,7 @@ use lorebay_types::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::{Config, HttpLimits, LargeBodies, RequestLanguage, messages};
+use crate::{Config, HttpLimits, LargeBodies, RequestLanguage, messages, record_server_error};
 
 /// The caller did not present a valid credential.
 pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
@@ -210,7 +210,7 @@ impl From<Problem> for ProblemResponse {
 
 impl From<ReservedProblemMember> for ProblemResponse {
     fn from(error: ReservedProblemMember) -> Self {
-        tracing::error!(%error, "reserved problem member rejected");
+        record_server_error("reserved problem member rejected", error);
         server_internal().into()
     }
 }

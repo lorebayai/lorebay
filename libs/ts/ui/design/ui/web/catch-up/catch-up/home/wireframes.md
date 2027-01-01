@@ -110,7 +110,8 @@ Stories in Storybook
 ## Home or a widget that can't load
 
 Home keeps its title and offers Try again. A widget that fails says so in
-its own card with Retry, and the rest of Home stays. A widget the server
+its own card with “This card didn't load.” and “Load again” centered in the
+card, and the rest of Home stays. A widget the server
 can't draw shrinks to one line.
 
 Stories in Storybook

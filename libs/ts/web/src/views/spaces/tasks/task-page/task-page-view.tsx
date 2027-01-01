@@ -9,6 +9,7 @@ import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  followRouteLink,
   sceneRouteHref,
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
@@ -1231,28 +1232,48 @@ function TaskPage({
                 <ApprovalReceipt view={view} ask={ask} />
               ) : (
                 <>
-                  {eligible && (
-                    <ReadFirstButton
-                      textKey={readKey}
+                  {view.approvalHandoff ? (
+                    <Button
+                      render={<a href={view.approvalHandoff} />}
+                      onClick={(event) => {
+                        if (view.approvalHandoff)
+                          followRouteLink(
+                            event,
+                            view.approvalHandoff,
+                            view.navigate,
+                          );
+                      }}
                       variant="primary"
                       size="touch"
                       data-approval-approve=""
                       data-main-action=""
-                      disabled={busy}
-                      onClick={(event) => {
-                        if (
-                          busy ||
-                          !isTextRead(readKey) ||
-                          approvalTooSoon(event.detail > 0)
-                        )
-                          return;
-                        if (view.canApprovePayment)
-                          view.decidePayment("approve_request");
-                        else view.setStepUp(true);
-                      }}
                     >
-                      {t("web.tasks.taskPage.approveAct")}
-                    </ReadFirstButton>
+                      {t("web.tasks.taskPage.continueToApproval")}
+                    </Button>
+                  ) : (
+                    eligible && (
+                      <ReadFirstButton
+                        textKey={readKey}
+                        variant="primary"
+                        size="touch"
+                        data-approval-approve=""
+                        data-main-action=""
+                        disabled={busy}
+                        onClick={(event) => {
+                          if (
+                            busy ||
+                            !isTextRead(readKey) ||
+                            approvalTooSoon(event.detail > 0)
+                          )
+                            return;
+                          if (view.canApprovePayment)
+                            view.decidePayment("approve_request");
+                          else view.setStepUp(true);
+                        }}
+                      >
+                        {t("web.tasks.taskPage.approveAct")}
+                      </ReadFirstButton>
+                    )
                   )}
                   {view.canDeclinePayment && (
                     <Button

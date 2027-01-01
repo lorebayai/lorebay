@@ -10,13 +10,12 @@ use lorebay_core::{
     CallerError, OverLimit, PersonError, PersonWordPlace, Refusal, ServerWords, ServerWordsInput,
     TenantError,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED,
-    browser_only_detail, feature_unsupported, invalid_cursor, invalid_limit,
-    prepend_problem_notice, server_internal, server_timeout, validation_failed,
+    browser_only_detail, feature_unsupported, internal_problem as shared_internal_problem,
+    invalid_cursor, invalid_limit, prepend_problem_notice, record_server_error, validation_failed,
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -619,7 +618,7 @@ pub(crate) fn api_time(millis: i64) -> Option<ApiTime> {
         .filter(|time| (0..=9999).contains(&time.year()))
         .map(ApiTime);
     if time.is_none() {
-        tracing::error!(millis, "stored time is out of range");
+        record_server_error("stored time is out of range", millis);
     }
     time
 }
@@ -666,13 +665,7 @@ pub(crate) fn internal_problem(
     error: &(dyn StdError + 'static),
     operation: &'static str,
 ) -> Problem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal()
-    }
+    shared_internal_problem(error, operation)
 }
 
 pub(crate) fn internal(
@@ -976,43 +969,43 @@ pub(crate) const SETUP_LINK_PERSON_ONLY: ErrorCode = ErrorCode {
     title: "Person required",
     exit_code: 1,
 };
-const SIGN_IN_ALREADY_USED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_ALREADY_USED: ErrorCode = ErrorCode {
     code: "sign_in.already_used",
     status: 409,
     title: "Already used",
     exit_code: 1,
 };
-const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
     code: "sign_in.app_refused",
     status: 422,
     title: "App can't connect",
     exit_code: 2,
 };
-const SIGN_IN_EMAIL_UNCONFIRMED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_EMAIL_UNCONFIRMED: ErrorCode = ErrorCode {
     code: "sign_in.email_unconfirmed",
     status: 403,
     title: "Email unconfirmed",
     exit_code: 1,
 };
-const SIGN_IN_FAILED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_FAILED: ErrorCode = ErrorCode {
     code: "sign_in.failed",
     status: 401,
     title: "Sign-in failed",
     exit_code: 3,
 };
-const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_LOCKED: ErrorCode = ErrorCode {
     code: "sign_in.locked",
     status: 429,
     title: "Too many tries",
     exit_code: 1,
 };
-const SIGN_IN_TOO_MANY_APP_CHECKS: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_TOO_MANY_APP_CHECKS: ErrorCode = ErrorCode {
     code: "sign_in.too_many_app_checks",
     status: 429,
     title: "Too many app checks",
     exit_code: 1,
 };
-const SIGN_IN_WRONG_ACCOUNT: ErrorCode = ErrorCode {
+pub(crate) const SIGN_IN_WRONG_ACCOUNT: ErrorCode = ErrorCode {
     code: "sign_in.wrong_account",
     status: 403,
     title: "Wrong account",

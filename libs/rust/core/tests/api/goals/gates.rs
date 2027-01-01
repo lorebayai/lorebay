@@ -3,15 +3,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_core::{
-    AskApproval, AskedRequest, GoalAccept, GoalGateChanges, GoalGateEdit, GoalHealthValue,
-    GoalOffer, GoalOutlineInput, LibraryState, PersonRequest, PersonRequestError,
-    PersonRequestStatus, PersonRequestTarget, RequestApproval, RequestDecline, RequestWords,
-    SpendInput, TaskChanges, TaskGoalChange, TaskSettings, WaitingRequestFilters, accept_goal,
-    add_spend_report, approve_request, ask_approval, change_goal_gates, change_task,
-    count_waiting_requests, decline_request, get_goal_outline, list_waiting_requests,
-    not_me_request, offer_goal, read_person_request, read_pursuit,
+    ActorChannel, AskApproval, AskedRequest, CreateStepUpInput, DecisionPages, GoalAccept,
+    GoalGateChanges, GoalGateEdit, GoalHealthValue, GoalOffer, GoalOutlineInput, LibraryState,
+    PersonRequest, PersonRequestError, PersonRequestStatus, PersonRequestTarget, RequestApproval,
+    RequestDecline, RequestWords, SpendInput, StepUpTarget, TaskChanges, TaskGoalChange,
+    TaskSettings, WaitingRequestFilters, accept_goal, add_spend_report, approve_request,
+    ask_approval, change_goal_gates, change_task, count_waiting_requests, create_step_up,
+    decline_request, get_goal_outline, list_waiting_requests, not_me_request, offer_goal,
+    read_person_request, read_pursuit,
 };
 use lorebay_types::Clock;
+use uuid::Uuid;
 
 use super::*;
 use crate::catch_up::shared_channel_state;
@@ -202,7 +204,41 @@ async fn approve_request_under_gate_opens_only_that_request() {
         let second = ask(f, json!({"goal":"G-1", "gate":"1", "action":"Send November print order"})).await.unwrap();
         let other = ask(f, json!({"goal":"G-1", "gate":"2", "action":"Publish launch announcement"})).await.unwrap();
         let key = first.request.details.key.as_deref().unwrap();
-        f.state.run_write(async |write| approve_request(write, &browser(&decider), SPACE, key, RequestApproval::default()).await).await.unwrap();
+        let state = f.state_with(Gates {
+            decision_pages: DecisionPages {
+                step_up: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let browser_decider = Caller {
+            channel: Some(ActorChannel::Web),
+            person_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..decider.clone()
+        };
+        let request_id = Uuid::parse_str(&first.request.details.id).unwrap();
+        state
+            .run_write(async |write| {
+                create_step_up(
+                    write,
+                    &browser_decider,
+                    CreateStepUpInput::builder()
+                        .request_id(request_id)
+                        .goal_id(None)
+                        .target(StepUpTarget::Approval)
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                approve_request(write, &browser_decider, SPACE, key, RequestApproval::default())
+                    .await
+            })
+            .await
+            .unwrap();
         assert_eq!(read(f, key).await.details.status, PersonRequestStatus::Resolved);
         for asked in [&second, &other] {
             assert_eq!(read(f, asked.request.details.key.as_deref().unwrap()).await.details.status, PersonRequestStatus::Pending);

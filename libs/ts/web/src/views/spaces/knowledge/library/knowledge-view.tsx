@@ -1185,7 +1185,6 @@ function KnowledgeLibrary(
                       <div className={styles.coverTools}>
                         {!phone && canEdit && canWrite && !entry.proposed && (
                           <Button
-                            size="lg"
                             variant="ghost"
                             className={styles.coverEdit}
                             onClick={() => {

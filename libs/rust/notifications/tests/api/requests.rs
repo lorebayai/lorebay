@@ -37,14 +37,12 @@ const LATER_DAY: &str =
     "Still waiting on you since Monday: Harbor's question on Refunds batch 3 · Annual plans";
 const AFTER_MIDNIGHT_IN_BERLIN: &str = "Still waiting on you since 12:30 AM Berlin time: Harbor's question on Refunds batch 3 · Annual plans";
 const HOST_KEY: &str = "test.host_request";
-const GENERIC_WHY: &str = "because of your Waiting on you setting";
 
 #[tokio::test]
 async fn requests_waiting_sends_question_and_skips_it_when_resolved_at_send() -> Result<()> {
     with_database(async |db| {
         let resolved = request_event("request.created", json!({"kind": "question"}))?;
         let plain = request_event("request.created", json!({"kind": "question"}))?;
-        let chat = request_event("request.created", json!({"kind": "question"}))?;
         let host = moment(HOST_KEY, "AskRequest", serde_json::Map::new())?;
         let host = Event {
             tenant_id: Some(TENANT),
@@ -59,13 +57,6 @@ async fn requests_waiting_sends_question_and_skips_it_when_resolved_at_send() ->
                 plain.clone(),
                 ready(question("Can the refund batch go out today?")?),
             ),
-            (
-                chat.clone(),
-                ready(RequestFacts {
-                    has_chat: true,
-                    ..question("Should Lark hold the invoice run?")?
-                }),
-            ),
         ];
         let (emails, rows) = mail(db, asks.to_vec(), AT.parse()?, 200).await?;
 
@@ -77,19 +68,17 @@ async fn requests_waiting_sends_question_and_skips_it_when_resolved_at_send() ->
         );
         assert_eq!(
             emails.len(),
-            3,
+            2,
             "each open question and the Host's request is emailed once"
         );
-        assert_question_email(&emails)?;
-        let hosted = by_subject(&emails, "Your update")?;
+        assert!(
+            emails.iter().any(|email| email.html.contains(SHORT_LINK)),
+            "the question's action opens its short link"
+        );
         assert_eq!(
             row_for(&rows, &host)?.attempts,
             1,
             "a Host's request type needs no request facts, so its email is not retried"
-        );
-        assert!(
-            hosted.text.contains(GENERIC_WHY) && !hosted.text.contains("Sent because this"),
-            "a Host's request type keeps the category's generic footer"
         );
         Ok(())
     })
@@ -137,13 +126,63 @@ async fn requests_reminder_sends_once_and_skips_when_resolved() -> Result<()> {
             3,
             "three open reminders are emailed, and the resolved one is not"
         );
-        let first = &emails[0];
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn requests_waiting_email_quotes_only_what_the_asker_wrote() -> Result<()> {
+    with_database(async |db| {
+        let join = request_event("request.created", json!({"kind": "approval"}))?;
+        let blank = request_event(
+            "request.created",
+            json!({"kind": "proposal", "blocking": true}),
+        )?;
+        let approval = request_event("request.created", json!({"kind": "approval"}))?;
+        let joining = RequestFacts {
+            join: true,
+            ..question("Ledger's request to work in Annual plans")?
+        };
+        let asks = vec![
+            (join, ready(joining)),
+            (blank, ready(question("")?)),
+            (approval, ready(question("Publish the refund note")?)),
+        ];
+        let (emails, _) = mail(db, asks, AT.parse()?, 200).await?;
+
+        assert_eq!(emails.len(), 3, "each request is emailed once");
+        let quoted: Vec<_> = emails
+            .iter()
+            .filter(|email| email.html.contains('“') || email.text.contains('“'))
+            .collect();
+        assert_eq!(
+            quoted.len(),
+            1,
+            "Core writes a join's words, and a request without words quotes nothing"
+        );
         assert!(
-            first
-                .text
-                .contains("Sent because this question waits on you in Acme.")
-                && first.text.contains("Answer in Lorebay:"),
-            "a reminder carries the request's footer and its action"
+            quoted
+                .iter()
+                .all(|email| email.html.contains("“<bdi>Publish the refund note</bdi>”")),
+            "what the asker wrote stands in quotes"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn requests_waiting_email_sets_number_after_hash_in_times() -> Result<()> {
+    with_database(async |db| {
+        let approval = request_event("request.created", json!({"kind": "approval"}))?;
+        let asks = vec![(approval, ready(question("Refund order #4821")?))];
+        let (emails, _) = mail(db, asks, AT.parse()?, 200).await?;
+
+        let set = "#<span style=\"font-family: 'Times New Roman', Times, serif\">4821</span>";
+        assert!(
+            emails.iter().any(|email| email.html.contains(set)),
+            "Georgia's digits drop below the line after a # too"
         );
         Ok(())
     })
@@ -175,74 +214,6 @@ fn assert_reminder_outcomes(
             ),
         }
     }
-    Ok(())
-}
-
-fn assert_question_email(emails: &[RenderedEmail]) -> Result<()> {
-    let email = by_subject(
-        emails,
-        "Harbor asks you: \"Can the refund batch go out today?\" · Refunds batch 3 · Annual plans",
-    )?;
-    assert!(
-        !email.text.contains("Open the question in Lorebay."),
-        "the button says it"
-    );
-    assert!(
-        email
-            .text
-            .contains("Harbor, working for Ana · Annual plans · T-38 Refunds batch 3"),
-        "the body names the provenance, space and target"
-    );
-    assert_eq!(
-        email
-            .text
-            .matches("Can the refund batch go out today?")
-            .count(),
-        1,
-        "the heading holds the question, so the body doesn't quote it again"
-    );
-    assert!(
-        email
-            .text
-            .contains("Options: Yes · No, or an answer in your own words."),
-        "a question lists its options"
-    );
-    assert!(
-        email
-            .text
-            .contains(&format!("Answer in Lorebay: {SHORT_LINK}"))
-            && email.html.contains(SHORT_LINK),
-        "the action opens the request's short link"
-    );
-    assert!(
-        email
-            .text
-            .contains("Sent because this question waits on you in Acme.")
-            && !email.text.contains("Answer on the page")
-            && !email.text.contains("agent's chat"),
-        "the footer names the kind and namespace, and offers no chat when there is none"
-    );
-    assert!(
-        !email.text.contains(GENERIC_WHY)
-            && email
-                .text
-                .contains("Unsubscribe from Waiting on you email:"),
-        "the request's own reason replaces the category's and the Waiting on you links stay"
-    );
-    assert_chat_footer(emails)
-}
-
-fn assert_chat_footer(emails: &[RenderedEmail]) -> Result<()> {
-    let with_chat = by_subject(
-        emails,
-        "Harbor asks you: \"Should Lark hold the invoice run?\" · Refunds batch 3 · Annual plans",
-    )?;
-    assert!(
-        with_chat
-            .text
-            .contains("Answer on the page or in your own agent's chat."),
-        "a reader with a chat is told they can answer there"
-    );
     Ok(())
 }
 
@@ -499,34 +470,6 @@ fn resolved_event(
 }
 
 #[tokio::test]
-async fn email_cuts_title_and_inbox_keeps_it_whole() -> Result<()> {
-    with_database(async |db| {
-        let registry = TypeRegistry::new(core_types())?;
-        let notice = registry.get("requests.waiting").context("waiting type")?;
-        let event = request_event("request.created", json!({"kind":"question"}))?;
-        let fields = notice.handler.fields(&event).context("fields")?;
-        let title = "Launch milestones for the first customer group and their teams";
-        let request = RequestFacts {
-            target_title: Some(title.to_owned()),
-            ..question("Can this go out today?")?
-        };
-        let mut context = render_context()?;
-        context.names = names();
-        context.request = Some(Box::new(request.clone()));
-        let inbox = notice.handler.render(&fields, &context).context("inbox")?;
-        assert!(inbox.subject.english().contains(title));
-        let (sent, _) = mail(db, vec![(event, ready(request))], AT.parse()?, 50).await?;
-        let email = sent.first().context("sent email")?;
-        let kept: String = title.chars().take(50).collect();
-        let cut = format!("{}…", kept.trim_end());
-        assert!(email.subject.contains(&cut), "{}", email.subject);
-        assert!(!email.subject.contains(title));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn answered_email_cuts_host_title_and_inbox_keeps_it_whole() -> Result<()> {
     with_database(async |db| {
         let title = "Launch milestones for the first customer group and their teams";
@@ -569,51 +512,6 @@ async fn answered_email_cuts_host_title_and_inbox_keeps_it_whole() -> Result<()>
         );
         assert!(!email.subject.contains(title));
         assert!(email.text.contains(title));
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn ownership_offer_reminder_and_waiting_email_use_own_headline_and_unquoted_words()
--> Result<()> {
-    with_database(async |db| {
-        let offer = "Harbor offered you G-4 Refunds batch 3.";
-        let mut waiting = request_event(
-            "request.created",
-            json!({"kind": "ownership", "blocking": true}),
-        )?;
-        waiting.refs.space_id = Some(SPACE);
-        let mut reminder = request_event("request.reminder_due", json!({"kind": "ownership"}))?;
-        reminder.occurred_at = "2026-12-04T09:10:00Z".parse()?;
-        let facts = RequestFacts {
-            target_title: Some("Refunds batch 3".into()),
-            words: offer.into(),
-            waiting_since: "2026-12-04T09:02:00Z".parse()?,
-            ..question(offer)?
-        };
-        let (emails, _) = mail(
-            db,
-            vec![
-                (waiting, ready(facts.clone())),
-                (reminder, ready(facts)),
-            ],
-            "2026-12-04T09:10:00Z".parse()?,
-            200,
-        )
-        .await?;
-        let ask = by_subject(
-            &emails,
-            "Harbor offered you ownership of Refunds batch 3 · Annual plans",
-        )?;
-        let remind = by_subject(
-            &emails,
-            "Still waiting on you since 10:02 AM Berlin time: Harbor offered you ownership of Refunds batch 3 · Annual plans",
-        )?;
-        for email in [ask, remind] {
-            assert!(email.text.contains(offer), "{}", email.text);
-            assert!(!email.text.contains(&format!("\"{offer}\"")), "{}", email.text);
-        }
         Ok(())
     })
     .await

@@ -36,11 +36,16 @@ async fn run_ticks(
     mut tick: impl AsyncFnMut() -> Result<()>,
 ) -> Result<()> {
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let _active = context.track_last_success();
     loop {
         tokio::select! {
             biased;
             () = context.stopped() => return Ok(()),
-            _ = ticks.tick() => tick().await?,
+            _ = ticks.tick() => {
+                let result = tick().await;
+                context.record_tick(result.is_ok());
+                result?;
+            }
         }
     }
 }

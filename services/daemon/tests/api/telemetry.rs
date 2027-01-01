@@ -8,6 +8,8 @@ use opentelemetry_proto::tonic::metrics::v1::Metric;
 use opentelemetry_proto::tonic::metrics::v1::metric::Data;
 use prost::Message;
 use reqwest::{Client, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Table};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use wiremock::Request;
@@ -15,7 +17,7 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::health::{executable_config, start_executable, stop_executable};
-use crate::helpers::{Directory, TEST_TIMEOUT};
+use crate::helpers::{Directory, Server, TEST_TIMEOUT};
 
 #[tokio::test]
 async fn serve_exports_request_span_metrics_and_environment_to_collector() {
@@ -55,6 +57,72 @@ async fn serve_exports_request_span_metrics_and_environment_to_collector() {
     let requests = collector.received_requests().await.unwrap();
     assert_trace_export(&requests);
     assert_metric_export(&requests);
+}
+
+#[tokio::test]
+async fn serve_logs_one_error_line_with_cause_when_request_fails() {
+    let mut server = Server::executable().await;
+    let tokens = server.tokens().await;
+    let token = tokens["access_token"].as_str().unwrap();
+
+    let database = server.open_database().await;
+    database
+        .execute(Table::rename().table(
+            Alias::new("space_tenant"),
+            Alias::new("space_tenant_broken"),
+        ))
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+
+    let response = server
+        .client
+        .get(format!("{}/v1/namespaces", server.api_base()))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "server.internal");
+
+    let finished = server
+        .wait_for_worker_event_matching(|event| {
+            event
+                .get("message")
+                .is_some_and(|value| value == "request finished")
+                && event
+                    .get("http_request_id")
+                    .is_some_and(|value| value == &request_id)
+        })
+        .await;
+    let mut matching_errors = vec![finished.clone()];
+    matching_errors.extend(server.worker_events_so_far().into_iter().filter(|event| {
+        event.get("level").is_some_and(|value| value == "ERROR")
+            && event
+                .get("http_request_id")
+                .is_some_and(|value| value == &request_id)
+    }));
+    assert_eq!(
+        matching_errors.len(),
+        1,
+        "expected one ERROR event for {request_id}, got: {matching_errors:?}"
+    );
+    assert_eq!(finished.get("level").map(String::as_str), Some("ERROR"));
+    let cause = finished
+        .get("error")
+        .expect("expected request finished ERROR event to carry error");
+    assert!(
+        cause.contains("space_tenant"),
+        "expected error to name space_tenant, got: {cause}"
+    );
 }
 
 fn assert_trace_export(requests: &[Request]) {

@@ -404,6 +404,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .filter(Column::Capture.eq(false))
             .filter(Column::CompletedAt.is_not_null())
             .all(self.connection)
             .await?;
@@ -419,7 +420,8 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     ) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TaskId.eq(task))
-            .filter(Column::FileName.eq(name));
+            .filter(Column::FileName.eq(name))
+            .filter(Column::Capture.eq(false));
         if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
         }
@@ -491,6 +493,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
             .filter(Column::TaskId.eq(task))
+            .filter(Column::Capture.eq(false))
             .filter(Column::FileName.is_not_null())
             .into_tuple()
             .all(self.connection)
@@ -581,6 +584,20 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         Entity::find()
             .filter(Column::TaskId.eq(task_id))
             .filter(Column::LinkAddress.eq(address))
+            .one(self.connection)
+            .await
+    }
+
+    pub(crate) async fn find_by_capture_version(
+        &self,
+        tenant_id: Uuid,
+        version_id: Uuid,
+        excluding: Option<Uuid>,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::LinkCaptureVersionId.eq(version_id))
+            .apply_if(excluding, |query, id| query.filter(Column::Id.ne(id)))
             .one(self.connection)
             .await
     }
@@ -680,6 +697,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn completed(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TaskId.eq(stored_id(task_id)))
+            .filter(Column::Capture.eq(false))
             .filter(Column::CompletedAt.is_not_null())
             .order_by_asc(Column::Number)
             .all(self.connection)
@@ -688,7 +706,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         let row = model.insert(self.connection).await?;
-        if row.knowledge_id.is_none() {
+        if row.knowledge_id.is_none() && !row.capture {
             SearchNameRepository(self.connection).insert(&row).await?;
         }
         Ok(row)
@@ -702,7 +720,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         let row = model.update(self.connection).await?;
         let names = SearchNameRepository(self.connection);
-        if row.knowledge_id.is_none() {
+        if row.capture {
+            // Copies are never listed or searched.
+        } else if row.knowledge_id.is_none() {
             names.rename(&row).await?;
         } else if row.knowledge_name.is_some() && self.attachment_readable(&row, None).await? {
             names.set_attachment(&row).await?;
@@ -799,7 +819,20 @@ fn completed_for_task_query(space_id: Uuid, task_id: Uuid) -> Select<Entity> {
 fn completed_files_query(space_id: Uuid) -> Select<Entity> {
     Entity::find()
         .filter(Column::SpaceId.eq(space_id))
+        .filter(Column::Capture.eq(false))
         .filter(Column::CompletedAt.is_not_null())
+}
+
+pub(crate) fn non_capture_file_condition() -> SimpleExpr {
+    let non_capture = Query::select()
+        .expr(Expr::val(1))
+        .from(Entity)
+        .and_where(
+            Expr::col((Entity, Column::Id)).equals((version::Entity, version::Column::FileId)),
+        )
+        .and_where(Expr::col((Entity, Column::Capture)).eq(false))
+        .to_owned();
+    Expr::exists(non_capture)
 }
 
 pub(crate) fn visible_files_query() -> Select<Entity> {
@@ -823,6 +856,7 @@ pub(crate) fn visible_files_query() -> Select<Entity> {
 /// What a file's own row needs to be listed: finished and not erased with anything above it.
 pub(crate) fn listed_file_condition() -> Condition {
     let mut condition = Condition::all()
+        .add(Column::Capture.into_expr().eq(false))
         .add(Column::CompletedAt.into_expr().is_not_null())
         .add(published_attachment_condition());
     for (kind, column) in [

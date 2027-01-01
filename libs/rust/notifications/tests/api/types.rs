@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef, Refs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::Value as MessageValue;
@@ -357,7 +358,7 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
         core_types(),
         directory.clone(),
         Arc::new(InProcessLiveBus::new(100)),
-        Arc::new(TestClock::new(AT.parse()?)),
+        Arc::new(TestClock::new(AT.parse::<DateTime<Utc>>()?)),
         vec![
             EmailClass::Activity,
             EmailClass::Security,

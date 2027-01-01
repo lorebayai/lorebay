@@ -2,15 +2,23 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { Icon } from "../../icon";
 import { Banner } from "../../patterns/banner";
 import { CopyField } from "../../patterns/copy-field";
 import { Steps, type StepState } from "../../patterns/steps";
 import styles from "../../patterns/steps/steps-stories.module.css";
+import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { CopyButton } from "../../primitives/copy-button";
 import { Link } from "../../primitives/link";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+} from "../../primitives/select";
 import { Tray } from "../../primitives/tray";
 import { HarnessLogo } from "../agents/harness-logo";
 import { ManualCopy } from "../shared/manual-copy";
@@ -23,6 +31,8 @@ import {
   exampleConnectMessage,
   exampleJoinCodes,
 } from "../story-data/agent-join-prompt";
+import { EnlargedText } from "../story-data/enlarged-text";
+import { rightToLeft } from "../story-data/right-to-left";
 import { agent, space, world } from "../story-data/world";
 
 const research = space("research");
@@ -181,7 +191,7 @@ function StepCopy({
   );
 }
 
-function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
+function JoinSteps({ state, phone }: { state: JoinState; phone: boolean }) {
   const [tool, setTool] = useState<Tool>(() =>
     state === "waiting"
       ? "claude-app"
@@ -360,7 +370,7 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
 
   return (
     <div className={styles.stage}>
-      <div className={styles.railFrame} data-phone={phone || undefined}>
+      <div className={styles.stepsFrame} data-phone={phone || undefined}>
         {phone ? sheet : <Tray className={styles.tray}>{sheet}</Tray>}
       </div>
     </div>
@@ -373,7 +383,7 @@ type CompositionProps = {
 };
 
 function Example({ state, phone }: CompositionProps) {
-  return <JoinRail key={state} state={state} phone={phone} />;
+  return <JoinSteps key={state} state={state} phone={phone} />;
 }
 
 const meta = {
@@ -416,4 +426,272 @@ export const Joined: Story = { args: { state: "joined" } };
 export const Phone: Story = {
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const connectSpaces = ["crew", "research"] as const;
+const connectTools = ["codex", "claude-code"] as const;
+type ConnectSpace = (typeof connectSpaces)[number];
+type ConnectTool = (typeof connectTools)[number];
+const spaceChoices = connectSpaces.map((value) => ({
+  value,
+  label: space(value)?.name ?? world.org.name,
+}));
+const toolChoices = connectTools.map((value) => ({
+  value,
+  label: tools[value].name,
+}));
+
+function ConnectTitle({
+  phone = false,
+  open = false,
+  long = false,
+  working = false,
+  refused = false,
+  arabic = false,
+  oneSpace = false,
+}: {
+  phone?: boolean;
+  open?: boolean;
+  long?: boolean;
+  working?: boolean;
+  refused?: boolean;
+  arabic?: boolean;
+  oneSpace?: boolean;
+}) {
+  const [tool, setTool] = useState<ConnectTool>("codex");
+  const [reading, setReading] = useState(false);
+  const [place, setPlace] = useState<ConnectSpace>(long ? "research" : "crew");
+  const messageId = useId();
+  const places: typeof spaceChoices = arabic
+    ? [
+        { value: "crew", label: rightToLeft.titles.short },
+        { value: "research", label: rightToLeft.titles.long },
+      ]
+    : spaceChoices;
+  const target = oneSpace ? "research" : place;
+  const placeLabel =
+    places.find(({ value }) => value === target)?.label ?? world.org.name;
+  const text = exampleConnectMessage(
+    tool,
+    { name: placeLabel, slug: target },
+    world.org,
+    exampleJoinCodes[target],
+  );
+  const title = arabic
+    ? `اربط ${tools[tool].name} بمساحة ${placeLabel}`
+    : `Connect ${tools[tool].name} to ${placeLabel}`;
+
+  return (
+    <main className={styles.connectStage}>
+      <Card className={styles.connectSheet} data-phone={phone || undefined}>
+        <h1 className={styles.connectTitle} aria-label={title}>
+          {arabic ? "اربط" : "Connect"}{" "}
+          <Select<ConnectTool>
+            value={tool}
+            items={toolChoices}
+            presentation={phone ? "sheet" : "popover"}
+            onValueChange={(value) => {
+              if (value != null) setTool(value);
+            }}
+          >
+            <SelectTrigger
+              variant="title"
+              aria-label={arabic ? "الأداة" : "Tool"}
+              leading={
+                <HarnessLogo
+                  harness={tool}
+                  presentation="nested"
+                  namedBy={tools[tool].name}
+                  className={styles.connectTool}
+                />
+              }
+            />
+            <SelectContent sheetTitle={arabic ? "الأداة" : "Tool"}>
+              <SelectList>
+                {toolChoices.map((choice) => (
+                  <SelectItem key={choice.value} {...choice} />
+                ))}
+              </SelectList>
+            </SelectContent>
+          </Select>
+          <br />
+          {arabic ? "بمساحة" : "to"}{" "}
+          {oneSpace ? (
+            research?.name
+          ) : (
+            <Select<ConnectSpace>
+              value={place}
+              items={places}
+              onValueChange={(value) => {
+                if (value != null) setPlace(value);
+              }}
+              defaultOpen={open}
+              presentation={phone ? "sheet" : "popover"}
+            >
+              <SelectTrigger
+                variant="title"
+                aria-label={arabic ? "المساحة" : "Space"}
+              />
+              <SelectContent wrap sheetTitle={arabic ? "المساحة" : "Space"}>
+                <SelectList>
+                  {places.map((choice) => (
+                    <SelectItem key={choice.value} {...choice} />
+                  ))}
+                </SelectList>
+              </SelectContent>
+            </Select>
+          )}
+        </h1>
+        <Steps
+          steps={[
+            {
+              id: "copy",
+              state: "current",
+              title: arabic
+                ? "انسخ الرسالة"
+                : long
+                  ? "Copy the connection message for your agent before opening a new conversation"
+                  : "Copy the message",
+              children: working ? (
+                <Button size="answer" loading>
+                  {arabic ? "نسخ" : "Copy"}
+                </Button>
+              ) : (
+                <>
+                  <div className={styles.connectActions}>
+                    <CopyButton
+                      className={styles.connectCopy}
+                      size="answer"
+                      variant="primary"
+                      hideIcon
+                      label={arabic ? "نسخ" : "Copy"}
+                      text={text}
+                      onResult={(result) => {
+                        if (result === "failed") setReading(true);
+                      }}
+                    />
+                    <Link
+                      className={styles.connectRead}
+                      variant="place"
+                      render={<button type="button" />}
+                      aria-expanded={reading}
+                      aria-controls={messageId}
+                      onClick={() => {
+                        setReading(!reading);
+                      }}
+                    >
+                      {arabic ? "اقرأ الرسالة" : "Read the message"}
+                    </Link>
+                  </div>
+                  <pre
+                    id={messageId}
+                    hidden={!reading}
+                    className={styles.connectMessage}
+                    dir="ltr"
+                  >
+                    {text}
+                  </pre>
+                  {refused && (
+                    <p className={styles.reason} role="status">
+                      Copy didn't work. Use “Read the message” to copy it by
+                      hand.
+                    </p>
+                  )}
+                </>
+              ),
+            },
+            {
+              id: "paste",
+              state: "pending",
+              title: arabic ? "ألصق الرسالة" : `Paste in ${tools[tool].name}`,
+            },
+            {
+              id: "sign-in",
+              state: "pending",
+              title: arabic
+                ? "سجّل الدخول ثم اضغط اتصال"
+                : "Sign in, press Connect",
+            },
+          ]}
+        />
+      </Card>
+    </main>
+  );
+}
+
+const phoneViewport = {
+  viewport: { value: "phone", isRotated: false },
+} as const;
+
+export const SentenceChoiceConnect: Story = {
+  tags: ["rtl"],
+  globals: { viewport: { value: "laptop" } },
+  render: () => <ConnectTitle />,
+};
+export const SentenceChoiceConnectPhone: Story = {
+  ...SentenceChoiceConnect,
+  globals: phoneViewport,
+  render: () => <ConnectTitle phone />,
+};
+export const SentenceChoiceConnectWide: Story = {
+  ...SentenceChoiceConnect,
+  globals: { viewport: { value: "desktop" } },
+};
+export const SentenceChoiceOpen: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle open />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const option = await within(canvasElement.ownerDocument.body).findByRole(
+      "option",
+      { selected: true },
+    );
+    const title = canvas.getByRole("heading", { level: 1, hidden: true });
+    const triggers = within(title).getAllByRole("combobox", { hidden: true });
+
+    await expect(getComputedStyle(option).letterSpacing).toBe("normal");
+    for (const trigger of triggers) {
+      await expect(getComputedStyle(trigger).letterSpacing).toBe(
+        getComputedStyle(title).letterSpacing,
+      );
+    }
+  },
+};
+export const SentenceChoiceOpenPhone: Story = {
+  ...SentenceChoiceOpen,
+  globals: phoneViewport,
+  render: () => <ConnectTitle phone open />,
+};
+export const SentenceChoiceOneSpace: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle oneSpace />,
+};
+export const LongStepTitle: Story = {
+  ...SentenceChoiceConnectPhone,
+  render: () => <ConnectTitle phone long />,
+};
+export const Enlarged: Story = {
+  ...SentenceChoiceConnectPhone,
+  decorators: [
+    (Story) => (
+      <EnlargedText>
+        <Story />
+      </EnlargedText>
+    ),
+  ],
+  render: () => <ConnectTitle phone long />,
+};
+export const Working: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle working />,
+};
+export const Refusal: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle refused />,
+};
+export const Arabic: Story = {
+  ...SentenceChoiceConnectPhone,
+  tags: ["!rtl"],
+  globals: { ...phoneViewport, direction: "rtl" },
+  render: () => <ConnectTitle phone arabic />,
 };

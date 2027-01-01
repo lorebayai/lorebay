@@ -227,12 +227,21 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
         let planned = try_plan(&t.state, (&t.quill, SPACE), parent, "Announce it", None)
             .await
             .unwrap();
+        let shown = preview(&t, &f.person).await;
         assert_eq!(
-            preview(&t, &f.person).await["effects"],
+            shown["effects"],
             json!([
                 "Takes sam's Quill off G-1",
                 "cancels 1 planned task",
                 format!("tells {}'s agent", work.key)
+            ])
+        );
+        assert_eq!(
+            shown["decision_effects"],
+            json!([
+                {"kind": "cancel", "words": "If you confirm, 1 planned task is canceled."},
+                {"kind": "other", "words": "sam's Quill stops leading this goal."},
+                {"kind": "other", "words": "The agent on 1 open task will be told."},
             ])
         );
         let key = request_key(&goal(f, &t).await).to_owned();

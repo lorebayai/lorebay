@@ -1,0 +1,108 @@
+.drawerSidebar {
+  padding-inline: var(--space-gutter-phone);
+  padding-bottom: var(--space-2xl);
+}
+
+.partTitle {
+  display: block;
+  margin-block: var(--space-xs) var(--space-lg);
+  font: var(--type-display-lg);
+  letter-spacing: var(--type-display-lg-tracking);
+  font-variation-settings: var(--type-display-lg-variation);
+  color: var(--color-on-surface);
+  text-decoration: none;
+  overflow-wrap: break-word;
+}
+
+.accordion {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.groupItem {
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.groupItem:last-child {
+  border-bottom: 0;
+}
+
+.groupHeader {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.groupTrigger {
+  padding-inline: 0;
+  padding-block: var(--space-md);
+  min-height: var(--space-target-touch);
+  border-radius: 0;
+  background: transparent;
+}
+
+.accordion .groupTrigger svg {
+  transform: rotate(calc(-90deg * var(--inline-direction-sign)));
+}
+
+.accordion .groupTrigger[data-open] svg {
+  transform: rotate(0deg);
+}
+
+.groupLabel {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.groupPanel {
+  padding-inline: 0;
+  padding-top: 0;
+  padding-bottom: var(--space-md);
+  overflow-wrap: break-word;
+}
+
+.linkList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.linkItem {
+  min-width: 0;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  min-height: var(--space-target-touch);
+  margin-inline: calc(-1 * var(--space-sm));
+  padding-block: var(--space-xs);
+  padding-inline: var(--space-sm);
+  border-radius: var(--radius-lg);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
+  text-decoration: none;
+  overflow-wrap: break-word;
+}
+
+.link.linkActive {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font-weight: 500;
+  box-shadow: var(--shadow-sheet);
+}
+
+.link:focus-visible,
+.partTitle:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .groupPanel,
+  .groupTrigger svg {
+    transition: none;
+  }
+}

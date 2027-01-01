@@ -2,8 +2,8 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, call, call_error, list_page, request,
-    request_body, request_key,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
+    create_space, list_page, request, request_body, request_key,
 };
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
 use crate::requests::person_requests::helpers::{self as person_requests, requests_path};
@@ -264,13 +264,26 @@ async fn ask_question_keeps_ordinary_result_when_tool_shows_cards_or_text() {
     server.stop().await;
 }
 
-fn form_request(tool: &str, arguments: Value) -> Value {
+fn elicit_request(tool: &str, arguments: Value, elicitation: Value) -> Value {
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!(tool);
     body["params"]["arguments"] = arguments;
     body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
-        json!({"elicitation":{"form":{}}});
+        json!({"elicitation": elicitation});
     body
+}
+
+fn form_request(tool: &str, arguments: Value) -> Value {
+    elicit_request(tool, arguments, json!({"form":{}}))
+}
+
+fn url_request(tool: &str, arguments: Value) -> Value {
+    elicit_request(tool, arguments, json!({"form":{}, "url":{}}))
+}
+
+fn open_response(body: &mut Value, offered: &Value, action: &str) {
+    body["params"]["requestState"] = offered["requestState"].clone();
+    body["params"]["inputResponses"] = json!({"open":{"action":action}});
 }
 
 fn form_response(body: &mut Value, offered: &Value, action: &str, content: Value) {
@@ -432,4 +445,200 @@ async fn assert_mcp_request_text_limits(server: &Server, agent: &Value, task: &V
         assert_eq!(row["new_summary"], input["summary"]);
         assert_eq!(row["new_content"], input["content"]);
     }
+}
+
+#[tokio::test]
+async fn ask_approval_opens_request_page_and_offers_no_form() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = url_request(
+        "ask_approval",
+        json!({"action":"Deploy", "session_id":"open-approval"}),
+    );
+    let offered = form_invoke(&server, &agent, &body).await;
+    assert_eq!(offered["resultType"], "input_required", "{offered}");
+    assert!(
+        offered["inputRequests"].get("answer").is_none(),
+        "{offered}"
+    );
+    let open = &offered["inputRequests"]["open"];
+    assert_eq!(open["method"], "elicitation/create");
+    assert_eq!(open["params"]["mode"], "url");
+    let opened_url = open["params"]["url"].as_str().unwrap().to_owned();
+    assert!(
+        open["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Open in Lorebay")
+    );
+    let elicitation_id = open["params"]["elicitationId"].as_str().unwrap().to_owned();
+
+    open_response(&mut body, &offered, "accept");
+    let result = form_invoke(&server, &agent, &body).await;
+    assert_eq!(result["isError"], false, "{result}");
+    let done = &result["structuredContent"];
+    assert_eq!(done["id"], elicitation_id);
+    assert_eq!(done["status"], "pending");
+    assert_eq!(done["words"]["action"], "Deploy");
+    assert!(done["say"].as_str().unwrap().contains(&opened_url));
+
+    let items = list_page(&server, &person, &requests_path(), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["kind"], "approval");
+
+    let q_offered = form_invoke(
+        &server,
+        &agent,
+        &url_request("ask_question", json!({"question":"Which route?"})),
+    )
+    .await;
+    let mut cross_tool = url_request("ask_approval", json!({"action":"Deploy"}));
+    form_response(
+        &mut cross_tool,
+        &q_offered,
+        "accept",
+        json!({"answer":"write","text":"Yes"}),
+    );
+    assert_eq!(
+        form_invoke(&server, &agent, &cross_tool).await["structuredContent"]["code"],
+        "validation.failed"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn refused_form_answer_opens_request_page() {
+    let (server, person, agent) = tasks::setup().await;
+    let mut body = url_request(
+        "ask_question",
+        json!({"question":"Which route?", "options":[{"label":"East"},{"label":"West"}]}),
+    );
+    let offered = form_invoke(&server, &agent, &body).await;
+    let choice = offered["inputRequests"]["answer"]["params"]["requestedSchema"]["properties"]
+        ["answer"]["oneOf"][0]["const"]
+        .clone();
+    form_response(&mut body, &offered, "accept", json!({"answer":choice}));
+    let resolved = form_invoke(&server, &agent, &body).await;
+    let req_id = resolved["structuredContent"]["id"].as_str().unwrap();
+    let stored = person_requests::read(&server, &person, &request_key(1)).await;
+    let decision = stored["resolution"]["not_me"]["decision"].clone();
+
+    let undo_path = format!("{}/{}/not-me", requests_path(), request_key(1));
+    let undone = request(
+        &server,
+        &person,
+        Method::POST,
+        &undo_path,
+        json!({"decision":decision}),
+    )
+    .await;
+    assert_eq!(undone.status(), StatusCode::OK);
+
+    let mut retry_body = url_request("ask_question", json!({"question":"Which route?"}));
+    form_response(
+        &mut retry_body,
+        &offered,
+        "accept",
+        json!({"answer":"write", "text":"Go inland."}),
+    );
+    let refused_round = form_invoke(&server, &agent, &retry_body).await;
+    assert_eq!(
+        refused_round["resultType"], "input_required",
+        "{refused_round}"
+    );
+    let open = &refused_round["inputRequests"]["open"];
+    assert_eq!(open["method"], "elicitation/create");
+    assert_eq!(open["params"]["mode"], "url");
+    assert!(open["params"]["url"].as_str().unwrap().contains("R-1"));
+
+    open_response(&mut retry_body, &refused_round, "accept");
+    let final_result = form_invoke(&server, &agent, &retry_body).await;
+    assert_eq!(final_result["isError"], false, "{final_result}");
+    let say = final_result["structuredContent"]["say"].as_str().unwrap();
+    assert!(!say.contains("Open in Lorebay:"), "{say}");
+
+    let read = call(&server, &agent, "get_request", json!({"request_id":req_id})).await;
+    assert_eq!(read["status"], "pending");
+    assert!(read["resolution"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn open_round_keeps_text_without_url_support_page_or_cli_only_approval() {
+    let (server, _, agent) = tasks::setup().await;
+    let no_url = form_invoke(
+        &server,
+        &agent,
+        &form_request("ask_approval", json!({"action":"Deploy"})),
+    )
+    .await;
+    assert_eq!(no_url["isError"], false, "{no_url}");
+    assert!(no_url.get("inputRequests").is_none(), "{no_url}");
+    assert_eq!(no_url["structuredContent"]["words"]["action"], "Deploy");
+
+    let token_ask = form_invoke(
+        &server,
+        &agent,
+        &url_request(
+            "ask_approval",
+            json!({
+                "operation": "create_token",
+                "arguments": {"name":"release-script","space":SPACE,"can":"read","expires":"30d"}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(token_ask["isError"], false, "{token_ask}");
+    assert!(token_ask.get("inputRequests").is_none(), "{token_ask}");
+    assert_eq!(token_ask["structuredContent"]["outcome"], "waiting");
+    server.stop().await;
+    assert_propose_keeps_text_without_web_process().await;
+}
+
+async fn assert_propose_keeps_text_without_web_process() {
+    let no_web = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("web_process_url");
+    })
+    .await;
+    let alice = no_web.tokens().await;
+    create_space(&no_web, &alice, SPACE).await;
+    let no_web_agent = authorize_for(&no_web, &alice, "Harbor").await;
+    let task = call(
+        &no_web,
+        &no_web_agent,
+        "start_task",
+        json!({"title":"Write guide"}),
+    )
+    .await;
+    let proposed = form_invoke(
+        &no_web,
+        &no_web_agent,
+        &url_request(
+            "propose_knowledge",
+            json!({
+                "task_id": task["task_id"],
+                "rationale": "Improve the guide",
+                "action": "create",
+                "path": "Team guide",
+                "summary": "Summary",
+                "content": "Guide body"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    assert!(proposed.get("inputRequests").is_none(), "{proposed}");
+    let req_id = proposed["structuredContent"]["id"].as_str().unwrap();
+    let read = call(
+        &no_web,
+        &no_web_agent,
+        "get_request",
+        json!({"request_id":req_id}),
+    )
+    .await;
+    assert_eq!(read["status"], "pending");
+    assert!(!read["waits_on"].is_null());
+    no_web.stop().await;
 }

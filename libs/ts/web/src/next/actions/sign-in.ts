@@ -60,7 +60,13 @@ function requestLinkToken(
     return undefined;
   }
   const match = matchRoute(pathname);
-  if (match?.id !== "request_link") return undefined;
+  if (
+    match?.id !== "request_link" &&
+    !(
+      match?.id === "goal_link" && !isReleased("achievement_requests", surfaces)
+    )
+  )
+    return undefined;
   const token = match.params.token;
   return token && requestLinkTokenPattern.test(token) ? token : undefined;
 }

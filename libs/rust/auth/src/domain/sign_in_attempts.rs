@@ -7,7 +7,7 @@ use super::person_sign_in::{password_address_limit, password_limit_keys, passwor
 use super::session::{SessionError, rate_limit_error, rate_limit_unavailable};
 use super::stored::{HOUR_MILLIS, stored_time};
 use crate::AuthState;
-use crate::rate_limit::{check_two_rate_limits, hit_two_rate_limits};
+use crate::rate_limit::{check_two_rate_limits, hit_two_rate_limits, record_hit};
 use crate::repository::sign_in_attempt_receipt::SignInAttemptReceiptRepository;
 
 /// Fails with `Locked` while either password limit makes the address or the login wait.
@@ -54,7 +54,9 @@ pub(crate) async fn report_failed_sign_in(
                     store.hit_in_transaction(transaction, key.as_str(), limit.window, &limit.limit);
                 // A limiter outside the database must count only once the receipt has committed.
                 let Some(hit) = hit else { return Ok(true) };
-                hit.await?;
+                let answer = hit.await;
+                record_hit(key, answer.as_ref().map(|hit| &hit.decision));
+                answer?;
             }
             Ok(false)
         })

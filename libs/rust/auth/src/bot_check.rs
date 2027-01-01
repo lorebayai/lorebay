@@ -19,6 +19,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::problem::{AuthProblem, bot_check_failed};
+use crate::telemetry::{AuthFlow, AuthOutcome, record};
 use crate::{AuthState, ProviderSettings};
 
 const MAX_TOKEN_BYTES: usize = 4096;
@@ -485,6 +486,21 @@ pub(crate) async fn verify_bot_check(
     if state.bot_check.capabilities().provider.is_none() {
         return Ok(());
     }
+    let result = verify_with_provider(state, token, address).await;
+    let outcome = if result.is_ok() {
+        AuthOutcome::Ok
+    } else {
+        AuthOutcome::Denied
+    };
+    record(AuthFlow::BotCheck, outcome, None);
+    result
+}
+
+async fn verify_with_provider(
+    state: &AuthState,
+    token: Option<&Secret<String>>,
+    address: Option<IpAddr>,
+) -> Result<(), AuthProblem> {
     let token = token
         .map(Secret::expose)
         .filter(|token| {

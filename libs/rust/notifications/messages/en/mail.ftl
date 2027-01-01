@@ -33,26 +33,110 @@ notifications-listed-exports = your exports
 notifications-why-account = You're receiving this email because it's about your Lorebay account.
 notifications-why-address = You're receiving this email because this address was entered on Lorebay.
 notifications-why-digest = You're receiving this email because Summary email is on for your Lorebay account.
-notifications-why-waiting = You're receiving this email because of your Waiting on you setting.
-notifications-unsubscribe-digest = Unsubscribe from Summary email
-notifications-unsubscribe-waiting = Unsubscribe from Waiting on you email
-notifications-manage = Manage email notifications
-# The footer of request and reminder mail; $kind is the request's kind.
-notifications-why-request = { $kind ->
-        [achievement] Sent because this achievement waits on you in { $namespace }.
-        [approval] Sent because this approval waits on you in { $namespace }.
-        [blocked_goal] Sent because this blocked goal waits on you in { $namespace }.
-        [ownership] Sent because this ownership waits on you in { $namespace }.
-        [proposal] Sent because this proposal waits on you in { $namespace }.
-        [question] Sent because this question waits on you in { $namespace }.
-        [result] Sent because this result waits on you in { $namespace }.
-       *[other] Sent because this request waits on you in { $namespace }.
+notifications-why-waiting = Sent because this is waiting on you.
+notifications-unsubscribe = Unsubscribe
+notifications-manage = Email settings
+# The footer of the emails about what an agent did in the reader's name or with their account.
+notifications-always-safety = We always send this, for your safety.
+
+# The parts of an email built around one large line.
+notifications-card-request-subject = { $asker } asks: { $words }
+notifications-card-approval-subject = { $asker } asks you to approve: { $words }
+notifications-card-asks = { $asker } asks you
+notifications-card-asks-approval = { $asker } asks you to approve
+notifications-card-asks-confirm = { $asker } asks you to confirm
+notifications-card-place = { $space } · { $org }
+notifications-card-org = { $org }
+notifications-card-own = Own { $title }?
+notifications-card-blocked = { $asker } has been blocked since { $since }.
+notifications-card-waited = { $asker } has waited since { $since }.
+notifications-card-passed-by = Passed on to you by { $actor }.
+notifications-card-your-account = Your Lorebay account
+notifications-card-new-sign-in = New sign-in
+notifications-card-sign-in-on = New sign-in on { $device }
+notifications-card-device = { $system ->
+        [android] an Android device
+        [chromeos] a Chromebook
+        [ios] an iPhone or iPad
+        [linux] a Linux computer
+        [macos] a Mac
+        [windows] a Windows computer
+       *[other] a device
     }
-notifications-why-request-chat = Answer on the page or in your own agent's chat.
-# The footer of a relay copy.
-notifications-relay-not-me = Not you? Open it and choose Not me.
-notifications-relay-always = Lorebay always sends this copy.
-notifications-why-relay = You're receiving this email because it's a copy of what your agent decided for you.
+notifications-card-browser-on-device = { $browser } on { $device }
+notifications-card-browser = { $browser }
+notifications-card-on-device = On { $device }
+notifications-card-time = { $time }
+notifications-card-not-me = Not me
+notifications-card-secure = Not you? Secure your account.
+notifications-card-was-you = Was it you? Then you are done.
+notifications-card-recorded = { $agent } recorded this for you
+notifications-card-recorded-several = { $agent } recorded these for you
+notifications-card-recorded-at = { $org } · { $time }
+notifications-card-recorded-range = { $org } · { $from } to { $to }
+notifications-card-recorded-subject = { $agent } recorded “{ $answer }” for you
+notifications-card-answers = { $count ->
+        [one] answer
+       *[other] answers
+    }
+notifications-card-decisions = { $count ->
+        [one] decision
+       *[other] decisions
+    }
+notifications-card-answers-subject = { $count ->
+        [one] { $agent } recorded { $count } answer for you
+       *[other] { $agent } recorded { $count } answers for you
+    }
+notifications-card-decisions-subject = { $count ->
+        [one] { $agent } recorded { $count } decision for you
+       *[other] { $agent } recorded { $count } decisions for you
+    }
+notifications-card-option = { $option }
+notifications-card-quoted = “{ $words }”
+notifications-card-answer = { $operation ->
+        [ack_goal] Acknowledged
+        [offer_goal] Offered
+        [accept_goal] Accepted
+        [answer_goal] Answered
+        [answer_request] Answered
+        [decline_request] Declined
+        [dismiss_question] Dismissed
+        [approve_request] Approved
+        [approve_knowledge] Approved
+        [decline_knowledge] Declined
+        [accept_task] Accepted
+        [decline_task] Declined
+        [return_task] Returned
+        [approve_goal] Approved
+        [decline_goal] Declined
+        [confirm_goal] Confirmed
+        [not_yet_goal] Not yet
+        [up_to_date_knowledge] Marked up to date
+       *[other] Decided
+    }
+notifications-card-taken-back = { $text } · taken back
+notifications-card-answer-on = Your answer on { $target }
+notifications-card-decision-on = Your decision on { $target }
+notifications-card-about = { $target }
+notifications-card-you = You
+notifications-card-you-in = You, in { $tool }
+notifications-card-undo = Not you? Undo it in Lorebay.
+notifications-card-offered = You offered { $name } a goal
+notifications-card-offered-subject = You offered { $name } the goal “{ $goal }”
+notifications-card-goal = { $title }
+notifications-card-offer-note = { $name } is being asked, and you lead it for now.
+notifications-card-your-agent = Your agent in { $org }
+notifications-card-new-tool = { $agent } signed in from a new tool
+notifications-card-tool = It is { $tool }.
+notifications-card-tool-said = It says it is { $tool }.
+notifications-card-tool-unconfirmed = We can’t confirm that.
+notifications-card-disconnect = Disconnect { $agent }
+notifications-card-expected = Did you expect this? Then you are done.
+notifications-card-checks-figure = { $passed } of { $total }
+notifications-card-checks = { $total ->
+        [one] check
+       *[other] checks
+    }
 
 # Account security notices.
 notifications-account-email-changed = Your Lorebay email address changed
@@ -90,6 +174,7 @@ notifications-former-member = A former member
 notifications-space-gone = a space you were in
 notifications-org-gone = an org you were in
 notifications-your-agent = your agent
+notifications-your-agent-first = Your agent
 notifications-your-organization = your organization
 notifications-your-tool = your tool
 # An agent named with its person, for a reader who is someone else.
@@ -112,8 +197,6 @@ notifications-open-tokens = Open Tokens
 notifications-new-sign-in-subject = New sign-in for { $agent }
 notifications-new-sign-in-line = New sign-in for { $agent }: { $tool } in { $namespace } at { $time }.
 notifications-new-sign-in-line-unverified = New sign-in for { $agent }: { $tool } unverified in { $namespace } at { $time }.
-notifications-new-sign-in-detail = { $tool } in { $namespace } at { $time }.
-notifications-new-sign-in-detail-unverified = { $tool } unverified in { $namespace } at { $time }.
 notifications-new-sign-in-sentence = Was this you? If not, disconnect it.
 notifications-disconnect-it = Disconnect it
 notifications-sign-in-unused-subject = Your sign-in is unused
@@ -299,30 +382,16 @@ notifications-comment-quote = “{ $quote }”
 # Request and reminder mail. $title names what a request is on, and $place its space or org.
 notifications-a-space = a space
 notifications-your-org = your org
-notifications-request-question = { $asker } asks you: "{ $words }"
 notifications-request-question-place = { $asker } asks you: "{ $words }" · { $place }
 notifications-request-question-target = { $asker } asks you: "{ $words }" · { $title } · { $place }
-notifications-request-approval = { $asker } asks you to approve: { $words }
 notifications-request-approval-place = { $asker } asks you to approve: { $words } · { $place }
 notifications-request-approval-target = { $asker } asks you to approve: { $words } · { $title } · { $place }
 notifications-request-unblock-place = { $asker } asks you to unblock { $place }: "{ $words }"
-notifications-request-unblock-target = { $asker } asks you to unblock { $title }: "{ $words }"
 notifications-request-unblock-target-place = { $asker } asks you to unblock { $title }: "{ $words }" · { $place }
-notifications-request-ownership = { $asker } offered you ownership of a goal
 notifications-request-ownership-place = { $asker } offered you ownership of a goal · { $place }
 notifications-request-ownership-target-place = { $asker } offered you ownership of { $title } · { $place }
 notifications-request-ownership-words = { $words }
 # $kind is the request's kind, which picks the sentence.
-notifications-request-handed-off = { $kind ->
-        [achievement] { $actor } handed you { $asker }'s achievement
-        [approval] { $actor } handed you { $asker }'s approval
-        [blocked_goal] { $actor } handed you { $asker }'s blocked goal
-        [ownership] { $actor } handed you { $asker }'s ownership
-        [proposal] { $actor } handed you { $asker }'s proposal
-        [question] { $actor } handed you { $asker }'s question
-        [result] { $actor } handed you { $asker }'s result
-       *[other] { $actor } handed you { $asker }'s request
-    }
 notifications-request-handed-off-place = { $kind ->
         [achievement] { $actor } handed you { $asker }'s achievement on { $place }
         [approval] { $actor } handed you { $asker }'s approval on { $place }
@@ -342,16 +411,6 @@ notifications-request-handed-off-target = { $kind ->
         [question] { $actor } handed you { $asker }'s question on { $title } · { $place }
         [result] { $actor } handed you { $asker }'s result on { $title } · { $place }
        *[other] { $actor } handed you { $asker }'s request on { $title } · { $place }
-    }
-notifications-request-reassigned = { $kind ->
-        [achievement] { $actor } reassigned you { $asker }'s achievement
-        [approval] { $actor } reassigned you { $asker }'s approval
-        [blocked_goal] { $actor } reassigned you { $asker }'s blocked goal
-        [ownership] { $actor } reassigned you { $asker }'s ownership
-        [proposal] { $actor } reassigned you { $asker }'s proposal
-        [question] { $actor } reassigned you { $asker }'s question
-        [result] { $actor } reassigned you { $asker }'s result
-       *[other] { $actor } reassigned you { $asker }'s request
     }
 notifications-request-reassigned-place = { $kind ->
         [achievement] { $actor } reassigned you { $asker }'s achievement on { $place }
@@ -373,16 +432,6 @@ notifications-request-reassigned-target = { $kind ->
         [result] { $actor } reassigned you { $asker }'s result on { $title } · { $place }
        *[other] { $actor } reassigned you { $asker }'s request on { $title } · { $place }
     }
-notifications-request-passed-on = { $kind ->
-        [achievement] { $asker }'s achievement passed to you from { $from }
-        [approval] { $asker }'s approval passed to you from { $from }
-        [blocked_goal] { $asker }'s blocked goal passed to you from { $from }
-        [ownership] { $asker }'s ownership passed to you from { $from }
-        [proposal] { $asker }'s proposal passed to you from { $from }
-        [question] { $asker }'s question passed to you from { $from }
-        [result] { $asker }'s result passed to you from { $from }
-       *[other] { $asker }'s request passed to you from { $from }
-    }
 notifications-request-passed-on-place = { $kind ->
         [achievement] { $asker }'s achievement on { $place } passed to you from { $from }
         [approval] { $asker }'s approval on { $place } passed to you from { $from }
@@ -402,16 +451,6 @@ notifications-request-passed-on-target = { $kind ->
         [question] { $asker }'s question on { $title } passed to you from { $from } · { $place }
         [result] { $asker }'s result on { $title } passed to you from { $from } · { $place }
        *[other] { $asker }'s request on { $title } passed to you from { $from } · { $place }
-    }
-notifications-request-reminder = { $kind ->
-        [achievement] Still waiting on you since { $since }: { $asker } asks to confirm
-        [approval] Still waiting on you since { $since }: { $asker }'s approval
-        [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal
-        [ownership] Still waiting on you since { $since }: { $asker } offered you ownership
-        [proposal] Still waiting on you since { $since }: { $asker }'s proposal
-        [question] Still waiting on you since { $since }: { $asker }'s question
-        [result] Still waiting on you since { $since }: { $asker }'s result
-       *[other] Still waiting on you since { $since }: { $asker }'s request
     }
 notifications-request-reminder-place = { $kind ->
         [achievement] Still waiting on you since { $since }: { $asker } asks to confirm on { $place }
@@ -436,9 +475,12 @@ notifications-request-reminder-target = { $kind ->
 notifications-request-header = { $provenance } · { $place }
 notifications-request-a-task = a task
 notifications-request-a-goal = a goal
+notifications-request-a-knowledge-change = a change to Knowledge
+notifications-request-blank = A change to Knowledge
 notifications-request-header-target = { $provenance } · { $place } · { $title }
 notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
-notifications-request-words = "{ $words }"
+notifications-request-words = “{ $words }”
+notifications-request-unquoted = { $words }
 # The words of an Achievement request are its goal's checks, which the asker didn't write.
 notifications-request-confirm-words = { $asker } asks to confirm: "{ $checks }"
 notifications-request-options = Options: { $options }, or an answer in your own words.
@@ -522,11 +564,7 @@ notifications-identical-requests = { $count ->
     }
 
 # The relay copy of decisions an agent recorded in the reader's name.
-notifications-relay-subject = { $count ->
-        [one] { $agents } recorded { $count } decision in your name · { $spaces }
-       *[other] { $agents } recorded { $count } decisions in your name · { $spaces }
-    }
-# Joins one more agent or space to those before it.
+# Joins one more agent to those before it.
 notifications-relay-names = { $list }, { $next }
 
 # Summary email. $org and $namespace name an org, and $date is the day it covers up to.
@@ -606,58 +644,12 @@ notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
 
-notifications-relay-entry-decision =
-    Your { $operation ->
-        [ack_goal] acknowledgment
-        [offer_goal] offer
-        [accept_goal] acceptance
-        [answer_goal] answer
-        [answer_request] answer
-        [decline_request] decline
-        [dismiss_question] dismissal
-        [approve_request] approval
-        [approve_knowledge] approval
-        [decline_knowledge] decline
-        [accept_task] acceptance
-        [decline_task] decline
-        [return_task] return
-        [approve_goal] approval
-        [decline_goal] decline
-        [confirm_goal] confirmation
-        [not_yet_goal] Not yet
-        [up_to_date_knowledge] mark
-       *[other] decision
-    } was recorded{ $voided ->
-        [true] { " " }(taken back)
-       *[false] { "" }
-    }.
-notifications-relay-entry-target =
-    { $has_asker ->
-        [true] { $asker } asked about { $target }.
-       *[false] This decision concerns { $target }.
-    }
-notifications-relay-entry-provenance =
-    Recorded at { $time } by { $agent }{ $has_vendor ->
-        [true] { " " }({ $vendor })
-       *[false] { "" }
-    }.
-notifications-relay-entry-words = Your words: “{ $words }”.
-
-notifications-relay-open = Open in Lorebay
 notifications-relay-entry-record =
     { $kind ->
         [question] this question
         [approval] this request
        *[other] this decision
     }
-
-notifications-relay-entry-answer =
-    Your answer was recorded: “{ $answer }”{ $voided ->
-        [true] { " " }(taken back)
-       *[false] { "" }
-    }.
-
-notifications-relay-entry-space = This decision was recorded in { $space }.
 
 notifications-request-passed-goal-owner = It was waiting on { $from }: the goal changed owners.
 notifications-always-operator-message = Lorebay always sends messages from the server's operator.

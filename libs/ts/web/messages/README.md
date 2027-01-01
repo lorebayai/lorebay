@@ -41,7 +41,7 @@ Where two rows match one path, the `owners` order in
 | `goalLive` | `@lorebay/ui`: `product/goals/live-view/` |
 | `goalOutlines` | `views/spaces/outlines/goal-live-view/` |
 | `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
-| `goalStepUp` | goal decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
+| `goalStepUp` | goal decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,approval-step-up,step-up-shell}*` and by name `request-step-up*` |
 | `home` | by name `start*` |
 | `homeOnlyWidgets` | `@lorebay/ui`: `product/widgets/{since-you-looked,live-now}/home-content.tsx`, `product/widgets/{this-week,done-lately,get-started}/` |
 | `homeWidgets` | `@lorebay/ui`: `product/widgets/goals/home-content.tsx` |
@@ -57,15 +57,15 @@ Where two rows match one path, the `owners` order in
 | `requestPages` | `views/spaces/requests/{waiting-on-people,hand-off}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `requestProjection` | `next/pages/request-projection.ts` |
 | `requestReview` | `views/spaces/requests/waiting-on-you/review-evidence.*` and shared receipt/provenance/proof-check words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` |
-| `requestStepUp` | Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
-| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*`; Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` |
+| `requestStepUp` | Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,approval-step-up,step-up-shell}*` and by name `request-step-up*` |
+| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*`; Rule decision words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,approval-step-up,step-up-shell}*` |
 | `shared` | `@lorebay/ui` `product/agents/{harness-logo/,spend-figure/cumulative-label.ts}` and the short check-state labels from `product/goals/check-pips/` |
 | `shell` | `next/pages/agent-panel-error.tsx`, `views/catch-up/catch-up/feed/feed-loading.tsx`, everything else |
 | `spaceManage` | `views/spaces/spaces/{space-settings,members,remove-someone}/`, and by name `space-{settings,members}*` (not `-loading`) |
 | `spaceOverview` | `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and `@lorebay/ui` `product/widgets/{waiting-on-people,deadlines,since-you-looked,knowledge-health,live-now}/` (`home-content.tsx` is `homeOnlyWidgets`) |
 | `spaceParts` | `@lorebay/ui`: `product/spaces/space-card/space-directory-parts.*` and `space-list/{loading,record-pane,rows}.*` |
 | `spaces` | `widgets.ts`, `next/layouts/space*`, `next/pages/{file,task}-panel-error.tsx`, `views/spaces/{files/files-page/files-loading,tasks/task-page/task-loading,spaces/members/members-model,spaces/space-settings/space-settings-loading}.*`, rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
-| `stepUp` | shared step-up words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,step-up-shell}*` and by name `request-step-up*` |
+| `stepUp` | shared step-up words in `views/spaces/requests/step-up/{rule-step-up,goal-step-up,approval-step-up,step-up-shell}*` and by name `request-step-up*` |
 | `stepUpView` | screen words in `views/spaces/requests/step-up/{step-up-view,evidence}.*` (add `web.stepUpView` where a host draws `StepUpView` directly, through a goal live view, or by passing `approvalStepUp` to `TaskPageView`) |
 | `taskBoard` | `views/spaces/tasks/tasks-board/` |
 | `taskFiles` | `views/spaces/tasks/task-page/add-file.*` |

@@ -62,3 +62,9 @@
 .phone > div > div > div > header[data-variant="shell"] {
   display: none;
 }
+
+.plainCode {
+  max-inline-size: var(--file-preview-width);
+  margin-inline: auto;
+  padding: var(--space-lg);
+}

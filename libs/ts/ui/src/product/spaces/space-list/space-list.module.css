@@ -107,9 +107,6 @@
 .toolbar {
   margin-block-end: var(--space-md);
 }
-.actions {
-  justify-content: start;
-}
 .group {
   margin-block: var(--space-lg) 0;
 }
@@ -764,11 +761,17 @@
   padding-inline-end: 0;
   font: var(--confirm-dialog-sheet-question-typography);
 }
+.formModal[data-presentation="dialog"] {
+  --dialog-width: var(--confirm-dialog-width);
+  --dialog-padding: var(--confirm-dialog-padding);
+}
 .modal[data-scroll-body] {
   overflow: hidden;
 }
 .modal[data-scroll-body] .modalBody {
   min-block-size: 0;
+  margin: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -783,24 +786,6 @@
     min(100dvh, var(--visual-viewport-height, 100dvh)) -
       env(safe-area-inset-top)
   );
-}
-.modal .actions {
-  justify-content: end;
-}
-.modal .actions[data-phone-actions] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: stretch;
-  inline-size: 100%;
-}
-.modal .actions[data-phone-actions] > button {
-  min-block-size: var(--space-2xl);
-  inline-size: 100%;
-  order: 0;
-}
-.modal .actions[data-phone-actions] > [data-variant="primary"],
-.modal .actions[data-phone-actions] > [data-variant="danger"] {
-  order: -1;
 }
 .listToolbar {
   --button-sm-height: var(--space-control-md);
@@ -929,9 +914,6 @@
   display: flex;
   min-block-size: 100%;
   flex-direction: column;
-}
-.modal .actions[data-phone-actions] > button[data-variant="danger"] {
-  order: -1;
 }
 .recordPane {
   min-inline-size: 0;

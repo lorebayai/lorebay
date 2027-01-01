@@ -3,6 +3,7 @@ use std::io;
 use std::iter::once;
 use std::mem::take;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::yield_now;
@@ -41,7 +42,7 @@ use lorebay_storage::{
     Scope as ErasureScope, ScopeKind, erase, purge_functions,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -421,35 +422,55 @@ impl LiveBus for Hints {
 }
 
 #[tokio::test]
-async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
+async fn feed_merges_bridged_cards_and_resolves_requested_ids() {
     with_postgres(check_feed).await;
     with_sqlite(async |fixture, _| check_feed(fixture).await).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario compares both sides of the same card merge"
-)]
+#[tokio::test]
+async fn feed_merges_arrivals_in_any_order() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+        let knowledge = events
+            .iter()
+            .find(|e| e.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let base = Utc::now();
+        let mut group = [
+            base,
+            base + TimeDelta::minutes(20),
+            base + TimeDelta::minutes(40),
+        ]
+        .map(|at| {
+            let mut event = feed_event(result, at);
+            event.kind = "task.started".into();
+            event
+        });
+        group[1].actor = knowledge.actor.clone();
+        check_arrival_orders(fixture, consumer.after_commit().unwrap(), &group).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
 async fn check_feed(fixture: &Fixture) {
     let (task, events) = seed_purge_events(fixture).await;
-    let result = events
-        .iter()
-        .find(|event| event.kind == "task.finished")
-        .unwrap();
+    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
     let knowledge = events
         .iter()
-        .find(|event| event.kind == "knowledge.written")
+        .find(|e| e.kind == "knowledge.written")
         .unwrap();
     let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
-
     let base = Utc::now();
-    let times = [
+    let mut group = [
         base,
         base + TimeDelta::minutes(20),
         base + TimeDelta::minutes(40),
-    ];
-    let mut group = times.map(|at| {
+    ]
+    .map(|at| {
         let mut event = feed_event(result, at);
         event.kind = "task.started".into();
         event
@@ -462,36 +483,19 @@ async fn check_feed(fixture: &Fixture) {
     )
     .await
     .unwrap();
-    let before = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        FeedFilters::default(),
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap();
+    let before = read_feed(fixture, &fixture.state, FeedFilters::default()).await;
     assert_eq!(
-        before.items.iter().map(|card| card.id).collect::<Vec<_>>(),
+        before.items.iter().map(|c| c.id).collect::<Vec<_>>(),
         [group[2].id, group[0].id]
     );
     apply_batch(&fixture.runtime, handler, from_ref(&group[1]))
         .await
         .unwrap();
-
     let selected = FeedFilters {
         cards: Some(BTreeSet::from([group[2].id, group[0].id])),
         ..FeedFilters::default()
     };
-    let merged = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        selected,
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap();
+    let merged = read_feed(fixture, &fixture.state, selected).await;
     let card = &merged.items[0];
     assert_eq!(merged.total, 1);
     assert_eq!(card.id, group[0].id);
@@ -501,24 +505,241 @@ async fn check_feed(fixture: &Fixture) {
         card.requested_ids.iter().copied().collect::<BTreeSet<_>>(),
         BTreeSet::from([group[0].id, group[2].id])
     );
-    let folded = &card.lines[0];
-    assert_eq!(folded.actor.as_ref().unwrap().kind, "agent");
-    assert_eq!(
-        folded
-            .folded
-            .iter()
-            .flat_map(|line| line.changes.iter().copied())
-            .collect::<Vec<_>>(),
-        [group[2].id, group[0].id]
-    );
+    assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "agent");
+    let folded_ids: Vec<_> = card.lines[0]
+        .folded
+        .iter()
+        .flat_map(|l| l.changes.iter().copied())
+        .collect();
+    assert_eq!(folded_ids, [group[2].id, group[0].id]);
     assert_eq!(card.lines[1].changes, [group[1].id]);
+}
 
-    check_arrival_orders(fixture, handler, &group).await;
-    check_feed_pages(fixture, handler, knowledge, (&task, result), base).await;
-    check_feed_history(fixture, handler, knowledge).await;
-    check_question_cards(fixture, handler, &task, result, base - TimeDelta::days(30)).await;
-    check_knowledge_answer(fixture, handler).await;
-    check_feed_identities(fixture, handler).await;
+#[tokio::test]
+async fn feed_pages_across_spaces_with_cursor_and_before() {
+    with_postgres(check_feed_pages).await;
+    with_sqlite(async |fixture, _| check_feed_pages(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_refuses_before_card_combined_with_cursor() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let knowledge = events
+            .iter()
+            .find(|e| e.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let remote = seed_feed_space(fixture).await;
+        let at =
+            DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+                .unwrap();
+        apply_batch(
+            &fixture.runtime,
+            handler,
+            &[feed_event(&remote, at), feed_event(knowledge, at)],
+        )
+        .await
+        .unwrap();
+        let filters = FeedFilters {
+            kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+            ..FeedFilters::default()
+        };
+        let first = list_feed(
+            &fixture.state,
+            &fixture.person,
+            "team",
+            filters.clone(),
+            FeedPosition {
+                limit: Some(1),
+                ..FeedPosition::default()
+            },
+        )
+        .await
+        .unwrap();
+        let pos = FeedPosition {
+            cursor: first.next_cursor,
+            before_card: first.next_before.unwrap().card,
+            ..FeedPosition::default()
+        };
+        let orphan = list_feed(&fixture.state, &fixture.person, "team", filters, pos).await;
+        assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_hides_removed_remote_knowledge_entry_title() {
+    with_postgres(check_removed_remote_knowledge).await;
+    with_sqlite(async |fixture, _| check_removed_remote_knowledge(fixture).await).await;
+}
+
+async fn check_removed_remote_knowledge(fixture: &Fixture) {
+    let _ = seed_purge_events(fixture).await;
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let remote = seed_feed_space(fixture).await;
+    let at = DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+        .unwrap();
+    let top = feed_event(&remote, at + TimeDelta::microseconds(101));
+    apply_batch(&fixture.runtime, handler, from_ref(&top))
+        .await
+        .unwrap();
+    mark(
+        fixture,
+        &remote,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(&remote),
+        },
+        ErasureCause::Removal,
+    )
+    .await;
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
+        ..FeedFilters::default()
+    };
+    let page = read_feed(fixture, &fixture.state, filters).await;
+    let remote_card = page.items.iter().find(|c| c.id == top.id).unwrap();
+    assert_eq!(
+        remote_card.newest_at,
+        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+    assert_eq!(remote_card.lines[0].records[0].path, None);
+    assert_eq!(remote_card.lines[0].text, "Wrote a removed Knowledge entry");
+}
+
+#[tokio::test]
+async fn feed_erases_result_version_and_rewinds_card() {
+    with_postgres(check_erased_result_version).await;
+    with_sqlite(async |fixture, _| check_erased_result_version(fixture).await).await;
+}
+
+async fn check_erased_result_version(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let erased = feed_event(result, Utc::now() - TimeDelta::hours(8));
+    let starter = Event {
+        states: Some(States {
+            before: Some("working".into()),
+            after: Some("failed".into()),
+        }),
+        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+    };
+    apply_batch(&fixture.runtime, handler, &[erased, starter.clone()])
+        .await
+        .unwrap();
+    mark(
+        fixture,
+        result,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(result),
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["results".into()]),
+        ..FeedFilters::default()
+    };
+    let page = read_feed(fixture, &fixture.state, filters).await;
+    assert_eq!(page.items.len(), 1);
+    let later = &page.items[0];
+    assert_eq!(later.id, starter.id);
+    assert_eq!(later.count, 1);
+    assert_eq!(later.lines[0].changes, [starter.id]);
+    assert_eq!(
+        later.newest_at,
+        starter
+            .occurred_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    );
+}
+
+#[tokio::test]
+async fn feed_hides_removed_task_results_and_reviews() {
+    let scenario = async |fixture: &Fixture| {
+        let (task, events) = seed_purge_events(fixture).await;
+        let result = events
+            .iter()
+            .find(|event| event.kind == "task.finished")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        let erased = feed_event(result, Utc::now() - TimeDelta::hours(8));
+        let starter = Event {
+            states: Some(States {
+                before: Some("working".into()),
+                after: Some("failed".into()),
+            }),
+            ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+        };
+        apply_batch(
+            &fixture.runtime,
+            handler,
+            &[erased.clone(), starter.clone()],
+        )
+        .await
+        .unwrap();
+        check_result_card(fixture, handler, &task, &starter, &erased).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_filters_knowledge_history_and_membership_events() {
+    let scenario = async |fixture: &Fixture| {
+        let (_, events) = seed_purge_events(fixture).await;
+        let knowledge = events
+            .iter()
+            .find(|event| event.kind == "knowledge.written")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        check_feed_history(fixture, consumer.after_commit().unwrap(), knowledge).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_question_cards_respect_since_and_request_policy() {
+    let scenario = async |fixture: &Fixture| {
+        let (task, events) = seed_purge_events(fixture).await;
+        let result = events
+            .iter()
+            .find(|event| event.kind == "task.finished")
+            .unwrap();
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        check_question_cards(
+            fixture,
+            consumer.after_commit().unwrap(),
+            &task,
+            result,
+            Utc::now() - TimeDelta::days(30),
+        )
+        .await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn feed_renders_approved_knowledge_and_removes_identities() {
+    let scenario = async |fixture: &Fixture| {
+        let _ = seed_purge_events(fixture).await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        let handler = consumer.after_commit().unwrap();
+        check_knowledge_answer(fixture, handler).await;
+        check_feed_identities(fixture, handler).await;
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }
 
 async fn check_arrival_orders(fixture: &Fixture, handler: &dyn LogHandler, events: &[Event; 3]) {
@@ -564,154 +785,58 @@ fn feed_event(event: &Event, at: chrono::DateTime<Utc>) -> Event {
     event
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "both paging forms read the same two-space selection"
-)]
-async fn check_feed_pages(
-    fixture: &Fixture,
-    handler: &dyn LogHandler,
-    knowledge: &Event,
-    (task, result): (&lorebay_core::CreatedTask, &Event),
-    base: chrono::DateTime<Utc>,
-) {
+async fn check_feed_pages(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let knowledge = events
+        .iter()
+        .find(|e| e.kind == "knowledge.written")
+        .unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
     let remote = seed_feed_space(fixture).await;
-    let at =
-        chrono::DateTime::from_timestamp_millis((base + TimeDelta::hours(2)).timestamp_millis())
-            .unwrap();
+    let at = DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
+        .unwrap();
     let top = feed_event(&remote, at + TimeDelta::microseconds(101));
     let tied = feed_event(knowledge, at + TimeDelta::microseconds(900));
-    let erased = feed_event(result, base - TimeDelta::hours(8));
-    let starter = Event {
-        states: Some(States {
-            before: Some("working".into()),
-            after: Some("failed".into()),
-        }),
-        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
-    };
-    let earlier = (1..=130)
-        .flat_map(|offset| {
-            let at = at - TimeDelta::hours(2 * offset);
-            [feed_event(knowledge, at), feed_event(&remote, at)]
+    let mut batch: Vec<_> = (1..=130)
+        .flat_map(|o| {
+            let t = at - TimeDelta::hours(2 * o);
+            [feed_event(knowledge, t), feed_event(&remote, t)]
         })
-        .collect::<Vec<_>>();
-    apply_batch(&fixture.runtime, handler, &earlier)
+        .collect();
+    batch.extend([top.clone(), tied.clone()]);
+    apply_batch(&fixture.runtime, handler, &batch)
         .await
         .unwrap();
-    apply_batch(
-        &fixture.runtime,
-        handler,
-        &[top.clone(), tied.clone(), erased.clone(), starter.clone()],
-    )
-    .await
-    .unwrap();
-    check_result_card(fixture, handler, task, &starter, &erased).await;
-    mark(
-        fixture,
-        result,
-        ErasureScope {
-            kind: ScopeKind::Version,
-            id: version(result),
-        },
-        ErasureCause::Erasure,
-    )
-    .await;
-    mark(
-        fixture,
-        &remote,
-        ErasureScope {
-            kind: ScopeKind::Version,
-            id: version(&remote),
-        },
-        ErasureCause::Removal,
-    )
-    .await;
-
-    let read = async |filters, position| {
-        list_feed(&fixture.state, &fixture.person, "team", filters, position)
-            .await
-            .unwrap()
-    };
     let filters = FeedFilters {
         kinds: BTreeSet::from(["knowledge".into(), "results".into()]),
         ..FeedFilters::default()
     };
-    let first = read(
-        filters.clone(),
-        FeedPosition {
-            limit: Some(1),
-            ..FeedPosition::default()
-        },
-    )
-    .await;
+    let p1 = FeedPosition::builder().limit(Some(1)).build();
+    let first = list_feed(&fixture.state, &fixture.person, "team", filters.clone(), p1)
+        .await
+        .unwrap();
     let before = first.next_before.unwrap();
-    assert_eq!(first.total, 263);
+    assert_eq!(first.total, 262);
     assert_eq!(first.items[0].id, top.id.max(tied.id));
     assert_eq!(before.card, Some(first.items[0].id));
-    let printed = read(
-        filters.clone(),
-        FeedPosition {
-            before: Some(before.at.parse().unwrap()),
-            before_card: before.card,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
-    let orphan = list_feed(
-        &fixture.state,
-        &fixture.person,
-        "team",
-        filters.clone(),
-        FeedPosition {
-            cursor: first.next_cursor.clone(),
-            before_card: before.card,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
-    assert!(matches!(orphan, Err(FeedError::Invalid("before_card", _))));
-    let cursor = read(
-        filters.clone(),
-        FeedPosition {
-            cursor: first.next_cursor,
-            ..FeedPosition::default()
-        },
-    )
-    .await;
+    let before_at = Some(before.at.parse().unwrap());
+    let p2 = FeedPosition::builder()
+        .before(before_at)
+        .before_card(before.card)
+        .build();
+    let printed = list_feed(&fixture.state, &fixture.person, "team", filters.clone(), p2)
+        .await
+        .unwrap();
+    let p3 = FeedPosition::builder().cursor(first.next_cursor).build();
+    let cursor = list_feed(&fixture.state, &fixture.person, "team", filters, p3)
+        .await
+        .unwrap();
     assert_eq!(printed.total, first.total);
     assert_eq!(cursor.total, first.total);
     assert_eq!(printed.items[0].id, top.id.min(tied.id));
-    assert_eq!(
-        printed.items.iter().map(|card| card.id).collect::<Vec<_>>(),
-        cursor.items.iter().map(|card| card.id).collect::<Vec<_>>()
-    );
-    let remote_card = [&first.items[0], &printed.items[0]]
-        .into_iter()
-        .find(|card| card.id == top.id)
-        .unwrap();
-    assert_eq!(
-        remote_card.newest_at,
-        at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    );
-    let later = printed
-        .items
-        .iter()
-        .find(|card| card.id == starter.id)
-        .unwrap();
-    assert_eq!(later.count, 1);
-    assert_eq!(later.lines[0].changes, [starter.id]);
-    assert_eq!(
-        later.newest_at,
-        starter
-            .occurred_at
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    );
-    assert_eq!(remote_card.lines[0].records[0].path, None);
-    assert!(
-        remote_card.lines[0].text == "Wrote a removed Knowledge entry",
-        "{}",
-        remote_card.lines[0].text
-    );
+    let ids = |p: &lorebay_core::FeedPage| p.items.iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(ids(&printed), ids(&cursor));
 }
 
 #[tokio::test]
@@ -5203,5 +5328,164 @@ async fn run_mute_erasures(
             .await
             .unwrap();
         purge_parts(&f.runtime, *scope, cause).await;
+    }
+}
+
+#[tokio::test]
+async fn list_feed_makes_same_queries_when_reader_joins_more_spaces() {
+    with_postgres(check_feed_space_scaling).await;
+    with_sqlite(async |fixture, _| check_feed_space_scaling(fixture).await).await;
+}
+
+struct CountingPolicy {
+    batches: AtomicUsize,
+}
+
+impl CallerPolicy for CountingPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.allow(tx, call)
+    }
+
+    fn allow_batch<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        calls: &'a [CallContext<'a>],
+    ) -> BoxFuture<'a, Result<Vec<Allowance>>> {
+        self.batches.fetch_add(1, Ordering::Relaxed);
+        AllowAll.allow_batch(tx, calls)
+    }
+}
+
+async fn check_feed_space_scaling(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let remote = seed_feed_space(fixture).await;
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let mut batch = events;
+    batch.push(remote);
+    apply_batch(&fixture.runtime, handler, &batch)
+        .await
+        .unwrap();
+
+    let statements = Arc::new(AtomicUsize::new(0));
+    let mut counted: DatabaseConnection = fixture.database.clone();
+    let counter = statements.clone();
+    counted.set_metric_callback(move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+    });
+    let policy = Arc::new(CountingPolicy {
+        batches: AtomicUsize::new(0),
+    });
+    let state = fixture.state_on(
+        &counted,
+        Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        },
+    );
+    let agent_id = fixture.agent.agent_id().unwrap();
+    let before = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(before.first_total, 3);
+    assert!(!before.second_ids.is_empty());
+    assert!(!before.agent_ids.is_empty());
+
+    for i in 0..48 {
+        let slug = format!("extra-space-{i:02}");
+        fixture
+            .state
+            .run_write(async |write| super::helpers::new_space(write, &fixture.person, &slug).await)
+            .await
+            .unwrap();
+    }
+
+    let after = measure_feed_reads(&state, fixture, &statements, &policy, agent_id).await;
+    assert_eq!(after, before);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct FeedReadSnapshot {
+    statements: usize,
+    batches: usize,
+    first_ids: Vec<Uuid>,
+    first_total: usize,
+    has_next_cursor: bool,
+    second_statements: usize,
+    second_batches: usize,
+    second_ids: Vec<Uuid>,
+    agent_statements: usize,
+    agent_batches: usize,
+    agent_ids: Vec<Uuid>,
+}
+
+async fn measure_feed_reads(
+    state: &LibraryState,
+    fixture: &Fixture,
+    statements: &AtomicUsize,
+    policy: &CountingPolicy,
+    agent_id: Uuid,
+) -> FeedReadSnapshot {
+    let stmt0 = statements.load(Ordering::Relaxed);
+    let batch0 = policy.batches.load(Ordering::Relaxed);
+    let page1 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).build(),
+    )
+    .await
+    .unwrap();
+    let stmt1 = statements.load(Ordering::Relaxed);
+    let batch1 = policy.batches.load(Ordering::Relaxed);
+
+    let cursor = page1.next_cursor.clone().unwrap();
+    let page2 = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::builder().limit(2usize).cursor(cursor).build(),
+    )
+    .await
+    .unwrap();
+    let stmt2 = statements.load(Ordering::Relaxed);
+    let batch2 = policy.batches.load(Ordering::Relaxed);
+
+    let agent_page = list_feed(
+        state,
+        &fixture.person,
+        "team",
+        FeedFilters::builder().agent(agent_id).build(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let stmt3 = statements.load(Ordering::Relaxed);
+    let batch3 = policy.batches.load(Ordering::Relaxed);
+
+    FeedReadSnapshot {
+        statements: stmt1 - stmt0,
+        batches: batch1 - batch0,
+        first_ids: page1.items.iter().map(|card| card.id).collect(),
+        first_total: page1.total,
+        has_next_cursor: page1.next_cursor.is_some(),
+        second_statements: stmt2 - stmt1,
+        second_batches: batch2 - batch1,
+        second_ids: page2.items.iter().map(|card| card.id).collect(),
+        agent_statements: stmt3 - stmt2,
+        agent_batches: batch3 - batch2,
+        agent_ids: agent_page.items.iter().map(|card| card.id).collect(),
     }
 }

@@ -264,7 +264,9 @@ export function Modal({
   action,
   onClose,
   phone,
+  size,
   scrollBody,
+  hideClose,
   question,
 }: {
   title: string;
@@ -273,7 +275,9 @@ export function Modal({
   action?: ReactNode;
   onClose?: () => void;
   phone: boolean;
+  size?: "form";
   scrollBody?: boolean;
+  hideClose?: boolean;
   /** A question: a serif title, and no close button on the phone's sheet. */
   question?: boolean;
 }) {
@@ -292,7 +296,7 @@ export function Modal({
   );
   const defaultPhoneFooter =
     phone && !action && onClose ? (
-      <DialogFooter className={css.actions} data-phone-actions="">
+      <DialogFooter data-sheet="">
         {scrollBody ? (
           <DrawerClose render={<Button size="touch" variant="primary" />}>
             {t("ui.spaceParts.recordPane.done")}
@@ -305,19 +309,19 @@ export function Modal({
       </DialogFooter>
     ) : undefined;
   const footer = action ? (
-    <DialogFooter
-      className={css.actions}
-      data-phone-actions={phone || undefined}
-    >
+    <DialogFooter data-sheet={phone || undefined}>
       {orderFooterActions(action, phone)}
     </DialogFooter>
   ) : (
     defaultPhoneFooter
   );
+  const modalClassName = cx(css.modal, size === "form" && css.formModal);
+  const sheetInset =
+    size === "form" ? "var(--confirm-dialog-sheet-padding)" : "var(--space-md)";
   const insets = phone
     ? {
-        paddingLeft: "max(var(--space-md), env(safe-area-inset-left))",
-        paddingRight: "max(var(--space-md), env(safe-area-inset-right))",
+        paddingLeft: `max(${sheetInset}, env(safe-area-inset-left))`,
+        paddingRight: `max(${sheetInset}, env(safe-area-inset-right))`,
       }
     : undefined;
   if (phone && scrollBody)
@@ -326,10 +330,10 @@ export function Modal({
         title={title}
         description={description}
         onClose={onClose}
-        className={css.modal}
+        className={modalClassName}
         titleClassName={cx(css.dialogTitle, question && css.questionTitle)}
         closeClassName={css.plainClose}
-        hideClose={question}
+        hideClose={hideClose || question}
         style={insets}
       >
         {body}
@@ -348,7 +352,7 @@ export function Modal({
     >
       <DialogBackdrop />
       <DialogContent
-        className={css.modal}
+        className={modalClassName}
         data-question={question || undefined}
         data-scroll-body={scrollBody || undefined}
         initialFocus="content"
@@ -360,7 +364,7 @@ export function Modal({
           >
             {title}
           </DialogTitle>
-          {!(question && phone) && (
+          {!hideClose && !(question && phone) && (
             <DialogClose
               className={css.plainClose}
               aria-label={t("ui.spaceParts.recordPane.close")}

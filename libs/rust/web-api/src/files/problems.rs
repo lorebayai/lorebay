@@ -75,6 +75,9 @@ fn received_count(received: u64) -> Value {
 
 fn file_problem(error: AgentFileError) -> ApiProblem {
     let (status, exit_code, detail) = match &error {
+        AgentFileError::InvalidCapture { .. } => {
+            return ApiProblem::invalid("capture", "invalid", error.message());
+        }
         AgentFileError::InvalidCursor => return lorebay_http::invalid_cursor().into(),
         AgentFileError::InvalidPageSize(error) => {
             return lorebay_http::invalid_limit(error.largest).into();

@@ -1,4 +1,4 @@
-# Reference
+# For developers
 
 **Applies to:** Lorebay Cloud and self-hosted.
 

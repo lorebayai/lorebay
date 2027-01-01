@@ -42,7 +42,7 @@ pub(super) async fn call(
     caller: &Caller,
     (name, delivery_target, read_mode): (ToolName, &mut Option<OwnedCallTarget>, ReadMode),
     arguments: Arguments,
-) -> Result<CallToolResult, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     // Boxed, or every arm's future would sit in this function's stack frame.
     let result = match name {
         ToolName::GetGoal => Box::pin(goals::read(state, caller, &arguments)).await,
@@ -72,9 +72,12 @@ pub(super) async fn call(
         ToolName::ApproveGoal => Box::pin(goals::approve(state, caller, &arguments)).await,
         ToolName::DeclineGoal => Box::pin(goals::decline(state, caller, &arguments)).await,
         ToolName::ProposeGoalChange => {
-            Box::pin(goals::propose_change(state, caller, &arguments)).await
+            let (body, raised) = Box::pin(goals::propose_change(state, caller, &arguments)).await?;
+            return Ok((CallToolResult::structured(body), raised));
         }
-        ToolName::ProposeGoal => Box::pin(goals::propose(state, caller, &arguments)).await,
+        ToolName::ProposeGoal => {
+            return Box::pin(goals::propose(state, caller, &arguments)).await;
+        }
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::AckGoal => Box::pin(goals::ack(state, caller, &arguments)).await,
         ToolName::AcceptGoal => Box::pin(goals::accept(state, caller, &arguments)).await,
@@ -112,8 +115,12 @@ pub(super) async fn call(
             return Box::pin(finish(state, streams, caller, (&arguments, offer_hint))).await;
         }
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
-        ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
-        ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
+        ToolName::ClaimTask => {
+            return Box::pin(hold(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
+        }
+        ToolName::ReviewTask => return Box::pin(review(state, caller, &arguments)).await,
         ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
             Box::pin(verdict(state, caller, &arguments, name)).await
         }
@@ -127,7 +134,11 @@ pub(super) async fn call(
             Box::pin(files::upload(state, streams, caller, &arguments)).await
         }
         ToolName::LinkFile => Box::pin(files::link(state, caller, &arguments)).await,
-        ToolName::ListArrivals => return Box::pin(arrivals(state, caller, &arguments)).await,
+        ToolName::ListArrivals => {
+            return Box::pin(arrivals(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
+        }
         ToolName::ListFiles => Box::pin(files::list(state, caller, &arguments)).await,
         ToolName::GetFile => Box::pin(files::read(state, streams, caller, &arguments)).await,
         ToolName::GetAgentFileUrl => Box::pin(files::download_url(state, caller, &arguments)).await,
@@ -143,26 +154,40 @@ pub(super) async fn call(
             return Box::pin(knowledge::revise(state, caller, &arguments)).await;
         }
         ToolName::ApproveKnowledge => {
-            return Box::pin(knowledge::approve(state, caller, &arguments)).await;
+            return Box::pin(knowledge::approve(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::NotMeKnowledge => {
-            return Box::pin(knowledge::take_back(state, caller, &arguments)).await;
+            return Box::pin(knowledge::take_back(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::UpToDateKnowledge => {
-            return Box::pin(knowledge::mark_up_to_date(state, caller, &arguments)).await;
+            return Box::pin(knowledge::mark_up_to_date(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::DeclineKnowledge => {
-            return Box::pin(knowledge::decline(state, caller, &arguments)).await;
+            return Box::pin(knowledge::decline(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::NotMeTask => Box::pin(take_back_task(state, caller, &arguments)).await,
         ToolName::NotMeRequest => {
-            return Box::pin(knowledge::not_me(state, caller, &arguments)).await;
+            return Box::pin(knowledge::not_me(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::AnswerRequest | ToolName::DeclineRequest => {
-            return Box::pin(knowledge::decide_request(state, caller, name, &arguments)).await;
+            return Box::pin(knowledge::decide_request(state, caller, name, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::WithdrawRequest => {
-            return Box::pin(knowledge::withdraw(state, caller, &arguments)).await;
+            return Box::pin(knowledge::withdraw(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::GetPersonRequest => {
             return Box::pin(knowledge::person_request(
@@ -172,19 +197,26 @@ pub(super) async fn call(
                 delivery_target,
                 read_mode,
             ))
-            .await;
+            .await
+            .map(|r| (r, None));
         }
         ToolName::GetPersonalContext => {
-            return Box::pin(personal_context::get(state, caller, &arguments)).await;
+            return Box::pin(personal_context::get(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::SetPersonalContext => {
-            return Box::pin(personal_context::set(state, caller, &arguments)).await;
+            return Box::pin(personal_context::set(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
         ToolName::ProposePersonalContext => {
-            return Box::pin(personal_context::propose(state, caller, &arguments)).await;
+            return Box::pin(personal_context::propose(state, caller, &arguments))
+                .await
+                .map(|r| (r, None));
         }
     }?;
-    Ok(CallToolResult::structured(result))
+    Ok((CallToolResult::structured(result), None))
 }
 
 async fn arrivals(
@@ -392,6 +424,7 @@ async fn start_or_plan(
                 removed: Vec::new(),
                 say: None,
                 address: None,
+                review_request: None,
             }
         }
     };
@@ -471,7 +504,7 @@ async fn finish(
     streams: &FileStreams,
     caller: &Caller,
     (arguments, offer_hint): (&Arguments, Option<&TaskPluginOfferHint>),
-) -> Result<CallToolResult, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let task_id = arguments.task_id()?;
     let mut input = arguments.finish_task()?;
     input.validate()?;
@@ -501,7 +534,11 @@ async fn finish(
     {
         hint.mark_completed(read.read.space.name.clone());
     }
-    Ok(CallToolResult::structured(task_write_response(read)?))
+    let review_request = read.review_request;
+    Ok((
+        CallToolResult::structured(task_write_response(read)?),
+        review_request,
+    ))
 }
 
 async fn cancel(
@@ -556,6 +593,7 @@ fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
         say,
         address,
         reviewer_note,
+        review_request: _,
     } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;
@@ -658,7 +696,7 @@ async fn review(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
-) -> Result<Value, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let (task_id, input) = arguments.review_task()?;
     let call = arguments.write_call(caller, WriteOperation::ReviewTask, target(&task_id));
     let written = write_once(state, call, async |write| {
@@ -676,7 +714,11 @@ async fn review(
             read_review_outcome(state, caller, &task_id, outcome.result_ids.get(1).copied()).await?
         }
     };
-    value(WriteResult::done(reviewed))
+    let request_id = reviewed.request_id;
+    Ok((
+        CallToolResult::structured(value(WriteResult::done(reviewed))?),
+        request_id,
+    ))
 }
 
 #[derive(Clone)]
@@ -853,6 +895,7 @@ async fn hold(
                 removed: Vec::new(),
                 say: None,
                 address: None,
+                review_request: None,
             })
         },
     )
@@ -895,6 +938,7 @@ async fn repeated_task_write(
         removed: Vec::new(),
         say: None,
         address: None,
+        review_request: None,
     })
 }
 

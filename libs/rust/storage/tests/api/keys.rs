@@ -18,6 +18,7 @@ use lorebay_storage::{
     TOKEN_SIGNING_CONTEXT, WrappedKey, erase, erase_export_keys, lock_scope_for_publish, open,
     purge_functions, seal,
 };
+use lorebay_testkit::TestClock;
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::ConnectionTrait;
@@ -29,8 +30,9 @@ use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use super::erasure::support::{database_now, drain, write_tx};
+
 use super::helpers::{
-    KeyDatabase, LogWriter, TestClock, chain, chunks, local_store, read_all, version_scopes,
+    KeyDatabase, LogWriter, chain, chunks, local_store, read_all, test_clock, version_scopes,
 };
 
 lorebay_testkit::conformance_key_provider!(local_key_file);
@@ -109,7 +111,7 @@ async fn key_wrapped_before_rotation_still_unwraps() {
 async fn for_write_persists_new_scope_keys_on_runtime_pool() {
     let fixture = KeyDatabase::new().await;
     let scope_chain = chain(&version_scopes());
-    let clock = Arc::new(TestClock::new());
+    let clock = Arc::new(test_clock());
     let keys = ScopeKeys::new(
         fixture.runtime.clone(),
         fixture.provider(),
@@ -152,7 +154,7 @@ async fn for_write_persists_new_scope_keys_on_runtime_pool() {
 #[tokio::test]
 async fn key_is_not_made_under_an_erased_scope() {
     let fixture = KeyDatabase::new().await;
-    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let clock = Arc::new(TestClock::new(database_now(&fixture.database).await));
     let scopes = version_scopes();
     let provider = Arc::new(CountingProvider::new(fixture.provider()));
     let keys = ScopeKeys::new(
@@ -211,7 +213,7 @@ async fn key_is_not_made_under_an_erased_scope() {
 #[tokio::test]
 async fn purge_functions_remove_scope_keys_and_keep_siblings() {
     let fixture = KeyDatabase::new().await;
-    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let clock = Arc::new(TestClock::new(database_now(&fixture.database).await));
     let keys = ScopeKeys::new(
         fixture.runtime.clone(),
         fixture.provider(),
@@ -442,7 +444,7 @@ async fn assert_same_keys(keys: &[ScopeKey]) {
 
 pub(super) async fn assert_erasure_cache_contract(fixture: &KeyDatabase) {
     let scopes = version_scopes();
-    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let clock = Arc::new(TestClock::new(database_now(&fixture.database).await));
     let provider = Arc::new(CountingProvider::new(fixture.provider()));
     let keys = ScopeKeys::new(
         fixture.runtime.clone(),
@@ -537,7 +539,7 @@ async fn guarded_key_release_checks_refusal_before_opening_and_respects_ancestor
     };
     let scopes = [tenant, space, export];
     let scope_chain = chain(&scopes);
-    let clock = Arc::new(TestClock::new());
+    let clock = Arc::new(test_clock());
     let settings = StorageSettings::default();
     let seed = ScopeKeys::new(
         fixture.runtime.clone(),
