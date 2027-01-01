@@ -84,16 +84,18 @@ function FormSelect({
         if (typeof next === "string") onChange(next);
       }}
     >
-      <SelectLabel>
-        {label}
-        {context && <VisuallyHidden> {context}</VisuallyHidden>}
-      </SelectLabel>
-      <SelectTrigger className={css.formSelect}>
-        <SelectValue>
-          {options.find((option) => option.value === value)?.label ??
-            placeholder}
-        </SelectValue>
-      </SelectTrigger>
+      <Field>
+        <SelectLabel>
+          {label}
+          {context && <VisuallyHidden> {context}</VisuallyHidden>}
+        </SelectLabel>
+        <SelectTrigger className={css.formSelect}>
+          <SelectValue>
+            {options.find((option) => option.value === value)?.label ??
+              placeholder}
+          </SelectValue>
+        </SelectTrigger>
+      </Field>
       <SelectContent sheetTitle={label}>
         <SelectList>
           {options.map((option) => (
@@ -272,6 +274,7 @@ export function AddPeople({
       phone={phone}
       onClose={onClose}
       scrollBody
+      hideClose
       action={
         <>
           <Button onClick={onClose}>

@@ -265,6 +265,7 @@ export function Modal({
   onClose,
   phone,
   scrollBody,
+  hideClose,
   question,
 }: {
   title: string;
@@ -274,6 +275,7 @@ export function Modal({
   onClose?: () => void;
   phone: boolean;
   scrollBody?: boolean;
+  hideClose?: boolean;
   /** A question: a serif title, and no close button on the phone's sheet. */
   question?: boolean;
 }) {
@@ -326,7 +328,7 @@ export function Modal({
         className={css.modal}
         titleClassName={cx(css.dialogTitle, question && css.questionTitle)}
         closeClassName={css.plainClose}
-        hideClose={question}
+        hideClose={hideClose || question}
         style={insets}
       >
         {body}
@@ -356,7 +358,7 @@ export function Modal({
           >
             {title}
           </DialogTitle>
-          {!(question && phone) && (
+          {!hideClose && !(question && phone) && (
             <DialogClose
               className={css.plainClose}
               aria-label={t("ui.spaceParts.recordPane.close")}

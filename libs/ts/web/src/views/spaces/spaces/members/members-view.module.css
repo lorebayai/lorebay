@@ -327,6 +327,17 @@
   background: transparent;
   font: var(--type-body-md);
 }
+
+.form {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.form .formSelect[data-variant="field"] {
+  max-inline-size: none;
+  inline-size: 100%;
+}
+
 .actionSlot {
   display: contents;
 }
