@@ -1,4 +1,4 @@
-import { discoverySchema, listPeople } from "@lorebay/web/api";
+import { listPeople } from "@lorebay/web/api";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -12,6 +12,8 @@ import {
   asPerson,
   browserSignInNeeds,
   cliSignInNeeds,
+  databaseAccountDiscovery,
+  deletePreviewConfirmation,
   httpRefusal,
   joinSpace,
   needsWithRefusals,
@@ -642,18 +644,8 @@ test("web/people/members: Review a changed removal preview before removing a per
     return;
   if (!test.needs("surface.members")) return;
   const org = await target.makeOrg(1, { own: true, databaseAccounts: true });
-  const response = await fetch(
-    new URL("/v1/discovery", org.web ?? discovery.bases.web),
-  );
-  expect(response.ok).toBe(true);
-  const db = discoverySchema.parse(await response.json());
-  if (db.capabilities.flow_modes.session_token !== "run") {
-    test.info().annotations.push({
-      type: "absent",
-      description: "flow_modes.session_token.run",
-    });
-    return;
-  }
+  const db = await databaseAccountDiscovery(org, discovery.bases.web);
+  if (!db) return;
   const admin = await signIn(org, personAt(org, 0));
   const person = await addDatabasePerson(admin, page, org);
   const member = await signIn(org, person);
@@ -667,16 +659,11 @@ test("web/people/members: Review a changed removal preview before removing a per
     .parse(await roster.json())
     .items.find(({ username }) => username === person.username);
   if (!record) throw new Error("The added person is missing from Members");
-  const preview = await asPerson(db, admin, `${people}/${record.id}`, {
-    method: "DELETE",
-    headers: {
-      "content-type": "application/json",
-      "idempotency-key": newIdempotencyKey(),
-    },
-    body: JSON.stringify({ confirm: false }),
-  });
-  expect(preview.status).toBe(422);
-  const { confirmation } = (await preview.json()) as { confirmation?: string };
+  const confirmation = await deletePreviewConfirmation(
+    db,
+    admin,
+    `${people}/${record.id}`,
+  );
 
   await admin.page.goto(
     at(db.bases.web, `${org.slug}/settings/members/${person.username}`).href,

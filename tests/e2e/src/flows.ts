@@ -2,7 +2,11 @@ import { getNamespace } from "@lorebay/web/api";
 import { randomUUID } from "node:crypto";
 
 import { expect, type Page } from "@playwright/test";
-import { listNamespaces, type Discovery } from "@lorebay/web/api";
+import {
+  discoverySchema,
+  listNamespaces,
+  type Discovery,
+} from "@lorebay/web/api";
 
 import { at, sameAddress } from "./address";
 import { newIdempotencyKey } from "./idempotency";
@@ -405,6 +409,27 @@ export async function showEntry(
   );
 }
 
+export async function editEntryContent(
+  session: Session,
+  space: Space,
+  entry: EntryRecord,
+  content: string,
+): Promise<EntryRecord> {
+  return cliRecord<EntryRecord>(
+    await session.cli.run(
+      "knowledge",
+      "edit",
+      entry.id,
+      "--space",
+      space.slug,
+      "--version",
+      String(entry.version),
+      "--content",
+      content,
+    ),
+  );
+}
+
 export async function proposeEntryChange(
   agent: Agent,
   taskId: string,
@@ -565,6 +590,24 @@ export async function asPerson(
   });
 }
 
+export async function deletePreviewConfirmation(
+  discovery: Discovery,
+  session: Session,
+  path: string,
+): Promise<string | undefined> {
+  const preview = await asPerson(discovery, session, path, {
+    method: "DELETE",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": newIdempotencyKey(),
+    },
+    body: JSON.stringify({ confirm: false }),
+  });
+  expect(preview.status).toBe(422);
+  const { confirmation } = (await preview.json()) as { confirmation?: string };
+  return confirmation;
+}
+
 /** Reads the person's profile, as their CLI sign-in. */
 export async function readProfile(
   discovery: Discovery,
@@ -640,6 +683,26 @@ export async function readNamespacePermissions(
   );
   expect(response.status).toBe(200);
   return new Set(getNamespace.answer.parse(await response.json()).permissions);
+}
+
+export async function databaseAccountDiscovery(
+  org: Org,
+  fallbackWeb: string,
+): Promise<Discovery | undefined> {
+  const web = org.web ?? fallbackWeb;
+  const response = await fetch(new URL("/v1/discovery", web));
+  expect(
+    response.ok,
+    `discovery at ${web} returned ${String(response.status)}`,
+  ).toBe(true);
+  const discovery = discoverySchema.parse(await response.json());
+  if (discovery.capabilities.flow_modes.session_token === "run")
+    return discovery;
+  test.info().annotations.push({
+    type: "absent",
+    description: "flow_modes.session_token.run",
+  });
+  return undefined;
 }
 
 /** Creates a fresh database-account person with `admin` and sets their password from the setup link. */

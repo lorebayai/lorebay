@@ -1,16 +1,15 @@
 import type { Dialog } from "@playwright/test";
 import { expect, test } from "../fixtures";
 import {
-  asPerson,
-  cliRecord,
   createEntry,
+  deletePreviewConfirmation,
+  editEntryContent,
   needsWithRefusals,
   personAt,
   showEntry,
   signInNeeds,
   spaceWith,
 } from "../flows";
-import { newIdempotencyKey } from "../idempotency";
 import { KnowledgePage } from "../pages/knowledge";
 
 test("core/spaces/knowledge: Keep the publish confirmation through resize and navigation", async ({
@@ -99,58 +98,33 @@ test("core/spaces/knowledge: Review a changed erase preview before erasing", asy
     name,
     "Review before launch.",
   );
-  const preview = await asPerson(
+  const confirmation = await deletePreviewConfirmation(
     discovery,
     session,
     `v1/namespaces/${org.slug}/spaces/${space.id}/knowledge/${entry.id}/history`,
-    {
-      method: "DELETE",
-      headers: {
-        "content-type": "application/json",
-        "idempotency-key": newIdempotencyKey(),
-      },
-      body: JSON.stringify({ confirm: false }),
-    },
   );
-  expect(preview.status).toBe(422);
-  const { confirmation } = (await preview.json()) as { confirmation?: string };
   const knowledge = new KnowledgePage(
     session.page,
     org.web ?? discovery.bases.web,
   );
   await knowledge.openLanding(org.slug, space.slug);
   await knowledge.openEntry(name, "launch-checklist");
-  await knowledge.openEntryAction(name, "Erase for good");
-  const sheet = session.page.getByRole("alertdialog", {
-    name: "Erase for good?",
-  });
+  const { sheet, typedName, erase } = await knowledge.openErase(name);
   await expect(sheet.getByText("Versions: 1", { exact: true })).toBeVisible();
-  const typed = sheet.getByRole("textbox");
-  await typed.fill(name);
-  const erase = sheet.getByRole("button", {
-    name: "Erase for good",
-    exact: true,
-  });
+  await typedName.fill(name);
   if (confirmation !== undefined) {
-    cliRecord(
-      await session.cli.run(
-        "knowledge",
-        "edit",
-        entry.id,
-        "--space",
-        space.slug,
-        "--version",
-        "1",
-        "--content",
-        "Review the updated checklist.",
-      ),
+    await editEntryContent(
+      session,
+      space,
+      entry,
+      "Review the updated checklist.",
     );
     await erase.click();
     await expect(
       sheet.getByText("This changed since you opened it."),
     ).toBeVisible();
     await expect(sheet.getByText("Versions: 2", { exact: true })).toBeVisible();
-    await expect(typed).toHaveValue(name);
+    await expect(typedName).toHaveValue(name);
     expect((await showEntry(session, space, entry.id)).version).toBe(2);
   } else {
     test.info().annotations.push({
