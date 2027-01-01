@@ -959,9 +959,9 @@ export const RemovalFullFace: Story = {
         name: /Aleksandra Wiśniewska-Kowalczyk.* takes over/u,
       }),
     );
-    await expect(
-      page.getByRole("button", { name: "Show all 5" }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(page.getByRole("button", { name: "Show all 5" })).toBeVisible(),
+    );
   },
 };
 export const RemovalNamedWithdrawal: Story = {
@@ -972,9 +972,13 @@ export const RemovalNamedWithdrawal: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "3 Tasks canceled" }),
     );
-    await expect(
-      page.getByText("Merge the two discount rules into one", { exact: true }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        page.getByRole("link", {
+          name: "Merge the two discount rules into one",
+        }),
+      ).toBeVisible(),
+    );
     await expect(page.queryByRole("button", { name: /Show all/u })).toBeNull();
   },
 };
