@@ -26,8 +26,7 @@
   overflow: clip;
   border: 0;
   border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
-  padding-block: var(--space-xs)
-    max(var(--phone-sheet-padding), env(safe-area-inset-bottom));
+  padding-block: var(--space-xs) env(safe-area-inset-bottom);
   padding-left: max(var(--space-sm), env(safe-area-inset-left));
   padding-right: max(var(--space-sm), env(safe-area-inset-right));
   background: var(--color-surface-raised);
@@ -40,7 +39,6 @@
 
 .content[data-variant="question"] {
   gap: 0;
-  padding-block-end: env(safe-area-inset-bottom);
 }
 
 .content[data-size="tall"] {
@@ -60,6 +58,13 @@
 
 .content[data-presentation] .actions:empty {
   display: none;
+}
+
+.content[data-side="bottom"]:has(.actions:empty) {
+  padding-block-end: max(
+    var(--phone-sheet-padding),
+    env(safe-area-inset-bottom)
+  );
 }
 
 .content[data-variant="question"]:has(.actions:empty) {
@@ -170,16 +175,18 @@
   overscroll-behavior: contain;
   margin: calc(-1 * var(--actions-focus-gutter));
   padding: var(--actions-focus-gutter);
-  padding-block-end: max(var(--space-lg), var(--actions-focus-gutter));
-}
-
-.content[data-variant="question"] .actions {
-  gap: var(--space-xs);
-  margin-block-end: calc(-1 * var(--actions-focus-gutter));
   padding-block-end: max(
     var(--space-lg),
     calc(var(--phone-sheet-padding) + var(--actions-focus-gutter))
   );
+}
+
+.content .actions {
+  scroll-padding-block: var(--space-lg) var(--space-xl);
+}
+
+.content[data-variant="question"] .actions {
+  gap: var(--space-xs);
 }
 
 .content[data-size="tall"] .actions {
@@ -239,10 +246,7 @@
     [data-fade-before],
     [data-fade-after]
   ):focus-visible,
-.actions:is([data-fade-before], [data-fade-after]):is(
-    :focus-visible,
-    :has(:focus-visible)
-  ) {
+.actions:is([data-fade-before], [data-fade-after]):focus-visible {
   mask-image: none;
 }
 
