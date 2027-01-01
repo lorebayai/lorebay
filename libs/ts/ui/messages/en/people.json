@@ -28,6 +28,8 @@
     "removeTitle": "Remove {name} from {organization}?",
     "cancel": "Cancel",
     "agentsLoseAccess": "{count, plural, one {# agent loses access.} other {# agents lose access.}}",
+    "stops": "Stops",
+    "stoppedWorkSummary": "Agent work stops ({work}).",
     "passesOn": "Passes on",
     "handoffSummary": "This passes on {work}.",
     "leave": "Leave {organization}",

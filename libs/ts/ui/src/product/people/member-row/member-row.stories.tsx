@@ -366,11 +366,11 @@ export const FormerMember: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /Dana Brooks/u }));
   },
 };
-export const RemoveAMember: Story = {
-  play: async ({ canvas, userEvent }) => {
+function openMemberRemoval(target: Member): NonNullable<Story["play"]> {
+  return async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       canvas.getByRole("button", {
-        name: `More for \u2068${priya.name}\u2069`,
+        name: `More for \u2068${target.name}\u2069`,
       }),
     );
     await userEvent.click(
@@ -378,7 +378,20 @@ export const RemoveAMember: Story = {
         name: /Remove from \u2068Rowanfield\u2069/u,
       }),
     );
-  },
+    const page = within(canvasElement.ownerDocument.body);
+    for (const { stops } of target.impact.agents) {
+      await expect(
+        await page.findByText(stops, { exact: false }),
+      ).toBeVisible();
+    }
+  };
+}
+
+export const RemoveAMember: Story = {
+  play: openMemberRemoval(priya),
+};
+export const RemoveAMemberWithMultipleAgents: Story = {
+  play: openMemberRemoval(miles),
 };
 export const RemoveAMemberOpened: Story = {
   play: async (context) => {
@@ -393,18 +406,7 @@ export const RemoveAMemberOpened: Story = {
   },
 };
 export const RemoveWithNoWork: Story = {
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", {
-        name: `More for \u2068${formerMember.name}\u2069`,
-      }),
-    );
-    await userEvent.click(
-      await canvas.findByRole("menuitem", {
-        name: /Remove from \u2068Rowanfield\u2069/u,
-      }),
-    );
-  },
+  play: openMemberRemoval(formerMember),
 };
 export const GiveARoleThatCapsSpaceRoles: Story = {
   args: { serverRole: true },

@@ -44,12 +44,12 @@ export function RemovalDialog({
   onConfirm: () => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const phone = usePhonePreference() === true;
   const first = `\u2068${firstName(member.name)}\u2069`;
   const organization = `\u2068${person.organization}\u2069`;
   const { impact } = member;
   const leaving = kind === "leave";
-  const [single] = impact.agents;
   const moreAgents = impact.moreAgents ?? 0;
   const agentCount = impact.agents.length + moreAgents;
   const hasEffects = agentCount > 0 || Boolean(impact.passes);
@@ -63,13 +63,22 @@ export function RemovalDialog({
     agentCount > 0
       ? t("ui.people.memberDialogs.agentsLoseAccess", { count: agentCount })
       : "";
+  const agentWork = impact.agents.flatMap(({ name, stops }) => {
+    const work = stops.trim();
+    if (!work) return [];
+    return [
+      agentCount > 1
+        ? t("ui.people.memberDialogs.agentStop", {
+            name: `\u2068${name}\u2069`,
+            stops: work,
+          })
+        : work,
+    ];
+  });
+  const stoppedWork = format.list(agentWork, "and");
   const facts: ConfirmDialogRow[] = [];
-  if (agentAccess) {
-    facts.push([
-      agentAccess,
-      agentCount === 1 ? single?.stops : undefined,
-      "agents",
-    ]);
+  if (stoppedWork) {
+    facts.push([t("ui.people.memberDialogs.stops"), stoppedWork, "stops"]);
   }
   if (impact.passes) {
     facts.push([
@@ -80,23 +89,18 @@ export function RemovalDialog({
   }
   const description = [
     access,
+    agentAccess,
     !hasEffects && stays,
-    phone && agentAccess,
+    phone &&
+      stoppedWork &&
+      t("ui.people.memberDialogs.stoppedWorkSummary", { work: stoppedWork }),
     phone &&
       impact.passes &&
       t("ui.people.memberDialogs.handoffSummary", { work: impact.passes }),
   ]
     .filter(Boolean)
     .join(" ");
-  const counts =
-    impact.agents.length > 1
-      ? impact.agents.map(({ name, stops }) =>
-          t("ui.people.memberDialogs.agentStop", {
-            name: `\u2068${name}\u2069`,
-            stops,
-          }),
-        )
-      : [];
+  const counts = impact.agents.length > 1 ? [...agentWork] : [];
   if (moreAgents > 0) {
     counts.push(
       impact.agents.length
@@ -144,10 +148,7 @@ export function RemovalDialog({
                 harness,
                 tone,
               })),
-              agentWork:
-                impact.agents.length === 1 && single?.stops
-                  ? [single.stops]
-                  : undefined,
+              agentWork: impact.agents.length === 1 ? agentWork : undefined,
               counts,
             }}
             stays={stays}
