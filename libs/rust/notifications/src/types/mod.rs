@@ -671,7 +671,7 @@ mod account;
 mod agents;
 mod comments;
 mod decisions;
-pub(crate) use decisions::{approval_voider, named_take_back};
+pub(crate) use decisions::{approval_voider, named_take_back, worded_operation};
 mod exports;
 mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;

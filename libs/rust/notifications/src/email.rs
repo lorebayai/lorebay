@@ -452,7 +452,8 @@ mod filters {
             let joined = before
                 .chars()
                 .next_back()
-                .is_some_and(|one| one.is_alphanumeric() || "&#_".contains(one));
+                .is_some_and(|one| one.is_alphanumeric() || one == '_')
+                || before.ends_with("&#");
             marked.push_str(before);
             if joined {
                 marked.push_str(number);

@@ -176,13 +176,7 @@ fn recorded_headline(
         )),
         None => agent,
     };
-    let operation = match (
-        decision.decision.as_deref()?,
-        decision.request_kind.as_str(),
-    ) {
-        ("decline_request", "question") => "dismiss_question",
-        (operation, _) => operation,
-    };
+    let operation = worded_operation(decision)?;
     let by = approval_voider(decision);
     let headline = message!(
         messages,
@@ -193,6 +187,19 @@ fn recorded_headline(
         voided = MessageValue::Text((decision.voided && by.is_none()).to_string())
     );
     Some(named_take_back(headline, by))
+}
+
+/// The operation as an email names it: declining a question dismisses it.
+pub(crate) fn worded_operation(decision: &DecisionFacts) -> Option<&str> {
+    Some(
+        match (
+            decision.decision.as_deref()?,
+            decision.request_kind.as_str(),
+        ) {
+            ("decline_request", "question") => "dismiss_question",
+            (operation, _) => operation,
+        },
+    )
 }
 
 pub(crate) fn approval_voider(decision: &DecisionFacts) -> Option<&str> {

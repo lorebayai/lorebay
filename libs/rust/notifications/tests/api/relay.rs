@@ -238,6 +238,33 @@ async fn relay_copy_links_take_back_only_for_what_can_be_taken_back() -> Result<
 }
 
 #[tokio::test]
+async fn relay_copy_of_declined_question_says_dismissed() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let mut relay = RelayScenario::new(at, "UTC")?;
+        relay
+            .directory
+            .addresses
+            .insert(ACCOUNT, TEST_ADDRESS.into());
+        let event = relay.event(PROMPT, at - TimeDelta::seconds(1), ACCOUNT);
+        let mut facts = relay_facts("Juno", "dismissed")?;
+        decision_of(&mut facts)?.decision = Some("decline_request".into());
+        relay.directory.current.insert((ACCOUNT, event.id), facts);
+        relay.apply(db, &[event]).await?;
+        relay.tick(db, at, ACCOUNT, 1).await?;
+
+        let email = relay.send(db, ACCOUNT).await?;
+
+        let text = &email.text;
+        assert!(text.contains("Dismissed"), "{text}");
+        assert!(!text.contains("Declined"), "{text}");
+        assert!(!text.contains("dismissed\u{201d}"), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn relay_copy_of_offered_goal_names_the_person_and_counts_checks() -> Result<()> {
     with_database(async |db| {
         let at = super::helpers::AT.parse::<DateTime<Utc>>()?;

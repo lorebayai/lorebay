@@ -28,8 +28,8 @@ use crate::entity::{
     space_slug as spslug, space_task as stask,
 };
 use crate::repository::{
-    GoalRepository, PersonRequestRepository, TaskRepository, WaitingRequestRepository,
-    WaitingSelection,
+    GoalRepository, KnowledgeProposalRepository, PersonRequestRepository, TaskRepository,
+    WaitingRequestRepository, WaitingSelection,
 };
 use crate::{Caller, CallerPolicy, HostTarget, TargetKind};
 
@@ -97,6 +97,7 @@ struct OpenContext<'a> {
     space_names: HashMap<Uuid, String>,
     agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
+    rationales: HashMap<Uuid, String>,
 }
 
 pub(super) type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
@@ -275,6 +276,7 @@ async fn load_open_context<'a>(
     let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
     let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
+    let rationales = load_rationales(tx, open).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -288,7 +290,34 @@ async fn load_open_context<'a>(
         space_names,
         agent_names,
         identical_counts,
+        rationales,
     })
+}
+
+/// The first reason given with each Knowledge request, which is all its asker wrote about it.
+async fn load_rationales(
+    tx: &DatabaseTransaction,
+    open: &[spr::Model],
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let ids: Vec<Uuid> = open
+        .iter()
+        .filter(|row| row.kind == "knowledge")
+        .map(|row| row.id)
+        .collect();
+    let children = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .children(&ids)
+        .await?;
+    let mut rationales = HashMap::new();
+    for (child, _) in children {
+        if child.erased_at.is_none()
+            && let Some(rationale) = child.rationale
+        {
+            rationales.entry(child.request_id).or_insert(rationale);
+        }
+    }
+    Ok(rationales)
 }
 
 async fn load_task_targets(
@@ -562,6 +591,7 @@ fn open_request_words(
             )
             .english()
         }
+        "knowledge" => context.rationales.get(&row.id).cloned().unwrap_or_default(),
         _ => request_row_words(row)?,
     })
 }

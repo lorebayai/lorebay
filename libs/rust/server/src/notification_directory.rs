@@ -904,6 +904,7 @@ fn map_request_current(
         link,
         passed_from: facts.passed_from,
         offer: facts.offer,
+        join: facts.kind == "agent_join",
     };
     Some(CurrentNotification::Ready(
         NotificationFacts::builder()

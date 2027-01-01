@@ -9,6 +9,7 @@ notifications-manage = [qaa] Email settings
 notifications-always-safety = [qaa] We always send this, for your safety.
 notifications-your-agent-first = [qaa] Your agent
 notifications-card-request-subject = [qaa] { $asker } asks: { $words }
+notifications-card-approval-subject = [qaa] { $asker } asks you to approve: { $words }
 notifications-card-asks = [qaa] { $asker } asks you
 notifications-card-asks-approval = [qaa] { $asker } asks you to approve
 notifications-card-asks-confirm = [qaa] { $asker } asks you to confirm

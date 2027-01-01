@@ -6,7 +6,7 @@ use super::*;
 
 use crate::DecisionFacts;
 use crate::card::{Answer, Button, Card, Checks, Goal, Heading, Quote, Square, Who};
-use crate::types::{approval_voider, large_words, named_take_back};
+use crate::types::{approval_voider, large_words, named_take_back, worded_operation};
 use crate::zone::{same_day, time_in};
 
 const NOT_ME_PARAM: &str = "not-me";
@@ -296,7 +296,7 @@ fn answer(decision: &DecisionFacts, context: &RenderContext) -> (Message, Messag
             return (answer, words);
         }
     }
-    let operation = decision.decision.clone().unwrap_or_default();
+    let operation = worded_operation(decision).unwrap_or_default().to_owned();
     let done = message!(
         messages,
         "notifications-card-answer",
@@ -438,12 +438,13 @@ fn repeats_decision(words: &str, decision: &DecisionFacts) -> bool {
     if is_answer(decision) {
         return true;
     }
-    let (verb, past) = match decision.decision.as_deref() {
+    let (verb, past) = match worded_operation(decision) {
         Some("approve_request" | "approve_knowledge" | "approve_goal") => ("approve", "approved"),
         Some("decline_request" | "decline_knowledge" | "decline_task" | "decline_goal") => {
             ("decline", "declined")
         }
         Some("ack_goal") => ("acknowledge", "acknowledged"),
+        Some("dismiss_question") => ("dismiss", "dismissed"),
         Some("offer_goal") => ("offer", "offered"),
         Some("accept_task" | "accept_goal") => ("accept", "accepted"),
         Some("return_task") => ("return", "returned"),

@@ -401,6 +401,9 @@ pub struct RequestFacts {
     /// True for a task offer, which accepts only one of its two options and no written answer.
     #[builder(default = false)]
     pub offer: bool,
+    /// True for an agent's request to join a space, whose `words` the host writes.
+    #[builder(default = false)]
+    pub join: bool,
 }
 
 /// Authorized facts of a decision on a request or recorded in the reader’s name.

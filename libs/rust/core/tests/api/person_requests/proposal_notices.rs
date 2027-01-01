@@ -1,14 +1,15 @@
 use lorebay_core::{
-    DeclineReason, Event, KnowledgeTarget, NotificationObjectKind, NotificationReadCandidate,
-    NotificationReadDecision, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
-    ProposalFacts, VersionedKnowledgeTarget, approve_person_request, create_knowledge_entry,
+    AllowAll, DeclineReason, Event, KnowledgeTarget, NewKnowledgeEntry, NotificationObjectKind,
+    NotificationReadCandidate, NotificationReadDecision, PersonRequestContent,
+    PersonRequestRejection, PersonRequestSource, ProposalFacts, RequestNotificationRead,
+    VersionedKnowledgeTarget, approve_person_request, create_knowledge_entry,
     delete_knowledge_entry, read_notifications_in, reject_person_request, submit_person_requests,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, SPACE, target, uid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, SPACE, notification_reads, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::pins::{mark_content, space_id};
 use super::super::task_outline::checkpoint;
@@ -30,6 +31,39 @@ async fn read_notifications_names_nothing_of_a_proposal_once_deleted() {
 async fn read_notifications_drops_the_path_of_a_removed_duplicate() {
     with_postgres(assert_removed_duplicate).await;
     with_sqlite(async |fixture, _| assert_removed_duplicate(fixture).await).await;
+}
+
+#[tokio::test]
+async fn request_notifications_words_knowledge_proposal_with_its_rationale() {
+    with_postgres(async |fixture| assert_rationale_words(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_rationale_words(fixture).await).await;
+}
+
+async fn assert_rationale_words(fixture: &Fixture) {
+    fixture.space().await;
+    let (name, summary) = ("Guide".to_owned(), "Summary".to_owned());
+    let content = PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(name, None, summary, "Text".to_owned()).unwrap(),
+        rationale: Some("The guide is out of date".to_owned()),
+    };
+    let task = fixture.task("Guide").await;
+    checkpoint(fixture, &fixture.state, &task).await;
+    let source = PersonRequestSource::Task(target(&task));
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(write, &fixture.agent, source, vec![content]).await
+        })
+        .await
+        .unwrap();
+    let request = uid(&submitted[0].person_request.details.id);
+    let mut reads = notification_reads(fixture, (&AllowAll, &fixture.person), &[request])
+        .await
+        .unwrap();
+    let Some(RequestNotificationRead::Open(facts)) = reads.remove(&request) else {
+        panic!("the request is not open to its reader");
+    };
+    assert_eq!(facts.words, "The guide is out of date");
 }
 
 /// One decided proposal: its event, and the IDs of the proposal, its request and its entry.

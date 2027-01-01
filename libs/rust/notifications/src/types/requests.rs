@@ -510,7 +510,14 @@ impl<'a> View<'a> {
     fn asked_headline(&self) -> Headline {
         let words = cut(&self.request.words, self.quote.line);
         let holds_words = self.kind != OWNERSHIP && words == one_line(&self.request.words);
-        let words = MessageValue::Text(words);
+        let words = if self.request.words.is_empty() {
+            MessageValue::Message(message!(
+                messages,
+                "notifications-request-a-knowledge-change"
+            ))
+        } else {
+            MessageValue::Text(words)
+        };
         let subject = match (self.kind, self.title()) {
             (QUESTION, title) => self.question(words, title),
             (APPROVAL | PROPOSAL, title) => self.approval(words, title),
@@ -654,6 +661,10 @@ impl<'a> View<'a> {
                 words = words
             );
         }
+        if self.request.join {
+            let words = MessageValue::Text(format_email_quote(words, self.quote.text));
+            return message!(messages, "notifications-request-unquoted", words = words);
+        }
         if self.kind != ACHIEVEMENT {
             let words = MessageValue::Quote(format_email_quote(words, self.quote.text));
             return message!(messages, "notifications-request-words", words = words);
@@ -675,27 +686,41 @@ impl<'a> View<'a> {
         }
     }
 
+    /// A new question or approval takes a subject without the Inbox line's target and place.
+    fn card_subject(&self, trigger: Option<Trigger>) -> Option<Message> {
+        let blank = self.request.words.is_empty();
+        if trigger != Some(Trigger::Created) || self.request.join || blank {
+            return None;
+        }
+        let asker = self.asker.clone();
+        let words = MessageValue::Quote(cut(&self.request.words, self.quote.line));
+        match self.kind {
+            APPROVAL => Some(message!(
+                messages,
+                "notifications-card-approval-subject",
+                asker = asker,
+                words = words,
+            )),
+            QUESTION => Some(message!(
+                messages,
+                "notifications-card-request-subject",
+                asker = asker,
+                words = words,
+            )),
+            _ => None,
+        }
+    }
+
     fn card(&self, fields: &Fields, context: &RenderContext) -> Option<Card> {
         let request = self.request;
         let trigger = fields.text(TRIGGER).and_then(Trigger::parse);
-        let subject = (trigger == Some(Trigger::Created)
-            && matches!(self.kind, QUESTION | APPROVAL))
-        .then(|| {
-            let words = MessageValue::Quote(cut(&request.words, self.quote.line));
-            message!(
-                messages,
-                "notifications-card-request-subject",
-                asker = self.asker.clone(),
-                words = words,
-            )
-        });
         let button = Button::builder()
             .label(self.button_label())
             .url(request.link.clone())
             .build();
         Some(
             Card::builder()
-                .subject(subject)
+                .subject(self.card_subject(trigger))
                 .who(self.card_who(fields.uuid(TENANT_ID)?, context))
                 .heading(Heading::Words(self.large_line()))
                 .button(Some(button))
@@ -747,7 +772,16 @@ impl<'a> View<'a> {
             });
             return message!(messages, "notifications-card-own", title = title);
         }
-        let words = MessageValue::Quote(large_words(&self.request.words, self.quote.large));
+        if self.request.words.is_empty() {
+            return message!(messages, "notifications-request-blank");
+        }
+        let words = large_words(&self.request.words, self.quote.large);
+        // Core writes a join's words and a goal's checks, so neither is quoted as the asker's.
+        if self.request.join || self.kind == ACHIEVEMENT {
+            let words = MessageValue::Text(words);
+            return message!(messages, "notifications-request-unquoted", words = words);
+        }
+        let words = MessageValue::Quote(words);
         message!(messages, "notifications-request-words", words = words)
     }
 
@@ -788,7 +822,7 @@ impl<'a> View<'a> {
     fn text(&self, subject: Message, holds_words: bool, context: &RenderContext) -> RenderedText {
         let request = self.request;
         let mut lines = vec![self.header()];
-        if !holds_words {
+        if !holds_words && !request.words.is_empty() {
             lines.push(self.quoted_words());
         }
         if self.kind == QUESTION {

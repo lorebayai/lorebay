@@ -131,6 +131,64 @@ async fn requests_reminder_sends_once_and_skips_when_resolved() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn requests_waiting_email_quotes_only_what_the_asker_wrote() -> Result<()> {
+    with_database(async |db| {
+        let join = request_event("request.created", json!({"kind": "approval"}))?;
+        let blank = request_event(
+            "request.created",
+            json!({"kind": "proposal", "blocking": true}),
+        )?;
+        let approval = request_event("request.created", json!({"kind": "approval"}))?;
+        let joining = RequestFacts {
+            join: true,
+            ..question("Ledger's request to work in Annual plans")?
+        };
+        let asks = vec![
+            (join, ready(joining)),
+            (blank, ready(question("")?)),
+            (approval, ready(question("Publish the refund note")?)),
+        ];
+        let (emails, _) = mail(db, asks, AT.parse()?, 200).await?;
+
+        assert_eq!(emails.len(), 3, "each request is emailed once");
+        let quoted: Vec<_> = emails
+            .iter()
+            .filter(|email| email.html.contains('“') || email.text.contains('“'))
+            .collect();
+        assert_eq!(
+            quoted.len(),
+            1,
+            "Core writes a join's words, and a request without words quotes nothing"
+        );
+        assert!(
+            quoted
+                .iter()
+                .all(|email| email.html.contains("“<bdi>Publish the refund note</bdi>”")),
+            "what the asker wrote stands in quotes"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn requests_waiting_email_sets_number_after_hash_in_times() -> Result<()> {
+    with_database(async |db| {
+        let approval = request_event("request.created", json!({"kind": "approval"}))?;
+        let asks = vec![(approval, ready(question("Refund order #4821")?))];
+        let (emails, _) = mail(db, asks, AT.parse()?, 200).await?;
+
+        let set = "#<span style=\"font-family: 'Times New Roman', Times, serif\">4821</span>";
+        assert!(
+            emails.iter().any(|email| email.html.contains(set)),
+            "Georgia's digits drop below the line after a # too"
+        );
+        Ok(())
+    })
+    .await
+}
+
 type Reminders = [(Event, CurrentNotification, Option<&'static str>)];
 
 fn assert_reminder_outcomes(

@@ -41,6 +41,7 @@ notifications-always-safety = We always send this, for your safety.
 
 # The parts of an email built around one large line.
 notifications-card-request-subject = { $asker } asks: { $words }
+notifications-card-approval-subject = { $asker } asks you to approve: { $words }
 notifications-card-asks = { $asker } asks you
 notifications-card-asks-approval = { $asker } asks you to approve
 notifications-card-asks-confirm = { $asker } asks you to confirm
@@ -474,9 +475,12 @@ notifications-request-reminder-target = { $kind ->
 notifications-request-header = { $provenance } · { $place }
 notifications-request-a-task = a task
 notifications-request-a-goal = a goal
+notifications-request-a-knowledge-change = a change to Knowledge
+notifications-request-blank = A change to Knowledge
 notifications-request-header-target = { $provenance } · { $place } · { $title }
 notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
 notifications-request-words = “{ $words }”
+notifications-request-unquoted = { $words }
 # The words of an Achievement request are its goal's checks, which the asker didn't write.
 notifications-request-confirm-words = { $asker } asks to confirm: "{ $checks }"
 notifications-request-options = Options: { $options }, or an answer in your own words.

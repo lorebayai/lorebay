@@ -12,7 +12,7 @@
       align="center"
       bgcolor="{% if button.quiet %}#ffffff{% else %}#1f6f78{% endif %}"
       style="
-        border: 1px solid {% if button.quiet %}#8d867a{% else %}#1f6f78{% endif %};
+        border: 1px solid {% if button.quiet %}#898279{% else %}#1f6f78{% endif %};
         border-radius: 10px;
         background-color: {% if button.quiet %}#ffffff{% else %}#1f6f78{% endif %};
       "
@@ -207,9 +207,11 @@ action.sentence %}
                   <tr>
                     {% if let Some(square) = card.who.square %}
                     <td
-                      width="54"
                       valign="middle"
-                      style="width: 54px; vertical-align: middle"
+                      style="
+                        vertical-align: middle;
+                        padding-{{ data.end() }}: 14px;
+                      "
                     >
                       <table
                         role="presentation"
@@ -219,51 +221,67 @@ action.sentence %}
                         width="40"
                         bgcolor="{{ square.tint }}"
                         style="
-                          width: 40px;
+                          width: 2.36em;
                           border-collapse: separate;
                           border-radius: 10px;
                           background-color: {{ square.tint }};
                           font-size: 17px;
                           font-weight: 700;
+                          line-height: 1;
                         "
                       >
-                        {% if let Some(tool) = square.tool %}
-                        <tr>
-                          <td
-                            style="
-                              padding: 4px 8px 0;
-                              line-height: 18px;
-                              text-align: {{ data.start() }};
-                            "
-                          >
-                            {{ square.initial }}
-                          </td>
-                        </tr>
-                        <tr>
-                          <td
-                            align="{{ data.end() }}"
-                            style="padding: 0 3px; font-size: 0; line-height: 0"
-                          >
-                            <img
-                              src="cid:{{ tool.name }}"
-                              width="18"
-                              height="18"
-                              alt=""
-                              style="display: inline-block; border: 0"
-                            />
-                          </td>
-                        </tr>
-                        {% else %}
                         <tr>
                           <td
                             height="40"
                             align="center"
-                            style="height: 40px; line-height: 40px"
+                            valign="middle"
+                            style="
+                              height: 2.36em;
+                              text-align: center;
+                              vertical-align: middle;
+                            "
                           >
-                            {{ square.initial }}
+                            {% if let Some(tool) = square.tool %}
+                            <table
+                              role="presentation"
+                              cellpadding="0"
+                              cellspacing="0"
+                              border="0"
+                              align="center"
+                              style="margin: 0 auto"
+                            >
+                              <tr>
+                                <td
+                                  style="
+                                    line-height: 1;
+                                    text-align: {{ data.start() }};
+                                  "
+                                >
+                                  {{ square.initial }}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td
+                                  align="{{ data.end() }}"
+                                  style="font-size: 0; line-height: 0"
+                                >
+                                  {# A blocked picture with no height or
+                                  inline-block leaves no box behind. #}
+                                  <img
+                                    src="cid:{{ tool.name }}"
+                                    width="18"
+                                    alt=""
+                                    style="
+                                      border: 0;
+                                      padding-{{ data.start() }}: 9px;
+                                    "
+                                  />
+                                </td>
+                              </tr>
+                            </table>
+                            {% else %} {{ square.initial }} {% endif %}
                           </td>
                         </tr>
-                        {% endif %}
                       </table>
                     </td>
                     {% endif %}
@@ -342,55 +360,61 @@ action.sentence %}
                   {% for answer in card.answers %}
                   <tr>
                     <td
-                      valign="middle"
                       style="
-                        padding: 16px 0;
-                        vertical-align: middle;
-                        {% if !loop.first %}border-top: 1px solid #e6e2db;{% endif %}
-                        color: #536468;
-                        font-size: 16px;
-                        line-height: 1.4;
-                        overflow-wrap: anywhere;
-                      "
-                    >
-                      <b
-                        style="
-                          color: #10262c;
-                          font:
-                            700 21px/1.3 Georgia,
-                            &quot;Times New Roman&quot;,
-                            serif;
-                        "
-                        >{{ answer.answer|marked(data.locale)|whole_keys }}</b
-                      ><br />
-                      {{ answer.about|marked(data.locale)|whole_keys }}
-                    </td>
-                    <td
-                      width="96"
-                      valign="middle"
-                      align="{{ data.end() }}"
-                      style="
-                        width: 96px;
-                        padding-{{ data.start() }}: 12px;
-                        vertical-align: middle;
+                        padding: 16px 0 12px;
                         {% if !loop.first %}border-top: 1px solid #e6e2db;{% endif %}
                       "
                     >
+                      {# Floats drop the button under its answer when large text
+                      leaves no room beside it. #}
+                      <table
+                        role="presentation"
+                        cellpadding="0"
+                        cellspacing="0"
+                        border="0"
+                        align="{{ data.start() }}"
+                        style="{% if answer.not_me.is_some() %}max-width: 68%{% endif %}"
+                      >
+                        <tr>
+                          <td
+                            style="
+                              padding-bottom: 4px;
+                              color: #536468;
+                              font-size: 16px;
+                              line-height: 1.4;
+                              overflow-wrap: anywhere;
+                            "
+                          >
+                            <b
+                              style="
+                                color: #10262c;
+                                font:
+                                  700 21px/1.3 Georgia,
+                                  &quot;Times New Roman&quot;,
+                                  serif;
+                              "
+                              >{{ answer.answer|marked(data.locale)|whole_keys
+                              }}</b
+                            ><br />
+                            {{ answer.about|marked(data.locale)|whole_keys }}
+                          </td>
+                        </tr>
+                      </table>
                       {% if let Some(button) = answer.not_me %}
                       <table
                         role="presentation"
                         cellpadding="0"
                         cellspacing="0"
                         border="0"
-                        width="84"
-                        style="width: 84px; border-collapse: separate"
+                        align="{{ data.end() }}"
+                        style="border-collapse: separate; margin-top: 3px"
                       >
                         <tr>
                           <td
                             align="center"
                             bgcolor="#ffffff"
                             style="
-                              border: 1px solid #8d867a;
+                              border: 1px solid #898279;
                               border-radius: 10px;
                               background-color: #ffffff;
                             "
@@ -399,7 +423,8 @@ action.sentence %}
                               href="{{ button.url }}"
                               style="
                                 display: block;
-                                padding: 10px 4px;
+                                white-space: nowrap;
+                                padding: 10px 14px;
                                 color: #10262c;
                                 font-size: 16px;
                                 font-weight: 700;
@@ -429,68 +454,97 @@ action.sentence %}
                     <td
                       style="padding: 22px 0 0; border-top: 1px solid #e6e2db"
                     >
-                      <div
-                        style="
-                          display: flex;
-                          flex-wrap: wrap;
-                          align-items: flex-end;
-                          row-gap: 6px;
-                        "
+                      <table
+                        role="presentation"
+                        cellpadding="0"
+                        cellspacing="0"
+                        border="0"
+                        width="100%"
+                        style="width: 100%"
                       >
-                        <div
-                          style="
-                            flex: 1 1 8em;
-                            min-width: 0;
-                            font:
-                              700 18px/1.3 &quot;Helvetica Neue&quot;,
-                              Helvetica,
-                              Arial,
-                              sans-serif;
-                            text-wrap: balance;
-                            overflow-wrap: anywhere;
-                          "
-                        >
-                          {% if let Some(url) = goal.url %}<a
-                            href="{{ url }}"
-                            style="
-                              color: #10262c;
-                              text-decoration: underline;
-                              text-decoration-color: #8d867a;
-                              text-underline-offset: 4px;
-                            "
-                            >{{ goal.name|marked(data.locale)|whole_keys }}</a
-                          >{% else %}{{ goal.name|marked(data.locale)|whole_keys
-                          }}{% endif %}
-                        </div>
-                        {% if let Some(checks) = goal.checks %}
-                        <div
-                          style='
-                            margin-{{ data.start() }}: auto;
-                            padding-{{ data.start() }}: 16px;
-                            text-align: {{ data.end() }};
-                            font:
-                              700 24px/1.1 "Times New Roman",
-                              Times,
-                              serif;
-                          '
-                        >
-                          <span style="white-space: nowrap"
-                            >{{ (&checks.figure())|marked(data.locale) }}</span
-                          >
-                          <span
-                            style="
-                              color: #536468;
-                              font:
-                                400 16px/1.1 &quot;Helvetica Neue&quot;,
-                                Helvetica,
-                                Arial,
-                                sans-serif;
-                            "
-                            >{{ (&checks.noun())|marked(data.locale) }}</span
-                          >
-                        </div>
-                        {% endif %}
-                      </div>
+                        <tr>
+                          <td>
+                            {# Floats wrap where a column would squeeze the name
+                            to a letter. #}
+                            <table
+                              role="presentation"
+                              cellpadding="0"
+                              cellspacing="0"
+                              border="0"
+                              align="{{ data.start() }}"
+                            >
+                              <tr>
+                                <td
+                                  style="
+                                    padding: 5px 0 4px;
+                                    font:
+                                      700 18px/1.3 &quot;Helvetica Neue&quot;,
+                                      Helvetica,
+                                      Arial,
+                                      sans-serif;
+                                    text-wrap: balance;
+                                    overflow-wrap: anywhere;
+                                  "
+                                >
+                                  {% if let Some(url) = goal.url %}<a
+                                    href="{{ url }}"
+                                    style="
+                                      color: #10262c;
+                                      text-decoration: underline;
+                                      text-decoration-color: #898279;
+                                      text-underline-offset: 4px;
+                                    "
+                                    >{{ goal.name|marked(data.locale)|whole_keys
+                                    }}</a
+                                  >{% else %}{{
+                                  goal.name|marked(data.locale)|whole_keys }}{%
+                                  endif %}
+                                </td>
+                              </tr>
+                            </table>
+                            {% if let Some(checks) = goal.checks %}
+                            <table
+                              role="presentation"
+                              cellpadding="0"
+                              cellspacing="0"
+                              border="0"
+                              align="{{ data.end() }}"
+                            >
+                              <tr>
+                                <td
+                                  align="{{ data.end() }}"
+                                  style='
+                                    padding-{{ data.start() }}: 16px;
+                                    text-align: {{ data.end() }};
+                                    font:
+                                      700 24px/1.1 "Times New Roman",
+                                      Times,
+                                      serif;
+                                  '
+                                >
+                                  <span style="white-space: nowrap"
+                                    >{{ (&checks.figure())|marked(data.locale)
+                                    }}</span
+                                  >
+                                  <span
+                                    style="
+                                      color: #536468;
+                                      font:
+                                        400 16px/1.1 &quot;Helvetica Neue&quot;,
+                                        Helvetica,
+                                        Arial,
+                                        sans-serif;
+                                    "
+                                    >{{ (&checks.noun())|marked(data.locale)
+                                    }}</span
+                                  >
+                                </td>
+                              </tr>
+                            </table>
+                            {% endif %}
+                          </td>
+                        </tr>
+                      </table>
                       {% if let Some(checks) = goal.checks %}
                       <table
                         role="presentation"
@@ -501,7 +555,7 @@ action.sentence %}
                         bgcolor="#e6e2db"
                         style="
                           width: 100%;
-                          margin: 12px 0 0;
+                          margin: 8px 0 0;
                           border-collapse: separate;
                           border-radius: 3px;
                           background-color: #e6e2db;
