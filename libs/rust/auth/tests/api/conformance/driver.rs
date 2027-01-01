@@ -109,18 +109,32 @@ impl IdentityDriver {
         Self::database_with(db, SignInConfig::default(), TEST_PASSWORD).await
     }
 
+    pub async fn database_step_up(db: &TestDatabase) -> Result<Self> {
+        Self::database_with_step_up(db, SignInConfig::default(), TEST_PASSWORD, true).await
+    }
+
     /// A database-accounts server with these `sign_in` keys, whose alice and bob take `password`.
     pub async fn database_with(
         db: &TestDatabase,
         sign_in: SignInConfig,
         password: &str,
     ) -> Result<Self> {
+        Self::database_with_step_up(db, sign_in, password, false).await
+    }
+
+    async fn database_with_step_up(
+        db: &TestDatabase,
+        sign_in: SignInConfig,
+        password: &str,
+        step_up: bool,
+    ) -> Result<Self> {
         let store = Arc::new(DatabaseAccounts::default());
         let config = Config::builder()
             .hash_key(Secret::from("0".repeat(64)))
             .build();
         let files = tempfile::tempdir()?;
-        let mut driver = Self::base(db, store.clone(), (config, sign_in), files, None).await?;
+        let mut driver =
+            Self::base(db, store.clone(), (config, sign_in), files, None, step_up).await?;
         driver.harness.bind_database_accounts(&store).await?;
         driver.password = password.to_owned();
         for username in ["alice", "bob"] {
@@ -150,6 +164,7 @@ impl IdentityDriver {
             (config, SignInConfig::default()),
             files,
             None,
+            false,
         )
         .await?;
         let org = Uuid::now_v7();
@@ -177,7 +192,7 @@ impl IdentityDriver {
             .build();
         let server = (config, SignInConfig::default());
         let files = tempfile::tempdir()?;
-        let mut driver = Self::base(db, store.clone(), server, files, callback).await?;
+        let mut driver = Self::base(db, store.clone(), server, files, callback, false).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
         store.use_clock(driver.state().clock.clone());
         driver.hosted = Some(HostedFixture {
@@ -210,6 +225,7 @@ impl IdentityDriver {
         (config, sign_in): (Config, SignInConfig),
         files: TempDir,
         callback: Option<Arc<dyn SetupLinkUsedCallback>>,
+        step_up: bool,
     ) -> Result<Self> {
         let captured_keys = CapturingKeys::builder()
             .inner(Arc::new(LocalKeyFile::new(Some(files.path().join("keys"))))
@@ -241,6 +257,7 @@ impl IdentityDriver {
         );
         harness.store = recording.clone();
         harness.sign_in = sign_in;
+        harness.step_up = step_up;
         harness
             .configure(config, recording.clone(), vec![Arc::new(events.clone())])
             .await?;

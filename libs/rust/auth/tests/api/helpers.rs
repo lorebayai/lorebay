@@ -235,6 +235,9 @@ pub(super) struct AuthHarness {
     /// The `sign_in` keys the next `configure` builds from.
     #[builder(default = SignInConfig::default())]
     pub sign_in: SignInConfig,
+    /// Whether `configure` turns `decision_pages.step_up` on.
+    #[builder(default = false)]
+    pub step_up: bool,
 }
 
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
@@ -814,6 +817,7 @@ impl AuthHarness {
             hold.clone(),
             Vec::new(),
             &parts,
+            false,
         )?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
@@ -905,6 +909,8 @@ impl AuthHarness {
                 personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
                 account_store: self.parts.get::<Arc<dyn AccountStore>>(),
                 people_source: Some(state.people_source),
+                released: Some(state.library.settings().released.clone()),
+                step_up: state.library.settings().decision_pages.step_up,
                 settings: Some(state.settings.clone()),
                 ..Default::default()
             },
@@ -1048,6 +1054,7 @@ impl AuthHarness {
             self.hold.clone(),
             consumers,
             parts,
+            self.step_up,
         )?);
         self.state = auth_state(parts)?;
         Ok(())
@@ -2615,6 +2622,7 @@ fn build_library_state_with_consumers(
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     parts: &Parts,
+    step_up: bool,
 ) -> Result<LibraryState> {
     build_library_state_with(
         database,
@@ -2635,6 +2643,7 @@ fn build_library_state_with_consumers(
             personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
             account_store: parts.get::<Arc<dyn AccountStore>>(),
             people_source: parts.get::<PeopleSource>(),
+            step_up,
             settings: parts.get::<lorebay_auth::Settings>(),
             ..Default::default()
         },

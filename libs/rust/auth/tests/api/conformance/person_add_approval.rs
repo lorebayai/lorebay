@@ -193,12 +193,35 @@ async fn web(
     Ok(web_router(orgs, state)?.oneshot(request).await?)
 }
 
+async fn step_up_approval(
+    (orgs, state): (&TwoOrgs, &AuthState),
+    bearer: &str,
+    id: &str,
+) -> Result<()> {
+    let body = json!({
+        "request": id,
+        "decision": "approve",
+        "password": orgs.driver.password(),
+    });
+    let response = auth_request(
+        state,
+        Method::POST,
+        "/namespaces/studio/step-ups",
+        body,
+        Some(bearer),
+    )
+    .await?;
+    response_json(response, StatusCode::CREATED).await?;
+    Ok(())
+}
+
 async fn approve(
     server: (&TwoOrgs, &AuthState),
     bearer: &str,
     id: &str,
     status: StatusCode,
 ) -> Result<Value> {
+    let _ = step_up_approval(server, bearer, id).await;
     let path = format!("/namespaces/studio/requests/{id}/approve");
     let response = web(server, (Method::POST, &path), bearer).await?;
     response_json(response, status).await
@@ -238,7 +261,7 @@ async fn assert_still_waiting(
 #[tokio::test]
 async fn approve_add_person_adds_new_person_and_gives_no_setup_link() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let key = Uuid::now_v7().to_string();
@@ -269,7 +292,7 @@ async fn approve_add_person_adds_new_person_and_gives_no_setup_link() -> Result<
 #[tokio::test]
 async fn read_add_person_request_withholds_names_from_others() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
@@ -289,7 +312,7 @@ async fn read_add_person_request_withholds_names_from_others() -> Result<()> {
 #[tokio::test]
 async fn approve_add_person_finishes_after_stop_between_writes() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let studio = orgs.state().org_tenant.get().context("studio")?;
         let host = Arc::new(DirectAddHost::stop_once(Uuid::parse_str(studio)?));
         let state = orgs.driver.host_state(host.clone(), host)?;
@@ -314,10 +337,11 @@ async fn concurrent_approvals_make_one_account_one_person_one_decision() -> Resu
         let Some(observer) = &db.observer else {
             return Ok(());
         };
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
+        step_up_approval((&orgs, state), bob.bearer()?, &id).await?;
         let studio = Uuid::parse_str(state.org_tenant.get().context("studio")?)?;
         let held = hold_row(observer, "space_tenant", ("id", studio), LockType::Update).await?;
         let click = || web_status((&orgs, state), bob.bearer(), &id);
@@ -362,7 +386,7 @@ async fn web_status(
 #[tokio::test]
 async fn approve_add_person_refuses_demoted_approver_with_no_account() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
@@ -388,7 +412,7 @@ async fn approve_add_person_refuses_demoted_approver_with_no_account() -> Result
 #[tokio::test]
 async fn approve_add_person_refuses_stopped_approver_with_no_account() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
@@ -413,7 +437,7 @@ async fn change_role(state: &AuthState, bearer: &str, person: &str, role: &str) 
 #[tokio::test]
 async fn approve_add_person_waits_for_browser_click_with_no_account() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
@@ -431,7 +455,7 @@ async fn approve_add_person_waits_for_browser_click_with_no_account() -> Result<
 #[tokio::test]
 async fn approve_add_person_refuses_when_stranger_takes_username() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
@@ -471,7 +495,7 @@ async fn assert_ask_refused(
 #[tokio::test]
 async fn ask_add_person_refuses_when_host_or_server_refuses_the_add() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let bob = Asker::setup(orgs.state()).await?;
         let policy = Arc::new(DirectAddHost::refusing_policy(host_refusal("host.own_way")));
         let state = orgs.driver.host_state(policy.clone(), policy)?;
@@ -492,7 +516,7 @@ async fn ask_add_person_refuses_when_host_or_server_refuses_the_add() -> Result<
 #[tokio::test]
 async fn approve_add_person_refuses_over_limit_with_no_account() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let refusal = host_refusal("host.limit");
         let limit = Arc::new(DirectAddHost::refusing_entitlements(refusal));
         let state = orgs.driver.host_state(limit.clone(), limit)?;
@@ -512,7 +536,7 @@ async fn approve_add_person_refuses_over_limit_with_no_account() -> Result<()> {
 #[tokio::test]
 async fn ask_add_person_refuses_in_personal_namespace_without_raising_request() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let mut state = orgs
             .driver
             .state_releasing(&["personal_spaces", "profile"])?;
@@ -558,7 +582,7 @@ async fn ask_add_person_refuses_in_personal_namespace_without_raising_request() 
 #[tokio::test]
 async fn ask_add_person_refuses_when_sponsor_is_not_admin() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let admin = create_browser_session(state, "bob").await?;
         let body = json!({"name": "alice", "id": "alice"});
@@ -578,7 +602,7 @@ async fn ask_add_person_refuses_when_sponsor_is_not_admin() -> Result<()> {
 #[tokio::test]
 async fn declined_add_after_stop_leaves_username_to_same_org_only() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let studio = orgs.state().org_tenant.get().context("studio")?;
         let host = Arc::new(DirectAddHost::stop_once(Uuid::parse_str(studio)?));
         let state = orgs.driver.host_state(host.clone(), host)?;
@@ -620,7 +644,7 @@ async fn former_member(orgs: &TwoOrgs, bob: &Asker) -> Result<(Uuid, String)> {
 #[tokio::test]
 async fn approve_add_person_refuses_existing_account_after_people_source_changes() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob
@@ -654,7 +678,7 @@ async fn approve_add_person_refuses_existing_account_after_people_source_changes
 #[tokio::test]
 async fn approve_add_person_restores_former_member_as_member() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let (_, person) = former_member(&orgs, &bob).await?;
@@ -674,7 +698,7 @@ async fn approve_add_person_restores_former_member_as_member() -> Result<()> {
 #[tokio::test]
 async fn read_add_person_request_closes_when_person_is_already_in() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let body = json!({"name": "alice", "id": "alice"});
@@ -693,7 +717,7 @@ async fn read_add_person_request_closes_when_person_is_already_in() -> Result<()
 #[tokio::test]
 async fn approve_add_person_withdraws_when_the_account_is_deleted() -> Result<()> {
     with_database(async |db| {
-        let orgs = TwoOrgs::setup(db).await?;
+        let orgs = TwoOrgs::setup_step_up(db).await?;
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let (account, _) = former_member(&orgs, &bob).await?;
