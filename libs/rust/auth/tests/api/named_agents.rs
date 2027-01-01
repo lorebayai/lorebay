@@ -5049,3 +5049,54 @@ async fn ok_agent_and_held_join_approval_carry_tool_vendor_and_sponsor() -> Resu
     })
     .await
 }
+
+#[tokio::test]
+async fn held_join_approval_prefers_live_tool_over_expired_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = held_team(&harness, &mut auth, (&owner, &host)).await?;
+        let first = declared_connection(&auth, token(&alice)?, "Claude", "claude-app").await?;
+        let second =
+            declared_connection(&auth, token(&alice)?, "Claude Code", "claude-code").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let held = join(&auth, token(&first)?, target, "Alpha", StatusCode::ACCEPTED).await?;
+        let alpha = held["agent"]["id"].as_str().context("alpha")?;
+        let alpha_id = Uuid::parse_str(alpha)?;
+        let link = join(
+            &auth,
+            token(&second)?,
+            target,
+            "Alpha",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        confirm(&auth, token(&browser)?, &link, "connect").await?;
+        let epoch: chrono::DateTime<chrono::FixedOffset> = "1970-01-01T00:00:00+00:00".parse()?;
+        let tx = auth.database.begin_write().await?;
+        tx.execute(
+            Query::update()
+                .table(Alias::new("agent_sign_in"))
+                .value(Alias::new("refresh_expires_at"), epoch)
+                .and_where(Expr::col(Alias::new("id")).eq(token_sid(&first)?)),
+        )
+        .await?;
+        auth.database.commit_write(tx).await?;
+        let space_req = agent_host_request(&auth.library, &host, alpha).await?;
+        decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
+        approve_host_request(&auth.library, &host, &space_req).await?;
+        let expected = ("claude-code", "coding_tool", "claude");
+        let ok_ev = wait_for_agent_event(&auth, "agent.ok_given", alpha_id, None).await?;
+        assert_admission_metadata(&ok_ev, expected, &owner.person_id);
+        let changed =
+            wait_for_agent_event(&auth, "member.changed", alpha_id, Some(("after", "active")))
+                .await?;
+        assert_admission_metadata(&changed, expected, &owner.person_id);
+        Ok(())
+    })
+    .await
+}

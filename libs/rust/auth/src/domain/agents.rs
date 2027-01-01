@@ -2131,7 +2131,7 @@ struct ConnectionSummary {
     last_used_at: Option<ApiTime>,
 }
 
-pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
+pub(crate) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
     row.ended_at.is_none() && holds_current_refresh(row, now)
 }
 

@@ -30,7 +30,8 @@ use crate::domain::access::{
     signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
 use crate::domain::agents::{
-    agent_has_live_sign_in, holds_current_refresh, is_unattended_run, sign_in_tool,
+    agent_has_live_sign_in, holds_current_refresh, is_live_connection, is_unattended_run,
+    sign_in_tool,
 };
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
@@ -950,7 +951,8 @@ impl CallerResolver for SignInResolver {
         sign_in_id: Option<Uuid>,
     ) -> BoxFuture<'a, Result<HashMap<Uuid, AgentAdmissionFacts>>> {
         Box::pin(async move {
-            load_agent_admission_facts(transaction, tenant_id, agent_ids, sign_in_id).await
+            let now_ms = unix_millis(self.clock.now())?;
+            load_agent_admission_facts(transaction, tenant_id, agent_ids, sign_in_id, now_ms).await
         })
     }
     fn resolve<'a>(
@@ -1194,6 +1196,7 @@ async fn load_agent_admission_facts(
     tenant_id: Uuid,
     agent_ids: &[Uuid],
     sign_in_id: Option<Uuid>,
+    now_ms: i64,
 ) -> Result<HashMap<Uuid, AgentAdmissionFacts>> {
     if agent_ids.is_empty() {
         return Ok(HashMap::new());
@@ -1224,7 +1227,7 @@ async fn load_agent_admission_facts(
                 .filter_map(|&id| tool.map(|name| (id, name)))
                 .collect()
         }
-        None => admission_tools_for_agents(transaction, tenant_id, &unique_agents).await?,
+        None => admission_tools_for_agents(transaction, tenant_id, &unique_agents, now_ms).await?,
     };
     Ok(agents
         .into_iter()
@@ -1247,6 +1250,7 @@ async fn admission_tools_for_agents(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     agent_ids: &[Uuid],
+    now_ms: i64,
 ) -> Result<HashMap<Uuid, &'static str>> {
     let links = AgentSignInAgentRepository::builder()
         .connection(transaction)
@@ -1268,7 +1272,12 @@ async fn admission_tools_for_agents(
         .by_ids_with_client(tenant_id, &sign_in_ids)
         .await?
         .into_iter()
-        .filter_map(|(row, _)| Some((row.id, (row.ended_at.is_none(), sign_in_tool(&row)?))))
+        .filter_map(|(row, _)| {
+            Some((
+                row.id,
+                (is_live_connection(&row, now_ms), sign_in_tool(&row)?),
+            ))
+        })
         .collect();
     Ok(pick_admission_tools(&links, &sign_ins))
 }
