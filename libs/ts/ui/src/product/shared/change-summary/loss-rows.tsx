@@ -37,9 +37,11 @@ function Count({ count, sentence }: CountedFact) {
 export function LossRows({
   items,
   compact,
+  layout,
 }: {
   items: readonly LossRowItem[];
   compact?: boolean;
+  layout?: "inline";
 }) {
   const rows = items.filter(({ count }) => count !== 0);
   if (!rows.length) return null;
@@ -50,6 +52,7 @@ export function LossRows({
       role="list"
       data-slot="loss-rows"
       data-compact={compact || undefined}
+      data-layout={layout}
     >
       {rows.map(({ id, text, count, sentence, tone }) => (
         <li
@@ -76,10 +79,12 @@ const visibleTakeovers = 3;
 export function TakeoverRows({
   people,
   overflow,
+  compact,
 }: {
   people: readonly TakeoverItem[];
   /** Counts the people summarized rather than shown individually. */
   overflow?: TakeoverOverflow;
+  compact?: boolean;
 }) {
   if (!people.length) return null;
   const remaining = overflow && overflow.count > 0 ? overflow : undefined;
@@ -90,11 +95,12 @@ export function TakeoverRows({
       role="list"
       data-slot="loss-rows"
       data-takeover=""
+      data-compact={compact || undefined}
     >
       {(remaining ? people.slice(0, visibleTakeovers) : people).map(
         ({ id, face, text }) => (
           <li key={id} className={styles.row}>
-            {face != null && (
+            {!compact && face != null && (
               <span className={styles.face} aria-hidden="true">
                 {face}
               </span>

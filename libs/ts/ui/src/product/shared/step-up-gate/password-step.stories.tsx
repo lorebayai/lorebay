@@ -67,23 +67,15 @@ function PasswordQuestion({
                   ? "#verify-with-google"
                   : undefined
               }
+              frequencyNote={removal.frequencyNote}
               error={refused ? removal.refused : undefined}
               loading={state === "working"}
             />
           )
         }
       >
-        <LossRows items={removal.losses} />
-        <TakeoverRows
-          people={removal.takeover.map((row) => ({
-            ...row,
-            face: (
-              <Avatar size="md">
-                <AvatarFallback>{removal.taker.initial}</AvatarFallback>
-              </Avatar>
-            ),
-          }))}
-        />
+        <LossRows items={removal.losses} layout="inline" />
+        <TakeoverRows people={removal.takeover} compact />
       </QuestionSheet>
     </main>
   );

@@ -56,40 +56,44 @@ export function QuestionSheet({
   const titleId = useId();
   return (
     <section
-      key={id}
       className={cx(styles.sheet, className)}
       data-slim={slim || undefined}
-      data-request-arrived={animate || undefined}
       aria-labelledby={titleId}
     >
-      {lead != null && <div className={styles.lead}>{lead}</div>}
-      <div className={styles.heading}>
-        {face != null && (
-          <span className={styles.face} aria-hidden="true">
-            {face}
-          </span>
-        )}
-        <h2
-          id={titleId}
-          dir="auto"
-          data-prose=""
-          tabIndex={-1}
-          data-waiting-title=""
-        >
-          {title}
-        </h2>
-      </div>
-      {children != null && <div className={styles.body}>{children}</div>}
-      {(footer != null || actions != null || thirdAnswer != null) && (
-        <div className={styles.footer}>
-          {footer}
-          {(actions != null || thirdAnswer != null) && (
-            <QuestionActions thirdAnswer={thirdAnswer}>
-              {actions}
-            </QuestionActions>
+      <div
+        key={id}
+        className={styles.content}
+        data-request-arrived={animate || undefined}
+      >
+        {lead != null && <div className={styles.lead}>{lead}</div>}
+        <div className={styles.heading}>
+          {face != null && (
+            <span className={styles.face} aria-hidden="true">
+              {face}
+            </span>
           )}
+          <h2
+            id={titleId}
+            dir="auto"
+            data-prose=""
+            tabIndex={-1}
+            data-waiting-title=""
+          >
+            {title}
+          </h2>
         </div>
-      )}
+        {children != null && <div className={styles.body}>{children}</div>}
+        {(footer != null || actions != null || thirdAnswer != null) && (
+          <div className={styles.footer}>
+            {footer}
+            {(actions != null || thirdAnswer != null) && (
+              <QuestionActions thirdAnswer={thirdAnswer}>
+                {actions}
+              </QuestionActions>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

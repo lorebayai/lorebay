@@ -57,12 +57,14 @@ function Page({
   page,
   count,
   showHidden,
+  hidePageNumber,
   copy,
 }: {
   data: FilePreviewPage;
   page: number;
   count: number;
   showHidden: boolean;
+  hidePageNumber?: boolean;
   copy: DocumentPreviewCopy;
 }) {
   const format = useFormats();
@@ -99,7 +101,9 @@ function Page({
           </p>
         ),
       )}
-      <p className={styles.pageNumber}>{format.number(page)}</p>
+      {!hidePageNumber && (
+        <p className={styles.pageNumber}>{format.number(page)}</p>
+      )}
     </div>
   );
 }
@@ -370,6 +374,7 @@ export function DocumentPreview({
             page={selected}
             count={count}
             showHidden={showHidden}
+            hidePageNumber={singlePage}
             copy={copy}
           />
         </div>

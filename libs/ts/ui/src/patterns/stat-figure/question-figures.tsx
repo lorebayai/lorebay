@@ -14,8 +14,8 @@ export interface LargeNumberProps {
 export function LargeNumber({ value, noun }: LargeNumberProps) {
   return (
     <p className={styles.number}>
-      <LtrValue className={styles.value}>{value}</LtrValue>{" "}
-      <span className={styles.note}>{noun}</span>
+      <LtrValue className={styles.value}>{value}</LtrValue>
+      <span className={styles.note}> {noun}</span>
     </p>
   );
 }

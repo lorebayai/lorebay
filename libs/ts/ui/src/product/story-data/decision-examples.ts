@@ -6,6 +6,7 @@ import { person, world } from "./world";
 
 const goal = world.requests.find(({ id }) => id === "r4");
 const payment = world.requests.find(({ id }) => id === "r1");
+const interview = world.requests.find(({ id }) => id === "r8");
 const invoice = world.files.find(({ id }) => id === "tidewater-invoice");
 const policy = world.files.find(({ id }) => id === "refund-policy");
 const priya = person("priya");
@@ -15,6 +16,7 @@ const approver = person("elena");
 if (
   !goal?.change ||
   !payment?.payment ||
+  !interview ||
   !invoice ||
   !policy ||
   !priya ||
@@ -46,10 +48,14 @@ export const storyDecision = {
     lead: `${payment.agent} asks`,
     sum: dollars.format(payment.payment.amount),
     purpose: "2,000 printed leaflets",
+    effect: `After you approve, ${payment.agent} can pay. Lorebay itself does nothing.`,
+  },
+  agentQuestion: {
+    title: interview.q,
+    asker: interview.agent,
   },
   file: {
     title: "Share the refund policy?",
-    asker: policy.by,
     lead: `${policy.by} asks`,
     detail: "Anyone with the link can open the file.",
     name: policy.name,
@@ -62,7 +68,7 @@ export const storyDecision = {
   removal: {
     person: priya,
     approver,
-    taker: jordan,
+    frequencyNote: "Asked at most once an hour",
     lead: "Removal request",
     losses: [
       {

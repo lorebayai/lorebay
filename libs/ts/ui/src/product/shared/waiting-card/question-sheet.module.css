@@ -2,7 +2,6 @@
   display: flex;
   flex-direction: column;
   align-self: start;
-  gap: var(--space-md);
   box-sizing: border-box;
   inline-size: min(100%, var(--question-sheet-width));
   min-inline-size: 0;
@@ -21,9 +20,21 @@
   max-inline-size: min(100%, var(--question-sheet-slim-max-width));
 }
 
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.sheet:not([data-slim]) > .content {
+  container: question-content / inline-size;
+}
+
 .lead {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .heading {
@@ -33,6 +44,7 @@
 }
 
 .heading h2 {
+  align-self: center;
   min-inline-size: 0;
   margin: 0;
   font: var(--question-sheet-title-typography);
@@ -48,11 +60,32 @@
   min-block-size: var(--confirm-dialog-question-size);
 }
 
+@container question-content (width <= 15rem) {
+  .heading {
+    display: flow-root;
+  }
+
+  .face {
+    float: inline-start;
+    margin-inline-end: var(--space-sm);
+  }
+}
+
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   font: var(--type-body-lg);
+}
+
+.body :global([data-slot="collapsible-trigger"][data-variant="detail"]) {
+  inline-size: auto;
+  gap: var(--space-2xs);
+  font: var(--type-body-md);
+}
+
+.body :global([data-slot="collapsible-trigger"][data-variant="detail"]) > span {
+  flex: 0 1 auto;
 }
 
 .body > p {
@@ -81,7 +114,9 @@
 }
 
 .thirdAnswer :is(a, button) {
+  color: var(--link-place-text-color);
   text-decoration: underline;
+  text-decoration-thickness: var(--space-border);
   text-underline-offset: var(--space-3xs);
 }
 
@@ -135,6 +170,10 @@
     overscroll-behavior: contain;
   }
 
+  .sheet[data-slim] > .content {
+    container: question-content / inline-size;
+  }
+
   .sheet .heading h2 {
     font: var(--question-sheet-phone-title-typography);
   }
@@ -151,13 +190,14 @@
 @container question-file (width <= 48rem) {
   .fileColumns {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: minmax(min-content, 1fr) auto;
     gap: 0;
   }
 
   .fileColumns .sheet {
     z-index: 0;
-    align-self: stretch;
+    align-self: end;
+    min-block-size: 0;
     padding-block: var(--space-lg)
       max(var(--space-md), env(safe-area-inset-bottom));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
@@ -178,7 +218,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :global(:root:not([data-motion="reduce"])) .sheet[data-request-arrived] {
+  :global(:root:not([data-motion="reduce"])) .content[data-request-arrived] {
     animation: request-arrive var(--question-sheet-fade-size) var(--easing-out);
   }
 }

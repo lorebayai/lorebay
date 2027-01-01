@@ -105,7 +105,7 @@ export const Minimal: Story = {
         title={storyDecision.recorded.title}
         actions={choices()}
         thirdAnswer={
-          <Link variant="action" render={<button type="button" />}>
+          <Link variant="place" render={<button type="button" />}>
             Ask later
           </Link>
         }
@@ -118,12 +118,16 @@ export const AgentQuestion: Story = {
   render: () => (
     <Stage>
       <QuestionSheet
-        title={storyDecision.file.title}
-        face={<AgentMark name={storyDecision.file.asker} size="lg" hideName />}
+        title={storyDecision.agentQuestion.title}
+        face={
+          <AgentMark
+            name={storyDecision.agentQuestion.asker}
+            size="lg"
+            hideName
+          />
+        }
         actions={choices()}
-      >
-        <p>{storyDecision.file.detail}</p>
-      </QuestionSheet>
+      />
     </Stage>
   ),
 };
@@ -171,7 +175,10 @@ export const PaymentWithFile: Story = {
             lead: payment.lead,
             title: payment.title,
             children: (
-              <AmountFigure value={payment.sum} purpose={payment.purpose} />
+              <>
+                <AmountFigure value={payment.sum} purpose={payment.purpose} />
+                <p>{payment.effect}</p>
+              </>
             ),
             actions: choices(),
           }}
@@ -196,6 +203,7 @@ export const Payment: Story = {
           actions={choices()}
         >
           <AmountFigure value={payment.sum} purpose={payment.purpose} />
+          <p>{payment.effect}</p>
         </QuestionSheet>
       </Stage>
     );
@@ -246,7 +254,7 @@ export const ArabicPhone: Story = {
   render: () => (
     <Stage>
       <QuestionSheet
-        title={isolateValues(rightToLeft.request.question)}
+        title={isolateValues(rightToLeft.request.refundQuestion)}
         actions={
           <>
             <Button size="answer" variant="secondary">

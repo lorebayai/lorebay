@@ -300,9 +300,11 @@ this section wins.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below). A third answer is an underlined ink link.
-3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone, a sheet opens from the bottom at full width.
-   New goal uses a full-height form in two steps.
+3. **Widths:** on a computer, a floating sheet or dialog is 460px to answer or
+   560px to read, centered with both edges aligned. A workspace question sheet
+   is up to 820px, a slim question page is 480–664px, and a question beside a
+   file is 372px. On a phone, a floating sheet opens from the bottom at full
+   width. New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -617,7 +619,9 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
-  | Sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Floating sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Workspace question sheets | Up to 820px without a file, 372px beside a file |
+  | Slim question pages | 480–664px |
 
 - On a computer, Home and Space Overview open with a 28px title (phone tabs
   show no title under the tab), what waits, and at most three figure cards. All
@@ -1197,8 +1201,8 @@ here.
   show the agent's own words
   under its inline mark and source label. Use the agent tint at 14% on the
   raised sheet and at 55% on the subtle outline. The compact row writes
-  “says” after the agent mark. Both forms cut after 80 graphemes and
-  expand in place with “more” and “less.” Use the full-width block in the
+  “says” after the agent mark. The block and inline forms cut after 80
+  graphemes and expand in place with “more” and “less.” Use the full-width block in the
   task tray on phones. A receipt's quoted reason sits on the neutral sunken
   surface and previews 90 graphemes before expanding.
 - **ReceiptRow.** Show the suggestion's author, recipient, words and
@@ -1947,10 +1951,14 @@ here.
   its buttons at the bottom. The sheet stays centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
   the 372px question with a 32px gap. On a phone put the file edge to edge
-  above the question.
+  above a question sheet that hugs its content at the bottom.
 - **Password step.** Keep the question and losses in place and add the
-  field to their card. “Forgot it?” goes above the field at its end.
-  “Use Google instead” goes underneath for a person who signs in that way.
+  field to their card. In a workspace question, losses wrap across the
+  desktop card and stack on phones, with a number beside each loss and
+  no dividers. A takeover is a plain line below the losses. “Forgot it?”
+  goes above the field at its end. “Use Google instead” goes underneath
+  for a person who signs in that way. An applicable verification frequency
+  sits at the end of the line below the field.
 - **Figures.** A large number is 64px (60px on phones) with a small gray
   noun. Changed values say “from” and “to” for screen readers, with the old
   value in gray, an arrow, the new value in ink and a supporting line below

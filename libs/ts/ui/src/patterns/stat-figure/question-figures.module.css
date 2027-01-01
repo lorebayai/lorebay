@@ -42,7 +42,7 @@
 }
 
 .note {
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
 

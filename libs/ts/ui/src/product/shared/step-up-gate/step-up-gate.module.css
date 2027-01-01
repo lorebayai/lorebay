@@ -294,10 +294,16 @@
 }
 
 .passwordStep {
+  --field-label-typography: var(--type-label-md);
+
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--space-md);
+}
+
+.passwordStep :global([data-slot="password-input"][data-readonly]) {
+  border-style: solid;
 }
 
 .passwordLinks {
@@ -309,13 +315,13 @@
 }
 
 .passwordLinks > a {
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .passwordFrequency {
   margin-inline-start: auto;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .passwordActions {

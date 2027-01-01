@@ -896,7 +896,7 @@
 
 @container file-preview (width <= 640px) {
   .preview[data-embedded] {
-    & :is(.frame, .pager) {
+    & :is(.frame, .pager, .markdownPage, .markdownSource, .page) {
       border-radius: 0;
     }
 
@@ -924,4 +924,8 @@
 .preview[data-embedded] .embeddedPage .page {
   inline-size: 100%;
   aspect-ratio: auto;
+}
+
+.preview[data-embedded] :is(.markdownPage, .markdownSource) {
+  inline-size: 100%;
 }
