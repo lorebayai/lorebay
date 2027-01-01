@@ -152,19 +152,6 @@ function editDraftKey(
     .join(":");
 }
 
-function editDraftOwnerPrefix(viewer: string): string {
-  return `${["lorebay.comment-edit", viewer].map(encodeURIComponent).join(":")}:`;
-}
-
-/** Whether this tab holds any unsaved comment edit for this person, which a full page load drops. */
-export function hasAnyCommentEditDraft(viewer: string): boolean {
-  const prefix = editDraftOwnerPrefix(viewer);
-  for (const [key, state] of editDraftStore) {
-    if (key.startsWith(prefix) && state.drafts.size > 0) return true;
-  }
-  return false;
-}
-
 /** Whether this tab holds an unsaved comment edit on this record, which a full page load drops. */
 export function hasCommentEditDraft(
   namespace: string,

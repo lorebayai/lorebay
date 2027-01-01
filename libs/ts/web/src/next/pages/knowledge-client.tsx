@@ -172,7 +172,7 @@ import {
   ReviewView,
   type ReviewSelection,
 } from "../../views/spaces/knowledge/review/review-view";
-import { hasAnyCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
+import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
   KeptDraftOwner,
   readKeptDraft,
@@ -360,10 +360,10 @@ function applyKeptEntryDraft(base: Draft, stored: KeptEntryDraft): Draft {
 
 function keptFromSession(session: EditorSession): KeptEntryDraft | undefined {
   if (session.proposal) return undefined;
-  if (session.draft.attachmentFile !== undefined) return undefined;
-  if (!hasDraftChanges(session.draft, session.base)) return undefined;
+  const draft = { ...session.draft, attachmentFile: undefined };
+  if (!hasDraftChanges(draft, session.base)) return undefined;
   return toKeptEntryDraft(
-    session.draft,
+    draft,
     session.base,
     session.version,
     session.creating,
@@ -1105,15 +1105,14 @@ function KnowledgeWorkspace({
   const draftSaved =
     isPersistedDraftKind &&
     draftDirty &&
+    editor.draft.attachmentFile === undefined &&
+    !removedEntry &&
+    (editor.creating || !currentEntry?.removed) &&
     activeDraftSaved &&
     expectedKept !== undefined &&
     storedKept !== undefined &&
     sameKeptDraft(expectedKept, storedKept);
-  const unsaved =
-    draftDirty &&
-    (Boolean(editor.proposal) ||
-      editor.draft.attachmentFile !== undefined ||
-      !draftSaved);
+  const unsaved = draftDirty && !draftSaved;
   function writeDraftFor(
     session: EditorSession,
     next: KeptEntryDraft | undefined,
@@ -1930,7 +1929,15 @@ function KnowledgeWorkspace({
       setAttachmentOfflineFor(currentEntry?.id);
       return;
     }
-    if (file && hasAnyCommentEditDraft(viewerPersonId)) {
+    if (
+      file &&
+      entryComments &&
+      hasCommentEditDraft(
+        scene.namespaceId,
+        entryComments.recordId,
+        viewerPersonId,
+      )
+    ) {
       const proceed = () => {
         window.location.assign(file);
       };
@@ -1945,12 +1952,7 @@ function KnowledgeWorkspace({
       leaveWithConfirm(editor.cancelHref);
       return;
     }
-    if (
-      dirty &&
-      (Boolean(editor.proposal) ||
-        editor.draft.attachmentFile !== undefined ||
-        !draftSaved)
-    ) {
+    if (dirty && !draftSaved) {
       setDialog("discard");
       return;
     }
