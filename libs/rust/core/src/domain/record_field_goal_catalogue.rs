@@ -555,21 +555,31 @@ async fn select_goal_suggestion(
     })
 }
 
+pub(super) async fn goal_pursuit_at(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal_id: Uuid,
+    number: i64,
+) -> Result<Option<pursuit::Model>> {
+    let index = u64::try_from(number - 1).context("invalid pursuit number")?;
+    Ok(pursuit::Entity::find()
+        .filter(pursuit::Column::TenantId.eq(tenant_id))
+        .filter(pursuit::Column::GoalId.eq(goal_id))
+        .order_by_asc(pursuit::Column::StartedAt)
+        .order_by_asc(pursuit::Column::Id)
+        .offset(index)
+        .limit(1)
+        .one(tx)
+        .await?)
+}
+
 async fn select_goal_pursuit(
     tx: &DatabaseTransaction,
     goal: &goal::Model,
     number: i64,
     field: &str,
 ) -> Result<SelectedField> {
-    let index = u64::try_from(number - 1).context("invalid pursuit number")?;
-    let row = pursuit::Entity::find()
-        .filter(pursuit::Column::TenantId.eq(goal.tenant_id))
-        .filter(pursuit::Column::GoalId.eq(goal.id))
-        .order_by_asc(pursuit::Column::StartedAt)
-        .order_by_asc(pursuit::Column::Id)
-        .offset(index)
-        .limit(1)
-        .one(tx)
+    let row = goal_pursuit_at(tx, goal.tenant_id, goal.id, number)
         .await?
         .context("nothing to erase")?;
     if field == "end_reason" {

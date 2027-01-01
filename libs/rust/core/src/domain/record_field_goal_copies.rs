@@ -13,13 +13,16 @@ use super::goals::{
     AchievementValues, Draft, draft_at, drop_line, is_standing_setter, named_lines,
 };
 use super::operator_record::OperatorRecord;
-use super::record_field_catalogue::{DraftTarget, FieldRows, FieldTable, JsonTarget};
+use super::record_field_catalogue::{
+    DraftTarget, FieldColumn, FieldRows, FieldTable, JsonTarget, parse_number,
+};
 use super::record_field_copies::rewrite_record_names;
-use super::record_field_goal_catalogue::rewrite_json_target;
+use super::record_field_goal_catalogue::{goal_pursuit_at, rewrite_json_target};
 use crate::entity::{
     agent_arrival, event, indexed_change, space_goal as goal, space_goal_finding as finding,
     space_goal_period as period, space_goal_proposal_version as proposal_version,
-    space_goal_pursuit as pursuit, space_goal_terms as terms, space_person_request as request,
+    space_goal_pursuit as pursuit, space_goal_terms as terms, space_goal_update as goal_update,
+    space_person_request as request,
 };
 use crate::repository::{
     GoalCheckRepository, GoalProposalVersionRepository, PersonRequestRepository,
@@ -34,6 +37,9 @@ pub(super) async fn collect_goal_extra_rows(
     let parts: Vec<_> = field.split('.').collect();
     match (record.kind.as_str(), parts.as_slice()) {
         ("goal", ["drop_reason"]) => collect_drop_reason_versions(tx, record).await,
+        ("goal", ["pursuits", n, "end_reason"]) => {
+            collect_pursuit_update_stopped_rows(tx, record, n).await
+        }
         (
             "goal",
             [
@@ -44,8 +50,87 @@ pub(super) async fn collect_goal_extra_rows(
                 f @ ("evidence_note" | "evidence_link"),
             ],
         ) => collect_finding_evidence_requests(tx, record, n, m, f).await,
+        ("update", ["stopped"]) => collect_update_stopped_pursuit(tx, record).await,
         _ => Ok(Vec::new()),
     }
+}
+
+async fn collect_update_stopped_pursuit(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<Vec<FieldRows>> {
+    let Some(update_row) = goal_update::Entity::find_by_id(record.db_id)
+        .filter(goal_update::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(old_reason) = update_row
+        .stopped_reason
+        .as_deref()
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(pursuit_row) = pursuit::Entity::find_by_id(update_row.pursuit_id)
+        .filter(pursuit::Column::TenantId.eq(record.tenant_id))
+        .filter(pursuit::Column::GoalId.eq(update_row.goal_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    if pursuit_row.end_reason_code.is_some()
+        || pursuit_row.end_reason.as_deref() != Some(old_reason)
+    {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::GoalPursuit)
+            .column(FieldColumn::EndReason)
+            .ids(vec![pursuit_row.id])
+            .build(),
+    ])
+}
+
+async fn collect_pursuit_update_stopped_rows(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    pursuit_num: &str,
+) -> Result<Vec<FieldRows>> {
+    let number = parse_number(pursuit_num)?;
+    let Some(pursuit_row) = goal_pursuit_at(tx, record.tenant_id, record.db_id, number).await?
+    else {
+        return Ok(Vec::new());
+    };
+    if pursuit_row.end_reason_code.is_some() {
+        return Ok(Vec::new());
+    }
+    let Some(old_reason) = pursuit_row.end_reason.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<Uuid> = goal_update::Entity::find()
+        .select_only()
+        .column(goal_update::Column::Id)
+        .filter(goal_update::Column::TenantId.eq(record.tenant_id))
+        .filter(goal_update::Column::GoalId.eq(record.db_id))
+        .filter(goal_update::Column::PursuitId.eq(pursuit_row.id))
+        .filter(goal_update::Column::StoppedReason.eq(old_reason))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::GoalUpdate)
+            .column(FieldColumn::StoppedReason)
+            .ids(ids)
+            .build(),
+    ])
 }
 
 async fn collect_drop_reason_versions(

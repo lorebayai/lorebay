@@ -1,11 +1,12 @@
 use std::env;
 
 use lorebay_core::{
-    CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, HistoryPageInput, LibraryState,
-    NewCheckpoint, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
-    TaskResultDraft, TaskResultInput, TaskTitle, add_checkpoint, change_task, erase_record_field,
-    finish_task, read_export_content, read_task_by_id, read_task_history, read_task_outline,
-    resolve_operator_record,
+    CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalHealthValue, HistoryPageInput,
+    LibraryState, NewCheckpoint, NewGoalUpdate, PursuitTarget, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
+    TaskTitle, add_checkpoint, add_goal_update, change_task, erase_record_field, finish_task,
+    get_goal, pursue_goal, read_export_content, read_task_by_id, read_task_history,
+    read_task_outline, resolve_operator_record, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -48,6 +49,74 @@ async fn backup_restore_replays_checkpoint_snapshot_into_earlier_draft_only() {
         return;
     }
     with_local_blob_stores(async |store| scenario_checkpoint_snapshot_draft(store).await).await;
+}
+
+#[tokio::test]
+async fn backup_restore_replays_goal_update_stopped_into_pursuit() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_goal_update_stopped(store).await).await;
+}
+
+async fn scenario_goal_update_stopped(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    admit(&h.state, &f.agent, SPACE).await;
+    let goal = crate::goals::input();
+    h.state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    h.state
+        .run_write(async |w| pursue_goal(w, &f.agent, target).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Stopped early".into()),
+        health: Some(GoalHealthValue::AtRisk),
+        stopped: Some("Secret stopped reason".into()),
+        ..NewGoalUpdate::default()
+    };
+    let recorded = h
+        .state
+        .run_write(async |w| add_goal_update(w, &f.agent, target, update).await)
+        .await
+        .unwrap();
+    let (between, restored) = snaps.take(&f.database).await;
+    let record = resolve_operator_record(&f.database, &recorded.id.to_string())
+        .await
+        .unwrap();
+    h.state
+        .run_write(async |w| {
+            erase_record_field(
+                w,
+                &record,
+                "stopped",
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(snaps.replay(&between).await, 1);
+    let read = get_goal(&restored, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    let released = read.goal.released.expect("released pursuit");
+    assert!(
+        released
+            .reason
+            .starts_with("Erased by the server's operator"),
+        "{}",
+        released.reason
+    );
+    assert!(!released.reason.contains("Secret stopped reason"));
 }
 
 async fn scenario_checkpoint_copy(store: &StoreFixture) {

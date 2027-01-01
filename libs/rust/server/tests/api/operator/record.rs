@@ -37,7 +37,7 @@ const OLD: [&str; 4] = [
     "Privateheadline",
     "Privatechoice",
 ];
-const OLD_GOAL: [&str; 7] = [
+const OLD_GOAL: [&str; 8] = [
     "Privategoaltitle",
     "Privategoaloutcome",
     "Privatecheckwording",
@@ -45,6 +45,7 @@ const OLD_GOAL: [&str; 7] = [
     "Privateverifiedtext",
     "Privateoptionlabel",
     "Privateupdateheadline",
+    "Privatestoppedreason",
 ];
 
 struct Test {
@@ -267,6 +268,7 @@ async fn run_goal_erase_test() -> Result<()> {
         (&seeded.goal_id, "checks.1.wording", &seeded.goal_id),
         (&seeded.round_id, "headline", &seeded.round_id),
         (&seeded.update_id, "headline", &seeded.update_id),
+        (&seeded.update_id, "stopped", &seeded.update_id),
         (&seeded.update_id, "verified.1.text", &seeded.update_id),
         (
             &seeded.question_req_id,
@@ -953,6 +955,7 @@ async fn seed_goal_work(
             "goal_id": goal_id,
             "headline": OLD_GOAL[6],
             "health": "on_track",
+            "stopped": OLD_GOAL[7],
             "verified": [{"check": check_id, "text": OLD_GOAL[4]}],
         }),
     )
@@ -1079,6 +1082,21 @@ async fn assert_goal_terms_reads(t: &Test, goal_id: &str) -> Result<()> {
             assert!(!text.contains(old), "goal{suffix} still has {old}: {text}");
         }
     }
+    let goal = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let released = serde_json::to_string(&goal["released"])?;
+    assert!(
+        released.contains("Erased by the server's operator") && !released.contains(OLD_GOAL[7]),
+        "released: {released}"
+    );
     Ok(())
 }
 
