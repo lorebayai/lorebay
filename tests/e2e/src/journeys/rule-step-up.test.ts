@@ -261,4 +261,51 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
     await expect(page.getByText("Declined", { exact: true })).toBeVisible();
     await expect(page.getByText(/Anything/)).toHaveCount(0);
   });
+
+  test("requests: approve a change my agent asks for on the step-up page", async ({
+    openContext,
+    signIn,
+    connect,
+  }) => {
+    const session = await signIn(org, lead);
+    const spaceName = `Change ${lead.username}`;
+    const space = await spaceWith(session, spaceName);
+    const agent = await connect(org, lead, "Planner");
+    await joinSpace(session, agent, space, "Planner");
+    const renamed = `Renamed ${lead.username}`;
+    const asked = toolRecord<{
+      request: { id: string; key: string; short_link: string | null };
+    }>(
+      await toolWrite(agent, "ask_approval", {
+        operation: "change_space",
+        space_id: space.id,
+        arguments: { name: renamed },
+      }),
+    );
+    const shortLink = asked.request.short_link ?? "";
+    expect(shortLink).toBeTruthy();
+    const ctx = await openContext();
+    try {
+      const page = await ctx.newPage();
+      await openShortLinkSignedOut(page, web, shortLink, lead);
+      if (!test.needs("surface.step_up")) {
+        await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(
+          0,
+        );
+        await expect(
+          page.getByRole("button", { name: "Decline" }),
+        ).toBeVisible();
+        return;
+      }
+      await expect(
+        page.getByRole("heading", { name: new RegExp(spaceName) }),
+      ).toBeVisible();
+      await expect(page.getByText(renamed)).toBeVisible();
+      await page.getByRole("button", { name: "Approve", exact: true }).click();
+      await expect(page.getByText("Approved", { exact: true })).toBeVisible();
+      await expect(page.getByText(/on the web/)).toBeVisible();
+    } finally {
+      await ctx.close();
+    }
+  });
 });

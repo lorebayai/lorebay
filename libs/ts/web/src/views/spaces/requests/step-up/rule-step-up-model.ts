@@ -83,7 +83,7 @@ export type StepUpShared = {
   token: string;
   namespaceId: string;
   namespaceSlug: string;
-  spaceId: string;
+  spaceId?: string;
   requestKey: string | null;
   status: PersonRequestDetail["status"];
   reason?: string | null;
@@ -92,7 +92,7 @@ export type StepUpShared = {
   hears: RuleStepUpHears;
   opener: RuleStepUpOpener;
   waitsOnReader: boolean;
-  target: { title: string; href?: string; objectKey?: string; space: string };
+  target: { title: string; href?: string; objectKey?: string; space?: string };
   inboxHref?: string;
   released: string[];
   navigation: {
@@ -102,28 +102,35 @@ export type StepUpShared = {
   };
 };
 
-export type RuleStepUpModel = StepUpShared & {
-  kind: "rule";
-  requestId: string;
-  knowledgeEntries?: Readonly<
-    Record<string, { readonly href: string; readonly title: string }>
-  >;
-  changes: RuleStepUpChange[];
+type SpacedStepUp = {
+  spaceId: string;
+  target: { title: string; href?: string; objectKey?: string; space: string };
 };
+
 export type GoalCheckCredit =
   { kind: "you" } | { kind: "verifier" | "proof"; id: string; name: string };
 
-export type GoalStepUpModel = StepUpShared & {
-  kind: "goal";
-  changes: [];
-  goal: string;
-  goalRevision?: number;
-  preview?: GoalConfirmation;
-  canNotYet: boolean;
-  resolution: PersonRequestDetail["resolution"];
-  decidedAt: string | null;
-  time: string;
-} & (
+export type RuleStepUpModel = StepUpShared &
+  SpacedStepUp & {
+    kind: "rule";
+    requestId: string;
+    knowledgeEntries?: Readonly<
+      Record<string, { readonly href: string; readonly title: string }>
+    >;
+    changes: RuleStepUpChange[];
+  };
+export type GoalStepUpModel = StepUpShared &
+  SpacedStepUp & {
+    kind: "goal";
+    changes: [];
+    goal: string;
+    goalRevision?: number;
+    preview?: GoalConfirmation;
+    canNotYet: boolean;
+    resolution: PersonRequestDetail["resolution"];
+    decidedAt: string | null;
+    time: string;
+  } & (
     | { requestId: string; goalLink?: undefined }
     | {
         requestId?: undefined;
@@ -149,32 +156,33 @@ export type GoalStepUpModel = StepUpShared & {
         };
       }
   );
-export type GoalDecisionStepUpModel = StepUpShared & {
-  kind: "goal-change" | "goal-proposal";
-  requestId: string;
-  changes: [];
-  goal: string;
-  proposalVersion: number;
-  termsVersion?: number;
-  isDrop: boolean;
-  isReversal: boolean;
-  requiresStepUp: boolean;
-  baseRequiresStepUp?: boolean;
-  hasCarriedEdit?: boolean;
-  canApprove: boolean;
-  canDecline: boolean;
-  readOnly: boolean;
-  edit?: GoalEdits;
-  editHash?: string;
-  editSource?: GoalEditSource;
-  baseEditSource?: GoalEditSource;
-  members?: GoalEditMember[];
-  review?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
-  baseReview?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
-  resolution: PersonRequestDetail["resolution"];
-  decidedAt: string | null;
-  time: string;
-};
+export type GoalDecisionStepUpModel = StepUpShared &
+  SpacedStepUp & {
+    kind: "goal-change" | "goal-proposal";
+    requestId: string;
+    changes: [];
+    goal: string;
+    proposalVersion: number;
+    termsVersion?: number;
+    isDrop: boolean;
+    isReversal: boolean;
+    requiresStepUp: boolean;
+    baseRequiresStepUp?: boolean;
+    hasCarriedEdit?: boolean;
+    canApprove: boolean;
+    canDecline: boolean;
+    readOnly: boolean;
+    edit?: GoalEdits;
+    editHash?: string;
+    editSource?: GoalEditSource;
+    baseEditSource?: GoalEditSource;
+    members?: GoalEditMember[];
+    review?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+    baseReview?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+    resolution: PersonRequestDetail["resolution"];
+    decidedAt: string | null;
+    time: string;
+  };
 export type ApprovalStepUpModel = StepUpShared & {
   kind: "approval";
   requestId: string;
@@ -182,11 +190,14 @@ export type ApprovalStepUpModel = StepUpShared & {
   action: string;
   gate: string;
   values: readonly { name: string; value: string }[];
+  preview?: readonly string[];
   meanwhile: string | null;
+  serverActed?: boolean;
   canApprove: boolean;
   canDecline: boolean;
   readOnly: boolean;
   approveVersion?: number;
+  approvePreview?: string;
   declineVersion?: number;
   resolution: PersonRequestDetail["resolution"];
   decidedAt: string | null;
@@ -241,6 +252,7 @@ export type RuleStepUpCardState = {
   needsPassword: boolean;
   password: string;
   pending: boolean;
+  approveKey?: string;
   refusal?: RuleStepUpRefusal;
   declineError?: RuleStepUpDeclineError;
 };

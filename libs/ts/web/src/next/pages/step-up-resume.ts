@@ -11,7 +11,7 @@ import {
 export type RuleStepUpScope = {
   readonly token: string;
   readonly namespaceId: string;
-  readonly spaceId: string;
+  readonly spaceId?: string;
 } & (
   | { readonly requestId: string; readonly goalId?: undefined }
   | { readonly requestId?: undefined; readonly goalId: string }
@@ -50,6 +50,8 @@ export type RuleStepUpResumeEntry = RuleStepUpScope & {
         readonly action: "approveApproval";
         readonly approveKey: string;
         readonly version: number;
+        readonly preview?: string;
+        readonly stage?: "step_up" | "decision";
       }
   );
 
@@ -98,17 +100,23 @@ function isHeldApproval(raw: unknown): raw is RuleStepUpResumeEntry {
             typeof entry.approveKey === "string" &&
             typeof entry.version === "number" &&
             Number.isSafeInteger(entry.version) &&
-            entry.version > 0;
+            entry.version > 0 &&
+            (entry.preview === undefined ||
+              typeof entry.preview === "string") &&
+            (entry.stage === undefined ||
+              entry.stage === "step_up" ||
+              entry.stage === "decision");
   return (
     target &&
     typeof entry.key === "string" &&
     typeof entry.token === "string" &&
     typeof entry.namespaceId === "string" &&
-    typeof entry.spaceId === "string" &&
+    (entry.spaceId === undefined || typeof entry.spaceId === "string") &&
     ((typeof entry.requestId === "string" && entry.goalId === undefined) ||
       (entry.requestId === undefined &&
         entry.action === "confirmGoal" &&
         typeof entry.goalId === "string" &&
+        typeof entry.spaceId === "string" &&
         entry.goalId === entry.goal)) &&
     typeof entry.viewerId === "string" &&
     typeof entry.sent === "boolean" &&

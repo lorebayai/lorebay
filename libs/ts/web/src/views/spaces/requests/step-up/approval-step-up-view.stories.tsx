@@ -6,6 +6,8 @@ import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
   approvalStepUpReceipt,
   sampleApprovalStepUp,
+  sampleControlApprovalStepUp,
+  sampleSpacelessControlApprovalStepUp,
 } from "../../../../sample/approval-step-up";
 import { ApprovalStepUpView } from "./approval-step-up-view";
 import { initialCardState } from "./rule-step-up-model";
@@ -129,4 +131,23 @@ export const ReadOnly: Story = {
       readOnly: true,
     },
   },
+};
+
+export const ControlApproval: Story = {
+  name: "Control approval",
+  args: { model: sampleControlApprovalStepUp },
+  play: GateApproval.play,
+};
+
+export const ControlApprovalPhone: Story = {
+  name: "Control approval on a phone",
+  args: { model: sampleControlApprovalStepUp, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: GateApproval.play,
+};
+
+export const SpacelessControlApproval: Story = {
+  name: "Spaceless control approval",
+  args: { model: sampleSpacelessControlApprovalStepUp },
+  play: GateApproval.play,
 };

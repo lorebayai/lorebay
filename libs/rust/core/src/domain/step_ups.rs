@@ -135,9 +135,21 @@ pub fn step_up_served(settings: &LibrarySettings) -> bool {
     settings.decision_pages.step_up
 }
 
-pub(super) fn approval_requires_step_up(row: &space_person_request::Model) -> bool {
+pub(super) fn approval_requires_step_up(
+    settings: &LibrarySettings,
+    row: &space_person_request::Model,
+) -> bool {
     // Host-registered Approval kinds stay web-clickable without a step-up.
-    row.kind == "approval" && row.host_kind.is_none() && row.gate.is_some()
+    if row.kind != "approval" || row.host_kind.is_some() {
+        return false;
+    }
+    if row.gate.is_some() {
+        return true;
+    }
+    row.operation
+        .as_deref()
+        .and_then(|name| settings.control_operations.get(name))
+        .is_some_and(|control| !control.step_up_page_only())
 }
 
 pub fn step_up_decisions(
@@ -567,16 +579,16 @@ pub async fn read_step_up_by_id(
     }))
 }
 
-pub(super) async fn spend_step_up(
+async fn step_up_pick(
     tx: &DatabaseTransaction,
     caller: &Caller,
     target: StepUpFor<'_>,
-) -> Result<bool, PersonRequestError> {
+) -> Result<Option<(chrono::DateTime<chrono::Utc>, SelectStatement)>, PersonRequestError> {
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(session_id) = caller.person_sign_in_id.as_deref().and_then(stored_id) else {
-        return Ok(false);
+        return Ok(None);
     };
     let now = live_database_now(tx).await?;
     let mut pick = Query::select();
@@ -593,13 +605,39 @@ pub(super) async fn spend_step_up(
     } else if let Some(goal) = target.goal {
         pick.and_where(space_step_up::Column::GoalId.eq(goal));
     } else {
-        return Ok(false);
+        return Ok(None);
     }
     if let StepUpTarget::Proposal { proposal, hash } = target.target {
         pick.and_where(space_step_up::Column::ProposalId.eq(proposal))
             .and_where(space_step_up::Column::ProposalHash.eq(hash));
     }
     apply_step_up_target_filters(&mut pick, target.target);
+    Ok(Some((now, pick)))
+}
+
+pub(super) async fn has_step_up(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: StepUpFor<'_>,
+) -> Result<bool, PersonRequestError> {
+    let Some((_, pick)) = step_up_pick(tx, caller, target).await? else {
+        return Ok(false);
+    };
+    Ok(space_step_up::Entity::find()
+        .filter(space_step_up::Column::Id.in_subquery(pick))
+        .one(tx)
+        .await?
+        .is_some())
+}
+
+pub(super) async fn spend_step_up(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    target: StepUpFor<'_>,
+) -> Result<bool, PersonRequestError> {
+    let Some((now, pick)) = step_up_pick(tx, caller, target).await? else {
+        return Ok(false);
+    };
     let result = space_step_up::Entity::update_many()
         .col_expr(
             space_step_up::Column::SpentAt,

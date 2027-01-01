@@ -60,6 +60,8 @@ export type SignInForm = (
       provider: string;
       next: string;
       botCheck?: string;
+      /** Forward unchanged to session creation across the OIDC callback. */
+      requestLink?: string;
       /** Mapped provider language code for `ui_locales` or the provider's equivalent parameter. */
       uiLocale?: string;
     }
@@ -236,14 +238,14 @@ export type SecondStepAnswer =
 export interface WebAuth {
   /**
    * Starts sign-in with the chosen method.
-   * - For `oidc`, put `uiLocale` (mapped through `languageVendorCodes`) in `ui_locales` or the provider's equivalent parameter.
+   * - For `oidc`, put `uiLocale` (mapped through `languageVendorCodes`) in `ui_locales` or the provider's equivalent parameter, and persist `requestLink` across the OIDC state round-trip (as done for `next`).
    */
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /**
    * Exchanges the authorization code in the browser that started OIDC sign-in.
    * - `code` and `state` are empty strings when absent from the callback.
    * - Match `state` before reading `error`.
-   * - Forward `languages` to `create_session` when opening a session.
+   * - Forward `languages` and the persisted `requestLink` (as `request_link`) to `create_session` when opening a session.
    * - Answer `sign_in.not_finished` when both or neither of `code` and `error` are present, or when `error` is unknown.
    * - `errorDescription` is the provider's text; read it only to pick a code and never put it in a refusal's sentence.
    */

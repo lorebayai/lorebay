@@ -2,6 +2,7 @@ use crate::exports::browser_request;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::requests::person_requests::step_up_approval;
 use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -1048,6 +1049,7 @@ async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() 
         "Updated while name stayed long"
     );
     let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
+    step_up_approval(&server, &signed_in, &ask_id).await;
     let approved = idempotency::send(
         &server,
         &signed_in,
