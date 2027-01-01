@@ -250,10 +250,10 @@ export const ArabicPhone: Story = {
         actions={
           <>
             <Button size="answer" variant="secondary">
-              {isolateValues(rightToLeft.request.options[2])}
+              {isolateValues(rightToLeft.request.options[2] ?? "")}
             </Button>
             <Button size="answer" variant="primary">
-              {isolateValues(rightToLeft.request.options[0])}
+              {isolateValues(rightToLeft.request.options[0] ?? "")}
             </Button>
           </>
         }
