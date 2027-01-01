@@ -397,17 +397,21 @@ export function ArchiveListingPreview({
             {entries.map(({ path, size, kind }, index) => (
               <tr key={index}>
                 <td className={styles.archivePath}>
-                  <Icon
-                    icon={kind === "folder" ? Folder : File}
-                    label={
-                      kind === "folder"
-                        ? t("ui.files.plainPreview.folder")
-                        : t("ui.files.plainPreview.file")
-                    }
-                  />
-                  <bdi>{path}</bdi>
+                  <span className={styles.archiveEntry}>
+                    <Icon
+                      icon={kind === "folder" ? Folder : File}
+                      label={
+                        kind === "folder"
+                          ? t("ui.files.plainPreview.folder")
+                          : t("ui.files.plainPreview.file")
+                      }
+                    />
+                    <bdi>{path}</bdi>
+                  </span>
                 </td>
-                <td>{kind === "file" && format.size(size)}</td>
+                <td className={styles.archiveSize}>
+                  {kind === "file" && format.size(size)}
+                </td>
               </tr>
             ))}
           </tbody>

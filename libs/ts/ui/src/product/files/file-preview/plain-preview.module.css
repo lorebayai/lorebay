@@ -254,18 +254,30 @@
 .grid th[scope="row"] {
   position: sticky;
   inset-inline-start: 0;
+  inline-size: 1%;
   background: var(--color-surface-raised);
   color: var(--color-on-surface-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .archivePath {
   font: var(--type-mono-sm);
 }
 
-.archivePath svg {
-  margin-inline-end: var(--space-xs);
-  vertical-align: middle;
+.archiveEntry {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.archiveEntry bdi {
+  min-inline-size: 0;
+}
+
+.archiveSize {
+  inline-size: 1%;
+  white-space: nowrap;
 }
 
 .sheetTabs {
