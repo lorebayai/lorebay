@@ -97,6 +97,22 @@ export const FilesReviewPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const FilesAwaitingReview: Story = {
+  name: "Files while a result waits for review",
+  args: { state: "review" },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const fold = await page.findByRole("button", { name: /^Files\b/u });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+  },
+};
+
+export const FilesAwaitingReviewPhone: Story = {
+  name: "Files while a result waits for review on a phone",
+  args: { state: "review", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const PersonAddedFile: Story = {
   name: "A file added by a person",
   args: { state: "files-person-added" },
@@ -117,7 +133,7 @@ async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
 
 async function openUploadFiles(canvasElement: HTMLElement) {
   const page = within(canvasElement.ownerDocument.body);
-  if (page.queryByRole("list", { name: "Files", exact: true })) return page;
+  if (page.queryByRole("list", { name: /^Files$/u })) return page;
   const details = page.queryByRole("button", { name: "See details" });
   if (details) await userEvent.click(details);
   await userEvent.click(await page.findByRole("button", { name: /^Files\b/u }));
@@ -242,9 +258,7 @@ export const AddFileFailed: Story = {
   args: { state: "working", adding: taskUploadFailed },
   play: async ({ canvasElement }) => {
     const page = await openUploadFiles(canvasElement);
-    const uploads = within(
-      await page.findByRole("list", { name: "Files", exact: true }),
-    );
+    const uploads = within(await page.findByRole("list", { name: /^Files$/u }));
     const row = (name: string) =>
       within(requiredFixture(uploads.getByText(name).closest("li"), name));
     await expect(
@@ -324,7 +338,7 @@ async function checkUploadColumns({
   canvasElement: HTMLElement;
 }) {
   const page = await openUploadFiles(canvasElement);
-  const list = await page.findByRole("list", { name: "Files", exact: true });
+  const list = await page.findByRole("list", { name: /^Files$/u });
   const rows = [...list.querySelectorAll<HTMLElement>(":scope > li")];
   const edges = (elements: Element[]) =>
     new Set(

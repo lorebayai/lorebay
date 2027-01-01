@@ -69,12 +69,12 @@
 }
 
 .sheet > :has(> :global([data-slot="drawer-title"])) {
+  min-block-size: calc(var(--file-upload-glyph-size) + var(--space-lg));
   padding-inline: 0;
 }
 
 .sheet :global([data-slot="drawer-title"]) {
   position: relative;
-  min-block-size: var(--file-upload-glyph-size);
   margin-block-start: var(--space-lg);
   padding-inline-start: calc(var(--file-upload-glyph-size) + var(--space-sm));
   overflow-wrap: anywhere;
@@ -86,8 +86,11 @@
   inset-inline-start: 0;
 }
 
+.sheet :global([data-slot="drawer-title"]) + div {
+  margin-block-start: 0;
+}
+
 .sheet .sheetReason {
-  margin-block-start: calc(-1 * (var(--space-md) + var(--space-2xs)));
   padding-inline-start: calc(var(--file-upload-glyph-size) + var(--space-sm));
   font: var(--type-body-md);
 }
