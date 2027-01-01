@@ -2018,8 +2018,8 @@ here.
   stack as needed and the sheet allows the answers to scroll into view. Focus
   starts on Cancel or the field. While working, Cancel, Escape, outside
   click and swipe leave the question open. A waiting box shows what comes
-  first and has no destructive action. Leaving an organization uses a sheet
-  header with Close.
+  first and has no destructive action. On a phone, leaving an organization
+  stacks Leave and Cancel below the effects.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The

@@ -1306,8 +1306,7 @@ function Record({
         <ConfirmDialog
           open
           presentation={questionPhone ? "sheet" : "dialog"}
-          layout={self ? "membership-departure" : undefined}
-          closeInHeader={self}
+          layout={self ? "impact" : undefined}
           tone="danger"
           title={departureTitle}
           consequences={
@@ -1322,11 +1321,7 @@ function Record({
               <Skeleton />
             </div>
           }
-          cancelLabel={t(
-            self && questionPhone
-              ? "web.people.memberEffects.close"
-              : "web.people.memberEffects.keepName",
-          )}
+          cancelLabel={t("web.people.memberEffects.keepName")}
           confirmLabel={t(
             self
               ? "web.people.memberEffects.leave"
@@ -1350,15 +1345,10 @@ function Record({
           <ConfirmDialog
             open
             presentation={questionPhone ? "sheet" : "dialog"}
-            layout={self ? "membership-departure" : undefined}
-            closeInHeader={self}
+            layout={self ? "impact" : undefined}
             title={departureTitle}
             description={t("web.people.memberEffects.previewFailedSentence")}
-            cancelLabel={t(
-              self && questionPhone
-                ? "web.people.memberEffects.close"
-                : "web.people.memberEffects.keepName",
-            )}
+            cancelLabel={t("web.people.memberEffects.keepName")}
             confirmLabel={t("web.people.memberEffects.tryAgain")}
             finalFocus={() => remove.current ?? title.current}
             onConfirm={() => {

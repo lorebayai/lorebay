@@ -914,11 +914,18 @@ export function MembersClient({
       resumed: true,
     });
     const expireRemovalResume = () => {
-      finishWithNotice(
-        entry.sent
-          ? "web.people.removal.resumeCheckMember"
-          : "web.people.removal.resumeUnavailable",
-      );
+      dropResume(entry.key);
+      stripResumeParam();
+      resumeRemoval(`expired:${entry.key}:${attempt}`, {
+        kind: "outcome",
+        intent,
+        outcome: {
+          kind: "refused",
+          messageKey: entry.sent
+            ? "web.people.removal.resumeCheckMember"
+            : "web.people.removal.resumeUnavailable",
+        },
+      });
     };
     const retryPreview = () => {
       const latest = readResume(entry.key, isRemovalResumeEntry);
@@ -961,9 +968,10 @@ export function MembersClient({
       });
     };
 
-    let impact: RemovalImpact = {};
-    if (entry.confirmation === undefined && !entry.sent) {
-      let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
+    const tokenless = entry.confirmation === undefined;
+    let previewResult: Awaited<ReturnType<typeof removePersonAction>> =
+      undefined;
+    if (tokenless) {
       try {
         previewResult = await removePersonAction({
           namespace: namespace.id,
@@ -974,6 +982,23 @@ export function MembersClient({
       } catch {
         previewResult = undefined;
       }
+    }
+    const latest = readResume(entry.key, isRemovalResumeEntry);
+    if (scope !== currentRemovalScope.current) return;
+    if (
+      !latest ||
+      latest.viewerId !== entry.viewerId ||
+      latest.namespaceId !== entry.namespaceId ||
+      latest.personId !== entry.personId ||
+      latest.addedAt !== entry.addedAt ||
+      latest.confirmation !== entry.confirmation ||
+      latest.signature !== entry.signature
+    ) {
+      expireRemovalResume();
+      return;
+    }
+    let impact: RemovalImpact = {};
+    if (tokenless) {
       if (
         !previewResult ||
         (!previewResult.ok && previewResult.code === "unavailable")
@@ -1024,20 +1049,6 @@ export function MembersClient({
       }
       impact = removalImpactFromPreview(previewResult.value, selectedMember);
     }
-    const latest = readResume(entry.key, isRemovalResumeEntry);
-    if (scope !== currentRemovalScope.current) return;
-    if (
-      !latest ||
-      latest.viewerId !== entry.viewerId ||
-      latest.namespaceId !== entry.namespaceId ||
-      latest.personId !== entry.personId ||
-      latest.addedAt !== entry.addedAt ||
-      latest.confirmation !== entry.confirmation ||
-      latest.signature !== entry.signature
-    ) {
-      expireRemovalResume();
-      return;
-    }
     const sentEntry: RemovalResumeEntry = { ...latest, sent: true };
     saveResume(sentEntry);
     const self = target.personId === viewerId;
@@ -1082,15 +1093,6 @@ export function MembersClient({
       removalPreview.current = undefined;
       if (result.code === "person.membership_changed") {
         router.refresh();
-        resumeRemoval(`membership-changed:${entry.key}`, {
-          kind: "outcome",
-          intent,
-          outcome: {
-            kind: "refused",
-            ...resumeRefusalText(removalRefusal(result, true)),
-          },
-        });
-        return;
       }
       if (result.code === "person.users_file") {
         resumeRemoval(`users-file:${entry.key}`, {
@@ -1102,14 +1104,12 @@ export function MembersClient({
         return;
       }
       resumeRemoval(`refused:${entry.key}`, {
-        kind: "removal",
+        kind: "outcome",
         intent,
-        impact,
         outcome: {
           kind: "refused",
           ...resumeRefusalText(removalRefusal(result, true)),
         },
-        confirm,
       });
       return;
     }

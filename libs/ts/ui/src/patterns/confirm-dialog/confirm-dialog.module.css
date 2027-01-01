@@ -808,11 +808,6 @@
   align-items: center;
 }
 
-.content[data-layout="membership-departure"] .departureHeader[data-close] {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-xs);
-}
-
 .content[data-layout="membership-departure"]
   .departureHeader
   .title[data-slot] {

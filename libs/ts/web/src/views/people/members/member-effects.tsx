@@ -251,8 +251,7 @@ export function MemberEffects({
     <ConfirmDialog
       open
       className={styles.removalDialog}
-      layout={leavingOrganization && phone ? "membership-departure" : "impact"}
-      closeInHeader={Boolean(leavingOrganization)}
+      layout="impact"
       width={waiting ? "question" : "reading"}
       presentation={phone ? "sheet" : "dialog"}
       tone="danger"
@@ -299,7 +298,7 @@ export function MemberEffects({
         ) : undefined
       }
       cancelLabel={t(
-        waiting || (leavingOrganization && phone)
+        waiting
           ? "web.people.memberEffects.close"
           : "web.people.memberEffects.keepName",
       )}

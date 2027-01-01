@@ -303,10 +303,9 @@ export const LeaveOrganization: Story = {
       ).toBeEnabled();
       return dialog;
     });
-    if (args.phone)
-      await expect(
-        sheet.getByRole("button", { name: /^Close$/u }),
-      ).toBeVisible();
+    await expect(
+      sheet.getByRole("button", { name: /^Cancel$/u }),
+    ).toBeVisible();
   },
 };
 
