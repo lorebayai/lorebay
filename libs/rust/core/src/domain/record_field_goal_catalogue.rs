@@ -1201,6 +1201,12 @@ async fn select_proposal_version_field(
             })
         }
         ["draft", goal_field @ ..] => {
+            if req.kind == "goal_proposal" {
+                bail!(
+                    "request draft of kind {} is a copy; erase the source field on the goal",
+                    req.kind
+                );
+            }
             select_proposal_draft_field(tx, req.goal_id, named, &all, goal_field).await
         }
         _ => bail!("unknown field; fields: {}", goal_family_fields("request")),

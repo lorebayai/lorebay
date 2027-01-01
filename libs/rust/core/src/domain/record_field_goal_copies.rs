@@ -445,7 +445,7 @@ pub(super) async fn apply_goal_family_copies(
         }
         ("update", ["headline"]) => apply_update_headline_copies(tx, record, text).await,
         ("request", ["versions", _, rest @ ..]) => {
-            apply_proposal_version_copies(tx, record, rest, rows, text).await
+            apply_proposal_version_copies(tx, record, rest, text).await
         }
         _ => Ok(()),
     }
@@ -934,7 +934,6 @@ async fn apply_proposal_version_copies(
     tx: &DatabaseTransaction,
     record: &OperatorRecord,
     rest: &[&str],
-    rows: &[FieldRows],
     text: &str,
 ) -> Result<()> {
     let Some(mut req) = PersonRequestRepository::builder()
@@ -972,51 +971,6 @@ async fn apply_proposal_version_copies(
                 rebuilder.rebuild_values(tx, &mut req).await?;
             }
             save_request_with_folded(tx, req).await?;
-        }
-        ("goal_proposal", ["draft", goal_field @ ..]) => {
-            update_goal_proposal_lines_for_draft(tx, &mut req, goal_field, rows, text).await?;
-            save_request_with_folded(tx, req).await?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-async fn update_goal_proposal_lines_for_draft(
-    tx: &DatabaseTransaction,
-    req: &mut request::Model,
-    goal_field: &[&str],
-    rows: &[FieldRows],
-    text: &str,
-) -> Result<()> {
-    match goal_field {
-        ["title"] => rewrite_proposal_lines_prefix(req, "Title: ", text),
-        ["outcome"] => rewrite_proposal_lines_prefix(req, "Outcome: ", text),
-        ["constraints"] => rewrite_proposal_lines_prefix(req, "Constraints: ", text),
-        ["budget", "words"] => rewrite_proposal_lines_prefix(req, "Budget words: ", text),
-        ["gates", _, "wording"] => {
-            let Some(JsonTarget::ProposalDraft(DraftTarget::GateById(gate_id))) =
-                rows.first().and_then(|r| r.target.as_ref())
-            else {
-                return Ok(());
-            };
-            let latest = latest_proposal_versions(tx, req.tenant_id, &[req.id]).await?;
-            if let Some(raw) = latest.get(&req.id).and_then(|v| v.draft.as_ref())
-                && let Some(idx) = gate_index_in_draft(raw, gate_id)
-            {
-                rewrite_proposal_gate_line(req, idx, text);
-            }
-        }
-        ["checks", n, f] => {
-            let key = format!("C-{n}");
-            match *f {
-                "wording" => rewrite_proposal_lines_prefix(req, &format!("{key}: "), text),
-                "evidence_needed" => {
-                    rewrite_proposal_lines_prefix(req, &format!("{key} evidence: "), text);
-                }
-                "target_name" => rewrite_proposal_check_target_line(req, &key, text),
-                _ => {}
-            }
         }
         _ => {}
     }

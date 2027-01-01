@@ -1382,6 +1382,13 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         .as_str()
         .context("alice member id")?;
     let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space, alice_id).await?;
+    let copied = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(&proposal_req_id, "versions.1.draft.title", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(format!("{copied:#}").contains("copy"), "{copied:#}");
     let approved = t
         .api(
             (
@@ -1428,6 +1435,13 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         text.contains("Privatefirstgate") && !text.contains("p99 latency"),
         "{text}"
     );
+    Box::pin(t.cli(&goal_id, "title", Some(&goal_id))).await?;
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{proposal_req_id}"),
+        "Gate shift goal",
+    )
+    .await?;
     assert_approval_gate_kept_pending(t, &goal_id, &approval_req_id, version).await
 }
 
