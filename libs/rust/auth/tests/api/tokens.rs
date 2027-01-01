@@ -61,9 +61,9 @@ use super::helpers::{
     assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
-    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
-    settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    pending_device_code, person_id_in, read_sign_in_request, register_and_authorize, resolve_agent,
+    response_json, settings, timers_with_retention, token, token_sid, until, verbatim,
+    verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -559,185 +559,197 @@ async fn restore_release_stops_personal_tokens_without_recording_events() -> Res
     .await
 }
 
-#[tokio::test]
-async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespaces() -> Result<()>
-{
-    with_database(async |db| {
-        let mut harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
-        let key = identity_fixture::TestSigningKey::new("org-free")?;
-        issuer.publish(&[&key]);
-        let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
-        harness.configure(lorebay_auth::Config::builder()
-            .hash_key(lorebay_types::Secret::from("0".repeat(64))).sign_up(lorebay_auth::SignUpMode::Open)
-            .issuers(vec![issuer.config(lorebay_auth::ClaimsConfig::builder()
-                .fresh_methods(vec!["password".to_owned()])
-                .fresh_auth_time(true)
-                .build())]).build(), store.clone(), vec![]).await?;
-        store.bind(AccountInbound::new(harness.state.clone()))?;
-        let created = store.request("create", json!({"username":"carol","email":"carol@example.com","password":"test-password"})).await?;
-        for bootstrap in [true, false] {
-            let mut auth = harness.state.clone();
-            auth.org_tenant = lorebay_auth::OrgTenant::default();
-            if bootstrap { auth.org_tenant.set(org.to_string())?; }
-            let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-            let bearer = issuer.issue(&key, &json!({"iss":issuer.url, "aud":"identity-conformance",
-                "sub":created["subject"], "sid":Uuid::now_v7().to_string(), "iat":now, "exp":now+3600,
-                "amr":["password"], "auth_time":now, "email":"carol@example.com", "email_verified":true, "preferred_username":"carol", "name":"Carol"})).await?;
-            response_json(auth_request(&auth, Method::POST, "/me/sessions", json!({"method":"hosted"}), Some(bearer.expose())).await?, StatusCode::CREATED).await?;
-            assert_org_free_me_routes(&auth, bearer.expose()).await?;
-        }
-        guard.finish().await?;
-        Ok(())
-    }).await
+async fn setup_org_free_carol(
+    db: &TestDatabase,
+) -> Result<(
+    AuthHarness,
+    identity_fixture::FakeIssuer,
+    identity_fixture::TestSigningKey,
+    identity_fixture::IssuerGuard,
+    String,
+    Uuid,
+)> {
+    let mut harness = AuthHarness::new(db).await?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let key = identity_fixture::TestSigningKey::new("org-free")?;
+    issuer.publish(&[&key]);
+    let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+    let claims = lorebay_auth::ClaimsConfig::builder()
+        .fresh_methods(vec!["password".to_owned()])
+        .fresh_auth_time(true)
+        .build();
+    let cfg = Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .sign_up(SignUpMode::Open)
+        .issuers(vec![issuer.config(claims)])
+        .build();
+    harness.configure(cfg, store.clone(), vec![]).await?;
+    store.bind(AccountInbound::new(harness.state.clone()))?;
+    let created = store
+        .request(
+            "create",
+            json!({"username":"carol","email":"carol@example.com","password":"test-password"}),
+        )
+        .await?;
+    let subject = created["subject"]
+        .as_str()
+        .context("missing subject")?
+        .to_owned();
+    Ok((harness, issuer, key, guard, subject, org))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one org-free account journey with and without a bootstrap org"
-)]
-async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()> {
-    let profile = response_json(
-        auth_request(auth, Method::GET, "/me/profile", Value::Null, Some(bearer)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(profile["username"], "carol");
-    let spaces = response_json(
-        auth_request(auth, Method::GET, "/namespaces", Value::Null, Some(bearer)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let carol_id = spaces["items"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["slug"] == "carol"))
-        .and_then(|row| row["id"].as_str())
-        .context("missing carol namespace id")?
-        .to_owned();
-    let org_id = past_org_id(1).to_string();
-    let reg = response_json(auth_request(auth, Method::POST, "/oauth/register", json!({
-                "client_name":"Org-free agent", "redirect_uris":[OAUTH_REDIRECT], "token_endpoint_auth_method":"none"}), None).await?, StatusCode::CREATED).await?;
-    let input = json!({"client_id":reg["client_id"],"redirect_uri":OAUTH_REDIRECT,"response_type":"code",
-                "code_challenge":super::helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{MCP_BASE}/carol/{carol_id}")});
-    for (namespace, id, expected) in [
-        ("carol", carol_id.as_str(), StatusCode::OK),
-        ("org-a", org_id.as_str(), StatusCode::FORBIDDEN),
-    ] {
-        let mut query = input.clone();
-        query["resource"] = json!(format!("{MCP_BASE}/{namespace}/{id}"));
-        let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
-        for (key, value) in query.as_object().context("missing query")? {
-            url.query_pairs_mut()
-                .append_pair(key, value.as_str().context("non-string query")?);
-        }
-        let body = response_json(
-            auth_request(
-                auth,
-                Method::GET,
-                &format!("{}?{}", url.path(), url.query().unwrap_or_default()),
-                Value::Null,
-                Some(bearer),
-            )
-            .await?,
-            expected,
-        )
-        .await?;
-        if expected == StatusCode::FORBIDDEN {
-            assert_eq!(body["code"], "sign_in.wrong_account");
-        } else {
-            assert_eq!(body["tenant"]["slug"], "carol");
-        }
-        let decision = response_json(
-            auth_request(
-                auth,
-                Method::POST,
-                &format!("/namespaces/{namespace}/sign-ins"),
-                json!({"request":query,"decision":"connect","posts":false}),
-                Some(bearer),
-            )
-            .await?,
-            if namespace == "carol" {
-                StatusCode::CREATED
-            } else {
-                StatusCode::FORBIDDEN
-            },
-        )
-        .await?;
-        if namespace == "org-a" {
-            assert_eq!(decision["code"], "sign_in.wrong_account");
-        }
+async fn org_free_carol_session(
+    harness: &AuthHarness,
+    issuer: &identity_fixture::FakeIssuer,
+    key: &identity_fixture::TestSigningKey,
+    subject: &str,
+    (org, bootstrap): (Uuid, bool),
+) -> Result<(AuthState, String)> {
+    let mut auth = harness.state.clone();
+    auth.org_tenant = lorebay_auth::OrgTenant::default();
+    if bootstrap {
+        auth.org_tenant.set(org.to_string())?;
     }
-    let refusal = response_json(
-        auth_request(
-            auth,
-            Method::GET,
-            "/namespaces/org-a/people",
-            Value::Null,
-            Some(bearer),
-        )
-        .await?,
-        StatusCode::NOT_FOUND,
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let claims = json!({
+        "iss": issuer.url, "aud": "identity-conformance", "sub": subject,
+        "sid": Uuid::now_v7().to_string(), "iat": now, "exp": now + 3600,
+        "amr": ["password"], "auth_time": now, "email": "carol@example.com",
+        "email_verified": true, "preferred_username": "carol", "name": "Carol",
+    });
+    let bearer = issuer.issue(key, &claims).await?;
+    auth_json(
+        &auth,
+        (Method::POST, "/me/sessions"),
+        json!({"method": "hosted"}),
+        Some(bearer.expose()),
+        StatusCode::CREATED,
     )
     .await?;
-    assert_eq!(refusal["code"], "not_found.generic");
-    let codes = response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            "/oauth/device",
-            json!({"client_id":"lorebay-cli"}),
-            None,
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let path = format!(
-        "/me/device-requests/{}",
-        codes["user_code"].as_str().context("missing user code")?
-    );
-    let details = response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(bearer)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(
-        details["namespaces"]
-            .as_array()
-            .context("missing namespaces")?
-            .len(),
-        1
-    );
-    assert_eq!(details["namespaces"][0]["slug"], "carol");
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &path,
-            json!({"decision":"confirm"}),
-            Some(bearer),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
-    let cli = response_json(auth_request(auth, Method::POST, "/oauth/token", json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli","device_code":codes["device_code"]}), None).await?, StatusCode::OK).await?;
-    assert_eq!(cli["namespace"], "carol");
-    let signed_out = response_json(
-        auth_request(auth, Method::DELETE, "/sign-in", Value::Null, Some(bearer)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(signed_out["outcome"], "done");
-    let ended = response_json(
-        auth_request(auth, Method::GET, "/me/profile", Value::Null, Some(bearer)).await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
-    assert_eq!(ended["code"], "session.ended");
-    Ok(())
+    Ok((auth, bearer.expose().to_owned()))
+}
+
+#[tokio::test]
+async fn org_free_person_reads_me_profile_hides_foreign_org_and_signs_out() -> Result<()> {
+    with_database(async |db| {
+        let (harness, issuer, key, guard, subject, org) = setup_org_free_carol(db).await?;
+        for bootstrap in [true, false] {
+            let (auth, bearer) =
+                org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
+            let profile = auth_json(
+                &auth,
+                (Method::GET, "/me/profile"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(profile["username"], "carol");
+            let spaces = auth_json(
+                &auth,
+                (Method::GET, "/namespaces"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert!(
+                spaces["items"]
+                    .as_array()
+                    .context("items")?
+                    .iter()
+                    .any(|r| r["slug"] == "carol")
+            );
+            let refusal = auth_json(
+                &auth,
+                (Method::GET, "/namespaces/org-a/people"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::NOT_FOUND,
+            )
+            .await?;
+            assert_eq!(refusal["code"], "not_found.generic");
+            let signed_out = auth_json(
+                &auth,
+                (Method::DELETE, "/sign-in"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(signed_out["outcome"], "done");
+            let ended = auth_json(
+                &auth,
+                (Method::GET, "/me/profile"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(ended["code"], "session.ended");
+        }
+        guard.finish().await
+    })
+    .await
+}
+
+fn oauth_authorize_path(query: &Value) -> Result<String> {
+    let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
+    for (k, v) in query.as_object().context("query")? {
+        url.query_pairs_mut()
+            .append_pair(k, v.as_str().context("str")?);
+    }
+    Ok(format!(
+        "{}?{}",
+        url.path(),
+        url.query().unwrap_or_default()
+    ))
+}
+
+#[tokio::test]
+async fn org_free_person_oauth_sign_in_allows_personal_and_refuses_foreign_org() -> Result<()> {
+    with_database(async |db| {
+        let (harness, issuer, key, guard, subject, org) = setup_org_free_carol(db).await?;
+        for bootstrap in [true, false] {
+            let (auth, bearer) = org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
+            let spaces = auth_json(&auth, (Method::GET, "/namespaces"), Value::Null, Some(&bearer), StatusCode::OK).await?;
+            let carol_id = spaces["items"].as_array().and_then(|rows| rows.iter().find(|r| r["slug"] == "carol")).and_then(|r| r["id"].as_str()).context("carol id")?.to_owned();
+            let reg = auth_json(&auth, (Method::POST, "/oauth/register"), json!({"client_name": "Org-free agent", "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"}), None, StatusCode::CREATED).await?;
+            let carol_q = json!({"client_id": reg["client_id"], "redirect_uri": OAUTH_REDIRECT, "response_type": "code", "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256", "resource": format!("{MCP_BASE}/carol/{carol_id}")});
+            let details = read_sign_in_request(&auth, &bearer, &carol_q).await?;
+            assert_eq!(details["tenant"]["slug"], "carol");
+            auth_json(&auth, (Method::POST, "/namespaces/carol/sign-ins"), json!({"request": carol_q, "decision": "connect", "posts": false}), Some(&bearer), StatusCode::CREATED).await?;
+            let mut org_q = carol_q;
+            org_q["resource"] = json!(format!("{MCP_BASE}/org-a/{org}"));
+            let auth_err = auth_json(&auth, (Method::GET, &oauth_authorize_path(&org_q)?), Value::Null, Some(&bearer), StatusCode::FORBIDDEN).await?;
+            assert_eq!(auth_err["code"], "sign_in.wrong_account");
+            let dec_err = auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), json!({"request": org_q, "decision": "connect", "posts": false}), Some(&bearer), StatusCode::FORBIDDEN).await?;
+            assert_eq!(dec_err["code"], "sign_in.wrong_account");
+        }
+        guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_free_person_device_sign_in_uses_personal_namespace() -> Result<()> {
+    with_database(async |db| {
+        let (harness, issuer, key, guard, subject, org) = setup_org_free_carol(db).await?;
+        for bootstrap in [true, false] {
+            let (auth, bearer) = org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
+            let (path, device_code) = pending_device_code(&auth).await?;
+            let details = auth_json(&auth, (Method::GET, &path), Value::Null, Some(&bearer), StatusCode::OK).await?;
+            assert_eq!(details["namespaces"].as_array().context("namespaces")?.len(), 1);
+            assert_eq!(details["namespaces"][0]["slug"], "carol");
+            auth_json(&auth, (Method::POST, &path), json!({"decision": "confirm"}), Some(&bearer), StatusCode::OK).await?;
+            let cli = auth_json(&auth, (Method::POST, "/oauth/token"), json!({"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "client_id": "lorebay-cli", "device_code": device_code}), None, StatusCode::OK).await?;
+            assert_eq!(cli["namespace"], "carol");
+        }
+        guard.finish().await
+    })
+    .await
 }
 
 const API_BASE: &str = "http://127.0.0.1:8080/api";

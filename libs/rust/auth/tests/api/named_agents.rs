@@ -45,9 +45,9 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, agent_sign_in, aligned_now,
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
     authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
-    join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
-    resolve_agent, response_json, token, token_sid, until, verbatim, wait_for_events,
-    with_database,
+    hold_row, join_agent_setup, messages, past_org_id, register_and_authorize,
+    register_and_authorize_with, resolve_agent, response_json, token, token_sid, until, verbatim,
+    wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
@@ -1927,36 +1927,15 @@ impl CallerPolicy for JoinHold {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered expiry and rotation scenario"
-)]
-async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()> {
+async fn consent_link_expires_and_rejoin_issues_new_link() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
-        let person = cli_sign_in(&auth, "alice").await?;
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), None)?,
-        )
-        .await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        let tool = connection(&auth, token(&person)?, "Workbench").await?;
-        let first = join(
-            &auth,
-            token(&tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Alpha",
-            StatusCode::OK,
-        )
-        .await?;
-        let other = connection(&auth, token(&person)?, "Workbench").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let other = connection(&auth, token(&alice)?, "Workbench").await?;
         let waiting = join(
             &auth,
             token(&other)?,
@@ -1974,19 +1953,18 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         harness
             .clock
             .set(auth.clock.now() + Duration::from_secs(601));
-        response_json(
-            auth_request(
-                &auth,
+        auth_json(
+            &auth,
+            (
                 Method::GET,
                 &format!("/namespaces/org-a/links/{prior_token}"),
-                Value::Null,
-                Some(token(&browser)?),
-            )
-            .await?,
+            ),
+            Value::Null,
+            Some(token(&browser)?),
             StatusCode::NOT_FOUND,
         )
         .await?;
-        let waiting = join(
+        let rejoined = join(
             &auth,
             token(&other)?,
             (&prompt.space.id, &prompt.join_code),
@@ -1994,24 +1972,37 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             StatusCode::ACCEPTED,
         )
         .await?;
-        assert_ne!(
-            waiting["short_link"],
-            format!(
-                "{}/c/{prior_token}",
-                auth.bases.web.as_str().trim_end_matches('/')
-            )
-        );
-        confirm(&auth, token(&browser)?, &waiting, "connect").await?;
+        let base = auth.bases.web.as_str().trim_end_matches('/');
+        assert_ne!(rejoined["short_link"], format!("{base}/c/{prior_token}"));
+        confirm(&auth, token(&browser)?, &rejoined, "connect").await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rotated_join_code_refuses_stale_code_and_accepts_new_code() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let first_id = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
         let rotated = rotate_space_join_code(&auth.library, &owner, "team").await?;
-        let rename = response_json(auth_request(&auth, Method::POST,
-            &format!("/namespaces/org-a/spaces/{}/join",prompt.space.id),
-            json!({"name":"Rotated rename","code":prompt.join_code,"rename_of":first["agent"]["id"]}),Some(token(&tool)?)).await?, StatusCode::CONFLICT).await?;
+        let rename = join_body(
+            &auth,
+            token(&tool)?,
+            &prompt.space.id,
+            json!({"name": "Rotated rename", "code": prompt.join_code, "rename_of": first_id}),
+            StatusCode::CONFLICT,
+        )
+        .await?;
         assert_eq!(rename["code"], "space.join_code_invalid");
         assert_eq!(rename["exit_code"], 1);
         let refused = rename["detail"].as_str().context("recovery")?;
         assert!(refused.starts_with("This tool is connected to "));
         assert!(refused.contains("copy the join prompt again"));
-
         let bad = join(
             &auth,
             token(&tool)?,
@@ -2030,7 +2021,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             StatusCode::OK,
         )
         .await?;
-        assert_eq!(repeat["agent"]["id"], first["agent"]["id"]);
+        assert_eq!(repeat["agent"]["id"], first_id);
         Ok(())
     })
     .await
@@ -2141,126 +2132,114 @@ async fn rename_refuses_agent_removed_from_space() -> Result<()> {
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = connection(&auth, token(&alice)?, "Rename tool").await?;
         let id = seed_joined_agent(&auth, &prompt, &tool, "Rename racer").await?;
-        removed_membership_refuses_rename(db, &auth, (&owner, &tool), (&prompt, &id)).await
+        let caller = agent_caller(&auth, token(&tool)?).await?;
+        let input = JoinSpaceInput {
+            name: Some("Removed rename".into()),
+            join_code: Some(prompt.join_code.clone()),
+            target_space: Some(prompt.space.id.clone()),
+            rename_of: Some(id.clone()),
+            new_agent: false,
+            session: None,
+        };
+        let result = if let Some(observer) = &db.observer {
+            race_removed_membership_rename(observer, (&auth, &owner), caller, (&prompt, &id), input)
+                .await?
+        } else {
+            lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, &id, true).await?;
+            lorebay_auth::join_space(&auth, &caller, input, None).await
+        };
+        let problem = Problem::from(result.err().context("removed agent must not rename")?);
+        assert_eq!(problem.code.code, "validation.failed");
+        assert_eq!(problem.errors.len(), 1);
+        assert_eq!(
+            (&*problem.errors[0].field, &*problem.errors[0].code),
+            ("code", "invalid")
+        );
+        let page = PageOptions::new(None, None, PageSizes::default())?;
+        let roster = lorebay_core::list_space_members(
+            &auth.library,
+            &owner,
+            &prompt.space.id,
+            page,
+            lorebay_core::SpaceMemberFilters::default(),
+        )
+        .await?;
+        assert!(
+            roster
+                .items
+                .iter()
+                .flat_map(|r| &r.agents)
+                .all(|r| r.agent.id != id)
+        );
+        assert_eq!(
+            start(&auth, token(&tool)?, &format!("/agents/{id}")).await?["agent"]["name"],
+            "Rename racer"
+        );
+        Ok(())
     })
     .await
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one held administrative removal before rename with public refusal and roster readbacks on both databases"
-)]
-async fn removed_membership_refuses_rename(
-    db: &super::helpers::TestDatabase,
-    auth: &lorebay_auth::AuthState,
-    (owner, tool): (&Caller, &Value),
+async fn race_removed_membership_rename(
+    observer: &sea_orm::DatabaseConnection,
+    (auth, owner): (&AuthState, &Caller),
+    caller: AgentCaller,
     (prompt, agent): (&SpaceJoinPrompt, &str),
-) -> Result<()> {
-    let caller = agent_caller(auth, token(tool)?).await?;
-    let input = JoinSpaceInput {
-        name: Some("Removed rename".into()),
-        join_code: Some(prompt.join_code.clone()),
-        target_space: Some(prompt.space.id.clone()),
-        rename_of: Some(agent.into()),
-        new_agent: false,
-        session: None,
+    input: JoinSpaceInput,
+) -> Result<Result<lorebay_auth::NamedJoin, NamedAgentError>> {
+    let query = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("member"))
+        .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(&prompt.space.id)?))
+        .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?))
+        .to_owned();
+    let member = observer
+        .query_one(&query)
+        .await?
+        .context("missing member")?
+        .try_get("", "id")?;
+    let held = hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate).await?;
+    let worker_auth = auth.clone();
+    let worker =
+        tokio::spawn(
+            async move { lorebay_auth::join_space(&worker_auth, &caller, input, None).await },
+        );
+    wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+        q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
+    })
+    .await?;
+    let departure = lorebay_core::AgentDepartureInput {
+        agent_id: agent.into(),
+        space_id: Some(prompt.space.id.clone()),
+        cause: "agent_removed".into(),
+        reason: lorebay_core::agent_work_reason(
+            "alice",
+            None,
+            lorebay_core::TextSettings::default().reason,
+        ),
+        actor_id: Some(owner.person_id.clone()),
+        now: lorebay_types::now_millis()?,
+        membership: lorebay_core::AgentMembershipEffect::Remove,
     };
-    let result = if let Some(observer) = &db.observer {
-        let member = observer
-            .query_one(
-                Query::select()
-                    .column(Alias::new("id"))
-                    .from(Alias::new("member"))
-                    .and_where(
-                        Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(&prompt.space.id)?),
-                    )
-                    .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?)),
-            )
-            .await?
-            .context("missing agent membership")?
-            .try_get("", "id")?;
-        let held =
-            super::helpers::hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate)
-                .await?;
-        let worker_auth = auth.clone();
-        let worker = tokio::spawn(async move {
-            lorebay_auth::join_space(&worker_auth, &caller, input, None).await
-        });
-        super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-            q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
+    let outcome = auth
+        .library
+        .run_write_in_transaction(&held, async |write| {
+            write
+                .begin_operation(
+                    owner,
+                    WriteOperation::RemoveAgent,
+                    CallTarget::Space(&prompt.space.id),
+                )
+                .await??;
+            lorebay_core::end_agent_work(write, &owner.tenant_id, &departure).await?;
+            write.record(WriteOperation::RemoveAgent, &owner.tenant_id, Vec::new());
+            Ok::<_, anyhow::Error>(())
         })
         .await?;
-        let outcome = auth
-            .library
-            .run_write_in_transaction(&held, async |write| {
-                write
-                    .begin_operation(
-                        owner,
-                        WriteOperation::RemoveAgent,
-                        CallTarget::Space(&prompt.space.id),
-                    )
-                    .await??;
-                lorebay_core::end_agent_work(
-                    write,
-                    &owner.tenant_id,
-                    &lorebay_core::AgentDepartureInput {
-                        agent_id: agent.into(),
-                        space_id: Some(prompt.space.id.clone()),
-                        cause: "agent_removed".into(),
-                        reason: lorebay_core::agent_work_reason(
-                            "alice",
-                            None,
-                            lorebay_core::TextSettings::default().reason,
-                        ),
-                        actor_id: Some(owner.person_id.clone()),
-                        now: lorebay_types::now_millis()?,
-                        membership: lorebay_core::AgentMembershipEffect::Remove,
-                    },
-                )
-                .await?;
-                write.record(WriteOperation::RemoveAgent, &owner.tenant_id, Vec::new());
-                Ok::<_, anyhow::Error>(())
-            })
-            .await?;
-        auth.library
-            .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
-            .await?;
-        worker.await?
-    } else {
-        lorebay_core::remove_agent(&auth.library, owner, &prompt.space.id, agent, true).await?;
-        lorebay_auth::join_space(auth, &caller, input, None).await
-    };
-    let problem = lorebay_problem::Problem::from(
-        result
-            .err()
-            .context("removed agent must not be re-admitted by rename")?,
-    );
-    assert_eq!(problem.code.code, "validation.failed");
-    assert_eq!(problem.errors.len(), 1);
-    assert_eq!(
-        (&*problem.errors[0].field, &*problem.errors[0].code),
-        ("code", "invalid")
-    );
-    let roster = lorebay_core::list_space_members(
-        &auth.library,
-        owner,
-        &prompt.space.id,
-        PageOptions::new(None, None, PageSizes::default())?,
-        lorebay_core::SpaceMemberFilters::default(),
-    )
-    .await?;
-    assert!(
-        roster
-            .items
-            .iter()
-            .flat_map(|row| &row.agents)
-            .all(|row| row.agent.id != agent)
-    );
-    assert_eq!(
-        start(auth, token(tool)?, &format!("/agents/{agent}")).await?["agent"]["name"],
-        "Rename racer"
-    );
-    Ok(())
+    auth.library
+        .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
+        .await?;
+    Ok(worker.await?)
 }
 
 pub(super) async fn verified(
@@ -3279,61 +3258,222 @@ async fn pending_hand_off(
     Ok((short_link, request))
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one deterministic budget, rollback, replay and file upload scenario"
-)]
-async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -> Result<()> {
-    with_database(async |db| {
-        let mut harness = AuthHarness::new(db).await?;
-        let pause = Arc::new(WriteEventPause::default());
+async fn setup_harbor_space(
+    db: &TestDatabase,
+    pause: Option<Arc<WriteEventPause>>,
+) -> Result<(AuthHarness, AuthState, Parts, Caller, SpaceJoinPrompt)> {
+    let mut harness = AuthHarness::new(db).await?;
+    if let Some(pause) = pause {
         harness
             .configure(
                 harness.state.config.clone(),
                 harness.store.clone(),
-                vec![pause.clone()],
+                vec![pause],
             )
             .await?;
-        let org = past_org_id(1);
-        harness.create_org(org, "org-a").await?;
-        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
-        let person = cli_sign_in(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
-        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        let first_connection = connection(&auth, token(&person)?, "Workbench").await?;
-        let connected = agent_caller(&auth, token(&first_connection)?).await?;
+    }
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let person = cli_sign_in(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    Ok((harness, auth, parts, owner, prompt))
+}
+
+async fn join_harbor_agent(
+    auth: &AuthState,
+    parts: &Parts,
+    owner: &Caller,
+    prompt: &SpaceJoinPrompt,
+    at: SystemTime,
+) -> Result<(
+    AgentCaller,
+    Caller,
+    JoinSpaceInput,
+    lorebay_http::KeyedWrite,
+)> {
+    let first_connection = connection(
+        auth,
+        &cli_sign_in(auth, "alice")
+            .await
+            .and_then(|v| token(&v).map(str::to_owned))?,
+        "Workbench",
+    )
+    .await?;
+    let connected = agent_caller(auth, token(&first_connection)?).await?;
+    let input = JoinSpaceInput::builder()
+        .name("Harbor")
+        .join_code(prompt.join_code.clone())
+        .target_space(Some(prompt.space.id.clone()))
+        .build();
+    let join_key = test_join_key(&connected, &input, at)?;
+    let joined =
+        lorebay_auth::join_space(auth, &connected, input.clone(), Some(join_key.clone())).await?;
+    let agent_id = joined.agent.context("named agent")?.id;
+    let caller = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?
+        .select_agent(
+            &VerifiedCaller::Agent(connected.clone()).library_caller(),
+            Some(&agent_id),
+            None,
+        )
+        .await?;
+    let _ = owner;
+    Ok((connected, caller, input, join_key))
+}
+
+async fn create_harbor_task(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    title: &str,
+) -> Result<String> {
+    let task = library
+        .run_write(async |write| {
+            let title =
+                lorebay_core::TaskTitle::try_from(title.to_owned()).map_err(anyhow::Error::from)?;
+            lorebay_core::create_task(write, caller, "team", title).await
+        })
+        .await?;
+    Ok(task.task_id.expose().to_owned())
+}
+
+async fn add_harbor_checkpoint(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    headline: &str,
+) -> Result<(), lorebay_core::TaskError> {
+    library
+        .run_write(async |write| {
+            let target = lorebay_core::TaskTarget::builder()
+                .path_space(Some("team"))
+                .task_id(task_id)
+                .build();
+            let checkpoint = lorebay_core::NewCheckpoint {
+                spend: None,
+                headline: headline
+                    .to_owned()
+                    .try_into()
+                    .map_err(anyhow::Error::from)?,
+                body: None,
+                steps: None,
+                result: None,
+            };
+            lorebay_core::add_checkpoint(write, caller, target, checkpoint).await
+        })
+        .await
+        .map(|_| ())
+}
+
+fn harbor_file_streams(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    parts: &Parts,
+) -> Result<lorebay_core::FileStreams> {
+    let key_provider = parts
+        .get::<Arc<dyn lorebay_storage::KeyProvider>>()
+        .context("key provider")?;
+    let scope_keys = lorebay_storage::ScopeKeys::new(
+        auth.database.clone(),
+        key_provider,
+        harness.clock.clone(),
+        &StorageSettings::default(),
+    );
+    Ok(lorebay_core::FileStreams::new(
+        harness.blobs.clone(),
+        scope_keys,
+        lorebay_storage::Root::new("lorebay")?,
+    ))
+}
+
+async fn start_harbor_upload(
+    library: &lorebay_core::LibraryState,
+    streams: &lorebay_core::FileStreams,
+    caller: &Caller,
+    task_id: &str,
+    name: &str,
+) -> Result<lorebay_core::AgentFileStore, lorebay_core::AgentFileError> {
+    let upload = lorebay_core::NewAgentFileStore::builder()
+        .size(4_u64)
+        .file(
+            lorebay_core::NewAgentFile::builder()
+                .file_name(
+                    lorebay_core::AgentFileName::try_from(name.to_owned())
+                        .map_err(anyhow::Error::from)?,
+                )
+                .summary(
+                    lorebay_core::AgentFileSummary::try_from("Proof".to_owned())
+                        .map_err(anyhow::Error::from)?,
+                )
+                .build(),
+        )
+        .build();
+    let target = lorebay_core::TaskTarget::builder()
+        .path_space(Some("team"))
+        .task_id(task_id)
+        .build();
+    library
+        .run_write(async |w| {
+            lorebay_core::start_agent_file_store(w, streams, caller, target, upload).await
+        })
+        .await
+}
+
+async fn complete_harbor_upload(
+    library: &lorebay_core::LibraryState,
+    streams: &lorebay_core::FileStreams,
+    caller: &Caller,
+    file: &lorebay_core::AgentFileStore,
+) -> Result<()> {
+    let part = lorebay_core::StorePart::builder()
+        .at(lorebay_core::FileAt::builder()
+            .space("team")
+            .file(file.key.as_str())
+            .build())
+        .store(file.id.as_str())
+        .offset(0_u64)
+        .build();
+    lorebay_core::put_agent_file_part(
+        library,
+        streams,
+        caller,
+        part,
+        Box::pin(stream::once(async { Ok(b"data".to_vec().into()) })),
+    )
+    .await?;
+    let report = lorebay_core::StoreReport::builder()
+        .at(None)
+        .store(file.id.as_str())
+        .sent(4_u64)
+        .build();
+    lorebay_core::report_agent_file(library, streams, caller, report).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
         let t0 = aligned_now()?;
         harness.clock.set(t0);
-        let input = JoinSpaceInput::builder()
-            .name("Harbor")
-            .join_code(prompt.join_code.clone())
-            .target_space(Some(prompt.space.id.clone()))
-            .build();
-        let join_key = test_join_key(&connected, &input, t0)?;
-        let joined =
-            lorebay_auth::join_space(&auth, &connected, input.clone(), Some(join_key.clone()))
-                .await?;
-        let agent_id = joined.agent.context("named agent")?.id;
-        let caller = lorebay_auth::caller_resolver(&parts, lorebay_auth::WEB_API_SURFACE)?
-            .select_agent(
-                &VerifiedCaller::Agent(connected.clone()).library_caller(),
-                Some(&agent_id),
-                None,
-            )
-            .await?;
+        let (connected, caller, input, join_key) =
+            join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let org = caller.tenant_id.parse()?;
         let new_space = NewSpace::new("Agent space".into(), None)?;
+        let key =
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("UUIDv7")?;
+        let route = lorebay_http::RouteCall::builder()
+            .method("tools/call")
+            .route("create_space")
+            .tenant_id(Some(org))
+            .build();
         let create_key = lorebay_auth::create_space_key(
             &caller,
-            &json!({"name":"Agent space"}),
-            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
-                .context("UUIDv7")?,
-            lorebay_http::RouteCall::builder()
-                .method("tools/call")
-                .route("create_space")
-                .tenant_id(Some(org))
-                .build(),
+            &json!({"name": "Agent space"}),
+            key,
+            route,
             t0,
         )?;
         let (created, _) = lorebay_auth::create_space_for_agent(
@@ -3343,155 +3483,111 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             Some(create_key.clone()),
         )
         .await?;
-        let task = auth
-            .library
-            .run_write(async |write| {
-                lorebay_core::create_task(
-                    write,
-                    &caller,
-                    "team",
-                    lorebay_core::TaskTitle::try_from("Limited task".to_owned())
-                        .map_err(anyhow::Error::from)?,
-                )
-                .await
-            })
-            .await?;
+        let task_id = create_harbor_task(&auth.library, &caller, "Limited task").await?;
+        for _ in 0..57 {
+            add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
+        }
+        harness.clock.set(t0 + Duration::from_secs(59));
+        let blocked = add_harbor_checkpoint(&auth.library, &caller, &task_id, "Blocked")
+            .await
+            .unwrap_err();
+        assert_eq!(blocked.code(), "agent.too_many_writes");
+        let replayed = lorebay_auth::join_space(&auth, &connected, input, Some(join_key)).await?;
+        assert_eq!(
+            replayed.agent.context("replayed agent")?.id,
+            caller.agent()?
+        );
+        let (replayed_space, _) =
+            lorebay_auth::create_space_for_agent(&auth, &caller, new_space, Some(create_key))
+                .await?;
+        assert_eq!(replayed_space.space.id, created.space.id);
+        harness.clock.set(t0 + Duration::from_secs(60));
+        add_harbor_checkpoint(&auth.library, &caller, &task_id, "Reset").await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn named_agent_write_limit_releases_debit_on_rollback_and_cancel() -> Result<()> {
+    with_database(async |db| {
+        let pause = Arc::new(WriteEventPause::default());
+        let (harness, auth, parts, owner, prompt) =
+            setup_harbor_space(db, Some(pause.clone())).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let task_id = create_harbor_task(&auth.library, &caller, "Limited task").await?;
         // A missing task refuses after the common write entry, so its debit must roll back.
-        let missing = auth
-            .library
-            .run_write(async |write| {
-                lorebay_core::add_checkpoint(
-                    write,
-                    &caller,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(Some("team"))
-                        .task_id("T-999999")
-                        .build(),
-                    lorebay_core::NewCheckpoint {
-                        spend: None,
-                        headline: "Missing"
-                            .to_owned()
-                            .try_into()
-                            .map_err(anyhow::Error::from)?,
-                        body: None,
-                        steps: None,
-                        result: None,
-                    },
-                )
-                .await
-            })
-            .await;
-        assert_eq!(missing.unwrap_err().code(), "task.not_found");
+        let missing = add_harbor_checkpoint(&auth.library, &caller, "T-999999", "Missing")
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code(), "task.not_found");
         cancel_agent_writes(&auth.library, &caller, &pause).await?;
         let transaction = auth.database.begin_write().await?;
         let abandoned = auth
             .library
             .run_write_in_transaction(&transaction, async |write| {
-                lorebay_core::create_task(
-                    write,
-                    &caller,
-                    "team",
-                    lorebay_core::TaskTitle::try_from("Rolled back task".to_owned())
-                        .map_err(anyhow::Error::from)?,
-                )
-                .await
+                let title = lorebay_core::TaskTitle::try_from("Rolled back task".to_owned())
+                    .map_err(anyhow::Error::from)?;
+                lorebay_core::create_task(write, &caller, "team", title).await
             })
             .await?;
         transaction.rollback().await?;
         drop(abandoned);
-        for _ in 0..56 {
-            auth.library
-                .run_write(async |write| {
-                    lorebay_core::add_checkpoint(
-                        write,
-                        &caller,
-                        lorebay_core::TaskTarget::builder()
-                            .path_space(Some("team"))
-                            .task_id(task.task_id.expose().as_str())
-                            .build(),
-                        lorebay_core::NewCheckpoint {
-                            spend: None,
-                            headline: "Progress"
-                                .to_owned()
-                                .try_into()
-                                .map_err(anyhow::Error::from)?,
-                            body: None,
-                            steps: None,
-                            result: None,
-                        },
-                    )
-                    .await
-                })
-                .await?;
+        for _ in 0..58 {
+            add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
         }
-        let streams = lorebay_core::FileStreams::new(
-            harness.blobs.clone(),
-            lorebay_storage::ScopeKeys::new(
-                auth.database.clone(),
-                parts
-                    .get::<Arc<dyn lorebay_storage::KeyProvider>>()
-                    .context("key provider")?,
-                harness.clock.clone(),
-                &StorageSettings::default(),
-            ),
-            lorebay_storage::Root::new("lorebay")?,
-        );
-        let upload = |name: &str| -> Result<_> {
-            Ok(lorebay_core::NewAgentFileStore::builder()
-                .size(4_u64)
-                .file(
-                    lorebay_core::NewAgentFile::builder()
-                        .file_name(lorebay_core::AgentFileName::try_from(name.to_owned())?)
-                        .summary(lorebay_core::AgentFileSummary::try_from(
-                            "Proof".to_owned(),
-                        )?)
-                        .build(),
-                )
-                .build())
-        };
-        let first_upload = upload("proof.txt")?;
-        let file = auth
-            .library
-            .run_write(async |write| {
-                lorebay_core::start_agent_file_store(
-                    write,
-                    &streams,
-                    &caller,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(Some("team"))
-                        .task_id(task.task_id.expose().as_str())
-                        .build(),
-                    first_upload,
-                )
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let task_id = create_harbor_task(&auth.library, &caller, "Upload task").await?;
+        let streams = harbor_file_streams(&harness, &auth, &parts)?;
+        let file =
+            start_harbor_upload(&auth.library, &streams, &caller, &task_id, "proof.txt").await?;
+        complete_harbor_upload(&auth.library, &streams, &caller, &file).await?;
+        for _ in 0..57 {
+            add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
+        }
+        harness.clock.set(t0 + Duration::from_secs(59));
+        let blocked =
+            start_harbor_upload(&auth.library, &streams, &caller, &task_id, "blocked.txt")
                 .await
-            })
-            .await?;
-        lorebay_core::put_agent_file_part(
-            &auth.library,
-            &streams,
-            &caller,
-            lorebay_core::StorePart::builder()
-                .at(lorebay_core::FileAt::builder()
-                    .space("team")
-                    .file(file.key.as_str())
-                    .build())
-                .store(file.id.as_str())
-                .offset(0_u64)
-                .build(),
-            Box::pin(stream::once(async { Ok(b"data".to_vec().into()) })),
-        )
-        .await?;
-        lorebay_core::report_agent_file(
-            &auth.library,
-            &streams,
-            &caller,
-            lorebay_core::StoreReport::builder()
-                .at(None)
-                .store(file.id.as_str())
-                .sent(4_u64)
-                .build(),
-        )
-        .await?;
+                .unwrap_err();
+        assert_eq!(blocked.code(), "agent.too_many_writes");
+        let files = lorebay_core::read_task_by_id(&auth.library, &caller, &task_id, None)
+            .await?
+            .files;
+        assert_eq!(files.len(), 1);
+        harness.clock.set(t0 + Duration::from_secs(60));
+        let next =
+            start_harbor_upload(&auth.library, &streams, &caller, &task_id, "next.txt").await?;
+        assert_eq!(
+            next.key, "F-2",
+            "refused uploads create no store or file key"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn deliver_session_skips_repeat_write_and_delete_org_clears_delivery_rows() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let org = caller.tenant_id.parse()?;
         let request = lorebay_core::DeliveryRequest::builder()
             .mode(lorebay_core::DeliveryMode::Ordinary)
             .selection(lorebay_core::DeliveryAgentSource::Implicit)
@@ -3519,77 +3615,16 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         assert!(repeated.is_none());
         assert_eq!(harness.hold.write_attempts(), 0);
         assert_eq!(count_delivery_events(&auth.database, org).await?, 0);
-        let blocked_upload = upload("blocked.txt")?;
-        harness.clock.set(t0 + Duration::from_secs(59));
-        let blocked = auth
-            .library
-            .run_write(async |write| {
-                lorebay_core::start_agent_file_store(
-                    write,
-                    &streams,
-                    &caller,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(Some("team"))
-                        .task_id(task.task_id.expose().as_str())
-                        .build(),
-                    blocked_upload,
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(blocked.code(), "agent.too_many_writes");
-        let repeated = lorebay_auth::join_space(&auth, &connected, input, Some(join_key)).await?;
-        assert_eq!(repeated.agent.context("replayed agent")?.id, agent_id);
-        let (repeated, _) =
-            lorebay_auth::create_space_for_agent(&auth, &caller, new_space, Some(create_key))
-                .await?;
-        assert_eq!(repeated.space.id, created.space.id);
-        let read = lorebay_core::read_task_by_id(
-            &auth.library,
-            &caller,
-            task.task_id.expose().as_str(),
-            None,
-        )
-        .await?;
-        assert_eq!(read.files.len(), 1);
-        harness.clock.set(t0 + Duration::from_secs(60));
-        let next_upload = upload("next.txt")?;
-        let next = auth
-            .library
-            .run_write(async |write| {
-                lorebay_core::start_agent_file_store(
-                    write,
-                    &streams,
-                    &caller,
-                    lorebay_core::TaskTarget::builder()
-                        .path_space(Some("team"))
-                        .task_id(task.task_id.expose().as_str())
-                        .build(),
-                    next_upload,
-                )
-                .await
-            })
-            .await?;
-        assert_eq!(
-            next.key, "F-2",
-            "refused uploads create no store or file key"
-        );
         assert_eq!(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
-            2,
-            "join default session and delivery-budget session each hold one row"
+            2
         );
         lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
         assert_eq!(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
-            0,
-            "tenant deletion clears delivery rows before deleting sign-in links"
+            0
         );
-        assert!(
-            read_space(&auth.library, &owner, "team").await.is_err(),
-            "deleted tenant loses space access"
-        );
+        assert!(read_space(&auth.library, &owner, "team").await.is_err());
         Ok(())
     })
     .await
