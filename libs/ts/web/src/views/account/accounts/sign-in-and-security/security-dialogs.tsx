@@ -527,7 +527,7 @@ export function SecurityOverlay({
           actions={
             <Button
               variant="primary"
-              size="page-action"
+              size="answer"
               onClick={() => {
                 onSubmit({ kind: "setup-done" });
               }}

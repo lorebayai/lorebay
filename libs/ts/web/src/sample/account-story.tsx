@@ -5,6 +5,7 @@ import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
+import { useSecondStepLock } from "../next/pages/use-second-step-lock";
 
 import {
   storyAppearance,
@@ -70,10 +71,12 @@ import {
   accountTerminals,
   appearanceFor,
   browsersFor,
+  expiredSetup,
   initialSecurityDialogs,
   lockedAuthenticator,
   longAccountEmail,
   previewCode,
+  previewWrongCode,
   previewBackup,
   previewFirstCodes,
   previewRotatedCodes,
@@ -132,6 +135,37 @@ export function AccountStoryPhone({ children }: { children: ReactNode }) {
   return (
     <div className={styles.phoneCanvas}>
       <div className={styles.phone}>{children}</div>
+    </div>
+  );
+}
+
+export function AccountStoryNumberKeys() {
+  const keyboard = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const element = keyboard.current;
+    if (!viewport || !element) return;
+    const height = Object.getOwnPropertyDescriptor(viewport, "height");
+    Object.defineProperty(viewport, "height", {
+      configurable: true,
+      get: () => window.innerHeight - element.offsetHeight,
+    });
+    const resize = () => viewport.dispatchEvent(new Event("resize"));
+    const frame = requestAnimationFrame(resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (height) Object.defineProperty(viewport, "height", height);
+      else Reflect.deleteProperty(viewport, "height");
+      resize();
+    };
+  }, []);
+  return (
+    <div className={styles.numberKeys} ref={keyboard} aria-hidden="true">
+      {["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"].map(
+        (key) => (
+          <kbd key={key}>{key}</kbd>
+        ),
+      )}
     </div>
   );
 }
@@ -464,9 +498,20 @@ export function SecondStepStory({ state }: Args) {
   const [verification, setVerification] = useState(() =>
     initialSecondStep(state),
   );
-  const [recovery, setRecovery] = useState(false);
+  const [recovery, setRecovery] = useState(state === "setup-unlocked");
   const [receipt, setReceipt] = useState(false);
-  const [setup, setSetup] = useState(setupData);
+  const [setup, setSetup] = useState(
+    state === "setup-unlocked" ? expiredSetup : setupData,
+  );
+  const lock =
+    setup.verification?.status === "locked" ? setup.verification : undefined;
+  useSecondStepLock(lock?.retryAt, lock, (expired) => {
+    setSetup((current) =>
+      current.verification === expired
+        ? { ...current, verification: undefined }
+        : current,
+    );
+  });
   const [destination, setDestination] = useState<string>();
   const attempts = useRef(verification.kind === "wrong" ? 1 : 0);
   const href =
@@ -528,7 +573,7 @@ export function SecondStepStory({ state }: Args) {
       }
       initialCode={
         state === "wrong-code"
-          ? "173902"
+          ? previewWrongCode
           : state === "invalid-backup"
             ? "demo-oops"
             : state === "verifying"
@@ -714,6 +759,17 @@ export function SecurityStory({
     return initialSecurityDialogs[
       state === "backup-continuity" ? "backup-codes" : state
     ];
+  });
+  const setupLock =
+    dialog?.kind === "setup" && dialog.setup.verification?.status === "locked"
+      ? dialog.setup.verification
+      : undefined;
+  useSecondStepLock(setupLock?.retryAt, setupLock, (expired) => {
+    setDialog((current) =>
+      current?.kind === "setup" && current.setup.verification === expired
+        ? { ...current, setup: { ...current.setup, verification: undefined } }
+        : current,
+    );
   });
   const [recovery, setRecovery] = useState(
     state === "recover" || state === "recover-last",

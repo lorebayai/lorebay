@@ -298,10 +298,15 @@ test("web/account/accounts: Keep settings setup locked until its start deadline"
   await expect(notice).toBeVisible();
   expect(hostRun.backend.counts.startSetup).toBe(1);
 
+  await page.setViewportSize({ width: 390, height: 667 });
+  const phoneStart = page.getByRole("button", { name: /Two-step sign-in/u });
+  await expect(phoneStart).toBeDisabled();
+  await phoneStart.dispatchEvent("click");
+  expect(hostRun.backend.counts.startSetup).toBe(1);
   hostRun.backend.set({ secondStepLock: undefined });
   await page.clock.fastForward(301_000);
   await expect(notice).toHaveCount(0);
-  await start.click();
+  await phoneStart.click();
   await expect(page.getByRole("dialog").getByRole("img")).toBeVisible();
   expect(hostRun.backend.counts.startSetup).toBe(2);
 });
@@ -496,7 +501,7 @@ test("web/account/accounts: Restore an authenticator without JavaScript", async 
   const signedIn = await signIn(org, personAt(org, 0));
   const context = await openContext(
     await signedIn.page.context().storageState(),
-    { javaScriptEnabled: false },
+    { javaScriptEnabled: false, viewport: { width: 390, height: 667 } },
   );
   const page = await context.newPage();
   hostRun.backend.set({ secondStep: "backup" });
@@ -507,8 +512,15 @@ test("web/account/accounts: Restore an authenticator without JavaScript", async 
     page.getByRole("img", { name: "Authenticator setup QR code" }),
   ).toBeVisible();
   await expect(page.locator("code")).toContainText("JBSW");
+  const turnOn = page.getByRole("button", { name: "Turn on" });
+  const back = page.getByRole("link", { name: "Back to sign in" });
+  const primary = await turnOn.boundingBox();
+  const secondary = await back.boundingBox();
+  expect(primary?.width).toBe(secondary?.width);
+  expect(primary?.height).toBeGreaterThanOrEqual(48);
+  expect(primary?.y).toBeLessThan(secondary?.y ?? 0);
   await fillCode(page, codeLabel, secondStepFixture.code);
-  await page.getByRole("button", { name: "Turn on" }).click();
+  await turnOn.click();
   await expect(
     page.getByRole("list", { name: "10 backup codes" }),
   ).toBeVisible();
@@ -561,7 +573,11 @@ plainTest(
     await expect(
       dialog.getByRole("heading", { name: "Enter the code" }),
     ).toBeVisible();
-    await fillCode(dialog, codeLabel, secondStepFixture.code);
+    const input = dialog.getByLabel(codeLabel);
+    await expect(input).toHaveAccessibleDescription(
+      /signs out your other browsers.*Enter the code from your authenticator app\./u,
+    );
+    await input.fill(secondStepFixture.code);
     expect(hostRun.backend.counts.finishSetup).toBe(0);
     await dialog.getByRole("button", { name: "Turn on" }).click();
     await expect(

@@ -49,6 +49,7 @@ export function appearanceFor(state: string): AppearancePreferences {
 }
 
 export const previewCode = "246810";
+export const previewWrongCode = "173902";
 export const previewBackup = "demo-code";
 export const authenticatorCodeRule =
   "Enter the 6-digit code from your authenticator app.";
@@ -198,11 +199,18 @@ export const wrongAuthenticator =
 export const lockedAuthenticator = "Too many tries. Try again at 9:58 AM.";
 
 export const codeSetup = { ...setupData, initialStep: "code" } as const;
+export const expiredSetup: AuthenticatorSetup = {
+  ...codeSetup,
+  verification: {
+    status: "locked",
+    retryAt: "2026-11-20T08:00:01Z",
+    retryTime: "12:01 AM",
+  },
+};
 const longSetupKey = `${previewSetupKey}MFRGGZDFMZTWQ2LK`;
 const longSetupUri = `otpauth://totp/Lorebay:${encodeURIComponent(longAccountEmail)}?secret=${longSetupKey}&issuer=Lorebay`;
 const longAuthenticatorSetup = {
   ...setupData,
-  initialManual: true,
   key: longSetupKey,
   qrPayload: longSetupUri,
   authenticatorHref: longSetupUri,
@@ -212,6 +220,7 @@ export const initialSecurityDialogs: Readonly<Record<string, SecurityDialog>> =
   {
     setup: { kind: "setup", setup: setupData },
     "setup-qr": { kind: "setup", setup: { ...setupData, initialManual: true } },
+    "setup-unlocked": { kind: "setup", setup: expiredSetup },
     "setup-long": { kind: "setup", setup: longAuthenticatorSetup },
     "setup-no-link": {
       kind: "setup",

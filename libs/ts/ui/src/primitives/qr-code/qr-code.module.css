@@ -21,7 +21,7 @@
   box-sizing: border-box;
   padding: calc(4 * var(--qr-authenticator-dot));
   border: var(--space-border) solid var(--color-outline);
-  border-radius: var(--qr-code-rounded);
+  border-radius: var(--qr-authenticator-rounded);
   background: var(--qr-authenticator-background-color);
 }
 

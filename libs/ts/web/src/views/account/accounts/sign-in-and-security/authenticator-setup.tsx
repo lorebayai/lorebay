@@ -57,7 +57,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   const [manual, setManual] = useState(setup.initialManual ?? false);
   const [earlyCode, setEarlyCode] = useState<string>();
   const earlyField = useEarlyCode((value) => {
-    if (setup.verification?.status !== "locked") setEarlyCode(value);
+    if (native && setup.verification?.status !== "locked") setEarlyCode(value);
   });
   const scan = step === "scan";
   const feedback = setup.verification;
@@ -110,7 +110,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   const cancel = (inline = false, close = false) =>
     (!recovery || backHref) && (
       <Button
-        size="page-action"
+        size="answer"
         variant={inline ? "ghost" : "secondary"}
         className={inline ? styles.setupCancel : undefined}
         render={backHref ? <a href={backHref} /> : undefined}
@@ -119,12 +119,12 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
         {close ? t("web.account.security.setup.close") : cancelLabel}
       </Button>
     );
-  const showPhoneApp = phone && !!app && !native;
+  const showPhoneApp = scan && phone && !!app && !native;
   const progress = !native && (
     <div className={styles.setupProgress}>
       <div className={styles.setupLabel}>
         <span>{t("web.account.security.setup.progress")}</span>
-        {scan && showPhoneApp && cancel(true)}
+        {showPhoneApp && cancel(true)}
       </div>
       <StepProgress
         step={scan ? 1 : 2}
@@ -140,7 +140,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
       type="submit"
       form={form}
       variant="primary"
-      size="page-action"
+      size="answer"
       loading={busy}
       loadingLabel={t("web.account.security.setup.checking")}
     >
@@ -151,8 +151,8 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   if (native)
     actions = (
       <>
-        {cancel()}
         {submit}
+        {cancel()}
       </>
     );
   else if (scan)
@@ -165,14 +165,14 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
             setManual(true);
           }}
         />
-        <Button variant="secondary" size="page-action" onClick={enterCode}>
+        <Button variant="secondary" size="answer" onClick={enterCode}>
           {t("web.account.security.setup.added")}
         </Button>
       </>
     ) : (
       <>
         {cancel()}
-        <Button variant="primary" size="page-action" onClick={enterCode}>
+        <Button variant="primary" size="answer" onClick={enterCode}>
           {t("web.account.security.setup.continueSetup")}
         </Button>
       </>
@@ -182,8 +182,9 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
     actions = (
       <>
         <Button
+          className={styles.setupBack}
           variant="secondary"
-          size="page-action"
+          size="answer"
           disabled={busy}
           onClick={() => {
             setEarlyCode(undefined);
@@ -250,7 +251,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           className={styles.setupRecoveryActions}
           data-phone={phone || undefined}
         >
-          {phone && !scan && !locked
+          {phone && !native && !showPhoneApp && !locked
             ? arrangeDialogActions(actions, true)
             : actions}
         </div>
@@ -287,7 +288,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
         <DialogBody scrollFade>{body}</DialogBody>
-        <DialogFooter keepOrder={showPhoneApp && scan}>{actions}</DialogFooter>
+        <DialogFooter keepOrder={showPhoneApp}>{actions}</DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -314,16 +315,32 @@ function ScanAuthenticator({
 }) {
   const t = useTranslations();
   const key = useRef<HTMLElement>(null);
+  const plate = useRef<HTMLDivElement>(null);
+
+  function revealKey(open: boolean) {
+    const element = plate.current;
+    if (!open || !element) return;
+    const body = element.closest<HTMLElement>('[data-slot="dialog-body"]');
+    if (!body) {
+      if (phone) element.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const clipped =
+      element.getBoundingClientRect().bottom -
+      body.getBoundingClientRect().bottom;
+    if (clipped > 0) body.scrollTop += clipped;
+  }
+
   const detail = (
     <div className={styles.setupManual}>
       <p>{t("web.account.security.setup.keyHint")}</p>
-      <div className={styles.setupKey}>
+      <div className={styles.setupKey} ref={plate}>
         <code ref={key} dir="ltr">
           {setup.key.match(/.{1,4}/gu)?.join(" ")}
         </code>
         {!native && (
           <CopyButton
-            size="page-action"
+            size="answer"
             variant="ghost"
             hideIcon
             text={setup.key}
@@ -369,8 +386,15 @@ function ScanAuthenticator({
         />
       )}
       {qr && !native ? (
-        <Disclosure open={manual} onOpenChange={setManual}>
-          <DisclosureTrigger variant="inline">
+        <Disclosure
+          open={manual}
+          onOpenChange={setManual}
+          onOpenChangeComplete={revealKey}
+        >
+          <DisclosureTrigger
+            className={styles.setupDisclosure}
+            variant="inline"
+          >
             {t("web.account.security.setup.cantScan")}
           </DisclosureTrigger>
           <DisclosurePanel>{detail}</DisclosurePanel>
@@ -425,7 +449,7 @@ function OpenAuthenticator({
   return (
     <Button
       variant="primary"
-      size="page-action"
+      size="answer"
       render={<a href={href} />}
       onClick={(event) => {
         if (

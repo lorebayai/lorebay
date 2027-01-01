@@ -18,6 +18,25 @@
   display: grid;
   gap: var(--space-xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--account-setup-body-typography);
   text-align: start;
+}
+
+.backupReceipt[data-appearance="outcome"] {
+  --focused-page-width: var(--account-setup-width);
+}
+
+.backupReceipt h1 {
+  font: var(--account-setup-heading-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.backupReceipt .backupLead {
+  font: var(--account-setup-body-typography);
+}
+
+@media (width <= 640px) {
+  .backupReceipt {
+    --account-setup-title-size: var(--account-setup-title-phone-size);
+  }
 }

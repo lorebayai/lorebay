@@ -1,8 +1,14 @@
 import { expect, fireEvent, waitFor, within } from "storybook/test";
-import { setupData, previewFirstCodes } from "../../../../sample/account";
+import {
+  previewFirstCodes,
+  previewWrongCode,
+  setupData,
+  wrongAuthenticator,
+} from "../../../../sample/account";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import {
   AccountStoryPhone,
+  AccountStoryNumberKeys,
   SecurityStory,
 } from "../../../../sample/account-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -425,6 +431,56 @@ export const KeyOnly: Story = {
 export const LongKey: Story = {
   ...story("setup-long", true),
   name: "Long account name and setup key",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Can’t scan it?" }),
+    );
+    await expect(
+      page.getByRole("button", { name: "Copy setup key" }),
+    ).toBeVisible();
+  },
+};
+
+export const SetupKeyCopied: Story = {
+  ...SetupQrPhone,
+  name: "Setup key copied on a phone",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("button", { name: "Copy setup key" });
+    await userEvent.click(copy);
+    await waitFor(() =>
+      expect(copy).toHaveAttribute("data-copy-state", "copied"),
+    );
+  },
+};
+
+export const CodeUnlocked: Story = {
+  ...story("setup-unlocked"),
+  name: "Authenticator code after its lock expires",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    await expect(code).toHaveValue("");
+    await expect(code).toHaveFocus();
+  },
+};
+
+export const WrongCodeTwice: Story = {
+  ...EnterCode,
+  name: "Authenticator code refused twice",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await userEvent.type(code, previewWrongCode);
+      await expect(await page.findByRole("alert")).toHaveTextContent(
+        wrongAuthenticator,
+      );
+      await expect(code).toHaveValue("");
+      await expect(code).toHaveFocus();
+    }
+  },
 };
 export const NoBackupCodes: Story = {
   ...story("setup-no-backup"),
@@ -492,15 +548,14 @@ export const LongLanguageScan: Story = {
 export const PhoneWithNumberKeys: Story = {
   ...PartialCodePhone,
   name: "Code above the number keyboard on a short phone",
-  beforeEach: () => {
-    const root = document.documentElement;
-    const height = root.style.getPropertyValue("--visual-viewport-height");
-    root.style.setProperty("--visual-viewport-height", "395px");
-    return () => {
-      if (height) root.style.setProperty("--visual-viewport-height", height);
-      else root.style.removeProperty("--visual-viewport-height");
-    };
-  },
+  tags: ["short-phone"],
+  globals: { viewport: { value: "shortPhone", isRotated: false } },
+  render: (args) => (
+    <>
+      <SecurityStory {...args} />
+      <AccountStoryNumberKeys />
+    </>
+  ),
 };
 
 export const AfterSetup: Story = {

@@ -236,6 +236,9 @@
 }
 
 .boxes[data-variant="setup"] {
+  --setup-cell-height: var(--otp-input-setup-height);
+  --setup-cell-type: var(--otp-input-setup-typography);
+
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -244,11 +247,28 @@
 }
 
 .boxes[data-variant="setup"] .cell {
-  min-block-size: max(
-    var(--otp-input-setup-height),
-    calc(1lh + var(--space-xs))
-  );
+  min-block-size: max(var(--setup-cell-height), calc(1lh + var(--space-xs)));
+  border-color: var(--color-outline);
+  border-radius: var(--otp-input-setup-rounded);
   background: transparent;
+  font: var(--setup-cell-type);
+}
+
+.boxes[data-variant="setup"] .cell[data-active] {
+  border-color: var(--color-primary);
+}
+
+@media (width <= 640px) {
+  .boxes[data-variant="setup"] {
+    --setup-cell-height: var(--otp-input-setup-phone-height);
+    --setup-cell-type: var(--otp-input-setup-phone-typography);
+  }
+}
+
+@media (width <= 640px) and (height <= 720px) {
+  .boxes[data-variant="setup"] {
+    --setup-cell-height: var(--otp-input-setup-compact-height);
+  }
 }
 
 .boxes[data-variant="setup"][data-status="verifying"] .cell {
@@ -257,7 +277,7 @@
 }
 
 .boxes[data-variant="setup"][data-status="wrong"] .cell {
-  border-color: var(--color-outline-strong);
+  border-color: var(--color-outline);
 }
 
 .boxes[data-variant="setup"][data-status="wrong"] .cell[data-active] {

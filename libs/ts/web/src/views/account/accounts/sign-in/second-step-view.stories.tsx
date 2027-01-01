@@ -5,9 +5,11 @@ import {
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { action } from "storybook/actions";
+import { expect, within } from "storybook/test";
 import {
   authenticatorCodeRule,
   codeSetup,
+  previewCode,
   previewFirstCodes,
   setupData,
 } from "../../../../sample/account";
@@ -271,13 +273,22 @@ export const NewAuthenticatorRefused: Story = {
   }),
   name: "New authenticator, wrong code",
 };
-export const NewAuthenticatorEmptyPhone: Story = {
+export const NewAuthenticatorRefusedPhone: Story = {
   ...setUpStory(true, {
-    setup: {
-      ...codeSetup,
-      verification: { status: "other", message: "Type all 6 digits" },
-    },
+    setup: { ...codeSetup, verification: { status: "wrong" } },
   }),
+  name: "New authenticator, wrong code on a phone",
+};
+
+export const NewAuthenticatorCode: Story = {
+  ...setUpStory(false, {
+    setup: { ...codeSetup, verification: { value: previewCode.slice(0, 4) } },
+  }),
+  name: "New authenticator, code entered",
+};
+
+export const NewAuthenticatorEmptyPhone: Story = {
+  ...setUpStory(true, { setup: codeSetup }),
   name: "New authenticator, no code typed on a phone",
 };
 
@@ -330,4 +341,15 @@ export const NewAuthenticatorLockWithoutTime: Story = {
 export const LockedWithoutTime: Story = {
   ...story("locked-no-time"),
   name: "Locked without a retry time",
+};
+
+export const NewAuthenticatorUnlocked: Story = {
+  ...story("setup-unlocked"),
+  name: "New authenticator after its lock expires",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    await expect(code).toHaveValue("");
+    await expect(code).toHaveFocus();
+  },
 };

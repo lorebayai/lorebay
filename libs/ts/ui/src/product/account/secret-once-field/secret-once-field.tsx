@@ -547,7 +547,7 @@ function CodeList({
       <CopyButton
         ref={copyRef}
         text={text}
-        size="page-action"
+        size="answer"
         variant="ghost"
         hideIcon
         selectionRef={codeList}
@@ -557,7 +557,7 @@ function CodeList({
   );
   const downloadButton = (
     <Button
-      size="page-action"
+      size="answer"
       variant="ghost"
       successful={download === "success"}
       successLabel={t("ui.account.secretOnceField.downloaded")}
@@ -641,7 +641,7 @@ function BackupCodes({
   const acknowledgement = (
     <Button
       variant="primary"
-      size={setup ? "page-action" : sheet ? "touch" : "md"}
+      size="answer"
       disabled={!codes || (!setup && !saved)}
       focusableWhenDisabled={!setup}
       aria-describedby={setup || saved ? undefined : lockId}

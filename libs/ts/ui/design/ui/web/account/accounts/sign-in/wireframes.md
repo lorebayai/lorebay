@@ -137,9 +137,13 @@ code, key, plain field and native submit.
 - New authenticator on a phone
 - New authenticator, the key open on a phone
 - New authenticator, the key alone
+- New authenticator, code entered
+- New authenticator, no code typed on a phone
 - New authenticator, wrong code
+- New authenticator, wrong code on a phone
 - New authenticator locked
 - New authenticator locked without a time
+- New authenticator after its lock expires
 - New authenticator without script
 
 ## Save your backup codes

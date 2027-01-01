@@ -10,6 +10,7 @@ export type Story = {
   title: string;
   name: string;
   phone: boolean;
+  shortPhone: boolean;
   rightToLeft: boolean;
 };
 type Book = keyof typeof books;
@@ -74,6 +75,7 @@ export function listStories(): Story[] {
         phone:
           /\bphone\b/i.test(entry.name) ||
           /(?:^|-)phone(?:-|$)/.test(entry.id.split("--").at(-1) ?? ""),
+        shortPhone: (entry.tags ?? []).includes("short-phone"),
       }));
   });
 }

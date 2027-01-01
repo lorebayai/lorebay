@@ -145,6 +145,7 @@ export function SaveBackupCodesView({
     <AccountFocused
       appearance="outcome"
       align="center"
+      className={styles.backupReceipt}
       titleDescribedBy={copyable === false ? undefined : progressId}
       trust={
         copyable !== false && (
@@ -157,12 +158,14 @@ export function SaveBackupCodesView({
       title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
       description={
-        <span dir="auto">{t("web.account.secondStep.backupCodesLead")}</span>
+        <span className={styles.backupLead} dir="auto">
+          {t("web.account.secondStep.backupCodesLead")}
+        </span>
       }
       actionLayout="stack"
       primaryAction={
         <Button
-          size="page-action"
+          size="answer"
           variant="primary"
           render={<a href={nextHref} />}
           onClick={

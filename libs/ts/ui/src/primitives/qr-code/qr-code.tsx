@@ -145,8 +145,6 @@ export interface QrCodeSetupLabels {
   /** The phone's first step. */
   addToApp: string;
   openInApp: string;
-  showCode: string;
-  scanFromAnotherDevice: string;
   /** Introduces the setup key beside the QR code. */
   cantScan: string;
   /** Introduces the setup key on the phone. */
@@ -318,10 +316,6 @@ export function QrCodeSetup({
     enterCode: t("ui.compositions.qrCodeSetup.enterCode"),
     addToApp: t("ui.compositions.qrCodeSetup.addToApp", { brand: t("brand") }),
     openInApp: t("ui.compositions.qrCodeSetup.openInApp"),
-    showCode: t("ui.compositions.qrCodeSetup.showCode"),
-    scanFromAnotherDevice: t(
-      "ui.compositions.qrCodeSetup.scanFromAnotherDevice",
-    ),
     cantScan: t("ui.compositions.qrCodeSetup.cantScan"),
     enterKey: t("ui.compositions.qrCodeSetup.enterKey"),
     copyKey: t("ui.compositions.qrCodeSetup.copyKey"),

@@ -208,19 +208,28 @@
 
 .setupDialog[data-layout="form"] {
   --dialog-width: var(--account-setup-width);
+  --dialog-padding: var(--space-xl);
+
+  gap: var(--space-md);
+}
+
+.setupDialog[data-layout="form"][data-presentation="sheet"] {
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 
 .setupDialog[data-layout="form"] > .setupHeader[data-slot="dialog-header"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-sm);
+  gap: var(--space-md);
 }
 
 .setupProgress,
 .setupStep,
 .setupManual {
   display: grid;
-  gap: var(--space-sm);
+  gap: var(--space-md);
   min-inline-size: 0;
 }
 
@@ -287,22 +296,29 @@
   justify-content: space-between;
   gap: var(--space-sm);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--account-setup-body-typography);
   text-align: start;
 }
 
-.setupLabel .setupCancel {
+.setupLabel .setupCancel[data-variant] {
   flex: none;
   min-block-size: var(--space-target-touch);
-  padding-inline: var(--space-2xs);
+  padding-inline: 0;
+  color: var(--color-primary);
 }
 
-.setupStep p {
+.setupStep p,
+.setupDialog[data-layout="form"] [data-slot="dialog-description"] {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
+  font: var(--account-setup-body-typography);
   text-align: start;
   text-wrap: pretty;
+}
+
+.setupStep .setupDisclosure[data-variant] {
+  font: var(--account-setup-body-typography);
+  font-weight: 500;
 }
 
 .setupStep .setupError {
@@ -316,8 +332,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
-  border-radius: var(--radius-md);
-  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2xs) var(--space-sm);
   background: var(--color-surface-sunken);
 }
 
@@ -328,7 +344,8 @@
 .setupKey code {
   min-inline-size: 0;
   color: var(--color-on-surface);
-  font: var(--type-mono-md);
+  font: var(--qr-code-key-typography);
+  overflow-wrap: anywhere;
 }
 
 .setupDevice {
@@ -345,12 +362,28 @@
   }
 }
 
-.setupDialog[data-presentation="sheet"][data-setup-step="code"] {
-  gap: var(--space-sm);
-  max-block-size: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) -
-      max(var(--space-xs), env(safe-area-inset-top))
-  );
+.setupBack[data-disabled] {
+  --button-disabled-background-color: var(--button-secondary-background-color);
+}
+
+@media (width <= 640px) and (height <= 720px) {
+  .setupDialog[data-presentation="sheet"][data-setup-step="code"] {
+    gap: var(--space-xs);
+    max-block-size: calc(
+      var(--dialog-viewport-height) -
+        max(var(--space-2xs), env(safe-area-inset-top))
+    );
+  }
+
+  .setupDialog[data-setup-step="code"]
+    > .setupHeader[data-slot="dialog-header"],
+  .setupDialog[data-setup-step="code"] .setupStep {
+    gap: var(--space-xs);
+  }
+
+  .setupDialog[data-setup-step="code"] > [data-slot="dialog-body"] {
+    padding-block-end: var(--space-2xs);
+  }
 }
 
 .setupRecovery[data-appearance="outcome"] {
@@ -369,4 +402,14 @@
 
 .setupRecoveryActions[data-phone] {
   flex-direction: column;
+}
+
+@media (width <= 640px) {
+  .setupRecovery {
+    --account-setup-title-size: var(--account-setup-title-phone-size);
+  }
+
+  .setupRecoveryActions {
+    flex-direction: column;
+  }
 }

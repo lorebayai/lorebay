@@ -1867,10 +1867,9 @@ here.
   48px or taller. Before a successful copy, Done asks whether to close
   anyway or copy and close. After dismissal, the token list shows the
   masked value.
-  In the ordinary backup-code receipt, lay out ten codes in two rows on
-  desktop and two columns in a phone sheet. Keep Copy and Download side by
-  side until the available width would split a label, then stack them.
-  Put both actions on the last row of the same two-column code plate. In the
+  Lay out ten backup codes in two columns on computers and phones. Keep
+  Copy and Download on the last row of the plate, side by side until the
+  available width would split a label, then stack them. In the
   setup receipt, I saved them advances without requiring an app action.
   Dismissal by outside press, Escape or drag is blocked until acknowledgement.
   For replacement codes, enable acknowledgement after Copy or Download
@@ -2935,6 +2934,7 @@ components:
   form-dialog: {width: 620px}
   access-record-row: {height: 64px}
   secret-once-field: {width: 480px, size: 14px}
+  backup-receipt-code: {typography: "500 1rem/1.5 var(--font-ibm-plex-mono)"}
   secret-once-field-value: {width: 180px}
   secret-once-field-reason: {width: 160px}
   secret-once-field-story: {width: 1162px, height: 440px}
@@ -3564,13 +3564,14 @@ components:
   disclosure-story-row: {height: 34px}
   disclosure-story-phone: {height: "{spacing.dialog-max}", rounded: 30px}
   account-setup: {width: 460px}
-  account-setup-heading: {size: 34px, typography: "600 min(var(--account-setup-title-size), var(--account-setup-heading-size))/1.15 var(--font-fraunces)"}
-  account-setup-title: {size: 1.75rem}
-  account-setup-title-phone: {size: 1.5rem}
+  account-setup-heading: {size: 44px, typography: "600 min(var(--account-setup-title-size), var(--account-setup-heading-size))/1.15 var(--font-fraunces)"}
+  account-setup-title: {size: 2rem}
+  account-setup-title-phone: {size: 1.75rem}
+  account-setup-body: {typography: "400 1rem/1.45 var(--font-instrument-sans)"}
   account-setup-error: {width: 30ch}
   step-progress: {height: 4px}
   step-progress-gap: {width: 6px}
-  qr-authenticator: {backgroundColor: "#ffffff", textColor: "#000000", size: 7px}
+  qr-authenticator: {backgroundColor: "#ffffff", textColor: "#000000", size: 7px, rounded: 14px}
   qr-authenticator-short: {size: 5px}
   qr-authenticator-phone: {size: 6px}
   qr-authenticator-phone-short: {size: 4px}
@@ -3582,7 +3583,9 @@ components:
   qr-code-story-phone: {width: 390px, height: 620px, rounded: 30px}
   qr-code-story-verification: {height: 52px}
   otp-input: {typography: "500 1.25rem/1 var(--font-ibm-plex-mono)", height: "{spacing.2xl}", rounded: "{rounded.md}"}
-  otp-input-setup: {height: 52px}
+  otp-input-setup: {height: 64px, rounded: "{rounded.lg}", typography: "600 1.75rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-phone: {height: 60px, typography: "600 1.625rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-compact: {height: 52px}
   otp-input-phone: {typography: "500 1.375rem/1 var(--font-ibm-plex-mono)", height: 52px}
   otp-input-dash: {width: 10px, height: 1.5px}
   otp-input-focus: {size: 3px}

@@ -39,10 +39,11 @@ heading for each step. Phone sheets keep one scrolling body at large text
 sizes. The first two steps can swipe closed. Closing drops the setup key.
 
 **Scan.** Show the QR on a white plate in both themes. Can’t scan it? opens
-the grouped key and its Copy action. On a computer or wider touch screen,
+the grouped key and brings its Copy action into view. On a computer or wider touch screen,
 Open it follows the key. A phone leads with Open my app and offers I’ve
 added it below. Cancel sits beside the progress label on a phone. If the
-store supplies no link, show the key plate and use Cancel and Continue.
+store supplies no link, show the key plate under Connect an authenticator
+app and use Cancel and Continue.
 Back from the code step keeps the same key.
 
 **Enter the authenticator code.** Keep the warning about other browsers
@@ -56,10 +57,12 @@ empty boxes for the same key. Show the date if the displayed time is on
 another day.
 
 Stories: Set up two-step sign-in · Scan with the setup key open · Only a
-setup key · Long account name and setup key · Scan at 200 percent text size ·
-Enter the authenticator code · Checking the authenticator code · Turn on
-pressed before six digits · Wrong authenticator code · Authenticator code
-locked · Authenticator code locked without a time · No answer from the
+setup key · Long account name and setup key · Setup key copied on a phone ·
+Scan at 200 percent text size · Enter the authenticator code · Checking the
+authenticator code · Code above the number keyboard on a short phone ·
+Turn on pressed before six digits · Wrong authenticator code · Authenticator
+code refused twice · Authenticator code locked · Authenticator code locked
+without a time · Authenticator code after its lock expires · No answer from the
 account store · Account store refuses the change · Enter a code from a
 store with another format · Setup without backup codes.
 
