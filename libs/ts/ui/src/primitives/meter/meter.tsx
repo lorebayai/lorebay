@@ -12,12 +12,14 @@ export { MeterValue, type MeterValueProps } from "./meter-value";
 export type MeterProps = Omit<ComponentProps<typeof UiMeter>, "className"> & {
   className?: string;
   tone?: "default" | "warning" | "danger";
-  presentation?: "default" | "compact";
+  presentation?: "default" | "compact" | "goal";
+  animate?: boolean;
 };
 export function Meter({
   className,
   tone = "default",
   presentation = "default",
+  animate,
   ...props
 }: MeterProps) {
   return (
@@ -26,6 +28,7 @@ export function Meter({
       className={cx(styles.meter, className)}
       data-variant={tone}
       data-presentation={presentation}
+      data-animate={animate || undefined}
       data-filled={props.value > (props.min ?? 0) || undefined}
     />
   );
