@@ -1251,6 +1251,22 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
             && !resolved_text.contains("Privatespaceabout"),
         "{resolved_text}"
     );
+    let resolved_token = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/requests/{token_req_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let resolved_token_text = serde_json::to_string(&resolved_token)?;
+    assert!(
+        resolved_token_text.contains("Erased by the server's operator")
+            && !resolved_token_text.contains("private-secret-script"),
+        "{resolved_token_text}"
+    );
     let search = t
         .api(
             (
