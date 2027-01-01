@@ -269,7 +269,7 @@ test("web/account/accounts: Show lock retry time and fallback in settings dialog
   await dialog.getByRole("button", { name: "Make new backup codes" }).click();
   await expect(dialog.getByText(secondStepFixture.lockedRefusal)).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Enter your code" }),
+    dialog.getByRole("button", { name: "Make new backup codes" }),
   ).toBeDisabled();
 });
 
@@ -296,8 +296,16 @@ test("web/account/accounts: Show refusal kind and lock retry time after a backup
   await fillCode(page, codeLabel, "000000");
   await page.getByRole("button", { name: "Set up authenticator" }).click();
   await expect(page.getByText(secondStepFixture.refusal)).toHaveCount(1);
+  await expect(page.getByLabel(codeLabel, { exact: true })).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
 
   hostRun.backend.set({ secondStepLock: { retryAt } });
   await page.getByRole("button", { name: "Set up authenticator" }).click();
   await expect(page.getByText(lockedRetryPattern)).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Set up authenticator" }),
+  ).toBeDisabled();
 });
