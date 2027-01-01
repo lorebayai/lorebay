@@ -36,8 +36,8 @@ result.
 
 ## Ask your agent
 
-> In my **Team** space, write a short checklist for our weekly check-in and
-> save it as a task.
+> In my Team space, write a short checklist for our weekly check-in and save
+> it as a task.
 
 ## If it doesn't work
 
