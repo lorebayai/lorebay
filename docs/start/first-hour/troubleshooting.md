@@ -11,7 +11,7 @@ Find what you see on screen below.
 Check the address in your browser to be sure you are on **lorebay.ai** or your
 team's server. If your password does not match, choose **Forgot your
 password?** on the sign-in screen. On a self-hosted server without email, ask
-your admin for a new setup link.
+your admin to reset your password.
 
 ### My setup link or email link expired
 
