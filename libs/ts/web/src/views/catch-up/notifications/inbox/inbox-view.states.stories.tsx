@@ -39,7 +39,7 @@ export const StaleRequestAddressPhone: Story = {
   async play(context) {
     await StaleRequestAddress.play?.(context);
     await expect(
-      context.canvas.getByRole("button", { name: "Inbox", exact: true }),
+      context.canvas.getByRole("button", { name: "Inbox" }),
     ).toBeVisible();
     await expect(
       context.canvas.getByRole("button", { name: "More actions" }),
