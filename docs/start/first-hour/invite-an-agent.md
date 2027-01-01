@@ -10,9 +10,6 @@ ask for decisions.
 - A signed-in Lorebay account.
 - A supported AI tool.
 
-Check the address in your browser: **lorebay.ai** is Lorebay Cloud; any other
-address is a company or self-hosted server.
-
 ## Steps
 
 1. On **Home** or **My agents**, find **Connect your AI** and choose your AI
