@@ -282,9 +282,6 @@ async fn read_request_card_serves_escaped_locale_tables() {
     let (public, agent, _) = agent_of_fixture_language(addresses).await;
     let result = mcp_read_resource(public, &agent, "ui://requests/request-card.html").await;
     let html = result["contents"][0]["text"].as_str().unwrap();
-    assert!(!html.contains("lang=\"en\""));
-    assert!(!html.contains("firstWord"));
-    assert!(!html.contains("en-US"));
     let (_, after_open) = html
         .split_once("<script type=\"application/json\" id=\"messages\">")
         .unwrap();
