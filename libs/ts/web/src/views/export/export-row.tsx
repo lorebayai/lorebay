@@ -568,7 +568,7 @@ export function exportDialog({
     scope.kind === "space"
       ? t("web.dataExport.export.dialogDescriptionSpace")
       : scope.kind === "personal"
-        ? t("web.dataExport.export.personalContents")
+        ? t("web.dataExport.export.dialogDescriptionPersonal")
         : t("web.dataExport.export.dialogDescriptionOrg");
   return {
     intent: "export",

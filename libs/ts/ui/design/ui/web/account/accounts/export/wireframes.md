@@ -13,7 +13,7 @@ Stories in Storybook
 
 ## Export · running
 
-Shows `Getting your copy of … ready`, a full-width teal progress bar (or an indeterminate spinner while preparing), when the reader started it, and no start button. The page polls until it finishes.
+Shows `Getting your copy of … ready`, a full-width teal progress bar (with no duplicate status line once counted; an indeterminate spinner with `Preparing the export…` while counting), when the reader started it, and no start button. On a phone, the running hint sits above a centered 240 px progress bar. The page polls until it finishes.
 
 Stories in Storybook
 

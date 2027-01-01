@@ -76,17 +76,21 @@ export function JoinSpaceView({
     );
   }
   return (
-    <div className={css.join}>
-      <SpaceTile space={space} large />
-      <h1 dir="auto">{space.name}</h1>
-      <FrameOfflineNotice />
-      {space.about && (
-        <p className={css.about} dir="auto">
-          {space.about}
-        </p>
-      )}
-      <PeopleFacts space={space} className={css.facts} />
-      {linked && <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>}
+    <div className={css.join} data-phone={phone ? "" : undefined}>
+      <div className={css.main}>
+        <SpaceTile space={space} large />
+        <h1 dir="auto">{space.name}</h1>
+        <FrameOfflineNotice />
+        {space.about && (
+          <p className={css.about} dir="auto">
+            {space.about}
+          </p>
+        )}
+        <PeopleFacts space={space} className={css.facts} />
+        {linked && (
+          <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>
+        )}
+      </div>
       {action}
       <OutcomeLine className={css.outcome} outcome={outcome} />
     </div>

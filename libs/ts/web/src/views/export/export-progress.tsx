@@ -20,12 +20,15 @@ export function ExportProgressMeter({
 }) {
   const counted = total !== undefined && total > 0 && done !== undefined;
   const current = counted ? Math.min(Math.max(done, 0), total) : 0;
+  const showStatus = !(variant === "sheet" && counted);
   return (
     <div className={css.exportProgress} data-variant={variant}>
-      <span className={css.exportStatus}>
-        {!counted && <Spinner aria-hidden="true" />}
-        <span>{label}</span>
-      </span>
+      {showStatus && (
+        <span className={css.exportStatus}>
+          {!counted && <Spinner aria-hidden="true" />}
+          <span>{label}</span>
+        </span>
+      )}
       {counted && (
         <Meter
           value={current}

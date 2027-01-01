@@ -85,6 +85,15 @@
   inline-size: 100%;
 }
 
+.sheet[data-compact] .sheetBody:has(.exportProgress) .sheetHint {
+  order: -1;
+}
+
+.sheet[data-compact] .exportProgress[data-variant="sheet"] .exportMeter {
+  inline-size: min(15rem, 100%);
+  margin-inline: auto;
+}
+
 .sheet.sheet {
   flex: none;
   box-sizing: border-box;

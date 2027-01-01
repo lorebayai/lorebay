@@ -9,8 +9,9 @@ At Company handbook’s address, someone who isn’t a member sees one centered
 the people count (and the agent count when nonzero), and a full-width Join
 button. Nothing else from the space shows. A space without an About leaves that
 line out, and a long name or About wraps. On a phone the column takes the full
-width and Join is full width at 48 px height. After joining, the same address
-shows the space.
+width, the space summary centers vertically, and Join is full width at 48 px
+height pinned above the tab bar. After joining, the same address shows the
+space.
 
 Stories in Storybook
 

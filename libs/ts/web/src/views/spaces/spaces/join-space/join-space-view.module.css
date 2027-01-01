@@ -12,6 +12,27 @@
   text-align: center;
 }
 
+.join[data-phone] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding-block: var(--space-md);
+}
+
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.join[data-phone] .main {
+  margin-block: auto;
+}
+
 .join h1,
 .about,
 .offer {
