@@ -236,6 +236,7 @@ struct CheckedPassword {
 #[derive(Clone, Copy)]
 enum Proof<'a> {
     FreshSignIn(&'a KeyedWrite),
+    LinkOrFreshSignIn(&'a KeyedWrite),
     LinkSignIn,
     Password(CheckedPassword),
     Session,
@@ -421,9 +422,25 @@ async fn write_step_up_in(
             .await
         })
         .await?;
-    if matches!(proof, Proof::LinkSignIn) {
-        let link_token = &write_outcome.value.link_token;
-        consume_request_link(state, transaction, account.session_id, link_token).await?;
+    match proof {
+        Proof::LinkSignIn => {
+            let link_token = &write_outcome.value.link_token;
+            consume_request_link(state, transaction, account.session_id, link_token).await?;
+        }
+        Proof::LinkOrFreshSignIn(keyed) => {
+            let link_token = &write_outcome.value.link_token;
+            if !try_clear_request_link(state, transaction, account.session_id, link_token).await? {
+                require_fresh_sign_in(
+                    state,
+                    transaction,
+                    &FreshCaller::from(&account),
+                    keyed,
+                    &input.decision,
+                )
+                .await?;
+            }
+        }
+        Proof::FreshSignIn(_) | Proof::Password(_) | Proof::Session => {}
     }
     if let Some(run) = run {
         let id = Uuid::parse_str(&write_outcome.value.step_up.id).map_err(anyhow::Error::from)?;
@@ -481,7 +498,7 @@ async fn check_proof(
                 Err(StepUpError::MissingPassword)
             }
         }
-        Proof::LinkSignIn | Proof::Password(_) => {
+        Proof::LinkSignIn | Proof::LinkOrFreshSignIn(_) | Proof::Password(_) => {
             let Some(row) = caller.browser_session(transaction, true).await? else {
                 return Err(StepUpError::Caller(CallerError::SessionEnded));
             };
@@ -547,20 +564,28 @@ fn recorded_step_up_id(outcome: &RecordedOutcome) -> Result<Uuid, StepUpError> {
         .ok_or_else(|| StepUpError::Internal(anyhow::anyhow!("Recorded step-up has no ID")))
 }
 
+async fn try_clear_request_link(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    session_id: Uuid,
+    link_token: &str,
+) -> Result<bool, StepUpError> {
+    let now_ms = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let cutoff = stored_time(now_ms - millis(state.settings.step))?;
+    Ok(SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .clear_request_link(session_id, link_token, cutoff)
+        .await?)
+}
+
 async fn consume_request_link(
     state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
     session_id: Uuid,
     link_token: &str,
 ) -> Result<(), StepUpWriteExit> {
-    let now_ms = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let cutoff = stored_time(now_ms - millis(state.settings.step))?;
-    let cleared = SessionRepository::builder()
-        .connection(transaction)
-        .build()
-        .clear_request_link(session_id, link_token, cutoff)
-        .await?;
-    if !cleared {
+    if !try_clear_request_link(state, transaction, session_id, link_token).await? {
         return Err(StepUpWriteExit::Error(StepUpError::MissingPassword));
     }
     Ok(())
@@ -638,7 +663,12 @@ async fn passwordless_proof<'a>(
             Proof::Session
         });
     }
-    keyed.map(Proof::FreshSignIn).ok_or(StepUpError::MissingKey)
+    let proof = if state.settings.fresh_sign_in_for.is_zero() {
+        Proof::LinkOrFreshSignIn
+    } else {
+        Proof::FreshSignIn
+    };
+    keyed.map(proof).ok_or(StepUpError::MissingKey)
 }
 
 async fn verify_password(

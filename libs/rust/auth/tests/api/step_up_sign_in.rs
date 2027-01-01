@@ -17,6 +17,7 @@ use crate::helpers::{
 };
 use crate::profile_sessions::{OidcSignIn, register_browser};
 use crate::sign_in_attempts::rule_step_up_body;
+use crate::tokens::token_caller;
 
 lorebay_testkit::identity_fixture!();
 
@@ -221,6 +222,151 @@ async fn create_step_up_takes_new_sign_in_when_account_has_no_password() -> Resu
         .await?;
 
         step_up(&setup, &bearer, key, StatusCode::CREATED).await?;
+        setup.guard.finish().await
+    })
+    .await
+}
+
+async fn with_step_up_surface(setup: &mut HostedStepUp) -> Result<()> {
+    use std::collections::HashSet;
+    let surfaces = HashSet::from([
+        lorebay_core::SHORT_LINKS_SURFACE,
+        lorebay_core::PERSONAL_SPACES_SURFACE,
+        lorebay_core::STEP_UP_SURFACE,
+        lorebay_types::Surface("account_deletion"),
+        lorebay_types::Surface("appearance"),
+        lorebay_types::Surface("profile"),
+        lorebay_types::Surface("recovery"),
+        lorebay_types::Surface("single_key_shortcuts"),
+        lorebay_types::Surface("social_sign_in"),
+    ]);
+    let released = setup.harness.with_released(
+        &setup.auth,
+        lorebay_types::Released::builder()
+            .surfaces(surfaces)
+            .build(),
+    )?;
+    setup.auth = setup.harness.with_step_up(&released)?;
+    Ok(())
+}
+
+async fn request_link_token(setup: &HostedStepUp) -> Result<String> {
+    let caller = token_caller(&setup.auth, setup.bearer.expose(), "carol").await?;
+    let request_id = setup.body["request"]
+        .as_str()
+        .context("step-up request id")?;
+    let (request, _) =
+        lorebay_core::read_person_request_by_id(&setup.auth.library, &caller, request_id).await?;
+    Ok(request
+        .details
+        .short_link
+        .as_deref()
+        .context("short link")?
+        .rsplit('/')
+        .next()
+        .context("link token")?
+        .to_owned())
+}
+
+#[tokio::test]
+async fn create_step_up_takes_hosted_request_link_once_for_account_without_password() -> Result<()> {
+    with_database(async |db| {
+        let mut setup = hosted_step_up(db, None).await?;
+        with_step_up_surface(&mut setup).await?;
+        setup.auth.settings.fresh_sign_in_for = Duration::ZERO;
+        let link_token = request_link_token(&setup).await?;
+        let later = setup.signed_in_at + 2;
+        setup
+            .harness
+            .clock
+            .set(UNIX_EPOCH + Duration::from_secs(later));
+        let bearer = setup.issue(later, json!(["social"]), Some(later)).await?;
+        auth_json(
+            &setup.auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method": "hosted", "request_link": link_token}),
+            Some(bearer.expose()),
+            StatusCode::CREATED,
+        )
+        .await?;
+
+        step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::CREATED).await?;
+
+        let again = step_up(&setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
+        assert_eq!(again["code"], "session.fresh_sign_in_required");
+        assert!(again["challenge"].as_str().is_some());
+        setup.guard.finish().await
+    })
+    .await
+}
+
+async fn check_unqualified_hosted_request_link(
+    setup: &HostedStepUp,
+    link_token: &str,
+    (label, amr, auth_time, offset): (&str, Value, Option<u64>, u64),
+) -> Result<()> {
+    let later = setup.signed_in_at + 2 + offset;
+    setup
+        .harness
+        .clock
+        .set(UNIX_EPOCH + Duration::from_secs(later));
+    let bearer = setup.issue(later, amr, auth_time).await?;
+    auth_json(
+        &setup.auth,
+        (Method::POST, "/me/sessions"),
+        json!({"method": "hosted", "request_link": link_token}),
+        Some(bearer.expose()),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let refusal = step_up(setup, &bearer, Uuid::now_v7(), StatusCode::FORBIDDEN).await?;
+    assert_eq!(
+        refusal["code"], "session.fresh_sign_in_required",
+        "{label}: {refusal}"
+    );
+    assert!(refusal["challenge"].as_str().is_some(), "{label}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_step_up_refuses_unqualified_or_recovery_hosted_request_link() -> Result<()> {
+    with_database(async |db| {
+        let mut setup = hosted_step_up(db, None).await?;
+        with_step_up_surface(&mut setup).await?;
+        setup.auth.settings.fresh_sign_in_for = Duration::ZERO;
+        let link_token = request_link_token(&setup).await?;
+        let cases = [
+            ("missing_auth_time", timed_amr(setup.signed_in_at + 2), None),
+            ("unlisted_method", json!(["otp"]), Some(setup.signed_in_at + 2)),
+        ];
+        for (offset, (label, amr, auth_time)) in cases.into_iter().enumerate() {
+            check_unqualified_hosted_request_link(
+                &setup,
+                &link_token,
+                (label, amr, auth_time, offset as u64),
+            )
+            .await?;
+        }
+        let later = setup.signed_in_at + 4;
+        setup.harness.clock.set(UNIX_EPOCH + Duration::from_secs(later));
+        let bearer = setup.issue(later, json!(["social"]), Some(later)).await?;
+        let expiry =
+            chrono::DateTime::<chrono::Utc>::from(UNIX_EPOCH + Duration::from_secs(later + 300))
+                .to_rfc3339();
+        let refusal = auth_json(
+            &setup.auth,
+            (Method::POST, "/me/sessions"),
+            json!({
+                "method": "hosted",
+                "recovery_expires_at": expiry,
+                "request_link": link_token,
+            }),
+            Some(bearer.expose()),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(refusal["code"], "validation.failed");
+        assert_eq!(refusal["errors"][0]["field"], "request_link");
         setup.guard.finish().await
     })
     .await

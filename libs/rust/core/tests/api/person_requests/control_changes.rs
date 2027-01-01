@@ -6,20 +6,21 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
     ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CallerPolicy,
-    CancelTaskInput, CheckpointHeadline, CreatedTask, DecisionBound, DisplayNameChange,
-    Entitlements, EntitlementsCapabilities, Event, FeedFilters, FeedPosition, FreedBytes,
-    KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState, Limit, LimitSubject,
-    NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError, SpaceChanges,
-    SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
-    StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskResultDraft, TaskResultInput,
-    TaskState, TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk,
-    WriteOperation, WriteSubject, add_checkpoint, add_pin, agent_join_code,
-    approve_request_in_namespace, ask_approval, ask_control_operation, cancel_task,
-    change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
-    decline_request, delete_knowledge_entry, end_agent_work, list_arrivals, list_feed,
-    list_person_requests, list_waiting_requests, plan_task, read_person_request_by_id, read_space,
+    CancelTaskInput, CheckpointHeadline, CreateStepUpInput, CreatedTask, DecisionBound,
+    DecisionPages, DisplayNameChange, Entitlements, EntitlementsCapabilities, Event, FeedFilters,
+    FeedPosition, FreedBytes, KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState,
+    Limit, LimitSubject, NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest,
+    PersonRequestError, PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind,
+    RequestApproval, RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility,
+    StepUpTarget, StorageOrigin, StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, VersionedKnowledgeTarget,
+    WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject, add_checkpoint, add_pin,
+    agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
+    cancel_task, change_knowledge_entry, change_space, change_space_hold, claim_task,
+    create_space, create_step_up, decline_request, delete_knowledge_entry, end_agent_work,
+    list_arrivals, list_feed, list_person_requests, list_waiting_requests, plan_task,
+    read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -183,7 +184,7 @@ async fn changes_space(fixture: &Fixture) -> anyhow::Result<()> {
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     assert_eq!(space.name, "Team");
 
-    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    approve(&step_up_state(fixture), &browser(&fixture.person), &id).await?;
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     assert_eq!(space.name, "Crew");
     assert_eq!(space.about.as_deref(), Some("Ships it"));
@@ -214,7 +215,7 @@ async fn rotates_code(fixture: &Fixture) -> anyhow::Result<()> {
     let asked = ask(fixture, &fixture.agent, "rotate_join_code", json!({})).await?;
     let id = asked.request.details.id.clone();
     assert_eq!(join_code(fixture).await?, before);
-    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    approve(&step_up_state(fixture), &browser(&fixture.person), &id).await?;
     let after = join_code(fixture).await?;
     assert_ne!(after, before);
     let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
@@ -239,7 +240,7 @@ async fn archives(fixture: &Fixture) -> anyhow::Result<()> {
     let id = asked.request.details.id;
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     assert_eq!(space.state, "active");
-    assert_resolved(&approve(&fixture.state, &browser(&fixture.person), &id).await?);
+    assert_resolved(&approve(&step_up_state(fixture), &browser(&fixture.person), &id).await?);
     let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
     assert_eq!(space.state, "archived");
     Ok(())
@@ -304,7 +305,7 @@ async fn refuses_demoted(fixture: &Fixture) -> anyhow::Result<()> {
         SpaceRole::Contributor,
     )
     .await?;
-    let error = approve(&fixture.state, &browser(&bob), &id)
+    let error = approve(&step_up_state(fixture), &browser(&bob), &id)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "access.role_not_allowed");
@@ -534,10 +535,13 @@ async fn erase_approval_hides_identity_where_entry_reads_are_denied() {
             target: entry.id.clone(),
             agent_only: false,
         });
-        let denied = fixture.state_with(Gates {
-            caller_policy: Some(policy.clone()),
-            ..Gates::default()
-        });
+        let denied = step_up_state_with(
+            fixture,
+            Gates {
+                caller_policy: Some(policy.clone()),
+                ..Gates::default()
+            },
+        );
         let owner = browser(&fixture.person);
         let request_id = id.parse().unwrap();
         let visible = format!("Erase Milk ({}, in Dairy) for good", entry.key);
@@ -550,7 +554,7 @@ async fn erase_approval_hides_identity_where_entry_reads_are_denied() {
         assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
         assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
 
-        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_resolved(&approve(&step_up_state(fixture), &owner, &id).await.unwrap());
         assert_eq!(erase_title(&denied, &owner, &id).await, general);
         index_feed(fixture, 2, |record| record.id == request_id).await;
         assert_feed_erase_title(&fixture.state, &owner, "Approved", &visible).await;
@@ -577,7 +581,7 @@ async fn pending_erase_approval_names_the_removed_entry() {
             erase_title(&fixture.state, &owner, &id).await,
             format!("Erase Milk ({}, in Dairy) for good", entry.key)
         );
-        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_resolved(&approve(&step_up_state(fixture), &owner, &id).await.unwrap());
     })
     .await;
 }
@@ -612,10 +616,13 @@ async fn proposal_erase_approval_names_entry_and_gates_reads() {
             target: entry_id,
             agent_only: false,
         });
-        let denied = fixture.state_with(Gates {
-            caller_policy: Some(policy.clone()),
-            ..Gates::default()
-        });
+        let denied = step_up_state_with(
+            fixture,
+            Gates {
+                caller_policy: Some(policy.clone()),
+                ..Gates::default()
+            },
+        );
         let request_id = id.parse().unwrap();
         let visible = format!("Erase Milk ({key}, in Dairy) for good");
         let general = "Erase the Knowledge entry for good";
@@ -628,7 +635,7 @@ async fn proposal_erase_approval_names_entry_and_gates_reads() {
         assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
         assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
 
-        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_resolved(&approve(&step_up_state(fixture), &owner, &id).await.unwrap());
         assert_eq!(erase_title(&fixture.state, &owner, &id).await, visible);
         assert_eq!(erase_title(&denied, &owner, &id).await, general);
         index_feed(fixture, 2, |record| record.id == request_id).await;
@@ -669,7 +676,7 @@ async fn approved_version_erase_keeps_recorded_receipt_title() {
         let expected = format!("Erase v2 of Milk ({}, in Dairy) for good", entry.key);
         assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
 
-        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_resolved(&approve(&step_up_state(fixture), &owner, &id).await.unwrap());
         assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
         move_entry_to(fixture, &owner, &entry.id, "Pantry/Oat milk").await;
         assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
@@ -860,14 +867,16 @@ async fn approve_request_withdraws_change_already_made() {
 async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
-    let person = browser(&fixture.person);
+    let state = step_up_state(fixture);
+    let person = browser_session(&fixture.person);
+    create_approval_step_up(&state, &person, &id).await?;
     let changes = SpaceChanges::new(Some("Crew".into()), None, None, None, None)?;
     fixture
         .state
         .run_write(async |w| change_space(w, &person, SPACE, changes).await)
         .await?;
 
-    let outcome = approve(&fixture.state, &person, &id).await?;
+    let outcome = approve(&state, &person, &id).await?;
     let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
         panic!("{outcome:?}");
     };
@@ -899,7 +908,7 @@ async fn refuses_new_setting(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |w| change_space(w, &person, SPACE, changes).await)
         .await?;
 
-    let error = approve_as_read(&fixture.state, &person, (&id, preview))
+    let error = approve_as_read(&step_up_state(fixture), &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -917,16 +926,17 @@ async fn approve_request_is_refused_when_erasure_takes_more_than_read() {
 
 async fn refuses_new_version(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let state = step_up_state(fixture);
+    let owner = &fixture.person;
+    let entry = create_entry(&state, owner, "Guide", "Summary", "Private text").await?;
     let arguments = json!({"entry":entry.id,"name":"Guide"});
     let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
     let id = asked.request.details.id;
     let person = browser(owner);
-    let preview = read_preview(state, &person, &id).await;
+    let preview = read_preview(&state, &person, &id).await;
     publish(fixture, &entry.id, (1, "More text")).await?;
 
-    let error = approve_as_read(state, &person, (&id, preview))
+    let error = approve_as_read(&state, &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -942,17 +952,18 @@ async fn approve_request_erases_version_when_another_was_published_since_read() 
 
 async fn erases_read_version(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let state = step_up_state(fixture);
+    let owner = &fixture.person;
+    let entry = create_entry(&state, owner, "Guide", "Summary", "Private text").await?;
     publish(fixture, &entry.id, (1, "More text")).await?;
     let arguments = json!({"entry":entry.id,"name":"Guide","version":1});
     let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
     let id = asked.request.details.id;
     let person = browser(owner);
-    let preview = read_preview(state, &person, &id).await;
+    let preview = read_preview(&state, &person, &id).await;
     publish(fixture, &entry.id, (2, "Latest text")).await?;
 
-    assert_resolved(&approve_as_read(state, &person, (&id, preview)).await?);
+    assert_resolved(&approve_as_read(&state, &person, (&id, preview)).await?);
     Ok(())
 }
 
@@ -977,22 +988,23 @@ async fn approve_request_is_refused_when_the_entry_to_erase_was_renamed_since_re
 
 async fn refuses_renamed_entry(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let (state, owner) = (&fixture.state, &fixture.person);
-    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let state = step_up_state(fixture);
+    let owner = &fixture.person;
+    let entry = create_entry(&state, owner, "Guide", "Summary", "Private text").await?;
     let arguments = json!({"entry":entry.id,"name":"Guide"});
     let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
     let id = asked.request.details.id;
     let person = browser(owner);
-    let preview = read_preview(state, &person, &id).await;
+    let preview = read_preview(&state, &person, &id).await;
     rename_entry(fixture, &entry.id, "Handbook").await?;
 
-    let error = approve_as_read(state, &person, (&id, preview))
+    let error = approve_as_read(&state, &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
     assert!(error.to_string().contains("Erases: Handbook"), "{error}");
-    let preview = read_preview(state, &person, &id).await;
-    assert_resolved(&approve_as_read(state, &person, (&id, preview)).await?);
+    let preview = read_preview(&state, &person, &id).await;
+    assert_resolved(&approve_as_read(&state, &person, (&id, preview)).await?);
     Ok(())
 }
 
@@ -1009,10 +1021,13 @@ async fn refuses_unreadable_entry(fixture: &Fixture) -> anyhow::Result<()> {
         target: entry.id.clone(),
         agent_only: false,
     });
-    let denied = fixture.state_with(Gates {
-        caller_policy: Some(policy),
-        ..Gates::default()
-    });
+    let denied = step_up_state_with(
+        fixture,
+        Gates {
+            caller_policy: Some(policy),
+            ..Gates::default()
+        },
+    );
     let person = browser(&fixture.person);
     let read = read_preview(&denied, &person, &id).await;
     rename_entry(fixture, &entry.id, "Cream").await?;
@@ -1054,7 +1069,7 @@ async fn refuses_no_preview(fixture: &Fixture) -> anyhow::Result<()> {
     let id = asked.request.details.id;
     let person = browser(&fixture.person);
 
-    let error = approve_as_read(&fixture.state, &person, (&id, None))
+    let error = approve_as_read(&step_up_state(fixture), &person, (&id, None))
         .await
         .unwrap_err();
     let field = match &error {
@@ -1081,7 +1096,7 @@ async fn refuses_new_work(fixture: &Fixture) -> anyhow::Result<()> {
     let preview = read_preview(&fixture.state, &person, &id).await;
     fixture.task("Draft the release note").await;
 
-    let error = approve_as_read(&fixture.state, &person, (&id, preview))
+    let error = approve_as_read(&step_up_state(fixture), &person, (&id, preview))
         .await
         .unwrap_err();
     assert_eq!(error.code(), "request.preview_changed");
@@ -1118,7 +1133,7 @@ async fn archives_less(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), cancel).await)
         .await?;
 
-    assert_resolved(&approve_as_read(&fixture.state, &person, (&id, preview)).await?);
+    assert_resolved(&approve_as_read(&step_up_state(fixture), &person, (&id, preview)).await?);
     Ok(())
 }
 
@@ -1276,6 +1291,56 @@ async fn ask_change(
     Ok(asked.request.details.id)
 }
 
+pub(crate) fn step_up_state(fixture: &Fixture) -> LibraryState {
+    step_up_state_with(fixture, Gates::default())
+}
+
+pub(crate) fn step_up_state_with(fixture: &Fixture, mut gates: Gates) -> LibraryState {
+    gates.decision_pages = DecisionPages {
+        step_up: true,
+        ..gates.decision_pages
+    };
+    if gates.personal_context_erasure.is_none() {
+        gates.personal_context_erasure = Some(fixture.personal_context_erasure.clone());
+    }
+    fixture.state_with(gates)
+}
+
+pub(crate) fn browser_session(caller: &Caller) -> Caller {
+    if caller.channel == Some(ActorChannel::Web) && caller.person_sign_in_id.is_some() {
+        caller.clone()
+    } else {
+        Caller {
+            channel: Some(ActorChannel::Web),
+            person_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..caller.clone()
+        }
+    }
+}
+
+pub(crate) async fn create_approval_step_up(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Result<(), PersonRequestError> {
+    let request_id = Uuid::parse_str(id).map_err(|_| PersonRequestError::NotFound)?;
+    state
+        .run_write(async |write| {
+            create_step_up(
+                write,
+                caller,
+                CreateStepUpInput::builder()
+                    .request_id(request_id)
+                    .goal_id(None)
+                    .target(StepUpTarget::Approval)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
 pub(crate) async fn approve(
     state: &LibraryState,
     caller: &Caller,
@@ -1286,17 +1351,28 @@ pub(crate) async fn approve(
 }
 
 /// Approves as a page that read `preview` earlier would.
-pub(super) async fn approve_as_read(
+pub(crate) async fn approve_as_read(
     state: &LibraryState,
     caller: &Caller,
     (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let caller = if caller.channel == Some(ActorChannel::Web) && caller.person_sign_in_id.is_none() {
+        Caller {
+            person_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..caller.clone()
+        }
+    } else {
+        caller.clone()
+    };
+    if caller.channel == Some(ActorChannel::Web) && state.settings().decision_pages.step_up {
+        let _ = create_approval_step_up(state, &caller, id).await;
+    }
     let input = RequestApproval {
         preview,
         ..RequestApproval::default()
     };
     state
-        .run_write(async |write| approve_request_in_namespace(write, caller, id, input).await)
+        .run_write(async |write| approve_request_in_namespace(write, &caller, id, input).await)
         .await
 }
 
@@ -1407,10 +1483,13 @@ async fn join_code(fixture: &Fixture) -> anyhow::Result<String> {
 }
 
 fn limited(fixture: &Fixture) -> LibraryState {
-    fixture.state_with(Gates {
-        entitlements: Some(Arc::new(OneMore::PrivateSpace)),
-        ..Gates::default()
-    })
+    step_up_state_with(
+        fixture,
+        Gates {
+            entitlements: Some(Arc::new(OneMore::PrivateSpace)),
+            ..Gates::default()
+        },
+    )
 }
 
 #[tokio::test]
@@ -1437,7 +1516,7 @@ async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
             .await
             .unwrap();
 
-        let error = approve_as_read(&f.state, &person, (&id, preview))
+        let error = approve_as_read(&step_up_state(f), &person, (&id, preview))
             .await
             .unwrap_err();
 
@@ -1465,7 +1544,9 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             ],
         )
         .await;
-        let person = browser(&f.person);
+        let person = browser_session(&f.person);
+        let state = step_up_state(f);
+        create_approval_step_up(&state, &person, &second).await.unwrap();
         let preview = read_preview(&f.state, &person, &first).await;
         let other_preview = read_preview(&f.state, &person, &third).await;
         check_in_with_result(f, &task).await;
@@ -1477,7 +1558,7 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             .await
             .unwrap();
         assert!(matches!(read, lorebay_core::FileDetailBody::Live(_)));
-        let approved = approve_as_read(&f.state, &person, (&first, preview)).await;
+        let approved = approve_as_read(&state, &person, (&first, preview)).await;
         assert_resolved(&approved.unwrap());
         let read = lorebay_core::read_space_file_detail(&f.state, &f.person, at, None)
             .await
@@ -1487,7 +1568,7 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
         };
         assert_eq!(gone.tombstone_values["reason"], "Outdated");
         assert_eq!(gone.tombstone_values["by"], "alice");
-        let outcome = approve(&f.state, &person, &second).await.unwrap();
+        let outcome = approve(&state, &person, &second).await.unwrap();
         assert!(matches!(outcome, ApproveRequestOutcome::Withdrawn(_)));
         let withdrawn = request(f, &second).await.unwrap();
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
@@ -1496,7 +1577,7 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             Some("file.version_deleted")
         );
         finish_with_deliverables(f, &task).await;
-        let refused = approve_as_read(&f.state, &person, (&third, other_preview)).await;
+        let refused = approve_as_read(&state, &person, (&third, other_preview)).await;
         assert_eq!(refused.unwrap_err().code(), "request.preview_changed");
     })
     .await;
@@ -1509,9 +1590,10 @@ async fn knowledge_erasure_approval_withdraws_when_scope_expands() {
 }
 
 async fn withdraws_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
-    let (asked, target) = expanded_erasure(f).await?;
-    let owner = browser(&f.person);
-    let outcome = approve(&f.state, &owner, &asked.request.details.id).await?;
+    let owner = browser_session(&f.person);
+    let state = step_up_state(f);
+    let (asked, target) = expanded_erasure(f, Some((&state, &owner))).await?;
+    let outcome = approve(&state, &owner, &asked.request.details.id).await?;
     let ApproveRequestOutcome::Withdrawn(withdrawn) = outcome else {
         panic!("{outcome:?}");
     };
@@ -1535,7 +1617,7 @@ async fn withdraws_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
         words.to_string().contains("only remaining version"),
         "{words}"
     );
-    assert_resolved(&approve(&f.state, &owner, &fresh.request.details.id).await?);
+    assert_resolved(&approve(&state, &owner, &fresh.request.details.id).await?);
     assert!(matches!(
         lorebay_core::read_knowledge_entry(&f.state, &owner, SPACE, target).await,
         Err(lorebay_core::KnowledgeError::NotFound)
@@ -1550,7 +1632,7 @@ async fn knowledge_erasure_approval_read_withdraws_expanded_scope() {
 }
 
 async fn reads_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
-    let (asked, _) = expanded_erasure(f).await?;
+    let (asked, _) = expanded_erasure(f, None).await?;
     let read = request(f, &asked.request.details.id).await?;
     assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(
@@ -1562,6 +1644,7 @@ async fn reads_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
 
 async fn expanded_erasure(
     f: &Fixture,
+    step_up: Option<(&LibraryState, &Caller)>,
 ) -> anyhow::Result<(AskedRequest, lorebay_core::KnowledgeTarget)> {
     f.space().await;
     let entry = create_entry(&f.state, &f.person, "Guide", "Summary", "First").await?;
@@ -1591,6 +1674,9 @@ async fn expanded_erasure(
         json!({"entry":entry.id,"name":"Guide","version":2}),
     )
     .await?;
+    if let Some((state, caller)) = step_up {
+        create_approval_step_up(state, caller, &asked.request.details.id).await?;
+    }
     f.state
         .run_write(async |w| {
             lorebay_core::erase_knowledge(

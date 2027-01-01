@@ -5,7 +5,7 @@ use lorebay_core::{
     AgentFileError, Caller, FileAt, FileDetailBody, FileTrimStart, FileVersionDeletion,
     GoalVerdict, LibraryState, NewFinding, PageOptions, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
-    WriteOperation, add_finding, add_pin, approve_request_in_namespace, ask_control_operation,
+    WriteOperation, add_finding, add_pin, ask_control_operation,
     claim_file_trim, delete_file_version, list_person_requests, plan_file_trim, pursue_goal,
     read_space_file_detail, set_goal, start_file_trim, step_file_trim,
 };
@@ -20,10 +20,12 @@ use crate::goals::input as goal_input;
 use crate::helpers::{
     Fixture, Gates, Pause, Records, SPACE, browser, change_space_member_role, with_blob_stores,
 };
+use crate::person_requests::control_changes::approve_as_read;
 use crate::task_claims::StepClock;
 
 fn state(f: &Fixture, mut gates: Gates) -> LibraryState {
     gates.surfaces.push(TRIM_SURFACE);
+    gates.decision_pages.step_up = true;
     gates.personal_context_erasure = Some(f.personal_context_erasure.clone());
     f.state_with(gates)
 }
@@ -282,7 +284,9 @@ async fn agent_trim_approval_keeps_lead_plan() {
         let asked = state.run_write(async |write| ask_control_operation(write, &f.agent, Some(SPACE), input.clone()).await).await.unwrap();
         let request = &asked.request.details.id;
         let later = versions(store, "later.bin", 2).await;
-        state.run_write(async |write| approve_request_in_namespace(write, &browser(&caller), request, Default::default()).await).await.unwrap();
+        approve_as_read(&state, &browser(&caller), (request, None))
+            .await
+            .unwrap();
         let mut claim = claim_file_trim(&state).await.unwrap().unwrap();
         while step_file_trim(&state, &mut claim).await.unwrap() {}
         let deletions: Vec<_> = records.lock().unwrap().iter().flatten().filter(|record| record.operation == WriteOperation::DeleteFile).cloned().collect();
@@ -448,17 +452,8 @@ async fn pending_trim_approval_lists_while_another_trim_runs() {
         assert_eq!(listed.items[0].id, asked.request.details.id);
         assert!(listed.items[0].already_holds.is_none());
 
-        let approval = state
-            .run_write(async |write| {
-                approve_request_in_namespace(
-                    write,
-                    &browser(&caller),
-                    &asked.request.details.id,
-                    Default::default(),
-                )
-                .await
-            })
-            .await;
+        let approval =
+            approve_as_read(&state, &browser(&caller), (&asked.request.details.id, None)).await;
         assert!(matches!(
             approval,
             Err(PersonRequestError::AgentFile(

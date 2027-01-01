@@ -879,9 +879,10 @@ fn step_up_approval_link(
     settings: &LibrarySettings,
     row: &space_person_request::Model,
 ) -> Option<String> {
-    (settings.decision_pages.step_up && super::step_ups::approval_requires_step_up(row))
-        .then(|| request_short_link(settings, &row.link_token))
-        .flatten()
+    (settings.decision_pages.step_up
+        && super::step_ups::approval_requires_step_up(settings, row))
+    .then(|| request_short_link(settings, &row.link_token))
+    .flatten()
 }
 
 /// The page where this request's person approves it; none where this server shows no such page.

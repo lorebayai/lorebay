@@ -70,7 +70,7 @@ function scopeOf(model: RequestStepUpModel): RuleStepUpScope {
   return {
     token: model.token,
     namespaceId: model.namespaceId,
-    spaceId: model.spaceId,
+    ...(model.spaceId ? { spaceId: model.spaceId } : {}),
     requestId: model.requestId,
   };
 }
@@ -404,6 +404,9 @@ export function RequestStepUpClient({
                       token: attempt.token,
                       viewerId: attempt.viewerId,
                       version: attempt.version,
+                      ...(attempt.preview !== undefined
+                        ? { preview: attempt.preview }
+                        : {}),
                       stepUpKey: attempt.key,
                       approveKey: attempt.approveKey,
                       ...(password ? { password } : {}),
@@ -455,8 +458,13 @@ export function RequestStepUpClient({
     const outcome = result.value;
     switch (outcome.kind) {
       case "sign_in": {
-        // A sign-in that came back and was not enough never leaves again by itself.
-        if (resumed) {
+        // A sign-in that came back leaves again only after step-up passes and the decision itself asks.
+        const allowSecondSignIn =
+          resumed &&
+          attempt.action === "approveApproval" &&
+          attempt.stage === "step_up" &&
+          outcome.stage === "decision";
+        if (resumed && !allowSecondSignIn) {
           updateCard(changeId, () => initialCardState);
           setSignInNotice("cant_approve");
           return;
@@ -468,6 +476,9 @@ export function RequestStepUpClient({
           key: outcome.key,
           sent: false,
           made: Date.now(),
+          ...(attempt.action === "approveApproval"
+            ? { stage: outcome.stage }
+            : {}),
         };
         if (saveResume(held)) {
           window.location.assign(
@@ -495,6 +506,11 @@ export function RequestStepUpClient({
           password: "",
           pending: false,
           refusal: undefined,
+          ...(resumed &&
+          attempt.action === "approveApproval" &&
+          attempt.stage === "decision"
+            ? { approveKey: attempt.approveKey }
+            : {}),
         }));
         return;
       case "refused":
@@ -882,7 +898,7 @@ export function RequestStepUpClient({
       model.approveVersion === undefined
     )
       return;
-    const approveKey = newIdempotencyKey();
+    const approveKey = card.approveKey ?? newIdempotencyKey();
     takeRuleStepUpResumes(scopeOf(model));
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
@@ -896,6 +912,9 @@ export function RequestStepUpClient({
         ...scopeOf(model),
         action: "approveApproval",
         version: model.approveVersion,
+        ...(model.approvePreview !== undefined
+          ? { preview: model.approvePreview }
+          : {}),
         key: newIdempotencyKey(),
         approveKey,
         viewerId,
@@ -1069,13 +1088,15 @@ export function RequestStepUpClient({
 
   return (
     <>
-      <Opening
-        namespace={model.namespaceId}
-        space={model.spaceId}
-        object={{ kind: "request", id: model.requestId }}
-        base={webBase}
-        released={released}
-      />
+      {model.spaceId && (
+        <Opening
+          namespace={model.namespaceId}
+          space={model.spaceId}
+          object={{ kind: "request", id: model.requestId }}
+          base={webBase}
+          released={released}
+        />
+      )}
       {model.waitsOnReader && (
         <OpenedSignal
           namespace={model.namespaceId}
