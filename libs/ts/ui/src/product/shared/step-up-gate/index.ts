@@ -10,3 +10,4 @@ export {
   type StepUpDecisionLabels,
   type StepUpDecisionProps,
 } from "./step-up-decision";
+export { PasswordStep, type PasswordStepProps } from "./password-step";

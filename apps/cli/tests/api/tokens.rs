@@ -70,6 +70,21 @@ async fn token_commands_and_status_name_the_namespace_without_saving_the_secret(
         fs::read(server.home().join(CREDENTIALS_FILE)).unwrap(),
         saved
     );
+    let shown = with_token(&server, &token, &["profile", "show"]).await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains(&server.username));
+    let before = with_token(&server, &token, &["profile", "show", "--json"]).await;
+    assert_success(&before);
+    let refused = with_token(
+        &server,
+        &token,
+        &["profile", "change", "--name", "Changed", "--json"],
+    )
+    .await;
+    assert_json_error(&refused, 1, "token.control");
+    let after = with_token(&server, &token, &["profile", "show", "--json"]).await;
+    assert_success(&after);
+    assert_eq!(body(&after), body(&before));
     let ended = server
         .run(&["token", "revoke", "weekly-report", "--json"])
         .await;

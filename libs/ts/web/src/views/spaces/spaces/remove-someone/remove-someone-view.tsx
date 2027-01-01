@@ -40,6 +40,7 @@ import type {
   RosterAgent,
   RosterPerson,
 } from "../members/members-model";
+import { PreviewChangedNotice } from "./preview-changed-notice";
 import css from "./remove-someone-view.module.css";
 
 type Recipient = Pick<
@@ -66,6 +67,8 @@ export interface RemovalData {
   requestOverride?: MemberHandoff;
   serverLines?: readonly string[];
   refusal?: string;
+  confirmation?: string;
+  changed?: boolean;
 }
 export interface RemoveSomeoneViewProps {
   presence: ConfirmationPresence;
@@ -612,6 +615,10 @@ export function RemoveSomeoneView({
         )}
       </Notice>
     ) : undefined;
+  const changedNotice =
+    data.changed && !confirmPending && !previewBlocked ? (
+      <PreviewChangedNotice />
+    ) : undefined;
   const errorNotice =
     confirmError && !confirmPending ? (
       <Notice role="alert" tone="danger" variant="tinted">
@@ -638,8 +645,9 @@ export function RemoveSomeoneView({
         ) : undefined
       }
       notice={
-        errorNotice || previewNotice ? (
+        errorNotice || previewNotice || changedNotice ? (
           <>
+            {changedNotice}
             {previewNotice}
             {errorNotice}
           </>

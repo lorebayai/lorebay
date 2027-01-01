@@ -6,6 +6,7 @@ import type { SpaceAdders } from "../../api/space-settings";
 import type {
   SpaceMemberAgent,
   SpaceMemberGroup,
+  ShownPreview,
   SpaceMemberPreview,
   SpaceMemberRole,
   SpaceRequestSummary,
@@ -765,7 +766,7 @@ export function candidates(people: readonly Person[]): AddPersonCandidate[] {
 
 export function buildRemovalData(
   t: Translate,
-  preview: SpaceMemberPreview,
+  preview: SpaceMemberPreview & ShownPreview,
   person: RosterPerson,
 ): RemovalData {
   const agents = preview.agents.map((item) => {
@@ -810,6 +811,8 @@ export function buildRemovalData(
   return {
     agents,
     goals,
+    confirmation: preview.confirmation,
+    changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
   };
@@ -817,7 +820,7 @@ export function buildRemovalData(
 
 export function buildLeaveData(
   t: Translate,
-  preview: SpaceMemberPreview,
+  preview: SpaceMemberPreview & ShownPreview,
   person: RosterPerson,
   rows: readonly RosterPerson[],
   requestsCopy: {
@@ -893,6 +896,8 @@ export function buildLeaveData(
   return {
     agents,
     goals,
+    confirmation: preview.confirmation,
+    changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
     ...(requestOverride ? { requestOverride } : {}),

@@ -192,6 +192,7 @@ export const changeMember = endpoint({
   input: memberScope.extend({
     role: spaceRole,
     confirm: z.boolean().optional(),
+    confirmation: z.string().optional(),
     sponsor: z.string().optional(),
   }),
   answer: memberWriteAnswer,
@@ -204,6 +205,7 @@ export const leaveSpace = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/leave",
   input: scope.extend({
     confirm: z.boolean(),
+    confirmation: z.string().optional(),
     goals: z.record(z.string(), z.string()).optional(),
     requests: z.string().optional(),
   }),
@@ -258,6 +260,14 @@ export type SpaceMemberPreviewRequests = z.output<
   typeof spaceMemberPreviewRequests
 >;
 
+/** What a sheet keeps of a preview beside its facts. */
+export type ShownPreview = {
+  /** Sent back unchanged with the confirming call. */
+  confirmation?: string;
+  /** The facts grew after the sheet opened. */
+  changed?: boolean;
+};
+
 export type SpaceMemberPreview = {
   lines: string[];
   goals: SpaceMemberPreviewGoal[];
@@ -296,6 +306,7 @@ export const removeMember = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
   input: memberScope.extend({
     confirm: z.boolean(),
+    confirmation: z.string().optional(),
   }),
   answer: z.object({
     outcome: writeOutcome,

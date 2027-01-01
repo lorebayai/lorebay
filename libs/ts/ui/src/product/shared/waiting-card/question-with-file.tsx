@@ -1,0 +1,19 @@
+import type { ReactNode } from "react";
+import { QuestionSheet, type QuestionSheetProps } from "./question-sheet";
+import styles from "./question-sheet.module.css";
+
+export interface QuestionWithFileProps {
+  file: ReactNode;
+  question: Omit<QuestionSheetProps, "face" | "slim">;
+}
+
+export function QuestionWithFile({ file, question }: QuestionWithFileProps) {
+  return (
+    <div className={styles.fileLayout}>
+      <div className={styles.fileColumns}>
+        <div className={styles.file}>{file}</div>
+        <QuestionSheet {...question} />
+      </div>
+    </div>
+  );
+}

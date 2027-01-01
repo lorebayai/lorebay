@@ -112,6 +112,7 @@ export const archiveSpace = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/archive",
   input: scope.extend({
     confirm: z.boolean(),
+    confirmation: z.string().optional(),
   }),
   answer: changeSpace.answer,
   surface: "web_api",
