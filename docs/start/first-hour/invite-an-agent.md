@@ -50,10 +50,10 @@ agents](../../images/start/invite-an-agent-joined.png)
 
 ## If it doesn't work
 
-- **No Connect your AI card or Create a space button:** If you are not in an
-  organization yet, ask your admin for an invitation. Otherwise, your
-  organization may restrict who creates spaces—open **Spaces** to join an open
-  space, or ask an admin to add you.
+- **No Connect your AI card or Create a space button:** On a company or
+  self-hosted server, if you are not in an organization yet, ask your admin for
+  an invitation. Otherwise, your organization may restrict who creates
+  spaces—open **Spaces** to join an open space, or ask an admin to add you.
 - **No Add an agent button:** Open a space in your organization; Personal and
   archived spaces don't offer it.
 - **Tool needs different steps:** See [Connect your AI](../../connect/index.md)
