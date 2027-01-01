@@ -1,6 +1,7 @@
 """Run a CI test part's integration tasks as one `cargo test` per group of packages sharing features.
 
-usage: python3 -B .moon/integration-batch.py <integration|integration-postgres> <part|all> [--affected] [--check|--no-run]
+usage: python3 -B .moon/integration-batch.py <integration|integration-postgres> <part|all> [--affected] [--check|--no-run|--prebuilt]
+       python3 -B .moon/integration-batch.py pack [--integration] [--postgres] [--renderer]
 """
 
 import json
@@ -14,15 +15,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 JOBS_FILE = ROOT / ".moon/ci-jobs.toml"
+MANIFEST_DIR = ROOT / "target/rust-tests"
+ARCHIVE_PATH = ROOT / "target/rust-tests.tar.zst"
 TASKS = ("integration", "integration-postgres")
 TEST_ARGS = ["test", "--test", "api", "--locked"]
 ENV_KEYS = {"CARGO_TERM_COLOR", "LOREBAY_TEST_DATABASE", "RUST_TEST_THREADS"}
 TREE_LINE = re.compile(r"^(\S+) v\S+ \(.*\) \[(.*)\]$")
 
 
+def moon_env():
+    env = dict(os.environ)
+    # `moon run` exports its embedded proto crate version as PROTO_VERSION, breaking proto shims for `moon`.
+    env.pop("PROTO_VERSION", None)
+    return env
+
+
 def output(command):
     # moon query waits on a non-terminal stdin for changed files; an empty one makes it ask git.
-    result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    result = subprocess.run(command, cwd=ROOT, env=moon_env(), stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if result.returncode:
         sys.exit(f"{' '.join(command)}: {result.stderr.strip()}")
     return result.stdout
@@ -193,8 +203,29 @@ def dependencies(group):
     return sorted(t for t in targets if not (t.endswith(":build") and t.split(":")[0] in projects))
 
 
-def list_tests(command, env, folders, excluded):
-    result = subprocess.run([*command, "--", "--list", "--format", "terse"], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
+@cache
+def all_tasks_by_target():
+    tasks = json.loads(output(["moon", "query", "tasks"]))["tasks"]
+    return {task["target"]: task for project_tasks in tasks.values() for task in project_tasks.values()}
+
+
+def split_dependencies(group):
+    by_target = all_tasks_by_target()
+    cargo_deps, other_deps = [], []
+    for target in dependencies(group):
+        dep_task = by_target.get(target)
+        if dep_task is None:
+            sys.exit(f"{target}: unknown moon dependency")
+        if dep_task.get("command") == "cargo":
+            cargo_deps.append(target)
+        else:
+            other_deps.append(target)
+    return cargo_deps, other_deps
+
+
+def list_tests(command, env, cwd, folders, excluded, prebuilt=False):
+    list_cmd = [*command, "--list", "--format", "terse"] if prebuilt else [*command, "--", "--list", "--format", "terse"]
+    result = subprocess.run(list_cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True)
     if result.returncode:
         sys.exit(result.returncode)
     names = [line[:-6] for line in result.stdout.splitlines() if line.endswith(": test")]
@@ -203,52 +234,256 @@ def list_tests(command, env, folders, excluded):
     return [name for name in names if name.split("::", 1)[0] not in excluded]
 
 
-def run_group(task, part, group, folders, excluded, no_run):
+def cargo_command(group):
     command = ["cargo", *TEST_ARGS, "--no-fail-fast"]
     command += [arg for s in group for arg in ("--package", s["name"])]
     features = sorted(frozenset().union(*(s["features"] for s in group)))
     if features:
         command += ["--features", ",".join(features)]
+    return command
+
+
+def run_group(task, part, group, folders, excluded):
+    command = cargo_command(group)
     env = {**os.environ, **environment(group)}
-    if no_run:
-        command.append("--no-run")
-    else:
-        deps = dependencies(group)
-        if deps and subprocess.run(["moon", "run", *deps], cwd=ROOT).returncode:
-            return False
-        if folders is not None or excluded:
-            selected = list_tests(command, env, folders, excluded)
-            if not selected:
-                sys.exit(f"{task} ({part}): no tests matched")
-            command += ["--", "--exact", *selected]
+    deps = dependencies(group)
+    if deps and subprocess.run(["moon", "run", *deps], cwd=ROOT, env=moon_env()).returncode:
+        return False
+    if folders is not None or excluded:
+        selected = list_tests(command, env, ROOT, folders, excluded)
+        if not selected:
+            sys.exit(f"{task} ({part}): no tests matched")
+        command += ["--", "--exact", *selected]
     print(f"{task} ({part}): {' '.join(command)}", flush=True)
     return subprocess.run(command, cwd=ROOT, env=env).returncode == 0
 
 
+def build_group(task, part, group):
+    command = [*cargo_command(group), "--no-run", "--message-format=json-render-diagnostics"]
+    env = {**os.environ, **environment(group)}
+    print(f"{task} ({part}): {' '.join(command)}", flush=True)
+    result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        return False, [], {}
+    project_by_manifest = {(ROOT / s["project"] / "Cargo.toml").resolve(): s for s in group}
+    executables, tests_by_project = [], {}
+    for line in result.stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact" or not message.get("executable"):
+            continue
+        rel = Path(message["executable"]).resolve().relative_to(ROOT).as_posix()
+        if rel not in executables:
+            executables.append(rel)
+        target = message.get("target") or {}
+        manifest = Path(message["manifest_path"]).resolve()
+        if target.get("kind") == ["test"] and target.get("name") == "api" and manifest in project_by_manifest:
+            item = project_by_manifest[manifest]
+            tests_by_project[item["project"]] = {
+                "package": item["name"],
+                "executable": rel,
+                "cwd": item["project"],
+            }
+    for item in group:
+        if item["project"] not in tests_by_project:
+            sys.exit(f"{task} ({part}): missing api test executable for {item['name']}")
+    return True, executables, tests_by_project
+
+
+def run_cargo_deps(task, cargo_deps, produced_executables):
+    by_target = all_tasks_by_target()
+    passed = True
+    for dep in dict.fromkeys(cargo_deps):
+        dep_task = by_target[dep]
+        raw_outputs = dep_task.get("outputs") or []
+        dep_outputs = sorted((dep_task.get("outputFiles") or {}).keys())
+        if not raw_outputs or not dep_outputs or len(dep_outputs) != len(raw_outputs):
+            sys.exit(f"{dep}: cargo dependency must declare file outputs")
+        if all(path in produced_executables for path in dep_outputs):
+            continue
+        print(f"{task}: moon run {dep}", flush=True)
+        if subprocess.run(["moon", "run", dep], cwd=ROOT, env=moon_env()).returncode:
+            passed = False
+            continue
+        for path in dep_outputs:
+            if not (ROOT / path).is_file():
+                sys.exit(f"{dep}: expected output {path} was not created")
+            produced_executables.add(path)
+    return passed
+
+
+def run_no_run(task, part, parts, affected):
+    names = list(parts) if part == "all" else [part]
+    passed, built = True, {}
+    produced_executables, all_cargo_deps, manifest_parts = [], [], {}
+    for name in names:
+        all_tasks = part_tasks(task, parts, name, False)
+        if not all_tasks:
+            if part == "all":
+                continue
+            sys.exit(f"{task} ({name}): no such task")
+        tasks = part_tasks(task, parts, name, True) if affected else all_tasks
+        if not tasks:
+            print(f"{task} ({name}): no affected projects", flush=True)
+        part_groups = []
+        for group in groups([parse(t) for t in tasks]):
+            key = (tuple(s["name"] for s in group), frozenset().union(*(s["features"] for s in group)))
+            if key not in built:
+                ok, executables, tests_by_project = build_group(task, name, group)
+                passed &= ok
+                built[key] = tests_by_project
+                for exe in executables:
+                    if exe not in produced_executables:
+                        produced_executables.append(exe)
+            else:
+                tests_by_project = built[key]
+            cargo_deps, non_cargo_deps = split_dependencies(group)
+            all_cargo_deps.extend(cargo_deps)
+            if tests_by_project:
+                part_groups.append({
+                    "env": environment(group),
+                    "deps": non_cargo_deps,
+                    "tests": [tests_by_project[s["project"]] for s in group],
+                })
+        manifest_parts[name] = {"groups": part_groups}
+    produced_set = set(produced_executables)
+    if passed:
+        passed &= run_cargo_deps(task, all_cargo_deps, produced_set)
+    if not passed:
+        return False
+    files = list(produced_executables)
+    for path in sorted(produced_set):
+        if path not in files:
+            files.append(path)
+    MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
+    manifest = {"root": str(ROOT), "parts": manifest_parts, "files": files}
+    (MANIFEST_DIR / f"{task}.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return True
+
+
+def run_prebuilt(task, part, parts):
+    manifest_path = MANIFEST_DIR / f"{task}.json"
+    if not manifest_path.is_file():
+        sys.exit(f"{task}: missing prebuilt manifest {manifest_path}")
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get("root") != str(ROOT):
+        sys.exit(f"{task}: prebuilt manifest root {manifest.get('root')!r} does not match checkout {str(ROOT)!r}")
+    manifest_parts = manifest.get("parts") or {}
+    if part != "all":
+        if part not in manifest_parts:
+            sys.exit(f"{task} ({part}): no entry in prebuilt manifest {manifest_path}")
+        names = [part]
+    else:
+        names = [name for name in parts if name in manifest_parts]
+    passed = True
+    for name in names:
+        folders = part_folders(parts[name])
+        folders = set(folders) if folders is not None else None
+        excluded = set() if folders is not None else sibling_folders(parts, name)
+        groups_list = manifest_parts[name].get("groups") or []
+        if not groups_list:
+            print(f"{task} ({name}): no affected projects", flush=True)
+            continue
+        for group in groups_list:
+            deps = group.get("deps") or []
+            if deps and subprocess.run(["moon", "run", *deps], cwd=ROOT, env=moon_env()).returncode:
+                passed = False
+                continue
+            env = {**os.environ, **(group.get("env") or {}), "LOREBAY_TEST_PREBUILT": "true"}
+            for test in group.get("tests") or []:
+                exe = ROOT / test["executable"]
+                if not exe.is_file():
+                    sys.exit(f"{task} ({name}): missing prebuilt executable {test['executable']}")
+                cwd = ROOT / test["cwd"]
+                command = [str(exe)]
+                if folders is not None or excluded:
+                    selected = list_tests(command, env, cwd, folders, excluded, prebuilt=True)
+                    if not selected:
+                        sys.exit(f"{task} ({name}): no tests matched")
+                    command += ["--exact", *selected]
+                print(f"{task} ({name}): {' '.join(command)}", flush=True)
+                passed &= subprocess.run(command, cwd=cwd, env=env).returncode == 0
+    return passed
+
+
+def pack_artifacts(args):
+    if set(args) - {"--integration", "--postgres", "--renderer"}:
+        sys.exit(__doc__)
+    use_integration = "--integration" in args or os.environ.get("PACK_INTEGRATION") == "true"
+    use_postgres = "--postgres" in args or os.environ.get("PACK_POSTGRES") == "true"
+    use_renderer = "--renderer" in args or os.environ.get("PACK_RENDERER") == "true"
+    selected = [t for flag, t in ((use_integration, "integration"), (use_postgres, "integration-postgres")) if flag]
+    if not selected:
+        sys.exit("pack: at least one of --integration or --postgres is required")
+    paths, seen = [], set()
+
+    def add_path(rel):
+        candidate = Path(rel)
+        if not rel or candidate.is_absolute() or ".." in candidate.parts:
+            sys.exit(f"pack: expected workspace-relative path, got {rel!r}")
+        if not (ROOT / candidate).is_file():
+            sys.exit(f"pack: missing file {rel}")
+        if rel not in seen:
+            seen.add(rel)
+            paths.append(rel)
+
+    for task in selected:
+        manifest_rel = f"target/rust-tests/{task}.json"
+        add_path(manifest_rel)
+        data = json.loads((ROOT / manifest_rel).read_text())
+        for file_rel in data.get("files") or []:
+            add_path(file_rel)
+    if use_renderer:
+        target = os.environ.get("RELEASE_TARGET", "x86_64-unknown-linux-gnu")
+        add_path(f"target/release-archives/{target}/lorebay-renderer/THIRD-PARTY-NOTICES.txt")
+    result = subprocess.run(
+        ["tar", "--zstd", "-cf", str(ARCHIVE_PATH), "-T", "-"],
+        cwd=ROOT,
+        input="\n".join(paths) + "\n",
+        text=True,
+    )
+    sys.exit(result.returncode)
+
+
 def parse_args():
-    if len(sys.argv) < 3 or sys.argv[1] not in TASKS or set(sys.argv[3:]) - {"--affected", "--check", "--no-run"}:
+    if len(sys.argv) < 3 or sys.argv[1] not in TASKS or set(sys.argv[3:]) - {"--affected", "--check", "--no-run", "--prebuilt"}:
         sys.exit(__doc__)
     task, part, flags = sys.argv[1], sys.argv[2], set(sys.argv[3:])
-    if "--check" in flags and ("--no-run" in flags or part == "all"):
+    if len(flags & {"--check", "--no-run", "--prebuilt"}) > 1:
+        sys.exit(__doc__)
+    if "--prebuilt" in flags and "--affected" in flags:
         sys.exit(__doc__)
     return task, part, flags
 
 
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "pack":
+        pack_artifacts(sys.argv[2:])
     task, part, flags = parse_args()
     parts = load_parts()
     if part != "all" and part not in parts:
         sys.exit(f"Unknown part: {part}")
     if "--check" in flags:
-        check_integration_tasks(parts, part)
-        if not part_tasks(task, parts, part, False):
-            sys.exit(f"{task} ({part}): no such task")
-        affected = bool(part_tasks(task, parts, part, "--affected" in flags))
+        check_integration_tasks(parts, None if part == "all" else part)
+        names = list(parts) if part == "all" else [part]
+        affected = False
+        for name in names:
+            if not part_tasks(task, parts, name, False):
+                if part == "all":
+                    continue
+                sys.exit(f"{task} ({name}): no such task")
+            if part_tasks(task, parts, name, "--affected" in flags):
+                affected = True
         print(f"affected={'true' if affected else 'false'}")
         return
     check_integration_tasks(parts, None if part == "all" else part)
+    if "--no-run" in flags:
+        sys.exit(0 if run_no_run(task, part, parts, "--affected" in flags) else 1)
+    if "--prebuilt" in flags:
+        sys.exit(0 if run_prebuilt(task, part, parts) else 1)
     names = list(parts) if part == "all" else [part]
-    passed, built = True, set()
+    passed = True
     for name in names:
         all_tasks = part_tasks(task, parts, name, False)
         if not all_tasks:
@@ -262,12 +497,7 @@ def main():
         folders = set(folders) if folders is not None else None
         excluded = set() if folders is not None else sibling_folders(parts, name)
         for group in groups([parse(t) for t in tasks]):
-            if "--no-run" in flags:
-                key = (tuple(s["name"] for s in group), frozenset().union(*(s["features"] for s in group)))
-                if key in built:
-                    continue
-                built.add(key)
-            passed &= run_group(task, name, group, folders, excluded, "--no-run" in flags)
+            passed &= run_group(task, name, group, folders, excluded)
     sys.exit(0 if passed else 1)
 
 

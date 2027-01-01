@@ -37,6 +37,7 @@ tasks:
     args: ["--features", "entity-generation"]
   build-reference-host:
     command: "cargo build --locked --example reference_host --test api"
+    outputs: ["/target/debug/examples/reference_host"]
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"

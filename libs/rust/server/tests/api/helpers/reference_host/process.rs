@@ -201,39 +201,28 @@ pub(crate) fn ensure_example_built() -> Result<PathBuf> {
     static BUILD: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     BUILD
         .get_or_init(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .ancestors()
-                .nth(3)
-                .context("workspace root");
             let build = || -> Result<PathBuf> {
-                let root = root?;
-                ensure!(
-                    BuildCommand::new("cargo")
-                        .args(["build", "--locked", "--offline", "--manifest-path"])
-                        .arg(root.join("Cargo.toml"))
-                        .args(["-p", "lorebay-server", "--example", "reference_host"])
-                        .status()?
-                        .success(),
-                    "reference host build failed"
-                );
-                let metadata = BuildCommand::new("cargo")
-                    .args([
-                        "metadata",
-                        "--locked",
-                        "--offline",
-                        "--no-deps",
-                        "--format-version",
-                        "1",
-                        "--manifest-path",
-                    ])
-                    .arg(root.join("Cargo.toml"))
-                    .output()?;
-                ensure!(metadata.status.success(), "reference host metadata failed");
-                let metadata: Value = serde_json::from_slice(&metadata.stdout)?;
-                let target = metadata["target_directory"]
-                    .as_str()
-                    .context("missing Cargo target directory")?;
-                Ok(Path::new(target).join("debug/examples/reference_host"))
+                if env::var_os("LOREBAY_TEST_PREBUILT").is_none_or(|v| v.is_empty() || v == "false")
+                {
+                    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .ancestors()
+                        .nth(3)
+                        .context("workspace root")?;
+                    ensure!(
+                        BuildCommand::new("cargo")
+                            .args(["build", "--locked", "--offline", "--manifest-path"])
+                            .arg(root.join("Cargo.toml"))
+                            .args(["-p", "lorebay-server", "--example", "reference_host"])
+                            .status()?
+                            .success(),
+                        "reference host build failed"
+                    );
+                }
+                let exe = env::current_exe().context("test binary path")?;
+                exe.ancestors()
+                    .map(|dir| dir.join("examples/reference_host"))
+                    .find(|candidate| candidate.is_file())
+                    .context("missing reference_host binary next to test target directory")
             };
             build().map_err(|error| error.to_string())
         })
