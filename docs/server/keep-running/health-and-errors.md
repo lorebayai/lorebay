@@ -169,6 +169,44 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.events.consumer.lag` | ObservableGauge (`s`) | `lorebay-core`, `consumer` | Age of the oldest committed event a log consumer has not applied (`0` when caught up). |
 | `lorebay.events.consumer.parked` | ObservableGauge (`{event}`) | `lorebay-core`, `consumer` | Unapplied parked events per log consumer. |
 
+Metric attributes are limited to the keys in the table above; no metric carries
+tenant, account, person, agent, space, task, or request IDs, tokens, client
+addresses, or URLs.
+
+## Golden signals and alerts
+
+Starter queries and alert thresholds for the metrics above (no bundled vendor
+dashboards or alert files; adapt queries to your OTLP backend):
+
+| Signal | Metric | Starter query or alert |
+| --- | --- | --- |
+| Latency | `http.server.request.duration` | p50/p99 per `http.route`, **filtered to `http.response.status_code` < 500**, so fast failures do not hide slow successes; watch `5xx` latency separately. |
+| Latency | `lorebay.mcp.tool.duration`, `lorebay.db.write.duration` | p99 per `tool` with `outcome` = `ok`; p99 write time per `pool`. |
+| Traffic | `http.server.request.duration` (count), `lorebay.mcp.tool.calls` | Rate per `listener` and `http.route`; rate per `tool`. |
+| Errors | `http.server.request.duration` (count) | Error ratio = `5xx` except `501` over all requests. Multi-window burn-rate against your SLO (example 99.9% over 30 days): page when both 1h and 5m burn faster than 14.4×, or both 6h and 30m faster than 6×; ticket when both 3d and 6h burn faster than 1×. |
+| Errors | `lorebay.mcp.tool.calls`, `lorebay.renderer.renders` | Share of non-`ok` `outcome` in the total. Watch operational failures (`timeout`, `internal_error`; `sandbox_failed`, `no_sandbox`, `source_failed`) apart from caller refusals. |
+| Errors | `lorebay.db.write.errors`, `lorebay.storage.operation.errors` | Error rate per `kind` or `error_kind`, or as a ratio over the count of `lorebay.db.write.duration` or `lorebay.storage.operation.duration`. |
+| Errors | `lorebay.notifications.deliveries.outcomes` | Alert on any `state` = `failed` with `reason` = `expired`; watch sustained `failed` or `retried` rates (`skipped` is normal). |
+| Saturation | `lorebay.http.active_connections`, `http.server.active_requests`, `lorebay.http.admission.rejected` | Connections against `capacity.connections_at_once` per `listener`, requests against `capacity.requests_at_once` per process; any rejection. |
+| Saturation | `lorebay.db.pool.connections`, `lorebay.db.write.begin_wait` | `active` near `capacity.database_connections` with `idle` at `0`; rising p99 begin wait. |
+| Saturation | `lorebay.events.consumer.lag`, `lorebay.events.consumer.parked` | Lag rising over several samples; parked above `0`. |
+| Saturation | `lorebay.jobs.last_success_age` | Several times the job's interval. |
+| Saturation | `lorebay.notifications.deliveries.oldest_pending_age` | Above `60s` for 5 minutes on `lane` = `priority`, or above `3600s` for 15 minutes on `lane` = `standard`. |
+| Saturation | `lorebay.renderer.sandboxes.active` | At `sandbox.max_concurrent` (requests then receive `503 render.busy`). |
+
+### Log-level contract
+
+See [Logs](#logs) for field details, `X-Request-Id` propagation, and filters:
+
+- `ERROR`: an operator must act (a `5xx` other than `501` or `503`, unhandled
+  panics, overdue purge targets).
+- `WARN`: degradation or saturation (`503`, slow requests or MCP tool calls,
+  refused auth or rate limits, MCP tool failures).
+- `INFO`: lifecycle lines (`starting`, `migrations finished`, `stopped`) and the
+  per-request `request finished` summary (`/healthz` and `/readyz` emit no
+  `request finished` line).
+- `DEBUG`: problem refusals (`request refused`).
+
 ## Background jobs
 
 Each job declares a role (`Serve` or `Work`) and a run mode (`ClaimsRows`, or
