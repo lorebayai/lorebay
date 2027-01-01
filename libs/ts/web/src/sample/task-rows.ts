@@ -457,3 +457,22 @@ export const manyTested: Tested[] = [
           : undefined,
   })),
 ];
+
+export const fourteenTestedWithFailure: Tested[] = Array.from(
+  { length: 14 },
+  (_, index): Tested => {
+    const number = index + 1;
+    const failed = number === 12;
+    return {
+      id: `V-${String(number)}`,
+      title: `Help center article ${String(number)} matches the Crew plan sheet`,
+      state: failed ? "failed" : "claimed",
+      who: "Harbor",
+      when: failed ? "failed" : "says it passes",
+      whenKind: failed ? undefined : "claimed_pass",
+      words: failed
+        ? "Article 12 still lists the old user cap."
+        : "Matches the current plan sheet.",
+    };
+  },
+);

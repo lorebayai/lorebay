@@ -66,7 +66,7 @@ export function ChecksFold({
           >
             <span className={css.checksInline}>
               <CheckPipsTrack variant="task" states={ordered} />
-              <span>{summary}</span>
+              <span className={css.checksSummary}>{summary}</span>
             </span>
           </DisclosureTrigger>
           <DisclosurePanel>{children}</DisclosurePanel>
