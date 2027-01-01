@@ -1109,8 +1109,11 @@ async fn quiet_cadence_list(fixture: &Fixture) {
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = quiet_state(fixture, &clock, (60, 2, 2), None);
     let task = new_task(&state, &fixture.agent, "Cadence quiet").await;
-    let (foreign_caller, foreign_task) = seed_foreign_task(fixture, &state).await;
-    add_timed_checkpoints(&state, &foreign_caller, &foreign_task, &clock, &[1; 7]).await;
+    let mut foreign = super::isolation::other_tenant(fixture).await;
+    foreign.agent = fixture.agent.agent.clone();
+    fixture.join_agent(&foreign, SPACE).await;
+    let foreign_task = new_task(&state, &foreign, "Other history").await;
+    add_timed_checkpoints(&state, &foreign, &foreign_task, &clock, &[1; 7]).await;
     add_timed_checkpoints(
         &state,
         &fixture.agent,
@@ -1152,54 +1155,6 @@ async fn quiet_cadence_list(fixture: &Fixture) {
             .flags
             .is_empty()
     );
-}
-
-fn caller_foreign(agent: &Caller) -> Caller {
-    Caller {
-        tenant_id: super::helpers::SECOND_TENANT_ID.into(),
-        ..agent.clone()
-    }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "foreign tenant setup for cadence isolation"
-)]
-async fn seed_foreign_task(
-    fixture: &Fixture,
-    state: &lorebay_core::LibraryState,
-) -> (Caller, CreatedTask) {
-    let foreign = Caller {
-        person_id: uuid::Uuid::now_v7().to_string(),
-        ..caller_foreign(&fixture.agent)
-    };
-    let person = Caller {
-        agent: None,
-        ..foreign.clone()
-    };
-    super::helpers::spawn_tenant(state.clone(), person.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    state
-        .run_write(async |w| {
-            add_person(
-                w,
-                &person.tenant_id,
-                TenantKind::Org,
-                &person.person_id,
-                PersonDetails::new("alice".into(), "Alice".into()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    create_space_as_owner(state, &person, NewSpace::new("Team".into(), None).unwrap())
-        .await
-        .unwrap();
-    fixture.join_agent(&foreign, SPACE).await;
-    let task = new_task(state, &foreign, "Other history").await;
-    (foreign, task)
 }
 
 fn all_task_groups_query() -> lorebay_core::TaskGroupQuery {
