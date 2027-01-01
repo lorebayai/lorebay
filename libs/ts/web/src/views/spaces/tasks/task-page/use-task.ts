@@ -713,6 +713,10 @@ export function useTask(
     setSeenInitialDetailsKey(initialDetailsKey);
     if (initialDetailsKey !== undefined) setDetailsShown(true);
   }
+  const { onDetailsOpenChange } = props;
+  useLayoutEffect(() => {
+    onDetailsOpenChange?.(detailsOpen);
+  }, [detailsOpen, onDetailsOpenChange]);
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;
     if (handledCommentJump.current === commentJump) return;
@@ -1535,7 +1539,6 @@ export function useTask(
 
   function showDetails(open: boolean) {
     setDetailsShown(open);
-    props.onDetailsOpenChange?.(open);
   }
 
   function setDetailsOpen(open: boolean) {

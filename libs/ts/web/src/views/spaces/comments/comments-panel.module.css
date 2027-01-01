@@ -95,6 +95,14 @@
   background: transparent;
 }
 
+.section[data-comments-panel="result"]
+  .resultThread
+  > :global([data-slot="comment-stream"]) {
+  overflow: visible;
+  overscroll-behavior: auto;
+  scrollbar-gutter: auto;
+}
+
 .body {
   display: grid;
   grid-template-rows: minmax(0, 1fr);

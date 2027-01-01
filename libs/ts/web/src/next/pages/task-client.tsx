@@ -5,7 +5,7 @@ import { formats } from "@lorebay/ui/format";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
   useEffect,
@@ -169,6 +169,7 @@ export function TaskClient({
     brand: t("brand"),
   });
   const router = useRouter();
+  const search = useSearchParams();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
   const phone = usePhone();
@@ -219,6 +220,14 @@ export function TaskClient({
     [baseTask, first, goalOverride],
   );
   const finished = task.state === "done";
+  const commentsEnabled =
+    isReleased("comments", scene.navigation.released) &&
+    Boolean(reader) &&
+    task.result_version > 0;
+  const savedResultComment =
+    commentsEnabled && !finished && task.state !== "canceled"
+      ? search.get("comment")
+      : null;
   // Opening a finished task reads its results, which New for you and the Tasks list go by.
   // A result can reach the Inbox after the page opened; its hint rereads `first`.
   useEffect(() => {
@@ -270,6 +279,12 @@ export function TaskClient({
       : tab,
     lastTakeBack,
   );
+  const revealCommentResult = useEffectEvent(() => {
+    if (version === 0) pinVersion(task.result_version);
+  });
+  useEffect(() => {
+    if (savedResultComment) revealCommentResult();
+  }, [savedResultComment, task.task_id]);
   const permissions = scene.navigation.permissions;
   const writable =
     !space.closed && (permissions?.has("write_content") ?? false);
@@ -475,10 +490,7 @@ export function TaskClient({
     initiallyOnline,
   );
   const resultComments = useRecordComments({
-    enabled:
-      isReleased("comments", navigation.released) &&
-      Boolean(reader) &&
-      task.result_version > 0,
+    enabled: commentsEnabled,
     load: finished || task.state === "canceled" || version > 0,
     webBase,
     namespaceId,
