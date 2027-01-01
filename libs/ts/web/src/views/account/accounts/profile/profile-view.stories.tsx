@@ -263,18 +263,13 @@ export const OnlyOwner: Story = {
   play: async () => {
     const [otherMembers, onlyMember] = deletionRefusalSample.orgs;
     const page = within(document.body);
-    await expect(
-      await page.findByRole("link", { name: "Delete organization" }),
-    ).toHaveAttribute("href", `${sampleBases.web}/${onlyMember.slug}/settings`);
-    await expect(
-      page.getByRole("link", { name: "Choose an owner" }),
-    ).toHaveAttribute(
-      "href",
+    const waiting = within(await page.findByRole("alertdialog"));
+    const links = await waiting.findAllByRole("link");
+    await expect(links.map((link) => link.getAttribute("href"))).toEqual([
       `${sampleBases.web}/${otherMembers.slug}/settings/members`,
-    );
-    await expect(
-      page.queryByRole("button", { name: "Delete account" }),
-    ).toBeNull();
+      `${sampleBases.web}/${onlyMember.slug}/settings`,
+    ]);
+    await expect(waiting.getAllByRole("button")).toHaveLength(1);
   },
 };
 export const OnlyOwnerPhone: Story = {
