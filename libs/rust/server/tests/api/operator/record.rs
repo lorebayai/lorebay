@@ -1382,24 +1382,40 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         .as_str()
         .context("alice member id")?;
     let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space, alice_id).await?;
-    t.api(
-        (
-            "POST",
-            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
-        ),
-        json!({"version": 1}),
-        200,
+    let approved = t
+        .api(
+            (
+                "POST",
+                &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
+            ),
+            json!({"version": 1}),
+            200,
+        )
+        .await;
+    let approval = tool(
+        t.public,
+        agent,
+        "ask_approval",
+        json!({"space_id": space, "goal_id": goal_id, "gate": "2", "action": "Ship gate 2"}),
     )
-    .await;
-    t.api(
-        (
-            "PATCH",
-            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/gates"),
-        ),
-        json!({"remove": "1"}),
-        200,
-    )
-    .await;
+    .await?;
+    let approval_req_id = approval["id"]
+        .as_str()
+        .context("approval request id")?
+        .to_owned();
+    let after_remove = t
+        .api(
+            (
+                "PATCH",
+                &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/gates"),
+            ),
+            json!({"remove": "1"}),
+            200,
+        )
+        .await;
+    let version = after_remove["terms"]["version"]
+        .as_i64()
+        .unwrap_or(approved["terms"]["version"].as_i64().unwrap_or(1) + 1);
     Box::pin(t.cli(&goal_id, "gates.1.wording", Some(&goal_id))).await?;
     Box::pin(t.cli(&goal_id, "checks.2.target_name", Some(&goal_id))).await?;
     let text = assert_erased_request(
@@ -1412,5 +1428,40 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         text.contains("Privatefirstgate") && !text.contains("p99 latency"),
         "{text}"
     );
+    assert_approval_gate_kept_pending(t, &goal_id, &approval_req_id, version).await
+}
+
+async fn assert_approval_gate_kept_pending(
+    t: &Test,
+    goal_id: &str,
+    approval_req_id: &str,
+    version: i64,
+) -> Result<()> {
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{approval_req_id}"),
+        "Privatesecondgate",
+    )
+    .await?;
+    t.api(
+        (
+            "PATCH",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}"),
+        ),
+        json!({"version": version, "outcome": "Updated outcome"}),
+        200,
+    )
+    .await;
+    let approval_after = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/requests/{approval_req_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert_eq!(approval_after["status"], "pending", "{approval_after}");
     Ok(())
 }

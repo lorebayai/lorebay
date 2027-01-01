@@ -1,20 +1,22 @@
 use std::env;
 
 use lorebay_core::{
-    CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalHealthValue, HistoryPageInput,
-    LibraryState, NewCheckpoint, NewGoalUpdate, PursuitTarget, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
-    TaskTitle, add_checkpoint, add_goal_update, change_task, erase_record_field, finish_task,
-    get_goal, pursue_goal, read_export_content, read_task_by_id, read_task_history,
-    read_task_outline, resolve_operator_record, set_goal,
+    AskApproval, CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalHealthValue,
+    HistoryPageInput, LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, PursuitTarget,
+    RequestWords, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
+    TaskResultDraft, TaskResultInput, TaskTitle, add_checkpoint, add_goal_update, ask_approval,
+    change_task, erase_record_field, finish_task, get_goal, pursue_goal, read_export_content,
+    read_person_request, read_task_by_id, read_task_history, read_task_outline,
+    resolve_operator_record, set_goal,
 };
-use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use uuid::Uuid;
 
 use super::Snaps;
 use crate::agent_file_stores::support::StoreFixture;
 use crate::exports::{build_export, fresh_state};
+use crate::goals::input as goal_input;
 use crate::helpers::{
     Fixture, Gates, SPACE, admit, append, new_task, target, with_local_blob_stores,
 };
@@ -59,12 +61,88 @@ async fn backup_restore_replays_goal_update_stopped_into_pursuit() {
     with_local_blob_stores(async |store| scenario_goal_update_stopped(store).await).await;
 }
 
+#[tokio::test]
+async fn backup_restore_replays_gate_wording_into_approval_snapshot() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_gate_approval_snapshot(store).await).await;
+}
+
+async fn erase_field(state: &LibraryState, db: &DatabaseConnection, target: &str, field: &str) {
+    let record = resolve_operator_record(db, target).await.unwrap();
+    state
+        .run_write(async |w| {
+            erase_record_field(
+                w,
+                &record,
+                field,
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn scenario_gate_approval_snapshot(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    admit(&h.state, &f.agent, SPACE).await;
+    let mut goal = goal_input();
+    goal.gates = vec![NewGoalGate {
+        wording: "Secret gate wording".into(),
+        person: f.person.person_id.clone(),
+    }];
+    let created = h
+        .state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    let input = AskApproval::builder()
+        .goal("G-1".to_owned())
+        .gate("1".to_owned())
+        .action("Ship release")
+        .build();
+    let asked = h
+        .state
+        .run_write(async |w| ask_approval(w, &f.agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let (between, restored) = snaps.take(&f.database).await;
+    erase_field(
+        &h.state,
+        &f.database,
+        &created.id.to_string(),
+        "gates.1.wording",
+    )
+    .await;
+    assert_eq!(snaps.replay(&between).await, 1);
+    let key = asked.request.details.key.as_deref().unwrap();
+    let req = read_person_request(&restored, &f.person, SPACE, key)
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            req.details.words,
+            Some(RequestWords::Approval(ref words))
+                if words.gate.as_deref().is_some_and(|gate| {
+                    gate.contains("Erased by the server's operator")
+                        && !gate.contains("Secret gate wording")
+                })
+        ),
+        "{:?}",
+        req.details.words
+    );
+}
+
 async fn scenario_goal_update_stopped(store: &StoreFixture) {
     let f = &store.fixture;
     f.space().await;
     let (h, mut snaps) = Snaps::setup(f);
     admit(&h.state, &f.agent, SPACE).await;
-    let goal = crate::goals::input();
+    let goal = goal_input();
     h.state
         .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
         .await
@@ -89,26 +167,12 @@ async fn scenario_goal_update_stopped(store: &StoreFixture) {
         .await
         .unwrap();
     let (between, restored) = snaps.take(&f.database).await;
-    let record = resolve_operator_record(&f.database, &recorded.id.to_string())
-        .await
-        .unwrap();
-    h.state
-        .run_write(async |w| {
-            erase_record_field(
-                w,
-                &record,
-                "stopped",
-                (Uuid::now_v7(), lorebay_types::now_millis()?),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    erase_field(&h.state, &f.database, &recorded.id.to_string(), "stopped").await;
     assert_eq!(snaps.replay(&between).await, 1);
     let read = get_goal(&restored, &f.person, SPACE, "G-1", None)
         .await
         .unwrap();
-    let released = read.goal.released.expect("released pursuit");
+    let released = read.goal.released.unwrap();
     assert!(
         released
             .reason

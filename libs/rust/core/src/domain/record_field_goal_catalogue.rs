@@ -6,7 +6,6 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
     QueryResult, QuerySelect,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -129,22 +128,48 @@ pub(super) fn rewrite_json_target(
     }
 }
 
-fn rewrite_gate_wording(value: Value, gate_id: &str, text: &str) -> Result<Option<Value>> {
-    #[derive(Deserialize, Serialize)]
-    struct StoredGate {
-        id: String,
-        person_id: String,
-        wording: Value,
+fn rewrite_single_gate(gate: &mut Value, gate_id: &str, text: &str) -> Result<bool> {
+    let Some(obj) = gate.as_object_mut() else {
+        return Ok(false);
+    };
+    if obj.get("id").and_then(Value::as_str) != Some(gate_id) {
+        return Ok(false);
     }
-    let mut gates: Vec<StoredGate> = serde_json::from_value(value)?;
-    let Some(gate) = gates.iter_mut().find(|g| g.id == gate_id) else {
+    let Some(wording) = obj.get("wording") else {
+        return Ok(false);
+    };
+    if plain_goal_text(wording)?.is_empty() {
+        return Ok(false);
+    }
+    obj.insert("wording".into(), goal_text_replacement(text));
+    Ok(true)
+}
+
+pub(super) fn rewrite_gate_snapshot(
+    mut value: Value,
+    gate_id: &str,
+    text: &str,
+) -> Result<Option<Value>> {
+    if !rewrite_single_gate(&mut value, gate_id, text)? {
+        return Ok(None);
+    }
+    Ok(Some(value))
+}
+
+fn rewrite_gate_wording(mut value: Value, gate_id: &str, text: &str) -> Result<Option<Value>> {
+    let Some(gates) = value.as_array_mut() else {
         return Ok(None);
     };
-    if plain_goal_text(&gate.wording)?.is_empty() {
+    let Some(gate) = gates
+        .iter_mut()
+        .find(|g| g.get("id").and_then(Value::as_str) == Some(gate_id))
+    else {
+        return Ok(None);
+    };
+    if !rewrite_single_gate(gate, gate_id, text)? {
         return Ok(None);
     }
-    gate.wording = goal_text_replacement(text);
-    Ok(Some(serde_json::to_value(gates)?))
+    Ok(Some(value))
 }
 
 fn rewrite_draft(value: Value, target: &DraftTarget, text: &str) -> Result<Option<Value>> {

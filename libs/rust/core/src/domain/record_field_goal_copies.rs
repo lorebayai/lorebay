@@ -17,7 +17,9 @@ use super::record_field_catalogue::{
     DraftTarget, FieldColumn, FieldRows, FieldTable, JsonTarget, parse_number,
 };
 use super::record_field_copies::rewrite_record_names;
-use super::record_field_goal_catalogue::{goal_pursuit_at, rewrite_json_target};
+use super::record_field_goal_catalogue::{
+    goal_pursuit_at, rewrite_gate_snapshot, rewrite_json_target,
+};
 use crate::entity::{
     agent_arrival, event, indexed_change, space_goal as goal, space_goal_finding as finding,
     space_goal_period as period, space_goal_proposal_version as proposal_version,
@@ -600,13 +602,17 @@ async fn apply_goal_terms_field_copies(
         ) => DraftTarget::GateById(gate_id.clone()),
         _ => return Ok(()),
     };
-    let requests = locked_goal_requests(
-        tx,
-        record.tenant_id,
-        record.db_id,
-        &["goal_proposal", "goal_change"],
-    )
-    .await?;
+    let kinds: &[&str] = if matches!(draft_target, DraftTarget::GateById(_)) {
+        &["goal_proposal", "goal_change", "approval"]
+    } else {
+        &["goal_proposal", "goal_change"]
+    };
+    let locked = locked_goal_requests(tx, record.tenant_id, record.db_id, kinds).await?;
+    let (approvals, requests): (Vec<_>, Vec<_>) =
+        locked.into_iter().partition(|req| req.kind == "approval");
+    if let DraftTarget::GateById(gate_id) = &draft_target {
+        rewrite_approval_gate_snapshots(tx, approvals, gate_id, text).await?;
+    }
     let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
     let latest_versions =
         rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
@@ -639,6 +645,26 @@ async fn apply_goal_terms_field_copies(
             _ => continue,
         }
         save_request_with_folded(tx, req).await?;
+    }
+    Ok(())
+}
+
+async fn rewrite_approval_gate_snapshots(
+    tx: &DatabaseTransaction,
+    requests: Vec<request::Model>,
+    gate_id: &str,
+    text: &str,
+) -> Result<()> {
+    for req in requests {
+        let Some(gate) = req.gate.clone() else {
+            continue;
+        };
+        let Some(next) = rewrite_gate_snapshot(gate, gate_id, text)? else {
+            continue;
+        };
+        let mut active = req.into_active_model();
+        active.gate = Set(Some(next));
+        active.update(tx).await?;
     }
     Ok(())
 }
