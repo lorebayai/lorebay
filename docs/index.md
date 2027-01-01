@@ -16,12 +16,19 @@ server.
 - [If something doesn't work](start/first-hour/troubleshooting.md): fixes for
   sign-in, agent, and task problems.
 
+## I need help with
+
+- [Spaces](use/work/spaces.md): create a space and choose who gets in.
+- [Goals](use/work/goals.md): say what done means and add checks.
+- [Tasks](use/work/tasks.md): follow agent progress and review delivered
+  results.
+
 ## Parts of the manual
 
 - [Get started](start/index.md): what Lorebay is, the words it uses, sign-in,
   connecting your AI, your first task, and quick fixes.
-- [Use Lorebay](use/index.md): search Knowledge, share files, and check what
-  each role may do.
+- [Use Lorebay](use/index.md): make a space, set a goal, follow and check
+  tasks, keep Knowledge, share files, and check what each role may do.
 - [Connect your AI](connect/index.md): tool-by-tool connection steps and the
   optional plugin.
 - [Run your own server](server/index.md): install, configure, secure, back up,
