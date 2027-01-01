@@ -1497,6 +1497,7 @@ Usage: `lorebay member change [OPTIONS] --role <ROLE> <MEMBER>`
 | `--sponsor <SPONSOR>` | No | Username or ID of the agent's sponsor |
 | `--role <ROLE>` | Yes | New space role for the member [possible values: admin, contributor, owner, viewer] |
 | `--yes` | No | Confirm making a person a Viewer without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview when making a member a Viewer |
 
 ### `lorebay member list`
 
@@ -1520,6 +1521,7 @@ Usage: `lorebay member remove [OPTIONS] <USERNAME>`
 | `<USERNAME>` | Yes | Username of the person to remove |
 | `--space <SPACE>` | No | Space to remove the person from |
 | `--yes` | No | Confirm removal without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ## `lorebay namespace`
 
@@ -2008,6 +2010,7 @@ Usage: `lorebay space archive [OPTIONS] <SPACE>`
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space to archive |
 | `--yes` | No | Confirm the archive without a prompt |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space change`
 
@@ -2099,6 +2102,7 @@ Repeatability: `--goal <GOAL=PERSON>` may be repeated.
 | `--goal <GOAL=PERSON>` | No | Goal ID or key and the person ID or username to take it |
 | `--requests <REQUESTS>` | No | Person ID or username to take your open requests |
 | `--yes` | No | Confirm after printing the preview |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space list`
 

@@ -145,7 +145,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
     type Error = ReservedProblemMember;
 
     fn try_from(members: Map<String, Value>) -> Result<Self, Self::Error> {
-        const RESERVED: [&str; 15] = [
+        const RESERVED: [&str; 16] = [
             "type",
             "title",
             "code",
@@ -160,6 +160,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
             "proposal",
             "removed",
             "preview",
+            "confirmation",
             "retiring",
         ];
         for name in RESERVED {
@@ -190,6 +191,8 @@ pub struct Problem {
     pub retry_at: Option<Box<str>>,
     #[builder(default = None)]
     pub preview: Option<Vec<PreviewItem>>,
+    #[builder(default = None)]
+    pub confirmation: Option<String>,
     #[builder(default = None)]
     pub proposal: Option<Value>,
     #[builder(default = None)]
@@ -232,6 +235,10 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub preview: Option<Vec<PreviewDocumentItem>>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub confirmation: Option<String>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -349,6 +356,7 @@ impl Problem {
                 .preview
                 .as_ref()
                 .map(|items| items.iter().map(|item| item.document(locale)).collect()),
+            confirmation: self.confirmation.clone(),
             proposal: self.proposal.clone(),
             removed: self.removed.clone(),
             challenge: self.challenge.clone(),

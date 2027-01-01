@@ -12,7 +12,7 @@ use wiremock::{Mock, ResponseTemplate};
 use crate::helpers::{
     FakeServer, SECOND_USERNAME, Server, WAIT, api, assert_removal, assert_removed,
     assert_space_member, assert_success, assert_task_error, assert_usage, body, create, list_items,
-    output_args, team, terminal, terminal_answer,
+    output_args, run_confirmed_with_preview, team, terminal, terminal_answer,
 };
 
 #[tokio::test]
@@ -128,18 +128,19 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
                 .iter()
                 .any(|row| row["person"]["username"] == SECOND_USERNAME && row["role"] == role)
         );
-        let removed = server
-            .run(&[
+        let (preview, removed) = run_confirmed_with_preview(
+            server,
+            &[
                 "member",
                 "remove",
-                "--yes",
                 SECOND_USERNAME,
                 "--space",
                 space,
                 "--json",
-            ])
-            .await;
-        assert_removal(&removed, "json");
+            ],
+        )
+        .await;
+        assert_removal(&preview, &removed, "json");
         assert_removed(server, space).await;
     }
 }
@@ -420,13 +421,13 @@ async fn mount_replaced_member_removal(fake: &FakeServer) {
         .and(path(&target))
         .and(body_json(json!({"confirm": false})))
         .respond_with(ResponseTemplate::new(422).set_body_json(
-            json!({"code": "validation.failed", "preview": [{"kind": "access_loss"}]}),
+            json!({"code": "validation.failed", "preview": [{"kind": "access_loss"}], "confirmation": "confirm-token"}),
         ))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(&target))
-        .and(body_json(json!({"confirm": true})))
+        .and(body_json(json!({"confirm": true, "confirmation": "confirm-token"})))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code": "not_found.generic", "status": 404, "exit_code": 4, "detail": "Not found."})))
         .mount(&fake.server)
         .await;

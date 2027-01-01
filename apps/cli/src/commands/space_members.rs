@@ -6,18 +6,18 @@ use url::form_urlencoded;
 use uuid::Uuid;
 
 use crate::addressing::Space;
-use crate::args::{MemberCommand, OutputMode, Role};
-use crate::constants::MEMBER_GROUP;
+use crate::args::{MemberCommand, OutputMode, Page, Role};
 use crate::constants::{
-    CLI_ALREADY_MEMBER, CLI_CONNECTION, NOT_FOUND_EXIT, NOT_FOUND_GENERIC, VALIDATION_FAILED,
+    CLI_ALREADY_MEMBER, CLI_CANCELLED, CLI_USAGE, MEMBER_GROUP, REQUEST_PREVIEW_CHANGED,
+    VALIDATION_FAILED,
 };
-use crate::credentials::Store;
+use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::Failure;
 use crate::error::Result;
-use crate::http::{Http, required_text};
+use crate::http::{Http, invalid_response, required_text};
 use crate::output;
 use crate::output::{Outcome, Table};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
 use super::person_remove::many;
@@ -34,52 +34,78 @@ pub(super) async fn run(
             username,
             role,
         } => add(store, space.as_deref(), &username, role.map(Role::as_str)).await,
-        MemberCommand::List { space, page } => {
-            let space = Space::required(store, space.as_deref(), MEMBER_GROUP).await?;
-            list_page(
-                &space.session,
-                page,
-                Listing::builder()
-                    .path(space.path(&[SPACE_MEMBERS])?)
-                    .command(format!("member list --space {}", space.argument()))
-                    .columns(vec!["Name", "Username", "Role", "Agents"])
-                    .fields(vec!["name", "username", "role", "agents"])
-                    .display_field(member_field as fn(&Value, &str) -> String)
-                    .build(),
-            )
-            .await
-        }
+        MemberCommand::List { space, page } => list_members(store, space.as_deref(), page).await,
         MemberCommand::Remove {
             space,
             username,
             yes,
-        } => remove(store, space.as_deref(), &username, yes, mode).await,
+            confirmation,
+        } => {
+            remove(
+                store,
+                space.as_deref(),
+                &username,
+                (yes, confirmation),
+                mode,
+            )
+            .await
+        }
         MemberCommand::Change {
             space,
             member,
             sponsor: None,
             role: Role::Viewer,
             yes,
+            confirmation,
         } if store.agent.is_none() => {
-            make_viewer(store, space.as_deref(), &member, yes, mode).await
+            make_viewer(store, space.as_deref(), &member, (yes, confirmation), mode).await
         }
         MemberCommand::Change {
             space,
             member,
             sponsor,
             role,
+            confirmation,
             ..
         } => {
-            set_role(
+            change_non_viewer_role(
                 store,
-                space.as_deref(),
-                &member,
-                sponsor.as_deref(),
-                role.as_str(),
+                (space.as_deref(), &member, sponsor.as_deref()),
+                (role, confirmation),
             )
             .await
         }
     }
+}
+
+async fn list_members(store: &Store, space: Option<&str>, page: Page) -> Result<Outcome> {
+    let space = Space::required(store, space, MEMBER_GROUP).await?;
+    list_page(
+        &space.session,
+        page,
+        Listing::builder()
+            .path(space.path(&[SPACE_MEMBERS])?)
+            .command(format!("member list --space {}", space.argument()))
+            .columns(vec!["Name", "Username", "Role", "Agents"])
+            .fields(vec!["name", "username", "role", "agents"])
+            .display_field(member_field as fn(&Value, &str) -> String)
+            .build(),
+    )
+    .await
+}
+
+async fn change_non_viewer_role(
+    store: &Store,
+    (space, member, sponsor): (Option<&str>, &str, Option<&str>),
+    (role, confirmation): (Role, Option<String>),
+) -> Result<Outcome> {
+    if confirmation.is_some() && !matches!(role, Role::Viewer) {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "--confirmation applies only when making a member a Viewer.",
+        ));
+    }
+    set_role(store, space, member, sponsor, (role.as_str(), confirmation)).await
 }
 
 const COLUMNS: [&str; 4] = ["Type", "Username", "Agent name", "Role"];
@@ -136,7 +162,7 @@ async fn remove(
     store: &Store,
     space: Option<&str>,
     username: &str,
-    yes: bool,
+    (yes, confirmation): (bool, Option<String>),
     mode: OutputMode,
 ) -> Result<Outcome> {
     api_path(&[username])?;
@@ -150,49 +176,303 @@ async fn remove(
             .await?;
         return Ok(Outcome::completion_with_body(body, "Member removed."));
     }
-    let (space, path) = pinned_member_path(&http, &space, username).await?;
-    let result = http
-        .authorized_without_key(
-            &space.session,
-            Method::DELETE,
-            &path,
-            Some(&json!({"confirm": false})),
+    let view = PreviewRender {
+        mode,
+        agent_verb: " leaves",
+        render: render_member_preview,
+    };
+    if let Some(body) =
+        replay_saved_confirmation(&space.session, Method::DELETE, &json!({}), view).await?
+    {
+        return Ok(Outcome::completion_with_body(body, "Member removed."));
+    }
+    let (space, path, member_id) = pinned_member_path(&http, &space, username).await?;
+    let target_label = format!("{username} from {}", space.slug);
+    let body = confirmed_write(
+        ConfirmTarget {
+            session: &space.session,
+            method: Method::DELETE,
+            path: &path,
+            id: member_id,
+            base_body: json!({}),
+            confirmation,
+        },
+        ConfirmPrompt {
+            action: "Remove",
+            target: &target_label,
+            yes,
+            view,
+        },
+    )
+    .await?;
+    Ok(Outcome::completion_with_body(body, "Member removed."))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PreviewRender {
+    pub mode: OutputMode,
+    pub agent_verb: &'static str,
+    pub render: fn(&Value, OutputMode, &str) -> Result<()>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ConfirmPrompt<'a> {
+    pub action: &'a str,
+    pub target: &'a str,
+    pub yes: bool,
+    pub view: PreviewRender,
+}
+
+pub(super) struct ConfirmTarget<'a> {
+    pub session: &'a Session,
+    pub method: Method,
+    pub path: &'a str,
+    pub id: Uuid,
+    pub base_body: Value,
+    pub confirmation: Option<String>,
+}
+
+enum PreviewStep {
+    Done(Value),
+    NeedsConfirm(Value, String),
+}
+
+pub(super) async fn replay_saved_confirmation(
+    session: &Session,
+    method: Method,
+    base_body: &Value,
+    view: PreviewRender,
+) -> Result<Option<Value>> {
+    let Some((write, target)) =
+        WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+    else {
+        return Ok(None);
+    };
+    let path = target.path.as_deref().ok_or_else(invalid_response)?;
+    let body = confirmed_body(base_body, target.confirmation.as_deref());
+    let result = Http::for_session(session)?
+        .authorized_keyed(session, (method, path), Some(&body), &write)
+        .await;
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    write.finish(&session.store, exit).await?;
+    hint_preview_changed(&result, view)?;
+    result.map(Some)
+}
+
+pub(super) async fn confirmed_write(
+    target: ConfirmTarget<'_>,
+    prompt: ConfirmPrompt<'_>,
+) -> Result<Value> {
+    if let Some(token) = target.confirmation.as_deref() {
+        return send_explicit_confirmation(&target, token, prompt.view).await;
+    }
+    let (preview, confirmation) = match fetch_preview(&target).await? {
+        PreviewStep::Done(body) => return Ok(body),
+        PreviewStep::NeedsConfirm(preview, confirmation) => (preview, confirmation),
+    };
+    if prompt.yes || !io::stdin().is_terminal() {
+        if !matches!(prompt.view.mode, OutputMode::Json) {
+            (prompt.view.render)(&preview, prompt.view.mode, prompt.view.agent_verb)?;
+        }
+        return Err(Failure::local(
+            CLI_CANCELLED,
+            format!("Confirm with --confirmation {confirmation}"),
+        )
+        .local_with_confirmation(preview, confirmation));
+    }
+    interactive_confirm_loop(&target, prompt, preview, confirmation).await
+}
+
+async fn send_explicit_confirmation(
+    target: &ConfirmTarget<'_>,
+    token: &str,
+    view: PreviewRender,
+) -> Result<Value> {
+    let write = WriteKey::begin_with_target(&target.session.store, &target.session.sign_in).await?;
+    let bound = bind_confirmation_target(&write, target, token).await?;
+    let body = confirmed_body(&target.base_body, bound.confirmation.as_deref());
+    let result = Http::for_session(target.session)?
+        .authorized_keyed(
+            target.session,
+            (target.method.clone(), target.path),
+            Some(&body),
+            &write,
         )
         .await;
-    let preview = match result {
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    write.finish(&target.session.store, exit).await?;
+    hint_preview_changed(&result, view)?;
+    result
+}
+
+fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<()> {
+    if let Err(Failure::Server { body, .. }) = result
+        && body["code"] == REQUEST_PREVIEW_CHANGED
+        && !matches!(view.mode, OutputMode::Json)
+    {
+        output::hint("This changed since you read it.")?;
+        (view.render)(&body["preview"], view.mode, view.agent_verb)?;
+        if let Some(new_val) = body["confirmation"].as_str() {
+            output::hint(&format!("Confirm with --confirmation {new_val}"))?;
+        }
+    }
+    Ok(())
+}
+
+async fn fetch_preview(target: &ConfirmTarget<'_>) -> Result<PreviewStep> {
+    let mut body = target.base_body.clone();
+    body["confirm"] = json!(false);
+    let response = Http::for_session(target.session)?
+        .authorized_without_key(
+            target.session,
+            target.method.clone(),
+            target.path,
+            Some(&body),
+        )
+        .await;
+    match response {
+        Ok(body) => Ok(PreviewStep::Done(body)),
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
-            Some(body["preview"].clone())
+            let confirmation = body["confirmation"]
+                .as_str()
+                .ok_or_else(invalid_response)?
+                .to_owned();
+            Ok(PreviewStep::NeedsConfirm(
+                body["preview"].clone(),
+                confirmation,
+            ))
         }
-        Err(Failure::Server { body, .. })
-            if body["code"] == NOT_FOUND_GENERIC
-                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
-                    .await? =>
-        {
-            None
-        }
-        Err(error) => return Err(error),
-        Ok(_) => {
-            return Err(Failure::local(
-                CLI_CONNECTION,
-                "The server did not return a confirmation preview.",
-            ));
-        }
-    };
-    if let Some(preview) = preview {
-        let target = format!("{username} from {}", space.slug);
-        confirm_list(preview, (mode, yes), " leaves", ("Remove", &target))?;
+        Err(error) => Err(error),
     }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::DELETE,
-            &path,
-            Some(&json!({"confirm": true})),
-        )
-        .await?;
-    Ok(Outcome::completion_with_body(body, "Member removed."))
+}
+
+async fn interactive_confirm_loop(
+    target: &ConfirmTarget<'_>,
+    prompt: ConfirmPrompt<'_>,
+    mut preview: Value,
+    mut confirmation: String,
+) -> Result<Value> {
+    let http = Http::for_session(target.session)?;
+    let mut write: Option<WriteKey> = None;
+    loop {
+        show_interactive_preview(&preview, &confirmation, prompt.view)?;
+        if let Err(error) = output::confirm(prompt.action, prompt.target) {
+            if let Some(key) = write.take() {
+                key.finish(&target.session.store, error.exit_code()).await?;
+            }
+            return Err(if matches!(prompt.view.mode, OutputMode::Json) {
+                error.local_with_confirmation(preview, confirmation)
+            } else {
+                error
+            });
+        }
+        let key = ensure_confirmation_key(&mut write, target, &confirmation).await?;
+        let body = confirmed_body(&target.base_body, Some(&confirmation));
+        match http
+            .authorized_keyed(
+                target.session,
+                (target.method.clone(), target.path),
+                Some(&body),
+                key,
+            )
+            .await
+        {
+            Ok(body) => {
+                if let Some(key) = write.take() {
+                    key.finish(&target.session.store, 0).await?;
+                }
+                return Ok(body);
+            }
+            Err(Failure::Server { ref body, .. })
+                if body["code"] == REQUEST_PREVIEW_CHANGED
+                    && body["preview"].is_array()
+                    && body["confirmation"].is_string() =>
+            {
+                if !matches!(prompt.view.mode, OutputMode::Json) {
+                    output::hint("This changed since you read it.")?;
+                }
+                preview = body["preview"].clone();
+                confirmation = body["confirmation"].as_str().unwrap_or_default().to_owned();
+            }
+            Err(error) => {
+                if let Some(key) = write.take() {
+                    key.finish(&target.session.store, error.exit_code()).await?;
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn show_interactive_preview(
+    preview: &Value,
+    confirmation: &str,
+    view: PreviewRender,
+) -> Result<()> {
+    if matches!(view.mode, OutputMode::Json) {
+        if io::stdin().is_terminal() {
+            writeln!(
+                io::stderr().lock(),
+                "{}",
+                json!({"preview": preview, "confirmation": confirmation})
+            )?;
+        }
+        return Ok(());
+    }
+    (view.render)(preview, view.mode, view.agent_verb)
+}
+
+async fn ensure_confirmation_key<'a>(
+    slot: &'a mut Option<WriteKey>,
+    target: &ConfirmTarget<'_>,
+    confirmation: &str,
+) -> Result<&'a WriteKey> {
+    if let Some(key) = slot.as_ref() {
+        key.update_target_confirmation(&target.session.store, confirmation.to_owned())
+            .await?;
+    } else {
+        let key =
+            WriteKey::begin_with_target(&target.session.store, &target.session.sign_in).await?;
+        bind_confirmation_target(&key, target, confirmation).await?;
+        *slot = Some(key);
+    }
+    slot.as_ref().ok_or_else(invalid_response)
+}
+
+async fn bind_confirmation_target(
+    write: &WriteKey,
+    target: &ConfirmTarget<'_>,
+    confirmation: &str,
+) -> Result<WriteTarget> {
+    let observed = WriteTarget::builder()
+        .id(target.id)
+        .path(Some(target.path.to_owned()))
+        .confirmation(Some(confirmation.to_owned()))
+        .build();
+    let bound = write.bind_target(&target.session.store, observed).await?;
+    if bound.id != target.id || bound.path.as_deref() != Some(target.path) {
+        return Err(bound_elsewhere());
+    }
+    Ok(bound)
+}
+
+fn confirmed_body(base: &Value, confirmation: Option<&str>) -> Value {
+    let mut body = base.clone();
+    body["confirm"] = json!(true);
+    if let Some(confirmation) = confirmation {
+        body["confirmation"] = json!(confirmation);
+    }
+    body
+}
+
+pub(super) fn render_member_preview(
+    preview: &Value,
+    mode: OutputMode,
+    agent_verb: &str,
+) -> Result<()> {
+    print_list(preview, (mode, false), agent_verb)
 }
 
 pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
@@ -280,64 +560,56 @@ async fn make_viewer(
     store: &Store,
     space: Option<&str>,
     username: &str,
-    yes: bool,
+    (yes, confirmation): (bool, Option<String>),
     mode: OutputMode,
 ) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
-    let http = Http::for_session(&space.session)?;
-    let (space, path) = pinned_member_path(&http, &space, username).await?;
     let role = Role::Viewer.as_str();
-    // A server that doesn't know `confirm` refuses it rather than change the role unasked.
-    let result = http
-        .authorized_without_key(
-            &space.session,
-            Method::PATCH,
-            &path,
-            Some(&json!({"role": role, "confirm": false})),
-        )
-        .await;
-    match result {
-        Err(Failure::Server { body, .. })
-            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            let target = format!("{username} a Viewer of {}", space.slug);
-            confirm_list(body["preview"].clone(), (mode, yes), "", ("Make", &target))?;
-        }
-        Err(error) => return Err(error),
-        // A key kept from a lost reply is spent now, so it can't answer a later change.
-        Ok(member) => {
-            if !WriteKey::has_pending(&space.session.store, &space.session.sign_in, None).await? {
-                return Ok(space_member_output(member));
-            }
-        }
+    let base_body = json!({"role": role});
+    let view = PreviewRender {
+        mode,
+        agent_verb: "",
+        render: render_member_preview,
+    };
+    if let Some(body) =
+        replay_saved_confirmation(&space.session, Method::PATCH, &base_body, view).await?
+    {
+        return Ok(space_member_output(body));
     }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::PATCH,
-            &path,
-            Some(&json!({"role": role, "confirm": true})),
-        )
-        .await?;
+    let http = Http::for_session(&space.session)?;
+    let (space, path, member_id) = pinned_member_path(&http, &space, username).await?;
+    let target_label = format!("{username} a Viewer of {}", space.slug);
+    let body = confirmed_write(
+        ConfirmTarget {
+            session: &space.session,
+            method: Method::PATCH,
+            path: &path,
+            id: member_id,
+            base_body,
+            confirmation,
+        },
+        ConfirmPrompt {
+            action: "Make",
+            target: &target_label,
+            yes,
+            view,
+        },
+    )
+    .await?;
     Ok(space_member_output(body))
 }
 
-async fn pinned_member_path(http: &Http, space: &Space, username: &str) -> Result<(Space, String)> {
+async fn pinned_member_path(
+    http: &Http,
+    space: &Space,
+    username: &str,
+) -> Result<(Space, String, Uuid)> {
     let space = super::pin_space_for_retry(http, space).await?;
-    let member = match member_person_id(http, &space, username).await {
-        Ok(id) => id,
-        Err(error)
-            if error.exit_code() == NOT_FOUND_EXIT
-                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
-                    .await? =>
-        {
-            username.to_owned()
-        }
-        Err(error) => return Err(error),
-    };
+    let member = member_person_id(http, &space, username).await?;
+    let member_id = Uuid::parse_str(&member).map_err(|_| invalid_response())?;
     let path = space.path(&[SPACE_MEMBERS, &member])?;
-    Ok((space, path))
+    Ok((space, path, member_id))
 }
 
 async fn member_person_id(http: &Http, space: &Space, username: &str) -> Result<String> {
@@ -381,14 +653,18 @@ async fn set_role(
     space: Option<&str>,
     member: &str,
     sponsor: Option<&str>,
-    role: &str,
+    (role, confirmation): (&str, Option<String>),
 ) -> Result<Outcome> {
     api_path(&[member])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
-    let request = match sponsor {
+    let mut request = match sponsor {
         Some(sponsor) => json!({"role": role, "sponsor": sponsor}),
         None => json!({"role": role}),
     };
+    if let Some(confirmation) = confirmation {
+        request["confirm"] = json!(true);
+        request["confirmation"] = json!(confirmation);
+    }
     let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,

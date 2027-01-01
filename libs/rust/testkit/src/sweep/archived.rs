@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::{RunningServer, TwoTenants};
 
 use super::mcp::{arguments, rpc, tool};
-use super::routes::{Target, problem, read};
+use super::routes::{Target, confirmed_write, problem, read};
 use super::{AUDIT_WAIT, Ledger, WriteDriver, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
@@ -692,11 +692,21 @@ pub(super) async fn state_change(
     state: &str,
 ) -> Result<()> {
     let path = target.path(&format!("{SPACE}/{action}"))?;
-    let mut request = server.request(Method::POST, &path, Some(&target.owner.browser));
-    if action == "archive" {
-        request = request.json(&json!({"confirm":true}));
-    }
-    let response = request.send().await?;
+    let response = if action == "archive" {
+        confirmed_write(
+            server,
+            &target.owner.browser,
+            Method::POST,
+            &path,
+            json!({}),
+        )
+        .await?
+    } else {
+        server
+            .request(Method::POST, &path, Some(&target.owner.browser))
+            .send()
+            .await?
+    };
     let status = response.status();
     let body: Value = response.json().await?;
     ensure!(

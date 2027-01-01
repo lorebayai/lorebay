@@ -162,8 +162,9 @@
   flex-direction: column;
 }
 
-.historyListBody {
-  padding: 0;
+.page[data-step="list"] > .byline {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
 }
 
 .versionList {

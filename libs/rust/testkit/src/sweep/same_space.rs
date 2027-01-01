@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{OrgHandle, PersonHandle, RunningServer, TokenHandle, TwoTenants};
 
-use super::routes::{Target, problem, provision_agent, read};
+use super::routes::{Target, confirmed_write, problem, provision_agent, read};
 use super::text;
 use super::{AUDIT_WAIT, Ledger};
 
@@ -58,15 +58,14 @@ async fn promote(
     person: &PersonHandle,
     role: &str,
 ) -> Result<()> {
-    let response = server
-        .request(
-            Method::PATCH,
-            &format!("{members}/{}", person.username),
-            Some(&actor.browser),
-        )
-        .json(&json!({"role": role, "confirm": true}))
-        .send()
-        .await?;
+    let response = confirmed_write(
+        server,
+        &actor.browser,
+        Method::PATCH,
+        &format!("{members}/{}", person.username),
+        json!({"role": role}),
+    )
+    .await?;
     ensure!(
         response.status() == StatusCode::OK,
         "change member role: {}",
@@ -656,15 +655,14 @@ async fn rejoin_retry(
         removed_agent.status() == StatusCode::OK,
         "remove Ben's agent"
     );
-    let removed = server
-        .request(
-            Method::DELETE,
-            &format!("{members}/{}", fixture.bob.username),
-            Some(&fixture.alice.browser),
-        )
-        .json(&json!({"confirm":true}))
-        .send()
-        .await?;
+    let removed = confirmed_write(
+        server,
+        &fixture.alice.browser,
+        Method::DELETE,
+        &format!("{members}/{}", fixture.bob.username),
+        json!({}),
+    )
+    .await?;
     ensure!(removed.status() == StatusCode::OK, "remove Ben");
     problem(
         server

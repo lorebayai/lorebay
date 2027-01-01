@@ -1366,6 +1366,36 @@ pub async fn problem(response: Response, expected: StatusCode, code: &str) -> Re
     Ok(body)
 }
 
+pub(super) async fn confirmed_write(
+    server: &RunningServer,
+    token: &TokenHandle,
+    method: Method,
+    path: &str,
+    mut body: Value,
+) -> Result<Response> {
+    body["confirm"] = json!(false);
+    let preview = server
+        .request(method.clone(), path, Some(token))
+        .json(&body)
+        .send()
+        .await?;
+    if preview.status() != StatusCode::UNPROCESSABLE_ENTITY {
+        return Ok(preview);
+    }
+    let parsed: Value = preview.json().await?;
+    let confirmation = parsed["confirmation"]
+        .as_str()
+        .context("confirmation token on preview")?
+        .to_owned();
+    body["confirm"] = json!(true);
+    body["confirmation"] = json!(confirmation);
+    Ok(server
+        .request(method, path, Some(token))
+        .json(&body)
+        .send()
+        .await?)
+}
+
 async fn create_sweep_space(
     server: &RunningServer,
     owner: &PersonHandle,

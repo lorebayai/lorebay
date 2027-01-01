@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::cmp::max;
 use std::ops::Range;
 use std::slice::from_ref;
@@ -7,8 +8,8 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     Caller, EventWake, GoalChanges, GoalDigestSpace, GoalHealthValue, LibraryState, LogConsumerJob,
-    NewGoalUpdate, RemovalConfirmation, SpaceRole, SpendInput, change_goal, change_index_consumer,
-    finish_task, read_goal_changes_in, register_positions, remove_space_member,
+    NewGoalUpdate, SpaceRole, SpendInput, change_goal, change_index_consumer, finish_task,
+    read_goal_changes_in, register_positions,
 };
 use lorebay_database::begin_read;
 use lorebay_jobs::{
@@ -89,15 +90,9 @@ async fn digest_hides_goals_from_other_orgs_and_removed_members() {
                 .unwrap()
                 .is_empty()
         );
-        remove_space_member(
-            &f.state,
-            &f.person,
-            SPACE,
-            reader.person_id(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, reader.person_id())
+            .await
+            .unwrap();
         let window = window.start..Utc::now() + TimeDelta::seconds(1);
         caught_up(f, &f.state, &window).await;
         jobs.stop().await;
