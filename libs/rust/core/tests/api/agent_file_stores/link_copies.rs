@@ -249,9 +249,15 @@ async fn assert_copy_not_in_outline_or_search(
         "{}",
         outline.text
     );
-    let search_state = indexed_search_state(store, 0).await;
+    let normal = uploaded_named(store, task, "normal.txt", b"Ordinary searchable text").await;
+    let search_state = indexed_search_state(store, 1).await;
+    let normal_hits = search(&search_state, &f.person, "Ordinary").await;
+    assert_eq!(normal_hits.items.len(), 1);
+    assert_eq!(normal_hits.items[0].files[0].file.file.id, normal.file_id);
     let hits = search(&search_state, &f.person, "Captured").await;
     assert!(hits.items.is_empty());
+    let name_hits = search(&search_state, &f.person, "page.txt").await;
+    assert!(name_hits.items.is_empty());
 }
 
 #[tokio::test]
