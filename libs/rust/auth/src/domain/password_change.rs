@@ -227,7 +227,7 @@ pub(super) fn ended_counts_of(ended: &SessionEndDetail) -> EndedCounts {
     EndedCounts::builder()
         .browsers(ended.live_sessions.len() as u64)
         .cli_sign_ins(ended.cli_sign_in_ids.len() as u64)
-        .tokens(0_u64)
+        .tokens(ended.token_ids.len() as u64)
         .build()
 }
 
