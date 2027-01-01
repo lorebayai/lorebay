@@ -123,6 +123,16 @@ export class KnowledgePage {
         .getByRole("menuitem", { name: "New entry", exact: true })
         .click();
     }
+    const folder = this.page.getByRole("combobox", { name: "Folder" });
+    if (
+      (await folder.isVisible()) &&
+      (await folder.textContent())?.includes("Choose a folder")
+    ) {
+      await folder.click();
+      await this.page
+        .getByRole("option", { name: "Knowledge", exact: true })
+        .click();
+    }
     await this.page.getByRole("textbox", { name: "Title" }).fill(title);
     await this.page
       .getByRole("textbox", { name: "In one sentence" })

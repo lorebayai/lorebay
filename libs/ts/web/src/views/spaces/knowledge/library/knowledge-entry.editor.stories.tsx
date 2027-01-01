@@ -136,7 +136,10 @@ export const ChangedLongPhone: Story = {
 function resolveMove(choice: string, publishable: boolean): Story["play"] {
   return async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await canvas.findByRole("button", { name: choice }));
+    const dialog = await page.findByRole("dialog");
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: choice }),
+    );
     await userEvent.click(
       canvas.getByRole("button", { name: "Editor options" }),
     );
@@ -152,12 +155,12 @@ function resolveMove(choice: string, publishable: boolean): Story["play"] {
 export const ChangedMovedUseLatest: Story = {
   ...story("changed-moved"),
   name: "Changed since opened · use latest",
-  play: resolveMove("Use latest version", false),
+  play: resolveMove("See Dana’s text", false),
 };
 export const ChangedMovedKeepDraft: Story = {
   ...story("changed-moved"),
   name: "Changed since opened · keep my draft",
-  play: resolveMove("Keep my draft", true),
+  play: resolveMove("Use mine", true),
 };
 export const Publish: Story = {
   ...story("publish"),
