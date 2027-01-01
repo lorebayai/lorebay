@@ -29,7 +29,7 @@
 .labels > span {
   display: inline-flex;
   align-items: center;
-  justify-self: center;
+  justify-self: var(--copy-button-label-justify, center);
   gap: 6px;
 }
 

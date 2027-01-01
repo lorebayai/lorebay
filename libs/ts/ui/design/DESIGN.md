@@ -1055,6 +1055,7 @@ here.
 - **QR code.** Use a black symbol on a white plate in both themes, with an
   unbroken quiet margin. Authenticator setup keeps the plate visible on
   computer and phone and shows the manual key in groups of four on request.
+  Set the key and its Copy label at equal insets from their edges of the key plate.
   Use whole pixels per dot: 7 on computer, 5 in windows up to 760px high,
   6 on phone and 4 on phones up to 720px high. Fit a denser symbol by
   shrinking the dots while keeping the full margin. When large text crowds

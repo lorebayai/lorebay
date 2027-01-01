@@ -353,8 +353,14 @@
 
 .setupKey > button[data-variant] {
   --button-padding: var(--space-xs);
+  --copy-button-label-justify: end;
 
+  flex: none;
+  justify-items: end;
+  margin-inline-start: auto;
+  padding-inline-end: 0;
   color: var(--color-primary);
+  text-align: end;
 }
 
 .setupKey code {
