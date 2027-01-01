@@ -13,7 +13,13 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { TextEnd } from "@lorebay/ui/read-first";
-import { ArrowRight, FileText, History, TriangleAlert } from "lucide-react";
+import {
+  ArrowRight,
+  FileText,
+  History,
+  Paperclip,
+  TriangleAlert,
+} from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import {
@@ -39,6 +45,7 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
+import { FileChange } from "./changed-files";
 import type { ruleImpact } from "./rule-confirmation";
 import { coverColors } from "@lorebay/ui/cover";
 import css from "./focused-review.module.css";
@@ -305,6 +312,20 @@ export function ChangeEffects({
         )
       : undefined;
 
+  const files = (
+    [
+      ["attaches", change.attached ?? []],
+      ["removes", change.removed ?? []],
+    ] as const
+  ).flatMap(([kind, list]) =>
+    list.map((file) => (
+      <li key={file.id} className={css.effect} dir="auto">
+        <Paperclip aria-hidden="true" />
+        <FileChange navigation={context.navigation} change={kind} file={file} />
+      </li>
+    )),
+  );
+
   const rest = [
     part !== "sight" && pending && rule && !change.withdrawn && (
       <Effect key="rule" icon={arrow}>
@@ -383,8 +404,11 @@ export function ChangeEffects({
   ].filter(Boolean);
   const warned = part === "behind" ? [] : [...breaks, ...named];
 
-  return warned.length + rest.length ? (
+  const shownFiles = part === "behind" ? [] : files;
+
+  return warned.length + shownFiles.length + rest.length ? (
     <ul className={css.effects}>
+      {shownFiles}
       {part !== "behind" && breaks}
       {rest}
       {part !== "behind" && named}

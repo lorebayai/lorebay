@@ -684,13 +684,16 @@ function KnowledgeLibrary(
           asOf,
           baseHref,
           destination: { base: webBase, navigation },
-          attachmentHref: allowedRouteHref(
-            webBase,
-            navigation,
-            entry.attachment?.href,
-            ["file", "file_link", "goal_check_file"],
-            { spaceId },
-          ),
+          attachments: entry.attachments?.flatMap((file) => {
+            const href = allowedRouteHref(
+              webBase,
+              navigation,
+              file.href,
+              ["file", "file_link"],
+              { spaceId },
+            );
+            return href ? [{ ...file, href }] : [];
+          }),
           spaceName,
           canFix: canFix && canWrite,
           canEdit: canEdit && canWrite,

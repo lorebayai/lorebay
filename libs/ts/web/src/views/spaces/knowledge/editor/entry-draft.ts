@@ -10,10 +10,9 @@ export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
   /** The entry's full path as opened; absent for a new entry. */
   path?: string;
   reviewBy?: NonNullable<DatePickerProps["value"]>;
-  attachment?: string;
-  attachmentHref?: string;
+  /** The files the entry already holds that this change keeps. */
+  attachments?: Entry["attachments"];
   attachmentFile?: File;
-  attachedBy?: { name: string; date: string };
 };
 export const newEntryDraft: Draft = {
   name: "",
@@ -58,12 +57,7 @@ export function seedDraft(entry: Entry, folder: string): Draft {
     rule: entry.rule,
     folder,
     reviewBy: entry.reviewBy,
-    attachment: entry.attachment?.name,
-    attachmentHref: entry.attachment?.href,
-    attachedBy: entry.attachment && {
-      name: entry.attachment.by,
-      date: entry.attachment.date,
-    },
+    attachments: entry.attachments,
   };
 }
 
@@ -146,8 +140,7 @@ export function hasDraftChanges(draft: Draft, original: Draft): boolean {
     !sameFolderPaths(draft.folderPath, original.folderPath) ||
     Boolean(draft.rule) !== Boolean(original.rule) ||
     draft.reviewBy !== original.reviewBy ||
-    draft.attachment !== original.attachment ||
-    draft.attachmentHref !== original.attachmentHref ||
+    draft.attachments !== original.attachments ||
     draft.attachmentFile !== original.attachmentFile
   );
 }
@@ -161,7 +154,45 @@ export type EntryParts = {
   rule: boolean;
   folder: string;
   folderPath?: readonly string[];
+  attachments?: Entry["attachments"];
 };
+
+// Pages and actions build a file's address from slugs or from ids, so only its id names it.
+export function attachmentKey({
+  id,
+  href,
+}: NonNullable<Entry["attachments"]>[number]) {
+  return id ?? href;
+}
+
+/** The newer version's files, without those the draft removed. */
+function keptFiles(draft: Draft, base: Draft, latest: Entry["attachments"]) {
+  const removed = new Set(base.attachments?.map(attachmentKey));
+  for (const file of draft.attachments ?? [])
+    removed.delete(attachmentKey(file));
+  return latest?.filter((file) => !removed.has(attachmentKey(file)));
+}
+
+/** A draft changed while its save was on the way, moved onto the files that save left. */
+export function ontoSavedFiles(
+  draft: Draft,
+  sent: Draft,
+  saved: Entry["attachments"],
+): Draft {
+  const kept = new Set(draft.attachments?.map(attachmentKey));
+  const removed = sent.attachments?.some(
+    (file) => !kept.has(attachmentKey(file)),
+  );
+  return {
+    ...draft,
+    // Unchanged files keep the same array, which `hasDraftChanges` compares.
+    attachments: removed ? keptFiles(draft, sent, saved) : saved,
+    attachmentFile:
+      draft.attachmentFile === sent.attachmentFile
+        ? undefined
+        : draft.attachmentFile,
+  };
+}
 
 export function draftChanges(draft: Draft, base: Draft) {
   return {
@@ -173,6 +204,9 @@ export function draftChanges(draft: Draft, base: Draft) {
         ? !sameFolderPaths(draft.folderPath, base.folderPath)
         : draft.folder !== base.folder,
     rule: Boolean(draft.rule) !== Boolean(base.rule),
+    removedFiles:
+      (draft.attachments?.length ?? 0) < (base.attachments?.length ?? 0),
+    newFile: draft.attachmentFile !== undefined,
   };
 }
 
@@ -288,6 +322,7 @@ export function rebaseDraft(
       rule: mine.rule ? draft.rule : latest.rule,
       folder: folder.folder,
       folderPath: folder.folderPath,
+      attachments: keptFiles(draft, base, latest.attachments),
     },
   };
 }

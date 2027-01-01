@@ -38,6 +38,7 @@ import { MovedAddress } from "../layouts/moved-address";
 import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
+import { isKnowledgeFile } from "./attached-file";
 import { guardedRead } from "./read-guard";
 import {
   readSpacePage,
@@ -168,6 +169,16 @@ async function readKnowledgePage(params: Params, search: Search) {
   });
   if (resolvedBase?.mode === "redirect") {
     return { kind: "redirect", ...page, redirect: resolvedBase } as const;
+  }
+  const segments = params.path ?? [];
+  if (!resolvedBase && isKnowledgeFile(segments)) {
+    // The file page reads this address and leads on to the file's ID.
+    const path = ["knowledge", ...segments].join("/");
+    redirectWithPageQuery(
+      host.bases.web,
+      webAddress(host.bases, routePath("file", { ...scope, path })).href,
+      await requestAddress(),
+    );
   }
   if (!resolvedBase && requestKey) {
     await redirectFromEntryAddress(scope, requestKey, params.space, page.space);

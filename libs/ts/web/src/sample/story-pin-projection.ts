@@ -47,8 +47,8 @@ export function currentStoryKnowledgeFile(
   return known
     ? hasSpaceKnowledgeFile(root, known)
     : entriesIn(root).some(
-        ({ removed, proposed, attachment }) =>
-          !removed && !proposed && attachment?.href === href,
+        ({ removed, proposed, attachments }) =>
+          !removed && !proposed && attachments?.some((f) => f.href === href),
       );
 }
 

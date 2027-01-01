@@ -149,10 +149,50 @@ export type LinkRecord = z.output<typeof linkRecordSchema>;
 export type LinkAudience = z.output<typeof linkAudienceSchema>;
 export type FileTaskSummary = z.output<typeof fileTaskSchema>;
 
-export const fileGroupSchema = z.object({
-  task: fileTaskSchema,
-  files: z.array(spaceFileSummarySchema).readonly(),
+const attachedGoalSchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  title: z.string(),
 });
+
+const attachedCheckSchema = z.object({ id: z.string(), key: z.string() });
+
+const attachedEntrySchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  path: z.string(),
+  name: z.string(),
+});
+
+export const fileAttachmentSchema = z.object({
+  kind: z.enum(["check", "entry", "proposal"]),
+  goal: attachedGoalSchema.optional(),
+  check: attachedCheckSchema.optional(),
+  entry: attachedEntrySchema.optional(),
+  proposal: z
+    .object({
+      id: z.string(),
+      request_id: z.string(),
+      request_key: z.string(),
+    })
+    .optional(),
+  attached_by: fileAdderSchema,
+  attached_at: z.string(),
+});
+
+export type FileAttachment = z.output<typeof fileAttachmentSchema>;
+
+const groupFiles = z.array(spaceFileSummarySchema).readonly();
+
+export const fileGroupSchema = z.union([
+  z.object({ task: fileTaskSchema, files: groupFiles }),
+  z.object({
+    goal: attachedGoalSchema,
+    check: attachedCheckSchema,
+    files: groupFiles,
+  }),
+  z.object({ entry: attachedEntrySchema, files: groupFiles }),
+]);
 
 export type FileGroup = z.output<typeof fileGroupSchema>;
 
@@ -199,7 +239,7 @@ const fileVersionSchema = z.union([
 const liveFileDetailSchema = spaceFileSummarySchema.extend({
   space: spaceIdentitySchema,
   task: fileTaskSchema.nullable(),
-  attached_to: z.unknown().nullable(),
+  attached_to: fileAttachmentSchema.nullable(),
   versions: z.array(fileVersionSchema).readonly(),
   hidden_runs: z.number().int().nonnegative().optional(),
   text_cut: z.string().optional(),
@@ -453,6 +493,16 @@ export const withdrawLinkReport = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report",
   input: fileTarget,
   answer: linkReportAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+/** Removes a file attached to a check; its finding stays. */
+export const removeCheckFile = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
+  input: fileTarget.extend({ confirm: z.literal(true) }),
+  answer: z.object({ outcome: z.literal("done"), file_id: z.string() }),
   surface: "web_api",
   caller: "web_session",
 });

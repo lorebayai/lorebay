@@ -2185,3 +2185,5 @@ const MOVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{e
 
 mod proposals;
 mod rules;
+
+pub(crate) use proposals::KnowledgeProposalEntryFileResponse;

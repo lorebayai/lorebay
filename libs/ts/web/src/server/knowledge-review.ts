@@ -800,7 +800,7 @@ export async function readKnowledgeReviewData({
   for (const live of liveEntries.values()) {
     nextRoot = mergeEntry(
       nextRoot,
-      projectEntry(t, locale, live, timeZone),
+      projectEntry(t, locale, live, timeZone, { namespace, space }),
     ).root;
   }
   const decisions: Record<string, Decision> = {};
@@ -937,11 +937,9 @@ export async function readKnowledgeReviewData({
         item.action === "create" ? "" : (baseEntry?.summary ?? "");
       const summary = item.new_summary ?? undefined;
       const content = item.new_content ?? baseEntry?.content;
-      // The read names file changes only in its difference lines; a changed body's line comes last.
-      const changesFiles = req.words?.proposals
-        ?.find(({ id }) => id === item.id)
-        ?.difference.slice(0, bodyChanged ? -1 : undefined)
-        .some((line) => /^(Attaches|Removes) (?!summary$)/.test(line));
+      const changesFiles = Boolean(
+        item.attached?.length || item.removed?.length,
+      );
       const editable =
         !changesFiles &&
         !hasOp(item.decisions, "dismiss_knowledge") &&
@@ -1018,6 +1016,8 @@ export async function readKnowledgeReviewData({
         ...(item.target.key ? { key: item.target.key } : {}),
         ...(item.target.path ? { path: item.target.path } : {}),
         ...(item.base_version ? { writtenFor: item.base_version } : {}),
+        attached: item.attached,
+        removed: item.removed,
         ...(item.action !== "delete" && item.new_content !== undefined
           ? { body: item.new_content }
           : {}),

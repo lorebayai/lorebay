@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
   fileStorageLimit,
   getFileStorage,
+  removeCheckFile,
   reportFileLink,
   restoreFileVersion,
   withdrawLinkReport,
@@ -108,6 +109,38 @@ export async function restoreFileVersionAction(
     { messageKey: "web.files.fileView.restoreUnanswered" },
   );
   return result.ok ? result : { ...result, limit };
+}
+
+const removeInput = removeCheckFile.input.extend({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  file: z.uuid(),
+  confirm: z.literal(true),
+  viewer: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function removeCheckFileAction(
+  input: z.input<typeof removeInput>,
+) {
+  const checked = removeInput.safeParse(input);
+  if (!checked.success)
+    return { ok: false as const, code: "rejected", detail: undefined };
+  const { viewer, idempotencyKey, ...target } = checked.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces()))
+        throw new WebApiError(404, "not_found.generic", "problem");
+      const namespace = await call(getNamespace, {
+        namespace: target.namespace,
+      });
+      if (namespace.person_id !== viewer)
+        throw new WebApiError(403, "access.denied", "problem");
+      return call(removeCheckFile, target, { idempotencyKey });
+    },
+    { messageKey: "web.files.fileView.removeUnanswered" },
+  );
 }
 
 const linkReportInput = reportFileLink.input.extend({

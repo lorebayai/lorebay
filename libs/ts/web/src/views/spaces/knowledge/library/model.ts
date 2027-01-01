@@ -57,7 +57,13 @@ export interface Entry {
   };
   removed?: { name: string; date: string };
   reviewBy?: string;
-  attachment?: { name: string; href: string; by: string; date: string };
+  attachments?: readonly {
+    id?: string;
+    name: string;
+    href: string;
+    by: string;
+    date: string;
+  }[];
   dailyReads: readonly number[];
   readsInTasks?: number;
   linkedFrom?: readonly string[];
