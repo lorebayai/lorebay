@@ -332,6 +332,7 @@ export function ConfirmEmailLinkView({
 
   return (
     <AccountFocused
+      align={newAccount ? undefined : "center"}
       title={t(title)}
       titleSize={kind === "recovery" ? "headline" : "section"}
       description={

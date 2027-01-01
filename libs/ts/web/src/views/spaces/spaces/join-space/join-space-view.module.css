@@ -1,11 +1,12 @@
 .join {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   align-content: start;
   gap: var(--space-sm);
   inline-size: 100%;
-  max-inline-size: 32rem;
+  max-inline-size: var(--confirm-dialog-width);
   margin-inline: auto;
   padding-block: var(--space-3xl) var(--space-xl);
   text-align: center;
@@ -40,8 +41,14 @@
 }
 
 .button {
-  min-inline-size: 10rem;
+  inline-size: 100%;
   margin-block-start: var(--space-xs);
+}
+
+@media (width <= 640px) {
+  .button {
+    --button-height: var(--space-2xl);
+  }
 }
 
 .outcome {
@@ -62,6 +69,8 @@
 }
 
 .buttonPhone {
+  --button-height: var(--space-2xl);
+
   inline-size: 100%;
   margin-block-start: var(--space-xs);
 }

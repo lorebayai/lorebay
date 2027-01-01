@@ -35,7 +35,7 @@ export function JoinSpaceView({
     <Button
       variant="primary"
       size={phone ? "touch" : "lg"}
-      className={frame === "standalone" && phone ? css.buttonPhone : css.button}
+      className={phone ? css.buttonPhone : css.button}
       loading={outcome?.kind === "pending"}
       aria-label={t("web.spaces.joinSpace.joinLabel", {
         name: `\u2068${space.name}\u2069`,

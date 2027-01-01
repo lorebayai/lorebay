@@ -5,11 +5,12 @@ The Join a space screen's text wireframes, one state per heading. [Spaces screen
 ## Join a space
 
 At Company handbook’s address, someone who isn’t a member sees one centered
-column in the app’s content area: the space’s tile, its name, its About, its
-counts of people and agents, and Join. Nothing else from the space shows. A
-space without an About leaves that line out, and a long name or About wraps.
-On a phone the column takes the full width and Join is touch sized. After
-joining, the same address shows the space.
+460 px column in the app’s content area: the space’s tile, its name, its About,
+the people count (and the agent count when nonzero), and a full-width Join
+button. Nothing else from the space shows. A space without an About leaves that
+line out, and a long name or About wraps. On a phone the column takes the full
+width and Join is full width at 48 px height. After joining, the same address
+shows the space.
 
 Stories in Storybook
 
@@ -38,11 +39,11 @@ Stories in Storybook
 
 A request short link into an Open space the person hasn't joined opens outside
 the app shell in a centered card under the wordmark: the space's tile, its
-name, its About, its counts of people and agents, “You can join this space.”,
-Join, and any outcome line directly under Join. Nothing of the request shows,
-and opening the link decides nothing. On a phone the card fills the width and
-Join spans the card at touch size. After joining, the same link opens the
-request.
+name, its About, the people count (and the agent count when nonzero), “You can
+join this space.”, Join, and any outcome line directly under Join. Nothing of
+the request shows, and opening the link decides nothing. On a phone the card
+fills the width and Join spans the card at 48 px height. After joining, the
+same link opens the request.
 
 Stories in Storybook
 
