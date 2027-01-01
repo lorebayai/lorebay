@@ -106,7 +106,7 @@ export default function AgentClient({
   nowMs,
   backHref: initialBackHref,
   agentViewLines,
-  askToDisconnect = false,
+  askToDisconnect,
 }: {
   layout: "page" | "panel";
   namespace: { id: string; slug: string; name: string };
@@ -120,8 +120,8 @@ export default function AgentClient({
   nowMs: number;
   backHref?: string;
   agentViewLines?: ReactNode;
-  /** The address asks to disconnect the agent, as the new sign-in email's does. */
-  askToDisconnect?: boolean;
+  /** The sign-in an email asks to disconnect. */
+  askToDisconnect?: string;
 }) {
   const [confirmed, setConfirmed] = useState<{
     source: AgentDetail;
@@ -458,8 +458,19 @@ export default function AgentClient({
   useEffect(() => {
     if (!askToDisconnect || !canAct || asked.current) return;
     asked.current = true;
-    void openOne({ id: detail.id, name: detail.name, isSponsor: true });
-  }, [askToDisconnect, canAct, detail.id, detail.name, openOne]);
+    const signIn = detail.sign_ins.find(({ id }) => id === askToDisconnect);
+    if (!signIn || signIn.state === "disconnected" || signIn.ending) return;
+    const shared = signIn.agents.filter((each) => !each.ended_at).length > 1;
+    if (shared || liveSignInCount > 1) {
+      void openSignIn({
+        signIn,
+        agentId: detail.id,
+        agentLiveSignInCount: liveSignInCount,
+      });
+    } else {
+      void openOne({ id: detail.id, name: detail.name, isSponsor: true });
+    }
+  }, [askToDisconnect, canAct, detail, liveSignInCount, openOne, openSignIn]);
   const agentsHref = allowedRouteHref(
     webBase,
     navigation,

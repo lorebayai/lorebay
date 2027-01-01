@@ -21,6 +21,7 @@ const AGENT_VIEW: Surface = Surface("agent_view");
 const AGENTS_PATH: &str = "/agents";
 const AT: &str = "at";
 const SIGN_IN_ID: &str = "sign_in_id";
+const SIGN_IN_PARAM: &str = "sign_in";
 const NEW_SIGN_IN_KEY: &str = "agents.new_sign_in";
 // The agent's page opens its disconnect question from these.
 const ACTION_PARAM: &str = "action";
@@ -76,6 +77,72 @@ pub(super) fn types() -> [NotificationType; 7] {
             SpaceDecision::OkGiven,
         ),
     ]
+}
+
+/// The card of the new-tool email; `None` for any other type.
+pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> Option<Card> {
+    if type_key != NEW_SIGN_IN_KEY {
+        return None;
+    }
+    let tenant = fields.uuid(TENANT_ID)?;
+    let agent_id = fields.uuid(AGENT_ID)?;
+    let sign_in = fields.uuid(SIGN_IN_ID)?;
+    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
+    let missing = message!(messages, "notifications-your-agent-first");
+    let agent = context.name_or(Some(agent_id), missing);
+    let heading = message!(
+        messages,
+        "notifications-card-new-tool",
+        agent = agent.clone()
+    );
+    let verified = fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true);
+    let mut lines = Vec::new();
+    if let Some(tool) = context.name_value(Some(sign_in)) {
+        if verified {
+            lines.push(message!(messages, "notifications-card-tool", tool = tool));
+        } else {
+            lines.push(message!(
+                messages,
+                "notifications-card-tool-said",
+                tool = tool
+            ));
+            lines.push(message!(messages, "notifications-card-tool-unconfirmed"));
+        }
+    }
+    let org = namespace_name(context, Some(tenant));
+    let time = time_in(at, &context.zone, TimeStyle::DateClock);
+    let square = Square::of(
+        &agent,
+        agent_id,
+        context.vendor_codes.get(&sign_in).map(String::as_str),
+    );
+    let who = Who::builder()
+        .name(message!(
+            messages,
+            "notifications-card-your-agent",
+            org = org
+        ))
+        .line(Some(message!(
+            messages,
+            "notifications-card-time",
+            time = time
+        )))
+        .square(Some(square))
+        .build();
+    Some(
+        Card::builder()
+            .subject(Some(heading.clone()))
+            .who(who)
+            .heading(Heading::Words(heading))
+            .lines(lines)
+            .button(disconnect_button(
+                context,
+                [tenant, agent_id, sign_in],
+                agent,
+            ))
+            .under(vec![message!(messages, "notifications-card-expected")])
+            .build(),
+    )
 }
 
 fn security_type(key: &str, moment: &str, handler: impl TypeHandler + 'static) -> NotificationType {
@@ -188,72 +255,9 @@ fn new_sign_in_line(
     }
 }
 
-/// The card of the new-tool email; `None` for any other type.
-pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> Option<Card> {
-    if type_key != NEW_SIGN_IN_KEY {
-        return None;
-    }
-    let tenant = fields.uuid(TENANT_ID)?;
-    let agent_id = fields.uuid(AGENT_ID)?;
-    let sign_in = fields.uuid(SIGN_IN_ID)?;
-    let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-    let missing = message!(messages, "notifications-your-agent-first");
-    let agent = context.name_or(Some(agent_id), missing);
-    let heading = message!(
-        messages,
-        "notifications-card-new-tool",
-        agent = agent.clone()
-    );
-    let verified = fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true);
-    let mut lines = Vec::new();
-    if let Some(tool) = context.name_value(Some(sign_in)) {
-        if verified {
-            lines.push(message!(messages, "notifications-card-tool", tool = tool));
-        } else {
-            lines.push(message!(
-                messages,
-                "notifications-card-tool-said",
-                tool = tool
-            ));
-            lines.push(message!(messages, "notifications-card-tool-unconfirmed"));
-        }
-    }
-    let org = namespace_name(context, Some(tenant));
-    let time = time_in(at, &context.zone, TimeStyle::DateClock);
-    let square = Square::of(
-        &agent,
-        agent_id,
-        context.vendor_codes.get(&sign_in).map(String::as_str),
-    );
-    let who = Who::builder()
-        .name(message!(
-            messages,
-            "notifications-card-your-agent",
-            org = org
-        ))
-        .line(Some(message!(
-            messages,
-            "notifications-card-time",
-            time = time
-        )))
-        .square(Some(square))
-        .build();
-    Some(
-        Card::builder()
-            .subject(Some(heading.clone()))
-            .who(who)
-            .heading(Heading::Words(heading))
-            .lines(lines)
-            .button(disconnect_button(context, tenant, agent_id, agent))
-            .under(vec![message!(messages, "notifications-card-expected")])
-            .build(),
-    )
-}
-
 fn disconnect_button(
     context: &RenderContext,
-    tenant: Uuid,
-    agent_id: Uuid,
+    [tenant, agent_id, sign_in]: [Uuid; 3],
     agent: MessageValue,
 ) -> Option<Button> {
     let label = message!(messages, "notifications-card-disconnect", agent = agent);
@@ -261,7 +265,8 @@ fn disconnect_button(
     if (context.released)(AGENT_VIEW) {
         link.url
             .query_pairs_mut()
-            .append_pair(ACTION_PARAM, DISCONNECT_ACTION);
+            .append_pair(ACTION_PARAM, DISCONNECT_ACTION)
+            .append_pair(SIGN_IN_PARAM, &sign_in.to_string());
     }
     let button = Button::builder().label(link.label).url(link.url);
     Some(button.quiet(true).build())

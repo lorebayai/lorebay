@@ -79,7 +79,10 @@ async function readAgentPage(
     // Where a disconnected agent comes back: a space the reader may write in.
     rejoinSpaceId: spaces.find(({ role }) => role !== "viewer")?.id,
     nowMs: Date.now(),
-    askToDisconnect: search.action === "disconnect",
+    askToDisconnect:
+      search.action === "disconnect" && typeof search.sign_in === "string"
+        ? search.sign_in
+        : undefined,
   };
 }
 
