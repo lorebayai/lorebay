@@ -188,7 +188,7 @@ export class KnowledgePage {
       versions.or(this.entryMoreButton(entryName)).first(),
     ).toBeVisible();
     if (await versions.isVisible()) await versions.click();
-    else await this.openEntryAction(entryName, "History");
+    else await this.openEntryAction(entryName, "Versions");
     await expect(this.page).toHaveURL(/\/history$/);
     await expect(
       this.page.getByText("Versions", { exact: true }).first(),
