@@ -3,7 +3,7 @@ use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Form, Json};
-use lorebay_http::ClientIp;
+use lorebay_http::{ClientIp, RequestId};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use super::error::{OAuthError, no_store_headers};
 use crate::AuthState;
 use crate::domain::device_sign_in::{cancel_device_code, request_device_code, verification_uris};
+use crate::telemetry::{AuthFlow, record_oauth_result};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -24,6 +25,7 @@ pub(super) struct DeviceRequest {
 pub(super) async fn request(
     State(state): State<AuthState>,
     Extension(ClientIp(address)): Extension<ClientIp>,
+    request_id: Option<Extension<RequestId>>,
     body: Result<Form<DeviceRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
     let Form(input) = body.map_err(|error| {
@@ -35,14 +37,21 @@ pub(super) async fn request(
     if input.client_id.is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
-    let codes = request_device_code(
+    let result = request_device_code(
         &state,
         &state.database,
         address,
         &input.client_id,
         input.device_name.as_deref(),
     )
-    .await?;
+    .await
+    .map_err(OAuthError::from);
+    record_oauth_result(
+        AuthFlow::DeviceCode,
+        &result,
+        request_id.as_ref().map(|Extension(id)| id),
+    );
+    let codes = result?;
     let (verification_uri, verification_uri_complete) = verification_uris(&state, &codes.user_code);
     let body = DeviceResponse::builder()
         .verification_uri_complete(verification_uri_complete)

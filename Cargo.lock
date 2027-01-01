@@ -3552,6 +3552,7 @@ dependencies = [
  "lorebay-testkit",
  "lorebay-types",
  "lorebay-web-api",
+ "opentelemetry",
  "reqwest",
  "sea-orm",
  "sea-orm-migration",

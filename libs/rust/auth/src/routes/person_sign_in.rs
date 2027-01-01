@@ -18,6 +18,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::person_sign_in::Model;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, not_found_problem};
+use crate::telemetry::{AuthFlow, record_problem_result};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -67,7 +68,11 @@ pub(crate) async fn log_out(
     caller: PersonAccount,
     key: Option<IdempotencyKey>,
 ) -> Result<Json<OutcomeResponse>, AuthProblem> {
-    person_sign_in::log_out(&state, &state.database, caller, key).await?;
+    let result = person_sign_in::log_out(&state, &state.database, caller, key)
+        .await
+        .map_err(AuthProblem::from);
+    record_problem_result(AuthFlow::SessionEnd, &result, None);
+    result?;
     Ok(Json(OutcomeResponse::done()))
 }
 
@@ -96,13 +101,25 @@ pub(crate) async fn delete_cli_sign_in(
     Path((namespace, cli_sign_in)): Path<(String, String)>,
     key: Option<IdempotencyKey>,
 ) -> Result<Response, AuthProblem> {
+    let result = end_cli_sign_in(&state, &caller, &namespace, &cli_sign_in, key).await;
+    record_problem_result(AuthFlow::SessionEnd, &result, None);
+    result
+}
+
+async fn end_cli_sign_in(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    namespace: &str,
+    cli_sign_in: &str,
+    key: Option<IdempotencyKey>,
+) -> Result<Response, AuthProblem> {
     let library_caller = caller.library_caller();
-    resolve_caller_namespace(&state.library, &library_caller, &namespace).await?;
+    resolve_caller_namespace(&state.library, &library_caller, namespace).await?;
     let person = caller.person()?;
     let sign_in_id =
-        stored_id(&cli_sign_in).ok_or_else(|| AuthProblem::from(not_found_problem()))?;
+        stored_id(cli_sign_in).ok_or_else(|| AuthProblem::from(not_found_problem()))?;
     let caller = (&library_caller, person.account_id.as_str());
-    let row = person_sign_in::delete_cli_sign_in(&state, caller, sign_in_id, key).await?;
+    let row = person_sign_in::delete_cli_sign_in(state, caller, sign_in_id, key).await?;
     Ok((
         no_store_headers(),
         Json(WriteResult::done(CliSignInRecord::from(row))),
