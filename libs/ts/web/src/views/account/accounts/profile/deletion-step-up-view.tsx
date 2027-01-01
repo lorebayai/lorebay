@@ -100,15 +100,19 @@ export function DeletionStepUpView({
     ? deletionWaiting(t, deletionRefusal, deletionRefusalOrgs ?? [], webBase)
     : undefined;
   const title = waiting?.title ?? t("web.account.profile.delete.stepUpTitle");
+  const action = waiting ? undefined : deletion;
+  const canConfirm = action != null;
   useEffect(() => {
-    if (previousTitle.current === undefined) {
-      inputRef.current?.focus({ preventScroll: true });
-    } else if (previousTitle.current !== title) {
+    if (
+      previousTitle.current !== undefined &&
+      previousTitle.current !== title
+    ) {
       titleRef.current?.focus({ preventScroll: true });
+    } else if (canConfirm) {
+      inputRef.current?.focus({ preventScroll: true });
     }
     previousTitle.current = title;
-  }, [title]);
-  const action = waiting ? undefined : deletion;
+  }, [canConfirm, title]);
   const confirmation = action && deletionConfirmation(t, action);
   const expected =
     action && normalizeConfirmationValue(action.confirmation, action.by);

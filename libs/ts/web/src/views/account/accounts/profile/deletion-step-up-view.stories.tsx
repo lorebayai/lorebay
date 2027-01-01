@@ -92,6 +92,18 @@ export const DeleteFromCliReadFailed: Story = {
   name: "CLI deletion, preview could not be read",
   args: { state: "read-failed", size: "large" },
 };
+export const DeleteFromCliReadRecovered: Story = {
+  ...DeleteFromCliReadFailed,
+  name: "CLI deletion, preview recovered after retry",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Try again" }),
+    );
+    await expect(
+      await canvas.findByRole("textbox", { name: /^Type /u }),
+    ).toHaveFocus();
+  },
+};
 export const DeleteFromCliEmpty: Story = {
   name: "Delete from the CLI with no losses",
   args: { size: "empty" },
