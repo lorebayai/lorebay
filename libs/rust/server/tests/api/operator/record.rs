@@ -1251,23 +1251,35 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
         "Privatespaceabout",
     )
     .await?;
-    assert_erased_request(
-        t,
-        &format!("/v1/namespaces/team/requests/{token_req_id}"),
-        "private-secret-script",
-    )
-    .await?;
-    let search = t
+    let token_req = t
         .api(
             (
                 "GET",
-                "/v1/namespaces/team/spaces/team/requests?keyword=Privatespaceabout",
+                &format!("/v1/namespaces/team/requests/{token_req_id}"),
             ),
             Value::Null,
             200,
         )
         .await;
-    assert_eq!(search["items"], json!([]), "{search}");
+    let token_req_text = serde_json::to_string(&token_req)?;
+    assert!(
+        !token_req_text.contains("private-secret-script")
+            && token_req_text.contains("A change only the people it concerns can see"),
+        "{token_req_text}"
+    );
+    for keyword in ["Privatespaceabout", "private-secret-script"] {
+        let search = t
+            .api(
+                (
+                    "GET",
+                    &format!("/v1/namespaces/team/spaces/team/requests?keyword={keyword}"),
+                ),
+                Value::Null,
+                200,
+            )
+            .await;
+        assert_eq!(search["items"], json!([]), "{keyword}: {search}");
+    }
     Ok(())
 }
 
