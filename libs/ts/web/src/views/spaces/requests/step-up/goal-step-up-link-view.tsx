@@ -13,7 +13,14 @@ import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import { LargeNumber } from "@lorebay/ui/stat-figure";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { ArrowLeft, Check } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { goalTextPlain } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { basedRouteHref } from "../../../../shell/route-navigation";
@@ -385,6 +392,26 @@ export function GoalLinkQuestion({
     ? t("web.stepUp.lockedRetryAt", { time: passwordRefusal.retryAtLabel })
     : resolveDeclineError(t, passwordRefusal);
   const passwordField = useRef<HTMLDivElement>(null);
+  const passwordEvidenceOpen = passwordStep && detailsOpen;
+  useLayoutEffect(() => {
+    const footer = passwordField.current;
+    const content = footer?.parentElement;
+    if (!passwordEvidenceOpen || !footer || !content) return;
+
+    const measure = () => {
+      content.style.setProperty(
+        "--password-evidence-footer-height",
+        `${String(footer.getBoundingClientRect().height)}px`,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      content.style.removeProperty("--password-evidence-footer-height");
+    };
+  }, [passwordEvidenceOpen]);
   useEffect(() => {
     if (passwordRefusal) passwordField.current?.querySelector("input")?.focus();
   }, [passwordRefusal]);
@@ -702,7 +729,7 @@ export function GoalLinkQuestion({
         <div
           ref={passwordField}
           className={css.actions}
-          data-password-evidence={passwordStep && detailsOpen ? "" : undefined}
+          data-password-evidence={passwordEvidenceOpen ? "" : undefined}
         >
           {actions}
         </div>

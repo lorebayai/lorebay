@@ -146,6 +146,16 @@
   font: var(--type-body-lg);
 }
 
+.reviewDetails .evidence {
+  --link-typography: var(--type-body-lg);
+}
+
+.content:has([data-password-evidence]) .reviewDetails .evidence a {
+  scroll-margin-block-end: calc(
+    var(--password-evidence-footer-height, 0px) + var(--space-xs)
+  );
+}
+
 .detailsActions {
   display: flex;
   align-items: center;
