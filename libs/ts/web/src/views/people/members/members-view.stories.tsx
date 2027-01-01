@@ -14,11 +14,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
-const visibleText = (text: string) =>
-  text
-    .replace(/[\u2066-\u2069]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
 
 export const Members: Story = {
   args: {
@@ -209,29 +204,14 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/can now read .*Customer research/iu),
+      dialog.getByText("Past work stays. Sign-ins and tokens end."),
     ).toBeVisible();
-    await expect(
-      dialog.getByText(/1 task,? and 1 request stop/u),
-    ).toBeVisible();
-    await context.userEvent.click(
-      dialog.getByRole("button", { name: "See what changes" }),
-    );
-    const details = within(
-      await within(document.body).findByRole("alertdialog", {
-        name: "What changes",
-      }),
-    );
-    await expect(
-      details.getByText("can now read it", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      details.getByText("1 planned task and 1 goal need a new agent"),
-    ).toBeVisible();
+    const agent = dialog.getByRole("button", { name: /1 Agent stops/u });
+    await context.userEvent.click(agent);
+    await expect(agent).toHaveAttribute("aria-expanded", "true");
+    await expect(dialog.getByText("Quill", { exact: true })).toBeVisible();
     await context.userEvent.keyboard("{Escape}");
-    await expect(
-      dialog.getByRole("button", { name: "See what changes" }),
-    ).toHaveFocus();
+    await expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
   },
 };
 
@@ -281,29 +261,12 @@ export const RemoveMember: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/Priya Nair loses access to Rowanfield now/u, {
-        normalizer: visibleText,
-      }),
+      dialog.getByText("Task canceled", { exact: true }),
     ).toBeVisible();
+    await expect(dialog.getByText("Can now read")).toBeVisible();
     await expect(
-      dialog.getByText("Quill, 1 task, 1 request", { normalizer: visibleText }),
+      dialog.getByText("Past work stays. Sign-ins and tokens end."),
     ).toBeVisible();
-    await context.userEvent.click(
-      dialog.getByRole("button", { name: "See what changes" }),
-    );
-    await expect(
-      dialog.getByText("can now read it", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      dialog.getByRole("img", { name: /^Private space$/u }),
-    ).toBeVisible();
-    await expect(
-      dialog.getByText(/1 goal in a private space goes to that space’s owner/u),
-    ).toBeVisible();
-    await expect(dialog.getByRole("heading", { name: "Stays" })).toBeVisible();
-    await expect(
-      dialog.queryByText(/can read it$/u, { exact: true }),
-    ).toBeNull();
   },
 };
 
@@ -327,17 +290,9 @@ export const RemoveMemberNoWork: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Dana Brooks loses access to Rowanfield now.", {
-        normalizer: visibleText,
-      }),
+      dialog.getByText("Past work stays. Sign-ins and tokens end."),
     ).toBeVisible();
-    await expect(
-      dialog.queryByRole("button", { name: "See what changes" }),
-    ).toBeNull();
-    await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
-    await expect(dialog.queryByText("Passes on")).toBeNull();
-    await expect(dialog.queryByRole("heading", { name: "Stops" })).toBeNull();
   },
 };
 
@@ -526,13 +481,13 @@ const showRemovalChanges: NonNullable<Story["play"]> = async ({
 }) => {
   const body = within(canvasElement.ownerDocument.body);
   await userEvent.click(
-    await body.findByRole("button", { name: "See what changes" }),
+    await body.findByRole("button", { name: /30 Tasks canceled/u }),
   );
 };
 
 export const ManyEffects: Story = {
   name: "Remove a member with many effects",
-  args: { state: "many-effects", addressedUsername: "miles" },
+  args: { state: "many-effects", addressedUsername: "miles", actorId: "elena" },
   play: showRemovalChanges,
 };
 export const ManyEffectsPhone: Story = {
@@ -606,7 +561,6 @@ export const RemovalLoading: Story = {
 export const RemovalCanceledOnly: Story = {
   name: "A removal with only canceled tasks",
   args: { state: "removal-canceled-only", addressedUsername: "priya" },
-  play: showRemovalChanges,
 };
 export const RemovalCanceledOnlyOnAPhone: Story = {
   ...RemovalCanceledOnly,
@@ -970,4 +924,109 @@ export const MembersWithoutAgentTiles: Story = {
     await expect(list.getByText("2 agents", { exact: true })).toBeVisible();
     await expect(list.getAllByText("1 agent", { exact: true })).toHaveLength(3);
   },
+};
+
+export const RemovalStandard: Story = {
+  name: "Remove a member, standard",
+  args: {
+    state: "removal-standard",
+    addressedUsername: "priya",
+    actorId: "elena",
+  },
+};
+export const RemovalFullClosed: Story = {
+  name: "Remove a member, full preview",
+  args: { state: "many-effects", addressedUsername: "miles", actorId: "elena" },
+};
+export const RemovalFullAgents: Story = {
+  ...RemovalFullClosed,
+  name: "Remove a member, agents open",
+  play: async ({ canvasElement, userEvent }) => {
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole("button", {
+        name: /9 Agents stop/u,
+      }),
+    );
+  },
+};
+export const RemovalFullFace: Story = {
+  ...RemovalFullClosed,
+  name: "Remove a member, successor open",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", {
+        name: /Aleksandra Wiśniewska-Kowalczyk.* takes over/u,
+      }),
+    );
+    const showAll = await page.findByRole("button", { name: "Show all 5" });
+    await waitFor(() => {
+      if (!showAll.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The successor’s list is still opening.");
+      }
+    });
+  },
+};
+export const RemovalNamedWithdrawal: Story = {
+  name: "Remove a member with a named withdrawal",
+  args: { state: "removal-named-withdrawal", addressedUsername: "miles" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "3 Tasks canceled" }),
+    );
+    const withdrawal = await page.findByRole("link", {
+      name: "Merge the two discount rules into one",
+    });
+    await waitFor(() => {
+      if (!withdrawal.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The withdrawn request is still opening.");
+      }
+    });
+    await expect(page.queryByRole("button", { name: /Show all/u })).toBeNull();
+  },
+};
+export const RemovalPrivateWithdrawal: Story = {
+  name: "Remove a member with a private withdrawal",
+  args: { state: "removal-private-withdrawal", addressedUsername: "miles" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "1 Task canceled" }),
+    );
+    const consequence = await page.findByText("1 request withdrawn", {
+      exact: true,
+    });
+    await waitFor(() => {
+      if (!consequence.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The private withdrawal row is still opening.");
+      }
+    });
+    await expect(consequence.closest("li")).toHaveTextContent(
+      "In private spaces",
+    );
+  },
+};
+export const RemovalFromUsersFile: Story = {
+  name: "Remove a member, Users file",
+  args: { state: "removal-outside", addressedUsername: "priya" },
+};
+export const RemovalWorking: Story = {
+  ...RemovalFullClosed,
+  name: "Remove a member, working",
+  args: { state: "removal-working", addressedUsername: "miles" },
+};
+export const RemovalChanged: Story = {
+  ...RemovalFullClosed,
+  name: "Remove a member, changed",
+  args: { state: "removal-changed", addressedUsername: "miles" },
+  play: showRemovalChanges,
+};
+export const RemovalZero: Story = {
+  name: "Remove a member, zero losses",
+  args: { state: "removal-zero", addressedUsername: "dana" },
+};
+export const RemovalLargeNumbers: Story = {
+  name: "Remove a member, large numbers",
+  args: { state: "removal-large", addressedUsername: "miles" },
 };

@@ -7,6 +7,7 @@ import { isReleased } from "../../../capabilities";
 import type { HostRole, MemberFilters, RoleChange } from "../../../host";
 import { routePath, routes, type RouteId } from "../../../routes";
 import type { MouseEvent } from "react";
+import type { NamedDepartureWork } from "../../../api/accounts";
 
 export type PeopleNamespace = { id: string; slug: string; name: string };
 export type CoreOrgRole = "admin" | "member";
@@ -60,6 +61,10 @@ export interface RemovalImpact {
     tasks?: number;
     plannedTasks?: number;
     taskRequests?: number;
+    canceledTasks?: readonly NamedDepartureWork[];
+    returnedTasks?: readonly NamedDepartureWork[];
+    releasedGoals?: readonly NamedDepartureWork[];
+    withdrawnRequests?: readonly NamedDepartureWork[];
   }[];
   tokens?: number;
   cliSignIns?: number;
@@ -68,7 +73,9 @@ export interface RemovalImpact {
     id: string;
     name: string;
     spaceId?: string;
+    spaceSlug?: string | null;
     spaceName?: string;
+    key?: string;
     recipient: string;
     recipientId?: string | null;
     recipientUsername?: string;
@@ -76,6 +83,7 @@ export interface RemovalImpact {
   requests?: readonly {
     id: string;
     spaceId?: string;
+    spaceSlug?: string | null;
     name: string;
     count?: number;
     recipient: string | null;
@@ -86,6 +94,7 @@ export interface RemovalImpact {
     id: string;
     spaceName?: string;
     count: number;
+    requests?: readonly NamedDepartureWork[];
   }[];
   privateTasks?: {
     tasks: number;
@@ -99,15 +108,22 @@ export interface RemovalImpact {
   spaceOwners?: readonly {
     id: string;
     name: string;
+    spaceSlug?: string | null;
     owners: readonly { id: string; name: string; username?: string }[];
     private?: boolean;
     gainsAccess?: boolean;
     gainingOwnerIds?: readonly string[];
   }[];
-  privateSpaceOwners?: { spaces: number; yours: number };
+  privateSpaceOwners?: {
+    spaces: number;
+    yours: number;
+    accessForYou?: number;
+    accessForOthers?: number;
+  };
   hostLines?: readonly string[];
   /** The server's words when its own rule already holds the removal back. */
   refusal?: string;
+  refusalCode?: string;
 }
 
 export function memberDate(value: string, format: Formats) {

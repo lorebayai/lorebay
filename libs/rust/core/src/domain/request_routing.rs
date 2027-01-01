@@ -1160,6 +1160,7 @@ pub(crate) struct SpacePassingCounts {
     pub(crate) assigned: BTreeMap<Uuid, u64>,
     pub(crate) unassigned: u64,
     pub(crate) withdrawn: u64,
+    pub(crate) withdrawn_names: Vec<super::DepartureRequestName>,
 }
 
 impl SpacePassingCounts {
@@ -1278,7 +1279,13 @@ pub(crate) async fn preview_departure_handoffs(
                 (departing, None),
             )
         {
-            counts.entry(space).or_default().record(pass);
+            let group = counts.entry(space).or_default();
+            group.record(pass);
+            if pass == PlannedHandoff::Withdraw {
+                group
+                    .withdrawn_names
+                    .push(super::departure_request_name(row));
+            }
         }
     }
     Ok(counts)

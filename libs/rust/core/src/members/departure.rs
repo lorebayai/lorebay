@@ -18,8 +18,9 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::open_spaces;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    SponsoredDeparturePreview, live_database_now, load_findable_ids,
-    preview_org_sponsored_agent_departures,
+    DepartureRequestName, SponsoredDeparturePreview, departure_request_name, live_database_now,
+    load_findable_ids, preview_org_sponsored_agent_departures, readable_work_spaces,
+    request_access,
 };
 use crate::entity::{member, space, space_goal, space_person, space_person_request};
 use crate::operation::object_refs;
@@ -455,6 +456,8 @@ pub struct PersonDeparturePreview {
     pub private_handoffs: String,
     /// A digest of each private space and the person its requests pass to, with how many.
     pub private_request_handoffs: BTreeMap<String, u64>,
+    /// Current slugs for spaces already named by this preview.
+    pub visible_space_slugs: BTreeMap<String, String>,
 }
 
 /// A goal in a space the reader can see that passes to another owner.
@@ -498,6 +501,10 @@ pub struct SpaceOwnersPreview {
 pub struct PrivateSpaceOwnersPreview {
     pub spaces: u64,
     pub yours: u64,
+    #[builder(default = 0)]
+    pub access_for_you: u64,
+    #[builder(default = 0)]
+    pub access_for_others: u64,
 }
 
 #[derive(Debug, Default)]
@@ -514,6 +521,7 @@ pub struct SpaceWithdrawnRequestsPreview {
     pub space_id: Option<String>,
     pub space_name: Option<String>,
     pub count: u64,
+    pub requests: Vec<DepartureRequestName>,
 }
 
 #[derive(Debug)]
@@ -562,13 +570,74 @@ async fn departure_preview(
     (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<PersonDeparturePreview> {
     let (tenant, person_id) = (&caller.tenant_id, require_stored_id(person)?);
-    let mut sponsored = preview_org_sponsored_agent_departures(
-        state,
-        transaction,
-        (tenant, person, caller.person_id()),
-        (approval, now),
+    let subject = (caller, person, person_id);
+    let at = (approval, now);
+    let work = collect_departure_work(state, transaction, subject, at).await?;
+    let mut sponsored = work.sponsored;
+    let affected = affected_space_ids(&work.listed, &work.handoffs, &work.owned_goals);
+    let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
+    let withdrawn_requests = named_withdrawals(
+        (state, transaction, caller),
+        &mut sponsored,
+        &work.listed,
+        &work.handoffs,
+        &visible,
     )
     .await?;
+    let (passing_requests, private_requests, private_request_handoffs) =
+        render_handoffs(transaction, tenant, work.handoffs, &visible).await?;
+    let mut pairs = PrivatePairs::new();
+    let (passing_goals, private_goals, space_owners, private_space_owners) =
+        preview_goals_and_owners(
+            state,
+            transaction,
+            (caller, person_id, now),
+            &work.owned_goals,
+            (&visible, &mut pairs),
+        )
+        .await?;
+    sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
+    let visible_space_slugs = departure_slugs(
+        transaction,
+        tenant,
+        visible.keys().copied(),
+        &space_owners,
+        &sponsored.agents,
+    )
+    .await?;
+    Ok(PersonDeparturePreview {
+        agents: sponsored.agents,
+        private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
+        withdrawn_requests,
+        passing_requests,
+        private_requests,
+        passing_goals,
+        private_goals,
+        space_owners,
+        private_space_owners,
+        private_handoffs: pairs_digest(&pairs),
+        private_request_handoffs,
+        visible_space_slugs,
+    })
+}
+
+struct DepartureWork {
+    sponsored: SponsoredDeparturePreview,
+    listed: Vec<space_person_request::Model>,
+    owned_goals: Vec<space_goal::Model>,
+    handoffs: BTreeMap<Uuid, SpacePassingCounts>,
+}
+
+async fn collect_departure_work(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (caller, person, person_id): (&Caller, &str, Uuid),
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
+) -> anyhow::Result<DepartureWork> {
+    let tenant = &caller.tenant_id;
+    let mut sponsored =
+        preview_org_sponsored_agent_departures(state, transaction, caller, person, (approval, now))
+            .await?;
     let listed = collect_withdrawn_requests(
         transaction,
         tenant,
@@ -589,35 +658,68 @@ async fn departure_preview(
         (&sponsored.withdrawn, now),
     )
     .await?;
-    let affected = affected_space_ids(&listed, &handoffs, &owned_goals);
-    let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
-    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &handoffs, &visible);
-    let (passing_requests, private_requests, private_request_handoffs) =
-        render_handoffs(transaction, tenant, handoffs, &visible).await?;
-    let mut pairs = PrivatePairs::new();
-    let (passing_goals, private_goals, space_owners, private_space_owners) =
-        preview_goals_and_owners(
-            state,
-            transaction,
-            (caller, person_id, now),
-            &owned_goals,
-            (&visible, &mut pairs),
-        )
-        .await?;
-    sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
-    Ok(PersonDeparturePreview {
-        agents: sponsored.agents,
-        private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
-        withdrawn_requests,
-        passing_requests,
-        private_requests,
-        passing_goals,
-        private_goals,
-        space_owners,
-        private_space_owners,
-        private_handoffs: pairs_digest(&pairs),
-        private_request_handoffs,
+    Ok(DepartureWork {
+        sponsored,
+        listed,
+        owned_goals,
+        handoffs,
     })
+}
+
+async fn named_withdrawals(
+    (state, transaction, caller): (&LibraryState, &DatabaseTransaction, &Caller),
+    sponsored: &mut SponsoredDeparturePreview,
+    listed: &[space_person_request::Model],
+    handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
+    visible: &BTreeMap<Uuid, String>,
+) -> anyhow::Result<Vec<SpaceWithdrawnRequestsPreview>> {
+    let named_requests = request_access(transaction, caller, state.caller_policy(), listed).await?;
+    let named_spaces: Vec<_> = handoffs
+        .iter()
+        .filter(|(id, change)| !change.withdrawn_names.is_empty() && visible.contains_key(*id))
+        .map(|(id, _)| *id)
+        .collect();
+    let (_, readable_requests, _) =
+        readable_work_spaces(state, transaction, caller, &named_spaces).await?;
+    Ok(render_withdrawals(
+        sponsored,
+        listed,
+        handoffs,
+        visible,
+        (&named_requests, &readable_requests),
+    ))
+}
+
+async fn departure_slugs(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    visible: impl Iterator<Item = Uuid>,
+    space_owners: &[SpaceOwnersPreview],
+    agents: &[AgentRemovalPreview],
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let named_spaces = visible.chain(
+        space_owners
+            .iter()
+            .map(|space| &space.space_id)
+            .chain(agents.iter().flat_map(|agent| {
+                agent
+                    .canceled_tasks
+                    .iter()
+                    .chain(&agent.returned_tasks)
+                    .chain(&agent.released_goals)
+                    .chain(&agent.withdrawn_requests)
+                    .map(|item| &item.space_id)
+            }))
+            .filter_map(|id| Uuid::parse_str(id).ok()),
+    );
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .current_addresses_in(tenant, named_spaces.collect())
+        .await?
+        .into_iter()
+        .map(|(id, _, slug)| (id.to_string(), slug))
+        .collect())
 }
 
 fn pairs_digest(pairs: &PrivatePairs) -> String {
@@ -937,8 +1039,8 @@ fn render_space_owners(
         let Some(successors) = owners.remove(&space.id) else {
             continue;
         };
+        let is_private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
         if visible.contains(&space.id) {
-            let is_private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
             let mut gaining_owner_ids: Vec<_> = if is_private {
                 successors
                     .iter()
@@ -966,8 +1068,9 @@ fn render_space_owners(
                 gaining_owner_ids,
             });
         } else {
-            private.spaces += 1;
-            private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+            count_private_owners(&mut private, &successors, viewer, |id| {
+                is_private && !active_pairs.contains(&(space.id, id))
+            });
             pairs.extend(
                 successors
                     .iter()
@@ -976,6 +1079,26 @@ fn render_space_owners(
         }
     }
     (named, (private.spaces > 0).then_some(private))
+}
+
+fn count_private_owners(
+    private: &mut PrivateSpaceOwnersPreview,
+    successors: &[&space_person::Model],
+    viewer: Uuid,
+    gains_access: impl Fn(Uuid) -> bool,
+) {
+    private.spaces += 1;
+    private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+    private.access_for_you += u64::from(
+        successors
+            .iter()
+            .any(|person| person.id == viewer && gains_access(person.id)),
+    );
+    private.access_for_others += u64::from(
+        successors
+            .iter()
+            .any(|person| person.id != viewer && gains_access(person.id)),
+    );
 }
 
 async fn departure_space_names(
@@ -1006,14 +1129,19 @@ fn render_withdrawals(
     requests: &[space_person_request::Model],
     handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
     visible: &BTreeMap<Uuid, String>,
+    (named_requests, readable_requests): (&HashSet<Uuid>, &BTreeSet<String>),
 ) -> Vec<SpaceWithdrawnRequestsPreview> {
-    let mut withdrawals = BTreeMap::<Option<Uuid>, u64>::new();
+    let mut withdrawals = BTreeMap::<Option<Uuid>, (u64, Vec<DepartureRequestName>)>::new();
     for request in requests {
         if let Some(id) = request.space_id.filter(|id| !visible.contains_key(id)) {
             sponsored.private_spaces.insert(id);
             sponsored.private_work.requests_withdrawn += 1;
         } else {
-            *withdrawals.entry(request.space_id).or_default() += 1;
+            let (count, names) = withdrawals.entry(request.space_id).or_default();
+            *count += 1;
+            if named_requests.contains(&request.id) {
+                names.push(departure_request_name(request));
+            }
         }
     }
     for (&id, counts) in handoffs {
@@ -1024,15 +1152,20 @@ fn render_withdrawals(
             sponsored.private_spaces.insert(id);
             sponsored.private_work.requests_withdrawn += counts.withdrawn;
         } else {
-            *withdrawals.entry(Some(id)).or_default() += counts.withdrawn;
+            let (count, names) = withdrawals.entry(Some(id)).or_default();
+            *count += counts.withdrawn;
+            if readable_requests.contains(&id.to_string()) {
+                names.extend(counts.withdrawn_names.iter().cloned());
+            }
         }
     }
     withdrawals
         .into_iter()
-        .map(|(id, count)| SpaceWithdrawnRequestsPreview {
+        .map(|(id, (count, requests))| SpaceWithdrawnRequestsPreview {
             space_id: id.map(|id| id.to_string()),
             space_name: id.and_then(|id| visible.get(&id)).cloned(),
             count,
+            requests,
         })
         .collect()
 }

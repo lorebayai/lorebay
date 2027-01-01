@@ -69,6 +69,7 @@ export interface RemovalData {
   /** Withdrawn offers no agent's work counts. */
   requestsWithdrawn?: number;
   refusal?: string;
+  refusalCode?: string;
   confirmation?: string;
   changed?: boolean;
 }

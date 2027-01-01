@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
@@ -323,6 +323,22 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .columns([Column::Id, Column::Name])
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn current_addresses_in(
+        &self,
+        tenant: &str,
+        ids: BTreeSet<Uuid>,
+    ) -> Result<Vec<(Uuid, String, String)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        current_identity_query()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Id.is_in(ids))
             .into_tuple()
             .all(self.connection)
             .await

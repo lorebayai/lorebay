@@ -44,9 +44,9 @@ export async function renderProfileSettingsPage(
         readReleasedSurfaces(),
       ]);
     const deletionRead = isReleased("account_deletion", released)
-      ? await readDeletionPreview(profile).catch(
-          (): DeletionPreviewRead => ({}),
-        )
+      ? await readDeletionPreview(profile).catch((): DeletionPreviewRead => ({
+          deletionReadFailed: true,
+        }))
       : {};
     return {
       kind: "open" as const,
@@ -58,6 +58,7 @@ export async function renderProfileSettingsPage(
       deletion: deletionRead.deletion,
       deletionRefusal: deletionRead.deletionRefusal,
       deletionRefusalOrgs: deletionRead.deletionRefusalOrgs,
+      deletionReadFailed: deletionRead.deletionReadFailed,
     };
   });
 
@@ -84,6 +85,7 @@ export async function renderProfileSettingsPage(
     deletion,
     deletionRefusal,
     deletionRefusalOrgs,
+    deletionReadFailed,
   } = result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
@@ -109,7 +111,7 @@ export async function renderProfileSettingsPage(
           username: profile.username,
           email: profile.email ?? "",
           zone: profile.time_zone,
-          photo: undefined,
+          photo: profile.photo ?? undefined,
         }}
         initialEmailChange={initialEmailChange}
         usernameChange={usernameChange}
@@ -120,6 +122,7 @@ export async function renderProfileSettingsPage(
         initialDeletion={deletion}
         initialDeletionRefusal={deletionRefusal}
         initialDeletionRefusalOrgs={deletionRefusalOrgs}
+        deletionReadFailed={deletionReadFailed}
       />
     </>
   );

@@ -1361,6 +1361,7 @@ async fn assert_departure_owner_preview(
     );
     let hidden = preview.private_space_owners.unwrap();
     assert_eq!((hidden.spaces, hidden.yours), (2, 1));
+    assert_eq!((hidden.access_for_you, hidden.access_for_others), (1, 0));
     assert!(preview.private_requests.is_none());
     let private_work = preview.private_work.as_ref().unwrap();
     assert_eq!(
