@@ -47,9 +47,9 @@ or **Signed out everywhere else.**.
 - **Sign in again to change your password** or **Sign in again to change your
   email:** Enter your current password and choose **Sign in** to confirm the
   change.
-- **This address is taken** (or **Use 1 to 63 lowercase letters, numbers or
-  hyphens…**): Pick another username—or choose the suggested name—using
-  lowercase letters, numbers, and hyphens.
+- **`<address>/<username>` is taken.** (or **Use 1 to 63 lowercase letters,
+  numbers or hyphens…**): Choose **Try `<suggestion>`**, or pick another
+  username using lowercase letters, numbers, and hyphens.
 - **Use at least 12 characters.:** Enter a new password between 12 and 128
   characters long.
 - **The link to `<address>` expired.:** Choose **Edit** next to **Email** again
