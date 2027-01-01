@@ -1312,7 +1312,7 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
     Ok(())
 }
 
-async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String, String)> {
+async fn alice_member_id(t: &Test) -> Result<String> {
     let members = t
         .api(
             ("GET", "/v1/namespaces/team/spaces/team/members"),
@@ -1320,9 +1320,14 @@ async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String
             200,
         )
         .await;
-    let alice_id = members["items"][0]["person"]["id"]
+    Ok(members["items"][0]["person"]["id"]
         .as_str()
-        .context("alice member id")?;
+        .context("alice member id")?
+        .to_owned())
+}
+
+async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String, String)> {
+    let alice_id = alice_member_id(t).await?;
     let proposed = tool(
         t.public,
         agent,
