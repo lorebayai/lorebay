@@ -1055,8 +1055,10 @@ here.
   computer and phone and shows the manual key in groups of four on request.
   Use whole pixels per dot: 7 on computer, 5 in windows up to 760px high,
   6 on phone and 4 on phones up to 720px high. Fit a denser symbol by
-  shrinking the dots while keeping the full margin. Where the store provides
-  no link, show the key plate in place of the symbol.
+  shrinking the dots while keeping the full margin. When large text crowds
+  the scan sheet, scroll the sheet as one, with the actions following the
+  symbol and the key disclosure. Where the store provides no link, show the
+  key plate in place of the symbol.
 - **Verification codes.** Use one native input for typing, paste and autofill.
   Six-digit authenticator setup shows six adjacent boxes and checks each edit
   that fills all six. Keep the action available before all digits arrive and
@@ -1867,8 +1869,9 @@ here.
   48px or taller. Before a successful copy, Done asks whether to close
   anyway or copy and close. After dismissal, the token list shows the
   masked value.
-  Lay out ten backup codes in two columns on computers and phones. Keep
-  Copy and Download on the last row of the plate, side by side until the
+  Lay out ten backup codes in two columns when both fit and in one column
+  when text size or available width calls for it. Keep each code whole.
+  Put Copy and Download on the last row of the plate, side by side until the
   available width would split a label, then stack them. In the
   setup receipt, I saved them advances without requiring an app action.
   Dismissal by outside press, Escape or drag is blocked until acknowledgement.
@@ -3568,6 +3571,7 @@ components:
   account-setup-title: {size: 2rem}
   account-setup-title-phone: {size: 1.75rem}
   account-setup-body: {typography: "400 1rem/1.45 var(--font-instrument-sans)"}
+  account-setup-key: {typography: "500 1.125rem/1.4 var(--font-ibm-plex-mono)"}
   account-setup-error: {width: 30ch}
   step-progress: {height: 4px}
   step-progress-gap: {width: 6px}

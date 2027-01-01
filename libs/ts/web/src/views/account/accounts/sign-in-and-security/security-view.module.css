@@ -31,6 +31,10 @@
   text-wrap: pretty;
 }
 
+.requiredNote:empty {
+  padding-block: 0;
+}
+
 .browserFacts {
   display: flex;
   flex-wrap: wrap;
@@ -334,6 +338,7 @@
   max-inline-size: var(--account-setup-error-width);
   color: var(--color-danger);
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 .setupKey {
@@ -347,13 +352,15 @@
 }
 
 .setupKey > button[data-variant] {
+  --button-padding: var(--space-xs);
+
   color: var(--color-primary);
 }
 
 .setupKey code {
   min-inline-size: 0;
   color: var(--color-on-surface);
-  font: var(--qr-code-key-typography);
+  font: var(--account-setup-key-typography);
   overflow-wrap: anywhere;
 }
 
@@ -375,6 +382,69 @@
   --button-disabled-background-color: var(--button-secondary-background-color);
 
   box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+}
+
+.setupDialog[data-setup-step="scan"] .setupStep,
+.setupDialog[data-setup-step="scan"] .setupManual {
+  gap: var(--space-sm);
+}
+
+.setupDialog[data-layout="form"][data-setup-step="scan"]
+  > [data-slot="dialog-body"] {
+  padding-block-end: var(--space-2xs);
+}
+
+.setupDialog[data-layout="form"][data-presentation="sheet"][data-setup-step="scan"] {
+  container: setup-scan / inline-size;
+  gap: var(--space-sm);
+  overflow: auto;
+  padding-block-end: max(
+    calc(var(--space-md) + var(--space-2xs)),
+    env(safe-area-inset-bottom)
+  );
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupProgress {
+  gap: var(--space-sm);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupStep {
+  gap: var(--space-xs);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  > [data-slot="dialog-body"] {
+  padding-block-end: var(--space-xs);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupManual {
+  padding-block-start: var(--space-2xs);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  .setupCancel[data-variant] {
+  margin-block: calc(-1 * var(--space-xs));
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  .setupDisclosure[data-variant] {
+  margin-block: calc(-1 * var(--space-2xs));
+}
+
+@container setup-scan (inline-size < 14rem) {
+  .setupDialog[data-setup-step="scan"] > [data-slot="dialog-body"] {
+    flex-shrink: 0;
+    overflow: visible;
+    mask-image: none;
+  }
+
+  .setupLabel > span {
+    max-inline-size: 10ch;
+  }
+
+  .setupKey {
+    flex-wrap: wrap;
+  }
 }
 
 @media (width <= 640px) and (height <= 720px) {

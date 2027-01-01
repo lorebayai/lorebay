@@ -14,6 +14,7 @@ import {
   setupData,
 } from "../../../../sample/account";
 import { AuthenticatorSetupView } from "../sign-in-and-security/security-dialogs";
+import { scaleStoryRootText } from "../../../../sample/story-appearance";
 import {
   SaveBackupCodesView,
   SecondStepView,
@@ -314,6 +315,13 @@ export const SaveBackupCodesWithoutScript: Story = {
       nextHref="#home"
     />
   ),
+};
+
+export const SaveBackupCodesWithoutScriptAtDoubleText: Story = {
+  ...SaveBackupCodesWithoutScript,
+  name: "Save backup codes without script on a phone at 200 percent text size",
+  globals: phoneGlobals,
+  beforeEach: () => scaleStoryRootText(2),
 };
 
 export const NewAuthenticatorNoScript: Story = {

@@ -257,7 +257,7 @@ export function SecurityView({
                 })}
               </p>
             )}
-            {setupLockMessage && !authenticator && (
+            {!authenticator && (
               <p className={styles.requiredNote} role="status">
                 {setupLockMessage}
               </p>

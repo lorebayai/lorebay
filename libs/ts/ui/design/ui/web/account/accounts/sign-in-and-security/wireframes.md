@@ -35,10 +35,11 @@ way's Unlink gives its place to the line saying why.
 
 Set up opens a centered 460px dialog on a computer and a bottom sheet on a
 phone. Put Two-step sign-in above the progress bars and use a separate
-heading for each step. Phone sheets keep one scrolling body at large text
-sizes. The first two steps can swipe closed. Closing drops the setup key.
+heading for each step. At large text sizes the phone scan sheet scrolls as
+one, with the actions below the QR and its disclosure. The first two steps
+can swipe closed. Closing drops the setup key.
 If the store returns a lock before issuing a key, show the retry notice
-on the settings page and disable Set up until a supplied deadline.
+by Two-step sign-in and disable Set up until a supplied deadline.
 
 **Scan.** Show the QR on a white plate in both themes. Can’t scan it? opens
 the grouped key and brings its Copy action into view. On a computer or
@@ -46,7 +47,7 @@ wider touch screen, Open it follows the key. A phone leads with Open my app
 and offers I’ve added it below. Cancel sits beside the progress label on a
 phone. If the store supplies no link, show the key plate under Connect an
 authenticator app and use Cancel and Continue. Back from the code step
-keeps the same key.
+keeps the same key and brings it into view again if it was open.
 
 **Enter the authenticator code.** Keep the warning about other browsers
 above the input. Six digits start checking automatically and Turn on also
@@ -59,7 +60,8 @@ empty boxes for the same key. Show the date if the displayed time is on
 another day.
 
 Stories: Set up two-step sign-in · Scan with the setup key open · Only a
-setup key · Long account name and setup key · Setup key copied on a phone ·
+setup key · Long account name and setup key · Back to an open setup key on
+a short phone · Setup key copied on a phone ·
 Scan at 200 percent text size · Enter the authenticator code · Checking the
 authenticator code · Code above the number keyboard on a short phone ·
 Turn on pressed before six digits · Wrong authenticator code · Authenticator
@@ -70,12 +72,15 @@ store with another format · Setup without backup codes.
 
 ## Save your backup codes
 
-The one-time receipt shows the codes in two columns on a plate with Copy
-and Download as its last row. I saved them advances to Done. Only this
+The one-time receipt shows the codes in two columns when both fit and
+one column when space is tight. Copy and Download form the last row of
+the plate. I saved them advances to Done. Only this
 action closes the receipt. The New codes receipt uses the same plate and
 requires successful Copy or Download before acknowledgement.
 
-Stories: Save your backup codes · Save replacement backup codes.
+Stories: Save your backup codes · Save replacement backup codes ·
+Save backup codes on a phone at 200 percent text size · Save replacement
+codes on a phone at 200 percent text size.
 
 ## Two-step sign-in is on
 

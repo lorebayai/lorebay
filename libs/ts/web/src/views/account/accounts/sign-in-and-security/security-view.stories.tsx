@@ -6,6 +6,7 @@ import {
   wrongAuthenticator,
 } from "../../../../sample/account";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
+import { scaleStoryRootText } from "../../../../sample/story-appearance";
 import {
   AccountStoryPhone,
   AccountStoryNumberKeys,
@@ -442,6 +443,32 @@ export const LongKey: Story = {
   },
 };
 
+export const ReturnToLongKey: Story = {
+  ...LongKey,
+  name: "Back to an open setup key on a short phone",
+  tags: ["short-phone"],
+  globals: { viewport: { value: "shortPhone", isRotated: false } },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Can’t scan it?" }),
+    );
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "I've added it" }),
+    );
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Back", exact: true }),
+    );
+    const copy = await dialog.findByRole("button", { name: "Copy setup key" });
+    const body = copy.closest('[data-slot="dialog-body"]');
+    await waitFor(async () => {
+      await expect(body).toHaveAttribute("data-fade-before");
+      await expect(body).not.toHaveAttribute("data-fade-after");
+    });
+  },
+};
+
 export const SetupKeyCopied: Story = {
   ...SetupQrPhone,
   name: "Setup key copied on a phone",
@@ -518,16 +545,21 @@ export const PressedTooEarly: Story = {
 };
 
 export const ScanAtDoubleText: Story = {
-  ...SetupQrPhone,
+  ...SetupPhone,
   name: "Scan at 200 percent text size",
-  beforeEach: () => {
-    const root = document.documentElement;
-    const size = root.style.fontSize;
-    root.style.fontSize = "200%";
-    return () => {
-      root.style.fontSize = size;
-    };
-  },
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const BackupCodesAtDoubleText: Story = {
+  ...BackupCodesPhone,
+  name: "Save backup codes on a phone at 200 percent text size",
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const NewBackupCodesAtDoubleText: Story = {
+  ...story("replacement-codes", true),
+  name: "Save replacement codes on a phone at 200 percent text size",
+  beforeEach: () => scaleStoryRootText(2),
 };
 
 export const PartialCode: Story = {

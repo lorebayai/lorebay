@@ -128,10 +128,12 @@ again before the destination opens. Use the centered sign-in frame and
 the [same setup steps](../sign-in-and-security/wireframes.md#set-up-two-step-sign-in).
 Set up a new authenticator explains why the person is here. Back to sign
 in replaces Cancel. The scan step opens on entry when the session still
-needs setup. A lock before key issuance disables Set up authenticator
-until the store’s retry time, when supplied. The code step shows a lock
-and restores empty boxes at its deadline. Without script, the start button
-opens one page with the QR code, key, plain field and native submit.
+needs setup. With script, a lock before key issuance disables Set up
+authenticator until the store’s retry time, when supplied. The code step
+shows a lock and restores empty boxes at its deadline. Without script,
+the start button submits to the store and stays available for a retry.
+When the store allows setup, the page shows the QR code, key, plain field
+and native submit.
 
 - Signed in with a backup code
 - New authenticator
@@ -149,13 +151,14 @@ opens one page with the QR code, key, plain field and native submit.
 
 ## Save your backup codes
 
-The one-time plate has two columns with Copy and Download on the last row.
-I saved them opens the destination. Without script, the page shows the
-codes and I saved them.
+The one-time plate has two columns when both fit and one when space is
+tight. Copy and Download sit on the last row. I saved them opens the
+destination. Without script, the page shows the codes and I saved them.
 
 - New backup codes
 - New backup codes on a phone
 - New backup codes without script
+- Save backup codes without script on a phone at 200 percent text size
 
 ## Account deleted
 
