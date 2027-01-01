@@ -578,9 +578,7 @@ export function EntryHistory({
             phoneBack={
               phone
                 ? {
-                    label: t("ui.knowledge.spine.backTo", {
-                      name: t("web.library.history.versionsTitle"),
-                    }),
+                    label: t("web.library.history.backToVersions"),
                     iconOnly: true,
                     onBack: () => {
                       setPhoneStep("list");
