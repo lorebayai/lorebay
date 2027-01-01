@@ -233,3 +233,71 @@ test("web/account/accounts: Take no second-step code from a refused sign-in", as
   await page.getByRole("button", { name: "Continue" }).click();
   await page.waitForURL((url) => isSignInFor(url, web, step));
 });
+
+const lockedRetryPattern =
+  /Too many tries\. Try again at .*\d{1,2}:\d{2}.* UTC/u;
+
+test("web/account/accounts: Show lock retry time and fallback in settings dialogs", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  const dialog = page.getByRole("dialog").or(page.getByRole("alertdialog"));
+  const codeLabel = "Code from your authenticator app";
+  await page.goto(discovery.bases.web + settings);
+
+  await page.getByRole("button", { name: "Set up" }).click();
+  await fillCode(dialog, codeLabel, "000000");
+  hostRun.backend.set({
+    secondStepLock: {
+      retryAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    },
+  });
+  await dialog.getByRole("button", { name: "Turn on and view codes" }).click();
+  await expect(dialog.getByText(lockedRetryPattern)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Turn on and view codes" }),
+  ).toBeDisabled();
+
+  hostRun.backend.set({ secondStep: "on", secondStepLock: {} });
+  await page.goto(discovery.bases.web + settings);
+  await page.getByRole("button", { name: "New codes" }).click();
+  await fillCode(dialog, codeLabel, "000000");
+  await dialog.getByRole("button", { name: "Make new backup codes" }).click();
+  await expect(dialog.getByText(secondStepFixture.lockedRefusal)).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Enter your code" }),
+  ).toBeDisabled();
+});
+
+test("web/account/accounts: Show refusal kind and lock retry time after a backup code", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  const codeLabel = "Code from your authenticator app";
+  const retryAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  hostRun.backend.set({ secondStep: "on" });
+  await page.goto(secondStepAddress(discovery.bases.web));
+  await useBackupCode(page);
+
+  hostRun.backend.set({ secondStepLock: { retryAt } });
+  await page.getByRole("button", { name: "Set up authenticator" }).click();
+  await expect(page.getByText(lockedRetryPattern)).toHaveCount(1);
+
+  hostRun.backend.set({ secondStepLock: undefined });
+  await page.getByRole("button", { name: "Set up authenticator" }).click();
+  await fillCode(page, codeLabel, "000000");
+  await page.getByRole("button", { name: "Set up authenticator" }).click();
+  await expect(page.getByText(secondStepFixture.refusal)).toHaveCount(1);
+
+  hostRun.backend.set({ secondStepLock: { retryAt } });
+  await page.getByRole("button", { name: "Set up authenticator" }).click();
+  await expect(page.getByText(lockedRetryPattern)).toHaveCount(1);
+});

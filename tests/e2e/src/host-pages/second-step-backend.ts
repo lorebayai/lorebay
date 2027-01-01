@@ -9,6 +9,7 @@ export const secondStepFixture = {
     (_, index) => `8d3h-7c1${String(index)}`,
   ),
   refusal: "That code didn’t work. Enter the newest code from your app.",
+  lockedRefusal: "Too many wrong codes.",
 };
 
 /** `on` holds the session until a code, `backup` until a new authenticator. */
@@ -19,6 +20,7 @@ export function answerSecondStep(
   step: SecondStep,
   input: { call: string; code?: string; backup?: boolean; next?: string },
   web: string,
+  lock?: { retryAt?: string },
 ): { step: SecondStep; answer: unknown } {
   const state = (current: SecondStep) => ({
     onSince: current === "off" ? null : "2026-11-19T12:00:00Z",
@@ -36,8 +38,27 @@ export function answerSecondStep(
       kind: "refused",
       code: "second_step.code_refused",
       sentence: secondStepFixture.refusal,
+      ...(input.call !== "verify" && { reason: "wrong_code" }),
     },
   };
+  if (
+    lock &&
+    (input.call === "start" ||
+      input.call === "finish" ||
+      input.call === "new" ||
+      input.call === "off")
+  ) {
+    return {
+      step,
+      answer: {
+        kind: "refused",
+        code: "second_step.locked",
+        sentence: secondStepFixture.lockedRefusal,
+        reason: "too_many_codes",
+        ...(lock.retryAt !== undefined && { retryAt: lock.retryAt }),
+      },
+    };
+  }
   switch (input.call) {
     case "resume":
       return {
