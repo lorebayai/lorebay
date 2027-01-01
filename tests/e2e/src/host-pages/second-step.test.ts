@@ -587,6 +587,11 @@ test("web/account/accounts: Restore an authenticator without JavaScript", async 
   expect(primary?.width).toBe(secondary?.width);
   expect(primary?.height).toBeGreaterThanOrEqual(48);
   expect(primary?.y).toBeLessThan(secondary?.y ?? 0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const desktopPrimary = await turnOn.boundingBox();
+  const desktopSecondary = await back.boundingBox();
+  expect(desktopSecondary?.x).toBeLessThan(desktopPrimary?.x ?? 0);
+  expect(desktopSecondary?.y).toBe(desktopPrimary?.y);
   await fillCode(page, codeLabel, secondStepFixture.code);
   await turnOn.click();
   await expect(

@@ -423,4 +423,8 @@
   .setupRecoveryActions {
     flex-direction: column;
   }
+
+  .setupRecoveryActions[data-native] {
+    flex-direction: column-reverse;
+  }
 }

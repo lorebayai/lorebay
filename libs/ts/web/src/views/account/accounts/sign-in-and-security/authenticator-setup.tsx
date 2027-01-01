@@ -151,8 +151,8 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   if (native)
     actions = (
       <>
-        {submit}
         {cancel()}
+        {submit}
       </>
     );
   else if (scan)
@@ -252,6 +252,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
         <div
           className={styles.setupRecoveryActions}
           data-phone={phone || undefined}
+          data-native={native || undefined}
         >
           {phone && !native && !showPhoneApp && !locked
             ? arrangeDialogActions(actions, true)
