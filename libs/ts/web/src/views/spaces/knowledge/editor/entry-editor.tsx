@@ -18,7 +18,9 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { Ellipsis, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Folder, X } from "lucide-react";
+import { coverColors, type CoverHue } from "@lorebay/ui/cover";
+import { Icon } from "@lorebay/ui/icon";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -416,6 +418,7 @@ export function EntryEditor({
   hasSavedDraft = false,
   onDeleteDraft,
   waitingBand,
+  folderHue = "rules",
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -452,6 +455,7 @@ export function EntryEditor({
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
   waitingBand?: ReactNode;
+  folderHue?: CoverHue;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -480,7 +484,15 @@ export function EntryEditor({
   };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState(() =>
-    namesFolder && draft.folder !== initial.folder ? draft.folder : "",
+    namesFolder &&
+    draft.folder !== initial.folder &&
+    !availableFolders.some((item) =>
+      typeof item === "string"
+        ? item === draft.folder
+        : item.label === draft.folder,
+    )
+      ? draft.folder
+      : "",
   );
   const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
@@ -644,8 +656,27 @@ export function EntryEditor({
           )}
         </SelectLabel>
         <SelectTrigger
-          size="lg"
-          className={css.editorChoiceTrigger}
+          variant={creating && folderInBody ? "row" : "field"}
+          size={creating && folderInBody ? undefined : "lg"}
+          leading={
+            creating && folderInBody ? (
+              !namingFolder && draft.folder.trim() ? (
+                <span
+                  className={[css.folderSwatch, coverColors(folderHue)].join(
+                    " ",
+                  )}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Icon icon={Folder} size="sm" />
+              )
+            ) : undefined
+          }
+          className={
+            creating && folderInBody
+              ? css.folderChoiceTrigger
+              : css.editorChoiceTrigger
+          }
           aria-describedby={
             creating &&
             draft.name.trim() &&
@@ -1051,7 +1082,16 @@ export function EntryEditor({
         {similar.length > 0 && (
           <details className={css.similar}>
             <summary>
-              {t("web.library.editor.similarCount", { count: similar.length })}
+              <span>
+                {t("web.library.editor.similarCount", {
+                  count: similar.length,
+                })}
+              </span>
+              <Icon
+                icon={ChevronDown}
+                size="sm"
+                className={css.similarChevron}
+              />
             </summary>
             <ul>
               {similar.map(({ id, name, summary }) => (

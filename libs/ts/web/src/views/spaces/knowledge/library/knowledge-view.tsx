@@ -67,6 +67,7 @@ import {
 } from "./knowledge-header";
 import {
   KnowledgeReading,
+  hasEntryLinks,
   type ChangeLink,
   type WaitingEntryActor,
 } from "./knowledge-reading";
@@ -75,7 +76,6 @@ import { KnowledgeWaiting } from "./knowledge-waiting";
 import {
   countsFor,
   entriesIn,
-  knowledgeBacklinks,
   entryAddress,
   entryCount,
   knowledgeHref,
@@ -614,10 +614,19 @@ function KnowledgeLibrary(
       : []),
     ...(phone && entry && !entry.proposed && !entry.removed
       ? [
-          ...(entry.linksTo?.length ||
-          knowledgeBacklinks(entry, all, format.compare).length ||
-          entry.brokenLinkCount
+          ...(hasEntryLinks(entry, all, format.compare) || entry.brokenLinkCount
             ? [{ id: "/phone-links", label: t("web.library.reading.links") }]
+            : []),
+          ...(entry.agentReads && entry.agentReads.tasks > 0
+            ? [
+                {
+                  id: "/phone-used-by",
+                  label: t("web.library.reading.usedByTasks", {
+                    count: entry.agentReads.tasks,
+                    formatted: format.number(entry.agentReads.tasks),
+                  }),
+                },
+              ]
             : []),
           { id: "/history", label: t("web.library.history.versionsTitle") },
           { id: "/phone-details", label: t("web.library.history.details") },
@@ -655,7 +664,7 @@ function KnowledgeLibrary(
       setPhoneSection({ entryId: entry.id, section: "links" });
       return;
     }
-    if (action === "/phone-details" && entry) {
+    if ((action === "/phone-details" || action === "/phone-used-by") && entry) {
       setPhoneSection({ entryId: entry.id, section: "details" });
       return;
     }

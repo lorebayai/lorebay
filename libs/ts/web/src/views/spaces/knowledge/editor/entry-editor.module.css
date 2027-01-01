@@ -104,6 +104,48 @@
   margin-inline-start: calc(-1 * var(--space-2xs));
 }
 
+.folderChoiceTrigger {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: var(--space-control-md);
+  gap: var(--space-xs);
+  padding-inline: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.folderChoiceTrigger > span:not([aria-hidden]) {
+  color: var(--color-on-surface);
+  font: inherit;
+  text-align: start;
+}
+
+.folderChoiceTrigger:hover {
+  background: var(--color-surface-hover);
+  padding-inline: var(--space-2xs);
+  margin-inline-start: calc(-1 * var(--space-2xs));
+}
+
+.folderSwatch {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  border-radius: 2px 3px 3px 2px;
+  background: var(--cover);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--illustration-eye) 16%, transparent),
+    inset 0 0 0 var(--space-border)
+      light-dark(transparent, var(--color-outline-subtle));
+}
+
+@media (pointer: coarse) {
+  .folderChoiceTrigger {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
 .titleField,
 .summaryField {
   display: block;
@@ -220,6 +262,9 @@
 }
 
 .similar summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
   cursor: pointer;
   list-style: none;
   padding-block: var(--space-3xs);
@@ -231,12 +276,18 @@
   display: none;
 }
 
-.similar summary::after {
-  content: " ▾";
+.similarChevron {
+  transition: rotate var(--duration-button-hover) var(--easing-out);
 }
 
-.similar[open] summary::after {
-  content: " ▴";
+.similar[open] .similarChevron {
+  rotate: 180deg;
+}
+
+@media (pointer: coarse) {
+  .similar summary {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .similar ul {

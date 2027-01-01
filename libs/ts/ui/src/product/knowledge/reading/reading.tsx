@@ -692,21 +692,29 @@ export function Reading({
           </div>
         </aside>
       ) : (
-        phoneSection &&
-        onClosePhoneSection && (
-          <FormSheet
-            title={
-              phoneSection === "links"
-                ? linksTitle
-                : t("ui.knowledge.reading.details")
-            }
-            onClose={onClosePhoneSection}
-          >
-            {phoneSection === "links"
-              ? linksSectionContent
-              : detailsSectionContent}
-          </FormSheet>
-        )
+        <>
+          <Contents
+            entryId={id}
+            body={bodyRef}
+            markdown={body}
+            phone={phone}
+            wide={wide}
+          />
+          {phoneSection && onClosePhoneSection && (
+            <FormSheet
+              title={
+                phoneSection === "links"
+                  ? linksTitle
+                  : t("ui.knowledge.reading.details")
+              }
+              onClose={onClosePhoneSection}
+            >
+              {phoneSection === "links"
+                ? linksSectionContent
+                : detailsSectionContent}
+            </FormSheet>
+          )}
+        </>
       )}
     </div>
   );

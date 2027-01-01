@@ -25,6 +25,19 @@ import {
   type Waiting,
 } from "./model";
 
+export function hasEntryLinks(
+  entry: Entry,
+  all: readonly Entry[],
+  compare: (first: string, second: string) => number,
+): boolean {
+  const entries = all.filter(({ proposed, removed }) => !removed && !proposed);
+  if (knowledgeBacklinks(entry, entries, compare).length > 0) return true;
+  if (entry.linksTo !== undefined) return entry.linksTo.length > 0;
+  return [...markdownLinks(entry.body)].some(({ target }) =>
+    target.startsWith("entry:"),
+  );
+}
+
 export interface ChangeLink {
   label: string;
   href: string;
