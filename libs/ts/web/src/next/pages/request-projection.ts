@@ -33,6 +33,8 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
+import { spaceFileDownloadHref } from "./files-data";
+import { approvalPayment } from "./inbox-projection";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
 import { movedReasonForRequest } from "./request-move";
 import {
@@ -660,8 +662,36 @@ export function projectFocusedRequest(
 
   const approval =
     kind === "Approval" && words && "values" in words
-      ? { values: words.values, gate: words.gate }
+      ? {
+          values: words.values,
+          gate: words.gate,
+          file:
+            req.space && words.file
+              ? {
+                  id: words.file.id,
+                  versionId: words.file.version_id,
+                  versionNumber: words.file.version_number,
+                  name: words.file.name,
+                  sizeBytes: words.file.size_bytes,
+                  fileKind: words.file.file_kind,
+                  downloadHref: spaceFileDownloadHref(
+                    ctx.webBase,
+                    {
+                      namespace: ctx.namespace,
+                      spaceId: req.space.id,
+                      spaceSlug: req.space.slug,
+                    },
+                    words.file.id,
+                    words.file.version_number,
+                  ),
+                }
+              : undefined,
+        }
       : undefined;
+  const payment =
+    kind === "Approval" && words && "values" in words
+      ? approvalPayment(words.values)
+      : {};
   const serverWorded =
     words && "values" in words
       ? Boolean(words.server_worded) || undefined
@@ -836,6 +866,7 @@ export function projectFocusedRequest(
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,
+    ...payment,
     serverWorded,
     serverActed,
     agentJoin,

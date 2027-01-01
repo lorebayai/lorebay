@@ -1,4 +1,4 @@
-import { Button } from "@lorebay/ui/button";
+import { Link } from "@lorebay/ui/link";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { useContext, useId, useRef } from "react";
 import { flushSync } from "react-dom";
@@ -14,9 +14,9 @@ import { type InboxDisplayChoice } from "./inbox-controls";
 import { type InboxViewProps, pagingStates } from "./inbox-model";
 
 const desktopLimit = 3;
-const phoneLimit = 2;
+const phoneLimit = 3;
 
-/** Finished results the reader hasn't opened; each row opens its task. */
+/** Finished results the reader hasn't opened; compact links lead straight to each task. */
 export function NewForYou({
   view,
   display,
@@ -69,53 +69,94 @@ export function NewForYou({
       className={[css.activityList, css.newForYou].filter(Boolean).join(" ")}
       aria-labelledby={heading}
     >
-      <h2 id={heading} className={css.day}>
-        {t("web.catchUp.newForYou")}{" "}
-        <span className={css.dayTotal}>{fmt.number(total)}</span>
-      </h2>
-      <ul ref={list} className={css.activityRows}>
-        {(folded ? rows.slice(0, limit) : rows).map((item) => (
-          <ActivityRow
-            key={item.id}
-            item={item}
-            actors={view.actors}
-            org={view.org}
-            spaces={view.spaces}
-            readTime={view.readTime}
-            unread
-            error={view.errors?.[item.id]}
-            readPending={readPending}
-            mark={mark}
-            href={allowedRouteHref(
+      <div className={css.newForYouHead}>
+        <h2 id={heading} className={css.day}>
+          {t("web.catchUp.newForYou")}
+          {!folded && <span className={css.dayTotal}>{fmt.number(total)}</span>}
+        </h2>
+        {folded && (
+          <Link
+            variant="place"
+            className={css.newForYouToggle}
+            render={
+              <button
+                type="button"
+                onClick={(event) => {
+                  showAll(event.detail === 0);
+                }}
+              />
+            }
+          >
+            {view.phone
+              ? t("web.catchUp.moreFinishedCount", { count: remaining })
+              : t("web.catchUp.showAllFinished", { count: total })}
+          </Link>
+        )}
+      </div>
+      {!all ? (
+        <ul ref={list} className={css.newForYouLinks}>
+          {rows.slice(0, limit).map((item) => {
+            const href = allowedRouteHref(
               base,
               view.navigation,
               item.href,
               undefined,
               { spaceId: item.space },
-            )}
-            onNavigate={view.navigation.onNavigate}
-            phone={view.phone}
-            display={display}
-          />
-        ))}
-      </ul>
-      {folded && (
-        <div className={css.showAll} data-phone={view.phone || undefined}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={css.showAllButton}
-            onClick={(event) => {
-              showAll(event.detail === 0);
-            }}
-          >
-            {view.phone
-              ? t("web.catchUp.moreFinishedCount", { count: remaining })
-              : t("web.catchUp.showAllFinished", { count: total })}
-          </Button>
-        </div>
+            );
+            const label = item.title || item.object || item.text || "";
+            return (
+              <li key={item.id}>
+                <Link
+                  variant="place"
+                  href={href}
+                  onClick={(event) => {
+                    if (!href || !view.navigation.onNavigate) return;
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    view.navigation.onNavigate(href);
+                  }}
+                >
+                  <bdi>{label}</bdi>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul ref={list} className={css.activityRows}>
+          {rows.map((item) => (
+            <ActivityRow
+              key={item.id}
+              item={item}
+              actors={view.actors}
+              org={view.org}
+              spaces={view.spaces}
+              readTime={view.readTime}
+              unread
+              error={view.errors?.[item.id]}
+              readPending={readPending}
+              mark={mark}
+              href={allowedRouteHref(
+                base,
+                view.navigation,
+                item.href,
+                undefined,
+                { spaceId: item.space },
+              )}
+              onNavigate={view.navigation.onNavigate}
+              phone={view.phone}
+              display={display}
+            />
+          ))}
+        </ul>
       )}
-      {!folded && view.newWorkOlder && (
+      {all && view.newWorkOlder && (
         <LoadMore
           state={pagingStates[view.newWorkOlder]}
           label={t("web.catchUp.moreFinished")}

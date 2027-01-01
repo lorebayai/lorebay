@@ -380,6 +380,28 @@ function removedKnowledgeFromRow(
   });
 }
 
+const amountKey = /^(amount|total|price|cost|sum)$/iu;
+const currencyAmount = /^[+-]?[$€£¥₹]|^[A-Z]{3}\s+\d/u;
+const payeeKey = /^(payee|to|recipient|vendor)$/iu;
+const periodKey = /^(period|frequency|for|purpose)$/iu;
+
+export function approvalPayment(
+  values: readonly { name: string; value: string }[],
+): { amount?: string; payee?: string; approvalPeriod?: string } {
+  const amount = values.find(
+    (entry) =>
+      amountKey.test(entry.name.trim()) &&
+      currencyAmount.test(entry.value.trim()),
+  )?.value;
+  if (!amount) return {};
+  return {
+    amount,
+    payee: values.find((entry) => payeeKey.test(entry.name.trim()))?.value,
+    approvalPeriod: values.find((entry) => periodKey.test(entry.name.trim()))
+      ?.value,
+  };
+}
+
 export function requestView(
   t: Translate,
   locale: string,
@@ -522,11 +544,22 @@ export function requestView(
         ? {
             values: words.values,
             gate: words.gate,
+            file: words.file
+              ? {
+                  id: words.file.id,
+                  versionId: words.file.version_id,
+                  versionNumber: words.file.version_number,
+                  name: words.file.name,
+                  sizeBytes: words.file.size_bytes,
+                  fileKind: words.file.file_kind,
+                }
+              : undefined,
             preview: words.preview?.filter(
               (item): item is string => typeof item === "string",
             ),
           }
         : undefined,
+    ...("action" in words ? approvalPayment(words.values) : {}),
     serverWorded:
       "action" in words ? Boolean(words.server_worded) || undefined : undefined,
     serverActed:

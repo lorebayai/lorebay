@@ -126,6 +126,16 @@ const words = z.intersection(
       action: z.string(),
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
+      file: z
+        .object({
+          id,
+          version_id: id,
+          version_number: z.number().int().positive(),
+          name: z.string(),
+          size_bytes: z.number().int().nonnegative().optional(),
+          file_kind: z.string().optional(),
+        })
+        .optional(),
       preview: maybePreview.optional(),
       server_worded: z.boolean().optional(),
       server_acted: z.boolean().optional(),

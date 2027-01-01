@@ -20,9 +20,13 @@ import {
   type ProvenanceSegment,
 } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
+import { AmountFigure } from "@lorebay/ui/stat-figure";
 import { StateChip } from "@lorebay/ui/state-chip";
+import { QuestionSheet } from "@lorebay/ui/waiting-card";
+import { useFormats } from "@lorebay/ui/format";
 import {
   ArrowRight,
+  FileText,
   ChevronDown,
   ChevronUp,
   CircleCheck,
@@ -228,6 +232,7 @@ export function RequestDetail({
   const paneBodyRef = useRef<HTMLDivElement>(null);
   const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
+  const fmt = useFormats();
   const { request, revised } = useHeldRequest(latestRequest);
   const Heading = pageHeading ? "h1" : "h2";
   const ownAnswer = {
@@ -495,6 +500,7 @@ export function RequestDetail({
     !request.goalAction &&
     request.target.section !== "knowledge" &&
     !request.serverWorded &&
+    !request.serverActed &&
     !request.agentJoin &&
     !request.changes &&
     !request.removedKnowledge?.length &&
@@ -520,6 +526,13 @@ export function RequestDetail({
           detail={currentReceipt.detail}
           action={answerMayHaveArrived ? undefined : currentReceipt.action}
         />
+        {!closed && (
+          <p className={css.subdued} dir="auto">
+            {t("web.requests.requestDetail.hearsAtNextCall", {
+              asker: shortAsker,
+            })}
+          </p>
+        )}
         {nextButton}
       </div>
     ) : (
@@ -872,7 +885,6 @@ export function RequestDetail({
           })}
         </p>
       )}
-      {details}
     </div>
   );
   // A phone shows one group of answers, so the sign-in step joins the change's own.
@@ -1074,8 +1086,9 @@ export function RequestDetail({
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
-        closed || (!recovered && !footer) ? undefined : (
+        closed || (!recovered && !footer && !details) ? undefined : (
           <>
+            {details && <div className={css.hostDetails}>{details}</div>}
             {recovered}
             {footer}
           </>
@@ -1121,17 +1134,9 @@ export function RequestDetail({
             />
           )}
           {closed ? (
-            <>
-              <p
-                className={css.closedLine}
-                role="status"
-                data-pane-heading={noAccess ? "" : undefined}
-                tabIndex={noAccess ? -1 : undefined}
-              >
-                {closedLine}
-              </p>
+            <QuestionSheet slim title={closedLine} actions={nextButton}>
               <UnsentWords words={draft} phone={phone} />
-            </>
+            </QuestionSheet>
           ) : (
             <>
               {request.movedReason && <Notice>{request.movedReason}</Notice>}
@@ -1154,6 +1159,7 @@ export function RequestDetail({
                       )}
                     </CapabilityLine>
                   )}
+                  {details && <div className={css.hostDetails}>{details}</div>}
                   {shownActions}
                   {afterActions}
                 </div>
@@ -1438,11 +1444,54 @@ export function RequestDetail({
           ))}
           {usesApprovalBlock ? (
             <>
+              {request.approval?.file && (
+                <div className={css.approvalFile}>
+                  <Icon icon={FileText} size="sm" />
+                  <div className={css.approvalFileText}>
+                    <span className={css.approvalFileName} dir="auto">
+                      <bdi>{request.approval.file.name}</bdi>
+                    </span>
+                    <span className={css.subdued}>
+                      <DotValues
+                        leads
+                        values={[
+                          t("web.requests.requestDetail.fileVersion", {
+                            version: request.approval.file.versionNumber,
+                          }),
+                          request.approval.file.sizeBytes !== undefined
+                            ? fmt.size(request.approval.file.sizeBytes)
+                            : undefined,
+                        ]}
+                      />
+                    </span>
+                  </div>
+                  {request.approval.file.downloadHref && (
+                    <Link
+                      variant="place"
+                      href={request.approval.file.downloadHref}
+                    >
+                      {t("web.requests.requestDetail.downloadFile")}
+                    </Link>
+                  )}
+                </div>
+              )}
+              {request.amount ? (
+                <AmountFigure
+                  value={request.amount}
+                  purpose={
+                    request.payee
+                      ? t("web.requests.decisionView.toPayee", {
+                          payee: request.payee,
+                        })
+                      : request.approvalPeriod
+                  }
+                />
+              ) : null}
               <ApprovalBlock
                 values={request.approval?.values}
-                amount={request.amount}
-                payee={request.payee}
-                period={request.approvalPeriod}
+                amount={request.amount ? undefined : request.amount}
+                payee={request.amount ? undefined : request.payee}
+                period={request.amount ? undefined : request.approvalPeriod}
                 preview={request.approval?.preview}
               />
               {request.approval?.gate && (
@@ -1452,9 +1501,10 @@ export function RequestDetail({
               )}
               {showApprovalConsequence && (
                 <p className={css.consequence} dir="auto">
-                  {request.serverActed
-                    ? t.rich("web.requests.requestDetail.afterApproveOnly", {
+                  {request.amount
+                    ? t.rich("web.requests.requestDetail.afterApprovePay", {
                         asker: approvalAsker,
+                        brand: t("brand"),
                         who: (chunks) => <bdi>{chunks}</bdi>,
                       })
                     : t.rich("web.requests.requestDetail.afterApprove", {

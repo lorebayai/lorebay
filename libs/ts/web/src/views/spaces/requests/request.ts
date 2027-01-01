@@ -124,6 +124,16 @@ export type Request = {
     values: readonly { name: string; value: string }[];
     gate?: string;
     preview?: readonly string[];
+    file?: {
+      id: string;
+      versionId: string;
+      versionNumber: number;
+      name: string;
+      sizeBytes?: number;
+      fileKind?: string;
+      downloadHref?: string;
+      previewState?: "ready" | "preparing" | "unavailable";
+    };
   };
   serverWorded?: boolean;
   serverActed?: boolean;

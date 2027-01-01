@@ -430,9 +430,10 @@ function InboxContent(projection: InboxViewProps) {
   const [discardOpen, setDiscardOpen] = useState(false);
   const effectsPresentation = phone ? "sheet" : "dialog";
   const [zones, setZones] = useState(() => [
-    ...(projection.initiallyResolved || projection.resolvedFilter === "relayed"
+    ...(projection.initiallyResolved && projection.resolvedFilter !== "relayed"
       ? ["resolved"]
       : []),
+    ...(projection.resolvedFilter === "relayed" ? ["relayed"] : []),
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
   const [lastResolvedFilter, setLastResolvedFilter] = useState(
@@ -440,8 +441,8 @@ function InboxContent(projection: InboxViewProps) {
   );
   if (lastResolvedFilter !== projection.resolvedFilter) {
     setLastResolvedFilter(projection.resolvedFilter);
-    if (projection.resolvedFilter === "relayed" && !zones.includes("resolved"))
-      setZones([...zones, "resolved"]);
+    if (projection.resolvedFilter === "relayed" && !zones.includes("relayed"))
+      setZones([...zones.filter((zone) => zone !== "resolved"), "relayed"]);
   }
   const [allNew, setAllNew] = useState(false);
   const displayKey = projection.viewerId
@@ -843,7 +844,7 @@ function InboxContent(projection: InboxViewProps) {
       ? allRows.map(({ id }) => ({ id, section: "all" }))
       : waitingOrder.filter(({ id, section }) =>
           section === "resolved"
-            ? zones.includes("resolved")
+            ? zones.includes("resolved") || zones.includes("relayed")
             : !also.some((request) => request.id === id) ||
               zones.includes("also"),
         );
@@ -2181,7 +2182,32 @@ function InboxContent(projection: InboxViewProps) {
                             undo={undo}
                             undoTakeBack={(item) => takeBack(item, true)}
                             zones={zones}
-                            toggle={setZones}
+                            toggle={(next) => {
+                              const openedRelayed =
+                                next.includes("relayed") &&
+                                !zones.includes("relayed");
+                              const openedResolved =
+                                next.includes("resolved") &&
+                                !zones.includes("resolved");
+                              if (openedRelayed) {
+                                setZones(
+                                  next.filter((zone) => zone !== "resolved"),
+                                );
+                                view.onResolvedFilterChange?.("relayed");
+                                return;
+                              }
+                              if (
+                                openedResolved &&
+                                view.resolvedFilter === "relayed"
+                              ) {
+                                setZones(
+                                  next.filter((zone) => zone !== "relayed"),
+                                );
+                                view.onResolvedFilterChange?.("recent");
+                                return;
+                              }
+                              setZones(next);
+                            }}
                             pick={pick}
                             receipt={(item) =>
                               receiptOf(

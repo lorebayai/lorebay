@@ -478,3 +478,33 @@
 .closedLine:focus {
   outline: none;
 }
+
+.hostDetails {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.approvalFile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  min-inline-size: 0;
+}
+
+.approvalFileText {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.approvalFileName {
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+}

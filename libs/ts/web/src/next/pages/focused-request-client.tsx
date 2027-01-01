@@ -13,6 +13,7 @@ import {
   useEffect,
   useState,
   useTransition,
+  type ReactNode,
 } from "react";
 import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
@@ -152,6 +153,7 @@ export function FocusedRequestClient({
   back,
   onClose,
   finalFocus,
+  inboxPaneDetails,
 }: {
   variant: "page" | "drawer";
   model: FocusedRequestModel | undefined;
@@ -163,6 +165,7 @@ export function FocusedRequestClient({
   back?: { href: string; label: string };
   onClose?: () => void;
   finalFocus?: string;
+  inboxPaneDetails?: ReactNode;
 }) {
   const t = useTranslations();
   const notMeMessages = useNotMeMessages();
@@ -225,7 +228,8 @@ export function FocusedRequestClient({
         model &&
         tracked?.status === "pending" &&
         model.status !== "pending" &&
-        model.request.kind === "Question" &&
+        (model.request.kind === "Question" ||
+          model.request.kind === "Approval") &&
         (model.status === "withdrawn" ||
           (!busy &&
             acceptedSend !== model.id &&
@@ -859,6 +863,7 @@ export function FocusedRequestClient({
       closedQuestion={
         closedCard?.id === currentModel.id ? closedCard : undefined
       }
+      inboxPaneDetails={inboxPaneDetails}
     />
   );
   return (

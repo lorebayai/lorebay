@@ -27,6 +27,7 @@ import { Notice } from "@lorebay/ui/notice";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { SheetBand } from "@lorebay/ui/sheet-band";
+import { ChangedValue } from "@lorebay/ui/stat-figure";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -1758,23 +1759,35 @@ function TermDifference({
       before: termText(t, before),
       after: termText(t, after),
     };
-  if (!marked || marked.before === marked.after)
+  if (!marked || marked.before === marked.after) {
+    if (dated) {
+      const fromVal = deadline(format, before, after);
+      const toVal = deadline(format, after, before);
+      const fromText =
+        typeof fromVal === "string"
+          ? fromVal
+          : typeof before === "string"
+            ? before
+            : none;
+      const toText =
+        typeof toVal === "string"
+          ? toVal
+          : typeof after === "string"
+            ? after
+            : none;
+      return <ChangedValue from={fromText} to={toText} />;
+    }
     return (
       <>
-        <TermWords
-          value={dated ? deadline(format, before, after) : before}
-          none={none}
-        />
+        <TermWords value={before} none={none} />
         <span aria-hidden="true">{keepTogether(" → ")}</span>
         <VisuallyHidden>
           {t("web.requestReview.evidence.goal.becomes")}
         </VisuallyHidden>
-        <TermWords
-          value={dated ? deadline(format, after, before) : after}
-          none={none}
-        />
+        <TermWords value={after} none={none} />
       </>
     );
+  }
   return (
     <DiffView
       path=""
@@ -2003,14 +2016,8 @@ export function GoalProposal({
       <Title className={css.title}>
         {keepTogether(
           serverLines
-            ? t("web.requestReview.evidence.goal.versionedChangeTitle", {
-                version: change.version,
-                terms: change.termsVersion,
-              })
-            : t("web.requestReview.evidence.goal.changeTitle", {
-                title: change.title,
-                version: change.version,
-              }),
+            ? t("web.requestReview.evidence.goal.changeLabel")
+            : change.title,
         )}
       </Title>
       {proposer && (
@@ -2116,20 +2123,46 @@ export function GoalProposal({
             )}
             <span className={css.muted}>{change.preview.reason}</span>
           </p>
-          <ul className={css.pips} role="list">
-            {change.preview.checks.map((check) => {
-              const { key, state } = check;
-              return (
-                <li key={check.id ?? key}>
-                  <CheckPip state={checkStates[state]} aria-hidden="true" />{" "}
-                  {key}{" "}
-                  <span className={css.muted}>
-                    {t("web.requestReview.evidence.goal.checkState", { state })}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          {change.preview.checks.length > 0 && (
+            <>
+              <p className={css.muted}>
+                {t("web.requestReview.evidence.goal.checksPassedCount", {
+                  passed: format.number(
+                    change.preview.checks.filter(
+                      (check) => check.state === "passed",
+                    ).length,
+                  ),
+                  total: format.number(change.preview.checks.length),
+                })}
+              </p>
+              <Disclosure>
+                <DisclosureTrigger variant="detail">
+                  {t("web.requestReview.evidence.goal.seeDetails")}
+                </DisclosureTrigger>
+                <DisclosurePanel>
+                  <ul className={css.pips} role="list">
+                    {change.preview.checks.map((check) => {
+                      const { key, state } = check;
+                      return (
+                        <li key={check.id ?? key}>
+                          <CheckPip
+                            state={checkStates[state]}
+                            aria-hidden="true"
+                          />{" "}
+                          {key}{" "}
+                          <span className={css.muted}>
+                            {t("web.requestReview.evidence.goal.checkState", {
+                              state,
+                            })}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </DisclosurePanel>
+              </Disclosure>
+            </>
+          )}
         </>
       )}
       {sheet?.claim === undefined && serverLines && change.freshSignIn && (

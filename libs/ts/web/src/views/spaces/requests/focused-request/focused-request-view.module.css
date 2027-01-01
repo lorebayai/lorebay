@@ -168,6 +168,7 @@
   min-inline-size: 0;
 }
 
+a.backLink,
 .backLink {
   display: inline-flex;
   align-items: center;
