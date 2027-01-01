@@ -53,7 +53,7 @@
     "wantsToChange": "<name>{actor}</name> wants to change this",
     "agentsReadThisVersion": "Agents read this version.",
     "attachments": "Attachments",
-    "attachedByLine": "<label>attached by</label> <author><face></face><name>{by}</name></author> <when>{date}</when>",
+    "attachedByLine": "Attached by <name>{by}</name> on {date}",
     "linksBroken": "Links · {count} broken",
     "connectedEntries": "Connected entries",
     "linkedFrom": "Linked from",

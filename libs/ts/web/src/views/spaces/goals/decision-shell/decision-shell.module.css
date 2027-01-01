@@ -247,6 +247,7 @@
     min(100dvh, var(--visual-viewport-height, 100dvh)) -
       max(var(--space-xl), env(safe-area-inset-top))
   );
+  gap: 0;
   padding: var(--space-xs) 0 0;
   overflow: hidden;
   overflow-wrap: anywhere;

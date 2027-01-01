@@ -52,6 +52,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { fileKindIcon } from "../../../../file-kind";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
   attachmentKey,
@@ -1199,6 +1200,7 @@ export function EntryEditor({
           <EntryAttachments
             attachments={files.map(({ remove, ...file }, index) => ({
               ...file,
+              icon: fileKindIcon(file.name),
               control: (
                 <IconButton
                   type="button"

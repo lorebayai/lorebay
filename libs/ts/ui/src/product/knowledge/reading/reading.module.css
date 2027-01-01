@@ -307,45 +307,8 @@
   --icon-button-text-color: var(--cover-ink);
 }
 
-.attachmentByline,
-.attachmentAuthor {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs);
-}
-
-.attachmentFace {
-  display: inline-flex;
-}
-
-.attachmentDate {
-  white-space: nowrap;
-}
-
-@container rows (width < 11rem) {
-  .attachmentByline {
-    display: inline-grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "label label" "name name" "face date";
-    justify-items: start;
-    max-inline-size: 100%;
-  }
-  .attachmentAuthor {
-    display: contents;
-  }
-  .attachmentLabel {
-    grid-area: label;
-  }
-  .attachmentName {
-    grid-area: name;
-  }
-  .attachmentFace {
-    grid-area: face;
-  }
-  .attachmentDate {
-    grid-area: date;
-  }
+.attachmentName {
+  overflow-wrap: anywhere;
 }
 
 .tool[data-phone] {

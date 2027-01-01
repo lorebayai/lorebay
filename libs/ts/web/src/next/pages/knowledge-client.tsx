@@ -169,6 +169,7 @@ import {
   ReviewView,
   type ReviewSelection,
 } from "../../views/spaces/knowledge/review/review-view";
+import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
   approveProposalAction,
   declineProposalAction,
@@ -1476,7 +1477,13 @@ function KnowledgeWorkspace({
       ["file", "file_link"],
       { spaceId: scene.spaceId },
     );
-    if (file) window.location.assign(file);
+    if (file && hasCommentEditDraft()) {
+      const proceed = () => {
+        window.location.assign(file);
+      };
+      setPendingLeave({ href: file, proceed });
+      setDialog("discard");
+    } else if (file) window.location.assign(file);
   }
 
   const inlineConfirmation =
@@ -2354,6 +2361,7 @@ function KnowledgeWorkspace({
     ReactElement<ComponentProps<typeof EntryConfirmation>> | undefined =
     dialog &&
     ((isErasing && eraseTarget) ||
+      dialog === "discard" ||
       ((editor ||
         dialog === "restore" ||
         (dialog === "remove" && removeTarget)) &&

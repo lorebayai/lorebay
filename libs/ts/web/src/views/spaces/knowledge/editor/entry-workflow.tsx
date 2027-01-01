@@ -1602,6 +1602,14 @@ export function EntryConfirmation({
     verb = review.verb;
   }
 
+  const removedFiles =
+    base.attachments?.filter(
+      (file) =>
+        !target.attachments?.some(
+          (kept) => attachmentKey(kept) === attachmentKey(file),
+        ),
+    ) ?? [];
+
   const size = review || !phone ? "answer" : "touch";
   const cancel = (
     <Button
@@ -1753,29 +1761,26 @@ export function EntryConfirmation({
           {review.limit.restriction}
         </Notice>
       )}
-      {target.attachmentFile && (
-        <p>
-          {t.rich("web.library.confirm.attaches", {
-            name: target.attachmentFile.name,
-            file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
-          })}
-        </p>
+      {(target.attachmentFile || removedFiles.length > 0) && (
+        <div className={css.fileChanges}>
+          {target.attachmentFile && (
+            <p>
+              {t.rich("web.library.confirm.attaches", {
+                name: target.attachmentFile.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          )}
+          {removedFiles.map((file) => (
+            <p key={attachmentKey(file)}>
+              {t.rich("web.library.confirm.removes", {
+                name: file.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          ))}
+        </div>
       )}
-      {base.attachments
-        ?.filter(
-          (file) =>
-            !target.attachments?.some(
-              (kept) => attachmentKey(kept) === attachmentKey(file),
-            ),
-        )
-        .map((file) => (
-          <p key={attachmentKey(file)}>
-            {t.rich("web.library.confirm.removes", {
-              name: file.name,
-              file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
-            })}
-          </p>
-        ))}
       {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
           <MarkdownView
@@ -1796,6 +1801,7 @@ export function EntryConfirmation({
     <Modal
       phone
       scrollBody
+      question
       title={title}
       description={description}
       action={action}

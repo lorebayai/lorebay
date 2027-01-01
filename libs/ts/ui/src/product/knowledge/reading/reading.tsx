@@ -1,7 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, Ellipsis, Link2, Unlink } from "lucide-react";
+import {
+  ChevronRight,
+  Ellipsis,
+  Link2,
+  Unlink,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -173,6 +179,7 @@ export interface ReadingProps {
   byline: Omit<BylineProps, "phone" | "actions">;
   attachments?: readonly {
     name: string;
+    icon?: LucideIcon;
     by: string;
     date: string;
     onOpen: () => void;

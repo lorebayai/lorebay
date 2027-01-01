@@ -9,6 +9,7 @@ import {
   type ReadingDetailRow,
   type ReadingFixAction,
 } from "@lorebay/ui/reading";
+import { fileKindIcon } from "../../../../file-kind";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import {
@@ -342,6 +343,7 @@ export function KnowledgeReading({
       body={entry.body}
       attachments={attachments?.map(({ name, href, by, date }) => ({
         name,
+        icon: fileKindIcon(name),
         by,
         date,
         onOpen: () => {
