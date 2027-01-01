@@ -71,7 +71,6 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
                 .column(Column::CheckId)
                 .filter(Column::TenantId.eq(tenant))
                 .filter(filter)
-                .distinct()
                 .into_tuple::<(Uuid, Uuid)>()
         };
         let mut pairs = query(Column::EvidenceFileId.eq(file_id))
