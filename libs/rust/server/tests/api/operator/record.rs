@@ -1312,12 +1312,17 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
     Ok(())
 }
 
-async fn propose_gate_goal(
-    t: &Test,
-    agent: &str,
-    space: &str,
-    alice_id: &str,
-) -> Result<(String, String)> {
+async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String, String)> {
+    let members = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/members"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let alice_id = members["items"][0]["person"]["id"]
+        .as_str()
+        .context("alice member id")?;
     let proposed = tool(
         t.public,
         agent,
@@ -1371,17 +1376,7 @@ async fn propose_gate_goal(
 }
 
 async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &str) -> Result<()> {
-    let members = t
-        .api(
-            ("GET", "/v1/namespaces/team/spaces/team/members"),
-            Value::Null,
-            200,
-        )
-        .await;
-    let alice_id = members["items"][0]["person"]["id"]
-        .as_str()
-        .context("alice member id")?;
-    let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space, alice_id).await?;
+    let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space).await?;
     assert_proposal_draft_copy_refused(t, &proposal_req_id).await?;
     let approved = t
         .api(
