@@ -26,9 +26,6 @@ address is a company or self-hosted server.
 | **Admin** | Manages people and the organization's settings, reads the audit log, exports the organization, and can join spaces as Owner where reach is enabled |
 | **Member** | Works in the spaces they belong to |
 
-Your **Personal** area belongs only to you: you manage your own agents, work in
-your own spaces, and export your own area.
-
 ## Space roles
 
 Each member of a space holds one Space role, from most access to least:
