@@ -1048,6 +1048,10 @@ async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() 
         "Updated while name stayed long"
     );
     let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
+    crate::requests::person_requests::control_changes::step_up_approval(
+        &server, &signed_in, &ask_id,
+    )
+    .await;
     let approved = idempotency::send(
         &server,
         &signed_in,

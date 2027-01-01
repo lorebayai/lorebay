@@ -355,7 +355,7 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
     server.stop().await;
 }
 
-async fn step_up_approval(server: &Server, browser: &Value, id: &str) {
+pub(crate) async fn step_up_approval(server: &Server, browser: &Value, id: &str) {
     let response = browser_request(server, browser, Method::POST, &namespace_path("/step-ups"))
         .json(&json!({
             "request": id,
