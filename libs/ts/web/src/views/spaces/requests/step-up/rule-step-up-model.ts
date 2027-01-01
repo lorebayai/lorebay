@@ -177,6 +177,7 @@ export type GoalDecisionStepUpModel = StepUpShared & {
 };
 export type ApprovalStepUpModel = StepUpShared & {
   kind: "approval";
+  requestId: string;
   changes: [];
   action: string;
   gate: string;
