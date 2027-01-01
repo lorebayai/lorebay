@@ -1,5 +1,5 @@
 use lorebay_types::Clock;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -83,9 +83,33 @@ impl HostRequestKind for ReminderHostKind {
 }
 
 #[tokio::test]
-async fn add_request_reminders_records_once_for_space_and_spaceless_requests() {
-    with_postgres(async |fixture| records_once(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| records_once(fixture).await.unwrap()).await;
+async fn add_request_reminders_respects_threshold_floor_and_space_hold() {
+    with_postgres(async |fixture| reminders_threshold_and_hold(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reminders_threshold_and_hold(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn add_request_reminders_job_emits_blocking_question_and_skips_unassigned() {
+    with_postgres(async |fixture| reminders_job_blocking_question(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reminders_job_blocking_question(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn add_request_reminders_records_plain_question_event() {
+    with_postgres(async |fixture| reminders_plain_question(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reminders_plain_question(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn add_request_reminders_records_proposal_event() {
+    with_postgres(async |fixture| reminders_proposal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reminders_proposal(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn add_request_reminders_records_spaceless_host_event() {
+    with_postgres(async |fixture| reminders_spaceless_host(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| reminders_spaceless_host(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
@@ -159,28 +183,13 @@ async fn skips_prior_reminder_after_release(fixture: &Fixture) -> anyhow::Result
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "single scenario verifies threshold, floor override, payload, moment facts, and idempotency"
-)]
-async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
+async fn reminders_threshold_and_hold(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Admin).await?;
-    let unassigned_id = create_unassigned_proposal(fixture).await?;
-
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = clock_state(fixture, &clock, None);
     let custom_floor = clock_state(fixture, &clock, Some(Duration::from_secs(6 * 3600)));
-
-    let task = fixture.task("Blocked question").await;
-    let q_blocking = ask_q(
-        &state,
-        &fixture.agent,
-        SPACE,
-        json!({"to": bob.person_id, "question": "Which port?", "task_id": task.task_id, "wait": true}),
-    )
-    .await?;
     let q_plain = ask_q(
         &state,
         &fixture.person,
@@ -188,26 +197,6 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
         json!({"to": bob.person_id, "question": "Which color?"}),
     )
     .await?;
-    let proposal = fixture
-        .state
-        .run_write(async |write| {
-            submit_person_request(
-                write,
-                &fixture.agent,
-                PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Create {
-                    entry: NewKnowledgeEntry::new(
-                        "Guide".into(),
-                        None,
-                        "Summary".into(),
-                        "Content".into(),
-                    )?,
-                    rationale: Some("Need review".into()),
-                },
-            )
-            .await
-        })
-        .await?;
     let host_req = ask_host(&state, &fixture.person, &bob, None).await?;
 
     clock.advance(4 * 3600 - 30);
@@ -220,7 +209,6 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
     run_reminders_cursor(&custom_floor).await?;
     assert!(reminder_events(&fixture.database).await?.is_empty());
     run_reminders_cursor(&state).await?;
-    let host_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
     let events = wait_for_reminder_events(&fixture.database, 1).await?;
     assert_eq!(events.len(), 1);
     assert_eq!(
@@ -231,6 +219,36 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
     run_reminders_cursor(&state).await?;
     assert_eq!(reminder_events(&fixture.database).await?.len(), 1);
     clock.advance(40);
+    run_reminders_cursor(&state).await?;
+    let events = wait_for_reminder_events(&fixture.database, 2).await?;
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .any(|e| e.refs.record.as_ref().unwrap().id.to_string() == q_plain.request.details.id)
+    );
+    clock.advance(4 * 3600);
+    run_reminders_cursor(&state).await?;
+    assert_eq!(reminder_events(&fixture.database).await?.len(), 2);
+    Ok(())
+}
+
+async fn reminders_job_blocking_question(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let unassigned_id = create_unassigned_proposal(fixture).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let task = fixture.task("Blocked question").await;
+    let q_blocking = ask_q(
+        &state,
+        &fixture.agent,
+        SPACE,
+        json!({"to": bob.person_id, "question": "Which port?", "task_id": task.task_id, "wait": true}),
+    )
+    .await?;
+    clock.advance(4 * 3600 + 10);
 
     let jobs = lorebay_core::jobs();
     let job = jobs
@@ -245,20 +263,110 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
     let emitted = eventually(WAIT, async || {
         reminder_events(&fixture.database)
             .await
-            .is_ok_and(|events| events.len() == 4)
+            .is_ok_and(|events| events.len() == 1)
     })
     .await;
     runner.stop().await;
-    assert!(emitted, "expected 4 reminder_due events");
+    assert!(emitted, "expected 1 reminder_due event");
 
     let events = reminder_events(&fixture.database).await?;
+    assert!(!events.iter().any(|e| {
+        e.refs.record.as_ref().map(|r| r.id.to_string()) == Some(unassigned_id.clone())
+    }));
+    let team_id = lorebay_core::read_space(&state, &fixture.person, SPACE)
+        .await?
+        .id;
     let expected_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
-    let by_id: BTreeMap<String, _> = events
-        .into_iter()
-        .map(|event| (event.refs.record.as_ref().unwrap().id.to_string(), event))
-        .collect();
-    assert!(!by_id.contains_key(&unassigned_id));
+    assert_reminder_event(
+        fixture,
+        &events[0],
+        ExpectedReminder {
+            space_id: Some(team_id),
+            key: q_blocking.request.details.key.clone(),
+            kind: "question",
+            blocking: true,
+            waiter: bob.person_id,
+            asker_person: None,
+            asker_agent: Some(fixture.agent.agent_id().unwrap().to_string()),
+            asker_sponsor: Some(fixture.person.person_id.clone()),
+            occurred_at: expected_at,
+        },
+        &["alice", "Team", "research"],
+    )
+    .await
+}
 
+async fn reminders_plain_question(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let q_plain = ask_q(
+        &state,
+        &fixture.person,
+        SPACE,
+        json!({"to": bob.person_id, "question": "Which color?"}),
+    )
+    .await?;
+    clock.advance(4 * 3600 + 10);
+    run_reminders_cursor(&state).await?;
+    let events = wait_for_reminder_events(&fixture.database, 1).await?;
+    let expected_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
+    let team_id = lorebay_core::read_space(&state, &fixture.person, SPACE)
+        .await?
+        .id;
+    assert_eq!(
+        events[0].refs.record.as_ref().unwrap().id.to_string(),
+        q_plain.request.details.id
+    );
+    assert_reminder_event(
+        fixture,
+        &events[0],
+        ExpectedReminder {
+            space_id: Some(team_id),
+            key: q_plain.request.details.key,
+            kind: "question",
+            blocking: false,
+            waiter: bob.person_id,
+            asker_person: Some(fixture.person.person_id.clone()),
+            asker_agent: None,
+            asker_sponsor: None,
+            occurred_at: expected_at,
+        },
+        &["alice", "Team"],
+    )
+    .await
+}
+
+async fn reminders_proposal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let proposal = fixture
+        .state
+        .run_write(async |write| {
+            let entry =
+                NewKnowledgeEntry::new("Guide".into(), None, "Summary".into(), "Content".into())?;
+            let content = PersonRequestContent::Create {
+                entry,
+                rationale: Some("Need review".into()),
+            };
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                content,
+            )
+            .await
+        })
+        .await?;
+    clock.advance(4 * 3600 + 10);
+    run_reminders_cursor(&state).await?;
+    let events = wait_for_reminder_events(&fixture.database, 1).await?;
+    let expected_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
     let team_id = lorebay_core::read_space(&state, &fixture.person, SPACE)
         .await?
         .id;
@@ -270,47 +378,12 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap()
         .id
         .clone();
-
     assert_reminder_event(
         fixture,
-        &by_id[&q_blocking.request.details.id],
-        ExpectedReminder {
-            space_id: Some(team_id.clone()),
-            key: q_blocking.request.details.key.clone(),
-            kind: "question",
-            blocking: true,
-            waiter: bob.person_id.clone(),
-            asker_person: None,
-            asker_agent: Some(fixture.agent.agent_id().unwrap().to_string()),
-            asker_sponsor: Some(fixture.person.person_id.clone()),
-            occurred_at: expected_at,
-        },
-        &["alice", "Team", "research"],
-    )
-    .await?;
-    assert_reminder_event(
-        fixture,
-        &by_id[&q_plain.request.details.id],
-        ExpectedReminder {
-            space_id: Some(team_id.clone()),
-            key: q_plain.request.details.key.clone(),
-            kind: "question",
-            blocking: false,
-            waiter: bob.person_id.clone(),
-            asker_person: Some(fixture.person.person_id.clone()),
-            asker_agent: None,
-            asker_sponsor: None,
-            occurred_at: expected_at,
-        },
-        &["alice", "Team"],
-    )
-    .await?;
-    assert_reminder_event(
-        fixture,
-        &by_id[&proposal.person_request.details.id],
+        &events[0],
         ExpectedReminder {
             space_id: Some(team_id),
-            key: proposal.person_request.details.key.clone(),
+            key: proposal.person_request.details.key,
             kind: "proposal",
             blocking: false,
             waiter: proposal_waiter,
@@ -321,29 +394,41 @@ async fn records_once(fixture: &Fixture) -> anyhow::Result<()> {
         },
         &["alice", "Team", "research"],
     )
-    .await?;
+    .await
+}
+
+async fn reminders_spaceless_host(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = clock_state(fixture, &clock, None);
+    let host_req = ask_host(&state, &fixture.person, &bob, None).await?;
+    clock.advance(4 * 3600 + 10);
+    run_reminders_cursor(&state).await?;
+    let events = wait_for_reminder_events(&fixture.database, 1).await?;
+    let expected_at = DateTime::<Utc>::from_timestamp_millis(unix_millis(clock.now())?).unwrap();
+    assert_eq!(
+        events[0].refs.record.as_ref().unwrap().id.to_string(),
+        host_req.request.details.id
+    );
     assert_reminder_event(
         fixture,
-        &by_id[&host_req.request.details.id],
+        &events[0],
         ExpectedReminder {
             space_id: None,
             key: None,
             kind: "approval",
             blocking: true,
-            waiter: bob.person_id.clone(),
+            waiter: bob.person_id,
             asker_person: Some(fixture.person.person_id.clone()),
             asker_agent: None,
             asker_sponsor: None,
-            occurred_at: host_at,
+            occurred_at: expected_at,
         },
         &["alice", "Team"],
     )
-    .await?;
-
-    clock.advance(4 * 3600);
-    run_reminders_cursor(&state).await?;
-    assert_eq!(reminder_events(&fixture.database).await?.len(), 4);
-    Ok(())
+    .await
 }
 
 async fn skips_opened(fixture: &Fixture) -> anyhow::Result<()> {

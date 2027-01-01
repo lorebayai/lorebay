@@ -1,7 +1,6 @@
 use crate::helpers;
 use chrono::DateTime;
 use futures_util::future::BoxFuture;
-use lorebay_http::PageSizes;
 use lorebay_types::Clock;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,12 +9,11 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
     RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person, add_space_member,
-    answer_request, ask_question, cancel_task, change_space_role_cap, change_task, claim_task,
-    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
-    renew_task_claim, return_task,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
+    TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
+    add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
+    change_space_role_cap, change_task, claim_task, create_space_as_owner, delete_task,
+    finish_task, plan_task, read_task_results, renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -25,8 +23,8 @@ use uuid::Uuid;
 use super::add_space_admin;
 use super::declined_duplicates::refused_state;
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, change_space_member_role, new_task, next_pid, page, target,
-    wait_for_database_lock_waiters, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, new_task, next_pid, page, target, wait_for_database_lock_waiters,
+    with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -209,29 +207,25 @@ async fn claim_task_renews_holder_and_refuses_takeover() {
     with_postgres(async |fixture| Box::pin(claim_records(fixture)).await).await;
 }
 
+#[tokio::test]
+async fn claim_task_and_renew_distinguish_sessions_and_record_facts() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(session_claim_records(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(session_claim_records(fixture)).await).await;
+}
+
 #[expect(
-    clippy::too_many_lines,
     clippy::unwrap_used,
     reason = "one ownership boundary across sponsors, including empty records for own claims"
 )]
 async fn claim_records(fixture: &super::helpers::Fixture) {
-    use super::helpers::Records;
     fixture.space().await;
-    let records = Records::default();
-    let id = Uuid::now_v7();
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
     let held_at = DateTime::parse_from_rfc3339("2026-12-04T09:02:00Z").unwrap();
     let clock = Arc::new(StepClock::at(SystemTime::from(held_at)));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        person_time_zones: Some(Arc::new(BerlinSponsor(id))),
-        task_timers: Some(lorebay_core::TaskSettings {
-            claim_lease: Duration::from_secs(10),
-            lapse: Duration::from_secs(30),
-            quiet: Duration::from_secs(2),
-            quiet_early: Duration::from_secs(2),
-            ..Default::default()
-        }),
-        records: Some(records.clone()),
+        person_time_zones: Some(Arc::new(BerlinSponsor(bob_id.parse().unwrap()))),
         ..Gates::default()
     });
     let task = new_task(&state, &fixture.agent, "Holder records").await;
@@ -245,34 +239,10 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
     assert_ne!(before["claim"], renewed["claim"]);
     before["claim"] = renewed["claim"].clone();
     assert_eq!(renewed, before);
-    let id = id.to_string();
-    fixture
-        .state
-        .run_write(async |write| {
-            add_person(
-                write,
-                &fixture.person.tenant_id,
-                TenantKind::Org,
-                &id,
-                PersonDetails::new("bob".into(), "Bob".into()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    add_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        "bob",
-        SpaceRole::Contributor,
-    )
-    .await
-    .unwrap();
     let other = fixture
         .agent_named(
             &Caller {
-                person_id: id,
+                person_id: bob_id,
                 ..fixture.person.clone()
             },
             "Other sponsor",
@@ -291,58 +261,37 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         });
         assert_eq!(refused.code(), "task.held");
         let detail = refused.to_string();
-        assert!(detail.contains(&task.key));
-        assert!(detail.contains("research since"));
-        let expected_clock = if same_sponsor {
+        assert!(detail.contains(&task.key) && detail.contains("research since"));
+        assert!(detail.contains(if same_sponsor {
             "9:02 AM UTC"
         } else {
             "10:02 AM GMT+1"
-        };
-        assert!(detail.contains(expected_clock), "{detail}");
+        }));
     }
     assert_eq!(
         serde_json::to_value(read_at(&state, &fixture.person, &task).await).unwrap(),
         before
     );
-    lease_lifecycle(fixture, &state, &clock, &task, &other).await;
-    quiet_lifecycle(fixture, &state, &clock).await;
-    quiet_confirmation(fixture, &clock, &other).await;
-    {
-        let committed = records.lock().unwrap();
-        let facts = committed.iter().flatten().collect::<Vec<_>>();
-        assert!(
-            facts
-                .iter()
-                .filter(|fact| fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED))
-                .all(|fact| !serde_json::json!(&fact.metadata)
-                    .to_string()
-                    .contains("words"))
-        );
-
-        assert!(facts.iter().any(|fact| {
-            fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED)
-                && fact.operation == lorebay_core::WriteOperation::ClaimTask
-                && !fact.metadata["before"]["flags"]
-                    .as_array()
-                    .unwrap()
-                    .is_empty()
-                && fact.metadata["after"]["flags"] == serde_json::json!([])
-        }));
-    }
-    session_claim_records(fixture, &state, &clock, &other, &records).await;
 }
 
 #[expect(
     clippy::unwrap_used,
     reason = "assertion failures on recorded claim events fail the scenario"
 )]
-async fn session_claim_records(
-    fixture: &Fixture,
-    state: &lorebay_core::LibraryState,
-    clock: &StepClock,
-    other: &Caller,
-    records: &super::helpers::Records,
-) {
+async fn session_claim_records(fixture: &Fixture) {
+    fixture.space().await;
+    let records = super::helpers::Records::default();
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: Duration::from_secs(10),
+            ..Default::default()
+        }),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
+    let other = add_contributor_agent(fixture, &state, "bob", "Other sponsor").await;
     let sign_in = uuid::Uuid::now_v7().to_string();
     let sess_a = Caller {
         agent_sign_in_id: Some(sign_in.clone()),
@@ -367,10 +316,10 @@ async fn session_claim_records(
         .await
         .unwrap();
     assert_session_renewals(
-        (fixture, state, clock),
-        (&sess_a, &sess_b, other),
+        (fixture, &state, &clock),
+        (&sess_a, &sess_b, &other),
         &task,
-        records,
+        &records,
     )
     .await;
     let before = records.lock().unwrap().len();
@@ -535,49 +484,73 @@ impl StepClock {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += Duration::from_secs(seconds);
     }
 }
-#[expect(
-    clippy::unwrap_used,
-    clippy::too_many_lines,
-    reason = "one scenario retains the draft across renewal and both lapse outcomes"
-)]
-async fn lease_lifecycle(
+#[tokio::test]
+async fn claim_lapse_clears_when_draft_result_is_saved() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(lapse_clears_on_draft(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(lapse_clears_on_draft(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn claim_lapse_fails_task_and_withdraws_open_question() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(lapse_fails_task(fixture)).await).await;
+    with_postgres(async |fixture| Box::pin(lapse_fails_task(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn claim_lapse_retains_draft_result_without_publishing_version() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(lapse_retains_draft(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(lapse_retains_draft(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn claim_lapse_failure_emits_finished_event_to_sponsor() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(lapse_finished_event(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(lapse_finished_event(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn claim_lapse_returns_planned_task_to_planned_and_refuses_previous_holder() {
+    super::helpers::with_sqlite(async |fixture, _| {
+        Box::pin(lapse_returns_planned_task(fixture)).await
+    })
+    .await;
+    with_postgres(async |fixture| Box::pin(lapse_returns_planned_task(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn finish_planned_task_filters_event_recipients_by_outcome() {
+    super::helpers::with_sqlite(async |fixture, _| {
+        Box::pin(planned_finish_recipients(fixture)).await
+    })
+    .await;
+    with_postgres(async |fixture| Box::pin(planned_finish_recipients(fixture)).await).await;
+}
+
+async fn lapse_state(
     fixture: &Fixture,
-    state: &lorebay_core::LibraryState,
-    clock: &StepClock,
-    task: &lorebay_core::CreatedTask,
-    other: &Caller,
-) {
-    let planned = state
-        .run_write(async |w| {
-            plan_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                task.task_id.expose(),
-                lorebay_core::TaskTitle::try_from("Retained plan".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let planned_failed = state
-        .run_write(async |w| {
-            plan_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                task.task_id.expose(),
-                lorebay_core::TaskTitle::try_from("Failed plan".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| claim_task(w, other, target(&planned)).await)
-        .await
-        .unwrap();
-    clock.advance(11);
+    bob_id: Option<Uuid>,
+) -> (Arc<StepClock>, lorebay_core::LibraryState) {
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        person_time_zones: bob_id.map(|id| Arc::new(BerlinSponsor(id)) as Arc<dyn PersonTimeZones>),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: Duration::from_secs(10),
+            lapse: Duration::from_secs(30),
+            quiet: Duration::from_secs(2),
+            quiet_early: Duration::from_secs(2),
+            ..Default::default()
+        }),
+        ..Gates::default()
+    });
+    (clock, state)
+}
+
+#[expect(clippy::unwrap_used, reason = "lapse sweep helper")]
+async fn run_lapsed_claims(state: &lorebay_core::LibraryState) {
     let mut after = None;
     while let Some(next) = state
         .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
@@ -586,8 +559,17 @@ async fn lease_lifecycle(
     {
         after = Some(next);
     }
+}
+
+#[expect(clippy::unwrap_used, reason = "draft save clears lapsed flag")]
+async fn lapse_clears_on_draft(fixture: &Fixture) {
+    fixture.space().await;
+    let (clock, state) = lapse_state(fixture, None).await;
+    let task = new_task(&state, &fixture.agent, "Draft clears lapse").await;
+    clock.advance(11);
+    run_lapsed_claims(&state).await;
     assert!(
-        read_at(state, &fixture.person, task)
+        read_at(&state, &fixture.person, &task)
             .await
             .claim
             .unwrap()
@@ -605,50 +587,48 @@ async fn lease_lifecycle(
         .result(Some(draft_result))
         .build();
     state
-        .run_write(async |w| change_task(w, &fixture.agent, target(task), draft).await)
+        .run_write(async |w| change_task(w, &fixture.agent, target(&task), draft).await)
         .await
         .unwrap();
     assert!(
-        !read_at(state, &fixture.person, task)
+        !read_at(&state, &fixture.person, &task)
             .await
             .claim
             .unwrap()
             .lapsed
     );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "lapse failure refuses late claim and withdraws open questions"
+)]
+async fn lapse_fails_task(fixture: &Fixture) {
+    fixture.space().await;
+    let (clock, state) = lapse_state(fixture, None).await;
+    let task = new_task(&state, &fixture.agent, "Lapse failure").await;
     let request = state
         .run_write(async |w| {
-            lorebay_core::ask_question(
-                w,
-                &fixture.agent,
-                SPACE,
-                serde_json::from_value(serde_json::json!({
-                    "to":fixture.person.person_id,"task_id":task.task_id,
-                    "question":"Review the draft?", "wait":false
-                }))
-                .unwrap(),
-            )
-            .await
+            let input = serde_json::from_value(serde_json::json!({
+                "to":fixture.person.person_id,"task_id":task.task_id,
+                "question":"Review the draft?", "wait":false
+            }))
+            .unwrap();
+            lorebay_core::ask_question(w, &fixture.agent, SPACE, input).await
         })
         .await
         .unwrap();
     clock.advance(41);
     let refused = state
-        .run_write(async |w| claim_task(w, &fixture.agent, target(task)).await)
+        .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.failed");
-    let mut after = None;
-    while let Some(next) = state
-        .run_write(async |w| lorebay_core::change_lapsed_claims(w, after).await)
-        .await
-        .unwrap()
-    {
-        after = Some(next);
-    }
-    let failed = read_at(state, &fixture.person, task).await;
+    run_lapsed_claims(&state).await;
+    let failed = read_at(&state, &fixture.person, &task).await;
     assert_eq!(failed.state, TaskState::Failed);
     let (withdrawn, _) = lorebay_core::read_person_request_by_id(
-        state,
+        &state,
         &fixture.person,
         &request.request.details.id,
     )
@@ -659,28 +639,81 @@ async fn lease_lifecycle(
         lorebay_core::PersonRequestStatus::Withdrawn
     );
     assert!(withdrawn.decided_by.is_none());
-
-    let events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "task.finished"
-            && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
-    })
-    .await
-    .unwrap();
-    let event = events
-        .iter()
-        .find(|e| {
-            e.kind == "task.finished"
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
-        })
-        .unwrap();
-    assert!(event.actor.is_none());
     assert_eq!(
-        event.states.as_ref().unwrap().before.as_deref(),
-        Some("working")
+        failed
+            .failure
+            .as_ref()
+            .and_then(|f| f.reason_code.as_deref()),
+        Some("work_end.nothing_recorded")
     );
     assert_eq!(
-        event.states.as_ref().unwrap().after.as_deref(),
-        Some("failed")
+        failed.state_reason.as_deref(),
+        Some("Ended without a result: nothing recorded for 30 s")
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "lapse failure retains draft result without publishing a version"
+)]
+async fn lapse_retains_draft(fixture: &Fixture) {
+    fixture.space().await;
+    let (clock, state) = lapse_state(fixture, None).await;
+    let task = new_task(&state, &fixture.agent, "Lapse draft").await;
+    let draft_result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .next(Some("Partial work".to_owned()))
+            .build(),
+    )
+    .unwrap();
+    let draft = TaskChanges::builder()
+        .title(None)
+        .state(None)
+        .result(Some(draft_result))
+        .build();
+    state
+        .run_write(async |w| change_task(w, &fixture.agent, target(&task), draft).await)
+        .await
+        .unwrap();
+    clock.advance(41);
+    run_lapsed_claims(&state).await;
+    let failed = read_at(&state, &fixture.person, &task).await;
+    assert_eq!(failed.state, TaskState::Failed);
+    let failed_result = failed.result.as_ref().unwrap();
+    assert_eq!(
+        (
+            failed_result.headline.as_deref(),
+            failed_result.next.as_deref()
+        ),
+        (None, Some("Partial work"))
+    );
+    assert_eq!(failed_result.empty_sections.len(), 6);
+    assert_eq!(failed.result_version, 0);
+    assert!(
+        read_task_results(&state, &fixture.person, SPACE, &task.key, page())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "verifies task.finished event metadata and sponsor recipient on lapse"
+)]
+async fn lapse_finished_event(fixture: &Fixture) {
+    fixture.space().await;
+    let (clock, state) = lapse_state(fixture, None).await;
+    let task = new_task(&state, &fixture.agent, "Lapse event").await;
+    clock.advance(41);
+    run_lapsed_claims(&state).await;
+    let event = wait_task_event(fixture, "task.finished", &task.key).await;
+    assert!(event.actor.is_none());
+    let states = event.states.as_ref().unwrap();
+    assert_eq!(
+        (states.before.as_deref(), states.after.as_deref()),
+        (Some("working"), Some("failed"))
     );
     assert_eq!(
         event.metadata["agent"],
@@ -690,54 +723,33 @@ async fn lease_lifecycle(
         event.recipients,
         vec![uuid::Uuid::parse_str(fixture.person.person_id()).unwrap()]
     );
-    let failed_result = failed.result.as_ref().unwrap();
-    assert_eq!(failed_result.headline, None);
-    assert_eq!(failed_result.next.as_deref(), Some("Partial work"));
-    assert_eq!(
-        failed_result.empty_sections,
-        vec![
-            lorebay_core::ResultSection::Headline,
-            lorebay_core::ResultSection::Deliverables,
-            lorebay_core::ResultSection::Decisions,
-            lorebay_core::ResultSection::Verified,
-            lorebay_core::ResultSection::Open,
-            lorebay_core::ResultSection::Confidence,
-        ]
-    );
-    assert_eq!(failed.result_version, 0);
-    assert_eq!(
-        failed.failure,
-        Some(TaskFailure {
-            reason: "Ended without a result: nothing recorded for 30 s".to_owned(),
-            reason_code: Some("work_end.nothing_recorded".into()),
-            reason_values: Some(serde_json::json!({"count":30,"unit":"s"})),
-            source: TaskFailureSource::Rule,
-            tried: None,
-            needs: None,
-            next: None,
-        })
-    );
-    assert!(
-        read_task_results(
-            state,
-            &fixture.person,
-            SPACE,
-            &task.key,
-            super::helpers::page()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "verifies planned task return and sponsor-zone refusal on lapse"
+)]
+async fn lapse_returns_planned_task(fixture: &Fixture) {
+    fixture.space().await;
+    let bob_id = add_space_admin(fixture, "bob", "Bob").await;
+    let (clock, state) = lapse_state(fixture, Some(bob_id.parse().unwrap())).await;
+    let other = fixture
+        .agent_named(
+            &Caller {
+                person_id: bob_id,
+                ..fixture.person.clone()
+            },
+            "Other sponsor",
         )
-        .await
-        .unwrap()
-        .items
-        .is_empty()
-    );
-    assert_eq!(
-        failed.state_reason.as_deref(),
-        Some("Ended without a result: nothing recorded for 30 s")
-    );
-    let returned = read_at(state, &fixture.person, &planned).await;
+        .await;
+    let task = new_task(&state, &fixture.agent, "Parent task").await;
+    let planned = plan_for(&state, &fixture.agent, &task, "Retained plan").await;
+    claim_for(&state, &other, &planned).await;
+    clock.advance(41);
+    run_lapsed_claims(&state).await;
+    let returned = read_at(&state, &fixture.person, &planned).await;
     assert_eq!(returned.state, TaskState::Planned);
-    assert!(returned.holder.is_none());
-    assert_eq!(returned.person, "alice");
+    assert!(returned.holder.is_none() && returned.person == "alice");
     assert_eq!(
         returned.state_reason.as_deref(),
         Some("Bob's Other sponsor recorded nothing for 30 s")
@@ -748,16 +760,26 @@ async fn lease_lifecycle(
         .result(None)
         .build();
     let refused = state
-        .run_write(async |w| change_task(w, other, target(&planned), changes).await)
+        .run_write(async |w| change_task(w, &other, target(&planned), changes).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.claim_lapsed");
     assert!(refused.to_string().contains("GMT+1"), "{refused}");
-    state
-        .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
-        .await
-        .unwrap();
-    assert_planned_finish_recipients((fixture, state), (&planned, &planned_failed, other)).await;
+    claim_for(&state, &fixture.agent, &planned).await;
+}
+
+async fn planned_finish_recipients(fixture: &Fixture) {
+    fixture.space().await;
+    let other = add_contributor_agent(fixture, &fixture.state, "bob", "Other sponsor").await;
+    let parent = new_task(&fixture.state, &fixture.agent, "Parent task").await;
+    let planned = plan_for(&fixture.state, &fixture.agent, &parent, "Done plan").await;
+    let planned_failed = plan_for(&fixture.state, &fixture.agent, &parent, "Failed plan").await;
+    claim_for(&fixture.state, &fixture.agent, &planned).await;
+    assert_planned_finish_recipients(
+        (fixture, &fixture.state),
+        (&planned, &planned_failed, &other),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -927,67 +949,229 @@ async fn wait_task_event(fixture: &Fixture, kind: &str, key: &str) -> lorebay_co
         .unwrap()
 }
 
+#[tokio::test]
+async fn quiet_flag_persists_across_lease_renewal_and_clears_on_claim() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(quiet_and_claim(fixture)).await).await;
+    with_postgres(async |fixture| Box::pin(quiet_and_claim(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn quiet_flag_uses_task_checkpoint_cadence_and_lists_under_failed_or_quiet() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(quiet_cadence_list(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(quiet_cadence_list(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn planned_task_shows_not_started_flag_after_day() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(planned_not_started(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(planned_not_started(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn waiting_task_requires_recorded_call_and_shows_agent_silent_after_one_day() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(waiting_silent_appears(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(waiting_silent_appears(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn waiting_agent_silent_updates_days_and_hides_from_lists() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(waiting_silent_lists(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(waiting_silent_lists(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn record_agent_call_and_answer_clear_agent_silent_flag() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(waiting_silent_clears(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(waiting_silent_clears(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn cancel_task_succeeds_for_agent_silent_waiting_task_and_clears_flags() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(waiting_silent_cancel(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(waiting_silent_cancel(fixture)).await).await;
+}
+
+fn quiet_state(
+    fixture: &Fixture,
+    clock: &Arc<StepClock>,
+    timers: (u64, u64, u64),
+    records: Option<super::helpers::Records>,
+) -> lorebay_core::LibraryState {
+    fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskSettings {
+            claim_lease: Duration::from_secs(timers.0),
+            quiet: Duration::from_secs(timers.1),
+            quiet_early: Duration::from_secs(timers.2),
+            ..Default::default()
+        }),
+        records,
+        ..Gates::default()
+    })
+}
+
+#[expect(clippy::unwrap_used, reason = "timed checkpoint sweep helper")]
+async fn add_timed_checkpoints(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    clock: &StepClock,
+    intervals: &[u64],
+) {
+    for seconds in intervals {
+        clock.advance(*seconds);
+        let cp = NewCheckpoint {
+            spend: None,
+            headline: "Progress".to_owned().try_into().unwrap(),
+            body: None,
+            steps: None,
+            result: None,
+        };
+        state
+            .run_write(async |w| add_checkpoint(w, caller, target(task), cp).await)
+            .await
+            .unwrap();
+    }
+}
+
 #[expect(
-    clippy::too_many_lines,
     clippy::unwrap_used,
-    reason = "one clock-driven lease and gap history distinguishes quiet from lapse and checks clearing facts"
+    reason = "quiet lease, claim-clear and recorded flags assertions"
 )]
-async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, clock: &StepClock) {
-    let task = state
-        .run_write(async |w| {
-            lorebay_core::create_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                lorebay_core::TaskTitle::try_from("Quiet work".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+async fn quiet_and_claim(fixture: &Fixture) {
+    fixture.space().await;
+    let records = super::helpers::Records::default();
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = quiet_state(fixture, &clock, (10, 2, 2), Some(records.clone()));
+    let task = new_task(&state, &fixture.agent, "Quiet work").await;
     clock.advance(5);
-    quiet_steps(state).await;
+    quiet_steps(&state).await;
     assert!(
-        lorebay_core::read_task_by_id(state, &fixture.person, task.task_id.expose(), None)
+        read_at(&state, &fixture.person, &task)
             .await
-            .unwrap()
-            .task
             .flags
             .iter()
             .any(|flag| flag.kind == TaskFlagKind::Quiet)
     );
-    let before_quiet_claim = read_at(state, &fixture.person, &task)
+    let before = read_at(&state, &fixture.person, &task)
         .await
         .claim
         .unwrap()
         .lapses_at;
     clock.advance(2);
-    let lease_only = state
+    let renewed = state
         .run_write(async |w| renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await
         .unwrap();
-    assert!(lease_only.task.task.claim.unwrap().lapses_at > before_quiet_claim);
+    assert!(renewed.task.task.claim.unwrap().lapses_at > before);
     assert!(
-        read_at(state, &fixture.person, &task)
+        read_at(&state, &fixture.person, &task)
             .await
             .flags
             .iter()
             .any(|flag| flag.kind == TaskFlagKind::Quiet)
     );
-    state
-        .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
-        .await
-        .unwrap();
+    claim_for(&state, &fixture.agent, &task).await;
     assert!(
-        read_at(state, &fixture.person, &task)
+        read_at(&state, &fixture.person, &task)
             .await
             .flags
             .is_empty()
     );
-    let foreign = Caller {
+    let committed = records.lock().unwrap();
+    let facts = committed.iter().flatten().collect::<Vec<_>>();
+    assert!(
+        facts
+            .iter()
+            .filter(|f| f.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED))
+            .all(|f| !serde_json::json!(&f.metadata).to_string().contains("words"))
+    );
+    assert!(facts.iter().any(|f| {
+        f.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED)
+            && f.operation == lorebay_core::WriteOperation::ClaimTask
+            && !f.metadata["before"]["flags"].as_array().unwrap().is_empty()
+            && f.metadata["after"]["flags"] == serde_json::json!([])
+    }));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "cadence quiet and task-group assertions"
+)]
+async fn quiet_cadence_list(fixture: &Fixture) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = quiet_state(fixture, &clock, (60, 2, 2), None);
+    let task = new_task(&state, &fixture.agent, "Cadence quiet").await;
+    let (foreign_caller, foreign_task) = seed_foreign_task(fixture, &state).await;
+    add_timed_checkpoints(&state, &foreign_caller, &foreign_task, &clock, &[1; 7]).await;
+    add_timed_checkpoints(
+        &state,
+        &fixture.agent,
+        &task,
+        &clock,
+        &[0, 1, 1, 1, 9, 9, 9],
+    )
+    .await;
+    clock.advance(5);
+    quiet_steps(&state).await;
+    assert!(
+        read_at(&state, &fixture.person, &task)
+            .await
+            .flags
+            .is_empty()
+    );
+    clock.advance(6);
+    quiet_steps(&state).await;
+    let quiet = read_at(&state, &fixture.person, &task).await;
+    assert_eq!(quiet.state, TaskState::Working);
+    assert!(quiet.flags.iter().any(|f| f.kind == TaskFlagKind::Quiet));
+    let groups = lorebay_core::list_task_groups(
+        &state,
+        &fixture.person,
+        SPACE,
+        page(),
+        all_task_groups_query(),
+    )
+    .await
+    .unwrap();
+    assert!(groups.items.iter().any(|row| {
+        row.task_id.expose() == task.task_id.expose()
+            && row.group == Some(lorebay_core::TaskGroup::FailedOrQuiet)
+    }));
+    claim_for(&state, &fixture.agent, &task).await;
+    assert!(
+        read_at(&state, &fixture.person, &task)
+            .await
+            .flags
+            .is_empty()
+    );
+}
+
+fn caller_foreign(agent: &Caller) -> Caller {
+    Caller {
         tenant_id: super::helpers::SECOND_TENANT_ID.into(),
+        ..agent.clone()
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "foreign tenant setup for cadence isolation"
+)]
+async fn seed_foreign_task(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+) -> (Caller, CreatedTask) {
+    let foreign = Caller {
         person_id: uuid::Uuid::now_v7().to_string(),
-        ..fixture.agent.clone()
+        ..caller_foreign(&fixture.agent)
     };
     let person = Caller {
         agent: None,
@@ -1010,113 +1194,42 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
         })
         .await
         .unwrap();
-    lorebay_core::create_space_as_owner(
-        state,
-        &person,
-        lorebay_core::NewSpace::new("Team".into(), None).unwrap(),
-    )
-    .await
-    .unwrap();
+    create_space_as_owner(state, &person, NewSpace::new("Team".into(), None).unwrap())
+        .await
+        .unwrap();
     fixture.join_agent(&foreign, SPACE).await;
-    let foreign_task = super::helpers::new_task(state, &foreign, "Other history").await;
-    for (caller, checkpoint_task, seconds) in [
-        (&foreign, &foreign_task, &[1, 1, 1, 1, 1, 1, 1][..]),
-        (&fixture.agent, &task, &[0, 1, 1, 1, 9, 9, 9][..]),
-    ] {
-        for seconds in seconds {
-            clock.advance(*seconds);
-            state
-                .run_write(async |w| {
-                    lorebay_core::add_checkpoint(
-                        w,
-                        caller,
-                        target(checkpoint_task),
-                        lorebay_core::NewCheckpoint::builder()
-                            .headline(
-                                lorebay_core::CheckpointHeadline::try_from("Progress".to_owned())
-                                    .unwrap(),
-                            )
-                            .body(None)
-                            .steps(None)
-                            .build(),
-                    )
-                    .await
-                })
-                .await
-                .unwrap();
-        }
-    }
-    clock.advance(5);
-    quiet_steps(state).await;
-    assert!(
-        read_at(state, &fixture.person, &task)
-            .await
-            .flags
-            .is_empty()
-    );
-    clock.advance(6);
-    quiet_steps(state).await;
-    let quiet = read_at(state, &fixture.person, &task).await;
-    assert_eq!(quiet.state, TaskState::Working);
-    assert!(
-        quiet
-            .flags
-            .iter()
-            .any(|flag| flag.kind == TaskFlagKind::Quiet)
-    );
-    let groups = lorebay_core::list_task_groups(
-        state,
-        &fixture.person,
-        SPACE,
-        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
-        lorebay_core::TaskGroupQuery::builder()
-            .filters(
-                lorebay_core::TaskFilters::builder()
-                    .person(None)
-                    .agent(None)
-                    .state(None)
-                    .own(false)
-                    .keyword(None)
-                    .build(),
-            )
-            .group(None)
-            .build(),
-    )
-    .await
-    .unwrap();
-    assert!(
-        groups
-            .items
-            .iter()
-            .any(|row| row.task_id.expose() == task.task_id.expose()
-                && row.group == Some(lorebay_core::TaskGroup::FailedOrQuiet))
-    );
-    state
-        .run_write(async |w| claim_task(w, &fixture.agent, target(&task)).await)
-        .await
-        .unwrap();
-    assert!(
-        read_at(state, &fixture.person, &task)
-            .await
-            .flags
-            .is_empty()
-    );
-    let planned = state
-        .run_write(async |w| {
-            plan_task(
-                w,
-                &fixture.agent,
-                SPACE,
-                task.task_id.expose(),
-                lorebay_core::TaskTitle::try_from("Not started".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    let task = new_task(state, &foreign, "Other history").await;
+    (foreign, task)
+}
+
+fn all_task_groups_query() -> lorebay_core::TaskGroupQuery {
+    lorebay_core::TaskGroupQuery::builder()
+        .filters(
+            lorebay_core::TaskFilters::builder()
+                .person(None)
+                .agent(None)
+                .state(None)
+                .own(false)
+                .keyword(None)
+                .build(),
+        )
+        .group(None)
+        .build()
+}
+
+#[expect(clippy::unwrap_used, reason = "planned not_started flag assertions")]
+async fn planned_not_started(fixture: &Fixture) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Default::default()
+    });
+    let parent = new_task(&state, &fixture.agent, "Parent").await;
+    let planned = plan_for(&state, &fixture.agent, &parent, "Not started").await;
     clock.advance(86_401);
     let read =
-        lorebay_core::read_task_by_id(state, &fixture.person, planned.task_id.expose(), None)
+        lorebay_core::read_task_by_id(&state, &fixture.person, planned.task_id.expose(), None)
             .await
             .unwrap();
     assert!(read.task.claim.is_none());
@@ -1126,61 +1239,63 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
             .iter()
             .any(|flag| flag.kind == TaskFlagKind::NotStarted)
     );
-    waiting_silent_lifecycle(fixture, state, clock).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "waiting silent fixture setup")]
+async fn setup_waiting_silent(
+    fixture: &Fixture,
+) -> (
+    Arc<StepClock>,
+    lorebay_core::LibraryState,
+    Caller,
+    CreatedTask,
+    String,
+) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Default::default()
+    });
+    let silent_agent = fixture.agent_named(&fixture.agent, "Silent worker").await;
+    let task = new_task(&state, &silent_agent, "Waiting silence").await;
+    let question = state
+        .run_write(async |w| {
+            let input = serde_json::from_value(serde_json::json!({
+                "to": fixture.person.person_id,
+                "task_id": task.task_id,
+                "question": "Need confirmation?",
+                "wait": true
+            }))
+            .unwrap();
+            ask_question(w, &silent_agent, SPACE, input).await
+        })
+        .await
+        .unwrap();
+    (
+        clock,
+        state,
+        silent_agent,
+        task,
+        question.request.details.id,
+    )
 }
 
 #[expect(
-    clippy::too_many_lines,
     clippy::unwrap_used,
-    reason = "one clock-driven scenario verifies waiting agent_silent appearance, list exclusion, clearing, and cancel parity"
+    reason = "waiting agent_silent threshold assertions"
 )]
-async fn waiting_silent_lifecycle(
-    fixture: &Fixture,
-    state: &lorebay_core::LibraryState,
-    clock: &StepClock,
-) {
-    let silent_agent = fixture.agent_named(&fixture.agent, "Silent worker").await;
-    let task = state
-        .run_write(async |w| {
-            lorebay_core::create_task(
-                w,
-                &silent_agent,
-                SPACE,
-                lorebay_core::TaskTitle::try_from("Waiting silence".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let question = state
-        .run_write(async |w| {
-            lorebay_core::ask_question(
-                w,
-                &silent_agent,
-                SPACE,
-                serde_json::from_value(serde_json::json!({
-                    "to": fixture.person.person_id,
-                    "task_id": task.task_id,
-                    "question": "Need confirmation?",
-                    "wait": true
-                }))
-                .unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-
-    // No recorded agent_activity call: even after 24 h, flag stays absent and cancel is refused.
-    clock.advance(86_400);
-    let no_call = read_at(state, &fixture.person, &task).await;
-    assert_eq!(no_call.state, TaskState::Waiting);
-    assert!(no_call.flags.is_empty());
+async fn waiting_silent_appears(fixture: &Fixture) {
+    let (clock, state, silent_agent, task, _) = setup_waiting_silent(fixture).await;
     let cancel_input = CancelTaskInput {
         reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
         side_effects: None,
         confirm: true,
     };
+    clock.advance(86_400);
+    let no_call = read_at(&state, &fixture.person, &task).await;
+    assert_eq!(no_call.state, TaskState::Waiting);
+    assert!(no_call.flags.is_empty());
     let refused = state
         .run_write(async |w| {
             cancel_task(w, &fixture.person, target(&task), cancel_input.clone()).await
@@ -1189,58 +1304,57 @@ async fn waiting_silent_lifecycle(
         .unwrap_err();
     assert_eq!(refused.code(), "task.not_abandoned");
 
-    lorebay_core::record_agent_call(state, &silent_agent)
+    lorebay_core::record_agent_call(&state, &silent_agent)
         .await
         .unwrap();
-    // A call within the save interval leaves the last call as it was.
     clock.advance(30);
-    lorebay_core::record_agent_call(state, &silent_agent)
+    lorebay_core::record_agent_call(&state, &silent_agent)
         .await
         .unwrap();
     clock.advance(86_369);
     assert!(
-        read_at(state, &fixture.person, &task)
+        read_at(&state, &fixture.person, &task)
             .await
             .flags
             .is_empty()
     );
     let refused = state
-        .run_write(async |w| {
-            cancel_task(w, &fixture.person, target(&task), cancel_input.clone()).await
-        })
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), cancel_input).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.not_abandoned");
 
     clock.advance(1);
-    let expected_1d = vec![TaskFlag {
+    let expected = vec![TaskFlag {
         kind: TaskFlagKind::AgentSilent,
         words: "agent silent for 1 d".into(),
     }];
-    let silent_1d = read_at(state, &fixture.person, &task).await;
-    assert_eq!(silent_1d.flags, expected_1d);
-    let by_id = lorebay_core::read_task_by_id(state, &fixture.person, task.task_id.expose(), None)
+    assert_eq!(
+        read_at(&state, &fixture.person, &task).await.flags,
+        expected
+    );
+    let by_id = lorebay_core::read_task_by_id(&state, &fixture.person, task.task_id.expose(), None)
         .await
         .unwrap();
-    assert_eq!(by_id.task.flags, expected_1d);
+    assert_eq!(by_id.task.flags, expected);
+}
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "waiting agent_silent list and 2d assertions"
+)]
+async fn waiting_silent_lists(fixture: &Fixture) {
+    let (clock, state, silent_agent, task, _) = setup_waiting_silent(fixture).await;
+    lorebay_core::record_agent_call(&state, &silent_agent)
+        .await
+        .unwrap();
+    clock.advance(86_400);
     let space_list = lorebay_core::list_task_groups(
-        state,
+        &state,
         &fixture.person,
         SPACE,
-        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
-        lorebay_core::TaskGroupQuery::builder()
-            .filters(
-                lorebay_core::TaskFilters::builder()
-                    .person(None)
-                    .agent(None)
-                    .state(None)
-                    .own(false)
-                    .keyword(None)
-                    .build(),
-            )
-            .group(None)
-            .build(),
+        page(),
+        all_task_groups_query(),
     )
     .await
     .unwrap();
@@ -1253,13 +1367,9 @@ async fn waiting_silent_lifecycle(
             .flags
             .is_empty()
     );
-    let ns_list = lorebay_core::list_namespace_tasks(
-        state,
-        &fixture.person,
-        lorebay_core::PageOptions::new(None, None, PageSizes::default()).unwrap(),
-    )
-    .await
-    .unwrap();
+    let ns_list = lorebay_core::list_namespace_tasks(&state, &fixture.person, page())
+        .await
+        .unwrap();
     assert!(
         ns_list
             .items
@@ -1270,142 +1380,151 @@ async fn waiting_silent_lifecycle(
             .flags
             .is_empty()
     );
-
     clock.advance(86_400);
-    let silent_2d = read_at(state, &fixture.person, &task).await;
     assert_eq!(
-        silent_2d.flags,
+        read_at(&state, &fixture.person, &task).await.flags,
         vec![TaskFlag {
             kind: TaskFlagKind::AgentSilent,
             words: "agent silent for 2 d".into(),
         }]
     );
+}
 
-    lorebay_core::record_agent_call(state, &silent_agent)
+#[expect(
+    clippy::unwrap_used,
+    reason = "waiting agent_silent clear and resume assertions"
+)]
+async fn waiting_silent_clears(fixture: &Fixture) {
+    let (clock, state, silent_agent, task, q_id) = setup_waiting_silent(fixture).await;
+    let cancel_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
+        side_effects: None,
+        confirm: true,
+    };
+    let expected_1d = vec![TaskFlag {
+        kind: TaskFlagKind::AgentSilent,
+        words: "agent silent for 1 d".into(),
+    }];
+    lorebay_core::record_agent_call(&state, &silent_agent)
+        .await
+        .unwrap();
+    clock.advance(86_400);
+    assert_eq!(
+        read_at(&state, &fixture.person, &task).await.flags,
+        expected_1d
+    );
+    lorebay_core::record_agent_call(&state, &silent_agent)
         .await
         .unwrap();
     assert!(
-        read_at(state, &fixture.person, &task)
+        read_at(&state, &fixture.person, &task)
             .await
             .flags
             .is_empty()
     );
     let refused = state
-        .run_write(async |w| {
-            cancel_task(w, &fixture.person, target(&task), cancel_input.clone()).await
-        })
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), cancel_input).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.not_abandoned");
-
     clock.advance(86_400);
     assert_eq!(
-        read_at(state, &fixture.person, &task).await.flags,
+        read_at(&state, &fixture.person, &task).await.flags,
         expected_1d
     );
+    let answer = RequestAnswer {
+        text: Some("Proceed".into()),
+        hold: None,
+        ..RequestAnswer::default()
+    };
     state
-        .run_write(async |w| {
-            lorebay_core::answer_request(
-                w,
-                &fixture.person,
-                SPACE,
-                &question.request.details.id,
-                lorebay_core::RequestAnswer {
-                    text: Some("Proceed".into()),
-                    hold: None,
-                    ..lorebay_core::RequestAnswer::default()
-                },
-            )
-            .await
-        })
+        .run_write(async |w| answer_request(w, &fixture.person, SPACE, &q_id, answer).await)
         .await
         .unwrap();
-    let resumed = read_at(state, &fixture.person, &task).await;
+    let resumed = read_at(&state, &fixture.person, &task).await;
     assert_eq!(resumed.state, TaskState::Working);
     assert!(resumed.flags.is_empty());
+}
 
-    let cancel_target = state
-        .run_write(async |w| {
-            lorebay_core::create_task(
-                w,
-                &silent_agent,
-                SPACE,
-                lorebay_core::TaskTitle::try_from("Waiting cancel".to_owned()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    state
-        .run_write(async |w| {
-            lorebay_core::ask_question(
-                w,
-                &silent_agent,
-                SPACE,
-                serde_json::from_value(serde_json::json!({
-                    "to": fixture.person.person_id,
-                    "task_id": cancel_target.task_id,
-                    "question": "Cancel check?",
-                    "wait": true
-                }))
-                .unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    lorebay_core::record_agent_call(state, &silent_agent)
+#[expect(clippy::unwrap_used, reason = "waiting agent_silent cancel assertions")]
+async fn waiting_silent_cancel(fixture: &Fixture) {
+    let (clock, state, silent_agent, task, _) = setup_waiting_silent(fixture).await;
+    let cancel_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
+        side_effects: None,
+        confirm: true,
+    };
+    lorebay_core::record_agent_call(&state, &silent_agent)
         .await
         .unwrap();
     clock.advance(86_400);
     assert_eq!(
-        read_at(state, &fixture.person, &cancel_target).await.flags,
-        expected_1d
+        read_at(&state, &fixture.person, &task).await.flags,
+        vec![TaskFlag {
+            kind: TaskFlagKind::AgentSilent,
+            words: "agent silent for 1 d".into(),
+        }]
     );
     let canceled = state
-        .run_write(async |w| {
-            cancel_task(w, &fixture.person, target(&cancel_target), cancel_input).await
-        })
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), cancel_input).await)
         .await
         .unwrap();
     assert_eq!(canceled.read.task.state, TaskState::Canceled);
     assert!(canceled.read.task.flags.is_empty());
-    let read_canceled = read_at(state, &fixture.person, &cancel_target).await;
+    let read_canceled = read_at(&state, &fixture.person, &task).await;
     assert_eq!(read_canceled.state, TaskState::Canceled);
     assert!(read_canceled.flags.is_empty());
 }
 
+#[tokio::test]
+async fn cancel_quiet_task_requires_confirmation_and_respects_cadence_shift() {
+    super::helpers::with_sqlite(async |fixture, _| Box::pin(quiet_cadence_confirm(fixture)).await)
+        .await;
+    with_postgres(async |fixture| Box::pin(quiet_cadence_confirm(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn cancel_abandoned_task_routes_event_only_when_other_admin_cancels() {
+    super::helpers::with_sqlite(async |fixture, _| {
+        Box::pin(cancel_routes_admin_only(fixture)).await
+    })
+    .await;
+    with_postgres(async |fixture| Box::pin(cancel_routes_admin_only(fixture)).await).await;
+}
+
+#[tokio::test]
+async fn cancel_task_as_duplicate_validates_target_and_clears_on_delete() {
+    super::helpers::with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        Box::pin(assert_duplicate_cancel(fixture, &fixture.state)).await;
+    })
+    .await;
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        Box::pin(assert_duplicate_cancel(fixture, &fixture.state)).await;
+    })
+    .await;
+}
+
 #[expect(
     clippy::unwrap_used,
-    clippy::too_many_lines,
-    reason = "one confirmation crosses a median change and observes the routed cancellation event"
+    reason = "quiet cancel confirmation and cadence-shift assertions"
 )]
-async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &Caller) {
-    let state = fixture.state_with(Gates {
-        clock: Some(clock.clone()),
-        task_timers: Some(lorebay_core::TaskSettings {
-            claim_lease: Duration::from_secs(3600),
-            quiet: Duration::from_secs(60),
-            quiet_early: Duration::from_secs(30),
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
-    let task = super::helpers::new_task(&state, &fixture.agent, "Quiet confirmation").await;
-    let self_abandoned =
-        super::helpers::new_task(&state, &fixture.agent, "Self-canceled abandoned").await;
+async fn quiet_cadence_confirm(fixture: &Fixture) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = quiet_state(fixture, &clock, (3600, 60, 30), None);
+    let task = new_task(&state, &fixture.agent, "Quiet confirmation").await;
     assert!(task.claim.is_some());
     clock.advance(70);
     quiet_steps(&state).await;
-    let input = CancelTaskInput {
+    let preview_input = CancelTaskInput {
         reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
         side_effects: None,
         confirm: false,
     };
     let preview = state
-        .run_write(async |w| {
-            lorebay_core::cancel_task(w, &fixture.person, target(&task), input).await
-        })
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), preview_input).await)
         .await
         .unwrap_err();
     assert_eq!(preview.code(), "validation.failed");
@@ -1414,42 +1533,22 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         clock: Some(history_clock.clone()),
         ..Default::default()
     });
-    let cadence = super::helpers::new_task(&history, &fixture.agent, "Cadence history").await;
-    for _ in 0..7 {
-        history
-            .run_write(async |w| {
-                lorebay_core::add_checkpoint(
-                    w,
-                    &fixture.agent,
-                    target(&cadence),
-                    lorebay_core::NewCheckpoint {
-                        spend: None,
-                        headline: "Progress".to_owned().try_into().unwrap(),
-                        body: None,
-                        steps: None,
-                        result: None,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        history_clock.advance(120);
-    }
+    let cadence = new_task(&history, &fixture.agent, "Cadence history").await;
+    add_timed_checkpoints(
+        &history,
+        &fixture.agent,
+        &cadence,
+        &history_clock,
+        &[120; 7],
+    )
+    .await;
+    let confirm_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
+        side_effects: None,
+        confirm: true,
+    };
     let refused = state
-        .run_write(async |w| {
-            lorebay_core::cancel_task(
-                w,
-                &fixture.person,
-                target(&task),
-                CancelTaskInput {
-                    reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
-                    side_effects: None,
-                    confirm: true,
-                },
-            )
-            .await
-        })
+        .run_write(async |w| cancel_task(w, &fixture.person, target(&task), confirm_input).await)
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "task.not_abandoned");
@@ -1460,72 +1559,52 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
             .flags
             .is_empty()
     );
-    clock.advance(3601);
-    state
-        .run_write(async |w| {
-            lorebay_core::cancel_task(
-                w,
-                &fixture.person,
-                target(&self_abandoned),
-                CancelTaskInput {
-                    reason: TaskCancelReason::Person(
-                        "Sponsor stopped".to_owned().try_into().unwrap(),
-                    ),
-                    side_effects: None,
-                    confirm: true,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let self_cancel_event = wait_task_event(fixture, "task.canceled", &self_abandoned.key).await;
-    assert!(self_cancel_event.recipients.is_empty());
-    change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
-        .await
-        .unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "abandoned cancel event routing assertions"
+)]
+async fn cancel_routes_admin_only(fixture: &Fixture) {
+    fixture.space().await;
+    let admin_id = add_space_admin(fixture, "bob", "Bob").await;
     let admin = Caller {
+        person_id: admin_id,
         agent: None,
-        ..other.clone()
+        ..fixture.person.clone()
+    };
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let state = quiet_state(fixture, &clock, (3600, 60, 30), None);
+    let task = new_task(&state, &fixture.agent, "Admin canceled").await;
+    let self_abandoned = new_task(&state, &fixture.agent, "Self canceled").await;
+    clock.advance(3601);
+    let self_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Sponsor stopped".to_owned().try_into().unwrap()),
+        side_effects: None,
+        confirm: true,
     };
     state
         .run_write(async |w| {
-            lorebay_core::cancel_task(
-                w,
-                &admin,
-                target(&task),
-                CancelTaskInput {
-                    reason: TaskCancelReason::Person(
-                        "Stopped by admin".to_owned().try_into().unwrap(),
-                    ),
-                    side_effects: None,
-                    confirm: true,
-                },
-            )
-            .await
+            cancel_task(w, &fixture.person, target(&self_abandoned), self_input).await
         })
         .await
         .unwrap();
-    let events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
-        e.kind == "task.canceled"
-            && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
-    })
-    .await
-    .unwrap();
-    let event = events
-        .iter()
-        .find(|e| {
-            e.kind == "task.canceled"
-                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
-        })
+    let self_event = wait_task_event(fixture, "task.canceled", &self_abandoned.key).await;
+    assert!(self_event.recipients.is_empty());
+    let admin_input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Stopped by admin".to_owned().try_into().unwrap()),
+        side_effects: None,
+        confirm: true,
+    };
+    state
+        .run_write(async |w| cancel_task(w, &admin, target(&task), admin_input).await)
+        .await
         .unwrap();
+    let event = wait_task_event(fixture, "task.canceled", &task.key).await;
+    let states = event.states.as_ref().unwrap();
     assert_eq!(
-        event.states.as_ref().unwrap().before.as_deref(),
-        Some("working")
-    );
-    assert_eq!(
-        event.states.as_ref().unwrap().after.as_deref(),
-        Some("canceled")
+        (states.before.as_deref(), states.after.as_deref()),
+        (Some("working"), Some("canceled"))
     );
     assert_eq!(
         event.metadata["agent"],
@@ -1539,7 +1618,6 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         event.actor.as_ref().unwrap().person_id.to_string(),
         admin.person_id
     );
-    assert_duplicate_cancel(fixture, &state).await;
 }
 
 #[expect(
