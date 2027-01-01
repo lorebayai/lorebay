@@ -695,37 +695,58 @@ async fn org_free_person_reads_me_profile_hides_foreign_org_and_signs_out() -> R
     .await
 }
 
-fn oauth_authorize_path(query: &Value) -> Result<String> {
-    let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
-    for (k, v) in query.as_object().context("query")? {
-        url.query_pairs_mut()
-            .append_pair(k, v.as_str().context("str")?);
-    }
-    Ok(format!(
-        "{}?{}",
-        url.path(),
-        url.query().unwrap_or_default()
-    ))
-}
-
 #[tokio::test]
 async fn org_free_person_oauth_sign_in_allows_personal_and_refuses_foreign_org() -> Result<()> {
     with_database(async |db| {
         let (harness, issuer, key, guard, subject, org) = setup_org_free_carol(db).await?;
         for bootstrap in [true, false] {
-            let (auth, bearer) = org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
-            let spaces = auth_json(&auth, (Method::GET, "/namespaces"), Value::Null, Some(&bearer), StatusCode::OK).await?;
-            let carol_id = spaces["items"].as_array().and_then(|rows| rows.iter().find(|r| r["slug"] == "carol")).and_then(|r| r["id"].as_str()).context("carol id")?.to_owned();
-            let reg = auth_json(&auth, (Method::POST, "/oauth/register"), json!({"client_name": "Org-free agent", "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"}), None, StatusCode::CREATED).await?;
-            let carol_q = json!({"client_id": reg["client_id"], "redirect_uri": OAUTH_REDIRECT, "response_type": "code", "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256", "resource": format!("{MCP_BASE}/carol/{carol_id}")});
+            let (auth, bearer) =
+                org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
+            let spaces = auth_json(
+                &auth,
+                (Method::GET, "/namespaces"),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            let carol_id = spaces["items"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["slug"] == "carol"))
+                .and_then(|r| r["id"].as_str())
+                .context("carol id")?
+                .to_owned();
+            let client_id = register_named_client(&auth, "Org-free agent").await?;
+            let carol_q = json!({
+                "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
+                "response_type": "code", "code_challenge": PKCE_CHALLENGE,
+                "code_challenge_method": "S256", "resource": format!("{MCP_BASE}/carol/{carol_id}")
+            });
             let details = read_sign_in_request(&auth, &bearer, &carol_q).await?;
             assert_eq!(details["tenant"]["slug"], "carol");
-            auth_json(&auth, (Method::POST, "/namespaces/carol/sign-ins"), json!({"request": carol_q, "decision": "connect", "posts": false}), Some(&bearer), StatusCode::CREATED).await?;
+            let decision = json!({"request": carol_q, "decision": "connect", "posts": false});
+            let res = post_sign_in_decision(&auth, "carol", &bearer, decision, None).await?;
+            assert_eq!(res.status(), StatusCode::CREATED);
             let mut org_q = carol_q;
             org_q["resource"] = json!(format!("{MCP_BASE}/org-a/{org}"));
-            let auth_err = auth_json(&auth, (Method::GET, &oauth_authorize_path(&org_q)?), Value::Null, Some(&bearer), StatusCode::FORBIDDEN).await?;
+            let mut query = form_urlencoded::Serializer::new(String::new());
+            for (k, v) in org_q.as_object().context("query")? {
+                query.append_pair(k, v.as_str().context("str")?);
+            }
+            let auth_path = format!("/me/sign-in-requests/authorize?{}", query.finish());
+            let auth_err = auth_json(
+                &auth,
+                (Method::GET, &auth_path),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::FORBIDDEN,
+            )
+            .await?;
             assert_eq!(auth_err["code"], "sign_in.wrong_account");
-            let dec_err = auth_json(&auth, (Method::POST, "/namespaces/org-a/sign-ins"), json!({"request": org_q, "decision": "connect", "posts": false}), Some(&bearer), StatusCode::FORBIDDEN).await?;
+            let org_decision = json!({"request": org_q, "decision": "connect", "posts": false});
+            let dec_res =
+                post_sign_in_decision(&auth, "org-a", &bearer, org_decision, None).await?;
+            let dec_err = response_json(dec_res, StatusCode::FORBIDDEN).await?;
             assert_eq!(dec_err["code"], "sign_in.wrong_account");
         }
         guard.finish().await
@@ -738,13 +759,44 @@ async fn org_free_person_device_sign_in_uses_personal_namespace() -> Result<()> 
     with_database(async |db| {
         let (harness, issuer, key, guard, subject, org) = setup_org_free_carol(db).await?;
         for bootstrap in [true, false] {
-            let (auth, bearer) = org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
+            let (auth, bearer) =
+                org_free_carol_session(&harness, &issuer, &key, &subject, (org, bootstrap)).await?;
             let (path, device_code) = pending_device_code(&auth).await?;
-            let details = auth_json(&auth, (Method::GET, &path), Value::Null, Some(&bearer), StatusCode::OK).await?;
-            assert_eq!(details["namespaces"].as_array().context("namespaces")?.len(), 1);
+            let details = auth_json(
+                &auth,
+                (Method::GET, &path),
+                Value::Null,
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(
+                details["namespaces"]
+                    .as_array()
+                    .context("namespaces")?
+                    .len(),
+                1
+            );
             assert_eq!(details["namespaces"][0]["slug"], "carol");
-            auth_json(&auth, (Method::POST, &path), json!({"decision": "confirm"}), Some(&bearer), StatusCode::OK).await?;
-            let cli = auth_json(&auth, (Method::POST, "/oauth/token"), json!({"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "client_id": "lorebay-cli", "device_code": device_code}), None, StatusCode::OK).await?;
+            auth_json(
+                &auth,
+                (Method::POST, &path),
+                json!({"decision": "confirm"}),
+                Some(&bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            let cli = auth_json(
+                &auth,
+                (Method::POST, "/oauth/token"),
+                json!({
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                    "client_id": "lorebay-cli", "device_code": device_code
+                }),
+                None,
+                StatusCode::OK,
+            )
+            .await?;
             assert_eq!(cli["namespace"], "carol");
         }
         guard.finish().await
