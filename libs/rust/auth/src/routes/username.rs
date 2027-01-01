@@ -1,5 +1,6 @@
 use axum::Json;
 use axum::extract::{Request, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{AccountCall, ActorChannel, TenantSlug, WriteOperation};
 use lorebay_http::WriteOutcome;
@@ -11,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::AuthState;
-use crate::caller::SignedInAccount;
+use crate::caller::{SignedInAccount, bearer};
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::profile::{ProfileChange, change_profile_keyed, read_profile};
 use crate::me::AccountRecord;
@@ -55,6 +56,7 @@ pub(crate) async fn accept(
     State(state): State<AuthState>,
     caller: SignedInAccount,
     key: Option<IdempotencyKey>,
+    headers: HeaderMap,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let request: AcceptUsernameRequest = read_json(request, &state).await?;
@@ -106,7 +108,7 @@ pub(crate) async fn accept(
     let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(problem)?;
-    let account = AccountRecord::from_parts(profile);
+    let account = AccountRecord::read(&state, bearer(&headers), profile).await;
     let body = AcceptUsernameResponse::builder()
         .outcome(WriteOutcome::Done)
         .account(account)

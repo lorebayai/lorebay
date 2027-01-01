@@ -1,4 +1,5 @@
 use crate::goals;
+use crate::helpers;
 use chrono::{TimeDelta, Timelike, Utc};
 use lorebay_core::{
     AgentIdentity, ApprovePersonRequestOutcome, AskQuestion, Caller, CancelTaskInput, CreatedTask,
@@ -7,21 +8,20 @@ use lorebay_core::{
     PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
     PersonRequestContent, PersonRequestError, PersonRequestFilters, PersonRequestRejection,
     PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    ProposalRevisionsTarget, RemovalConfirmation, RevisedPersonRequest, SpaceAccessError,
-    SpaceChanges, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility,
-    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskSettings, TaskTitle, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
-    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
-    change_lapsed_claims, change_person, change_person_grants, change_space, change_space_role_cap,
-    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_space_as_owner_in, create_task, delete_knowledge_entry, delete_task,
-    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError, SpaceChanges,
+    SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, SubmittedPersonRequest,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation,
+    add_checkpoint, add_person, add_space_member, approve_person_request, ask_question,
+    cancel_task, change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
+    change_space, change_space_role_cap, change_task, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_space_as_owner_in, create_task, delete_knowledge_entry,
+    delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
     list_person_requests, list_request_revisions, move_knowledge_entry, offer_task, person_by_id,
     plan_task, preview_person_departure, read_events, read_knowledge_entry, read_person_request,
     read_role, read_task, record_session_start_floor, reject_person_request, remove_person,
-    remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_core::{PrivateGoalsPreview, set_goal};
 use lorebay_http::PageSizes;
@@ -1211,14 +1211,7 @@ async fn preview_owners(fixture: &Fixture) -> anyhow::Result<()> {
     let viewer_id = viewer.person_id();
     add_space_member(state, &bob, &open.id, viewer_id, SpaceRole::Contributor).await?;
     add_space_member(state, &bob, &closed.id, viewer_id, SpaceRole::Viewer).await?;
-    remove_space_member(
-        state,
-        &bob,
-        &closed.id,
-        viewer_id,
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::remove_space_member_confirmed(state, &bob, &closed.id, viewer_id).await?;
     cap_member_role(state, &dave, SpaceRole::Admin).await?;
     // Visible goal with no pending requests, plus a hidden goal in a private space.
     let visible_goal = state
@@ -1399,8 +1392,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     grants(fixture, &carol, Some("first")).await?;
     grants(fixture, &dave, Some("fallback")).await?;
     member(fixture, "dave", SpaceRole::Viewer).await?;
-    let confirm = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "dave", confirm).await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "dave").await?;
     let pending = proposal(fixture, &fixture.person, "Guide").await?;
     let state = succession_boundary(fixture).await?;
     state
@@ -1412,7 +1404,8 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(read_seen(&state, &bob, space_counts()).await["total"], 0);
     assert_eq!(role(fixture, &carol).await?, Some(SpaceRole::Owner));
     assert_eq!(role(fixture, &dave).await?, None);
-    change_space_member_role(&fixture.state, &bob, SPACE, "bob", SpaceRole::Contributor).await?;
+    helpers::change_space_member_role(&fixture.state, &bob, SPACE, "bob", SpaceRole::Contributor)
+        .await?;
     assert_last_owner_cannot_leave(fixture, &bob, &carol).await;
     fixture
         .state
@@ -1424,9 +1417,19 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Owner));
     assert_eq!(read_seen(&state, &dave, space_counts()).await["total"], 0);
     assert_taker_reactivated(fixture, &dave).await?;
+    assert_takeover_hand_off(fixture, &dave, &carol, &bob, &pending).await
+}
+
+async fn assert_takeover_hand_off(
+    fixture: &Fixture,
+    dave: &Caller,
+    carol: &Caller,
+    bob: &Caller,
+    pending: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
     let handed = read_person_request(
         &fixture.state,
-        &dave,
+        dave,
         SPACE,
         &pending.person_request.details.id,
     )
@@ -1444,7 +1447,15 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .iter()
         .map(|event| event.refs.record.as_ref().unwrap().id.to_string())
         .collect();
-    assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
+    assert_eq!(
+        ids,
+        [
+            bob.person_id.clone(),
+            carol.person_id.clone(),
+            dave.person_id.clone()
+        ]
+        .into()
+    );
     Ok(())
 }
 
@@ -1878,14 +1889,7 @@ async fn assert_inaccessible_arrivals(
 ) -> anyhow::Result<()> {
     let dave = person(fixture, "dave").await?;
     member(fixture, "dave", SpaceRole::Owner).await?;
-    remove_space_member(
-        &fixture.state,
-        &dave,
-        SPACE,
-        "alice",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &dave, SPACE, "alice").await?;
     let renamed = SpaceChanges::new(None, None, Some("private-renamed".to_owned()), None, None)?;
     fixture
         .state
@@ -2470,15 +2474,9 @@ async fn assert_last_owner_cannot_leave(fixture: &Fixture, bob: &Caller, carol: 
         SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
     ));
     assert!(matches!(
-        remove_space_member(
-            &fixture.state,
-            carol,
-            SPACE,
-            "carol",
-            RemovalConfirmation::Confirmed
-        )
-        .await
-        .unwrap_err(),
+        helpers::remove_space_member_confirmed(&fixture.state, carol, SPACE, "carol")
+            .await
+            .unwrap_err(),
         SpaceMemberError::LastOwner
     ));
 }
@@ -3872,7 +3870,7 @@ async fn archived_space_refuses_knowledge_rule_changes() {
 }
 
 async fn archived_rule_writes(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{PersonRequestFilters, archive_space, list_person_requests};
+    use lorebay_core::{PersonRequestFilters, list_person_requests};
     fixture.space().await;
     let bob = person(fixture, "bob").await?;
     member(fixture, "bob", SpaceRole::Contributor).await?;
@@ -3885,7 +3883,7 @@ async fn archived_rule_writes(fixture: &Fixture) -> anyhow::Result<()> {
             .await?,
     )?;
     let state = &fixture.state;
-    archive_space(state, &fixture.person, SPACE, true).await?;
+    helpers::archive_space_confirmed(state, &fixture.person, SPACE).await?;
     let before = list_person_requests(
         state,
         &fixture.person,

@@ -442,15 +442,7 @@ async fn viewer_cannot_make_a_writing_token_and_departure_stops_a_scoped_token()
     assert_problem(refused, StatusCode::FORBIDDEN, "token.viewer_read_only").await;
     let created = token(&server, &browser, json!({"name":"ops-bot","space":"team"})).await;
     let read_token = token(&server, &browser, json!({"name":"reader"})).await;
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &namespace_path("/spaces/team/members/bob"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(&server, &owner, "team", "bob").await;
     let bob = assert_stopped(&server, &created).await;
     let inbox = inbox::wait_for_inbox_update(
         &server,
@@ -740,15 +732,7 @@ async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
     )
     .await;
     backdate_token(&server, &created).await;
-    let removed = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &namespace_path("/spaces/team/members/bob"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(&server, &owner, "team", "bob").await;
     let refused = server
         .json(
             Method::GET,
@@ -1036,15 +1020,7 @@ async fn removed_sales_notice_code(server: &Server, browser: &Value) -> String {
     .await;
     assert_eq!(add.status(), StatusCode::CREATED);
     token(server, browser, json!({"name":"sales-bot","space":"sales"})).await;
-    let del = request(
-        server,
-        &bob,
-        Method::DELETE,
-        &namespace_path("/spaces/sales/members/alice"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(del.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(server, &bob, "sales", "alice").await;
     let bearer = browser["access_token"].as_str().unwrap();
     let inbox = inbox::wait_for_inbox_update(server, bearer, &namespace_path("/inbox"), |i| {
         i.to_string().contains("sales-bot")
@@ -1129,5 +1105,34 @@ async fn space_token_hides_security_notice_from_another_namespace_as_not_found()
     )
     .await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn personal_token_reads_profile_and_refuses_profile_change() {
+    let (server, browser) = fresh().await;
+    let created = token(
+        &server,
+        &browser,
+        json!({"name":"profile-bot","can":"read-write"}),
+    )
+    .await;
+    let bearer = credentials(&created);
+    let before = request(&server, &bearer, Method::GET, "/v1/me/profile", Value::Null).await;
+    assert_eq!(before.status(), StatusCode::OK);
+    let before: Value = before.json().await.unwrap();
+    assert_eq!(before["username"], helpers::TEST_USERNAME);
+    let refused = idempotency::send(
+        &server,
+        &bearer,
+        (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
+        json!({"name":"Changed","time_zone":"Europe/Berlin"}),
+    )
+    .await;
+    let problem = assert_problem(refused, StatusCode::FORBIDDEN, "token.control").await;
+    assert_eq!(problem["exit_code"], 1);
+    let after = request(&server, &bearer, Method::GET, "/v1/me/profile", Value::Null).await;
+    assert_eq!(after.status(), StatusCode::OK);
+    assert_eq!(after.json::<Value>().await.unwrap(), before);
     server.stop().await;
 }

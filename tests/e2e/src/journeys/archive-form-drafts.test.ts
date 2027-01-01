@@ -4,7 +4,7 @@ import { at } from "../address";
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
-  cliRecord,
+  confirmCli,
   createEntry,
   joinSpace,
   needsWithRefusals,
@@ -113,7 +113,7 @@ test("web/spaces/spaces: Keep an Add people draft when the space is archived", a
   const add = dialog.getByRole("button", { name: "Add", exact: true });
   await expect(add).toBeEnabled();
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   await expectReadOnlyDraft(name, draft);
   await expect(add).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -167,7 +167,7 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   ]);
   await failDecline(failed, "We also need a larger print size.");
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   await expect(
     failed.getByRole("button", { name: "Try again", exact: true }),
   ).toHaveCount(0);
@@ -245,7 +245,7 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
     writeDecline(focused, words),
   ]);
 
-  cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(owner, "space", "archive", space.id);
   for (const field of fields) await expectReadOnlyDraft(field, words);
   for (const surface of [owner.page, focused]) {
     const dialog = surface.getByRole("dialog", {

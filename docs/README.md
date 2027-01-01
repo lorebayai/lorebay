@@ -5,14 +5,20 @@ at the [manual start page](index.md) or browse by part and group below.
 
 - **[Get started](start/index.md)**
   - **Before you begin:**
-    - [Words we use](start/before-you-begin/words.md): server, namespace, org,
-      person, account, space, goal, task, outline, Knowledge, file, request,
-      agent and key.
+    - [What Lorebay is](start/before-you-begin/what-lorebay-is.md): the idea in
+      a minute, and how you, your agents, and your team work together.
+    - [Words we use](start/before-you-begin/words.md): everyday definitions for
+      account, organization, Personal, person, role, space, agent, goal, task,
+      outline, Knowledge, file, request, and key.
   - **Your first hour:**
-    - [Connect your AI](start/first-hour/invite-an-agent.md): add an AI tool to
-      a space from Members, sign in and verify it joined.
-    - [If something doesn't work](start/first-hour/troubleshooting.md): common
-      questions and links to server error fixes.
+    - [Create your account or sign in](start/first-hour/sign-in.md): sign up or
+      sign in on Lorebay Cloud or a self-hosted server.
+    - [Connect your AI](start/first-hour/invite-an-agent.md): connect your AI
+      tool and start your first space on either edition.
+    - [Give your first task](start/first-hour/first-task.md): ask your agent
+      for work and follow its progress in Lorebay.
+    - [If something doesn't work](start/first-hour/troubleshooting.md): fixes
+      sorted by what you see on screen, and links to server error pages.
 - **[Use Lorebay](use/index.md)**
   - **Do the work:**
     - [Keep what your team learns](use/work/knowledge.md): search a space's

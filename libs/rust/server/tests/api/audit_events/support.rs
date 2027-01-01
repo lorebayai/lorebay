@@ -256,14 +256,17 @@ pub async fn remove_space_member(
     space_slug: &str,
     person_id: &str,
 ) {
-    let response = request_headers(
-        public,
-        "DELETE",
-        &format!("/api/v1/namespaces/team/spaces/{space_slug}/members/{person_id}"),
-        r#"{"confirm":true}"#,
-        &format!("Authorization: Bearer {owner}\r\nContent-Type: application/json\r\n"),
-    )
-    .await;
+    let path = format!("/api/v1/namespaces/team/spaces/{space_slug}/members/{person_id}");
+    let headers = format!("Authorization: Bearer {owner}\r\nContent-Type: application/json\r\n");
+    let preview = request_headers(public, "DELETE", &path, r#"{"confirm":false}"#, &headers).await;
+    assert!(preview.starts_with("HTTP/1.1 422 "), "{preview}");
+    let (_, body) = preview.split_once("\r\n\r\n").unwrap();
+    let confirmation = serde_json::from_str::<Value>(body).unwrap()["confirmation"]
+        .as_str()
+        .expect("confirmation")
+        .to_owned();
+    let payload = json!({"confirm": true, "confirmation": confirmation}).to_string();
+    let response = request_headers(public, "DELETE", &path, &payload, &headers).await;
     assert!(
         response.starts_with("HTTP/1.1 200 ") || response.starts_with("HTTP/1.1 204 "),
         "{response}"

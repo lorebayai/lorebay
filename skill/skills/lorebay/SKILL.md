@@ -531,8 +531,9 @@ people share the name, adds a person to the organization and takes no
 `space_id`; `lorebay person add` in your shell raises the same Approval.
 It asks the person you act for, and once they approve, Lorebay
 has made the change, so you do nothing more. Such an Approval doesn't hold a
-task: keep yours open or end it by the normal rules, and don't cancel it
-because the Approval waits.
+task, and nothing changes while it waits: a task whose work is that change
+isn't done, so keep it open, don't cancel it because the Approval waits, and
+end it by the normal rules once the person decides.
 
 A space's Knowledge is the person's to erase, never yours: for
 `erase_knowledge` pass `entry`, with `version` for one version, or pass

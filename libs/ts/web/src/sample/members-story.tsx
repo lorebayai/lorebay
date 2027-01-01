@@ -749,11 +749,13 @@ function MembersScenario({
         ? `${person.name} was removed from ${space.name} by ${receivingLead.name}`
         : reason;
     const departedAt = Date.now();
-    const goalTransfers = removal.goals.flatMap(({ id }) => {
+    // The sheet sends only picks; the rest goes where it showed.
+    const requestRecipient = recipients.requests ?? removal.requests?.defaultId;
+    const goalTransfers = removal.goals.flatMap(({ id, defaultId }) => {
       if (!defaultOwner) return [];
       const alternate = rows.find(
         (row) =>
-          row.id === recipients[id] &&
+          row.id === (recipients[id] ?? defaultId) &&
           row.id !== defaultOwner.id &&
           row.id !== person.id &&
           row.role !== "Viewer" &&
@@ -793,9 +795,7 @@ function MembersScenario({
       if (departing.role === "Owner" && !owner) return prior;
       const canPick =
         change.kind !== "viewer" &&
-        removal.requests?.recipients?.some(
-          ({ id }) => id === recipients.requests,
-        );
+        removal.requests?.recipients?.some(({ id }) => id === requestRecipient);
       const updated = retireAgentWork(
         current,
         departing,
@@ -813,7 +813,7 @@ function MembersScenario({
       const chosen = canPick
         ? current.rows.find(
             ({ id, role, left }) =>
-              id === recipients.requests &&
+              id === requestRecipient &&
               id !== departing.id &&
               !left &&
               role !== "Viewer" &&

@@ -9,8 +9,8 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **263** (213 public, 50 internal).
-Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
+Default endpoints enabled in `lorebayd`: **287** (237 public, 50 internal).
+Conditional endpoints (disabled by default): **1** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
 Most write requests accept optional `Idempotency-Key` (UUIDv7) and
@@ -23,7 +23,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Account and sign-in](#account-and-sign-in) (35)
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
-- [Namespaces and spaces](#namespaces-and-spaces) (42)
+- [Namespaces and spaces](#namespaces-and-spaces) (45)
 - [Goals](#goals) (37)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (19)
@@ -133,6 +133,9 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces` | `list_namespaces` | Bearer | Public | 200, 400, 401, 402, 403, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}` | `get_namespace` | Bearer | Public | 200, 401, 402, 403, 404, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/feed` | `list_feed` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 501, 503 | — |
+| `GET` | `/v1/namespaces/{namespace}/feed/mutes` | `list_mutes` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/feed/mutes` | `add_mute` | Bearer | Public | 200, 201, 400, 401, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/feed/mutes/{mute}` | `remove_mute` | Bearer | Public | 200, 401, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/figures/agent-spend` | `get_agent_spend_figure` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/figures/returned-failed` | `get_returned_failed_figure` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/figures/{figure}` | `get_figure` | Bearer | Public | 200, 401, 403, 404, 422, 500, 501, 503 | — |
@@ -340,27 +343,27 @@ called out in Notes. Errors return `application/problem+json`.
 
 | Method | Path | Operation | Auth | Scope | Statuses | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments` | `list_file_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments` | `add_file_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}` | `edit_file_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}` | `delete_file_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text` | `remove_file_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments` | `list_proposal_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments` | `add_proposal_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}` | `edit_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}` | `delete_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text` | `remove_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments` | `list_entry_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments` | `add_entry_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}` | `edit_entry_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}` | `delete_entry_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text` | `remove_entry_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments` | `refuse_request_comments` | Bearer | Public | 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments` | `list_result_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
-| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments` | `add_result_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}` | `edit_result_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}` | `delete_result_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | Conditional (`web_api`, `comments`) |
-| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text` | `remove_result_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | Conditional (`web_api`, `comments`) |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments` | `list_file_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments` | `add_file_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | — |
+| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}` | `edit_file_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}` | `delete_file_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text` | `remove_file_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments` | `list_proposal_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments` | `add_proposal_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | — |
+| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}` | `edit_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}` | `delete_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text` | `remove_proposal_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments` | `list_entry_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments` | `add_entry_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | — |
+| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}` | `edit_entry_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}` | `delete_entry_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text` | `remove_entry_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments` | `refuse_request_comments` | Bearer | Public | 401, 403, 404, 422, 501 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments` | `list_result_comments` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments` | `add_result_comment` | Bearer | Public | 201, 401, 403, 404, 409, 422, 501 | — |
+| `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}` | `edit_result_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}` | `delete_result_comment` | Bearer | Public | 200, 401, 403, 404, 409, 422, 501 | — |
+| `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text` | `remove_result_comment` | Bearer | Public | 200, 401, 403, 404, 422, 501 | — |
 
 ## Pins
 

@@ -1,3 +1,4 @@
+use crate::helpers;
 use crate::space_hold::hold_for_review;
 use lorebay_core::SpaceHoldScope;
 use std::collections::HashMap;
@@ -6,8 +7,8 @@ use anyhow::Result;
 use lorebay_core::{
     Caller, NewSpace, NewTenant, PersonDetails, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
     SpaceChanges, SpaceRole, SpaceVisibility, TenantDetails, TenantError, TenantKind, add_person,
-    add_space_member, archive_space, change_space, check_may_add_to_space, create_space_as_owner,
-    create_tenant, delete_tenant, read_roles_in_spaces, stored_setup_link_offers,
+    add_space_member, change_space, check_may_add_to_space, create_space_as_owner, create_tenant,
+    delete_tenant, read_roles_in_spaces, stored_setup_link_offers,
 };
 use lorebay_database::begin_read;
 use uuid::Uuid;
@@ -122,7 +123,7 @@ async fn host_checks_read_roles_in_requested_spaces() {
     on_each_database(async |f| {
         let first = create_space(f, &f.person, "Team").await?;
         let second = create_space(f, &f.person, "Design").await?;
-        archive_space(&f.state, &f.person, "design", true).await?;
+        helpers::archive_space_confirmed(&f.state, &f.person, "design").await?;
 
         let tx = begin_read(&f.database).await?;
         let (tenant, person) = (uid(&f.person.tenant_id), uid(&f.person.person_id));
@@ -258,7 +259,7 @@ async fn host_checks_refuse_nonmember_of_joinable_open_space() {
 async fn host_checks_refuse_archived_space() {
     on_each_database(async |f| {
         let space = create_space(f, &f.person, "Team").await?;
-        archive_space(&f.state, &f.person, SPACE, true).await?;
+        helpers::archive_space_confirmed(&f.state, &f.person, SPACE).await?;
 
         let error = check(f, uid(&f.person.person_id), space).await.unwrap_err();
         assert!(matches!(error, SpaceAccessError::Archived { .. }));

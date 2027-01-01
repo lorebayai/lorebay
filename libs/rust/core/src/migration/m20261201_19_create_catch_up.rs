@@ -3,6 +3,7 @@ use sea_orm_migration::schema::{
     big_integer, big_integer_null, json_binary, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
+use sea_orm_migration::sea_query::Cond;
 
 use crate::domain::person_actor;
 
@@ -14,7 +15,15 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [instance(), card(), change(), seen(), look(), position()] {
+        for table in [
+            instance(),
+            card(),
+            change(),
+            seen(),
+            look(),
+            position(),
+            mute(),
+        ] {
             manager.create_table(table).await?;
         }
         indexes(manager).await?;
@@ -160,6 +169,35 @@ fn position() -> TableCreateStatement {
         .to_owned()
 }
 
+fn mute() -> TableCreateStatement {
+    Table::create()
+        .table(Mute)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(PersonId))
+        .col(uuid(AccountId))
+        .col(uuid_null(AgentId))
+        .col(uuid_null(GoalId))
+        .col(uuid_null(SpaceId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .check(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(AgentId).is_not_null())
+                        .add(Expr::col(GoalId).is_null())
+                        .add(Expr::col(SpaceId).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(AgentId).is_null())
+                        .add(Expr::col(GoalId).is_not_null())
+                        .add(Expr::col(SpaceId).is_not_null()),
+                ),
+        )
+        .to_owned()
+}
+
 type IndexColumns = (&'static str, &'static [CatchUp]);
 const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
     (
@@ -227,6 +265,16 @@ const INDEXES: &[(CatchUp, &[IndexColumns])] = &[
             ("looked_at", &[LookedAt]),
         ],
     ),
+    (
+        Mute,
+        &[
+            ("account", &[AccountId, TenantId, PersonId, Id]),
+            ("tenant", &[TenantId, PersonId, Id]),
+            ("space", &[SpaceId, TenantId, PersonId, Id]),
+            ("agent_purge", &[AgentId, TenantId, PersonId, Id]),
+            ("goal_purge", &[GoalId, TenantId, PersonId, Id]),
+        ],
+    ),
 ];
 
 async fn indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
@@ -269,5 +317,20 @@ async fn indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         index.col(RecordKind).col(RecordId).col(EventTime);
         manager.create_index(index).await?;
     }
+    let mut agent_key = super::index("mute_agent_key", Mute, [TenantId, PersonId, AgentId]);
+    agent_key
+        .unique()
+        .cond_where(Expr::col(AgentId).is_not_null());
+    manager.create_index(agent_key).await?;
+    let mut goal_key = super::index("mute_goal_key", Mute, [TenantId, PersonId, GoalId]);
+    goal_key
+        .unique()
+        .cond_where(Expr::col(GoalId).is_not_null());
+    manager.create_index(goal_key).await?;
+    let mut person_created = super::index("mute_person_created_idx", Mute, [TenantId, PersonId]);
+    person_created
+        .col((CreatedAt, IndexOrder::Desc))
+        .col((Id, IndexOrder::Desc));
+    manager.create_index(person_created).await?;
     Ok(())
 }

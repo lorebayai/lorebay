@@ -37,6 +37,7 @@
     "lessThanOnePercent": "<{percent}"
   },
   "statFigure": {
+    "changedFromTo": "from {from} to {to}",
     "dayColumn": "Day"
   },
   "widgetFrame": {

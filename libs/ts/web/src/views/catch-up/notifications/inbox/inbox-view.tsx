@@ -1701,6 +1701,7 @@ function InboxContent(projection: InboxViewProps) {
   const { onLoadOlder } = view;
   const older = paging &&
     !(tab === "waiting" && rows.length === 0 && !view.count) &&
+    !(tab === "all" && allRows.length === 0 && paging === "more") &&
     (paging === "end"
       ? tab === "all" && allRows.length > 0
       : Boolean(onLoadOlder)) && (
@@ -1843,10 +1844,11 @@ function InboxContent(projection: InboxViewProps) {
   const newForYou =
     view.newWork?.some(({ id }) => view.unread.has(id)) ||
     (view.newWorkOlder !== undefined && view.newWorkOlder !== "done");
+  const hasOpenRecord = Boolean(currentId && (!phone || open));
   const showingEmptyCard = Boolean(
     view.emptyCard &&
     !(view.emptyCardIsOffer && also.length) &&
-    !(pickedAlso && view.emptyCardSaysNothingWaiting),
+    !((pickedAlso || hasOpenRecord) && view.emptyCardSaysNothingWaiting),
   );
   const hasBanner =
     view.hasBanner ?? Boolean(view.inboxBanner || view.linkedClosed);
@@ -1861,19 +1863,19 @@ function InboxContent(projection: InboxViewProps) {
     !rows.length &&
     !hasFilters &&
     !view.count &&
+    !hasOpenRecord &&
     !newForYou &&
     !showingEmptyCard &&
     !pickedAlso &&
     !hasBanner;
-  const onlyResolved =
-    showEmptyState && !also.length && hasResolvedBand && !currentId;
+  const onlyResolved = showEmptyState && !also.length && hasResolvedBand;
   // Only a message about the whole tab centers the page; anything else keeps its layout.
   const emptyPage =
     !loading &&
     !listError &&
     !hasFilters &&
     !view.count &&
-    !currentId &&
+    !hasOpenRecord &&
     !isRelayed &&
     (tab === "all"
       ? !allRows.length
@@ -2112,7 +2114,8 @@ function InboxContent(projection: InboxViewProps) {
                         >
                           <WaitingList
                             top={
-                              newForYou &&
+                              (newForYou ||
+                                (hasOpenRecord && !showingEmptyCard)) &&
                               !rows.length &&
                               !view.count &&
                               !hasFilters &&
@@ -2218,12 +2221,7 @@ function InboxContent(projection: InboxViewProps) {
                                   view.onFiltersChange({});
                                 }}
                               />
-                            ) : view.count ? null : view.emptyCard &&
-                              !(view.emptyCardIsOffer && also.length) &&
-                              !(
-                                (pickedAlso || keptBeside) &&
-                                view.emptyCardSaysNothingWaiting
-                              ) ? (
+                            ) : view.count ? null : showingEmptyCard ? (
                               view.emptyCard
                             ) : showEmptyState && !keptBeside ? (
                               <div className={css.emptyCenter}>

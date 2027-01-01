@@ -17,7 +17,7 @@ use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     create_password_session_for, create_password_session_ok, decode_claims, namespace_space_path,
-    request,
+    remove_space_member_confirmed, request,
 };
 use crate::previews::{inline, large_image, preview, ready_state, store_inline};
 use crate::previews_route::{get_rendition, ready_grant};
@@ -254,15 +254,7 @@ async fn preview_grants_refuse_after_access_or_version_ends() {
         let response = get_rendition(&server, token, "still/240").await;
         assert_eq!(response.status(), StatusCode::OK);
     }
-    let removed = request(
-        &server,
-        &person,
-        Method::DELETE,
-        &format!("{}/members/bob", namespace_space_path(SPACE)),
-        json!({"confirm": true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    remove_space_member_confirmed(&server, &person, SPACE, "bob").await;
     for token in [ta, tb] {
         let response = get_rendition(&server, token, "still/240").await;
         assert_problem(response, StatusCode::FORBIDDEN, "previews.grant_refused").await;

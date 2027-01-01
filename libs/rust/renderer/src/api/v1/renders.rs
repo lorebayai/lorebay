@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use axum::Json;
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
@@ -22,6 +24,7 @@ use utoipa::{PartialSchema, ToSchema};
 use crate::config::LimitSettings;
 use crate::job::{MAX_EXTENSION_CHARS, SandboxJob};
 use crate::messages;
+use crate::metrics::{RenderRecord, cut_outcome, job_error_outcome, recorded_bytes};
 use crate::problems::{UnrenderableProblem, render_problem, unrenderable};
 use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
 use crate::sidecar::ServiceState;
@@ -45,6 +48,7 @@ use crate::{
 pub(crate) async fn post_render(State(state): State<ServiceState>, request: Request) -> Response {
     let limits = state.limits;
     let refused = |error| render_problem(error, limits.busy_retry_after);
+    let started = Instant::now();
     let budget = CallBudget::new(state.shutdown.clone());
     let request = match budget
         .enforce(Json::<JsonObject<RenderRequest>>::from_request(
@@ -61,25 +65,48 @@ pub(crate) async fn post_render(State(state): State<ServiceState>, request: Requ
     if !errors.is_empty() {
         return ProblemResponse::from(validation_failed(errors)).into_response();
     }
-    if request.size > largest_source(&limits, request.rendition_kind) {
+    let (kind, rendition_kind) = (request.kind, request.rendition_kind);
+    if request.size > largest_source(&limits, rendition_kind) {
+        state
+            .metrics
+            .record_render(kind, rendition_kind, "unrenderable", started.elapsed());
         return unrenderable(REASON_SOURCE_TOO_LARGE);
     }
-    let attempt_id = request.attempt_id;
-    let rendition_kind = request.rendition_kind;
+    execute_render(&state, request, budget, started, refused).await
+}
+
+async fn execute_render(
+    state: &ServiceState,
+    request: RenderRequest,
+    budget: CallBudget,
+    started: Instant,
+    refused: impl FnOnce(JobError) -> Response,
+) -> Response {
+    let (attempt_id, kind, rendition_kind) =
+        (request.attempt_id, request.kind, request.rendition_kind);
     match render(
         &state.capacity,
         &state.sandboxes,
         &state.sources,
-        render_job(request, &state),
+        render_job(request, state),
         budget,
     )
     .await
     {
-        Ok(rendition) => match streamed(rendition, rendition_kind) {
-            Ok(response) => response,
-            Err(error) => refused(error.into()),
-        },
+        Ok(rendition) => {
+            let record = RenderRecord::new(state.metrics.clone(), kind, rendition_kind, started);
+            match streamed(rendition, rendition_kind, record) {
+                Ok(response) => response,
+                Err(error) => refused(error.into()),
+            }
+        }
         Err(error) => {
+            state.metrics.record_render(
+                kind,
+                rendition_kind,
+                job_error_outcome(&error),
+                started.elapsed(),
+            );
             if !matches!(error, JobError::Busy | JobError::ShuttingDown) {
                 warn!(%attempt_id, %error, "render failed");
             }
@@ -250,20 +277,34 @@ fn rejected_json(rejection: JsonRejection, request_body: usize) -> Response {
 }
 
 /// Streams the pack and then the facts trailer, or an extract's JSON alone, whose facts are always empty.
-fn streamed(rendition: Rendition, rendition_kind: RenditionKind) -> Result<Response, RenditionCut> {
+fn streamed(
+    rendition: Rendition,
+    rendition_kind: RenditionKind,
+    record: RenderRecord,
+) -> Result<Response, RenditionCut> {
     if rendition_kind == RenditionKind::Extract {
         let headers = [(CONTENT_TYPE, HeaderValue::from_static(JSON))];
-        return Ok((headers, Body::from_stream(rendition.bytes)).into_response());
+        let bytes = recorded_bytes(rendition.bytes, record);
+        return Ok((headers, Body::from_stream(bytes)).into_response());
     }
     let trailers = facts_trailer(&rendition.facts)?;
-    let frames = stream::unfold(Some((rendition.bytes, trailers)), |state| async move {
-        let (mut bytes, trailers) = state?;
-        match bytes.next().await {
-            Some(Ok(chunk)) => Some((Ok(Frame::data(chunk)), Some((bytes, trailers)))),
-            Some(Err(error)) => Some((Err(error), None)),
-            None => Some((Ok(Frame::trailers(trailers)), None)),
-        }
-    });
+    let frames = stream::unfold(
+        Some((rendition.bytes, trailers, record)),
+        |state| async move {
+            let (mut bytes, trailers, record) = state?;
+            match bytes.next().await {
+                Some(Ok(chunk)) => Some((Ok(Frame::data(chunk)), Some((bytes, trailers, record)))),
+                Some(Err(error)) => {
+                    record.finish(cut_outcome(&error));
+                    Some((Err(error), None))
+                }
+                None => {
+                    record.finish("ok");
+                    Some((Ok(Frame::trailers(trailers)), None))
+                }
+            }
+        },
+    );
     let headers = [
         (CONTENT_TYPE, HeaderValue::from_static(OCTET_STREAM)),
         (TRAILER, HeaderValue::from_static(FACTS_TRAILER)),

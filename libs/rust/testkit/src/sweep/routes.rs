@@ -162,6 +162,9 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/changes"),
     ("GET", "/v1/namespaces/{namespace}/search"),
     ("GET", "/v1/namespaces/{namespace}/feed"),
+    ("GET", "/v1/namespaces/{namespace}/feed/mutes"),
+    ("POST", "/v1/namespaces/{namespace}/feed/mutes"),
+    ("DELETE", "/v1/namespaces/{namespace}/feed/mutes/{mute}"),
     ("GET", "/v1/namespaces/{namespace}/since-you-looked"),
     ("POST", "/v1/namespaces/{namespace}/mark-seen"),
     ("GET", "/v1/namespaces/{namespace}/home/layout"),
@@ -1361,6 +1364,36 @@ pub async fn problem(response: Response, expected: StatusCode, code: &str) -> Re
         "expected {expected} {code}, got {status}: {body}"
     );
     Ok(body)
+}
+
+pub(super) async fn confirmed_write(
+    server: &RunningServer,
+    token: &TokenHandle,
+    method: Method,
+    path: &str,
+    mut body: Value,
+) -> Result<Response> {
+    body["confirm"] = json!(false);
+    let preview = server
+        .request(method.clone(), path, Some(token))
+        .json(&body)
+        .send()
+        .await?;
+    if preview.status() != StatusCode::UNPROCESSABLE_ENTITY {
+        return Ok(preview);
+    }
+    let parsed: Value = preview.json().await?;
+    let confirmation = parsed["confirmation"]
+        .as_str()
+        .context("confirmation token on preview")?
+        .to_owned();
+    body["confirm"] = json!(true);
+    body["confirmation"] = json!(confirmation);
+    Ok(server
+        .request(method, path, Some(token))
+        .json(&body)
+        .send()
+        .await?)
 }
 
 async fn create_sweep_space(

@@ -8,3 +8,4 @@ mod renders;
 mod sandbox;
 mod source;
 mod startup;
+mod telemetry;

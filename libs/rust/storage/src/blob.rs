@@ -11,6 +11,7 @@ use tokio::runtime::Handle;
 use typed_builder::TypedBuilder;
 
 use crate::local::LocalBlobStore;
+use crate::metered::MeteredBlobStore;
 use crate::{BlobStoreKind, Config, Root, S3BlobStore, StorageError};
 
 pub(crate) const LIST_PAGE_LIMIT: i32 = 1_000;
@@ -156,19 +157,26 @@ pub async fn default_blob_store(
     config: &Config,
     settings: &crate::Settings,
 ) -> Result<Arc<dyn BlobStore>, StorageError> {
-    match config.blob_store {
-        BlobStoreKind::Local => Ok(Arc::new(
-            LocalBlobStore::open(
-                config
-                    .path
-                    .clone()
-                    .ok_or(StorageError::NotConfigured("storage.path"))?,
-                Root::new(&config.root)?,
-            )
-            .await?,
-        )),
-        BlobStoreKind::S3 => Ok(Arc::new(S3BlobStore::connect(&config.s3, settings).await?)),
-    }
+    let (store, backend): (Arc<dyn BlobStore>, &'static str) = match config.blob_store {
+        BlobStoreKind::Local => (
+            Arc::new(
+                LocalBlobStore::open(
+                    config
+                        .path
+                        .clone()
+                        .ok_or(StorageError::NotConfigured("storage.path"))?,
+                    Root::new(&config.root)?,
+                )
+                .await?,
+            ),
+            "local",
+        ),
+        BlobStoreKind::S3 => (
+            Arc::new(S3BlobStore::connect(&config.s3, settings).await?),
+            "s3",
+        ),
+    };
+    Ok(Arc::new(MeteredBlobStore::new(store, backend)))
 }
 
 /// Writes `bytes` to `location` with one `create` up to `PART_LEN`, else as a multipart write,

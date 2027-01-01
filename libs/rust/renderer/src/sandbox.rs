@@ -23,6 +23,7 @@ use tracing::{error, warn};
 use uuid::Uuid;
 
 use crate::config::{SandboxRuntime, SandboxSettings};
+use crate::metrics::{ActiveSandbox, RenderMetrics};
 use crate::runtime::{BoxError, SandboxRun};
 
 /// Runs each job's sandbox as a container through the Docker Engine API.
@@ -30,6 +31,7 @@ use crate::runtime::{BoxError, SandboxRun};
 pub(crate) struct DockerSandboxes {
     cleanup: TaskTracker,
     docker: Docker,
+    metrics: RenderMetrics,
     settings: SandboxSettings,
     shutdown: CancellationToken,
 }
@@ -39,7 +41,7 @@ pub(crate) struct Removal {
     docker: Docker,
     id: String,
     runtime: Handle,
-    resources: Option<(OwnedSemaphorePermit, TaskTrackerToken)>,
+    resources: Option<(OwnedSemaphorePermit, TaskTrackerToken, ActiveSandbox)>,
     shutdown: CancellationToken,
     shutdown_timeout: Duration,
     retry: Duration,
@@ -49,10 +51,12 @@ impl DockerSandboxes {
     pub(crate) fn connect(
         settings: &SandboxSettings,
         shutdown: CancellationToken,
+        metrics: RenderMetrics,
     ) -> Result<Self, DockerError> {
         Ok(Self {
             cleanup: TaskTracker::new(),
             docker: Docker::connect_with_host(&settings.docker_host)?,
+            metrics,
             settings: settings.clone(),
             shutdown,
         })
@@ -109,8 +113,11 @@ impl DockerSandboxes {
                 && created < cutoff
             {
                 warn!(container = %id, "removing an orphaned sandbox");
-                if let Err(error) = remove(&self.docker, &id).await {
-                    warn!(%error, container = %id, "could not remove an orphaned sandbox");
+                match remove(&self.docker, &id).await {
+                    Ok(()) => self.metrics.orphan_removed(),
+                    Err(error) => {
+                        warn!(%error, container = %id, "could not remove an orphaned sandbox")
+                    }
                 }
             }
         }
@@ -173,7 +180,11 @@ impl DockerSandboxes {
             docker: self.docker.clone(),
             id: created.id,
             runtime: Handle::current(),
-            resources: Some((slot, self.cleanup.token())),
+            resources: Some((
+                slot,
+                self.cleanup.token(),
+                ActiveSandbox::new(self.metrics.clone()),
+            )),
             shutdown: self.shutdown.clone(),
             shutdown_timeout: self.settings.docker_timeout,
             retry: self.settings.docker_retry,

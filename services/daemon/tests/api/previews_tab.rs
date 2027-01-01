@@ -8,7 +8,7 @@ use crate::agents::agent_files::helpers::prepare;
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, create_password_session_for,
-    create_password_session_ok, namespace_space_path, request,
+    create_password_session_ok, remove_space_member_confirmed,
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, post_grants, token_id};
 use crate::previews::{preview, ready_state, store_inline};
@@ -85,19 +85,7 @@ async fn tab_refuses_after_access_version_or_session_ends() {
         gb["token"].as_str().unwrap(),
         gb["tab_key"].as_str().unwrap(),
     );
-    let member = format!("{}/members/bob", namespace_space_path(SPACE));
-    assert_eq!(
-        request(
-            &server,
-            &person,
-            Method::DELETE,
-            &member,
-            json!({"confirm": true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    remove_space_member_confirmed(&server, &person, SPACE, "bob").await;
     assert_refused_before_and_after_lapse(&server, ta, ka).await;
     add_viewer(&server, &person, "bob").await;
     assert_eq!(

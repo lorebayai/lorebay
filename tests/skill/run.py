@@ -973,7 +973,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             result["expectations"] = checks.results
         if space:
             try:
-                clients.cli("space", "archive", space, "--yes")
+                clients.confirm_cli("space", "archive", space)
             except Exception as error:
                 archive_error = "Archive failed: " + clean(str(error))
                 result["error"] = result["error"] or archive_error
