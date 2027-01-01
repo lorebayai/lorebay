@@ -121,7 +121,8 @@ Stories in Storybook
 
 ## Rendered Markdown
 
-The preview sheet has a Source toggle and, when hidden runs are present, a
+The preview sheet uses serif headings above the file's body and tables.
+It has a Source toggle and, when hidden runs are present, a
 control for revealing them in place. Source shows numbered lines and keeps
 the run count in the header. The preview limit appears below both views.
 An image in Markdown shows its alt text and address. Opening the address
@@ -131,6 +132,12 @@ Stories in Storybook
 
 - Rendered Markdown
 - Rendered Markdown on a phone
+
+## Pages and slides
+
+One page or slide fills the tray with a compact pager below it. Press the
+page count to open the scrollable strip of thumbnails and choose a page.
+On a phone, swipe across the page to move to the next or previous one.
 
 ## Preview load failure
 

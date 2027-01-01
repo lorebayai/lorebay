@@ -264,6 +264,7 @@ previewTest(
       true,
       { timeout: 60_000 },
     );
+    await pages.getByRole("button", { name: /Choose a page/u }).click();
     await pages.getByRole("button", { name: "Page 2", exact: true }).click();
     await expect(pages.getByRole("img", { name: "Page 2" })).toHaveJSProperty(
       "complete",

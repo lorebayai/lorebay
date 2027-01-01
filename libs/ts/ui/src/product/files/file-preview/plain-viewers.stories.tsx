@@ -65,8 +65,16 @@ export const PageImages: Story = {
     </main>
   ),
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Next page" }));
-    await expect(canvas.getByRole("img", { name: "Page 2" })).toBeVisible();
+    const next = canvas.queryByRole("button", { name: "Next page" });
+    if (next) {
+      await userEvent.click(next);
+      await expect(canvas.getByRole("img", { name: "Page 2" })).toBeVisible();
+    }
+    const choose = canvas.getByRole("button", { name: /Choose a page/u });
+    await userEvent.click(choose);
+    await userEvent.click(canvas.getByRole("button", { name: "Page 4" }));
+    await expect(canvas.getByRole("img", { name: "Page 4" })).toBeVisible();
+    await userEvent.click(choose);
   },
 };
 

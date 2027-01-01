@@ -733,9 +733,43 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   inline-size: 100%;
 }
 
+.tray[data-media]:has(.plainViewer[data-pages]) {
+  align-content: stretch;
+}
+
+.root:not([data-panel]):has(.plainViewer[data-pages]) {
+  padding-block-end: 0;
+}
+
+.root:not([data-panel])
+  .tray[data-media]:has(.plainViewer[data-pages]):last-child {
+  margin-block-end: calc(-1 * var(--shell-inset-bottom));
+}
+
+.plainViewer[data-pages] {
+  display: flex;
+  flex-direction: column;
+}
+
+.plainViewer[data-pages] > nav {
+  flex: 1;
+}
+
+.root[data-phone] .tray[data-media]:has(.plainViewer[data-pages]) {
+  padding-inline: 0;
+}
+
 .plainPaper {
   composes: paper;
   inline-size: 100%;
+}
+
+.plainPaper[data-markdown] {
+  padding-inline: calc(var(--space-3xl) + var(--space-xs));
+}
+
+.root[data-panel] .plainPaper[data-markdown] {
+  padding-inline: var(--space-md);
 }
 
 .previewTools {
@@ -772,6 +806,10 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   .plainPaper,
   .root[data-phone] .plainPaper {
     padding: var(--space-sm);
+  }
+
+  .root .plainPaper[data-markdown] {
+    padding-inline: var(--space-md);
   }
 }
 

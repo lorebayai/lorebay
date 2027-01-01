@@ -90,7 +90,8 @@
   "plainPreview": {
     "pages": "Preview pages",
     "page": "Page {page}",
-    "position": "Page {page} of {count}",
+    "position": "{page} of {count}",
+    "choosePage": "Choose a page",
     "cutBytes": "Showing {shown} of {total} bytes.",
     "cutLines": "Showing {shown} of {total} lines.",
     "cutRows": "Showing {shown} of {total} rows.",

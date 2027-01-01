@@ -153,7 +153,10 @@ function TextPreview({
   }, [sourceOpen, raw, failed]);
   const countOnly = sourceOpen || text.form === "table";
   return (
-    <div className={styles.plainPaper}>
+    <div
+      className={styles.plainPaper}
+      data-markdown={text.form === "markdown" || undefined}
+    >
       {textOnlyFault && (
         <p role="status">{t("web.files.plainPreview.loadFailed")}</p>
       )}
@@ -300,7 +303,10 @@ export function PlainPreviewViewer({
     );
 
   return (
-    <div className={styles.plainViewer}>
+    <div
+      className={styles.plainViewer}
+      data-pages={(part === "pages" && !data.text) || undefined}
+    >
       {!data.text && part === "pages" && visibleHidden > 0 && (
         <p className={styles.viewerFact}>
           {t("web.files.plainPreview.hiddenCount", { count: visibleHidden })}
