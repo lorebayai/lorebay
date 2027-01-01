@@ -1699,6 +1699,7 @@ pub(super) fn new_parent(
         kind: "knowledge".to_owned(),
         target_version: 1,
         blocking: false,
+        words_removed: false,
         prompt: None,
         why: None,
         meanwhile: None,

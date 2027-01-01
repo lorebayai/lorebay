@@ -1695,6 +1695,7 @@ mod tests {
             host_target_kind: None,
             target_version: 1,
             blocking: false,
+            words_removed: false,
             if_no_answer_at: None,
             options: None,
             values: None,

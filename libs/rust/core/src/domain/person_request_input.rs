@@ -375,6 +375,8 @@ pub enum PersonRequestError {
     VersionChanged(Message),
     #[error("{}", self.message().english())]
     Withdrawn(Message),
+    #[error("{}", self.message().english())]
+    WordsRemoved(Message),
 }
 
 impl PersonRequestError {
@@ -399,6 +401,7 @@ impl PersonRequestError {
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
+            Self::WordsRemoved(_) => "request.words_removed",
             Self::AmbiguousKey => "request.invalid_query",
             Self::Problem(problem) => problem.code.code,
             Self::Access(error) => error.code(),
@@ -452,7 +455,8 @@ impl PersonRequestError {
             | Self::RuleStepUpRelay { detail, .. }
             | Self::Validation { detail, .. }
             | Self::VersionChanged(detail)
-            | Self::Withdrawn(detail) => detail.clone(),
+            | Self::Withdrawn(detail)
+            | Self::WordsRemoved(detail) => detail.clone(),
             Self::AmbiguousKey => {
                 message!(messages, "request-invalid-query-ambiguous-request")
             }
