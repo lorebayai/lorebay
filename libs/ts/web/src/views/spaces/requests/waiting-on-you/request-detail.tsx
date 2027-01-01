@@ -236,6 +236,7 @@ export function RequestDetail({
     own: true as const,
   };
   const currentReceipt = notice ?? receipt;
+  const decisionRecorded = Boolean((receipt || outcome) && !held);
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
   const proposal =
@@ -1067,7 +1068,8 @@ export function RequestDetail({
           : undefined
       }
       scrollBodyRef={paneBodyRef}
-      unified={isCard && !phone}
+      data-request-resolved={(inSplit && decisionRecorded) || undefined}
+      unified={!phone && (isCard || (inSplit && decisionRecorded))}
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
@@ -1079,13 +1081,14 @@ export function RequestDetail({
         )
       }
       flow={
-        !closed &&
-        !outcome &&
-        !held &&
-        !currentReceipt &&
-        !actionOverride &&
-        !isCard &&
-        (request.options?.length ?? 0) >= 3
+        (decisionRecorded && Boolean(phoneMoreTarget)) ||
+        (!closed &&
+          !outcome &&
+          !held &&
+          !currentReceipt &&
+          !actionOverride &&
+          !isCard &&
+          (request.options?.length ?? 0) >= 3)
       }
     >
       {!closed && back}
@@ -1417,6 +1420,7 @@ export function RequestDetail({
               navigation={navigation}
               skipPayment={usesApprovalBlock}
               hideResultName={resultMatchesQuestion}
+              settled={decisionRecorded}
               sheet={{ why: isCard ? undefined : why }}
             />
           )}
