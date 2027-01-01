@@ -10,6 +10,7 @@ pub use progress::*;
 pub use purge::*;
 pub use retention::*;
 pub use wake::*;
+pub(crate) use wire::default_event_kind;
 pub use wire::*;
 
 mod consumer;

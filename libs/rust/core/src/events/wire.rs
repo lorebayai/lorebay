@@ -227,6 +227,7 @@ pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
     version: 1,
 };
+/// An agent's org join; `metadata.state` (`"pending"` or `"admitted"`) tells a held join apart from a first admission.
 pub const AGENT_JOINED: EventKind = EventKind {
     name: "agent.joined",
     version: 1,
@@ -1050,6 +1051,10 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
         WriteOperation::VerifyTask => "VerifyTask",
     }
+}
+
+pub(crate) const fn default_event_kind(operation: WriteOperation) -> Option<EventKind> {
+    event_kind(operation)
 }
 
 #[expect(
