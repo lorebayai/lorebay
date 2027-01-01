@@ -1135,7 +1135,10 @@ fn transport(
         .disable_allowed_hosts()
         .with_allowed_origins([origin]);
     let server_state = state.clone();
-    let request_card = Arc::<str>::from(request_card::document(display_name));
+    let request_card = Arc::<str>::from(request_card::document(
+        display_name,
+        state.settings().catalogs.offered(),
+    )?);
     let metrics = McpMetrics::new();
     Ok(StreamableHttpService::new(
         move || {
