@@ -2,8 +2,8 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Add a file to a task, preview or share it with teammates, and control who can
-see files in your space.
+Add a file to a task, preview or share it with teammates, and see who can open
+files in your space.
 
 ## What you need
 

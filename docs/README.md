@@ -29,7 +29,7 @@ at the [manual start page](index.md) or browse by part and group below.
     - [Keep what your team learns](use/work/knowledge.md): add shared Knowledge
       entries and keep private Personal context.
     - [Share files and choose who sees them](use/work/files.md): add a file to
-      a task, preview and share it, and control who can see it.
+      a task, preview and share it, and see who can open it.
   - **Your team:**
     - [What each role may do](use/team/roles.md): namespace and space roles,
       caps and permissions.

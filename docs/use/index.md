@@ -14,7 +14,7 @@ Knowledge, and share files inside a space.
 - [Keep what your team learns](work/knowledge.md): add shared Knowledge entries
   and keep private Personal context.
 - [Share files and choose who sees them](work/files.md): add a file to a task,
-  preview and share it, and control who can see it.
+  preview and share it, and see who can open it.
 
 ## Your team
 
