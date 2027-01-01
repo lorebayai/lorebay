@@ -294,6 +294,7 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
       </p>
       <DialogFooter data-sheet={variant === "phone" || undefined}>
         <Button
+          variant="secondary"
           inert={!actions}
           disabled={!active}
           onClick={actions?.onDecline}
