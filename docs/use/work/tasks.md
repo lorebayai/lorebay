@@ -16,7 +16,8 @@ delivered result.
 ## Steps
 
 1. Open the space and choose **Tasks** in the sidebar. Tasks are grouped by
-   state, such as **Waiting on you**, **To review**, **Working**, and **Done**.
+   state, such as **Waiting on you**, **Needs a look**, **Working**,
+   **Planned**, and **Done**.
 
    ![Tasks list showing tasks grouped by
    state](../../images/start/first-task-tasks-list.png)
