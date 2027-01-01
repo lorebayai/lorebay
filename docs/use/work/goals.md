@@ -32,9 +32,8 @@ line.
 
 The goal's page opens with its status (**Active**), its due date, and each
 check marked **Not checked yet**. When you have a connected AI tool and no
-agent is
-pursuing the goal yet, the **Next step** card shows **Copy prompt** to hand the
-goal to your agent; otherwise it shows **Connect your tool**.
+agent is pursuing the goal yet, the **Next step** card shows **Copy prompt**
+to hand the goal to your agent; otherwise it shows **Connect your tool**.
 
 ## Ask your agent
 
