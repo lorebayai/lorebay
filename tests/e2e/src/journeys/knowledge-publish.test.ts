@@ -153,12 +153,10 @@ test("core/spaces/knowledge: Review a changed erase preview before erasing", asy
     await expect(typed).toHaveValue(name);
     expect((await showEntry(session, space, entry.id)).version).toBe(2);
   } else {
-    test
-      .info()
-      .annotations.push({
-        type: "compatibility",
-        description: "Tokenless erase preview",
-      });
+    test.info().annotations.push({
+      type: "compatibility",
+      description: "Tokenless erase preview",
+    });
   }
   await erase.click();
   await expect(

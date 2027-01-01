@@ -3076,7 +3076,7 @@ function KnowledgeWorkspace({
             setPublishProposalKey(undefined);
           }
         }}
-        onConfirm={async (typedName) => {
+        onConfirm={async (_, { confirmationName }) => {
           if (dialog === "replace-new-draft") {
             applyKeepAsNew();
             setDialog(undefined);
@@ -3112,14 +3112,14 @@ function KnowledgeWorkspace({
             if (
               !eraseReview ||
               eraseReview.preview === undefined ||
-              typedName === undefined ||
+              confirmationName === undefined ||
               !hasEraseAuthority ||
               erasingRef.current
             )
               return undefined;
             const { target: eraseTarget, scopeKey, key, preview } = eraseReview;
             const held = eraseAttempts.get(scopeKey);
-            const name = held?.name ?? typedName;
+            const name = held?.name ?? confirmationName;
             const holdAttempt = () => {
               setEraseAttempts((attempts) =>
                 new Map(attempts).set(scopeKey, { review: eraseReview, name }),

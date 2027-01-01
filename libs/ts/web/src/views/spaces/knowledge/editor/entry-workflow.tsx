@@ -1327,6 +1327,7 @@ export type EntryConfirmationProps = SceneNavigation & {
       operation: EntryDialog;
       revision: string | number;
       version?: number;
+      confirmationName?: string;
       draft: Readonly<Draft>;
     },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
@@ -1471,6 +1472,7 @@ export function EntryConfirmation({
             operation: dialog,
             revision,
             version: version?.n,
+            ...(erasing && { confirmationName: typedName.current }),
             draft: {
               ...(dialog === "restore" ? (version?.draft ?? draft) : draft),
             },
@@ -1602,7 +1604,7 @@ export function EntryConfirmation({
         }
         tone="danger"
         onConfirm={() => {
-          confirm(typedName.current);
+          confirm();
         }}
       >
         <OutcomeLine outcome={outcome} />
