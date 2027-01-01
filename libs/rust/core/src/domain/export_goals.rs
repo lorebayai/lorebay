@@ -172,7 +172,7 @@ impl GoalExportBatch {
                 .flatten()
                 .map(|result| result.task_id),
         );
-        let requests = history
+        let requests: Vec<_> = history
             .proposals
             .iter()
             .map(|p| p.request.id)
