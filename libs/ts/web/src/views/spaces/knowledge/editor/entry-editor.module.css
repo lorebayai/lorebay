@@ -6,7 +6,7 @@
   grid-template-columns: var(--editor-gutter) minmax(0, 1fr) var(
       --editor-gutter
     );
-  gap: var(--space-md) 0;
+  gap: var(--space-xs) 0;
   min-inline-size: 0;
 }
 
@@ -22,18 +22,11 @@
   .editor {
     --editor-gutter: max(
       var(--space-2xl),
-      calc((100cqi - var(--knowledge-pane-width)) / 2 + var(--space-2xl))
+      calc((100cqi - var(--knowledge-pane-reading-width)) / 2)
     );
 
-    grid-template-columns:
-      var(--editor-gutter)
-      minmax(0, var(--knowledge-pane-reading-width))
-      minmax(
-        calc(
-          var(--knowledge-pane-side-width) + var(--space-3xl) +
-            var(--editor-gutter)
-        ),
-        1fr
+    grid-template-columns: var(--editor-gutter) minmax(0, 1fr) var(
+        --editor-gutter
       );
   }
 }
@@ -41,7 +34,8 @@
 .editorIdentity {
   display: grid;
   align-items: start;
-  gap: var(--space-xs);
+  gap: var(--space-2xs);
+  margin-block-start: var(--space-xs);
 }
 
 /* One long word must wrap, never widen the form past the screen. */
@@ -93,16 +87,63 @@
 }
 
 .editorChoiceTrigger {
-  min-block-size: var(--space-control-lg);
-  padding-inline-start: 0;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: var(--space-control-md);
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
   text-align: start;
 }
 
-.editorChoiceTrigger:not(:focus-visible, [data-open]) {
-  border-color: transparent;
-  border-block-end-color: var(--color-outline);
-  border-radius: 0;
-  background: transparent;
+.editorChoiceTrigger:hover {
+  background: var(--color-surface-hover);
+  padding-inline: var(--space-2xs);
+  margin-inline-start: calc(-1 * var(--space-2xs));
+}
+
+.folderChoiceTrigger {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-block-size: var(--space-control-md);
+  gap: var(--space-xs);
+  padding-inline: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.folderChoiceTrigger > span:not([aria-hidden]) {
+  color: var(--color-on-surface);
+  font: inherit;
+  text-align: start;
+}
+
+.folderChoiceTrigger:hover {
+  background: var(--color-surface-hover);
+  padding-inline: var(--space-2xs);
+  margin-inline-start: calc(-1 * var(--space-2xs));
+}
+
+.folderSwatch {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  border-radius: 2px 3px 3px 2px;
+  background: var(--cover);
+  box-shadow:
+    inset 3px 0 0 color-mix(in srgb, var(--illustration-eye) 16%, transparent),
+    inset 0 0 0 var(--space-border)
+      light-dark(transparent, var(--color-outline-subtle));
+}
+
+@media (pointer: coarse) {
+  .folderChoiceTrigger {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .titleField,
@@ -121,12 +162,29 @@
   opacity: 0.8;
 }
 
+@media (pointer: coarse) {
+  .titleField,
+  .titleField textarea {
+    position: relative;
+  }
+
+  .titleField::before {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: var(--space-target-touch);
+    content: "";
+  }
+}
+
 .summaryField > span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
 }
 
 .summaryField textarea[data-variant] {
+  min-block-size: 1.5lh;
+  padding-block-end: 0;
   font: var(--type-body-lg);
 }
 
@@ -213,15 +271,45 @@
   min-inline-size: 0;
 }
 
-.similar h2 {
-  margin: 0 0 var(--space-2xs);
-  font: var(--type-label-md);
+.similar {
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.similar summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  cursor: pointer;
+  list-style: none;
+  padding-block: var(--space-3xs);
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.similar summary::-webkit-details-marker {
+  display: none;
+}
+
+.similarChevron {
+  transition: rotate var(--duration-button-hover) var(--easing-out);
+}
+
+.similar[open] .similarChevron {
+  rotate: 180deg;
+}
+
+@media (pointer: coarse) {
+  .similar summary {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .similar ul {
-  margin: 0;
+  margin: var(--space-2xs) 0 0;
   padding: 0;
   list-style: none;
+  color: var(--color-on-surface);
 }
 
 .similar li {

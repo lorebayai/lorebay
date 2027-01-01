@@ -56,7 +56,11 @@ export const getLink = {
       })
       .refine(({ key, path }) => key !== undefined || path !== undefined),
     z.object({ kind: z.literal("consent_hand_off"), request: z.string() }),
-    z.object({ kind: z.literal("step_up_hand_off"), decision: z.string() }),
+    z.object({
+      kind: z.literal("step_up_hand_off"),
+      decision: z.string(),
+      name: z.string().nullish(),
+    }),
   ]),
   surface: "short_links",
   caller: "web_session",

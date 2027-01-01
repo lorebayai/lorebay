@@ -218,6 +218,10 @@ export function Provenance({
     );
   }
 
+  const hasTarget = Boolean(
+    target.title || (showTargetKey && target.objectKey),
+  );
+
   return (
     <div className={css.who}>
       <p className={css.context}>
@@ -234,15 +238,18 @@ export function Provenance({
         {target.space && target.space !== target.title && (
           <bdi>{target.space}</bdi>
         )}
-        {(!hideAskerPrefix ||
-          (showRequestKey && requestKey) ||
-          (target.space && target.space !== target.title)) &&
+        {hasTarget &&
+          (!hideAskerPrefix ||
+            (showRequestKey && requestKey) ||
+            (target.space && target.space !== target.title)) &&
           " · "}
-        <TargetLink
-          target={target}
-          showKey={showTargetKey}
-          navigation={navigation}
-        />
+        {hasTarget && (
+          <TargetLink
+            target={target}
+            showKey={showTargetKey}
+            navigation={navigation}
+          />
+        )}
       </p>
       {age && (
         <span className={css.age}>

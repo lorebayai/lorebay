@@ -2,13 +2,16 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { useDeletionPreview } from "../../../../shell/use-deletion-preview";
 import { expect, waitFor, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionRefusalSample,
   deletionSample,
   profileAccount,
+  profileExportHref,
+  profileZones,
   worstProfile,
 } from "../../../../sample/profile";
 import { settingsStoryFrame } from "../../../../sample/settings";
@@ -209,42 +212,41 @@ export const DeviceTimeZoneChangedPhone: Story = {
   name: "Device time zone changed on a phone",
 };
 export const DeleteYourAccount: Story = {
-  ...story("delete"),
+  ...story("delete-large"),
   name: "Delete your account",
 };
 export const DeleteYourAccountPhone: Story = {
-  ...story("delete", true),
+  ...story("delete-large", true),
   name: "Delete your account on a phone",
 };
 const openDeletionChanges: NonNullable<Story["play"]> = async ({
   userEvent,
 }) => {
   const page = within(document.body);
-  const button = await page.findByRole("button", { name: "See what changes" });
+  const button = await page.findByRole("button", { name: /2 Spaces erased/u });
   await userEvent.click(button);
-  const heading = await page.findByRole("heading", { name: "Gone for good" });
-  await waitFor(() => expect(heading).toBeVisible());
+  await expect(
+    page.getByRole("link", { name: "Export them first" }),
+  ).toBeVisible();
 };
 
 export const DeleteYourAccountOpened: Story = {
-  ...story("delete"),
+  ...story("delete-large"),
   name: "Delete your account, opened",
   play: openDeletionChanges,
 };
 export const DeleteYourAccountOpenedPhone: Story = {
-  ...story("delete", true),
+  ...story("delete-large", true),
   name: "Delete your account, opened on a phone",
   play: openDeletionChanges,
 };
 export const DeleteYourAccountSmall: Story = {
   ...story("delete-small"),
   name: "Delete your account with one agent",
-  play: openDeletionChanges,
 };
 export const DeleteYourAccountSmallPhone: Story = {
   ...story("delete-small", true),
   name: "Delete your account with one agent on a phone",
-  play: openDeletionChanges,
 };
 export const DeleteYourAccountLarge: Story = {
   ...story("delete-large"),
@@ -263,18 +265,13 @@ export const OnlyOwner: Story = {
   play: async () => {
     const [otherMembers, onlyMember] = deletionRefusalSample.orgs;
     const page = within(document.body);
-    await expect(
-      await page.findByRole("link", { name: `${onlyMember.name}: Settings ›` }),
-    ).toHaveAttribute("href", `${sampleBases.web}/${onlyMember.slug}/settings`);
-    await expect(
-      page.getByRole("link", { name: `${otherMembers.name}: Members ›` }),
-    ).toHaveAttribute(
-      "href",
+    const waiting = within(await page.findByRole("alertdialog"));
+    const links = await waiting.findAllByRole("link");
+    await expect(links.map((link) => link.getAttribute("href"))).toEqual([
       `${sampleBases.web}/${otherMembers.slug}/settings/members`,
-    );
-    await expect(
-      page.getByRole("button", { name: "Continue to sign in" }),
-    ).toBeDisabled();
+      `${sampleBases.web}/${onlyMember.slug}/settings`,
+    ]);
+    await expect(waiting.getAllByRole("button")).toHaveLength(1);
   },
 };
 export const OnlyOwnerPhone: Story = {
@@ -544,5 +541,249 @@ export const DeletionScope: Story = {
       canvas.getByRole("button", { name: "Apply the server’s deletion rule" }),
     );
     await expect(canvas.queryByRole("button", signIn)).toBeNull();
+  },
+};
+
+export const DeletionTyped: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete your account, email typed",
+  play: async ({ userEvent, canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.type(
+      await page.findByRole("textbox", { name: /^Type /u }),
+      profileAccount.email,
+    );
+    await expect(
+      page.getByRole("button", { name: /^Delete account$/u }),
+    ).toBeEnabled();
+  },
+};
+
+export const DeletionEmpty: Story = {
+  ...story("delete-recent"),
+  name: "Delete your account with no losses",
+  args: { initial: "delete-recent", deletionSize: "empty" },
+};
+
+export const DeletionLargeCounts: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete your account with a large count and long email",
+  args: { initial: "delete-recent-large", deletionSize: "large-counts" },
+};
+
+export const DeletionOverflow: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete an account with work that needs a new agent",
+  args: { initial: "delete-recent-large", deletionSize: "overflow" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /1 Request withdrawn/u }),
+    );
+    await expect(
+      page.getByText("Needs an agent", { exact: true }),
+    ).toBeVisible();
+  },
+};
+
+export const DeletionPrivateWithdrawals: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete an account with unnamed private withdrawals",
+  args: { initial: "delete-recent-large", deletionSize: "private-withdrawals" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /1 Task canceled/u }),
+    );
+    const row = page
+      .getByText("In private spaces", { exact: true })
+      .closest("li");
+    if (!row) throw new Error("Private losses should share one list item.");
+    const privateLosses = within(row);
+    await expect(
+      privateLosses.getByText("1 task", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      privateLosses.getByText("5 requests", { exact: true }),
+    ).toBeVisible();
+    await expect(row).toHaveTextContent(
+      /1.*Task canceled.*5.*Requests withdrawn/u,
+    );
+  },
+};
+
+export const DeletionWorking: Story = {
+  ...DeletionTyped,
+  name: "Account deletion in progress",
+  args: { initial: "delete-recent-large", keepDeleting: true },
+  play: async (context) => {
+    await DeletionTyped.play?.(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await context.userEvent.click(
+      page.getByRole("button", { name: /^Delete account$/u }),
+    );
+    await expect(
+      page.getByRole("button", { name: "Deleting your account…" }),
+    ).toHaveAttribute("aria-busy", "true");
+  },
+};
+
+function DeletionReturnStory({
+  start,
+  fail,
+  keepSolo,
+}: {
+  start: number;
+  fail?: boolean;
+  keepSolo?: boolean;
+}) {
+  const compact = useMedia(settingsCompactViewport);
+  const [remaining, setRemaining] = useState(start);
+  const [readFailed, setReadFailed] = useState(false);
+  const [deletion] = useState(() =>
+    deletionSample(profileAccount, false, "large"),
+  );
+  const [panel, setPanel] = useState<"delete" | null>("delete");
+  const refresh = useCallback(() => {
+    if (fail) setReadFailed(true);
+    else setRemaining((count) => Math.max(0, count - 1));
+  }, [fail]);
+  const [one] = useState(() =>
+    deletionRefusalSample.orgs.slice(keepSolo ? 1 : 0, keepSolo ? 2 : 1),
+  );
+  const orgs =
+    remaining === 2
+      ? deletionRefusalSample.orgs
+      : remaining === 1
+        ? one
+        : undefined;
+  const preview = useDeletionPreview(
+    profileAccount.id,
+    readFailed
+      ? { deletionReadFailed: true }
+      : {
+          deletion,
+          deletionRefusal: orgs && deletionRefusalSample.sentence,
+          deletionRefusalOrgs: orgs,
+        },
+    panel === "delete",
+    refresh,
+  );
+  const frame = settingsStoryFrame(undefined, {
+    onNavigate: () => {},
+    singleKeyShortcuts: false,
+    onSingleKeyShortcutsChange: () => {},
+  });
+  return (
+    <ProfileView
+      frame={frame}
+      compact={compact}
+      webBase={sampleBases.web}
+      state="ready"
+      account={profileAccount}
+      exportHref={profileExportHref()}
+      timeZones={profileZones}
+      onDismissZoneOffer={() => {}}
+      onSaveField={() => {}}
+      {...preview}
+      deleteError={
+        readFailed ? "Couldn’t check whether these are settled." : undefined
+      }
+      panel={panel}
+      onPanelChange={(next) => {
+        setPanel(next === "delete" ? next : null);
+      }}
+      onDelete={() => {}}
+    />
+  );
+}
+
+const returnToDeletion = (element: HTMLElement) => {
+  const win = element.ownerDocument.defaultView;
+  if (!win) return;
+  win.dispatchEvent(new Event("blur"));
+  win.dispatchEvent(new Event("focus"));
+  element.ownerDocument.dispatchEvent(new Event("visibilitychange"));
+};
+
+async function expectDeletionQuestion(
+  body: HTMLElement,
+  name: string | RegExp,
+) {
+  const dialog = await within(body).findByRole("alertdialog", { name });
+  await waitFor(() => expect(within(dialog).getByText(name)).toBeVisible());
+}
+
+export const DeletionOneBlocker: Story = {
+  ...OnlyOwner,
+  name: "Account deletion, one blocker",
+  render: () => <DeletionReturnStory start={1} />,
+  play: async ({ canvasElement }) => {
+    const body = canvasElement.ownerDocument.body;
+    await expectDeletionQuestion(
+      body,
+      /First, give .*Rowanfield.* a new owner/u,
+    );
+  },
+};
+
+export const DeletionSoloBlocker: Story = {
+  ...OnlyOwner,
+  name: "Account deletion, only organization member remains",
+  render: () => <DeletionReturnStory start={2} keepSolo />,
+  play: async ({ canvasElement }) => {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
+    returnToDeletion(canvasElement);
+    const studio = deletionRefusalSample.orgs[1];
+    await expectDeletionQuestion(body, /First, delete .*Elena’s studio/u);
+    const organization = page.getByRole("link", {
+      name: "Delete organization",
+    });
+    await expect(organization).toHaveAttribute(
+      "href",
+      `${sampleBases.web}/${studio.slug}/settings`,
+    );
+    await expect(organization).toHaveAttribute("target", "_blank");
+  },
+};
+
+export const DeletionBlockersSettled: Story = {
+  ...OnlyOwner,
+  name: "Account deletion, blockers settled",
+  render: () => <DeletionReturnStory start={2} />,
+  play: async ({ canvasElement }) => {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
+    returnToDeletion(canvasElement);
+    await expectDeletionQuestion(
+      body,
+      /First, give .*Rowanfield.* a new owner/u,
+    );
+    returnToDeletion(canvasElement);
+    await expectDeletionQuestion(body, "Delete your account?");
+    await expect(page.getByRole("textbox", { name: /^Type /u })).toHaveValue(
+      "",
+    );
+  },
+};
+
+export const DeletionBlockersRefreshFailed: Story = {
+  ...OnlyOwner,
+  name: "Account deletion, blocker refresh failed",
+  render: () => <DeletionReturnStory start={2} fail />,
+  play: async ({ canvasElement }) => {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    await expectDeletionQuestion(body, "First, settle these two");
+    returnToDeletion(canvasElement);
+    await expect(await page.findByRole("alert")).toHaveTextContent(
+      "Couldn’t check whether these are settled.",
+    );
+    await expect(
+      page.getByRole("link", { name: "Delete organization" }),
+    ).toBeVisible();
   },
 };

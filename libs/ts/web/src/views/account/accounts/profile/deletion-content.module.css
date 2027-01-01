@@ -1,9 +1,5 @@
-.refusal {
-  display: grid;
-  gap: var(--space-xs);
-}
-
-.organizations {
+.organizations,
+.deletionNotice {
   display: grid;
   gap: var(--space-xs);
   margin: 0;
@@ -11,30 +7,42 @@
   list-style: none;
 }
 
+.organizations {
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  row-gap: 0;
+}
+
 .organization {
   display: grid;
-  gap: var(--space-3xs);
-  justify-items: start;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
 }
 
-.instruction {
+.organization + .organization {
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.organization strong,
+.exportLink[data-variant] {
+  font: var(--type-headline-sm);
+}
+
+.deleteOrganization[data-slot] {
+  color: var(--color-danger);
+}
+
+.organization p,
+.deletionNotice p {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
-@media (pointer: coarse) {
-  .organizations {
-    gap: var(--space-2xs);
-  }
-
-  .organization {
-    min-block-size: var(--space-target-touch);
-    align-content: center;
-  }
-
-  .organization:has(> .instruction) {
-    --link-touch-hit-area-origin: 0%;
-    align-content: start;
-  }
+.stays {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--confirm-dialog-summary-typography);
 }

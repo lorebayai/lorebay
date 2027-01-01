@@ -1221,6 +1221,7 @@ fn request_columns(table: &mut TableCreateStatement) {
             Expr::col(SpacePersonRequest::TargetVersion).gte(1),
         ))
         .col(boolean(SpacePersonRequest::Blocking).default(false))
+        .col(boolean(SpacePersonRequest::WordsRemoved).default(false))
         .col(timestamp_with_time_zone_null(
             SpacePersonRequest::IfNoAnswerAt,
         ))

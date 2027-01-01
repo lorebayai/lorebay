@@ -85,11 +85,14 @@ export function ApprovalStepUpView({
   };
   const readKey = readFirstKey(
     "approval-step-up",
-    model.spaceId,
+    model.spaceId ?? "",
     model.requestId,
     String(model.approveVersion ?? 0),
+    model.approvePreview ?? "",
     model.gate,
     model.action,
+    JSON.stringify(model.values),
+    JSON.stringify(model.preview ?? []),
   );
   const quoteAgent =
     model.asker.kind === "agent"
@@ -111,11 +114,16 @@ export function ApprovalStepUpView({
       ? resolution.outcome
       : undefined;
 
+  const title =
+    model.serverActed && model.action.trim()
+      ? model.action
+      : t("web.stepUp.approvalGateTitle");
+
   return (
     <StepUpShell
       model={model}
       kind="approval"
-      title={t("web.stepUp.approvalGateTitle")}
+      title={title}
       online={online}
       allDecided={!pending}
       refreshFailed={refreshFailed}
@@ -130,13 +138,13 @@ export function ApprovalStepUpView({
           )}
           {model.status !== "withdrawn" && (
             <>
-              <ApprovalBlock values={model.values} />
+              <ApprovalBlock values={model.values} preview={model.preview} />
               {model.gate && (
                 <p className={css.policy} dir="auto">
                   {isolateValues(model.gate)}
                 </p>
               )}
-              {model.action.trim() && (
+              {!model.serverActed && model.action.trim() && (
                 <AgentQuote
                   agent={quoteAgent}
                   text={model.action}
@@ -155,13 +163,15 @@ export function ApprovalStepUpView({
               )}
               {pending && !model.readOnly && (
                 <>
-                  <p className={css.next} dir="auto">
-                    {t.rich("web.requests.requestDetail.afterApprove", {
-                      asker: model.asker.name,
-                      brand: t("brand"),
-                      who: (chunks) => <bdi>{chunks}</bdi>,
-                    })}
-                  </p>
+                  {!model.serverActed && (
+                    <p className={css.next} dir="auto">
+                      {t.rich("web.requests.requestDetail.afterApprove", {
+                        asker: model.asker.name,
+                        brand: t("brand"),
+                        who: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                    </p>
+                  )}
                   <TextEnd textKey={readKey} />
                 </>
               )}

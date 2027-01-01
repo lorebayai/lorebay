@@ -10,16 +10,16 @@ use lorebay_core::{
     KnowledgeWriteOutcome, LibraryState, NewTask, NotMeKnowledgeInput, NotMeRead,
     NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
     PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceHoldScope,
-    SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
-    TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member,
-    answer_request, answer_request_in_form, answer_request_in_namespace, approve_person_request,
-    ask_task_sponsor, change_knowledge_entry, change_space_hold, create_task,
-    delete_knowledge_entry, finish_task, get_goal, list_agent_waiting_requests,
-    list_person_requests, not_me_knowledge, not_me_request, read_decisions_in, read_events,
-    read_form_offer, read_knowledge_entry, read_not_me_states, read_person_request,
-    read_space_file_detail, reject_person_request, set_goal, submit_person_request,
-    withdraw_person_request,
+    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, RequestAsker,
+    SpaceHoldScope, SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskReason, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters,
+    add_pin, add_space_member, answer_request, answer_request_in_form, answer_request_in_namespace,
+    approve_person_request, ask_task_sponsor, change_knowledge_entry, change_space_hold,
+    create_task, delete_knowledge_entry, erase_record_field, finish_task, get_goal,
+    list_agent_waiting_requests, list_person_requests, not_me_knowledge, not_me_request,
+    read_decisions_in, read_events, read_form_offer, read_knowledge_entry, read_not_me_states,
+    read_person_request, read_space_file_detail, reject_person_request, resolve_operator_record,
+    set_goal, submit_person_request, withdraw_person_request,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -446,6 +446,100 @@ async fn submit_form(
             answer_request_in_form(write, agent, "ask_question", handle, answer).await
         })
         .await
+}
+
+async fn erase_question_field(
+    fixture: &Fixture,
+    state: &LibraryState,
+    request_id: &str,
+    field: &str,
+) {
+    let record = resolve_operator_record(&fixture.database, request_id)
+        .await
+        .unwrap();
+    let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+    state
+        .run_write(async |write| erase_record_field(write, &record, field, now).await)
+        .await
+        .unwrap();
+}
+
+fn expected_removed_line(asked: &AskedRequest) -> String {
+    let asker = match &asked.request.details.asker {
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
+    };
+    format!("Question removed · {asker} needs to ask again")
+}
+
+#[tokio::test]
+async fn read_form_offer_returns_removed_words_when_question_erased() {
+    with_sqlite(async |fixture, _| form_offer_when_question_erased(fixture).await).await;
+    with_postgres(form_offer_when_question_erased).await;
+}
+
+async fn form_offer_when_question_erased(fixture: &Fixture) {
+    let (state, agent, asked, _) = form_question(fixture).await;
+    erase_question_field(fixture, &state, &asked.request.details.id, "prompt").await;
+    let offer = read_form_offer(&state, &agent, "ask_question", &asked.request.details.id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(offer, FormOffer::Removed(ref line) if line == &expected_removed_line(&asked)),
+        "{offer:?}"
+    );
+
+    let second = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which backup?", "options":[{"label":"North"},{"label":"South"}]}),
+    )
+    .await
+    .unwrap();
+    let _ = form_handle(&state, &agent, &second.request.details.id).await;
+    erase_question_field(
+        fixture,
+        &state,
+        &second.request.details.id,
+        "options.1.label",
+    )
+    .await;
+    let second_offer = read_form_offer(&state, &agent, "ask_question", &second.request.details.id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(second_offer, FormOffer::Removed(ref line) if line == &expected_removed_line(&second)),
+        "{second_offer:?}"
+    );
+}
+
+#[tokio::test]
+async fn answer_request_in_form_records_nothing_when_question_erased() {
+    with_sqlite(async |fixture, _| form_submit_when_question_erased(fixture).await).await;
+    with_postgres(form_submit_when_question_erased).await;
+}
+
+async fn form_submit_when_question_erased(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    erase_question_field(fixture, &state, &asked.request.details.id, "prompt").await;
+    let input = FormAnswer {
+        option: Some(words["options"][0]["id"].as_str().unwrap().into()),
+        ..Default::default()
+    };
+    let outcome = submit_form(&state, &agent, &handle, input).await.unwrap();
+    assert!(
+        matches!(outcome, FormOutcome::Removed(ref line) if line == &expected_removed_line(&asked)),
+        "{outcome:?}"
+    );
+
+    let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
+        .await
+        .unwrap();
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert!(read.details.resolution.is_none());
+    assert!(read.decided_by.is_none());
+    assert!(read.decided_at.is_none());
 }
 
 #[tokio::test]

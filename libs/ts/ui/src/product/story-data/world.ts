@@ -45,6 +45,7 @@ type Person = {
   name: string;
   initial: string;
   email: string;
+  photo?: string;
   signsInWith?: SignInProvider[];
 };
 
@@ -60,8 +61,12 @@ type Token = {
 
 type WorstMember = Person & Membership & { agents: number; personal?: string };
 
+const elenaPhoto = new URL("./avatars/elena.svg", import.meta.url).href;
+const priyaPhoto = new URL("./avatars/priya.svg", import.meta.url).href;
+
 const me = {
   name: "Elena Ortiz",
+  photo: elenaPhoto,
   first: "Elena",
   initial: "E",
   person: "Elena Ortiz",
@@ -160,6 +165,7 @@ export const world = {
     {
       id: "elena",
       name: "Elena Ortiz",
+      photo: elenaPhoto,
       initial: "E",
       email: me.email,
       signsInWith: ["google", "password"],
@@ -173,6 +179,7 @@ export const world = {
     {
       id: "priya",
       name: "Priya Nair",
+      photo: priyaPhoto,
       initial: "P",
       email: "priya@rowanfield.example",
       signsInWith: ["github"],
@@ -1260,7 +1267,7 @@ export function goalChecks(goal: {
   };
 }
 
-export function person(nameOrId: string) {
+export function person(nameOrId: string): Person | undefined {
   return world.people.find(
     (record) => record.name === nameOrId || record.id === nameOrId,
   );

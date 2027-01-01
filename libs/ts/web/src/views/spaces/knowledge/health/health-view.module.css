@@ -29,31 +29,37 @@
   overflow-wrap: anywhere;
 }
 
+.page:not([data-phone]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  padding-block-end: 0;
+}
+
+.page:has(> .emptyState) {
+  padding-block-start: 0;
+}
+
 .emptyState {
   display: grid;
+  flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  min-block-size: 480px;
+  min-block-size: 0;
   padding: var(--space-2xl);
   box-sizing: border-box;
-  background: var(--color-surface-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sheet);
 }
 
 .page[data-phone] .emptyState {
-  min-block-size: 0;
   padding-inline: var(--space-md);
-  background: transparent;
-  border-radius: 0;
-  box-shadow: none;
 }
 
 .sheet {
   display: flex;
+  flex: 1 1 auto;
   min-inline-size: 0;
-  min-block-size: min(560px, calc(100dvh - 184px));
-  max-block-size: calc(100dvh - 184px);
+  min-block-size: 0;
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);

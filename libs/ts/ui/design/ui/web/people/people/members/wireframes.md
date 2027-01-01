@@ -56,16 +56,15 @@ its counts. The primary action sits beside Display on a computer.
 
 ## Remove a member
 
-Jordan opens Priya Nair's record and chooses Remove. The dialog asks
-“Remove Priya Nair?” and shows the short effects and any required server
-lines. “See what changes” replaces the short rows on a computer and opens
-a sheet with Back on a phone. Passes on shows each recipient with their
-spaces, goals and requests. The lock and “can now read it” mark new
-private access. Private work beyond the viewer's access is counted.
-Stops shows agents, affected work and sign-ins that end. Stays names the
-work retained under the former member. Access alone needs no disclosure.
-Giving someone a role that caps their space roles at Viewer keeps read
-access. Lifting that role restores their higher space roles.
+Jordan opens Priya Nair’s record and chooses Remove. Her face sits beside
+“Remove Priya Nair?” The box shows losses, who takes over, and a yellow
+“Can now read” band when someone gains access to a private space. Press a
+figure or a face to open its names in place. A private space the reader
+cannot see is unnamed. The gray line reads “Past work stays. Sign-ins and
+tokens end.” Server notices appear above Cancel and Remove Priya. If Priya
+comes from the Users file, a waiting box tells the reader where to act and
+offers Close. Giving someone a role that caps their space roles at Viewer
+keeps read access. Lifting that role restores their higher space roles.
 
 Storybook: Remove a member, closed · Remove a member · Alex removes a member ·
 Remove a member on a phone · Remove a member with no work · A removal with

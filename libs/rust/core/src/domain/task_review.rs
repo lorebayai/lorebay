@@ -858,6 +858,7 @@ fn new_result_request(
         created_at: stored_time(now)?,
         target_version: task.result_version,
         blocking: false,
+        words_removed: false,
         prompt: task.result_headline.clone(),
         why: None,
         meanwhile: None,

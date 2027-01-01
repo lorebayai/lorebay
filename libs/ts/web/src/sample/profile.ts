@@ -13,26 +13,17 @@ export { profileExportHref } from "./personal-settings-links";
 export const profileAccount: ProfileAccount = {
   id: "acct-demo-elena",
   name: world.me.name,
+  photo: world.me.photo,
   username: world.me.personal,
   email: world.me.email,
   zone: "Europe/Berlin",
-};
-
-const jordan = person("jordan");
-if (!jordan) throw new Error("The Rowanfield fixture is missing Jordan.");
-
-export const ownerProfile: ProfileAccount = {
-  ...profileAccount,
-  id: "acct-demo-jordan",
-  name: jordan.name,
-  username: jordan.id,
-  email: jordan.email,
 };
 
 export const worstProfile: ProfileAccount = {
   ...profileAccount,
   id: "acct-demo-long",
   name: world.worstCase.longNonLatinName,
+  photo: undefined,
   username: world.worstCase.long.personal,
   email: world.worstCase.long.email,
 };
@@ -55,9 +46,9 @@ export const deletionRefusalSample = {
       only_member: false,
     },
     {
-      id: "org-demo-northwind",
-      slug: world.worstCase.org.slug,
-      name: world.worstCase.org.name,
+      id: "org-demo-elena-studio",
+      slug: "elena-studio",
+      name: "Elena’s studio",
       only_member: true,
     },
   ] satisfies [DeletionRefusalOrg, DeletionRefusalOrg],
@@ -96,8 +87,32 @@ export function sampleUsernameError(username: string) {
 export function deletionSample(
   account: ProfileAccount,
   freshSignInRequired: boolean,
-  size?: "small" | "large",
+  size?:
+    | "small"
+    | "large"
+    | "empty"
+    | "large-counts"
+    | "overflow"
+    | "private-withdrawals",
 ): DeleteAccount {
+  if (size === "overflow" || size === "private-withdrawals") {
+    return deletionConflictSample(
+      deletionSample(account, freshSignInRequired, "large"),
+      size,
+    );
+  }
+  if (size === "empty" || size === "large-counts") {
+    const sample = deletionSample(account, freshSignInRequired, "large");
+    const empty = size === "empty";
+    return {
+      ...sample,
+      personal:
+        !empty && sample.personal
+          ? { ...sample.personal, spaces: 1234 }
+          : undefined,
+      organizations: empty ? [] : sample.organizations,
+    };
+  }
   const privateSpace = world.spaces[0];
   if (!privateSpace)
     throw new Error("The Rowanfield fixture is missing spaces.");
@@ -105,11 +120,23 @@ export function deletionSample(
   if (!owner) throw new Error("The Rowanfield fixture is missing Jordan.");
   return {
     accountId: account.id,
+    username: account.username,
     confirmation: account.email || account.username,
     by: account.email ? "email" : "username",
     freshSignInRequired,
     personal: {
-      spaces: size === "large" ? 1 : 0,
+      spaces: size === "large" ? 2 : 0,
+      spaceNames:
+        size === "large"
+          ? [
+              { id: "personal-notes", slug: "notes", name: "Elena’s notes" },
+              {
+                id: "apartment-search",
+                slug: "apartment-search",
+                name: "Apartment search",
+              },
+            ]
+          : [],
       goals: 0,
       files: 0,
       agents: 0,
@@ -120,6 +147,7 @@ export function deletionSample(
       {
         id: world.org.id,
         name: world.org.name,
+        slug: world.org.slug,
         staysAsFormerMember: true,
         signIns: new Set(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),
@@ -130,19 +158,27 @@ export function deletionSample(
             ? []
             : size === "large"
               ? fullDeparture.spaceOwners.map(
-                  ({ id, name, owners, private: hidden, gainingOwnerIds }) => ({
+                  ({
+                    id,
+                    name,
+                    owners,
+                    private: hidden,
+                    gainingOwnerIds,
+                    spaceSlug,
+                  }) => ({
                     spaceId: id,
                     spaceName: name,
+                    spaceSlug,
                     owners: owners.map((recipient) =>
                       recipient.id === account.username
                         ? { id: owner.id, name: owner.name, username: owner.id }
                         : recipient,
                     ),
-                    private: hidden,
-                    gainingOwnerIds: gainingOwnerIds.map((id) =>
+                    private: hidden ?? false,
+                    gainingOwnerIds: (gainingOwnerIds ?? []).map((id) =>
                       id === account.username ? owner.id : id,
                     ),
-                    gainsAccess: gainingOwnerIds.length > 0,
+                    gainsAccess: Boolean(gainingOwnerIds?.length),
                   }),
                 )
               : [
@@ -176,7 +212,7 @@ export function deletionSample(
               ],
         agents:
           size === "large"
-            ? fullDeparture.agents.map(({ agent, tasks, taskRequests }) => ({
+            ? fullDeparture.agents.map(({ agent, tasks, canceledTasks }) => ({
                 id: agent.id,
                 name: agent.name,
                 harness: agent.harness ?? "",
@@ -184,7 +220,8 @@ export function deletionSample(
                 tasksCanceled: tasks,
                 plannedTasksReturned: 0,
                 goalsReleased: 0,
-                requests: taskRequests,
+                requests: 0,
+                canceledTasks,
               }))
             : sampleRoster
                 .slice(0, size === "small" ? 1 : undefined)
@@ -207,6 +244,48 @@ export function deletionSample(
   };
 }
 
+function deletionConflictSample(
+  sample: DeleteAccount,
+  kind: "overflow" | "private-withdrawals",
+): DeleteAccount {
+  if (kind === "overflow") {
+    return {
+      ...sample,
+      organizations: sample.organizations.map((org) => ({
+        ...org,
+        agents: org.agents.slice(0, 1).map((agent) => ({
+          ...agent,
+          tasksCanceled: 0,
+          canceledTasks: [],
+          plannedTasksReturned: 1,
+          returnedTasks: agent.canceledTasks?.slice(0, 1),
+          requests: 1,
+        })),
+      })),
+    };
+  }
+  return {
+    ...sample,
+    personal: undefined,
+    organizations: sample.organizations.map((org) => ({
+      ...org,
+      agents: [],
+      spaceOwners: undefined,
+      passingGoals: undefined,
+      privateWork: {
+        tasksCanceled: 1,
+        requestsWithdrawn: 5,
+        plannedTasksReturned: 0,
+        goalsReleased: 0,
+        spaces: 1,
+      },
+    })),
+  };
+}
+
 export const deletionStepUpSample = {
   mismatch: `Type ${profileAccount.email || profileAccount.username} to delete your account.`,
+  terminalName: "work-laptop",
+  longTerminalName:
+    "work-laptop-for-invoice-reconciliation-and-quarterly-research",
 };

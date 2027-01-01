@@ -43,6 +43,8 @@ use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
 use crate::repository::session::SessionRepository;
 
+pub(crate) const RECOVERY_METHOD: &str = "recovery";
+
 const CLIENT_AGENT_MAX_BYTES: usize = 512;
 const DEVICE_ID_BYTES: usize = 32;
 const DEVICE_ID_CHARS: usize = 43;
@@ -307,7 +309,7 @@ async fn recovery_in(
     let proof = recovery_proof::mint(&state.identity.hash_key, link.expires_at.to_utc())
         .map_err(anyhow::Error::from)?;
     let start = SessionStart::builder()
-        .method("recovery")
+        .method(RECOVERY_METHOD)
         .recovery(Some(proof))
         .languages(languages)
         .build();

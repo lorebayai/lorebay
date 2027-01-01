@@ -97,7 +97,7 @@ export const NewForYouShowAll: Story = {
   play: async ({ canvas, userEvent }) => {
     const results = () =>
       within(
-        canvas.getByRole("region", { name: "New for you 30" }),
+        canvas.getByRole("region", { name: /^New for you$/u }),
       ).getAllByRole("listitem");
     await expect(results()).toHaveLength(3);
     canvas.getByRole("button", { name: "Show all 30" }).focus();
@@ -147,6 +147,28 @@ export const AnswerUnknown = {
 export const AnswerUnknownPhone = {
   ...scenario("answer-unknown", true),
   name: "Checking decision · phone",
+};
+
+export const DecisionUnverifiable: Story = {
+  ...scenario("decision-unverifiable"),
+  name: "Decision could not be checked",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(
+        "Lorebay couldn’t check whether your decision was recorded.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Reload to see it." }),
+    ).toBeVisible();
+  },
+};
+
+export const DecisionUnverifiablePhone: Story = {
+  ...DecisionUnverifiable,
+  ...scenario("decision-unverifiable", true),
+  name: "Decision could not be checked · phone",
 };
 
 export const DecisionRefused = {
@@ -370,6 +392,45 @@ export const DecisionPhone = {
   name: "Approval · phone",
 };
 
+const launchArtworkDownload = new URL(
+  "../../../../sample/task-assets/launch-artwork.zip",
+  import.meta.url,
+).href;
+
+export const ApprovalDownload: Story = {
+  ...scenario("decision", false, "Approval with a downloadable attachment"),
+  args: {
+    state: "decision",
+    request: {
+      question: "Send the launch artwork to the printer?",
+      approval: {
+        values: [{ name: "Destination", value: "Tidewater Print" }],
+        file: {
+          id: "launch-artwork",
+          versionId: "launch-artwork-v1",
+          versionNumber: 1,
+          name: "launch-artwork.zip",
+          sizeBytes: 18728,
+          downloadHref: launchArtworkDownload,
+        },
+      },
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const download = await page.findByRole("link", { name: "Download" });
+    await expect(download).toHaveAttribute("href", launchArtworkDownload);
+    await expect(page.getByText("launch-artwork.zip")).toBeVisible();
+  },
+};
+
+export const ApprovalDownloadPhone: Story = {
+  ...ApprovalDownload,
+  name: "Approval with a downloadable attachment · phone",
+  args: { ...ApprovalDownload.args, state: "decision", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const AlreadyHolds = {
   ...scenario("already-holds"),
   name: "Approval · nothing left to change",
@@ -482,6 +543,26 @@ export const WrittenAnswer = {
 export const WrittenAnswerPhone = {
   ...scenario("written-answer", true),
   name: "Written answer recorded · phone",
+};
+
+export const SpaceOnlyAnswerPhone: Story = {
+  ...scenario("written-answer", true),
+  name: "Answered question about a space · phone",
+  args: {
+    state: "written-answer",
+    phone: true,
+    request: { target: { ...requests[0].target, spaceOnly: true } },
+  },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "More actions" }),
+    );
+    await expect(
+      await page.findByRole("menuitem", { name: "Crew launch" }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  },
 };
 
 export const DecliningApproval = {
@@ -1055,7 +1136,7 @@ export const NextSkipsHeldQuestion: Story = {
     if (!optionA) throw new Error("Expected answer option on first row");
     await userEvent.click(optionA);
 
-    await userEvent.click(paneA.getByRole("button", { name: "Next" }));
+    await userEvent.click(paneA.getByText("Next request", { exact: true }));
     const nextPane = await selectedPane();
     const heading = await nextPane.findByRole("heading", { level: 2 });
     await expect(heading).toHaveTextContent(/signed release form/i);
@@ -1120,6 +1201,18 @@ export const DrawnLongQuestion: Story = {
         "Which city should host the first customer evening, now that Hamburg can’t take us on December 12?",
       options: tenChoiceOptions,
     },
+  },
+};
+
+export const DrawnLongQuestionPhone: Story = {
+  ...scenario("default", true, "Long question as drawn · phone (10 choices)"),
+  args: { ...DrawnLongQuestion.args, state: "default", phone: true },
+  async play({ canvas, userEvent }) {
+    await userEvent.click(
+      await canvas.findByRole("button", {
+        name: /Which city should host the first customer evening/u,
+      }),
+    );
   },
 };
 

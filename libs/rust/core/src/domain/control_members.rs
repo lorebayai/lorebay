@@ -170,9 +170,11 @@ pub(super) fn pending_leave_words(
     clean_control_words(&mut sanitizer, &mut action, &mut values, "the approval");
     Ok(Some(ApprovalWords {
         gate: None,
+        gate_wording: None,
         action,
         values,
         meanwhile: row.meanwhile.clone(),
+        file: None,
         leave_handoffs: leave_handoffs(row),
         server_worded: true,
         server_acted: true,
@@ -1235,7 +1237,9 @@ async fn lowered_agent_line(
         requests_withdrawn: effects.requests,
         canceled_tasks: Vec::new(),
         returned_tasks: Vec::new(),
+        released_goals: Vec::new(),
         withdrawn_requests: Vec::new(),
+        outside_withdrawn_requests: Vec::new(),
     };
     Ok(departing_agent_line(preview, ""))
 }

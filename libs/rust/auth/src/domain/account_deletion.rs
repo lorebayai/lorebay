@@ -18,7 +18,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureEntryParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
     journal_entry,
 };
-use lorebay_types::{now_millis, unix_millis};
+use lorebay_types::{INDEXED_LINE_CEILING, now_millis, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use thiserror::Error;
@@ -30,6 +30,7 @@ use super::account::account_scoped_record;
 use super::account_change::{
     next_candidate_for, read_personal_slug, stamp_operator_act, write_tenant,
 };
+use super::device_sign_in::CLI_DEVICE_NAME;
 use super::operator::OPERATOR_ACT_METADATA_KEY;
 use super::primary_key;
 use super::stored::{millis, stored_time};
@@ -140,6 +141,7 @@ impl From<AccountDeletionError> for AccountDeletionCheckError {
 pub(crate) async fn give_deletion_hand_off(
     state: &AuthState,
     account_id: Uuid,
+    session_id: Uuid,
 ) -> Result<String, AccountDeletionCheckError> {
     let call = AccountCall {
         account_id,
@@ -148,7 +150,7 @@ pub(crate) async fn give_deletion_hand_off(
     };
     allow_delete_policy(state, &call).await?;
     let transaction = state.database.begin_write().await?;
-    match write_deletion_hand_off(state, &transaction, account_id).await {
+    match write_deletion_hand_off(state, &transaction, account_id, session_id).await {
         Ok(token) => {
             state.database.commit_write(transaction).await?;
             Ok(token)
@@ -164,6 +166,7 @@ async fn write_deletion_hand_off(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
+    session_id: Uuid,
 ) -> Result<String, AccountDeletionCheckError> {
     if AccountRepository::builder()
         .connection(transaction)
@@ -177,6 +180,19 @@ async fn write_deletion_hand_off(
         ));
     }
     refuse_inactive_account(transaction, account_id).await?;
+    let terminal_name = PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .read_by_id(session_id)
+        .await?
+        .filter(|row| row.account_id == account_id)
+        .and_then(|row| {
+            let name = row.device_name.trim();
+            (!name.is_empty()
+                && name != CLI_DEVICE_NAME
+                && name.chars().count() <= INDEXED_LINE_CEILING as usize)
+                .then(|| name.to_owned())
+        });
     let tries = state.library.settings().core.short_link_tries;
     let token = reserve_link_token(transaction, LinkKind::StepUpHandOff, tries).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
@@ -191,7 +207,7 @@ async fn write_deletion_hand_off(
         agent_id: Set(None),
         space_id: Set(None),
         join_code: Set(None),
-        name: Set(None),
+        name: Set(terminal_name),
         kind: Set(STEP_UP_HAND_OFF_KIND.into()),
         decision: Set(DELETE_ACCOUNT_HAND_OFF_DECISION.into()),
         answer: Set(None),

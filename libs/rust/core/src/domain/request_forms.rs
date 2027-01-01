@@ -2,6 +2,7 @@ use std::str::from_utf8;
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -19,7 +20,8 @@ use crate::entity::space_person_request;
 use crate::repository::PersonRequestRepository;
 use crate::{
     ActorChannel, CallTarget, Caller, DecidedRequest, LibraryState, OperationHandle, PersonRequest,
-    PersonRequestError, PersonRequestStatus, RequestOption, RequestWords, TargetKind, Write,
+    PersonRequestError, PersonRequestStatus, RequestAsker, RequestOption, RequestWords, TargetKind,
+    Write, messages,
 };
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -50,6 +52,7 @@ pub enum FormOffer {
     },
     Outcome,
     ReadOnly(String),
+    Removed(String),
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +64,7 @@ pub enum FormOutcome {
         sentence: String,
         page: Option<String>,
     },
+    Removed(String),
 }
 
 /// Authenticates a form retry for this caller and raising tool before any creation is skipped.
@@ -158,6 +162,9 @@ pub async fn read_form_offer(
                 }
                 if request.details.status != PersonRequestStatus::Pending {
                     return Ok(FormOffer::Outcome);
+                }
+                if row.kind == "question" && row.words_removed {
+                    return Ok(FormOffer::Removed(words_removed_line(&request).english()));
                 }
                 if let Some(sentence) = &request.details.held_space_detail {
                     return Ok(FormOffer::ReadOnly(sentence.clone()));
@@ -289,6 +296,17 @@ pub async fn answer_request_in_form(
 ) -> Result<FormOutcome, PersonRequestError> {
     let request = form_request_id(write.state(), caller, tool, request_state)?;
     decide_in_form(write, caller, request, answer).await
+}
+
+pub(super) fn words_removed_line(request: &PersonRequest) -> Message {
+    let asker = match &request.details.asker {
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
+    };
+    message!(
+        messages,
+        "request-form-words-removed",
+        asker = MessageValue::Text(asker.clone())
+    )
 }
 
 fn sealed_form(

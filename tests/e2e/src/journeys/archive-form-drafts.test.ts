@@ -66,9 +66,7 @@ async function failDecline(page: Page, words: string) {
   );
   const drawer = page.getByRole("dialog");
   await writeDecline(drawer, words);
-  await drawer
-    .getByRole("button", { name: "Decline approval", exact: true })
-    .click();
+  await drawer.getByRole("button", { name: "Decline", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Try again", exact: true }),
   ).toBeVisible();
@@ -186,7 +184,7 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   await request.bringToFront();
   await expectReadOnlyDraft(requestReason, words);
   await expect(
-    drawer.getByRole("button", { name: "Decline approval", exact: true }),
+    drawer.getByRole("button", { name: "Decline", exact: true }),
   ).toBeDisabled();
 });
 

@@ -37,7 +37,7 @@ impl Arguments {
 
     /// The file a start declares; `counted` is the size of the content it came with.
     pub fn new_file(&self, counted: Option<u64>) -> Result<NewAgentFileStore, ToolError> {
-        let mut required = vec!["task_id", "name", "description"];
+        let mut required = vec!["task_id", "name"];
         if counted.is_none() {
             required.push("size");
         }
@@ -54,7 +54,10 @@ impl Arguments {
         };
         let name = AgentFileName::try_from(self.string("name")?)
             .map_err(|error| ToolError::agent_file_text("name", error))?;
-        let description = AgentFileSummary::try_from(self.string("description")?)
+        let description = self
+            .optional_string("description")
+            .map(AgentFileSummary::try_from)
+            .transpose()
             .map_err(|error| ToolError::agent_file_text("description", error))?;
         let capture = self.optional_bool("capture")?.unwrap_or(false);
         let file = NewAgentFile::builder()

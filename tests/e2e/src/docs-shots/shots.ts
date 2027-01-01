@@ -101,4 +101,8 @@ export const docShots: readonly DocShot[] = [
     story: "spaces-spaces-members--add-found",
     file: "use/add-people-dialog.png",
   },
+  {
+    story: "catch-up-notifications-notification-settings--default",
+    file: "use/notifications-settings.png",
+  },
 ];

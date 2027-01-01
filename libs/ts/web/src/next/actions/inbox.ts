@@ -46,6 +46,7 @@ import { readAllSpaces, readFrameTimeZone } from "../../server/frame";
 import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { inboxNavigation } from "../../server/gate";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
+import { filled, slotContext } from "../../slots";
 import type { ActionResult } from "../../shell/action-result";
 import {
   allowedRouteHref,
@@ -727,6 +728,23 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
             target: { ...row.target, title: target.title },
           }
         : row;
+    const discovery = await readDiscovery();
+    const slotCtx = slotContext(
+      discovery,
+      {
+        ...access.namespace,
+        permissions: new Set(access.namespace.permissions),
+      },
+      row.space ?? null,
+      await getLocale(),
+    );
+    const detailsValue = await Promise.resolve(
+      host.slots.inboxPaneDetails?.(slotCtx, {
+        id: row.id,
+        key: row.key ?? "",
+      }),
+    ).catch(() => undefined);
+    const paneDetails = filled(detailsValue) ? detailsValue : undefined;
     return {
       kind: "request" as const,
       row: focusedRow,
@@ -738,6 +756,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       canRead,
       navigation,
       canDecide,
+      paneDetails,
     };
   });
 }

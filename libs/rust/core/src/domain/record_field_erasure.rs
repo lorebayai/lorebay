@@ -9,7 +9,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
     PurgeStep, Scope, ScopeKind, StorageError, erase, unjournaled_entries_for_tenant,
 };
-use sea_orm::sea_query::LockType;
+use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
 };
@@ -354,6 +354,17 @@ fn outermost_kind_for(kind: &str) -> &'static str {
     }
 }
 
+fn is_question_words_field(field: &str) -> bool {
+    if field == "prompt" {
+        return true;
+    }
+    let mut parts = field.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("options"), Some(_), Some("label"), None)
+    )
+}
+
 async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -> Result<()> {
     let Some(outer_kind) = replay_target_live(tx, part).await? else {
         return Ok(());
@@ -368,6 +379,15 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     .english();
     // Lock referenced requests before mutating proposal versions or request rows (`goal -> request -> proposal_version`).
     lock_part_requests(tx, &part.rows).await?;
+    if part.kind == "request" && is_question_words_field(&part.field) {
+        request::Entity::update_many()
+            .col_expr(request::Column::WordsRemoved, Expr::value(true))
+            .filter(request::Column::TenantId.eq(part.tenant))
+            .filter(request::Column::Id.eq(part.id))
+            .filter(request::Column::Kind.eq("question"))
+            .exec(tx)
+            .await?;
+    }
     for rows in &part.rows {
         apply_rows(tx, part.tenant, rows, &text).await?;
     }

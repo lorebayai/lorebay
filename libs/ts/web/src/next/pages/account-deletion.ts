@@ -34,7 +34,6 @@ import {
   type ResumeEntryBase,
 } from "../../shell/resume";
 import { signOutTarget } from "../../shell/sign-out-signal";
-
 export type DeleteAccountResume = ResumeEntryBase & {
   readonly action: "delete-account";
   readonly viewerId: string;

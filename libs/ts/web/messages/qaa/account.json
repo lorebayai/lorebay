@@ -1,14 +1,9 @@
 {
   "profile": {
     "delete": {
-      "members": "[qaa] Members ›",
-      "settings": "[qaa] Settings ›",
-      "deleteOrgFirst": "[qaa] Delete this organization first.",
       "inspectAction": "[qaa] See details…",
       "close": "[qaa] Close",
-      "confirmUsernameLabel": "[qaa] Type your username",
       "mismatchUsername": "[qaa] That doesn’t match your username.",
-      "blockedUsername": "[qaa] Enter your username to delete",
       "checkInput": "[qaa] Check your confirmation and try again.",
       "unavailable": "[qaa] Account deletion isn’t available on this web host.",
       "storageUnavailable": "[qaa] Your browser blocked saving this action for sign-in. Allow site storage and try again.",

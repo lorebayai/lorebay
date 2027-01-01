@@ -1962,6 +1962,10 @@ async fn space_export_omits_erased_proposal_name_from_erase_approval() {
         let state = fresh_state(
             store,
             Gates {
+                decision_pages: lorebay_core::DecisionPages {
+                    step_up: true,
+                    ..Default::default()
+                },
                 personal_context_erasure: Some(store.fixture.personal_context_erasure.clone()),
                 ..Gates::default()
             },
@@ -2035,7 +2039,16 @@ async fn approved_proposal_erase_id(
 async fn space_export_omits_voider_of_erased_proposal() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
-        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let (state, agent) = relay_state(
+            &store.fixture,
+            Gates {
+                decision_pages: lorebay_core::DecisionPages {
+                    step_up: true,
+                    ..Default::default()
+                },
+                ..Gates::default()
+            },
+        );
         let owner = browser(&store.fixture.person);
         let bob = person(&store.fixture, "bob").await.unwrap();
         member(&store.fixture, "bob", SpaceRole::Owner)

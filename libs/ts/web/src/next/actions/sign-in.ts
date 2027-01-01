@@ -113,6 +113,8 @@ export async function signInAction(
   );
   const freshChallenge = takeFreshChallenge(snapshot);
   const reauthenticate = fresh || freshChallenge !== undefined;
+  const surfaces = releasedSurfaces(discovery);
+  const requestLink = requestLinkToken(nextPath, surfaces);
 
   if (intent === "oidc") {
     const input = startOidc.input.safeParse({
@@ -121,7 +123,7 @@ export async function signInAction(
     });
     if (
       !input.success ||
-      !isReleased("social_sign_in", releasedSurfaces(discovery)) ||
+      !isReleased("social_sign_in", surfaces) ||
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
       return { ok: false, code: "unavailable", draft };
@@ -133,6 +135,7 @@ export async function signInAction(
           ...input.data,
           freshChallenge,
           reauthenticate,
+          ...(requestLink ? { requestLink } : {}),
           ...(uiLocale !== undefined && { uiLocale }),
         }),
       { device: true },
@@ -197,8 +200,6 @@ export async function signInAction(
     (discovery.capabilities.bot_check && !check.data.botCheck)
   )
     return { ok: false, code: "bot_check.failed", draft };
-  const surfaces = releasedSurfaces(discovery);
-  const requestLink = requestLinkToken(nextPath, surfaces);
   const languages = await signInLanguages();
   const result = await localAuthAction(
     () =>

@@ -8,16 +8,17 @@ use std::time::{Duration as StdDuration, SystemTime};
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest, Caller,
-    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
-    PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
-    RequestAnswer, RequestApproval, RequestDecline, RequestNotificationFacts,
-    RequestNotificationRead, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, WaitingRequestFilters, answer_request, approve_request, ask_approval,
-    ask_question, cancel_task, change_task, decline_request, delete_task, finish_task,
+    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, FileAt, FileDetailBody,
+    FileVersion, LibraryState, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, RequestNotificationFacts, RequestNotificationRead,
+    RequestWords, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    WaitingRequestFilters, answer_request, approve_request, ask_approval, ask_question,
+    cancel_task, change_task, decline_request, delete_task, finish_task,
     list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
-    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
-    record_request_pickup, remove_agent, withdraw_person_request,
+    read_agent_waiting, read_events, read_person_request, read_space_file_detail,
+    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{
@@ -34,9 +35,11 @@ use uuid::Uuid;
 use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
     Fixture, Gates, SPACE, browser, change_space_member_role, notification_reads, page, target,
-    title, wait_for_events, with_postgres, with_sqlite,
+    title, wait_for_events, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
+use crate::agent_file_stores::uploaded_as;
+use crate::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
@@ -2325,4 +2328,239 @@ async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
             .all(|item| item.request.id != asked.request.details.id)
     );
     Ok(())
+}
+
+async fn approve_and_verify_non_party_resolution(
+    fixture: &Fixture,
+    bob: &Caller,
+    request_id: &str,
+) -> anyhow::Result<()> {
+    fixture
+        .state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &browser(bob),
+                SPACE,
+                request_id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await?;
+    let carol = person(fixture, "carol").await?;
+    member(fixture, "carol", SpaceRole::Viewer).await?;
+    let seen = read_person_request(&fixture.state, &carol, SPACE, request_id).await?;
+    let res = seen
+        .details
+        .resolution
+        .as_ref()
+        .context("non-party should read approval resolution")?;
+    anyhow::ensure!(res.by.is_some());
+    anyhow::ensure!(!res.outcome.is_empty());
+    Ok(())
+}
+
+async fn live_version_one_id(
+    state: &LibraryState,
+    reader: &Caller,
+    file_id: &str,
+) -> anyhow::Result<String> {
+    let at = FileAt {
+        space: SPACE,
+        file: file_id,
+    };
+    let FileDetailBody::Live(detail) = read_space_file_detail(state, reader, at, None).await?
+    else {
+        anyhow::bail!("expected live file detail");
+    };
+    detail
+        .versions
+        .iter()
+        .find_map(|version| match version {
+            FileVersion::Live { id, number: 1, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .context("expected live version 1")
+}
+
+#[tokio::test]
+async fn ask_approval_attaches_accessible_file_version() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let task = fixture.task("Publish release notes").await;
+        let file = uploaded_as(
+            store,
+            (&fixture.agent, SPACE),
+            &task,
+            "release-notes.md",
+            b"# Release notes\nReady to publish.\n",
+        )
+        .await;
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish release notes page",
+            "values": [{"name": "Address", "value": "example.org/release"}],
+            "file": {"id": file.file_id}
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let words = match asked.request.details.words.as_ref().unwrap() {
+            RequestWords::Approval(words) => words,
+            other => panic!("expected approval words, got {other:?}"),
+        };
+        let attached = words.file.as_ref().expect("approval should include file");
+        let live_v1 = live_version_one_id(&fixture.state, &bob, &file.file_id)
+            .await
+            .unwrap();
+        assert_eq!(attached.id, file.file_id);
+        assert_eq!(attached.version_number, 1);
+        assert_eq!(attached.version_id, live_v1);
+        assert_eq!(attached.name, "release-notes.md");
+        assert_eq!(attached.file_kind.as_deref(), Some("markdown"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approval_resolution_visible_to_non_party() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish release notes page"
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        approve_and_verify_non_party_resolution(fixture, &bob, &asked.request.details.id)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_approval_rejects_file_from_other_org() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let other = other_tenant(fixture).await;
+        let other_agent = fixture.agent_named(&other, "other-agent").await;
+        let other_task = new_task(&fixture.state, &other_agent, "Other tenant notes").await;
+        let other_file = uploaded_as(
+            store,
+            (&other_agent, SPACE),
+            &other_task,
+            "secret-notes.md",
+            b"# Secret\nOwned by another organization.\n",
+        )
+        .await;
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": fixture.person.person_id,
+            "action": "Publish foreign file",
+            "file": {"id": other_file.file_id}
+        }))
+        .unwrap();
+        let err = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PersonRequestError::NotFound));
+    })
+    .await;
+}
+
+async fn assert_listed_approval_omits_file(
+    denied: &LibraryState,
+    reader: &Caller,
+    request_id: &str,
+) -> anyhow::Result<()> {
+    let listed = list_person_requests(
+        denied,
+        reader,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let item = listed
+        .items
+        .iter()
+        .find(|item| item.id == request_id)
+        .context("reader can still list the request")?;
+    let Some(RequestWords::Approval(words)) = item.words.as_ref() else {
+        anyhow::bail!("expected approval words");
+    };
+    anyhow::ensure!(words.file.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_hides_file_when_get_file_is_denied() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let task = fixture.task("Publish gated notes").await;
+        let file = uploaded_as(
+            store,
+            (&fixture.agent, SPACE),
+            &task,
+            "gated-notes.md",
+            b"# Gated\nRestricted file.\n",
+        )
+        .await;
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_file",
+                target: file.file_id.clone(),
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish gated notes",
+            "file": {"id": file.file_id}
+        }))
+        .unwrap();
+        let err = denied
+            .run_write(async |write| {
+                ask_approval(write, &fixture.agent, SPACE, input.clone()).await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PersonRequestError::NotFound));
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        assert_listed_approval_omits_file(&denied, &bob, &asked.request.details.id)
+            .await
+            .unwrap();
+    })
+    .await;
 }

@@ -126,6 +126,7 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
     let change = (path.as_str(), approval.as_str());
     let people = test.people().await;
     let key = Uuid::now_v7().to_string();
+    test.step_up(&path, &test.alice).await;
     let stale = test.approve(change, &test.alice, Some(&key), 403).await;
     assert_eq!(stale["code"], "session.fresh_sign_in_required");
     let missing = test.approve(change, &test.alice, None, 422).await;
@@ -136,6 +137,7 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
     assert_eq!(test.people().await, people);
     test.bob_access(StatusCode::OK).await;
     let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
+    test.step_up(&path, &fresh).await;
     let wrong_key = Uuid::now_v7().to_string();
     let refused = test.approve(change, &fresh, Some(&wrong_key), 403).await;
     assert_eq!(refused["code"], "session.fresh_sign_in_required");
@@ -168,6 +170,7 @@ async fn approved_removal_checks_lost_rights_before_freshness() {
         200,
     )
     .await;
+    test.step_up(&path, &test.alice).await;
     let refusal = test
         .approve((&path, &approval), &test.alice, None, 403)
         .await;
@@ -383,6 +386,34 @@ impl RemovalFixture {
             .await
             .unwrap();
         format!("/v1/namespaces/team/requests/{}", raised.request.details.id)
+    }
+
+    async fn step_up(&self, path: &str, bearer: &str) {
+        let request_id = path.rsplit('/').next().unwrap();
+        let headers = format!(
+            "Content-Type: application/json\r\nIdempotency-Key: {}\r\n",
+            Uuid::now_v7()
+        );
+        let body = json!({
+            "request": request_id,
+            "decision": "approve",
+            "password": "test-password",
+        })
+        .to_string();
+        mounted_body(
+            &mounted_request(
+                self.internal,
+                (
+                    "POST",
+                    "/v1/namespaces/team/step-ups",
+                    Some(bearer),
+                    &headers,
+                    &body,
+                ),
+            )
+            .await,
+            201,
+        );
     }
 
     async fn approve(

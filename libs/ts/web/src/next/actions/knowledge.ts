@@ -34,7 +34,7 @@ import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
-import { entryFiles } from "../../server/knowledge";
+import { entryFiles, readVersionSafely } from "../../server/knowledge";
 import {
   InvalidDuplicateError,
   resolveKnowledgeDecline,
@@ -468,6 +468,66 @@ async function withProposedEntry<Result extends SettledAnswer>(
   return target?.path
     ? { ...result, entry: { id: target.id, path: target.path } }
     : result;
+}
+
+const checkDraftVersionSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  entry: z.string().min(1),
+  version: positive,
+});
+
+export type DraftVersionCheck =
+  | {
+      status: "ok";
+      base: {
+        id: string;
+        path: string;
+        folderPath: string[];
+        name: string;
+        summary: string;
+        body: string;
+        rule: boolean;
+        attachments?: Entry["attachments"];
+      };
+    }
+  | { status: "erased" }
+  | { status: "unknown" };
+
+export async function checkDraftVersionAction(
+  input: z.input<typeof checkDraftVersionSchema>,
+): Promise<DraftVersionCheck> {
+  const parsed = checkDraftVersionSchema.safeParse(input);
+  if (!parsed.success) return { status: "unknown" };
+  const { namespace, space, entry, version } = parsed.data;
+  try {
+    const [result, timeZone, locale] = await Promise.all([
+      readVersionSafely({ namespace, space }, entry, version),
+      readFrameTimeZone(),
+      getLocale(),
+    ]);
+    if (result.status === "erased") return { status: "erased" };
+    if (result.status !== "ok") return { status: "unknown" };
+    const value = result.value;
+    return {
+      status: "ok",
+      base: {
+        id: value.id,
+        path: value.path,
+        folderPath: value.path.split("/").filter(Boolean).slice(0, -1),
+        name: value.name,
+        summary: value.summary ?? "",
+        body: value.content ?? "",
+        rule: value.rule,
+        attachments: entryFiles(locale, value.files, timeZone, {
+          namespace,
+          space,
+        }),
+      },
+    };
+  } catch {
+    return { status: "unknown" };
+  }
 }
 
 export async function writeEntryAction(input: z.input<typeof writeSchema>) {

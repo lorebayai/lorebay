@@ -547,7 +547,11 @@ pub(super) fn person_is_party(person: Uuid, row: &person_request::Model) -> bool
 
 /// A private change's decision and withdrawal words go to its parties alone, on every read.
 pub(super) fn withhold_change_words(row: &mut person_request::Model, party: bool) {
-    if party || row.details.is_none() || super::control_knowledge::erase_target(row).is_some() {
+    if party
+        || row.operation.is_none()
+        || row.details.is_none()
+        || super::control_knowledge::erase_target(row).is_some()
+    {
         return;
     }
     row.resolution_text = None;
@@ -1699,6 +1703,7 @@ pub(super) fn new_parent(
         kind: "knowledge".to_owned(),
         target_version: 1,
         blocking: false,
+        words_removed: false,
         prompt: None,
         why: None,
         meanwhile: None,

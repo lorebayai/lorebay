@@ -25,7 +25,7 @@
     box-shadow var(--duration-button-hover) var(--easing-out);
 }
 
-.editor:has(.text:focus-visible) {
+.root[data-variant="framed"] .editor:has(.text:focus-visible) {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 var(--markdown-editor-focus-size)
     color-mix(in oklab, var(--color-primary) 22%, transparent);
@@ -363,14 +363,6 @@
   box-shadow: none;
   font: var(--type-body-lg);
   resize: none;
-}
-
-/* The text starts at the column's edge, so the ring stands outside the column. */
-.root[data-variant="inline"] .editor:has(.text:focus-visible) {
-  border-radius: var(--radius-md);
-  box-shadow: none;
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-xs);
 }
 
 .root[data-variant="inline"] .preview {

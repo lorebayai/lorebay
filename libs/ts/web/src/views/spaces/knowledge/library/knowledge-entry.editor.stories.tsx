@@ -134,11 +134,19 @@ export const ChangedLongPhone: Story = {
   name: "Changed since opened · long body on a phone",
 };
 function resolveMove(choice: string, publishable: boolean): Story["play"] {
-  return async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: choice }));
+  return async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog");
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: choice }),
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Editor options" }),
+    );
     await expect(
-      canvas.getByRole("combobox", { name: "Folder" }),
+      await page.findByRole("combobox", { name: "Folder" }),
     ).toHaveTextContent("Support");
+    await userEvent.keyboard("{Escape}");
     const publish = canvas.getByRole("button", { name: "Publish" });
     if (publishable) await expect(publish).toBeEnabled();
     else await expect(publish).toHaveAttribute("aria-disabled", "true");
@@ -147,12 +155,12 @@ function resolveMove(choice: string, publishable: boolean): Story["play"] {
 export const ChangedMovedUseLatest: Story = {
   ...story("changed-moved"),
   name: "Changed since opened · use latest",
-  play: resolveMove("Use latest version", false),
+  play: resolveMove("See Dana’s text", false),
 };
 export const ChangedMovedKeepDraft: Story = {
   ...story("changed-moved"),
   name: "Changed since opened · keep my draft",
-  play: resolveMove("Keep my draft", true),
+  play: resolveMove("Use mine", true),
 };
 export const Publish: Story = {
   ...story("publish"),
@@ -260,8 +268,8 @@ export const EntryAliasAfterEditing: Story = {
     }
     async function publish() {
       await userEvent.click(canvas.getByRole("button", { name: "Publish" }));
-      const confirm = await page.findByRole("region", {
-        name: "Publish this change?",
+      const confirm = await page.findByRole("dialog", {
+        name: "Publish?",
       });
       await userEvent.click(
         within(confirm).getByRole("button", { name: "Publish" }),
@@ -305,8 +313,14 @@ export const EntryAliasAfterEditing: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /^Edit$/u }));
     await userEvent.clear(title());
     await userEvent.type(title(), movedTitle);
-    await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Editor options" }),
+    );
+    await userEvent.click(
+      await page.findByRole("combobox", { name: "Folder" }),
+    );
     await userEvent.click(await page.findByRole("option", { name: "Brand" }));
+    await userEvent.keyboard("{Escape}");
     await publish();
     await copy(movedTitle, 2);
     await expect(clipboard.writes[1]).toBe(clipboard.writes[0]);
@@ -567,8 +581,8 @@ export const NonLatinCombiningMarks: Story = {
     await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));
     await userEvent.click(await page.findByRole("option", { name: "Pricing" }));
     await userEvent.click(canvas.getByRole("button", { name: "Publish" }));
-    const confirm = await page.findByRole("region", {
-      name: "Publish this change?",
+    const confirm = await page.findByRole("dialog", {
+      name: "Publish?",
     });
     await userEvent.click(
       within(confirm).getByRole("button", { name: "Publish" }),

@@ -235,6 +235,9 @@ pub(super) struct AuthHarness {
     /// The `sign_in` keys the next `configure` builds from.
     #[builder(default = SignInConfig::default())]
     pub sign_in: SignInConfig,
+    /// Whether `configure` turns `decision_pages.step_up` on.
+    #[builder(default = false)]
+    pub step_up: bool,
 }
 
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
@@ -813,7 +816,7 @@ impl AuthHarness {
             records.clone(),
             hold.clone(),
             Vec::new(),
-            &parts,
+            (&parts, false),
         )?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
@@ -905,6 +908,8 @@ impl AuthHarness {
                 personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
                 account_store: self.parts.get::<Arc<dyn AccountStore>>(),
                 people_source: Some(state.people_source),
+                released: Some(state.library.settings().released.clone()),
+                step_up: state.library.settings().decision_pages.step_up,
                 settings: Some(state.settings.clone()),
                 ..Default::default()
             },
@@ -1047,7 +1052,7 @@ impl AuthHarness {
             self.records.clone(),
             self.hold.clone(),
             consumers,
-            parts,
+            (parts, self.step_up),
         )?);
         self.state = auth_state(parts)?;
         Ok(())
@@ -1981,8 +1986,16 @@ pub(super) async fn response_json(response: Response, expected: StatusCode) -> R
 }
 
 pub(super) async fn cli_sign_in(state: &AuthState, username: &str) -> Result<Value> {
+    cli_sign_in_named(state, username, None).await
+}
+
+pub(super) async fn cli_sign_in_named(
+    state: &AuthState,
+    username: &str,
+    name: Option<&str>,
+) -> Result<Value> {
     let session = create_browser_session(state, username).await?;
-    let code = approved_device_code(state, token(&session)?, None).await?;
+    let code = approve_device_code(state, token(&session)?, None, name).await?;
     let tokens = response_json(
         auth_request(
             state,
@@ -2223,10 +2236,21 @@ pub(super) async fn join_agent_setup(
 }
 
 pub(super) async fn pending_device_code(state: &AuthState) -> Result<(String, String)> {
+    pending_named_device_code(state, None).await
+}
+
+async fn pending_named_device_code(
+    state: &AuthState,
+    name: Option<&str>,
+) -> Result<(String, String)> {
+    let mut form = json!({ "client_id": "lorebay-cli" });
+    if let Some(name) = name {
+        form["device_name"] = json!(name);
+    }
     let codes = auth_json(
         state,
         (Method::POST, "/oauth/device"),
-        json!({ "client_id": "lorebay-cli" }),
+        form,
         None,
         StatusCode::OK,
     )
@@ -2244,7 +2268,16 @@ pub(super) async fn approved_device_code(
     bearer: &str,
     cli: Option<&str>,
 ) -> Result<String> {
-    let (path, device_code) = pending_device_code(state).await?;
+    approve_device_code(state, bearer, cli, None).await
+}
+
+async fn approve_device_code(
+    state: &AuthState,
+    bearer: &str,
+    cli: Option<&str>,
+    name: Option<&str>,
+) -> Result<String> {
+    let (path, device_code) = pending_named_device_code(state, name).await?;
     let details = response_json(
         auth_request(state, Method::GET, &path, Value::Null, Some(bearer)).await?,
         StatusCode::OK,
@@ -2614,7 +2647,7 @@ fn build_library_state_with_consumers(
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
-    parts: &Parts,
+    (parts, step_up): (&Parts, bool),
 ) -> Result<LibraryState> {
     build_library_state_with(
         database,
@@ -2635,6 +2668,7 @@ fn build_library_state_with_consumers(
             personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
             account_store: parts.get::<Arc<dyn AccountStore>>(),
             people_source: parts.get::<PeopleSource>(),
+            step_up,
             settings: parts.get::<lorebay_auth::Settings>(),
             ..Default::default()
         },
