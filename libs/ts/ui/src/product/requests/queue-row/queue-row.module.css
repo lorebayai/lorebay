@@ -200,7 +200,7 @@
   border-block-end: 0;
 }
 
-.indexEntry[data-variant="compact"]:has(
+.indexEntry[data-variant="compact"]:not([data-inbox-row]):has(
     + .indexEntry[data-variant="compact"]
   )::after {
   content: "";
@@ -252,6 +252,7 @@
 .compactTile {
   inline-size: var(--queue-row-tile-size);
   block-size: var(--queue-row-tile-size);
+  font-size: clamp(11px, 0.85em, 14px);
 }
 
 .compactToolBadge {
@@ -333,10 +334,12 @@
 
 .indexEntry[data-variant="compact"] .indexWords,
 .indexEntry[data-variant="compact"] .shortenedWords {
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
   font: var(--type-body-md);
   font-weight: 600;
   line-height: 1.35;
@@ -422,4 +425,35 @@
   from {
     opacity: 0.82;
   }
+}
+
+.indexEntry[data-inbox-row] .compactChevron {
+  display: none;
+}
+
+.indexEntry[data-inbox-row] :is(.indexWords, .shortenedWords) {
+  overflow-wrap: anywhere;
+}
+
+:global(html[data-text="larger"])
+  .indexEntry[data-inbox-row]
+  :is(.indexWords, .shortenedWords) {
+  display: block;
+  overflow: visible;
+}
+
+.indexEntry[data-inbox-row][data-featured] .indexItem {
+  min-block-size: var(--queue-row-featured-height);
+  padding-inline: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.indexEntry[data-inbox-row][data-featured] :is(.indexWords, .shortenedWords) {
+  font: var(--type-task-phone-question);
+}
+
+.indexEntry[data-inbox-row][data-featured] .indexAttribution {
+  display: none;
 }

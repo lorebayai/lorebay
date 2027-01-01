@@ -362,11 +362,12 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  (Inbox titles wrap to two lines, and the 340px list beside its card also shows who asked; for large text
   see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
-  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
+  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. Inbox shows
+  Display as text alone. **Edit layout**
   (grid icon) arranges cards. Both sit in ⋯ on phones. State is said once (group title or row mark,
   never both plus words); row words only when something waits, failed, is blocked or went quiet,
   with wait time past a day at the end. Keys and versions sit only in Details, and in search when
@@ -434,8 +435,8 @@ page's question, never a row of numbers.
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
   only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
-  approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
-  "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
+  approvals keep full text, reason/details one tap away; Inbox "New for you" shows three linked task names, then
+  "Show all" with the total; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
   apply at once; three tabs and "More", no sideways tab scrolling.
 
 ## Colors
@@ -967,11 +968,17 @@ here.
   with "Cancel" and "Send." Picking a list answer holds it for ten seconds with
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
-  at the end once over a day). Desktop Inbox exception: the 392px list beside
-  the open card adds a second line for who asked. Phones show one line only.
-- **Inbox.** Title, tabs and Display in one line; 392px list beside the open
-  card. Groups: "New for you" (stays open; on a phone two rows then "N more"),
-  "Holding up work", "Other requests", then "Resolved" closed.
+  at the end once over a day). Desktop Inbox exception: the 340px list beside
+  the open card shows who asked. On desktop and phones, Inbox row titles wrap
+  to two lines and end in an ellipsis when longer, including on the raised card.
+  At enlarged text sizes titles may take more lines. The open request shows
+  the whole title.
+- **Inbox.** Title, tabs and Display in one line; 340px list beside the open
+  card. "New for you" stays open with linked task names. "Holding up work" and
+  "Other requests" use titles that wrap without clipping and no dividers. The
+  first blocking request on a phone is a raised card with a serif title.
+  "You can also decide", "Resolved" and "Recorded by agents" are quiet end folds
+  with leading chevrons.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
@@ -2022,12 +2029,18 @@ here.
   aligned with the names. On a phone hide desktop metadata and leave 20px
   from the bar to the open check. On wide screens the open check and its
   real file stand 48px beside the 316px list.
-- **Gone page.** A 48px title (36px on phones) says what happened. One line
-  in 16px type gives the actor, date and reason. One button at least 260px
+- **Answered request.** The asking mark and attribution come before the
+  40px outcome title (36px on phones). The question follows once in muted ink,
+  above one row with the effect and time. Pickup, when pending, is its own line.
+- **Gone page.** A 48px title (36px on phones) says what happened. Supporting
+  text gives the available date and reason. A recorded answer and its
+  attribution use separate lines. One button at least 260px
   by 48px leads on as the primary action and fills the width between 32px
   phone insets. Center the 15px “See details” or next-item note beneath
-  the button. At enlarged text sizes,
-  cap the title by the available width on phones and computers. The page
+  the button. A kept draft has a quiet Copy action at the text’s inline end.
+  Fade the last visible line when a long landscape draft continues below.
+  At enlarged text sizes, cap the title by the available width on phones
+  and computers. The page
   uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
   use 18px type. The active step uses 28px serif text and gives its action
@@ -2310,6 +2323,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
   queue-row-dot: {size: 7px}

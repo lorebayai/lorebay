@@ -9,7 +9,8 @@ import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call } from "../../server/caller";
-import { readReleasedSurfaces } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { filled, slotContext } from "../../slots";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -163,10 +164,16 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     noteMovedSpace(canonical, space, page.space);
     redirectWithPageQuery(host.bases.web, canonical.href, address);
   }
+  const [locale, discovery] = await Promise.all([getLocale(), readDiscovery()]);
+  const slotCtx = slotContext(discovery, page.namespace, page.space, locale);
+  const detailsValue = await Promise.resolve(
+    host.slots.inboxPaneDetails?.(slotCtx, { id: req.id, key: req.key ?? "" }),
+  ).catch(() => undefined);
+  const inboxPaneDetails = filled(detailsValue) ? detailsValue : undefined;
   const t = await getTranslations();
   const model = projectFocusedRequest(t, req, {
     webBase: host.bases.web,
-    locale: await getLocale(),
+    locale,
     now,
     timeZone,
     namespace: page.namespace.slug,
@@ -184,6 +191,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         model={model}
         closed={page.closed}
         navigation={page.navigation}
+        inboxPaneDetails={inboxPaneDetails}
         back={{
           href: backHref,
           label: t("web.focusedRequest.focused.backToSpace", {

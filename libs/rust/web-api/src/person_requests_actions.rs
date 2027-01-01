@@ -214,6 +214,9 @@ struct ApprovalBody {
     action: String,
     #[schema(nullable = false)]
     values: Option<Vec<ApprovalValue>>,
+    /// Optional space file (and version) the approval is about.
+    #[schema(nullable = false)]
+    file: Option<lorebay_core::AskApprovalFile>,
     meanwhile: Option<String>,
     task_id: Option<String>,
 }

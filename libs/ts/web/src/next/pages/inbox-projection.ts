@@ -40,6 +40,7 @@ import {
   withdrawnBatchDecisions,
 } from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
+import { spaceFileDownloadHref } from "./files-data";
 import { movedReasonForRequest } from "./request-move";
 import {
   spaceOnlyTarget,
@@ -380,6 +381,47 @@ function removedKnowledgeFromRow(
   });
 }
 
+export function projectApprovalFile(
+  file:
+    | {
+        id: string;
+        version_id: string;
+        version_number: number;
+        name: string;
+        size_bytes?: number;
+        file_kind?: string;
+      }
+    | undefined,
+  download?: {
+    webBase: string;
+    namespaceId: string;
+    spaceId: string;
+    spaceSlug: string;
+  },
+) {
+  if (!file) return undefined;
+  return {
+    id: file.id,
+    versionId: file.version_id,
+    versionNumber: file.version_number,
+    name: file.name,
+    sizeBytes: file.size_bytes,
+    fileKind: file.file_kind,
+    downloadHref: download
+      ? spaceFileDownloadHref(
+          download.webBase,
+          {
+            namespace: download.namespaceId,
+            spaceId: download.spaceId,
+            spaceSlug: download.spaceSlug,
+          },
+          file.id,
+          file.version_number,
+        )
+      : undefined,
+  };
+}
+
 export function requestView(
   t: Translate,
   locale: string,
@@ -389,6 +431,7 @@ export function requestView(
   focus?: Extract<InboxDetail, { kind: "request" }>,
   reader?: string,
   timeZone?: string,
+  webBase?: string,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -522,6 +565,18 @@ export function requestView(
         ? {
             values: words.values,
             gate: words.gate,
+            gateWording: words.gate_wording,
+            file: projectApprovalFile(
+              words.file,
+              space && webBase !== undefined
+                ? {
+                    webBase,
+                    namespaceId: scope.namespaceId,
+                    spaceId: space.id,
+                    spaceSlug: space.slug,
+                  }
+                : undefined,
+            ),
             preview: words.preview?.filter(
               (item): item is string => typeof item === "string",
             ),
@@ -607,10 +662,21 @@ export function resolutionOutcome(
   t: Translate,
   row: InboxRequest,
   reader: string | undefined,
+  times?: { locale: string; now: number; timeZone: string },
 ): Outcome | undefined {
+  const clock = (at: string | null | undefined) =>
+    at && times
+      ? activityTime(
+          times.locale,
+          times.now,
+          (times.now - Date.parse(at)) / minute,
+          times.timeZone,
+        ).clock
+      : undefined;
   if (row.state === "stale")
     return {
       verb: "Out of date",
+      when: clock(row.decided_at),
       answer: row.reason ?? t("web.catchUp.inbox.requestClosed"),
       channel: "",
     };
@@ -621,6 +687,7 @@ export function resolutionOutcome(
       t("web.catchUp.inbox.askerWithdrew");
     return {
       verb: "Withdrawn",
+      when: clock(row.decided_at),
       answer,
       channel: "",
       knowledgeDecisions: withdrawnBatchDecisions(t, row),
@@ -657,6 +724,9 @@ export function resolutionOutcome(
   return {
     verb,
     actor: resolution.by?.name,
+    byReader: Boolean(reader && resolution.by?.id === reader),
+    when: clock(resolution.resolved_at),
+    pickedUp: Boolean(row.receipts.picked_up_at),
     answer,
     channel: channelWords(t, resolution),
     message: resolution.by ? undefined : resolution.outcome,

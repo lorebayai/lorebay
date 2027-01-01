@@ -40,7 +40,7 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     await inbox.open(org.slug, "waiting");
     const chip = tab.getByRole("button", { name: "Recorded by agents" });
     await chip.click();
-    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
     await expect(tab).toHaveURL(/view=relayed/u);
     const row = tab
       .locator("[data-queue-row]")
@@ -49,7 +49,7 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     const rowGroup = row.locator("..");
     await expect(row).toBeVisible();
     await tab.reload();
-    await expect(chip).toHaveAttribute("aria-pressed", "true");
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
     await row.click();
     await expect(pane).toContainText("Publish it after QA signs off.");
     await pane.getByRole("button", { name: "Not me", exact: true }).click();
@@ -78,7 +78,7 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     await expect(tab).toHaveURL(relayedQuery);
     await expect(
       tab.getByRole("button", { name: "Recorded by agents" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    ).toHaveAttribute("aria-expanded", "true");
     await tab.goBack();
     await expect(tab).toHaveURL(/\/agents\//u);
   });

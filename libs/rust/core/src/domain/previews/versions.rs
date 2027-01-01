@@ -79,7 +79,7 @@ async fn read_versions(
 }
 
 /// The asked versions that are live and that the caller may read, each with its file's name.
-pub(super) async fn readable_versions(
+pub(in crate::domain) async fn readable_versions(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     operation: &'static str,

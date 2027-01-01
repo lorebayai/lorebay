@@ -72,6 +72,9 @@ export interface FocusedRequestViewProps {
   finalFocus?: string;
   /** Set once an open question stops accepting answers while on screen. */
   closedQuestion?: ClosedQuestion;
+  /** Host-provided lines rendered directly above the answer buttons. */
+  inboxPaneDetails?: ReactNode;
+  advance?: { label: string; run: () => void; nextTitle?: string };
 }
 
 const emptySettled: Settled = {};
@@ -278,6 +281,8 @@ export function FocusedRequestView({
   settled = emptySettled,
   finalFocus,
   closedQuestion,
+  inboxPaneDetails,
+  advance,
 }: FocusedRequestViewProps) {
   const t = useTranslations();
   const readRestLabel = useReadRestLabel();
@@ -327,6 +332,10 @@ export function FocusedRequestView({
       proposalNotMe={proposalNotMe}
       restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}
+      details={inboxPaneDetails}
+      onNextWaiting={advance?.run}
+      nextWaitingLabel={advance?.label}
+      nextWaitingTitle={advance?.nextTitle}
     />
   );
 

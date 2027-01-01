@@ -154,6 +154,7 @@ export function InboxRecord({
   inSplit = false,
   onNextWaiting,
   hasNextWaiting,
+  nextWaitingTitle,
   phoneMoreTarget,
 }: {
   view: InboxViewProps;
@@ -198,6 +199,7 @@ export function InboxRecord({
   inSplit?: boolean;
   onNextWaiting?: () => void;
   hasNextWaiting?: boolean;
+  nextWaitingTitle?: string;
   phoneMoreTarget?: HTMLElement | null;
 }) {
   const t = useTranslations();
@@ -577,6 +579,7 @@ export function InboxRecord({
         cardPosition={cardPosition}
         onNextWaiting={onNextWaiting}
         hasNextWaiting={hasNextWaiting}
+        nextWaitingTitle={nextWaitingTitle}
         phoneMoreTarget={phoneMoreTarget}
         inSplit={inSplit}
         answerScope={answerScope}

@@ -27,7 +27,7 @@ export function RequestCardHead({
 }: {
   actor: KindActor;
   shortAsker: string;
-  asksLine: string;
+  asksLine: ReactNode;
   askerSubline?: string;
   question: string;
   wrapValues: boolean;
@@ -39,49 +39,6 @@ export function RequestCardHead({
   const Heading = pageHeading ? "h1" : "h2";
   return (
     <>
-      <div className={css.askerHead}>
-        <span className={css.askerMark} aria-hidden="true">
-          {actor.type === "person" ? (
-            <Avatar size="lg" className={css.askerTile}>
-              <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
-            </Avatar>
-          ) : (
-            <Tile
-              size="lg"
-              tone={tones[actor.tint ?? 1]}
-              letter={actor.initial ?? personInitials(shortAsker, 1)}
-              className={css.askerTile}
-            />
-          )}
-          {actor.type !== "person" && actor.harness && (
-            <ToolBadge
-              vendor={actor.harness}
-              className={css.askerToolBadge}
-              glyphClassName={css.askerToolGlyph}
-            />
-          )}
-        </span>
-        <div className={css.askerCopy}>
-          <strong className={css.askerName} dir="auto">
-            {asksLine}
-            {actor.type !== "person" && actor.harness && (
-              <VisuallyHidden> ({actor.harness})</VisuallyHidden>
-            )}
-          </strong>
-          {askerSubline && (
-            <span className={css.askerSpace}>
-              <bdi>{askerSubline}</bdi>
-            </span>
-          )}
-        </div>
-        {showPhoneMenu && effectiveManagement && !phoneMoreTarget && (
-          <span className={css.phoneCardMenu}>{effectiveManagement}</span>
-        )}
-        {showPhoneMenu &&
-          effectiveManagement &&
-          phoneMoreTarget &&
-          createPortal(effectiveManagement, phoneMoreTarget)}
-      </div>
       <Heading
         data-pane-heading
         tabIndex={-1}
@@ -90,6 +47,74 @@ export function RequestCardHead({
       >
         <bdi>{isolateValues(question, "", wrapValues)}</bdi>
       </Heading>
+      <RequestAsker
+        actor={actor}
+        shortAsker={shortAsker}
+        asksLine={asksLine}
+        askerSubline={askerSubline}
+      >
+        {showPhoneMenu &&
+          effectiveManagement &&
+          (phoneMoreTarget ? (
+            createPortal(effectiveManagement, phoneMoreTarget)
+          ) : (
+            <span className={css.phoneCardMenu}>{effectiveManagement}</span>
+          ))}
+      </RequestAsker>
     </>
+  );
+}
+
+export function RequestAsker({
+  actor,
+  shortAsker,
+  asksLine,
+  askerSubline,
+  children,
+}: {
+  actor: KindActor;
+  shortAsker: string;
+  asksLine: ReactNode;
+  askerSubline?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={css.askerHead}>
+      <span className={css.askerMark} aria-hidden="true">
+        {actor.type === "person" ? (
+          <Avatar size="lg" className={css.askerTile}>
+            <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
+          </Avatar>
+        ) : (
+          <Tile
+            size="lg"
+            tone={tones[actor.tint ?? 1]}
+            letter={actor.initial ?? personInitials(shortAsker, 1)}
+            className={css.askerTile}
+          />
+        )}
+        {actor.type !== "person" && actor.harness && (
+          <ToolBadge
+            vendor={actor.harness}
+            className={css.askerToolBadge}
+            glyphClassName={css.askerToolGlyph}
+          />
+        )}
+      </span>
+      <div className={css.askerCopy}>
+        <strong className={css.askerName} dir="auto">
+          {asksLine}
+          {actor.type !== "person" && actor.harness && (
+            <VisuallyHidden> ({actor.harness})</VisuallyHidden>
+          )}
+        </strong>
+        {askerSubline && (
+          <span className={css.askerSpace}>
+            <bdi>{askerSubline}</bdi>
+          </span>
+        )}
+      </div>
+      {children}
+    </div>
   );
 }
