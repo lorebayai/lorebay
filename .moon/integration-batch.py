@@ -2,6 +2,7 @@
 
 usage: python3 -B .moon/integration-batch.py <integration|integration-postgres> <part|all> [--affected] [--check|--no-run|--prebuilt]
        python3 -B .moon/integration-batch.py pack [--integration] [--postgres] [--renderer]
+                                                 (or PACK_INTEGRATION/PACK_POSTGRES/PACK_RENDERER=true)
 """
 
 import json
@@ -258,24 +259,22 @@ def run_group(task, part, group, folders, excluded):
     return subprocess.run(command, cwd=ROOT, env=env).returncode == 0
 
 
-def build_group(task, part, group):
-    command = [*cargo_command(group), "--no-run", "--message-format=json-render-diagnostics"]
-    env = {**os.environ, **environment(group)}
-    print(f"{task} ({part}): {' '.join(command)}", flush=True)
-    result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
-    if result.returncode:
-        return False, [], {}
-    project_by_manifest = {(ROOT / s["project"] / "Cargo.toml").resolve(): s for s in group}
+def parse_cargo_artifacts(stdout, project_by_manifest=None):
     executables, tests_by_project = [], {}
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         if not line.startswith("{"):
             continue
         message = json.loads(line)
         if message.get("reason") != "compiler-artifact" or not message.get("executable"):
             continue
-        rel = Path(message["executable"]).resolve().relative_to(ROOT).as_posix()
+        exe_path = Path(message["executable"]).resolve()
+        if not exe_path.is_file():
+            sys.exit(f"missing compiled executable {exe_path}")
+        rel = exe_path.relative_to(ROOT).as_posix()
         if rel not in executables:
             executables.append(rel)
+        if project_by_manifest is None:
+            continue
         target = message.get("target") or {}
         manifest = Path(message["manifest_path"]).resolve()
         if target.get("kind") == ["test"] and target.get("name") == "api" and manifest in project_by_manifest:
@@ -285,6 +284,18 @@ def build_group(task, part, group):
                 "executable": rel,
                 "cwd": item["project"],
             }
+    return executables, tests_by_project
+
+
+def build_group(task, part, group):
+    command = [*cargo_command(group), "--no-run", "--message-format=json-render-diagnostics"]
+    env = {**os.environ, **environment(group)}
+    print(f"{task} ({part}): {' '.join(command)}", flush=True)
+    result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        return False, [], {}
+    project_by_manifest = {(ROOT / s["project"] / "Cargo.toml").resolve(): s for s in group}
+    executables, tests_by_project = parse_cargo_artifacts(result.stdout, project_by_manifest)
     for item in group:
         if item["project"] not in tests_by_project:
             sys.exit(f"{task} ({part}): missing api test executable for {item['name']}")
@@ -297,8 +308,27 @@ def run_cargo_deps(task, cargo_deps, produced_executables):
     for dep in dict.fromkeys(cargo_deps):
         dep_task = by_target[dep]
         raw_outputs = dep_task.get("outputs") or []
+        if not raw_outputs:
+            if dep_task.get("deps"):
+                sys.exit(f"{dep}: direct cargo dependency cannot have deps")
+            args = dep_task.get("args") or []
+            if any(arg == "--" or arg == "--message-format" or arg.startswith("--message-format=") for arg in args):
+                sys.exit(f"{dep}: unsupported cargo args in {args!r}")
+            cwd = ROOT if (dep_task.get("options") or {}).get("runFromWorkspaceRoot") else ROOT / dep.split(":", 1)[0]
+            env = {**os.environ, **(dep_task.get("env") or {})}
+            command = ["cargo", *args, "--message-format=json-render-diagnostics"]
+            print(f"{task}: {' '.join(command)}", flush=True)
+            result = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+            if result.returncode:
+                passed = False
+                continue
+            dep_exes, _ = parse_cargo_artifacts(result.stdout)
+            if not dep_exes:
+                sys.exit(f"{dep}: cargo produced no executables")
+            produced_executables.update(dep_exes)
+            continue
         dep_outputs = sorted((dep_task.get("outputFiles") or {}).keys())
-        if not raw_outputs or not dep_outputs or len(dep_outputs) != len(raw_outputs):
+        if not dep_outputs or len(dep_outputs) != len(raw_outputs):
             sys.exit(f"{dep}: cargo dependency must declare file outputs")
         if all(path in produced_executables for path in dep_outputs):
             continue
