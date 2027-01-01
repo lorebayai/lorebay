@@ -211,7 +211,8 @@ export const RemoveAMemberOnAPhone: Story = {
     await expect(agent).toHaveAttribute("aria-expanded", "true");
     await expect(dialog.getByText("Quill", { exact: true })).toBeVisible();
     await context.userEvent.keyboard("{Escape}");
-    await expect(dialog.queryByRole("button", { name: "Cancel" })).toBeNull();
+    const page = within(context.canvasElement.ownerDocument.body);
+    await waitFor(() => expect(page.queryByRole("alertdialog")).toBeNull());
   },
 };
 
@@ -337,9 +338,17 @@ export const RemoveMemberNoWork: Story = {
   args: { addressedUsername: "dana" },
   play: async (context) => {
     const dialog = await openRemoval(context);
-    await expect(
-      dialog.getByText("Past work stays. Sign-ins and tokens end."),
-    ).toBeVisible();
+    // The member panel behind the box hides itself, which `toBeVisible` counts against the box.
+    await waitFor(() =>
+      expect(
+        dialog
+          .getByText("Past work stays. Sign-ins and tokens end.")
+          .checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }),
+      ).toBe(true),
+    );
     await expect(dialog.queryByText("Who takes over")).toBeNull();
   },
 };

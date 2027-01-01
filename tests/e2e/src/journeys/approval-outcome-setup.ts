@@ -44,7 +44,7 @@ export async function setupApprovalOutcome({
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const web = org.web ?? discovery.bases.web;
-  const space = await spaceWith(session, "Workshop handouts");
+  const space = await spaceWith(session, `Print approvals ${person.username}`);
   const agent = await connect(org, person, "Finch");
   await joinSpace(session, agent, space, "Finch");
   const { items } = toolRecord<{

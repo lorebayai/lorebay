@@ -390,9 +390,8 @@ export const PromptCopyRefused: Story = {
       name: "Copy prompt",
     });
     await userEvent.click(copy);
-    await expect(
-      await dialog.findByText(/Press (Ctrl\+|⌘)C to copy/u),
-    ).toBeVisible();
+    const hint = await dialog.findByText(/Press (Ctrl\+|⌘)C to copy/u);
+    await waitFor(() => expect(hint).toBeVisible());
     await waitFor(() =>
       expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
         joinTargets()[0]?.prompt,

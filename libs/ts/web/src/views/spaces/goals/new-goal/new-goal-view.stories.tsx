@@ -32,9 +32,11 @@ export const ChineseShortName: Story = {
     const outcome = page.getByRole("textbox", { name: "What should be true?" });
     await userEvent.click(outcome);
     await userEvent.paste(chineseSample.goalName + chineseSample.goalEnding);
-    await expect(
-      page.getByText(chineseSample.goalName, { exact: true }),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        page.getByText(chineseSample.goalName, { exact: true }),
+      ).toBeVisible(),
+    );
   },
 };
 
