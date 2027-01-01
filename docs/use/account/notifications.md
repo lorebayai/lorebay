@@ -51,5 +51,5 @@ is off.
   on that page, or open **Settings** → **Notifications** directly.
 - **The summary email arrives at the wrong hour:** **Time** uses your profile's
   time zone. Update **Time zone** in [Your profile and sign-in](profile.md).
-- **You're offline. Changes are unavailable until you reconnect.:** Reconnect
-  to the network and change the setting again.
+- **You're offline. Your last view is shown here.:** Reconnect to the network,
+  choose **Try again**, and change the setting again.
