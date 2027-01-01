@@ -358,7 +358,7 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  (Inbox desktop exception: 340px list beside open card adds a second line for who; for large text
   see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
@@ -428,8 +428,8 @@ page's question, never a row of numbers.
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
   only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
-  approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
-  "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
+  approvals keep full text, reason/details one tap away; Inbox "New for you" shows three linked task names, then
+  "Show all" with the total; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
   apply at once; three tabs and "More", no sideways tab scrolling.
 
 ## Colors
@@ -959,11 +959,13 @@ here.
   with "Cancel" and "Send." Picking a list answer holds it for ten seconds with
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
-  at the end once over a day). Desktop Inbox exception: the 392px list beside
+  at the end once over a day). Desktop Inbox exception: the 340px list beside
   the open card adds a second line for who asked. Phones show one line only.
-- **Inbox.** Title, tabs and Display in one line; 392px list beside the open
-  card. Groups: "New for you" (stays open; on a phone two rows then "N more"),
-  "Holding up work", "Other requests", then "Resolved" closed.
+- **Inbox.** Title, tabs and Display in one line; 340px list beside the open
+  card. "New for you" stays open with linked task names. "Holding up work" and
+  "Other requests" use two-line titles and no dividers. The first blocking request
+  on a phone is a raised card with a serif title. "You can also decide", "Resolved"
+  and "Recorded by agents" are quiet end folds with leading chevrons.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
@@ -2262,6 +2264,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
   queue-row-dot: {size: 7px}

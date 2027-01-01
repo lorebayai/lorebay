@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import {
   Accordion,
   AccordionHeader,
@@ -19,7 +18,6 @@ import type { ReactNode, RefObject } from "react";
 import type { Activity } from "./activity";
 import { defaultInboxDisplay, type InboxDisplayChoice } from "./inbox-controls";
 import {
-  countLabel,
   isTakenBack,
   lowerInitial,
   quietOutcome,
@@ -105,7 +103,6 @@ export function WaitingList({
   receipt: (activity: Activity) => Receipt;
 }) {
   const t = useTranslations();
-  const fmt = useFormats();
   const { phone, actors, outcomes, unavailable, takenBack, errors } = view;
 
   const shownWords = new Map(
@@ -118,7 +115,7 @@ export function WaitingList({
     .filter((row) => !outcomes[row.id] && !unavailable?.[row.id])
     .map((row) => shownWords.get(row.id) ?? "");
 
-  function queueRow(row: Request, otherwise: ReactNode) {
+  function queueRow(row: Request, otherwise: ReactNode, featured = false) {
     const outcome = outcomes[row.id];
     const error = errors?.[row.id];
     const phoneLine = (phone && error && view.shortErrors?.[row.id]) || error;
@@ -129,6 +126,8 @@ export function WaitingList({
         id={row.id}
         kind={row.kind}
         variant="compact"
+        data-inbox-row=""
+        data-featured={featured || undefined}
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
@@ -165,10 +164,8 @@ export function WaitingList({
   function band(
     id: string,
     title: string,
-    count: ReactNode,
     children: ReactNode,
     footer?: ReactNode,
-    control?: ReactNode,
   ) {
     return (
       <AccordionItem
@@ -177,22 +174,11 @@ export function WaitingList({
         data-also={id === "also" || undefined}
         data-resolved={id === "resolved" || undefined}
       >
-        {control ? (
-          <div className={css.resolvedHeadRow}>
-            <AccordionHeader render={<h2 />}>
-              <AccordionTrigger className={css.resolvedHead}>
-                {title}
-              </AccordionTrigger>
-            </AccordionHeader>
-            {control}
-          </div>
-        ) : (
-          <AccordionHeader render={<h2 />}>
-            <AccordionTrigger className={css.resolvedHead}>
-              {title}
-            </AccordionTrigger>
-          </AccordionHeader>
-        )}
+        <AccordionHeader render={<h2 />}>
+          <AccordionTrigger className={css.resolvedHead}>
+            {title}
+          </AccordionTrigger>
+        </AccordionHeader>
         <AccordionPanel className={css.resolvedPanel}>
           {children}
           {footer}
@@ -201,7 +187,7 @@ export function WaitingList({
     );
   }
   const queue = (
-    <div ref={list} className={css.queueScroll}>
+    <div ref={list} className={css.queueScroll} data-waiting-list="">
       {top}
       {rows.length > 0 && (
         <div className={css.index}>
@@ -218,7 +204,7 @@ export function WaitingList({
                     : t("web.catchUp.inbox.otherRequests")}
                 </h2>
                 <div className={css.groupRows}>
-                  {group.map((row) =>
+                  {group.map((row, index) =>
                     queueRow(
                       row,
                       row.taskFinished ? (
@@ -230,6 +216,13 @@ export function WaitingList({
                       ) : (
                         <bdi>{requestActor(row, actors).name}</bdi>
                       ),
+                      Boolean(
+                        phone &&
+                        blocking &&
+                        index === 0 &&
+                        !outcomes[row.id] &&
+                        !unavailable?.[row.id],
+                      ),
                     ),
                   )}
                 </div>
@@ -238,6 +231,7 @@ export function WaitingList({
           })}
         </div>
       )}
+      {end}
       {(also.length > 0 ||
         resolved.length > 0 ||
         Boolean(view.onResolvedFilterChange)) && (
@@ -251,9 +245,6 @@ export function WaitingList({
             band(
               "also",
               t("web.catchUp.inbox.alsoDecide"),
-              view.head?.alsoDecide === undefined
-                ? undefined
-                : countLabel(t, fmt, view.head.alsoDecide),
               also.map((request) =>
                 queueRow(
                   request,
@@ -273,11 +264,6 @@ export function WaitingList({
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
-              view.resolvedFilter === "relayed" || !view.head?.resolved
-                ? undefined
-                : t("web.catchUp.inbox.resolvedToday", {
-                    count: countLabel(t, fmt, view.head.resolved),
-                  }),
               resolved.length === 0 || view.resolvedFilter === "relayed" ? (
                 <p className={css.resolvedEmpty}>
                   {t("web.catchUp.inbox.nothingResolvedToday")}
@@ -295,6 +281,7 @@ export function WaitingList({
                       id={item.id}
                       kind={request.kind}
                       variant="compact"
+                      data-inbox-row=""
                       phone={phone}
                       actor={requestActor(request, actors)}
                       when={snapshot.when}
@@ -358,7 +345,6 @@ export function WaitingList({
             band(
               "relayed",
               t("web.catchUp.inbox.recordedByAgents"),
-              undefined,
               view.resolvedFilter !== "relayed" ||
                 view.status === "loading" ? null : resolved.length === 0 ? (
                 <div className={css.resolvedEmptyWrap}>
@@ -411,6 +397,7 @@ export function WaitingList({
                       id={item.id}
                       kind={item.kind ?? "Question"}
                       variant="compact"
+                      data-inbox-row=""
                       phone={phone}
                       actor={actor}
                       when={snapshot.when}
@@ -457,7 +444,6 @@ export function WaitingList({
             )}
         </Accordion>
       )}
-      {end}
     </div>
   );
   return (
