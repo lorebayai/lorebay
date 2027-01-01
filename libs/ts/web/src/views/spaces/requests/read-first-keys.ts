@@ -24,7 +24,16 @@ export function requestReadKey(request: Request): string {
             question: request.question,
             why: request.why,
             meanwhile: request.meanwhile,
-            approval: request.approval,
+            approval: request.approval && {
+              values: request.approval.values,
+              gate: request.approval.gate,
+              gateWording: request.approval.gateWording,
+              preview: request.approval.preview,
+              file: request.approval.file && {
+                id: request.approval.file.id,
+                versionId: request.approval.file.versionId,
+              },
+            },
             amount: request.amount,
             payee: request.payee,
             approvalPeriod: request.approvalPeriod,

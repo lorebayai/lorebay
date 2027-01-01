@@ -78,16 +78,19 @@ desktop breadcrumb is shown above the 640 px centered column.
 
 ## Delete your account
 
-The dialog asks “Delete your account?” and says when access and personal
-data end. “See what changes” replaces the short rows with Passes on, Stops,
-Gone for good and Stays. Export my spaces sits in Gone for good when there
-are personal spaces. On a phone the list opens in its own sheet with Back.
+The account face sits beside “Delete your account?” The counts for erased
+spaces, canceled tasks and stopped agents open their names in place. Export
+remains available when personal spaces will be erased. Takeover faces and
+any new private access follow the counts. The gray line reads “Past work
+stays. Profile, sign-ins and tokens end.” The button says what to type until
+the account’s email or username matches. On a phone the main action sits
+above Cancel.
 
-Required server lines, any refusal and its organization links sit above
-the field. An organization with only this member links to Settings and
-says “Delete this organization first.” Other organizations link to Members.
-The person types their email or username to confirm. Cancel and the
-confirmation action share the footer, with full-width actions on a phone.
+A waiting box for one organization opens its Members page to choose an
+owner. Multiple organizations each have a reason and action. An organization
+with only this member links to its settings for deletion. The links open in
+new tabs and the box refreshes on return. When the final blocker is settled,
+the same box shows the new confirmation facts and an empty field.
 
 Storybook: Delete your account · Delete your account on a phone · Delete your
 account, opened · Delete your account, opened on a phone · Delete your account
@@ -99,13 +102,13 @@ Held back by the server's rule on a phone.
 ## Delete your account from the CLI
 
 The standalone step-up page uses the focused page frame outside the app
-shell with a 560px reading column. The change summary is open on the page,
-with the timing sentence above it and the same export link, organization
-links, server words and typed confirmation as in Settings. Cancel returns
-to the safe return path or Profile. Confirmation requires a fresh sign-in
-and returns here before finishing at Account deleted. A server refusal has
-no confirm action. Unknown, lapsed and other-account links show the
-generic not-found page.
+shell with a 560px reading column. It names the asking terminal above the
+question when a name is available. It uses the same loss figures, takeover
+faces, private access band, export link and typed confirmation as Settings.
+Cancel returns to the safe return path or Profile. Confirmation requires a
+fresh sign-in and returns here before finishing at Account deleted. A server
+refusal has no confirm action. Unknown, lapsed and other-account links show
+the generic not-found page.
 
 Storybook: Delete your account from the CLI · Delete your account from the
 CLI on a phone · CLI deletion with one agent · CLI deletion with one agent on

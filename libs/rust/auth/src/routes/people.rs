@@ -7,8 +7,8 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, RemovalConfirmation,
-    SpaceOwnersPreview, SpacePassingGoalPreview, TenantKind, read_namespace,
+    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, PrivateSpaceOwnersPreview,
+    RemovalConfirmation, SpaceOwnersPreview, SpacePassingGoalPreview, TenantKind, read_namespace,
 };
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
@@ -368,11 +368,12 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
         server,
         ..
     } = preview;
+    let slugs = &departure.visible_space_slugs;
     items.extend(
         departure
             .agents
             .into_iter()
-            .map(|agent| agent_preview(agent, &vendors)),
+            .map(|agent| agent_preview(agent, &vendors, slugs)),
     );
     if let Some(work) = departure.private_work {
         items.push(private_work_preview(work));
@@ -381,20 +382,21 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
         departure.withdrawn_requests,
         departure.passing_requests,
         departure.private_requests,
+        slugs,
     ));
     items.extend(goal_preview_items(
         departure.passing_goals,
         departure.private_goals,
+        slugs,
     ));
-    items.extend(departure.space_owners.into_iter().map(space_owners_preview));
+    items.extend(
+        departure
+            .space_owners
+            .into_iter()
+            .map(|space| space_owners_preview(space, slugs)),
+    );
     if let Some(private) = departure.private_space_owners {
-        items.push(record(
-            "private_space_owners",
-            [
-                ("spaces", json!(private.spaces)),
-                ("yours", json!(private.yours)),
-            ],
-        ));
+        items.push(private_space_owners_preview(private));
     }
     if cli_sign_ins > 0 {
         items.push(record(
@@ -409,10 +411,28 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     items
 }
 
+fn private_space_owners_preview(private: PrivateSpaceOwnersPreview) -> PreviewItem {
+    let mut fields = BTreeMap::from([
+        ("kind".into(), json!("private_space_owners")),
+        ("spaces".into(), json!(private.spaces)),
+        ("yours".into(), json!(private.yours)),
+    ]);
+    for (name, count) in [
+        ("access_for_you", private.access_for_you),
+        ("access_for_others", private.access_for_others),
+    ] {
+        if count > 0 {
+            fields.insert(name.to_owned(), json!(count));
+        }
+    }
+    PreviewItem::Record(fields)
+}
+
 fn request_preview_items(
     withdrawn: Vec<lorebay_core::SpaceWithdrawnRequestsPreview>,
     passing: Vec<lorebay_core::SpacePassingRequestsPreview>,
     private: Option<lorebay_core::PrivateRequestsPreview>,
+    slugs: &BTreeMap<String, String>,
 ) -> Vec<PreviewItem> {
     let mut items: Vec<_> = withdrawn
         .into_iter()
@@ -422,7 +442,18 @@ fn request_preview_items(
                 [
                     ("space_id", json!(group.space_id)),
                     ("space_name", json!(group.space_name)),
+                    (
+                        "space_slug",
+                        json!(group.space_id.as_ref().and_then(|id| slugs.get(id))),
+                    ),
                     ("count", json!(group.count)),
+                    (
+                        "requests",
+                        json!(
+                            people_admin::named_requests(&group.requests, slugs)
+                                .collect::<Vec<_>>()
+                        ),
+                    ),
                 ],
             )
         })
@@ -433,6 +464,7 @@ fn request_preview_items(
             [
                 ("space_id", json!(group.space_id)),
                 ("space_name", json!(group.space_name)),
+                ("space_slug", json!(slugs.get(&group.space_id))),
                 ("count", json!(group.count)),
                 (
                     "recipient",
@@ -461,6 +493,7 @@ fn request_preview_items(
 fn goal_preview_items(
     passing: Vec<SpacePassingGoalPreview>,
     private: Option<PrivateGoalsPreview>,
+    slugs: &BTreeMap<String, String>,
 ) -> Vec<PreviewItem> {
     let mut items: Vec<_> = passing
         .into_iter()
@@ -470,6 +503,7 @@ fn goal_preview_items(
                 [
                     ("space_id", json!(goal.space_id)),
                     ("space_name", json!(goal.space_name)),
+                    ("space_slug", json!(slugs.get(&goal.space_id))),
                     ("goal_id", json!(goal.goal_id)),
                     ("key", json!(goal.key)),
                     ("title", json!(goal.title)),
@@ -497,7 +531,10 @@ fn goal_preview_items(
     items
 }
 
-fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
+fn space_owners_preview(
+    space: SpaceOwnersPreview,
+    slugs: &BTreeMap<String, String>,
+) -> PreviewItem {
     let owners: Vec<_> = space
         .owners
         .into_iter()
@@ -508,6 +545,7 @@ fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
         [
             ("space_id", json!(space.space_id)),
             ("space_name", json!(space.space_name)),
+            ("space_slug", json!(slugs.get(&space.space_id))),
             ("owners", json!(owners)),
             ("private", json!(space.private)),
             ("gains_access", json!(space.gains_access)),
@@ -519,8 +557,14 @@ fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
 fn agent_preview(
     agent: lorebay_core::AgentRemovalPreview,
     vendors: &BTreeMap<String, KnowledgeProposalVendor>,
+    slugs: &BTreeMap<String, String>,
 ) -> PreviewItem {
     let vendor = vendors.get(&agent.agent_id);
+    let mut withdrawn = people_admin::named_agent_work(&agent.withdrawn_requests, slugs);
+    withdrawn.extend(people_admin::named_requests(
+        &agent.outside_withdrawn_requests,
+        slugs,
+    ));
     record(
         "agent",
         [
@@ -534,6 +578,19 @@ fn agent_preview(
             ),
             ("requests_withdrawn", json!(agent.requests_withdrawn)),
             ("goals_released", json!(agent.goals_released)),
+            (
+                "canceled_tasks",
+                json!(people_admin::named_agent_work(&agent.canceled_tasks, slugs)),
+            ),
+            (
+                "returned_tasks",
+                json!(people_admin::named_agent_work(&agent.returned_tasks, slugs)),
+            ),
+            (
+                "released_goals",
+                json!(people_admin::named_agent_work(&agent.released_goals, slugs)),
+            ),
+            ("withdrawn_requests", json!(withdrawn)),
         ],
     )
 }

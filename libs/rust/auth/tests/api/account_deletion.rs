@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::FromRequestParts;
 use axum::http::{Extensions, Method, Request, StatusCode, header};
 use axum::response::Response;
@@ -50,12 +50,13 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code,
     assert_agent_ended, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_json,
-    auth_request, auth_request_with_headers, auth_router, cli_sign_in, count_where,
-    create_browser_session, create_password_account, default_bases, delete_account_record,
-    delete_tenant_record, future_org_id, hold_row, join_agent_setup, password_sign_in, past_org_id,
-    person_id_in, probe_nowait, register_and_authorize, remove_person_record, resolve_agent,
-    response_json, token, token_sid, until, verbatim, verify_token, wait_for_database_lock_waiters,
-    wait_for_events, with_database, with_database_fixture,
+    auth_request, auth_request_with_headers, auth_router, cli_sign_in, cli_sign_in_named,
+    count_where, create_browser_session, create_password_account, default_bases,
+    delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
+    password_sign_in, past_org_id, person_id_in, probe_nowait, register_and_authorize,
+    remove_person_record, resolve_agent, response_json, token, token_sid, until, verbatim,
+    verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    with_database_fixture,
 };
 use super::org_people::make_org;
 use super::tokens::{refresh_oauth_response, run_cleanup};
@@ -2713,26 +2714,27 @@ async fn fresh_alice_session(state: &AuthState, key: &str) -> Result<String> {
 async fn cli_delete_account_hands_off_a_step_up_link() -> Result<()> {
     with_database(async |db| {
         let (_, state) = cli_deletion_harness(db, true).await?;
-        let cli = cli_sign_in(&state, "alice").await?;
         let browser = create_browser_session(&state, "alice").await?;
-        let response = empty_delete_account(&state, token(&cli)?).await?;
-        assert_eq!(response.status(), StatusCode::ACCEPTED);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
-        let body: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(body["outcome"], "waiting");
-        let link = body["short_link"].as_str().context("short_link")?;
-        let prefix = format!("{}/u/", state.library.settings().web_base);
-        let tok = link.strip_prefix(&prefix).context("step-up link prefix")?;
-        let read = auth_json(
-            &state,
-            (Method::GET, &format!("/namespaces/org-a/links/{tok}")),
-            Value::Null,
-            Some(token(&cli)?),
-            StatusCode::OK,
-        )
-        .await?;
-        assert_eq!(read["kind"], "step_up_hand_off");
+        for name in [Some("work-laptop"), None] {
+            let cli = cli_sign_in_named(&state, "alice", name).await?;
+            let response = empty_delete_account(&state, token(&cli)?).await?;
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = response_json(response, StatusCode::ACCEPTED).await?;
+            assert_eq!(body["outcome"], "waiting");
+            let link = body["short_link"].as_str().context("short_link")?;
+            let prefix = format!("{}/u/", state.library.settings().web_base);
+            let tok = link.strip_prefix(&prefix).context("step-up link prefix")?;
+            let read = auth_json(
+                &state,
+                (Method::GET, &format!("/namespaces/org-a/links/{tok}")),
+                Value::Null,
+                Some(token(&browser)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(read["kind"], "step_up_hand_off");
+            assert_eq!(read["name"], json!(name));
+        }
         let preview = auth_json(
             &state,
             (Method::DELETE, "/me/account"),
@@ -2873,9 +2875,18 @@ async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
 #[tokio::test]
 async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
     with_database(async |db| {
-        let (_, state) = cli_deletion_harness(db, true).await?;
+        let (h, state) = cli_deletion_harness(db, false).await?;
+        let state = h.with_personal_step_up(&state)?;
         let cli = cli_sign_in(&state, "alice").await?;
         let browser = create_browser_session(&state, "alice").await?;
+        let personal = h.personal_tenant("alice").await?;
+        let personal_owner = org_person_caller(&state, token(&browser)?, &personal.slug).await?;
+        let notes = create_space_as_owner(
+            &state.library,
+            &personal_owner,
+            NewSpace::new("Private notes".into(), None)?,
+        )
+        .await?;
         let owner = super::tokens::token_caller(&state, token(&cli)?, "org-a").await?;
         let prompt = super::named_agents::team_prompt(&state, &cli).await?;
         let tool = super::named_agents::connection(&state, token(&cli)?, "Claude Code").await?;
@@ -2890,9 +2901,16 @@ async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
-        let org = preview["preview"]
-            .as_array()
-            .context("preview array")?
+        let preview = preview["preview"].as_array().context("preview array")?;
+        let personal = preview
+            .iter()
+            .find(|item| item["kind"] == "namespace")
+            .context("personal namespace preview")?;
+        assert_eq!(
+            personal["space_names"],
+            json!([{ "id": notes.id, "slug": notes.slug, "name": notes.name }])
+        );
+        let org = preview
             .iter()
             .find(|item| item["kind"] == "org")
             .context("org preview item")?;

@@ -62,7 +62,7 @@ export interface DecisionDetails {
   version?: number;
   knowledge?: Settled;
   message?: string;
-  /** Called when the write or its outcome check confirms a Knowledge decline. */
+  /** Called when the write or its outcome check confirms the submitted decline. */
   onRecorded?: () => void;
 }
 export type Decide = (
@@ -123,7 +123,18 @@ export type Request = {
   approval?: {
     values: readonly { name: string; value: string }[];
     gate?: string;
+    gateWording?: string;
     preview?: readonly string[];
+    file?: {
+      id: string;
+      versionId: string;
+      versionNumber: number;
+      name: string;
+      sizeBytes?: number;
+      fileKind?: string;
+      downloadHref?: string;
+      previewState?: "ready" | "preparing" | "unavailable";
+    };
   };
   serverWorded?: boolean;
   serverActed?: boolean;
@@ -205,6 +216,9 @@ export type Outcome = {
   answer: string;
   actor?: string;
   channel?: string;
+  byReader?: boolean;
+  when?: string;
+  pickedUp?: boolean;
   message?: string;
   /** `message` with its quoted values isolated, for drawing. */
   rich?: ReactNode;

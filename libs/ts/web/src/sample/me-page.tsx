@@ -36,7 +36,6 @@ import {
   deletionSample,
   offeredZone,
   onlyOwnerOf,
-  ownerProfile,
   pendingEmail,
   profileAccount,
   profileExportHref,
@@ -169,6 +168,7 @@ type ProfileScenario =
   | "delete"
   | "delete-small"
   | "delete-large"
+  | "delete-recent-large"
   | "only-owner"
   | "worst-case"
   | "loading"
@@ -203,6 +203,7 @@ const firstPanel: Partial<Record<ProfileScenario, ProfilePanel>> = {
   delete: "delete",
   "delete-small": "delete",
   "delete-large": "delete",
+  "delete-recent-large": "delete",
   "only-owner": "delete",
   "delete-recent": "delete",
   "delete-failed": "delete",
@@ -261,6 +262,8 @@ export function ProfileStory({
   pluginCommandsHref,
   downloadRefusal,
   confirmBoth,
+  deletionSize,
+  keepDeleting,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
@@ -268,17 +271,21 @@ export function ProfileStory({
   pluginCommandsHref?: string;
   downloadRefusal?: DownloadRefusal;
   confirmBoth?: boolean;
+  deletionSize?: Parameters<typeof deletionSample>[2];
+  keepDeleting?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
   const { navigate, destination, onBack, scope, openRecord, recordPage } =
     useSettingsStoryNavigation(released);
   const freshRequired =
-    initial !== "delete-recent" && initial !== "delete-failed";
+    initial !== "delete-recent" &&
+    initial !== "delete-recent-large" &&
+    initial !== "delete-failed";
   const [scenario, setScenario] = useState(initial);
   const [account, setAccount] = useState(() => {
-    if (initial === "only-owner") return ownerProfile;
-    if (initial === "worst-case") return worstProfile;
+    if (initial === "worst-case" || deletionSize === "large-counts")
+      return worstProfile;
     if (initial === "zone-updated")
       return { ...profileAccount, zone: offeredZone };
     if (initial === "email-confirmed")
@@ -354,11 +361,12 @@ export function ProfileStory({
       : deletionSample(
           account,
           freshRequired,
-          initial === "delete-small"
-            ? "small"
-            : initial === "delete-large"
-              ? "large"
-              : undefined,
+          deletionSize ??
+            (initial === "delete-small"
+              ? "small"
+              : initial === "delete-large" || initial === "delete-recent-large"
+                ? "large"
+                : undefined),
         );
   const [shortcuts, setShortcuts] = useState(true);
   const [panel, setPanel] = useState<ProfilePanel | null>(
@@ -494,6 +502,7 @@ export function ProfileStory({
     }
     setDeleteError(undefined);
     setDeleting(true);
+    if (keepDeleting) return;
     window.setTimeout(() => {
       setDeleting(false);
       if (initial === "delete-failed")

@@ -87,14 +87,8 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   const link = await deletionLink(session);
   await view.open(link);
   await view.expectSummary();
-  await expect(
-    session.page.getByRole("heading", { name: "Stops" }),
-  ).toBeVisible();
-  await expect(
-    session.page.getByText(/\b1 command-line sign-in\b/u),
-  ).toBeVisible();
-  await view.confirm("another-person");
-  await view.expectRefusal(`Type ${person.username} to delete your account.`);
+  await expect(session.page.getByText(/^Your terminal .*asks$/u)).toBeVisible();
+  await view.expectConfirmationBlocked("another-person");
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
   await view.confirm(person.username);
   await expect(session.page).toHaveURL(/\/account-deleted$/u);

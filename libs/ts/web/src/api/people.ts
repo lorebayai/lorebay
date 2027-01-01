@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { setupLinkSpace } from "./accounts";
+import {
+  namedAgentDeparture,
+  namedDepartureWork,
+  setupLinkSpace,
+} from "./accounts";
 import { endpoint } from "./endpoint";
 import { spaceRole } from "./space-members";
 
@@ -121,18 +125,22 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     agent_id: z.string(),
     agent_name: z.string(),
     ...workCounts,
+    ...namedAgentDeparture,
   }),
   z.object({ kind: z.literal("private_tasks"), ...workCounts, spaces: count }),
   z.object({
     kind: z.literal("withdrawn_requests"),
     space_id: z.string().nullable(),
     space_name: z.string().nullable(),
+    space_slug: z.string().nullish(),
     count,
+    requests: z.array(namedDepartureWork).optional(),
   }),
   z.object({
     kind: z.literal("requests"),
     space_id: z.string(),
     space_name: z.string(),
+    space_slug: z.string().nullish(),
     count,
     recipient: z
       .object({ id: z.string(), username: z.string(), name: z.string() })
@@ -148,6 +156,7 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     kind: z.literal("goal"),
     space_id: z.string(),
     space_name: z.string(),
+    space_slug: z.string().nullish(),
     goal_id: z.string(),
     key: z.string(),
     title: z.string(),
@@ -166,6 +175,7 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     kind: z.literal("space_owners"),
     space_id: z.string(),
     space_name: z.string(),
+    space_slug: z.string().nullish(),
     owners: z.array(
       z.object({ id: z.string(), username: z.string(), name: z.string() }),
     ),
@@ -177,6 +187,8 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     kind: z.literal("private_space_owners"),
     spaces: count,
     yours: count,
+    access_for_you: count.optional(),
+    access_for_others: count.optional(),
   }),
   z.object({
     kind: z.literal("credentials"),

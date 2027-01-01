@@ -332,7 +332,10 @@ const elsewhere: Outcome = {
 };
 
 const cutOffNotes: Partial<
-  Record<InboxStoryState, { kind: WriteOutcome["kind"]; key: WebMessageKey }>
+  Record<
+    InboxStoryState,
+    { kind: WriteOutcome["kind"]; key: WebMessageKey; reload?: boolean }
+  >
 > = {
   "undo-offline": {
     kind: "pending",
@@ -346,6 +349,11 @@ const cutOffNotes: Partial<
     kind: "refused",
     key: "web.requests.heldAnswer.refusedFallback",
   },
+  "decision-unverifiable": {
+    kind: "unknown",
+    key: "web.requests.heldAnswer.unverifiable",
+    reload: true,
+  },
   "answer-unknown": {
     kind: "pending",
     key: "web.requests.heldAnswer.asking",
@@ -357,7 +365,8 @@ function initialOutcomes(
 ): Readonly<Record<string, Outcome>> {
   if (state === "held" || state === "offline" || state === "undo-offline")
     return { "R-31": pick };
-  if (state === "resolved-elsewhere") return { "R-31": elsewhere };
+  if (state === "resolved-elsewhere")
+    return { "R-31": { ...elsewhere, byReader: false, when: "November 25" } };
   if (state === "lost")
     return {
       "R-31": {
@@ -1374,12 +1383,17 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
-        lostReplies={cutOff?.kind === "pending" ? new Set(["R-31"]) : undefined}
+        lostReplies={
+          cutOff?.kind === "pending" || cutOff?.reload
+            ? new Set(["R-31"])
+            : undefined
+        }
         heldNotes={
           cutOff && {
             "R-31": {
               kind: cutOff.kind,
               message: t(cutOff.key, { brand: t("brand") }),
+              reload: cutOff.reload,
             },
           }
         }
@@ -1529,7 +1543,12 @@ export function InboxStory({
               Object.entries(previous).filter(([key]) => key !== id),
             ),
           );
-          const outcome = { verb, answer, message: details?.message };
+          const outcome = {
+            verb,
+            answer,
+            message: details?.message,
+            when: request.kind === "Approval" ? "10:42 AM" : undefined,
+          };
           const until = Date.now() + (refusal ? 600 : holdTime);
           setOutcomes((previous) =>
             previous[id]

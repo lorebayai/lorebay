@@ -28,8 +28,8 @@ export const StaleRequestAddress: Story = {
       await canvas.findByText("The request you opened no longer applies."),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("region", { name: "Selected record" }),
-    ).not.toBeInTheDocument();
+      canvas.getByRole("region", { name: "Selected record" }),
+    ).toBeVisible();
   },
 };
 
@@ -38,16 +38,17 @@ export const StaleRequestAddressPhone: Story = {
   ...onPhone(StaleRequestAddress),
   async play(context) {
     await StaleRequestAddress.play?.(context);
-    const tabs = context.canvas.getByRole("tablist");
-    const all = within(tabs).getByRole("tab", { name: /^All$/u });
-    await expect(tabs.closest('[data-page-column="record"]')).toHaveAttribute(
-      "data-phone",
-      "true",
-    );
-    await expect(all).toBeVisible();
     await expect(
-      Math.floor(all.getBoundingClientRect().right),
-    ).toBeLessThanOrEqual(Math.ceil(tabs.getBoundingClientRect().right));
+      context.canvas.getByRole("button", { name: "Inbox" }),
+    ).toBeVisible();
+    await expect(
+      context.canvas.getByRole("button", { name: "More actions" }),
+    ).toBeVisible();
+    await expect(
+      context.canvas.getByRole("button", {
+        name: /Next request|Back to Inbox/u,
+      }),
+    ).toBeVisible();
   },
 };
 
@@ -57,10 +58,8 @@ export const StaleRequestAddressAll: Story = {
   async play(context) {
     await StaleRequestAddress.play?.(context);
     await expect(
-      context.canvas.getByRole("tab", { name: "All", selected: true }),
+      context.canvas.getByRole("button", { name: "Back to Inbox" }),
     ).toBeVisible();
-    const list = context.canvasElement.querySelector("[data-no-pane]");
-    await expect(list).toBeVisible();
   },
 };
 
@@ -182,7 +181,8 @@ async function typeInInboxThenClose(canvasElement: HTMLElement, phone = false) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
+  await userEvent.click(await body.findByRole("textbox"));
+  await userEvent.paste(focusedUnsentAnswer);
   reviseInStory();
 }
 
@@ -197,7 +197,7 @@ export const ClosedWithdrawnInInbox: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeInInboxThenClose(canvasElement);
     await expect(
-      await canvas.findByText(/withdrew this question\./i),
+      await canvas.findByText(/took this request back/i),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
@@ -214,9 +214,49 @@ export const ClosedWithdrawnInInboxPhone: Story = {
     await typeInInboxThenClose(canvasElement, true);
     const body = within(canvasElement.ownerDocument.body);
     await expect(
-      await body.findByText(/withdrew this question\./i),
+      await body.findByText(/took this request back/i),
     ).toBeVisible();
     await expect(body.getByText(focusedUnsentAnswer)).toBeVisible();
+  },
+};
+
+export const ClosedDecidedInInbox: Story = {
+  name: "Question closed while open in Inbox · answered in chat",
+  args: {
+    closeFirstQuestion: { reason: "decided" },
+    closedOutcome: {
+      verb: "Answered",
+      answer: "Use the Rule as written",
+      actor: "Priya Nair",
+      byReader: false,
+      channel: "In chat at 10:24 AM",
+    },
+  },
+  async play({ canvasElement }) {
+    await typeInInboxThenClose(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByRole("heading", { name: "Priya Nair answered this" }),
+    ).toBeVisible();
+    await expect(body.getByText("Use the Rule as written")).toBeVisible();
+    await expect(body.getByText("In chat at 10:24 AM")).toBeVisible();
+  },
+};
+
+export const ClosedDecidedInInboxPhone: Story = {
+  name: "Question closed while open in Inbox · answered in chat · phone",
+  ...onPhone(ClosedDecidedInInbox),
+  async play({ canvasElement }) {
+    await typeInInboxThenClose(canvasElement, true);
+    const body = within(canvasElement.ownerDocument.body);
+    await expect(
+      await body.findByRole("heading", { name: "Priya Nair answered this" }),
+    ).toBeVisible();
+    await expect(body.queryByRole("button", { name: "Search" })).toBeNull();
+    await expect(
+      body.getByRole("button", { name: "More actions" }),
+    ).toBeVisible();
+    await expect(body.getByText("Use the Rule as written")).toBeVisible();
   },
 };
 

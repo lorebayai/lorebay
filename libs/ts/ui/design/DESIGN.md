@@ -362,11 +362,12 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  (Inbox titles wrap to two lines, and the 340px list beside its card also shows who asked; for large text
   see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
-  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
+  View, Group, Sort, Show, Reset — applied at once, remembered per person and list. Inbox shows
+  Display as text alone. **Edit layout**
   (grid icon) arranges cards. Both sit in ⋯ on phones. State is said once (group title or row mark,
   never both plus words); row words only when something waits, failed, is blocked or went quiet,
   with wait time past a day at the end. Keys and versions sit only in Details, and in search when
@@ -427,15 +428,16 @@ page's question, never a row of numbers.
   filled; more behind "Show N more answers"), one closed line; 10s Undo only for a picked list
   answer. "New for you" stays open first in Inbox. Critical failures take top place (what stopped,
   when, one action; what keeps working closed). **Phones:** below 600px a dialog is a sheet from the
-  bottom, as wide as the screen (20px edge). Show the question, a few loss numbers with their
-  words, who takes over, the line to the second sheet, then the main button (48px) and Cancel. Lists use flat
+  bottom, as wide as the screen (20px edge). Departure confirmations show the question, loss
+  figures and who takes over, with their lists opening in place. The main button and Cancel stack
+  below, main first, with equal heights of at least 48px. Lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
   end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
   only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
-  approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
-  "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
+  approvals keep full text, reason/details one tap away; Inbox "New for you" shows three linked task names, then
+  "Show all" with the total; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
   apply at once; three tabs and "More", no sideways tab scrolling.
 
 ## Colors
@@ -967,11 +969,17 @@ here.
   with "Cancel" and "Send." Picking a list answer holds it for ten seconds with
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
-  at the end once over a day). Desktop Inbox exception: the 392px list beside
-  the open card adds a second line for who asked. Phones show one line only.
-- **Inbox.** Title, tabs and Display in one line; 392px list beside the open
-  card. Groups: "New for you" (stays open; on a phone two rows then "N more"),
-  "Holding up work", "Other requests", then "Resolved" closed.
+  at the end once over a day). Desktop Inbox exception: the 340px list beside
+  the open card shows who asked. On desktop and phones, Inbox row titles wrap
+  to two lines and end in an ellipsis when longer, including on the raised card.
+  At enlarged text sizes titles may take more lines. The open request shows
+  the whole title.
+- **Inbox.** Title, tabs and Display in one line; 340px list beside the open
+  card. "New for you" stays open with linked task names. "Holding up work" and
+  "Other requests" use titles that wrap without clipping and no dividers. The
+  first blocking request on a phone is a raised card with a serif title.
+  "You can also decide", "Resolved" and "Recorded by agents" are quiet end folds
+  with leading chevrons.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).
@@ -1953,25 +1961,43 @@ here.
   no keyboard footer.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
-  to read details. The question is 32px serif on a computer and 27px on a phone, with one 48px face when it
-  concerns a person or agent. A face and a long name leave room for the name to
-  wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
-  and one hairline between them. Red means something stops or is lost, ink
-  means it moves or stays. Use semibold `accent` text where someone can newly
-  read something, with the number in ink. A row reads as a full sentence.
-  Omit zero rows. Each takeover
-  gets a 32px face and a 58px minimum row beside one sentence, up to three
-  rows and a final count for the rest.
-  “See what changes” precedes its contents in reading order. Details group
-  short lines under who or what they affect, with dividers and two columns
-  on desktop. On a phone the 20px-corner bottom sheet keeps losses and
-  takeovers in sight. Its fold opens a second sheet, “What changes”, with
-  Back. The confirmation field, refusal notice and actions stay in sight
-  above the scroll edge. Focus starts on Cancel or the field. Back and Escape
-  from the details return focus to the fold. While working, Cancel, Back,
-  Escape, outside click and swipe leave the question open. Outside press
-  leaves a draft open. Leaving an organization uses a sheet header with
-  Close.
+  when it shows impacts. The question is 32px serif on a computer and 27px
+  on a phone, with one round face when it concerns a person or agent. The
+  face is 48px on a computer and 44px on a phone. Show up to three figures
+  at 60px on a computer and 48px on a phone, with 16px
+  and 15px labels respectively. Use danger ink for losses and muted ink for
+  work that needs someone or stays. Omit zero figures. A number with names
+  opens a list below it and gets a 3px underline. Show the first three names
+  with a numbered control to reveal the rest. Following effects and the one
+  private summary row appear directly below this control. The private row
+  pairs compact counts with their meanings and announces the full consequences.
+  A lone private request under Tasks canceled keeps “request withdrawn” visible.
+  Rows are at least 36px high. On touch, rows are at least 44px high and
+  their links have targets at least 44px by 44px. The badge and consequence
+  tag stay visible while an overlong name ends in an ellipsis and retains
+  its full accessible name.
+  Who takes over shows up to three 52px faces with a name beside a lone face
+  and below each face in a group. When Others appears, the four positions
+  span the available width. On a phone, use compact type for the whole row
+  when a name needs more space than its column provides. The selected face
+  has a ring and its list opens underneath. Show each remaining person's
+  list under Others. Separate an
+  open figure list or export link from the takeover list below it. Use one
+  edge-to-edge `warning-subtle` band for new private access, with a lock beside
+  the heading, an aligned person column, and the space as the link. The gray
+  15px line says what stays and which access ends. Separate it from a takeover
+  list when there is no access band. On a computer it stays above the answers
+  when the list scrolls at normal text size. On a phone it scrolls with the
+  effects in the sheet and on the standalone account deletion page.
+  On a phone the 20px-corner sheet opens lists in place. The confirmation
+  field, refusal notice and answers stay in sight above the scroll edge at
+  normal text sizes. The typed confirmation label, asking terminal caption and
+  blocker reasons use at least 14px. At large text sizes or narrow widths, figures and faces
+  stack as needed and the sheet allows the answers to scroll into view. Focus
+  starts on Cancel or the field. While working, Cancel, Escape, outside
+  click and swipe leave the question open. A waiting box shows what comes
+  first and has no destructive action. Leaving an organization uses a sheet
+  header with Close.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
@@ -2022,12 +2048,18 @@ here.
   aligned with the names. On a phone hide desktop metadata and leave 20px
   from the bar to the open check. On wide screens the open check and its
   real file stand 48px beside the 316px list.
-- **Gone page.** A 48px title (36px on phones) says what happened. One line
-  in 16px type gives the actor, date and reason. One button at least 260px
+- **Answered request.** The asking mark and attribution come before the
+  40px outcome title (36px on phones). The question follows once in muted ink,
+  above one row with the effect and time. Pickup, when pending, is its own line.
+- **Gone page.** A 48px title (36px on phones) says what happened. Supporting
+  text gives the available date and reason. A recorded answer and its
+  attribution use separate lines. One button at least 260px
   by 48px leads on as the primary action and fills the width between 32px
   phone insets. Center the 15px “See details” or next-item note beneath
-  the button. At enlarged text sizes,
-  cap the title by the available width on phones and computers. The page
+  the button. A kept draft has a quiet Copy action at the text’s inline end.
+  Fade the last visible line when a long landscape draft continues below.
+  At enlarged text sizes, cap the title by the available width on phones
+  and computers. The page
   uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
   use 18px type. The active step uses 28px serif text and gives its action
@@ -2310,6 +2342,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
   queue-row-dot: {size: 7px}
@@ -3698,17 +3731,24 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  confirm-dialog-impact: {padding: 24px}
+  confirm-dialog-impact-sheet: {padding: 20px}
+  impact-summary-figure: {typography: "600 3.75rem/1 var(--font-fraunces)"}
+  impact-summary-phone-figure: {typography: "600 3rem/1 var(--font-fraunces)"}
+  impact-summary-label: {size: 1rem}
+  impact-summary-phone-label: {size: 0.9375rem}
+  impact-summary-face: {size: 52px}
+  impact-summary-face-column: {width: 88px}
+  impact-summary-access-name: {width: 7rem}
+  impact-summary-line: {height: 3px}
+  impact-summary-row: {height: 36px, size: 1rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
-  confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
-  confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
-  confirm-dialog-loss-text: {typography: "400 1.0625rem/1.35 var(--font-instrument-sans)"}
-  confirm-dialog-loss-before: {padding: 11px}
-  confirm-dialog-loss-after: {padding: "{spacing.sm}"}
-  confirm-dialog-takeover: {height: 58px}
+  confirm-dialog-sheet-question: {size: "{spacing.target-touch}", typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  account-deletion-title: {typography: "600 2.1875rem/1.1 var(--font-fraunces)"}
+  account-deletion-phone-title: {typography: "600 1.84375rem/1.1 var(--font-fraunces)"}
   confirm-dialog-scale: {size: 0.97}
   change-summary: {width: 42%}
-  change-summary-group-heading: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   change-summary-picker: {width: 14rem}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
   confirm-dialog-summary-sheet: {size: 1rem}

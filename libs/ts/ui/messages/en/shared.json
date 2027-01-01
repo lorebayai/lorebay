@@ -5,6 +5,17 @@
   "questionSheet": {
     "asks": "<agent>{name}</agent> asks"
   },
+  "impactSummary": {
+    "whoTakesOver": "Who takes over",
+    "takesOver": "{name} takes over",
+    "youTakeOver": "You ({name}) take over",
+    "goesTo": "Goes to {name}",
+    "you": "You",
+    "others": "Others",
+    "canNowRead": "Can now read",
+    "showAll": "Show all",
+    "showAllCount": "Show all {count, number}"
+  },
   "passwordStep": {
     "label": "Your password",
     "forgot": "Forgot it?",

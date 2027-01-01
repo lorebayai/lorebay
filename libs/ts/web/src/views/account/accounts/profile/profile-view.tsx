@@ -274,9 +274,8 @@ function ProfileContent({
   );
   const canOpenDeletion = Boolean(
     canShowDeletion &&
-    deletion &&
-    (props.onDelete || deletionRefusal) &&
-    matchesDeletion(account, deletion),
+    (deletionRefusal || props.onDelete) &&
+    (deletion ? matchesDeletion(account, deletion) : deletionRefusal),
   );
   // An open edit stays through a drop, so what is typed or chosen isn't lost.
   const active =
@@ -783,19 +782,16 @@ function ProfileContent({
         )}
       </ConfirmDialogPresence>
       <ConfirmDialogPresence
-        selection={
-          active === "delete" && canOpenDeletion ? deletion : undefined
-        }
+        selection={active === "delete" && canOpenDeletion ? true : undefined}
         presentation={compact ? "full" : "dialog"}
       >
-        {(selectedDeletion, presence) => (
+        {(_selected, presence) => (
           <ProfileDeleteDialog
             key={compact ? "full" : "dialog"}
-            deletion={selectedDeletion}
+            account={account}
+            deletion={deletion}
             presence={presence}
-            includeWebhooks={hasWebhooks}
             exportHref={exportHref}
-            onFollow={follow}
             webBase={props.webBase}
             compact={compact}
             refusal={deletionRefusal}

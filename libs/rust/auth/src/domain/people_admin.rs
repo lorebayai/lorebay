@@ -4,14 +4,15 @@ use std::slice::from_ref;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, FreshAction, FreshAsk, FreshNeed,
-    KnowledgeProposalVendor, LibraryState, Namespace, OrgRole, Person, PersonChange,
-    PersonControlLock, PersonDeparturePreview, PersonDetails, PersonError,
-    PersonRemovalConfirmation, Preview, RemovalConfirmation, RoleChange, Tenant, TenantError,
-    TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_approved,
-    change_person_as, check_changed, lock_person_control_change, lock_tenant_for_person_change,
-    lock_tenant_for_space_state, person_by_id, preview_person_departure,
-    preview_person_departure_in, remove_person_approved, remove_person_as, resolve_tenant,
+    AgentDepartureKey, AgentRemovalPreview, Caller, CallerError, CliSignInEndReason,
+    DepartureRequestName, FreshAction, FreshAsk, FreshNeed, KnowledgeProposalVendor, LibraryState,
+    Namespace, OrgRole, Person, PersonChange, PersonControlLock, PersonDeparturePreview,
+    PersonDetails, PersonError, PersonRemovalConfirmation, Preview, RemovalConfirmation,
+    RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
+    change_person_approved, change_person_as, check_changed, lock_person_control_change,
+    lock_tenant_for_person_change, lock_tenant_for_space_state, person_by_id,
+    preview_person_departure, preview_person_departure_in, remove_person_approved,
+    remove_person_as, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -22,6 +23,7 @@ use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
+use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -46,6 +48,41 @@ use crate::{
     AuthState, ChangedOrgPerson, CheckedOrgPerson, HeldOrgPerson, OrgPersonCheck, OrgPersonError,
     OrgPersonTarget, PeopleSource, VerifiedCaller, messages,
 };
+
+pub(crate) fn named_agent_work(
+    work: &[AgentDepartureKey],
+    slugs: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    work.iter()
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "space_id": item.space_id,
+                "space_slug": slugs.get(&item.space_id),
+                "key": item.key,
+                "title": item.title,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn named_requests(
+    requests: &[DepartureRequestName],
+    slugs: &BTreeMap<String, String>,
+) -> impl Iterator<Item = Value> {
+    requests
+        .iter()
+        .filter(|item| !item.title.is_empty())
+        .map(|item| {
+            json!({
+                "id": item.id,
+                "space_id": item.space_id,
+                "space_slug": item.space_id.as_ref().and_then(|id| slugs.get(id)),
+                "key": item.key,
+                "title": item.title,
+            })
+        })
+}
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -521,7 +558,9 @@ pub(crate) async fn merge_sponsored_agents(
                 goals_released: 0,
                 canceled_tasks: Vec::new(),
                 returned_tasks: Vec::new(),
+                released_goals: Vec::new(),
                 withdrawn_requests: Vec::new(),
+                outside_withdrawn_requests: Vec::new(),
             });
         entry.agent_name = agent.name;
     }

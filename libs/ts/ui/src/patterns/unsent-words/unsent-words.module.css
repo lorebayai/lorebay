@@ -20,6 +20,23 @@
   overflow-wrap: anywhere;
 }
 
+.wellHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.headingCopy {
+  margin-inline-start: auto;
+  padding-inline-end: 0;
+}
+
+.headingCopy :global([data-label]) {
+  justify-self: end;
+}
+
 .label {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -33,4 +50,26 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.text[data-scrollable] {
+  max-block-size: min(27dvh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (height < 30rem) {
+  .root[data-phone] .well:has(.text[data-scrollable]) {
+    gap: var(--space-2xs);
+    padding-block: var(--space-xs);
+  }
+
+  .root[data-phone] .text[data-scrollable] {
+    max-block-size: 5.5lh;
+  }
+
+  .root[data-phone] .text[data-fade-after] {
+    --fade-after: var(--space-xl);
+    --fade-after-edge: var(--space-2xs);
+  }
 }

@@ -9,11 +9,17 @@ import {
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
 import { currentProposalNotMe } from "../../api/proposal-decision";
-import { getPersonRequest, notMe } from "../../api/requests";
+import {
+  getPersonRequest,
+  listWaitingFirst,
+  listWaitingNext,
+  notMe,
+} from "../../api/requests";
 import { notMeTask, taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
+import { getConfig } from "../../server/config";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
@@ -93,6 +99,42 @@ type NotMeAnswer =
   | { kind: "write"; value: RequestWriteResult }
   | { kind: "preview"; items: string[] }
   | { kind: "preview-changed"; items?: string[] };
+
+export async function nextWaitingRequest(namespace: string, request: string) {
+  if (
+    !z.uuidv7().safeParse(namespace).success ||
+    !z.uuidv7().safeParse(request).success
+  )
+    return;
+  if (!isReleased("inbox", await readReleasedSurfaces())) return;
+  const query = {
+    namespace,
+    view: "waiting" as const,
+    limit: getConfig().lists.largeRows,
+  };
+  const first = await call(listWaitingFirst, query);
+  let page: Pick<typeof first, "items" | "next_cursor"> | undefined = first;
+  while (page) {
+    const row = page.items.find(
+      (item) =>
+        item.id !== request &&
+        !(item.hold?.kind === "pick" && item.hold.state === "held"),
+    );
+    if (row) {
+      const title =
+        row.words &&
+        ("question" in row.words
+          ? row.words.question
+          : "action" in row.words
+            ? row.words.action
+            : undefined);
+      return { id: row.id, title: title || row.target?.title };
+    }
+    page = page.next_cursor
+      ? await call(listWaitingNext, { ...query, cursor: page.next_cursor })
+      : undefined;
+  }
+}
 
 export async function notMeRequestAction(
   input: z.input<typeof notMeSchema>,

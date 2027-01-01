@@ -47,32 +47,86 @@ export const manyEffects: RemovalImpact = {
   privateTasks: { tasks: 2, spaces: 1 },
   privateGoals: { goals: 1, spaces: 1 },
 };
-const manyOwners = ["elena", "jordan", "dana", "alex"].map((id) => {
-  const owner = person(id);
-  if (!owner) throw new Error(`Missing sample owner: ${id}`);
-  return { id, name: owner.name, username: id };
-});
+const manyOwners = ["elena", "jordan", "aleksandra", "dana", "alex"].map(
+  (id) => {
+    const owner =
+      person(id) ??
+      (id === world.worstCase.long.id ? world.worstCase.long : undefined);
+    if (!owner) throw new Error(`Missing sample owner: ${id}`);
+    return { id, name: owner.name, username: id, photo: person(id)?.photo };
+  },
+);
+
+const departureTitles = [
+  "Draft the launch email",
+  "Check October refunds",
+  "Compare three van suppliers",
+  ...world.tasks.map((task) => task.title),
+] as const;
+
+export const departureTasks = Array.from({ length: 30 }, (_, index) => ({
+  id: `departure-task-${String(index + 1)}`,
+  space_id: "crew-launch",
+  space_slug: "crew-launch",
+  key: `T-${String(index + 1)}`,
+  title: departureTitles[index % departureTitles.length] ?? departureTitles[0],
+}));
 
 export const fullDeparture = {
   ...manyEffects,
   agents: manyAgents.slice(0, 9).map((agent, index) => ({
     agent,
     tasks: index < 3 ? 4 : 3,
-    taskRequests: index % 2,
+    canceledTasks: departureTasks.slice(
+      index < 3 ? index * 4 : 12 + (index - 3) * 3,
+      index < 3 ? (index + 1) * 4 : 12 + (index - 2) * 3,
+    ),
+    pursuits: index < 4 ? 1 : 0,
   })),
-  spaceOwners: manyOwners.flatMap((owner, index) =>
-    world.spaces.map((space) => ({
-      id: `${space.id}-${owner.id}`,
-      name:
-        index === 0
-          ? space.name
-          : `${space.name} · ${owner.name.split(" ")[0] ?? owner.name}`,
-      owners: [owner],
-      private: space.id === "research",
-      gainingOwnerIds: space.id === "research" && index === 0 ? [owner.id] : [],
+  goals: world.goals
+    .filter(({ space }) => space === "crew")
+    .map(({ id, key, name, space }) => ({
+      id,
+      name,
+      key,
+      spaceId: space,
+      spaceSlug: space,
+      recipient: "Aleksandra Wiśniewska-Kowalczyk",
+      recipientId: "aleksandra",
     })),
-  ),
+  requests: undefined,
+  spaceOwners: [
+    {
+      id: "launch",
+      name: "Crew launch",
+      spaceSlug: "crew-launch",
+      owners: manyOwners.slice(0, 1),
+    },
+    {
+      id: "research",
+      name: "Customer research",
+      spaceSlug: "research",
+      owners: manyOwners.slice(1, 2),
+      private: true,
+      gainingOwnerIds: ["jordan"],
+    },
+    {
+      id: "review",
+      name: "Salary review",
+      spaceSlug: "salary-review",
+      owners: manyOwners.slice(2, 3),
+      private: true,
+      gainingOwnerIds: ["aleksandra"],
+    },
+    {
+      id: "handbook",
+      name: "Partner handbook",
+      spaceSlug: "partner-handbook",
+      owners: manyOwners.slice(2, 5),
+    },
+  ],
   privateTasks: undefined,
+  privateGoals: undefined,
 } satisfies RemovalImpact;
 
 const heldBack = ({ name, role }: MemberRecord) =>
@@ -118,6 +172,29 @@ export function sampleOperation(
       };
     case "removal-loading":
       return { kind: "loading", intent: removal };
+    case "removal-named-withdrawal":
+      return {
+        kind: "removal",
+        intent: removal,
+        impact: {
+          agents: manyAgents.slice(0, 1).map((agent) => ({
+            agent,
+            tasks: 3,
+            canceledTasks: departureTasks.slice(0, 3),
+            taskRequests: 1,
+            withdrawnRequests: world.requests
+              .filter(({ id }) => id === "r3")
+              .map(({ id, q, space }) => ({
+                id,
+                title: q,
+                key: id,
+                space_id: space,
+                space_slug: space,
+              })),
+          })),
+        },
+        confirm,
+      };
     case "removal-canceled-only": {
       const firstAgent = impact.agents?.[0];
       return {
@@ -139,12 +216,63 @@ export function sampleOperation(
         confirm,
       };
     }
+    case "removal-private-withdrawal":
+      return {
+        kind: "removal",
+        intent: removal,
+        impact: {
+          agents: manyAgents.slice(0, 1).map((agent) => ({
+            agent,
+            tasks: 1,
+            canceledTasks: departureTasks.slice(0, 1),
+          })),
+          privateTasks: { tasks: 0, taskRequests: 1, spaces: 1 },
+        },
+        confirm,
+      };
     case "many-effects":
       return {
         kind: "removal",
         intent: removal,
         impact,
         confirm,
+      };
+    case "removal-working":
+    case "removal-changed":
+    case "removal-zero":
+    case "removal-outside":
+    case "removal-standard":
+    case "removal-large":
+      return {
+        kind: "removal",
+        intent: removal,
+        impact:
+          state === "removal-outside"
+            ? { refusalCode: "person.users_file" }
+            : state === "removal-zero"
+              ? {}
+              : state === "removal-large"
+                ? manyEffects
+                : state === "removal-standard"
+                  ? {
+                      agents: manyAgents.slice(0, 1).map((agent) => ({
+                        agent,
+                        tasks: 2,
+                        plannedTasks: 1,
+                        canceledTasks: departureTasks.slice(0, 2),
+                      })),
+                      spaceOwners: fullDeparture.spaceOwners
+                        .slice(1, 2)
+                        .map((space) => ({
+                          ...space,
+                          private: false,
+                          gainingOwnerIds: [],
+                        })),
+                    }
+                  : fullDeparture,
+        confirm,
+        previewChanged: state === "removal-changed",
+        outcome: state === "removal-working" ? { kind: "pending" } : undefined,
       };
     case "removal-refused":
       return {

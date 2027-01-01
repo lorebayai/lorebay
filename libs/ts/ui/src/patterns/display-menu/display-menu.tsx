@@ -88,7 +88,7 @@ export type DisplayMenuProps = {
   changed?: boolean;
   onReset?: () => void;
   triggerLabel?: string;
-  triggerIcon?: LucideIcon;
+  triggerIcon?: LucideIcon | null;
   /** Shows an icon-only button on compact headers. */
   iconOnly?: boolean;
   className?: string;
@@ -203,7 +203,7 @@ export function DisplayMenu({
     <Button
       size={iconOnly ? "touch" : "md"}
       variant={iconOnly ? "ghost" : "secondary"}
-      leadingIcon={triggerIcon}
+      leadingIcon={triggerIcon ?? undefined}
       aria-label={triggerName}
       data-changed={changed || undefined}
       className={cx(styles.trigger, className)}

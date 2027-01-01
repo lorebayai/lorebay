@@ -327,6 +327,7 @@ export const ResolvedPage: Story = {
     provenance: focusedHarbor.provenance,
     initialOutcome: focusedResolvedOutcome,
     initialReceipt: focusedResolvedReceipt,
+    advance: { label: "Back to Inbox", run: () => undefined },
     allowedVerbs: [],
   },
 };
@@ -437,6 +438,8 @@ export const WithdrawnPage: Story = {
     space: focusedCrewSpace,
     provenance: focusedHarbor.provenance,
     notice: focusedWithdrawnNotice,
+    closedQuestion: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+    advance: { label: "Back to Inbox", run: () => undefined },
     allowedVerbs: [],
   },
 };
@@ -474,7 +477,11 @@ export const StalePagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
+async function typeThenClose(
+  canvasElement: HTMLElement,
+  phone: boolean,
+  words = focusedUnsentAnswer,
+) {
   const canvas = within(canvasElement);
   if (phone) {
     await userEvent.click(
@@ -485,7 +492,8 @@ async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
+  await userEvent.click(await body.findByRole("textbox"));
+  await userEvent.paste(words);
   reviseInStory();
 }
 
@@ -494,15 +502,18 @@ export const ClosedWithdrawnNamed: Story = {
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+    advance: {
+      label: "Next request",
+      run: () => undefined,
+      nextTitle: "Which handouts need printing?",
+    },
   },
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
     await expect(
-      await canvas.findByText(
-        (_content, element) =>
-          element?.getAttribute("role") === "status" &&
-          /Harbor withdrew this question\./i.test(element.textContent),
-      ),
+      await canvas.findByRole("heading", {
+        name: "Harbor took this request back",
+      }),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
@@ -520,13 +531,53 @@ export const ClosedWithdrawnNamedPhone: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, true);
     await expect(
-      await canvas.findByText(
-        (_content, element) =>
-          element?.getAttribute("role") === "status" &&
-          /Harbor withdrew this question\./i.test(element.textContent),
-      ),
+      await canvas.findByRole("heading", {
+        name: "Harbor took this request back",
+      }),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
+  },
+};
+
+export const ClosedWithdrawnLongLandscape: Story = {
+  name: "Landscape phone · copy a long draft from a withdrawn question",
+  args: { ...ClosedWithdrawnNamed.args, phone: true },
+  globals: { viewport: { value: "phoneLandscape", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    const words = Array.from({ length: 18 }, () => focusedUnsentAnswer).join(
+      "\n\n",
+    );
+    await typeThenClose(canvasElement, true, words);
+    await waitFor(async () => {
+      const draft = canvasElement.querySelector<HTMLElement>(
+        "[data-unsent-words] [data-scrollable]",
+      );
+      await expect(draft?.textContent).toBe(words);
+      if (!draft) throw new Error("Expected a scrollable draft");
+      const lineHeight = Number.parseFloat(getComputedStyle(draft).lineHeight);
+      await expect(draft.clientHeight).toBeGreaterThanOrEqual(3 * lineHeight);
+      await expect(draft).toHaveAttribute("data-fade-after");
+      await expect(draft.scrollHeight).toBeGreaterThan(draft.clientHeight);
+    });
+    const copy = canvas.getByRole("button", { name: "Copy" });
+    const next = canvas.getByRole("button", { name: "Next request" });
+    const hint = canvas.getByText(/^Waiting on you:/u);
+    for (const element of [copy, next, hint]) {
+      await expect(element).toBeVisible();
+      const bounds = element.getBoundingClientRect();
+      await expect(bounds.top).toBeGreaterThanOrEqual(0);
+      await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+    }
+    const copyBounds = copy.getBoundingClientRect();
+    const nextBounds = next.getBoundingClientRect();
+    await expect(nextBounds.height).toBe(48);
+    await expect(copyBounds.width).toBeLessThan(nextBounds.width);
+    await expect(copyBounds.bottom).toBeLessThan(nextBounds.top);
+    await expect(nextBounds.bottom).toBeLessThan(
+      hint.getBoundingClientRect().top,
+    );
+    await expect(copy).toHaveAttribute("data-variant", "ghost");
+    await expect(next).toHaveAttribute("data-variant", "primary");
   },
 };
 
@@ -569,6 +620,7 @@ export const ClosedNoAccess: Story = {
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "no-access" },
+    advance: { label: "Back to Inbox", run: () => undefined },
   },
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
