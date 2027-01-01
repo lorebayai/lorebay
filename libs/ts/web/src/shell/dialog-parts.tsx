@@ -191,7 +191,16 @@ export function ActionDialog({
           </DialogBody>
         )}
         {beforeFooter}
-        {actions && <DialogFooter>{actions}</DialogFooter>}
+        {actions ? (
+          <DialogFooter>{actions}</DialogFooter>
+        ) : (
+          phone &&
+          !full && (
+            <DialogFooter>
+              <DialogDone />
+            </DialogFooter>
+          )
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -200,14 +209,41 @@ export function ActionDialog({
 export function DialogCancel({
   onClick,
   phone,
+  variant = "ghost",
 }: {
   onClick: () => void;
   phone: boolean;
+  variant?: "ghost" | "secondary";
 }) {
   const t = useTranslations();
   return (
-    <Button size={phone ? "touch" : "lg"} variant="ghost" onClick={onClick}>
+    <Button size={phone ? "touch" : "lg"} variant={variant} onClick={onClick}>
       {t("web.shell.dialogParts.cancel")}
     </Button>
+  );
+}
+
+export function DialogDone({
+  onClick,
+  phone = true,
+  variant = "primary",
+}: {
+  onClick?: () => void;
+  phone?: boolean;
+  variant?: "primary" | "ghost";
+}) {
+  const t = useTranslations();
+  return (
+    <DialogClose
+      render={
+        <Button
+          size={phone ? "touch" : "lg"}
+          variant={variant}
+          onClick={onClick}
+        />
+      }
+    >
+      {t("web.shell.dialogParts.done")}
+    </DialogClose>
   );
 }

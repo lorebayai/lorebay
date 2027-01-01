@@ -332,14 +332,14 @@ export type RelayedDecisionRef = z.output<typeof relayedDecisionRef>;
 
 export async function readRelayedDecision(
   namespaceId: string,
-  ref: RelayedDecisionRef,
+  ref: Pick<RelayedDecisionRef, "id"> & Partial<RelayedDecisionRef>,
 ): Promise<RelayedDecisionItem | undefined> {
   let cursor: string | undefined;
   do {
     const page = await call(listRelayedDecisions, {
       namespace: namespaceId,
       view: "relayed",
-      space: ref.space.id,
+      space: ref.space?.id,
       agent: ref.agentId,
       limit: 100,
       cursor,
@@ -347,8 +347,8 @@ export async function readRelayedDecision(
     const match = page.items.find(
       (item) =>
         item.id === ref.id &&
-        item.space.id === ref.space.id &&
-        item.relay.agent.id === ref.agentId,
+        (!ref.space || item.space.id === ref.space.id) &&
+        (!ref.agentId || item.relay.agent.id === ref.agentId),
     );
     if (match) return match;
     cursor = page.next_cursor ?? undefined;

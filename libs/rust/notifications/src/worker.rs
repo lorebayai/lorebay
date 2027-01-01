@@ -129,12 +129,15 @@ impl DeliveryWorker {
         let database = context.database();
         let emails = &self.settings.emails;
         let free = emails.send_at_once.saturating_sub(in_flight.len()) as u64;
-        let Ok(claimed) = context
+        let claimed = match context
             .step(claim(database, self.now(), free, expire, emails))
             .await
-        else {
-            error!("could not claim notification deliveries");
-            return Some(false);
+        {
+            Ok(claimed) => claimed,
+            Err(error) => {
+                error!(%error, "could not claim notification deliveries");
+                return Some(false);
+            }
         };
         // A claim with no free place says nothing about what is due.
         let full = (free > 0).then_some(claimed.full);
@@ -167,15 +170,15 @@ impl DeliveryWorker {
         reads: &BatchReads,
         metrics: &DeliveryMetrics,
     ) {
-        let resolution = self.send(database, row, reads).await;
+        let resolution = self.send(database, row, reads, metrics).await;
         let now = self.now();
         let resolution = resolution.at_record(row, now);
         let timing = (now, &self.settings.emails);
         let outcome = match record(database, row, &resolution, timing).await {
             Ok(true) => resolution.outcome(),
             Ok(false) => Resolution::Discarded.outcome(),
-            Err(_) => {
-                error!(delivery_id = %row.id, "could not record notification delivery");
+            Err(error) => {
+                error!(%error, delivery_id = %row.id, "could not record notification delivery");
                 return;
             }
         };
@@ -209,7 +212,12 @@ impl Job for DeliveryWorker {
 }
 
 fn log_completion(result: Option<Result<(), JoinError>>) {
-    if matches!(result, Some(Err(_))) {
-        error!("notification delivery task failed");
+    if let Some(Err(error)) = result {
+        let reason = if error.is_panic() {
+            "panicked"
+        } else {
+            "cancelled"
+        };
+        error!(reason, task_id = %error.id(), "notification delivery task failed");
     }
 }

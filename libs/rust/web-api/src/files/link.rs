@@ -4,9 +4,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileLink, AgentFileLinkOutcome, AgentFileSummary, AgentFileTextError, CallTarget,
-    LinkAddress, LinkAudience, LinkRole, LinkText, NewAgentFileLink, TargetKind, WriteCall,
-    WriteOperation, Written, link_agent_file, parse_link_status_at, read_linked_agent_file,
-    write_once,
+    LinkAddress, LinkAudience, LinkCapture, LinkRole, LinkText, NewAgentFileLink, NewLinkCapture,
+    TargetKind, WriteCall, WriteOperation, Written, link_agent_file, parse_link_status_at,
+    read_linked_agent_file, write_once,
 };
 use lorebay_http::{ApiTime, IdempotencyKey, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
@@ -21,7 +21,7 @@ use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
 use crate::tasks::{AgentFileResponse, TaskPath, resolve_task_write};
-use crate::times::optional_time;
+use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +39,30 @@ pub(crate) enum ApiLinkAudience {
     Restricted,
     Space,
     Unknown,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LinkCaptureRequest {
+    file_id: String,
+    #[schema(value_type = ApiTime)]
+    taken_at: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct LinkCaptureResponse {
+    file_id: String,
+    key: String,
+    name: String,
+    kind: String,
+    version: u64,
+    taken_at: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text_cut: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -69,6 +93,9 @@ pub(crate) struct LinkRecordResponse {
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     reports: Vec<LinkReportResponse>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture: Option<LinkCaptureResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -87,6 +114,7 @@ pub(super) struct LinkRequest {
     #[schema(value_type = Option<ApiTime>)]
     status_at: Option<String>,
     audience: Option<ApiLinkAudience>,
+    capture: Option<LinkCaptureRequest>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -149,6 +177,23 @@ impl TryFrom<ApiLinkAudience> for LinkAudience {
     }
 }
 
+impl TryFrom<LinkCapture> for LinkCaptureResponse {
+    type Error = ApiProblem;
+
+    fn try_from(capture: LinkCapture) -> Result<Self, Self::Error> {
+        Ok(Self {
+            file_id: capture.file_id,
+            key: capture.key,
+            name: capture.name,
+            kind: capture.kind,
+            version: capture.version,
+            taken_at: api_time(capture.taken_at)?,
+            text: capture.text,
+            text_cut: capture.text_cut,
+        })
+    }
+}
+
 impl TryFrom<AgentFileLink> for LinkRecordResponse {
     type Error = ApiProblem;
 
@@ -171,6 +216,7 @@ impl TryFrom<AgentFileLink> for LinkRecordResponse {
                 .into_iter()
                 .map(LinkReportResponse::try_from)
                 .collect::<Result<Vec<_>, _>>()?,
+            capture: link.capture.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -221,6 +267,21 @@ impl TryFrom<LinkRequest> for NewAgentFileLink {
                     .map(LinkAudience::try_from)
                     .transpose()
                     .map_err(|e| invalid("audience", e))?,
+            )
+            .capture(
+                request
+                    .capture
+                    .map(|capture| {
+                        let taken_at = parse_link_status_at(&capture.taken_at)
+                            .map_err(|e| invalid("capture.taken_at", e))?;
+                        Ok::<_, ApiProblem>(
+                            NewLinkCapture::builder()
+                                .file_id(capture.file_id)
+                                .taken_at(taken_at)
+                                .build(),
+                        )
+                    })
+                    .transpose()?,
             )
             .build())
     }

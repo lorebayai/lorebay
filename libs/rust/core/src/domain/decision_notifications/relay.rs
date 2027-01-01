@@ -2,13 +2,16 @@ use super::*;
 use crate::{DecisionTarget, NotMe, NotMeRead, read_not_me_states};
 
 use super::super::agent_names::agent_names_by_space;
+use super::super::goals::check_counts;
 use super::super::knowledge::display_name_or_derived;
 use super::super::live::{ReadRecord, allowed_records};
-use super::super::request_decide::option_label;
+use super::super::request_decide::{live_database_now, option_label};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark, space_knowledge_proposal as proposal,
     space_request_relay as relay, space_task_result as result, space_task_verdict as verdict,
 };
+
+const OFFER_GOAL: &str = "offer_goal";
 
 mod list;
 pub use list::{
@@ -25,6 +28,8 @@ struct RelayTargets {
     results: HashMap<Uuid, result::Model>,
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
+    /// Passed and total checks of each offered goal.
+    checks: HashMap<Uuid, (usize, usize)>,
     names: ReadTargets,
     erased: HashSet<Uuid>,
 }
@@ -240,6 +245,7 @@ async fn read_relay_targets(
         .goal_ids(goal_ids.as_slice())
         .build();
     let erased = relay_erased_ids(tx, (caller, policy), erased_targets).await?;
+    let checks = offered_checks(tx, rows, &requests, &goals).await?;
     let targets = RelayTargets {
         requests: requests.into_iter().map(|row| (row.id, row)).collect(),
         proposals: proposals.into_iter().map(|row| (row.id, row)).collect(),
@@ -248,6 +254,7 @@ async fn read_relay_targets(
         results,
         tasks: tasks.into_iter().map(|row| (row.id, row)).collect(),
         goals: goals.into_iter().map(|row| (row.id, row)).collect(),
+        checks,
         names: ReadTargets {
             tasks: task_names,
             goals: goal_names,
@@ -278,10 +285,28 @@ impl RelayTargets {
             .map(|request| request.requested_by)
             .chain(rows.iter().map(|row| row.person_id))
             .chain(rows.iter().filter_map(|row| row.voided_by))
+            .chain(rows.iter().filter_map(|row| self.offered_to(row)))
             .collect();
         let erased = erased_people_ids(tx, &ids).await?;
         self.names.people = load_people(tx, tenant, &ids, &erased).await?;
+        self.names.tenant_name = tenant::Entity::find_by_id(tenant)
+            .select_only()
+            .column(tenant::Column::Name)
+            .into_tuple::<String>()
+            .one(tx)
+            .await?;
         Ok(())
+    }
+
+    /// Who a recorded offer asks; the offer's request stops waiting once they answer.
+    fn offered_to(&self, row: &relay::Model) -> Option<Uuid> {
+        if row.operation != OFFER_GOAL {
+            return None;
+        }
+        let request = self.requests.get(&row.request_id?)?;
+        request
+            .waits_on
+            .or(request.decided_by.filter(|id| *id != row.person_id))
     }
 
     fn allows(&self, row: &relay::Model) -> bool {
@@ -431,7 +456,67 @@ fn relay_read(
         voided_by: row
             .voided_by
             .and_then(|id| targets.names.people.get(&id).cloned()),
+        decision_id: Some(row.id),
+        offered_goal: offered_goal(row, targets, places, request, web_base),
     }
+}
+
+fn offered_goal(
+    row: &relay::Model,
+    targets: &RelayTargets,
+    places: &HashMap<Uuid, InboxSpace>,
+    request: Option<&request::Model>,
+    web_base: &Url,
+) -> Option<OfferedGoal> {
+    if row.operation != OFFER_GOAL {
+        return None;
+    }
+    // An offer that was answered or withdrawn asks nobody any more.
+    let offer = request.filter(|request| request.status == "pending")?;
+    let goal = offer.goal_id?;
+    let (key, _) = relay_target(row, targets, request);
+    let link = places.get(&row.space_id).zip(key).and_then(|(place, key)| {
+        let space = space_address(web_base.as_str(), &targets.names.namespace, &place.slug);
+        Url::parse(&format!("{space}/goals/{key}")).ok()
+    });
+    let (passed, total) = targets.checks.get(&goal).copied().unwrap_or_default();
+    Some(
+        OfferedGoal::builder()
+            .person_id(targets.offered_to(row))
+            .link(link)
+            .checks_passed(i64::try_from(passed).unwrap_or(i64::MAX))
+            .checks_total(i64::try_from(total).unwrap_or(i64::MAX))
+            .build(),
+    )
+}
+
+/// Reads the checks of the goals these rows offered.
+async fn offered_checks(
+    tx: &DatabaseTransaction,
+    rows: &[relay::Model],
+    requests: &[request::Model],
+    goals: &[space_goal::Model],
+) -> Result<HashMap<Uuid, (usize, usize)>> {
+    let offered: HashSet<_> = rows
+        .iter()
+        .filter(|row| row.operation == OFFER_GOAL)
+        .filter_map(|row| row.request_id)
+        .collect();
+    let offered: HashSet<_> = requests
+        .iter()
+        .filter(|request| offered.contains(&request.id))
+        .filter_map(|request| request.goal_id)
+        .collect();
+    let pairs: Vec<_> = goals
+        .iter()
+        .filter(|goal| offered.contains(&goal.id))
+        .map(|goal| (goal.id, goal.terms_version))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let now = live_database_now(tx).await?;
+    Ok(check_counts(tx, &pairs, now).await?)
 }
 
 fn relay_target(
@@ -595,6 +680,14 @@ fn relay_names(
     request: Option<&request::Model>,
 ) -> BTreeMap<Uuid, String> {
     let mut names = BTreeMap::new();
+    if let Some(name) = &targets.names.tenant_name {
+        names.insert(row.tenant_id, name.clone());
+    }
+    if let Some(id) = targets.offered_to(row)
+        && let Some(name) = targets.names.people.get(&id)
+    {
+        names.insert(id, name.clone());
+    }
     if let Some(place) = places.get(&row.space_id) {
         names.insert(row.space_id, place.name.clone());
     }

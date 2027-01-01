@@ -36,9 +36,10 @@ tasks:
     inputs: ["@group(examples)"]
     args: ["--features", "entity-generation"]
   build-reference-host:
-    command: "cargo build --locked --example reference_host"
+    command: "cargo build --locked --example reference_host --test api"
     inputs:
       - "@group(rust)"
+      - "@group(rust-tests)"
       - "@group(examples)"
       - project: "^"
         filter: ["src/**/*", "messages/**/*", "Cargo.toml"]

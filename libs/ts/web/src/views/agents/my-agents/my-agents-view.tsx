@@ -77,7 +77,11 @@ import {
   type RouteNavigation,
 } from "../../../shell/route-navigation";
 import { FrameWebBase, type AppFrameProps } from "../../../shell/app-frame";
-import { ActionDialog } from "../../../shell/dialog-parts";
+import {
+  ActionDialog,
+  DialogCancel,
+  DialogDone,
+} from "../../../shell/dialog-parts";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
 import {
@@ -1805,6 +1809,15 @@ export function MyAgentsView({
           backLabel={t("web.agents.myAgents.title")}
           phone={phone}
           onClose={close}
+          actions={
+            phone ? (
+              decisions?.[answer.request.id]?.outcome ? (
+                <DialogDone />
+              ) : (
+                <DialogCancel phone variant="secondary" onClick={close} />
+              )
+            ) : undefined
+          }
         >
           <AgentRequest
             request={answer.request}

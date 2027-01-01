@@ -4,69 +4,77 @@ The Emails screen's text wireframes, one state per heading. [Notifications scree
 
 ## A request email
 
-The email at once for a question, in
-[DESIGN.md's email layout](../../../../../DESIGN.md#email): one action, no
-answer buttons, times in the person's time zone. The heading leaves the space
-and task to the line below it, and the question is quoted below only when the
-subject had to cut it. Its button reads Answer in
-Lorebay for a request counted "to answer", a question or a Blocked goal, and
-Open in Lorebay for any other. Every request email follows it, with a subject that
-names the request, the asker's words cut there at 80 characters, and a footer with
-the one-click unsubscribe from Waiting on you. The footer adds "or in your own
-agent's chat" only while the person has a chat for the request.
+The email at once for a request, in
+[DESIGN.md's email layout](../../../../../DESIGN.md#email): who asks and where,
+the question as the large line, one button and no answer buttons. A long
+question is cut there at the end of a word; the page shows it whole. An
+ownership offer asks “Own <goal>?” there instead of quoting.
+The button reads Answer in Lorebay for a request counted "to answer", a question
+or a Blocked goal, and Open in Lorebay for any other. Below it stand since when
+the asker has waited, in the person's time zone, the answers to choose from and
+who passed the request on.
 
 ```text
 ┌ Email ─────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                          │
-│ Subject: Harbor asks you: "Order #4821 is $640, over the $500 cap.     │
-│ Refund in full?" · Refunds batch 3 · Annual plans                      │
+│ Subject: Harbor asks: Order #4821 is $640. Refund in full?             │
 │ ────────────────────────────────────────────────────────────────────── │
 │ Lorebay                                                                │
-│ Harbor asks you: "Order #4821 is $640, over the $500 cap. Refund in    │
-│ full?"                                                                 │
-│ Harbor (Claude) · Annual plans · T-41 Refunds batch 3                  │
-│ Options: Skip this order · Refund $500 · Refund in full, or an         │
-│ answer in your own words.                                              │
-│ Blocking since 10:02 AM Berlin time                                    │
+│ [H] Harbor asks you                                                    │
+│     Annual plans · Acme                                                │
 │                                                                        │
-│ [ Answer in Lorebay ]                                                  │
-│ lorebay.example.com/r/7hq2xk4p                                         │
-│ ────────────────────────────────────────────────────────────────────── │
-│ Sent because this question waits on you in Acme. Answer on the page    │
-│ or in your own agent's chat.                                           │
-│ Unsubscribe from Waiting on you email · Settings › Notifications       │
+│ “Order #4821 is $640. Refund in full?”                                 │
+│                                                                        │
+│ [                          Answer in Lorebay                         ] │
+│ Harbor has waited since Dec 4, 10:02 AM Berlin time.                   │
+│ Options: Skip this order · Refund in full, or an answer in your own    │
+│ words.                                                                 │
 └────────────────────────────────────────────────────────────────────────┘
+  Sent because this is waiting on you.
+  Email settings    Unsubscribe
 ```
 
 ## A security notice
 
-The notice for a new sign-in for one of the person's agents. The tool adds
-"unverified" only when its mark isn't verified, as Lark's declared Codex CLI
-mark isn't. When the tool also carries another of the person's agents, the
-button opens that tool's own disconnect confirmation, naming both agents.
-Account notices follow the same form: the event, its time, the browser and
-system, what to do, and no code, sign-in link or full email address. Where
-`sign_in_security` isn't released, an account notice's action opens Forgot
-password.
+The notice for a new sign-in, for one of the person's agents or for their
+browser. It can't be turned off, so it has no settings link. An agent's notice
+says what the tool calls itself, and that this can't be confirmed when its mark
+isn't verified. Disconnect opens the agent's page with the question ready. A
+browser sign-in's Not me opens Sign-in & security, or Forgot password where
+`sign_in_security` isn't released, and the email shows no address.
 
 ```text
 ┌ Email ─────────────────────────────────────────────────────────────────┐
 │ From: Lorebay                                                          │
-│ Subject: Lark connected from a new tool in Acme                        │
+│ Subject: Lark signed in from a new tool                                │
 │ ────────────────────────────────────────────────────────────────────── │
 │ Lorebay                                                                │
-│ Lark connected from a new tool                                         │
-│ Agent       Lark (Codex)                                               │
-│ Tool        Codex CLI · unverified                                     │
-│ Org         Acme                                                       │
-│ When        Nov 19, 2:07 PM Berlin time                                │
+│ [L] Your agent in Acme                                                 │
+│     Dec 4, 10:02 AM Berlin time                                        │
 │                                                                        │
-│ Was this you? If not, disconnect it:                                   │
-│ [ Open Lark on My agents ]                                             │
-│ Lark's other connected tools keep working.                             │
-│ ────────────────────────────────────────────────────────────────────── │
-│ Lorebay always sends security emails. You can't turn them off.         │
-│ You're receiving this email because it's about the security of your    │
-│ Lorebay account.                                                       │
+│ Lark signed in from a new tool                                         │
+│ It says it is Codex CLI.                                               │
+│ We can’t confirm that.                                                 │
+│                                                                        │
+│ [                           Disconnect Lark                          ] │
+│ Did you expect this? Then you are done.                                │
 └────────────────────────────────────────────────────────────────────────┘
+  We always send this, for your safety.
+
+┌ Email ─────────────────────────────────────────────────────────────────┐
+│ From: Lorebay                                                          │
+│ Subject: New sign-in on a Mac                                          │
+│ ────────────────────────────────────────────────────────────────────── │
+│ Lorebay                                                                │
+│ Your Lorebay account                                                   │
+│                                                                        │
+│ New sign-in                                                            │
+│ Safari on a Mac                                                        │
+│ Dec 4, 10:02 AM Berlin time                                            │
+│                                                                        │
+│ [                               Not me                               ] │
+│ Not you? Secure your account.                                          │
+│ Was it you? Then you are done.                                         │
+└────────────────────────────────────────────────────────────────────────┘
+  We always send this, for your safety.
 ```

@@ -18,7 +18,7 @@ export function FilesPageLoading({ phone = false }: { phone?: boolean }) {
       aria-busy="true"
       aria-label={t("web.spaces.filesPage.loading")}
     >
-      <div className={css.topBar}>
+      <div className={css.topBar} data-space-tab-heading="">
         <h1 className={css.title}>{filesTitle(t)}</h1>
       </div>
       <Skeleton className={css.loadingToolbar} shape="block" />

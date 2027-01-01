@@ -27,4 +27,4 @@ pub fn jobs(
     ]
 }
 
-const METER_SCOPE: &str = "lorebay-storage";
+pub(crate) const METER_SCOPE: &str = "lorebay-storage";

@@ -5,8 +5,13 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_goal_period")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        unique_key = "space_goal_period_tenant_id_id_key"
+    )]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_goal_period_tenant_id_id_key")]
     pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_goal_period_goal_id_number_key")]
     pub goal_id: Uuid,

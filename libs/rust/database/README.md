@@ -15,10 +15,14 @@ SQLite, the write-lock wait has its own timeout of the same length.
 `std::error::Error::source` when `E` implements `Error + 'static`. `begin_write`
 and `commit_write` bound work in a caller-managed transaction on the database
 side, without a client-side timeout. A write open past half the write time,
-however it was started and ended, adds one to `database.write_transactions.slow`
+however it was started and ended, adds one to `lorebay.db.write.slow`
 and logs a warning with `open_ms` and `begin_ms`, the wait for a connection and,
 on SQLite, for the write lock. A write that waited as long to begin and never
-did is reported with `open_ms` 0. Migration code opens a separate read-write
+did is reported with `open_ms` 0. Bounded writes also record
+`lorebay.db.write.duration`, `lorebay.db.write.begin_wait`,
+`lorebay.db.write.errors` (excluding domain refusals), and
+`lorebay.db.pool.connections` per backend and pool. Migration code opens a
+separate read-write
 connection through `DatabaseOptions::connect_for_migrations`. `RetentionRule`
 specifies a table, its age column, and its retention window. `migrate` runs the
 supplied OSS migrator, then `HostMigrations::of::<M>()`, in one transaction

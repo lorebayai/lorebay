@@ -3361,6 +3361,7 @@ pub(crate) async fn change<S: WebApiState>(
             removed: Vec::new(),
             say: None,
             address: None,
+            review_request: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3838,6 +3839,7 @@ pub(crate) async fn finish<S: WebApiState>(
             removed: Vec::new(),
             say: None,
             address: None,
+            review_request: None,
         },
     };
     Ok(Json(task.try_into()?))
@@ -3921,6 +3923,7 @@ pub(crate) async fn cancel<S: WebApiState>(
             removed: Vec::new(),
             say: None,
             address: None,
+            review_request: None,
         },
     };
     Ok(Json(task.try_into()?))

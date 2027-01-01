@@ -81,6 +81,7 @@ web-api-validation-failed-member-join-preview = { $space }'s Owners and Admins a
 web-api-validation-failed-member-kind = Send `person` or `agent`.
 web-api-validation-failed-member-former = Send `true` or `false`.
 web-api-validation-failed-member-role = Send `owner`, `admin`, `contributor` or `viewer`.
+web-api-validation-failed-mutes-body = Send `agent` or `goal`.
 web-api-validation-failed-space-role = Invalid space role
 space-name-changed =
     .title = Space name changed

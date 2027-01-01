@@ -671,6 +671,7 @@ async fn render_with_words(
             created_at: words::api_time(row.created_at),
             updated_at: words::api_time(row.updated_at),
             revision: row.revision,
+            raised_request: None,
         },
         words,
     ))
@@ -1330,6 +1331,28 @@ async fn named_answers(
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let answers = confirmation::answers(tx, tenant, &ids, &mut names).await?;
     Ok((names, answers))
+}
+
+/// Passed and total checks of each goal at the given terms version.
+pub(in crate::domain) async fn check_counts(
+    tx: &DatabaseTransaction,
+    pairs: &[(Uuid, i64)],
+    now: chrono::DateTime<Utc>,
+) -> Result<HashMap<Uuid, (usize, usize)>, GoalError> {
+    let passed = passed_counts(tx, pairs, now).await?;
+    let mut counts: HashMap<Uuid, (usize, usize)> = HashMap::new();
+    for check in GoalTermCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_versions(pairs)
+        .await?
+    {
+        counts.entry(check.goal_id).or_default().1 += 1;
+    }
+    for (goal, count) in passed {
+        counts.entry(goal).or_default().0 = count;
+    }
+    Ok(counts)
 }
 
 async fn passed_counts(

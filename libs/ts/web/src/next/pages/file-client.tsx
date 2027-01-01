@@ -699,7 +699,7 @@ function FileDetailView({
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
 
   const commentsReleased = isReleased("comments", scene.navigation.released);
-  // TODO(#767): LinkCardView has no comments control yet; keep link files quiet until it does.
+  // LinkCardView has no comments control.
   const commentsEnabled = commentsReleased && !file.link;
   const canPostComments =
     commentsEnabled &&

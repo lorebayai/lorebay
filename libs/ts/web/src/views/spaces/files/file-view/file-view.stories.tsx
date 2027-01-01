@@ -237,7 +237,7 @@ async function openPhoneRestore(
   const file = within(article);
   const page = within(article.ownerDocument.body);
   const rows = within(versions);
-  const name = /^File v1\b/u;
+  const name = /^Version 1\b/u;
   await userEvent.click(
     rows.queryByRole("link", { name }) ?? rows.getByRole("button", { name }),
   );
@@ -260,7 +260,7 @@ export const RestoreWithDeletedLatest: Story = {
       userEvent,
     );
     await expect(
-      within(versions).getByRole("button", { name: /^File v2\b/u }),
+      within(versions).getByRole("button", { name: /^Version 2\b/u }),
     ).toHaveTextContent("Now");
     await userEvent.click(
       within(versions).getByRole("button", { name: /^Compare$/u }),
@@ -269,7 +269,7 @@ export const RestoreWithDeletedLatest: Story = {
       name: "Versions",
     });
     await userEvent.click(
-      within(comparison).getByRole("button", { name: /^File v2\b/u }),
+      within(comparison).getByRole("button", { name: /^Version 2\b/u }),
     );
     await waitFor(() => expect(comparison).not.toBeInTheDocument());
     const reopened = await openFileSection(
@@ -279,7 +279,7 @@ export const RestoreWithDeletedLatest: Story = {
     );
     await userEvent.click(
       within(reopened).getByRole("button", {
-        name: "Use this version again, v2",
+        name: "Use this version again, version 2",
       }),
     );
     const dialog = within(canvasElement.ownerDocument.body).getByRole(
@@ -291,7 +291,7 @@ export const RestoreWithDeletedLatest: Story = {
     );
     await expect(
       await openFileSection(canvas.getByRole("article"), "Details", userEvent),
-    ).toHaveTextContent(/Restored by .+ from v2/u);
+    ).toHaveTextContent(/Restored by .+ from version 2/u);
   },
 };
 export const RefusedRestore: Story = {
@@ -308,7 +308,7 @@ export const RefusedRestore: Story = {
     } else {
       await userEvent.click(
         within(versions).getByRole("button", {
-          name: "Use this version again, v1",
+          name: "Use this version again, version 1",
         }),
       );
     }
@@ -497,7 +497,7 @@ export const RestoreTheOlderCopy: Story = {
         "Details",
         userEvent,
       ),
-    ).toHaveTextContent(/Restored by .+ from v1/u);
+    ).toHaveTextContent(/Restored by .+ from version 1/u);
   },
 };
 
@@ -690,7 +690,7 @@ export const AcceptedRestoreSurvivesRecordChange: Story = {
     ).toBeVisible();
     await expect(
       canvas.getByRole("article", { name: other.title }),
-    ).not.toHaveTextContent(/Restored by .+ from v1/u);
+    ).not.toHaveTextContent(/Restored by .+ from version 1/u);
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the restored version" }),
     );
@@ -699,7 +699,7 @@ export const AcceptedRestoreSurvivesRecordChange: Story = {
     });
     await expect(
       await openFileSection(original, "Details", userEvent),
-    ).toHaveTextContent(/Restored by .+ from v1/u);
+    ).toHaveTextContent(/Restored by .+ from version 1/u);
     await expect(
       canvas.getByLabelText("File action deliveries"),
     ).toHaveTextContent(/^1$/);
@@ -869,7 +869,7 @@ export const DetailsPanel: Story = {
       "Details",
       userEvent,
     );
-    await expect(panel).toHaveTextContent(/Restored by .+ from v1/u);
+    await expect(panel).toHaveTextContent(/Restored by .+ from version 1/u);
   },
 };
 export const OneVersionOnly: Story = {

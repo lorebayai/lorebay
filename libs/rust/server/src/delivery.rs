@@ -16,9 +16,9 @@ use lorebay_core::{
     SessionDelivery, SpaceAccessError, SpaceError, TargetKind, TaskAccessError, TaskError,
     TenantError, deliver_session,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, server_internal, server_timeout,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, internal_problem, record_server_error,
+    server_internal,
 };
 use lorebay_messages::message;
 use lorebay_problem::Problem;
@@ -204,9 +204,12 @@ async fn maybe_attach_delivery(
     };
     let (mut parts, body) = response.into_parts();
     let limit = usize::try_from(exact_len).unwrap_or(usize::MAX);
-    let Ok(bytes) = to_bytes(body, limit).await else {
-        tracing::error!("session delivery response buffering failed");
-        return problem_response(server_internal(), None);
+    let bytes = match to_bytes(body, limit).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            record_server_error("session delivery response buffering", error);
+            return problem_response(server_internal(), None);
+        }
     };
     if bytes.is_empty() {
         return Response::from_parts(parts, Body::from(bytes));
@@ -431,13 +434,7 @@ fn map_task_error(error: TaskError) -> Problem {
 }
 
 fn map_internal_error(error: &(dyn StdError + 'static), operation: &'static str) -> Problem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal()
-    }
+    internal_problem(error, operation)
 }
 
 fn not_found_problem() -> Problem {

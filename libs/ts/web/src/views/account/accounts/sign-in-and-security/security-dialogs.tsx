@@ -204,7 +204,7 @@ export function AuthenticatorSetupView({
       size="page-action"
       variant="primary"
       loading={busy}
-      disabled={!controls && !ready}
+      disabled={(!controls && !ready) || feedback?.status === "locked"}
     >
       {t(
         recovery
@@ -498,10 +498,13 @@ function ManageCodes({
           onEdit={setCode}
         />
       }
-      reasonFilled={code.trim().length > 0 && verification?.status !== "locked"}
+      reasonFilled={code.trim().length > 0}
       keepOnOutsidePress={code.length > 0}
       confirmLoading={verification?.status === "verifying"}
-      confirmDisabled={verification?.status === "verifying"}
+      confirmDisabled={
+        verification?.status === "verifying" ||
+        verification?.status === "locked"
+      }
       blockedLabel={t("web.account.security.code.enter")}
       tone="danger"
       cancelLabel={t(

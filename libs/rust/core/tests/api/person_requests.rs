@@ -489,6 +489,7 @@ mod member_changes;
 mod declined_duplicates;
 
 #[expect(
+    clippy::panic,
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]

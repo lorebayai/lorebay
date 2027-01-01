@@ -124,6 +124,7 @@ interface TaskStoryProps {
   draftAddress?: string;
   adding?: TaskFileAdding;
   emptyFiles?: boolean;
+  files?: TaskPageViewProps["files"];
 }
 
 const responseDelay = 10_000;
@@ -349,11 +350,12 @@ export function TaskStory({
   draftAddress,
   adding,
   emptyFiles,
+  files,
 }: TaskStoryProps) {
   return (
     <TaskScenario
       key={`${state}-${String(phone)}`}
-      {...{ state, phone, draftAddress, adding, emptyFiles }}
+      {...{ state, phone, draftAddress, adding, emptyFiles, files }}
     />
   );
 }
@@ -364,6 +366,7 @@ function TaskScenario({
   draftAddress,
   adding,
   emptyFiles,
+  files,
 }: TaskStoryProps) {
   const viewportPhone = useViewportPhone();
   const phone = forcedPhone ?? viewportPhone;
@@ -409,6 +412,7 @@ function TaskScenario({
           draftAddress,
           adding,
           emptyFiles,
+          files,
         }}
         onCloseFocus={() => {
           setFocusedOpen(false);
@@ -667,11 +671,13 @@ function TaskState({
   record,
   adding,
   emptyFiles,
+  files,
 }: {
   state: string;
   draftAddress?: string;
   adding?: TaskFileAdding;
   emptyFiles?: boolean;
+  files?: TaskPageViewProps["files"];
   phone: boolean;
 
   started: readonly string[];
@@ -1269,7 +1275,7 @@ function TaskState({
           />
         ) : undefined
       }
-      files={emptyFiles ? [] : taskFiles}
+      files={emptyFiles ? [] : (files ?? taskFiles)}
       adding={adding}
       taskId={scene.id}
       taskKey={scene.key}

@@ -234,7 +234,10 @@ function Example({
                 />
               </AppShellBleed>
             )}
-            <div className={styles.hero}>
+            <div
+              className={styles.hero}
+              data-space-tab-heading={isScope ? "" : undefined}
+            >
               <h1>
                 {area === "home"
                   ? "Hello, Elena"

@@ -762,7 +762,6 @@ pub(super) fn request_facts() -> Result<RequestFacts> {
         .blocking_since(None)
         .waiting_since(AT.parse::<DateTime<Utc>>()?)
         .link(Url::parse("https://lorebay.example.com/team/r/k3x9")?)
-        .has_chat(false)
         .passed_from(None)
         .build())
 }

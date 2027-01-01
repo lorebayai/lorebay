@@ -55,6 +55,29 @@ async fn create_agent_file_indexes(manager: &SchemaManager<'_>) -> Result<(), Db
             .create_index(index(name, SpaceAgentFile::Table, columns))
             .await?;
     }
+    manager
+        .create_index(
+            Index::create()
+                .name("space_agent_file_task_id_file_name_key")
+                .table(SpaceAgentFile::Table)
+                .unique()
+                .col(SpaceAgentFile::TaskId)
+                .col(SpaceAgentFile::FileName)
+                .and_where(Expr::col(SpaceAgentFile::Capture).eq(false))
+                .to_owned(),
+        )
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_agent_file_link_capture_version_id_key")
+                .table(SpaceAgentFile::Table)
+                .unique()
+                .col(SpaceAgentFile::LinkCaptureVersionId)
+                .and_where(Expr::col(SpaceAgentFile::LinkCaptureVersionId).is_not_null())
+                .to_owned(),
+        )
+        .await?;
     Ok(())
 }
 
@@ -182,18 +205,12 @@ fn agent_file() -> TableCreateStatement {
         .col(big_integer(SpaceAgentFile::Number))
         .col(text_uniq(SpaceAgentFile::LinkToken))
         .col(text_null(SpaceAgentFile::FileName))
+        .col(boolean(SpaceAgentFile::Capture).default(false))
         .col(text_null(SpaceAgentFile::Summary))
         .col(text_null(SpaceAgentFile::Role))
         .col(big_integer_null(SpaceAgentFile::LatestVersion))
         .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::CompletedAt))
-        .index(
-            Index::create()
-                .name("space_agent_file_task_id_file_name_key")
-                .unique()
-                .col(SpaceAgentFile::TaskId)
-                .col(SpaceAgentFile::FileName),
-        )
         .to_owned();
     agent_file_keys(&mut table);
     file_checks(&mut table);
@@ -540,7 +557,9 @@ fn link_columns(table: &mut TableCreateStatement) {
         ))
         .col(timestamp_with_time_zone_null(SpaceAgentFile::LinkStatusAt))
         .col(text_null(SpaceAgentFile::LinkAudience))
-        .col(json_binary_null(SpaceAgentFile::LinkAudiencePeople));
+        .col(json_binary_null(SpaceAgentFile::LinkAudiencePeople))
+        .col(uuid_null(SpaceAgentFile::LinkCaptureVersionId))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::LinkCaptureAt));
     link_checks(table);
     latest_version_check(table);
 }
@@ -567,6 +586,20 @@ fn link_checks(table: &mut TableCreateStatement) {
                 .eq(Expr::col(SpaceAgentFile::LinkAudiencePeople).is_not_null()),
         ))
         .check((
+            "space_agent_file_link_capture_check",
+            Expr::col(SpaceAgentFile::LinkCaptureVersionId)
+                .is_null()
+                .eq(Expr::col(SpaceAgentFile::LinkCaptureAt).is_null()),
+        ))
+        .check((
+            "space_agent_file_capture_check",
+            Expr::col(SpaceAgentFile::Capture)
+                .eq(false)
+                .or(Expr::col(SpaceAgentFile::TaskId)
+                    .is_not_null()
+                    .and(Expr::col(SpaceAgentFile::LinkAddress).is_null())),
+        ))
+        .check((
             "space_agent_file_kind_check",
             Expr::col(SpaceAgentFile::LinkAddress)
                 .is_null()
@@ -580,6 +613,8 @@ fn link_checks(table: &mut TableCreateStatement) {
                 .and(Expr::col(SpaceAgentFile::LinkStatusAt).is_null())
                 .and(Expr::col(SpaceAgentFile::LinkAudience).is_null())
                 .and(Expr::col(SpaceAgentFile::LinkAudiencePeople).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkCaptureVersionId).is_null())
+                .and(Expr::col(SpaceAgentFile::LinkCaptureAt).is_null())
                 .or(Expr::col(SpaceAgentFile::LinkAddress)
                     .is_not_null()
                     .and(Expr::col(SpaceAgentFile::FileName).is_null())

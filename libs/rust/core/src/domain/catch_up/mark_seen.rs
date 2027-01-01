@@ -1,6 +1,7 @@
 use std::cmp::max;
 use std::collections::{BTreeSet, HashSet};
 use std::slice::from_ref;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
@@ -26,6 +27,7 @@ use super::feed_query::{
     first_permitted_change, readable_changes,
 };
 use super::grouping::LIVE_INSTANCE;
+use super::mutes::ActiveMutes;
 use super::seen_reads::{
     ChangeCursor, OPERATION as READ_OPERATION, Reader, RecentChange, SeenMutes, require_seen_state,
 };
@@ -399,6 +401,8 @@ impl Marker<'_> {
             person: self.person,
             spaces: from_ref(&space),
             filters: &filters,
+            mutes: None,
+            muted_source: None,
         };
         let (rows, next) = reader
             .unseen_page(
@@ -444,9 +448,14 @@ impl Marker<'_> {
         }
         let access = self.access(write.handle()).await?;
         let filters = &sealed.token.filters;
-        let Some(space) = self.readable_space(&access, (id, joined), filters).await? else {
+        let Some(mut space) = self.readable_space(&access, (id, joined), filters).await? else {
             return self.unavailable_space();
         };
+        if sealed.token.mutes == SeenMutes::Apply {
+            space.mutes = ActiveMutes::load(access.tx, self.caller, access.tenant, true)
+                .await?
+                .map(Arc::new);
+        }
         let (condition, task) = sealed.selection(&access, mark, &space).await?;
         let reader = Reader {
             access,
@@ -454,6 +463,8 @@ impl Marker<'_> {
             person: self.person,
             spaces: from_ref(&space),
             filters,
+            mutes: space.mutes.clone(),
+            muted_source: None,
         };
         let (rows, _) = reader
             .unseen_page(

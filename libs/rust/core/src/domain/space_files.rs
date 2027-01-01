@@ -501,26 +501,30 @@ pub(super) async fn space_file_at(
         .ok_or(AgentFileError::NotFound)
 }
 
-pub(super) async fn file_detail(
+pub(super) async fn file_detail_with_capture(
     state: &LibraryState,
     tx: &DatabaseTransaction,
     caller: &Caller,
     file: space_agent_file::Model,
     version: Option<&space_agent_file_version::Model>,
-) -> Result<AgentFileDetail, AgentFileError> {
+) -> Result<(AgentFileDetail, Option<space_agent_file_version::Model>), AgentFileError> {
     let identity = space_identity(
         OperationHandle::Read(tx, &state.settings().catalogs),
         &file.space_id.to_string(),
     )
     .await?;
     if let Some(goal_id) = file.goal_id {
-        return check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await;
+        let detail =
+            check_file_detail(state, tx, caller, (file, version, identity, goal_id)).await?;
+        return Ok((detail, None));
     }
     if file.knowledge_id.is_some() {
         let (attachment, people) =
             super::knowledge_files::load_knowledge_attachment(tx, caller, &file, version).await?;
-        return attached_file_detail((state, tx), (file, version, identity), (attachment, people))
-            .await;
+        let detail =
+            attached_file_detail((state, tx), (file, version, identity), (attachment, people))
+                .await?;
+        return Ok((detail, None));
     }
     let task_id = file.task_id.ok_or(AgentFileError::NotFound)?;
     let task = TaskRepository::builder()
@@ -548,15 +552,19 @@ pub(super) async fn file_detail(
     )?;
     turned_down.mark(id, &mut summary.file);
     reports.mark(id, &mut summary.file);
+    let capture_version = reports.capture_version(id).cloned();
     summary.file.agent_mark = mark;
     mark_former(&mut summary.file, &former);
-    Ok(AgentFileDetail {
-        file: summary,
-        space: identity,
-        task: Some(FileTaskIdentity::from_model(task, state.settings())),
-        attached_to: None,
-        versions,
-    })
+    Ok((
+        AgentFileDetail {
+            file: summary,
+            space: identity,
+            task: Some(FileTaskIdentity::from_model(task, state.settings())),
+            attached_to: None,
+            versions,
+        },
+        capture_version,
+    ))
 }
 
 async fn check_file_detail(

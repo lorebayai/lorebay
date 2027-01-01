@@ -219,6 +219,7 @@
     "suggestToName": "Suggest to <v>{name}</v>",
     "suggestAgain": "Suggest again",
     "close": "Close",
+    "cancel": "Cancel",
     "done": "Done",
     "field": "Your suggestion",
     "placeholder": "Tell \u2068{agent}\u2069 what to do about this",
