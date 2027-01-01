@@ -477,10 +477,10 @@ function draftFromEntry(entry: KnowledgeEntry, folderLabel: string): Draft {
   };
 }
 
-type VersionRead =
+export type VersionRead =
   { status: "ok"; value: KnowledgeEntry } | { status: "erased" };
 
-async function readVersionSafely(
+export async function readVersionSafely(
   scope: SpaceScope,
   entryPath: string,
   version: number,

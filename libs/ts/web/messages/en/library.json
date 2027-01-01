@@ -84,6 +84,7 @@
     "markedPartlySummary": "{marked, plural, one {Marked 1 entry up to date} other {Marked # entries up to date}} · {refused, plural, one {1 refused} other {# refused}}. {details}",
     "fixLinks": "Edit the links",
     "links": "Links",
+    "usedByTasks": "Used by {count, plural, one {1 task} other {{formatted} tasks}}",
     "markUpToDate": "Still right"
   },
   "folderPane": {
@@ -221,6 +222,10 @@
     "keepEntry": "Keep entry",
     "removeTitle": "Remove this entry?",
     "discardTitle": "Discard unsaved changes?",
+    "replaceDraftTitle": "Replace saved new entry?",
+    "replaceDraftDescription": "{hasTitle, select, yes {A draft named “{title}” is saved in this tab. Keeping this text as a new entry replaces it.} other {Another new entry draft is saved in this tab. Keeping this text as a new entry replaces it.}}",
+    "replaceDraftVerb": "Replace draft",
+    "keepSavedDraft": "Keep saved draft",
     "removeDescription": "{count, plural, =0 {} one {{hasAuthors, select, yes {{count} change by {authors} is waiting and will end. } other {{count} change is waiting and will end. }}} other {{hasAuthors, select, yes {{count} changes by {authors} are waiting and will end. } other {{count} changes are waiting and will end. }}}}The entry leaves Knowledge. Its History stays at this address.",
     "discardDescription": "Your edits have not been saved.",
     "removeVerb": "Remove",

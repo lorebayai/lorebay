@@ -103,6 +103,7 @@ export interface EntryVersion {
 export type EntryDialog =
   | "publish"
   | "discard"
+  | "replace-new-draft"
   | "remove"
   | "restore"
   | "erase"
@@ -897,6 +898,7 @@ export function EditorWaitingBand({
   hue,
   phone,
   actor,
+  count = 1,
   label,
   onReview,
 }: {
@@ -908,6 +910,7 @@ export function EditorWaitingBand({
     harness?: string;
     type?: "agent" | "person";
   };
+  count?: number;
   label: string;
   onReview: () => void;
 }) {
@@ -933,7 +936,7 @@ export function EditorWaitingBand({
               actor: actor.bareName ?? actor.name,
               name: (chunks) => <bdi>{chunks}</bdi>,
             })
-          : t("web.library.reading.changeWaitingCount", { count: 1 })}
+          : t("web.library.reading.changeWaitingCount", { count })}
       </p>
       <Button
         variant="secondary"
@@ -1059,6 +1062,7 @@ export function EntryEditorPage({
       hasSavedDraft={hasSavedDraft}
       onDeleteDraft={onDeleteDraft}
       waitingBand={waitingBand}
+      folderHue={hue}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -1279,6 +1283,7 @@ export type EntryConfirmationProps = SceneNavigation & {
   };
   waitingChanges?: number;
   waitingAuthors?: readonly string[];
+  replaceDraftTitle?: string;
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1332,6 +1337,7 @@ export function EntryConfirmation({
   publish,
   waitingChanges = 0,
   waitingAuthors = [],
+  replaceDraftTitle,
   spaceName,
   creating = false,
   entryLinks,
@@ -1400,6 +1406,7 @@ export function EntryConfirmation({
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
+      dialog === "replace-new-draft" ||
       erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
@@ -1552,6 +1559,27 @@ export function EntryConfirmation({
       >
         <OutcomeLine outcome={outcome} />
       </ConfirmDialog>
+    );
+  }
+  if (dialog === "replace-new-draft") {
+    return (
+      <ConfirmDialog
+        open
+        {...presence}
+        presentation={presentation}
+        onOpenChange={close}
+        title={t("web.library.confirm.replaceDraftTitle")}
+        description={t("web.library.confirm.replaceDraftDescription", {
+          hasTitle: replaceDraftTitle ? "yes" : "no",
+          title: replaceDraftTitle ?? "",
+        })}
+        confirmLabel={t("web.library.confirm.replaceDraftVerb")}
+        cancelLabel={t("web.library.confirm.keepSavedDraft")}
+        tone="danger"
+        onConfirm={() => {
+          confirm();
+        }}
+      />
     );
   }
   if (dialog === "remove" || dialog === "discard") {

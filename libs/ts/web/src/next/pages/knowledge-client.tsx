@@ -108,6 +108,7 @@ import {
 } from "../layouts/moved-address";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import {
+  attachmentKey,
   customFolderPathSegments,
   draftChanges,
   ontoSavedFiles,
@@ -179,6 +180,7 @@ import {
 } from "../../shell/kept-draft";
 import {
   approveProposalAction,
+  checkDraftVersionAction,
   declineProposalAction,
   dismissProposalAction,
   eraseEntryAction,
@@ -194,6 +196,7 @@ import {
   reviewDateKnowledgeAction,
   upToDateKnowledgeAction,
   writeEntryAction,
+  type DraftVersionCheck,
   type KnowledgeActionAnswer,
   type KnowledgeConflict,
   type LandedEntry,
@@ -273,27 +276,102 @@ const emptyDraft: Draft = {
 };
 
 type KeptEntryDraft = {
-  name: string;
-  summary: string;
-  body: string;
-  folder: string;
+  name?: string;
+  summary?: string;
+  body?: string;
+  folder?: string;
   folderPath?: string[];
-  rule: boolean;
+  rule?: boolean;
   reviewBy?: string;
+  removedFileKeys?: string[];
   baseVersion: number;
 };
 
-function toKeptEntryDraft(draft: Draft, baseVersion: number): KeptEntryDraft {
+function toKeptEntryDraft(
+  draft: Draft,
+  base: Draft,
+  baseVersion: number,
+  creating: boolean,
+): KeptEntryDraft {
+  const folderDiffers =
+    draft.folder !== base.folder ||
+    !sameFolderPaths(draft.folderPath, base.folderPath);
+  const keepFolder =
+    folderDiffers || (creating && Boolean(draft.folder.trim()));
+  const currentKeys = new Set((draft.attachments ?? []).map(attachmentKey));
+  const removedFileKeys = (base.attachments ?? [])
+    .map(attachmentKey)
+    .filter((key) => !currentKeys.has(key));
   return {
-    name: draft.name,
-    summary: draft.summary,
-    body: draft.body,
-    folder: draft.folder,
-    ...(draft.folderPath ? { folderPath: [...draft.folderPath] } : {}),
-    rule: Boolean(draft.rule),
-    ...(draft.reviewBy !== undefined ? { reviewBy: draft.reviewBy } : {}),
+    ...(draft.name.trim() !== base.name.trim() ? { name: draft.name } : {}),
+    ...(draft.summary.trim() !== base.summary.trim()
+      ? { summary: draft.summary }
+      : {}),
+    ...(draft.body !== base.body ? { body: draft.body } : {}),
+    ...(keepFolder
+      ? {
+          folder: draft.folder,
+          ...(draft.folderPath ? { folderPath: [...draft.folderPath] } : {}),
+        }
+      : {}),
+    ...(Boolean(draft.rule) !== Boolean(base.rule)
+      ? { rule: Boolean(draft.rule) }
+      : {}),
+    ...(draft.reviewBy !== base.reviewBy && draft.reviewBy !== undefined
+      ? { reviewBy: draft.reviewBy }
+      : {}),
+    ...(removedFileKeys.length > 0 ? { removedFileKeys } : {}),
     baseVersion,
   };
+}
+
+function applyKeptEntryDraft(base: Draft, stored: KeptEntryDraft): Draft {
+  const removedSet = new Set(stored.removedFileKeys ?? []);
+  const attachments =
+    removedSet.size > 0 && base.attachments
+      ? base.attachments.filter((file) => !removedSet.has(attachmentKey(file)))
+      : base.attachments;
+  return {
+    ...base,
+    ...(stored.name !== undefined ? { name: stored.name } : {}),
+    ...(stored.summary !== undefined ? { summary: stored.summary } : {}),
+    ...(stored.body !== undefined ? { body: stored.body } : {}),
+    ...(stored.folder !== undefined
+      ? { folder: stored.folder, folderPath: stored.folderPath }
+      : {}),
+    ...(stored.rule !== undefined ? { rule: stored.rule } : {}),
+    ...(stored.reviewBy !== undefined ? { reviewBy: stored.reviewBy } : {}),
+    attachments,
+  };
+}
+
+function keptFromSession(session: EditorSession): KeptEntryDraft | undefined {
+  if (session.proposal) return undefined;
+  if (session.draft.attachmentFile !== undefined) return undefined;
+  if (!hasDraftChanges(session.draft, session.base)) return undefined;
+  return toKeptEntryDraft(
+    session.draft,
+    session.base,
+    session.version,
+    session.creating,
+  );
+}
+
+function sameKeptDraft(a: KeptEntryDraft, b: KeptEntryDraft): boolean {
+  return (
+    a.baseVersion === b.baseVersion &&
+    a.name === b.name &&
+    a.summary === b.summary &&
+    a.body === b.body &&
+    a.folder === b.folder &&
+    sameFolderPaths(a.folderPath, b.folderPath) &&
+    a.rule === b.rule &&
+    a.reviewBy === b.reviewBy &&
+    (a.removedFileKeys?.length ?? 0) === (b.removedFileKeys?.length ?? 0) &&
+    (a.removedFileKeys ?? []).every(
+      (key, index) => key === b.removedFileKeys?.[index],
+    )
+  );
 }
 
 type EditorSession = {
@@ -958,35 +1036,90 @@ function KnowledgeWorkspace({
   }, [attachmentOffline]);
   const keptOwner = useContext(KeptDraftOwner);
   const forgetKeptDraft = useForgetKeptDraft();
-  const isPersistedDraftKind = editor !== undefined && !editor.proposal;
+  const [baseChecks, setBaseChecks] = useState<
+    Readonly<Record<string, DraftVersionCheck>>
+  >({});
+  const baseCheckStartedRef = useRef(new Set<string>());
+  const baseCheckKey = (entryId: string, version: number) =>
+    `${entryId}:${String(version)}`;
+  const newDraftKey = `knowledge:${scene.spaceId}:new`;
   const entryDraftKey = currentEntry
     ? `knowledge:${scene.spaceId}:entry:${currentEntry.id}`
     : undefined;
+  const [savedEntryDraft, setSavedEntryDraft, , entryDraftSaved] = useKeptDraft<
+    KeptEntryDraft | undefined
+  >(entryDraftKey, "draft", undefined);
+  const [savedNewDraft, setSavedNewDraft, , newDraftSaved] = useKeptDraft<
+    KeptEntryDraft | undefined
+  >(newDraftKey, "draft", undefined);
+  const isPersistedDraftKind = editor !== undefined && !editor.proposal;
+  const editingCurrentEntry =
+    isPersistedDraftKind &&
+    !editor.creating &&
+    editor.recordId === currentEntry?.id;
   const activeDraftKey = isPersistedDraftKind
     ? editor.creating
-      ? `knowledge:${scene.spaceId}:new`
+      ? newDraftKey
       : `knowledge:${scene.spaceId}:entry:${editor.recordId}`
     : undefined;
-  const [savedEntryDraft] = useKeptDraft<KeptEntryDraft | undefined>(
-    entryDraftKey,
-    "draft",
-    undefined,
-  );
-  const [, setKeptDraft, , keptDraftSaved] = useKeptDraft<
-    KeptEntryDraft | undefined
-  >(activeDraftKey, "draft", undefined);
+  const expectedKept = isPersistedDraftKind
+    ? keptFromSession(editor)
+    : undefined;
+  const storedKept = isPersistedDraftKind
+    ? editor.creating
+      ? savedNewDraft
+      : editingCurrentEntry
+        ? savedEntryDraft
+        : undefined
+    : undefined;
+  const activeDraftSaved = isPersistedDraftKind
+    ? editor.creating
+      ? newDraftSaved
+      : editingCurrentEntry
+        ? entryDraftSaved
+        : false
+    : false;
   const draftDirty =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   const draftSaved =
     isPersistedDraftKind &&
     draftDirty &&
-    keptDraftSaved &&
-    editor.draft.attachmentFile === undefined;
+    activeDraftSaved &&
+    expectedKept !== undefined &&
+    storedKept !== undefined &&
+    sameKeptDraft(expectedKept, storedKept);
   const unsaved =
     draftDirty &&
     (Boolean(editor.proposal) ||
       editor.draft.attachmentFile !== undefined ||
       !draftSaved);
+  function writeDraftFor(
+    session: EditorSession,
+    next: KeptEntryDraft | undefined,
+  ) {
+    if (session.proposal) return;
+    if (session.creating) {
+      setSavedNewDraft(next);
+      if (next === undefined) forgetKeptDraft(newDraftKey);
+    } else if (session.recordId === currentEntry?.id && entryDraftKey) {
+      setSavedEntryDraft(next);
+      if (next === undefined) forgetKeptDraft(entryDraftKey);
+    } else if (next === undefined) {
+      forgetKeptDraft(`knowledge:${scene.spaceId}:entry:${session.recordId}`);
+    }
+  }
+  function syncDraftFor(session: EditorSession) {
+    writeDraftFor(session, keptFromSession(session));
+  }
+  function clearDraftFor(creating: boolean, recordId: string) {
+    if (creating) {
+      setSavedNewDraft(undefined);
+      forgetKeptDraft(newDraftKey);
+    } else {
+      if (recordId === currentEntry?.id) setSavedEntryDraft(undefined);
+      forgetKeptDraft(`knowledge:${scene.spaceId}:entry:${recordId}`);
+    }
+  }
   const skipUnloadRef = useRef(false);
   const leaveGuardReleaseRef = useRef<(() => void) | undefined>(undefined);
   function releaseLeaveGuard() {
@@ -1249,6 +1382,83 @@ function KnowledgeWorkspace({
     );
   }
 
+  function toDraftFromServerBase(
+    base: Extract<DraftVersionCheck, { status: "ok" }>["base"],
+  ): Draft {
+    return {
+      path: base.path,
+      folder: folderLabel(resolved.root, base.folderPath, rootName),
+      folderPath: [...base.folderPath],
+      name: base.name,
+      summary: base.summary,
+      body: base.body,
+      rule: base.rule,
+      attachments: base.attachments,
+    };
+  }
+
+  const savedDraftEntryId =
+    resolved.mode === "entry" ? resolved.entry.id : undefined;
+  const savedDraftLiveVersion =
+    resolved.mode === "entry" ? (resolved.version ?? 1) : undefined;
+  const savedDraftBaseVersion =
+    resolved.mode === "entry" &&
+    savedEntryDraft &&
+    !draftGoneFromEntry(resolved, savedEntryDraft)
+      ? savedEntryDraft.baseVersion
+      : undefined;
+  const savedDraftCheckKey =
+    savedDraftEntryId !== undefined &&
+    savedDraftLiveVersion !== undefined &&
+    savedDraftBaseVersion !== undefined &&
+    savedDraftBaseVersion !== savedDraftLiveVersion
+      ? baseCheckKey(savedDraftEntryId, savedDraftBaseVersion)
+      : undefined;
+  const savedDraftBaseCheck = savedDraftCheckKey
+    ? baseChecks[savedDraftCheckKey]
+    : undefined;
+
+  useEffect(() => {
+    if (
+      !savedDraftCheckKey ||
+      !savedDraftEntryId ||
+      savedDraftBaseVersion === undefined ||
+      baseCheckStartedRef.current.has(savedDraftCheckKey)
+    )
+      return;
+    baseCheckStartedRef.current.add(savedDraftCheckKey);
+    let cancelled = false;
+    void checkDraftVersionAction({
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
+      entry: savedDraftEntryId,
+      version: savedDraftBaseVersion,
+    }).then((result) => {
+      if (cancelled) return;
+      setBaseChecks((current) => ({
+        ...current,
+        [savedDraftCheckKey]: result,
+      }));
+      if (result.status === "erased") {
+        setSavedEntryDraft(undefined);
+        forgetKeptDraft(
+          `knowledge:${scene.spaceId}:entry:${savedDraftEntryId}`,
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    forgetKeptDraft,
+    savedDraftCheckKey,
+    savedDraftEntryId,
+    savedDraftBaseVersion,
+    scene.namespaceId,
+    scene.spaceId,
+    setSavedEntryDraft,
+  ]);
+
   function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
@@ -1262,10 +1472,8 @@ function KnowledgeWorkspace({
       body: "",
       rule: false,
     };
-    const stored = namesFolder
-      ? undefined
-      : (readKeptDraft(keptOwner, `knowledge:${scene.spaceId}:new`, "draft") as
-          KeptEntryDraft | undefined);
+    const stored = readKeptDraft(keptOwner, newDraftKey, "draft") as
+      KeptEntryDraft | undefined;
     setDialog(undefined);
     setEditor({
       creating: true,
@@ -1273,7 +1481,43 @@ function KnowledgeWorkspace({
       recordId: "new",
       version: 1,
       base,
-      draft: stored ? { ...base, ...stored } : base,
+      draft: stored ? applyKeptEntryDraft(base, stored) : base,
+    });
+  }
+
+  function finishOpenEditEditor(
+    entry: Extract<typeof resolved, { mode: "entry" }>,
+    stored: KeptEntryDraft | undefined,
+    check: DraftVersionCheck | undefined,
+  ) {
+    const livePath = [...entry.path, entry.entry.slug ?? entry.entry.id].join(
+      "/",
+    );
+    const liveBase: Draft = {
+      path: livePath,
+      folder: folderLabel(entry.root, entry.path, rootName),
+      folderPath: [...entry.path],
+      name: entry.entry.name,
+      summary: entry.entry.summary,
+      body: entry.entry.body,
+      rule: Boolean(entry.entry.rule),
+      attachments: entry.entry.attachments,
+    };
+    const usable = stored && check?.status !== "erased" ? stored : undefined;
+    if (stored && !usable) clearDraftFor(false, entry.entry.id);
+    const base =
+      usable && check?.status === "ok"
+        ? toDraftFromServerBase(check.base)
+        : liveBase;
+    setDialog(undefined);
+    // Keep stored.baseVersion and its original server base so submission sends only user edits.
+    setEditor({
+      creating: false,
+      recordId: entry.entry.id,
+      recordKey: entry.key,
+      version: usable?.baseVersion ?? entry.version ?? 1,
+      base,
+      draft: usable ? applyKeptEntryDraft(base, usable) : liveBase,
     });
   }
 
@@ -1288,33 +1532,35 @@ function KnowledgeWorkspace({
     const entryKey = `knowledge:${scene.spaceId}:entry:${resolved.entry.id}`;
     const stored = readKeptDraft(keptOwner, entryKey, "draft") as
       KeptEntryDraft | undefined;
-    const usable =
-      stored && !draftGoneFromEntry(resolved, stored) ? stored : undefined;
-    if (stored && !usable) forgetKeptDraft(entryKey);
-    const livePath = [
-      ...resolved.path,
-      resolved.entry.slug ?? resolved.entry.id,
-    ].join("/");
-    const liveBase: Draft = {
-      path: livePath,
-      folder: folderLabel(resolved.root, resolved.path, rootName),
-      folderPath: [...resolved.path],
-      name: resolved.entry.name,
-      summary: resolved.entry.summary,
-      body: resolved.entry.body,
-      rule: Boolean(resolved.entry.rule),
-      attachments: resolved.entry.attachments,
-    };
-    setDialog(undefined);
-    // Keep stored.baseVersion without fabricating a local conflict so submission runs server merge first.
-    setEditor({
-      creating: false,
-      recordId: resolved.entry.id,
-      recordKey: resolved.key,
-      version: usable?.baseVersion ?? resolved.version ?? 1,
-      base: liveBase,
-      draft: usable ? { ...liveBase, ...usable } : liveBase,
-    });
+    if (stored && draftGoneFromEntry(resolved, stored)) {
+      clearDraftFor(false, resolved.entry.id);
+      finishOpenEditEditor(resolved, undefined, undefined);
+      return;
+    }
+    const liveVersion = resolved.version ?? 1;
+    if (stored && stored.baseVersion !== liveVersion) {
+      const checkKey = baseCheckKey(resolved.entry.id, stored.baseVersion);
+      const cached = baseChecks[checkKey];
+      if (cached) {
+        finishOpenEditEditor(resolved, stored, cached);
+        return;
+      }
+      if (!baseCheckStartedRef.current.has(checkKey)) {
+        baseCheckStartedRef.current.add(checkKey);
+        const snapshot = resolved;
+        void checkDraftVersionAction({
+          namespace: scene.namespaceId,
+          space: scene.spaceId,
+          entry: snapshot.entry.id,
+          version: stored.baseVersion,
+        }).then((result) => {
+          setBaseChecks((current) => ({ ...current, [checkKey]: result }));
+          finishOpenEditEditor(snapshot, stored, result);
+        });
+      }
+      return;
+    }
+    finishOpenEditEditor(resolved, stored, undefined);
   }
 
   const signInHref = (href?: string) =>
@@ -1370,6 +1616,7 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
+    if (savedDraftCheckKey && !savedDraftBaseCheck) return;
     autoEditedRef.current = true;
     openEditRef.current();
     const url = new URL(window.location.href);
@@ -1381,7 +1628,14 @@ function KnowledgeWorkspace({
         url.pathname + url.search + url.hash,
       );
     }
-  }, [canEditHere, editor, resolved, startEditing]);
+  }, [
+    canEditHere,
+    editor,
+    resolved,
+    savedDraftBaseCheck,
+    savedDraftCheckKey,
+    startEditing,
+  ]);
 
   function idempotencyKeyFor(marker: string, part = "key"): string {
     if (attemptRef.current?.marker !== marker) {
@@ -1639,7 +1893,7 @@ function KnowledgeWorkspace({
       dirty &&
       (Boolean(editor.proposal) ||
         editor.draft.attachmentFile !== undefined ||
-        !keptDraftSaved)
+        !draftSaved)
     ) {
       setDialog("discard");
       return;
@@ -2497,6 +2751,7 @@ function KnowledgeWorkspace({
     dialog &&
     ((isErasing && eraseTarget) ||
       dialog === "discard" ||
+      dialog === "replace-new-draft" ||
       ((editor ||
         dialog === "restore" ||
         (dialog === "remove" && removeTarget)) &&
@@ -2544,7 +2799,14 @@ function KnowledgeWorkspace({
         entryRemoved={Boolean(currentEntry?.removed)}
         waitingChanges={waitingChanges?.count}
         waitingAuthors={waitingChanges?.authors}
-        disabled={isErasing ? false : !canWrite && dialog !== "discard"}
+        replaceDraftTitle={savedNewDraft?.name?.trim() || undefined}
+        disabled={
+          isErasing
+            ? false
+            : !canWrite &&
+              dialog !== "discard" &&
+              dialog !== "replace-new-draft"
+        }
         spaceName={spaceName}
         creating={editor?.creating}
         entryLinks={entryLinks}
@@ -2641,8 +2903,17 @@ function KnowledgeWorkspace({
           }
         }}
         onConfirm={async () => {
+          if (dialog === "replace-new-draft") {
+            applyKeepAsNew();
+            setDialog(undefined);
+            return undefined;
+          }
           if (dialog === "discard") {
-            if (activeDraftKey) forgetKeptDraft(activeDraftKey);
+            if (editor && !editor.proposal) {
+              clearDraftFor(editor.creating, editor.recordId);
+            } else if (activeDraftKey) {
+              forgetKeptDraft(activeDraftKey);
+            }
             await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
@@ -3227,20 +3498,20 @@ function KnowledgeWorkspace({
               messageKey: errorKey,
             });
             const base = {
-              ...submitted.base,
+              ...current.base,
               path,
               folder: submitted.draft.folder,
               folderPath: submitted.draft.folderPath,
             };
-            setEditor((active) =>
-              isSameSession(active, submitted) && active
-                ? receiveConflict(
-                    { ...active, version, base },
-                    conflict,
-                    submitted.draft,
-                  )
-                : active,
+            const nextSession = receiveConflict(
+              { ...current, version, base },
+              conflict,
+              submitted.draft,
             );
+            setEditor((active) =>
+              isSameSession(active, submitted) && active ? nextSession : active,
+            );
+            syncDraftFor(nextSession);
             setDialog(undefined);
             setReceipt(
               errorText
@@ -3278,14 +3549,20 @@ function KnowledgeWorkspace({
 
           if (settled.value.kind === "conflict") {
             const current = latestEditorRef.current;
-            if (!isSameSession(current, submitted)) return undefined;
+            if (!current || !isSameSession(current, submitted))
+              return undefined;
             setDialog(undefined);
-            const pending = settled.value;
-            setEditor((active) =>
-              isSameSession(active, submitted) && active
-                ? receiveConflict(active, pending, submitted.draft)
-                : active,
+            const nextSession = receiveConflict(
+              current,
+              settled.value,
+              submitted.draft,
             );
+            setEditor((active) =>
+              isSameSession(active, submitted) && active ? nextSession : active,
+            );
+            if (settled.value.merged !== undefined) {
+              syncDraftFor(nextSession);
+            }
             return undefined;
           }
 
@@ -3296,11 +3573,7 @@ function KnowledgeWorkspace({
             );
             if (closesEditor) {
               if (!submitted.proposal) {
-                forgetKeptDraft(
-                  submitted.creating
-                    ? `knowledge:${scene.spaceId}:new`
-                    : `knowledge:${scene.spaceId}:entry:${submitted.recordId}`,
-                );
+                clearDraftFor(submitted.creating, submitted.recordId);
               }
               await leaveBackStep();
               releaseLeaveGuard();
@@ -3332,31 +3605,36 @@ function KnowledgeWorkspace({
 
           const current = latestEditorRef.current;
           if (!isUnchangedDraft(current, submitted)) {
-            if (isSameSession(current, submitted)) {
+            if (current && isSameSession(current, submitted)) {
               const saved = settled.value;
+              const nextSession: EditorSession = {
+                ...current,
+                creating: false,
+                recordId: saved.id,
+                version: saved.version,
+                draft: ontoSavedFiles(
+                  current.draft,
+                  submitted.draft,
+                  saved.attachments,
+                ),
+                base: {
+                  ...submitted.draft,
+                  path: saved.path,
+                  attachments: saved.attachments,
+                  attachmentFile: undefined,
+                },
+                pendingConflict: undefined,
+                pendingRemoved: undefined,
+              };
               setEditor((active) =>
                 isSameSession(active, submitted) && active
-                  ? {
-                      ...active,
-                      creating: false,
-                      recordId: saved.id,
-                      version: saved.version,
-                      draft: ontoSavedFiles(
-                        active.draft,
-                        submitted.draft,
-                        saved.attachments,
-                      ),
-                      base: {
-                        ...submitted.draft,
-                        path: saved.path,
-                        attachments: saved.attachments,
-                        attachmentFile: undefined,
-                      },
-                      pendingConflict: undefined,
-                      pendingRemoved: undefined,
-                    }
+                  ? nextSession
                   : active,
               );
+              if (submitted.creating && saved.id !== "new") {
+                clearDraftFor(true, "new");
+              }
+              syncDraftFor(nextSession);
               setReceipt({
                 tone: saved.removed.length > 0 ? "warning" : "success",
                 title:
@@ -3372,11 +3650,7 @@ function KnowledgeWorkspace({
           }
 
           if (!submitted.proposal) {
-            forgetKeptDraft(
-              submitted.creating
-                ? `knowledge:${scene.spaceId}:new`
-                : `knowledge:${scene.spaceId}:entry:${submitted.recordId}`,
-            );
+            clearDraftFor(submitted.creating, submitted.recordId);
           }
           await leaveBackStep();
           releaseLeaveGuard();
@@ -3395,6 +3669,7 @@ function KnowledgeWorkspace({
       presentation={({ props: { dialog: activeDialog } }) =>
         phone &&
         (activeDialog === "discard" ||
+          activeDialog === "replace-new-draft" ||
           activeDialog === "publish" ||
           activeDialog === "restore" ||
           activeDialog === "remove" ||
@@ -4072,11 +4347,47 @@ function KnowledgeWorkspace({
       removalNotice ||
       receipt?.removal);
   function handleDeleteDraft() {
-    if (activeDraftKey) forgetKeptDraft(activeDraftKey);
+    if (editor && !editor.proposal) {
+      clearDraftFor(editor.creating, editor.recordId);
+    } else if (activeDraftKey) {
+      forgetKeptDraft(activeDraftKey);
+    }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
       setEditor(undefined);
     });
+  }
+
+  function applyKeepAsNew() {
+    const current = latestEditorRef.current;
+    if (!current) return;
+    const base: Draft = {
+      folder: current.draft.folder,
+      folderPath: current.draft.folderPath,
+      name: "",
+      summary: "",
+      body: "",
+      rule: false,
+    };
+    const nextSession: EditorSession = {
+      creating: true,
+      recordId: "new",
+      version: 1,
+      base,
+      draft: {
+        ...current.draft,
+        rule: false,
+        attachments: undefined,
+      },
+      replacedRemoved: {
+        id: current.recordId,
+        path: current.base.path,
+      },
+    };
+    setEditor(nextSession);
+    syncDraftFor(nextSession);
+    attemptRef.current = undefined;
+    setUnansweredMarker(undefined);
   }
 
   const goneMessage =
@@ -4168,6 +4479,9 @@ function KnowledgeWorkspace({
               !resolved.entry.proposed &&
               savedEntryDraft &&
               !draftGoneFromEntry(resolved, savedEntryDraft) &&
+              (!savedDraftCheckKey ||
+                (savedDraftBaseCheck !== undefined &&
+                  savedDraftBaseCheck.status !== "erased")) &&
               !editor
                 ? openEditEditor
                 : undefined
@@ -4301,9 +4615,9 @@ function KnowledgeWorkspace({
                   draftSaved={draftSaved}
                   hasSavedDraft={
                     isPersistedDraftKind &&
-                    (draftSaved ||
-                      keptDraftSaved ||
-                      savedEntryDraft !== undefined)
+                    (editor.creating
+                      ? savedNewDraft !== undefined
+                      : savedEntryDraft !== undefined)
                   }
                   onDeleteDraft={
                     isPersistedDraftKind ? handleDeleteDraft : undefined
@@ -4322,6 +4636,7 @@ function KnowledgeWorkspace({
                         }
                         phone={phone}
                         actor={waitingChanges.actor}
+                        count={waitingChanges.count}
                         label={t("web.library.client.review")}
                         onReview={() => {
                           leaveWithConfirm(changeHref);
@@ -4395,63 +4710,66 @@ function KnowledgeWorkspace({
                         }
                   }
                   onResolveConflict={(keep) => {
-                    setEditor((current) => {
-                      if (current?.proposal && revised && revisedRead) {
-                        return {
-                          ...current,
-                          ...rebaseDraft(
-                            current.draft,
-                            current.base,
-                            revisedRead,
-                            keep,
-                          ),
-                          version: revised.version,
-                          proposal: revised.proposal,
-                          beforeUsingLatest: keep
-                            ? undefined
-                            : {
-                                base: current.base,
-                                draft: current.draft,
-                                version: current.version,
-                                proposal: current.proposal,
-                              },
-                        };
-                      }
-                      if (!current?.pendingConflict) return current;
-                      const { version, conflict } = current.pendingConflict;
-                      return {
+                    const current = latestEditorRef.current;
+                    if (!current) return;
+                    if (current.proposal && revised && revisedRead) {
+                      setEditor({
                         ...current,
                         ...rebaseDraft(
                           current.draft,
                           current.base,
-                          latestParts(conflict),
+                          revisedRead,
                           keep,
                         ),
-                        version,
-                        pendingConflict: undefined,
+                        version: revised.version,
+                        proposal: revised.proposal,
                         beforeUsingLatest: keep
                           ? undefined
                           : {
                               base: current.base,
                               draft: current.draft,
                               version: current.version,
-                              pendingConflict: { version, conflict },
+                              proposal: current.proposal,
                             },
-                      };
-                    });
+                      });
+                      return;
+                    }
+                    if (!current.pendingConflict) return;
+                    const { version, conflict } = current.pendingConflict;
+                    const nextSession: EditorSession = {
+                      ...current,
+                      ...rebaseDraft(
+                        current.draft,
+                        current.base,
+                        latestParts(conflict),
+                        keep,
+                      ),
+                      version,
+                      pendingConflict: undefined,
+                      beforeUsingLatest: keep
+                        ? undefined
+                        : {
+                            base: current.base,
+                            draft: current.draft,
+                            version: current.version,
+                            pendingConflict: { version, conflict },
+                          },
+                    };
+                    setEditor(nextSession);
+                    syncDraftFor(nextSession);
                   }}
                   onUndoUseLatest={
                     editor.beforeUsingLatest &&
                     (() => {
-                      setEditor((current) =>
-                        current?.beforeUsingLatest
-                          ? {
-                              ...current,
-                              ...current.beforeUsingLatest,
-                              beforeUsingLatest: undefined,
-                            }
-                          : current,
-                      );
+                      const current = latestEditorRef.current;
+                      if (!current?.beforeUsingLatest) return;
+                      const nextSession: EditorSession = {
+                        ...current,
+                        ...current.beforeUsingLatest,
+                        beforeUsingLatest: undefined,
+                      };
+                      setEditor(nextSession);
+                      syncDraftFor(nextSession);
                     })
                   }
                   mergedBy={
@@ -4461,49 +4779,29 @@ function KnowledgeWorkspace({
                   }
                   removed={removedEntry}
                   onKeepAsNew={() => {
-                    setEditor((current) => {
-                      if (!current) return current;
-                      const base: Draft = {
-                        folder: current.draft.folder,
-                        folderPath: current.draft.folderPath,
-                        name: "",
-                        summary: "",
-                        body: "",
-                        rule: false,
-                      };
-                      return {
-                        creating: true,
-                        recordId: "new",
-                        version: 1,
-                        base,
-                        draft: {
-                          ...current.draft,
-                          rule: false,
-                          attachments: undefined,
-                        },
-                        replacedRemoved: {
-                          id: current.recordId,
-                          path: current.base.path,
-                        },
-                      };
-                    });
-                    attemptRef.current = undefined;
-                    setUnansweredMarker(undefined);
+                    const existingNew = readKeptDraft(
+                      keptOwner,
+                      newDraftKey,
+                      "draft",
+                    ) as KeptEntryDraft | undefined;
+                    if (existingNew) {
+                      setSavedNewDraft(existingNew);
+                      setDialog("replace-new-draft");
+                      return;
+                    }
+                    applyKeepAsNew();
                   }}
                   onUpdate={(draft) => {
-                    if (isPersistedDraftKind) {
-                      setKeptDraft(
-                        hasDraftChanges(draft, editor.base) &&
-                          draft.attachmentFile === undefined
-                          ? toKeptEntryDraft(draft, editor.version)
-                          : undefined,
-                      );
-                    }
-                    setEditor((current) =>
-                      current
-                        ? { ...current, draft, beforeUsingLatest: undefined }
-                        : current,
-                    );
+                    const current = latestEditorRef.current;
+                    if (!current) return;
+                    const nextSession: EditorSession = {
+                      ...current,
+                      draft,
+                      beforeUsingLatest: undefined,
+                    };
+                    latestEditorRef.current = nextSession;
+                    setEditor(nextSession);
+                    syncDraftFor(nextSession);
                   }}
                   folderOf={(id) => folderByEntryId.get(id) ?? rootName}
                   entryHref={(id) => entryUrlById.get(id)}
