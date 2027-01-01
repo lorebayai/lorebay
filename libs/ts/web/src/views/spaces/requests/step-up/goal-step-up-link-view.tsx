@@ -512,7 +512,7 @@ export function GoalLinkQuestion({
                     hideName
                     nested
                   />
-                ) : asker ? (
+                ) : claim && asker ? (
                   <PersonMark person={asker} />
                 ) : null}
                 <div>

@@ -207,7 +207,7 @@ export const GoalLink: Story = {
   name: "Goal link",
   args: { model: sampleGoalLink() },
   play: async ({ canvas, canvasElement, userEvent }) => {
-    expect(canvasElement.innerText).not.toContain(
+    await expect(canvasElement.innerText).not.toContain(
       "Each agent's own tool enforces its limits.",
     );
     await userEvent.click(canvas.getByRole("button", { name: "See details" }));

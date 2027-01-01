@@ -236,9 +236,9 @@
   }
 
   .actions:not(:has(> form)) {
-    background: linear-gradient(
+    mask-image: linear-gradient(
       transparent,
-      var(--color-surface-raised) var(--space-md)
+      var(--color-on-surface) var(--space-md)
     );
   }
 
@@ -262,6 +262,7 @@
   }
 
   .withFile .filePreview {
+    align-self: center;
     margin: var(--space-md);
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow-sheet);
@@ -280,5 +281,6 @@
     padding-block-start: var(--space-xs);
     margin-block-start: 0;
     background: none;
+    mask-image: none;
   }
 }

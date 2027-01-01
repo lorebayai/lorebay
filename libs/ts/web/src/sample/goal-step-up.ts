@@ -507,7 +507,7 @@ export function sampleGoalLink(
   const showEffects = options.count === undefined;
   const agentName = request.asker.name;
   const reportedSpend = "Spend $310 of $350";
-  const spendWarnings = [
+  const spendGuidance = [
     "Each agent's own tool enforces its limits.",
     `Stopping happens in ${agentName}'s own chat`,
   ];
@@ -541,7 +541,7 @@ export function sampleGoalLink(
           .filter(({ state }) => state === "claimed_pass")
           .map(({ key }) => [key, goalLinkClaimant]),
       ),
-      spendDetails: showEffects ? [reportedSpend, ...spendWarnings] : [],
+      spendDetails: showEffects ? [reportedSpend, ...spendGuidance] : [],
       recoveryHref: options.password ? routePath("forgot_password") : undefined,
       fileEvidence: options.file
         ? {
@@ -586,7 +586,7 @@ export function sampleGoalLink(
                 },
               ]
             : [],
-          spend: showEffects ? [reportedSpend, ...spendWarnings] : [],
+          spend: showEffects ? [reportedSpend, ...spendGuidance] : [],
         },
     status:
       receipt === "confirmed" ? "approved" : receipt ? "rejected" : "pending",
