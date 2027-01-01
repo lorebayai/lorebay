@@ -177,25 +177,28 @@ async function sessionRedirect(
 async function changedOutcome(
   token: string,
   shown: readonly string[],
-  error: WebApiError,
+  error: WebApiError | undefined,
   goalLink?: true,
 ): Promise<RuleStepUpActionOutcome> {
-  const goalChanged = error.code === "goal.version_changed";
+  const goalChanged =
+    !error ||
+    error.code === "goal.version_changed" ||
+    (goalLink && error.code === "goal.check_changed");
   const changedRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChanged" as const }
-    : error.status === 409 && error.detail
+    : error?.status === 409 && error.detail
       ? { detail: error.detail }
       : {};
   const failedRefreshRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChangedRefreshFailed" as const }
-    : error.status === 409 && error.detail
+    : error?.status === 409 && error.detail
       ? { detail: error.detail }
       : {};
   try {
     const page = await rereadAfterChange(token, shown, goalLink);
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
-    return error.status === 409
+    return goalChanged || error?.status === 409
       ? { kind: "changed", page, ...changedRefusal }
       : { kind: "changed", page };
   } catch (readError) {
@@ -605,8 +608,11 @@ export async function confirmGoalAction(
             ...(goalLink ? { channel: "step-up" } : {}),
           },
         );
-        if (answer.outcome === "waiting")
+        if (answer.outcome === "waiting") {
+          if (goalLink && passes.length === 0)
+            return changedOutcome(token, [], undefined, goalLink);
           return { kind: resumed ? "not_recorded" : "password" };
+        }
       } catch (error) {
         if (error instanceof WebApiError && error.kind === "unreachable")
           return { kind: "unknown_outcome" };

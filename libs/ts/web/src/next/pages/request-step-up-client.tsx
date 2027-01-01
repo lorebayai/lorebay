@@ -1142,7 +1142,7 @@ export function RequestStepUpClient({
             void handleGoalNotYet(reason);
           }}
           onMode={(mode) => {
-            if (mode === "idle") {
+            if (mode === "idle" && !model.goalLink) {
               takeRuleStepUpResumes(scopeOf(model));
               stripResumeParam();
             }
