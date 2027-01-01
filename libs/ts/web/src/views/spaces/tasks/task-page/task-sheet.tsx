@@ -138,7 +138,7 @@ export function TaskFolds({
             onOpenChange={setVersionsOpen}
           >
             <div className={css.versionControls}>
-              <VersionSwitcher view={view} />
+              <VersionSwitcher view={view} align="start" />
               {view.documents.some((doc) => !doc.singleVersion) && (
                 <Button
                   variant="ghost"

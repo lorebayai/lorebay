@@ -127,9 +127,11 @@ function VersionRows({
 export function VersionSwitcher({
   view,
   className,
+  align = "end",
 }: {
   view: TaskView;
   className?: string;
+  align?: "start" | "end";
 }) {
   const t = useTranslations();
   const choices = resultChoices(view, t);
@@ -164,7 +166,9 @@ export function VersionSwitcher({
       variant="ghost"
       size={view.phone ? "touch" : "md"}
       trailingIcon={ChevronDown}
-      className={[css.trigger, className].filter(Boolean).join(" ")}
+      className={[align === "start" ? css.startTrigger : css.trigger, className]
+        .filter(Boolean)
+        .join(" ")}
       disabled={loadingVersion !== undefined}
       data-result-version=""
       onPointerDown={() => {
@@ -258,7 +262,7 @@ export function VersionSwitcher({
         <Popover open={open} onOpenChange={setOpen} presentation="popover">
           <PopoverTrigger render={trigger} />
           <PopoverContent
-            align="end"
+            align={align}
             className={css.popover}
             onKeyDownCapture={() => {
               setFocusOrigin("keyboard");
