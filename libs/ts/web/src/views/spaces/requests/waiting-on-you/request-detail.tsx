@@ -1081,7 +1081,7 @@ export function RequestDetail({
         )
       }
       flow={
-        (decisionRecorded && Boolean(phoneMoreTarget)) ||
+        (decisionRecorded && phone) ||
         (!closed &&
           !outcome &&
           !held &&
