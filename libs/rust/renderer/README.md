@@ -32,15 +32,15 @@ sheet's start offset, and no trailer. A refusal is worded in the request's
 `Accept-Language`, in English without one.
 
 Each converter runs in the sandbox. Counts, poster time and page sizes use
-the [`output` defaults](../../../docs/configuration.md#preview-renderer).
+the [`output` defaults](../../../docs/reference/server-owners/configuration.md#preview-renderer).
 
 | Kind | File kinds | Renditions | Converter |
 | --- | --- | --- | --- |
-| `archive` | archive | `listing`: up to [5,000 entries](../../../docs/configuration.md#preview-renderer), all counted, never unpacked; a zip with an encrypted entry, or an archive with encrypted headers, is refused | `bsdtar` |
-| `media` | video, audio | video: `still`, the frame at [1 s](../../../docs/configuration.md#preview-renderer) or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to [200 frames](../../../docs/configuration.md#preview-renderer) that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
+| `archive` | archive | `listing`: up to [5,000 entries](../../../docs/reference/server-owners/configuration.md#preview-renderer), all counted, never unpacked; a zip with an encrypted entry, or an archive with encrypted headers, is refused | `bsdtar` |
+| `media` | video, audio | video: `still`, the frame at [1 s](../../../docs/reference/server-owners/configuration.md#preview-renderer) or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to [200 frames](../../../docs/reference/server-owners/configuration.md#preview-renderer) that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
 | `page` | web page | `still`: 1,280 × 800 once loaded or after 5 s, with no network, as PNG at 240, 480 and 960 px; `scriptless`: parsed with scripting off, with `script`, `link`, `base` and `http-equiv` `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`, `ping`, animations that set a link's target and escape characters removed, and the text of a style or other raw-text element emptied when it could read as markup, so a style that quotes a tag in a CSS string loses that text; parsed again to check. Event handlers and `javascript:` URLs stay, so the copy is shown only with scripting off, as `text/html; charset=utf-8` | headless Chromium, html5ever |
-| `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first [200 rows](../../../docs/configuration.md#preview-renderer)); all three: `extract`, answered as JSON | LibreOffice, PDFium |
-| `pdf` | PDF | `still` renders the first page as PNG at 240, 480 and 960 px. `pages` renders at [1,600 px](../../../docs/configuration.md#preview-renderer), or [1,000 px](../../../docs/configuration.md#preview-renderer) to fit the bound, with [160 px](../../../docs/configuration.md#preview-renderer) strips. Count pages from `facts.pages`. When it fits within the bound and time, the `text` JSON part carries each page's text, unread flag, hidden runs and `visibility_verified` when the canvas and glyph paint could be verified. Text that blends into a verified white canvas has a `background_color` hidden run. | PDFium |
+| `office` | document, slides, spreadsheet | documents and slides: `still`, `pages` (slides with their hashes), `text`; spreadsheets: `text` (each sheet counted, first [200 rows](../../../docs/reference/server-owners/configuration.md#preview-renderer)); all three: `extract`, answered as JSON | LibreOffice, PDFium |
+| `pdf` | PDF | `still` renders the first page as PNG at 240, 480 and 960 px. `pages` renders at [1,600 px](../../../docs/reference/server-owners/configuration.md#preview-renderer), or [1,000 px](../../../docs/reference/server-owners/configuration.md#preview-renderer) to fit the bound, with [160 px](../../../docs/reference/server-owners/configuration.md#preview-renderer) strips. Count pages from `facts.pages`. When it fits within the bound and time, the `text` JSON part carries each page's text, unread flag, hidden runs and `visibility_verified` when the canvas and glyph paint could be verified. Text that blends into a verified white canvas has a `background_color` hidden run. | PDFium |
 
 An office `text` or `extract` shows a date or time field that updates itself as
 `[date]` or `[time]`, and a cell whose formula calls `NOW()` or `TODAY()` as its
@@ -54,7 +54,7 @@ The integration task needs Docker and builds the `lorebay-renderer:test` and
 
 ## Configuration
 
-See [Preview renderer configuration](../../../docs/configuration.md#preview-renderer)
+See [Preview renderer configuration](../../../docs/reference/server-owners/configuration.md#preview-renderer)
 for `.env` and `LOREBAY_RENDERER__*` loading, keys, defaults and ranges.
 
 `output` covers what the renderer converts; the server shows CSV and plain text

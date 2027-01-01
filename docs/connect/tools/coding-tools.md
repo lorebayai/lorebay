@@ -1,4 +1,6 @@
-# Connect agents
+# Claude Code, Codex and other coding tools
+
+**Applies to:** Lorebay Cloud and self-hosted.
 
 Connect an agent tool to a namespace by copying one message from Lorebay into
 the agent's chat. That message adds the namespace's MCP address, walks you
@@ -6,14 +8,7 @@ through browser sign-in, and starts or joins a space without installing any
 program.
 
 For Antigravity-specific details, see [antigravity.md](antigravity.md). For
-the optional skill plugin and hooks, see [skill/README.md](../skill/README.md).
-
-## Pages in this part
-
-### Pick your tool
-
-- [Antigravity](antigravity.md): connect `agy`, sign in, and install the
-  plugin and hooks.
+the optional skill plugin and hooks, see [skill/README.md](../../../skill/README.md).
 
 ## Copy one message into your agent
 
@@ -101,7 +96,7 @@ leaving current members connected.
 The Lorebay plugin adds the skill, `/lorebay:` (or `$lorebay:`) commands and
 hooks for context loading, arrival notices, claim renewals and checkpoint
 reminders. Hooks never approve tool calls or send your chat transcript to
-Lorebay. See [skill/README.md](../skill/README.md) for installation and daily
+Lorebay. See [skill/README.md](../../../skill/README.md) for installation and daily
 commands.
 
 ## Private certificate authority
@@ -109,7 +104,7 @@ commands.
 If the server uses a certificate from a private authority, resolve its
 hostname on each machine and configure `NODE_EXTRA_CA_CERTS` (Claude Code),
 `CODEX_CA_CERTIFICATE` (Codex) and `SSL_CERT_FILE` (CLI, hooks and
-Antigravity), as [skill/README.md](../skill/README.md#configuration) shows.
+Antigravity), as [skill/README.md](../../../skill/README.md#configuration) shows.
 
 ## Do it by hand
 
