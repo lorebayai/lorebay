@@ -6,20 +6,77 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "../../../primitives/link";
 import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
 import styles from "./agent-quote.module.css";
 
-export type AgentQuoteProps = Omit<PartProps<"figure">, "children"> & {
-  agent: Pick<AgentMarkProps, "name" | "letter" | "tone">;
+type QuoteAgent = Pick<AgentMarkProps, "name" | "letter" | "tone">;
+
+type QuoteFrameProps = Omit<PartProps<"figure">, "children">;
+
+export type CompactQuoteProps = QuoteFrameProps & {
+  agent: QuoteAgent;
   text?: string;
   label?: string;
   variant?: "block" | "inline" | "reason";
   defaultExpanded?: boolean;
 };
+
+type DisplayQuoteProps = QuoteFrameProps & {
+  variant: "display";
+  /** The quoted words without surrounding quotation marks. */
+  text: string;
+  agent?: QuoteAgent;
+  attribution?: ReactNode;
+};
+
+export type AgentQuoteProps = CompactQuoteProps | DisplayQuoteProps;
+
+function DisplayQuote({
+  variant,
+  text,
+  agent,
+  attribution,
+  className,
+  render,
+  ...props
+}: DisplayQuoteProps) {
+  return renderElement(
+    "figure",
+    mergeProps(
+      {
+        className: partClassName(styles.display, className),
+        "data-variant": variant,
+        children: (
+          <>
+            <blockquote dir="auto" data-prose="">
+              <p>{text}</p>
+            </blockquote>
+            {(agent || attribution != null) && (
+              <figcaption>
+                {agent && <AgentMark {...agent} variant="inline" />}
+                {attribution}
+              </figcaption>
+            )}
+          </>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
+export function AgentQuote(props: AgentQuoteProps) {
+  return props.variant === "display" ? (
+    <DisplayQuote {...props} />
+  ) : (
+    <CompactQuote {...props} />
+  );
+}
 
 const quoteSegmenter = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
@@ -77,7 +134,7 @@ function InlineDisclosure({
   );
 }
 
-export function AgentQuote({
+function CompactQuote({
   agent,
   text = "",
   label,
@@ -86,7 +143,7 @@ export function AgentQuote({
   className,
   render,
   ...props
-}: AgentQuoteProps) {
+}: CompactQuoteProps) {
   const t = useTranslations();
   const hasWords = text.trim().length > 0;
   const full = `“${text}”`;

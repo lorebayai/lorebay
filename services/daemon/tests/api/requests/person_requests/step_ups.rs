@@ -1655,3 +1655,148 @@ async fn confirm_claimed_goal(team: &RuleTeam, web: &Value, req: &Value) {
         assert_eq!(answer["state"], "achieved");
     }
 }
+
+async fn create_gated_goal(team: &RuleTeam) -> Value {
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let body_json = json!({
+        "title": "Crew launch",
+        "outcome": "Ship October launch",
+        "due": "2099-12-31",
+        "checks": [{"wording": "Order confirms"}],
+        "gates": [{"wording": "Send the print order", "person": "bob"}]
+    });
+    body(
+        request(&team.server, &team.sam, Method::POST, &path, body_json).await,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn ask_gated_approval(team: &RuleTeam, goal_id: &Value) -> (Value, Value, String) {
+    let asked = call(
+        &team.server,
+        &team.juno,
+        "ask_approval",
+        json!({
+            "space_id": team.server.space_id(),
+            "goal_id": goal_id,
+            "gate": "1",
+            "action": "Send October print order",
+            "values": [{"name": "Amount", "value": "$1,240"}]
+        }),
+    )
+    .await;
+    let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    let req_id = asked["id"].as_str().unwrap().to_owned();
+    let req_path = format!("{}/requests/{req_id}", namespace_space_path("team"));
+    let req = web_page(&team.server, &bob_web, &req_path, &[]).await;
+    let link = req["short_link"].as_str().unwrap();
+    assert_eq!(asked["address"], link);
+    assert!(
+        req["step_up"]["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true)
+    );
+    (bob_web, req, req_path)
+}
+
+#[tokio::test]
+async fn gate_approval_steps_up_and_same_key_applies() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let goal = create_gated_goal(&team).await;
+    let (bob_web, req, req_path) = ask_gated_approval(&team, &goal["id"]).await;
+    let req_id = req["id"].as_str().unwrap();
+    let link = req["short_link"].as_str().unwrap();
+    let key = Uuid::now_v7().to_string();
+    let approve_url = format!("{req_path}/approve");
+    let wait = web_post_with(
+        &team.server,
+        &bob_web,
+        &approve_url,
+        ("127.0.0.1", Some(&key), None),
+        json!({"version": 1}),
+    )
+    .await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let waiting: Value = wait.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    assert_eq!(waiting["destination"], link);
+    let detail = waiting["detail"].as_str().unwrap();
+    assert!(detail.contains("G-1") && detail.contains(link), "{detail}");
+
+    let pending = web_page(&team.server, &bob_web, &req_path, &[]).await;
+    assert_eq!(pending["status"], "pending");
+
+    let step = json!({"request": req_id, "decision": "approve", "password": TEST_PASSWORD});
+    body(
+        post_step_up(&team.server, &bob_web, "127.0.0.1", None, step).await,
+        StatusCode::CREATED,
+    )
+    .await;
+
+    let applied = body(
+        web_post_with(
+            &team.server,
+            &bob_web,
+            &approve_url,
+            ("127.0.0.1", Some(&key), Some("step-up")),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(applied["status"], "resolved");
+    assert_eq!(applied["resolution"]["decision"], "approve_request");
+    assert_eq!(applied["resolution"]["channel"], "on the web");
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn plain_approval_without_gate_resolves_with_web_click_and_refuses_step_up() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let goal = create_gated_goal(&team).await;
+    let asked = call(
+        &team.server,
+        &team.harbor,
+        "ask_approval",
+        json!({
+            "space_id": team.server.space_id(),
+            "goal_id": goal["id"],
+            "action": "Send November print order"
+        }),
+    )
+    .await;
+    let bob_web = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    let req_id = asked["id"].as_str().unwrap();
+    let req_path = format!("{}/requests/{req_id}", namespace_space_path("team"));
+    let req = web_page(&team.server, &bob_web, &req_path, &[]).await;
+    assert!(req["step_up"].is_null(), "{req}");
+
+    let refused = post_step_up(
+        &team.server,
+        &bob_web,
+        "127.0.0.1",
+        None,
+        json!({"request": req_id, "decision": "approve", "password": TEST_PASSWORD}),
+    )
+    .await;
+    assert_problem(refused, StatusCode::NOT_FOUND, "not_found.generic").await;
+
+    let approved = body(
+        web_post_with(
+            &team.server,
+            &bob_web,
+            &format!("{req_path}/approve"),
+            ("127.0.0.1", None, None),
+            json!({"version": 1}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(approved["status"], "resolved");
+    team.server.stop().await;
+}

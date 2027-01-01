@@ -36,8 +36,8 @@ export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
   };
   /** Places the tool's mark on the corner of the agent's square. */
   badge?: "corner";
-  /** Sets the square's size; `md` is 32px and `lg` is 48px. */
-  size?: "sm" | "md" | "lg";
+  /** Sets the square's size, from 24px to 48px. */
+  size?: "sm" | "compact" | "md" | "lg";
   /** Omits the inline name when the surrounding layout renders its own heading. */
   hideName?: boolean;
   /** Removes the logo's own focus stop when an inline mark is inside a control. */

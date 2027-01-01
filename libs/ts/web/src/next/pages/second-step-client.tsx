@@ -1,7 +1,9 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -27,6 +29,7 @@ import {
   useHydrated,
 } from "../auth/auth-forms";
 import { useAuthSubmission } from "../auth/use-auth-submission";
+import { formatLockedRetry, nextMinuteMs } from "./use-second-step-settings";
 
 type Props = {
   webBase: string;
@@ -71,6 +74,7 @@ export function SecondStepClient({
   codeRules,
 }: Props) {
   const t = useTranslations();
+  const format = formats(useLocale(), "UTC");
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const hydrated = useHydrated();
   const phone = useSyncExternalStore(
@@ -81,6 +85,8 @@ export function SecondStepClient({
   const [qrOpen, setQrOpen] = useState(false);
   // An account store can answer `validation.failed` for a typed code too, not only for an empty one.
   const [sent, setSent] = useState("");
+  const [expiredFor, setExpiredFor] = useState<SecondStepResult | null>(null);
+  const [elapsedFor, setElapsedFor] = useState<SecondStepResult | null>(null);
   const value = result?.ok ? result.value : undefined;
   const codes = value?.kind === "backup_codes" ? value.codes : undefined;
   const signOut = useSignOutRedirect(webBase, {
@@ -89,7 +95,57 @@ export function SecondStepClient({
   });
   const setup = value?.kind === "set_up" ? value : result?.setup;
   const invalid = result?.ok === false && result.code === "validation.failed";
+  const rawLocked = result?.ok === false && result.reason === "too_many_codes";
+  const lockExpired = rawLocked && expiredFor === result;
+  const lockVisible = rawLocked && !lockExpired;
+  const lockElapsed = rawLocked && elapsedFor === result;
+  const lockUntil =
+    lockVisible && result.retryAt ? nextMinuteMs(result.retryAt) : undefined;
+  const lockBlocks = lockVisible && hydrated && !lockElapsed;
+  const wrong =
+    result?.ok === false &&
+    (result.reason === "wrong_code" ||
+      (result.reason === undefined && result.code === "validation.failed"));
   const refusal = result?.ok === false ? refusalText(t, result) : undefined;
+  const lockedMessage = lockVisible
+    ? (result.retryAt &&
+        formatLockedRetry(
+          t,
+          format,
+          false,
+          result.retryAt,
+          "web.account.secondStep.locked",
+        )) ||
+      refusal ||
+      t("web.account.security.code.locked")
+    : undefined;
+
+  useEffect(() => {
+    if (!lockVisible || lockUntil === undefined || lockElapsed) return;
+    let timer: number | undefined;
+    const maxDelay = 2_147_483_647;
+    const remaining = lockUntil - Date.now();
+    if (remaining <= 0) {
+      timer = window.setTimeout(() => {
+        setElapsedFor(result);
+      }, 0);
+      return () => {
+        window.clearTimeout(timer);
+      };
+    }
+    const tick = () => {
+      const left = lockUntil - Date.now();
+      if (left > 0) {
+        timer = window.setTimeout(tick, Math.min(left, maxDelay));
+        return;
+      }
+      setExpiredFor(result);
+    };
+    timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [lockElapsed, lockUntil, lockVisible, result]);
 
   const screen = codes
     ? "codes"
@@ -150,12 +206,18 @@ export function SecondStepClient({
             codeFormat: codeRules?.authenticatorFormat,
             qrOpen,
             verification:
-              invalid && !pending
-                ? { status: "wrong", value: sent, message: refusal }
-                : undefined,
+              lockVisible && !pending
+                ? {
+                    status: lockBlocks ? "locked" : "wrong",
+                    value: sent,
+                    message: lockedMessage,
+                  }
+                : wrong && !pending
+                  ? { status: "wrong", value: sent, message: refusal }
+                  : undefined,
           }}
           busy={pending}
-          notice={invalid ? undefined : refusalNotice(result)}
+          notice={wrong || rawLocked ? undefined : refusalNotice(result)}
           controls={controls({ intent: "finish" })}
           backHref={backHref}
           onQrOpenChange={setQrOpen}
@@ -169,7 +231,13 @@ export function SecondStepClient({
       return (
         <SetUpAgainView
           busy={pending}
-          notice={refusalNotice(result)}
+          notice={
+            lockVisible
+              ? { tone: "warning", message: lockedMessage }
+              : lockExpired
+                ? undefined
+                : refusalNotice(result)
+          }
           controls={controls({ intent: "start" })}
           backHref={backHref}
         />

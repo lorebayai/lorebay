@@ -11,10 +11,9 @@ use lorebay_core::{
     TaskPassageError, TaskStateError, TaskTextError, TenantError, ViewChoiceError,
     WebTaskGroupError, mark_general_role_refusal,
 };
-use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, invalid_cursor,
-    invalid_limit, server_internal, server_timeout, validation_failed,
+    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, internal_problem,
+    invalid_cursor, invalid_limit, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
@@ -342,13 +341,7 @@ impl ApiProblem {
     }
 
     pub(crate) fn internal(error: &(dyn StdError + 'static)) -> Self {
-        if is_database_timeout(error) {
-            tracing::warn!(%error, "web api operation timed out");
-            server_timeout().into()
-        } else {
-            tracing::error!(%error, "web api operation failed");
-            server_internal().into()
-        }
+        internal_problem(error, "web api operation").into()
     }
 }
 

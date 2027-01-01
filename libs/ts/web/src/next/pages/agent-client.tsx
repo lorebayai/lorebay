@@ -106,6 +106,7 @@ export default function AgentClient({
   nowMs,
   backHref: initialBackHref,
   agentViewLines,
+  askToDisconnect,
 }: {
   layout: "page" | "panel";
   namespace: { id: string; slug: string; name: string };
@@ -119,6 +120,8 @@ export default function AgentClient({
   nowMs: number;
   backHref?: string;
   agentViewLines?: ReactNode;
+  /** The sign-in an email asks to disconnect. */
+  askToDisconnect?: string;
 }) {
   const [confirmed, setConfirmed] = useState<{
     source: AgentDetail;
@@ -451,6 +454,23 @@ export default function AgentClient({
   });
 
   const canAct = mapped.isSponsor && detail.disconnected === null;
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!askToDisconnect || !canAct || asked.current) return;
+    asked.current = true;
+    const signIn = detail.sign_ins.find(({ id }) => id === askToDisconnect);
+    if (!signIn || signIn.state === "disconnected" || signIn.ending) return;
+    const shared = signIn.agents.filter((each) => !each.ended_at).length > 1;
+    if (shared || liveSignInCount > 1) {
+      void openSignIn({
+        signIn,
+        agentId: detail.id,
+        agentLiveSignInCount: liveSignInCount,
+      });
+    } else {
+      void openOne({ id: detail.id, name: detail.name, isSponsor: true });
+    }
+  }, [askToDisconnect, canAct, detail, liveSignInCount, openOne, openSignIn]);
   const agentsHref = allowedRouteHref(
     webBase,
     navigation,

@@ -10,6 +10,7 @@ pub use home::home_routes;
 pub use knowledge::knowledge_entry_routes;
 pub use live_mode::live_scripts_on;
 pub use messages::*;
+pub use mutes::mute_routes;
 pub use openapi::openapi;
 pub use pins::pin_routes;
 pub use preview_grants::{
@@ -41,6 +42,7 @@ mod idempotency;
 mod knowledge;
 mod live_mode;
 mod messages;
+mod mutes;
 mod namespaces;
 mod openapi;
 mod pagination;

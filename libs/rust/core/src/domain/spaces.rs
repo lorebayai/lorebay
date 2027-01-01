@@ -2416,37 +2416,38 @@ fn repeat_roles(
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddFileTexts,
-        AddHomeOpen, AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun,
-        AddressSuggestion, AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal,
-        ApproveRequest, ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, BindGoal,
-        CancelTask, ChangeAccountStop, ChangeAppearance, ChangeConnectTool, ChangeHomeLayout,
-        ChangeHomePins, ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
-        ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
-        ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
-        ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
-        ChangeViewChoice, ClaimTask, CompleteAgentFile, CorrectSuggestion, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
-        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
-        CreateTask, CreateTenant, CreateToken, DeclineAgent, DeclinePersonalContextProposal,
-        DeclineRequest, DeclineSuggestion, DeclineTask, DeleteAccount, DeleteCliSignIn,
-        DeleteComment, DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField, FinishTask,
-        HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
-        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
-        MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest, RecordKeyOutcome,
-        RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
-        RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
-        ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
-        ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, SuggestGoal, SuggestTask, UpToDateKnowledge, VerifyTask,
-        ViewKnowledge, WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
+        AddHomeOpen, AddMember, AddMute, AddPerson, AddPin, AddRenditions, AddRequestReminders,
+        AddRun, AddressSuggestion, AnswerRequest, ApprovePersonRequest,
+        ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace, AskApproval, AskQuestion,
+        BindAgentSession, BindGoal, CancelTask, ChangeAccountStop, ChangeAppearance,
+        ChangeConnectTool, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
+        ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
+        ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
+        ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap,
+        ChangeSpaceTemplate, ChangeTask, ChangeTenant, ChangeViewChoice, ClaimTask,
+        CompleteAgentFile, CorrectSuggestion, CreateAccount, CreateAgentSignIn, CreateCliSignIn,
+        CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession,
+        CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant, CreateToken,
+        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineSuggestion,
+        DeclineTask, DeleteAccount, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
+        DeleteExpiredSignIns, DeleteFile, DeleteKnowledgeEntry, DeletePersonalContext,
+        DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask,
+        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge,
+        DismissSetupCard, EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField,
+        FinishTask, HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace,
+        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent,
+        PassPersonRequest, ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest,
+        RecordKeyOutcome, RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery,
+        RecordStepUpOpener, RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
+        RemoveMute, RemovePerson, RemovePin, ReportFile, RestoreFile, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
+        RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, SuggestGoal,
+        SuggestTask, UpToDateKnowledge, VerifyTask, ViewKnowledge, WithdrawPersonRequest,
+        WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2538,10 +2539,10 @@ fn repeat_roles(
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
         MarkInboxRead | MarkSeen | EraseKnowledge | EraseRecordField | RemoveComment | SetGoal
-        | AddHomeOpen | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate
-        | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
-        | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
+        | AddHomeOpen | AddMute | RemoveMute | ChangeHomeLayout | ChangeHomePins
+        | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout
+        | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate
+        | RestoreSpaceLayout | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

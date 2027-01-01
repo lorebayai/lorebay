@@ -26,7 +26,7 @@ use super::control_operations::{
 use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
-use super::person_request_apply::StepUpWait;
+use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_request_list::knowledge_decision_outcome;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_request_withdraw::apply_withdrawal;
@@ -2379,6 +2379,9 @@ async fn decide_locked(
         validate_host_parts(write, &row, operation, &input)?;
         check_held(caller, &row, hold.as_ref(), &input)?;
         check_version(write, &row, input.version).await?;
+        if approves(&row, operation) && super::step_ups::approval_requires_step_up(&row) {
+            try_spend_approval_step_up(write, caller, &row).await?;
+        }
         let decision = (input, hold, relay);
         Box::pin(act(write, caller, &mut row, (operation, now), decision)).await?;
     } else {
@@ -2411,6 +2414,66 @@ async fn open_form_spaces(
 
 fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {
     row.kind == "approval" && operation == WriteOperation::ApproveRequest
+}
+
+async fn try_spend_approval_step_up(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let served = super::step_ups::step_up_served(write.state().settings());
+    if served
+        && super::step_ups::spend_step_up(
+            write.transaction(),
+            caller,
+            super::step_ups::StepUpFor {
+                request: Some(row.id),
+                goal: None,
+                target: super::step_ups::StepUpTarget::Approval,
+            },
+        )
+        .await?
+    {
+        write.mark_mutated();
+        return Ok(());
+    }
+    let waiting_on =
+        waiting_person_name(write.transaction(), &caller.tenant_id, row, caller).await?;
+    let short_link = request_short_link(write.state().settings(), &row.link_token);
+    let (detail, destination) = if served {
+        let link = short_link
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("Step-up page served without a request short link"))?;
+        let goal_id = row.goal_id.ok_or(PersonRequestError::NotFound)?;
+        let goal = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        let detail = message!(
+            messages,
+            "request-approval-gate-step-up",
+            request = named_request(row, "this-start"),
+            goal = Value::Text(format_key(KeyKind::Goal, goal.number)),
+            link = Value::Text(link.clone())
+        );
+        (detail, Some(link))
+    } else {
+        (
+            message!(messages, "core-server-feature-unsupported-approval-step-up"),
+            None,
+        )
+    };
+    let wait = StepUpWait::builder()
+        .waiting_on(waiting_on)
+        .request_id(row.id.to_string())
+        .short_link(short_link)
+        .detail(detail)
+        .destination(destination)
+        .step_up_page(false)
+        .build();
+    Err(PersonRequestError::NeedsClick(Box::new(wait)))
 }
 
 /// The relay this decision records, and what was removed from the text it sent.
@@ -4258,7 +4321,17 @@ async fn settle_org_joins(
         .await?;
     for row in rows {
         let agent = row.agent_id;
-        if !approved {
+        if approved {
+            write.record_kind_metadata(
+                WriteOperation::ApproveRequest,
+                crate::AGENT_JOINED,
+                tenant,
+                (
+                    vec![object_refs("agent", agent, None)],
+                    BTreeMap::from([("state".into(), serde_json::json!("admitted"))]),
+                ),
+            );
+        } else {
             let decider =
                 decider.ok_or_else(|| anyhow::anyhow!("An org join decline needs a decider"))?;
             let recipients: Vec<_> = (request.requested_by != decider)

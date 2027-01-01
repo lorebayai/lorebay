@@ -6,6 +6,8 @@ use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use lorebay_testkit::TEST_HASH_KEY;
+
 use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, confirmed_empty_write, request};
 
 #[tokio::test]
@@ -196,7 +198,7 @@ pub(super) async fn seed_link(server: &Server, org: &str) -> TestLink {
     let database = server.open_database().await;
     let id = Uuid::now_v7();
     let code = Secret::from(Uuid::now_v7().to_string());
-    let key = HashKey::from_hex(Server::TEST_HASH_KEY).unwrap();
+    let key = HashKey::from_hex(TEST_HASH_KEY).unwrap();
     let now = Utc::now().fixed_offset();
     let values = Query::select()
         .expr(Expr::val(id))

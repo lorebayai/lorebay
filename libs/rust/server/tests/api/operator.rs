@@ -5,8 +5,8 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -39,8 +39,8 @@ use lorebay_storage::{
     BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, S3Config,
     Scope, ScopeKind, Settings as StorageSettings, default_blob_store, erase, journal_entry,
 };
-use lorebay_testkit::MailStub;
 use lorebay_testkit::object_store::{LockMode, object_store};
+use lorebay_testkit::{MailStub, TestClock};
 use lorebay_types::{Clock, Secret};
 use reqwest::Client;
 use sea_orm::sea_query::{
@@ -801,24 +801,6 @@ async fn operator_export_refuses_finish_when_included_org_deleted() -> Result<()
     let _ = serving.await;
     fixture.close().await;
     Ok(())
-}
-
-#[derive(Clone)]
-struct TestClock(Arc<Mutex<SystemTime>>);
-
-impl TestClock {
-    fn new(at: SystemTime) -> Self {
-        Self(Arc::new(Mutex::new(at)))
-    }
-    fn advance(&self, delta: Duration) {
-        *self.0.lock().unwrap() += delta;
-    }
-}
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap()
-    }
 }
 
 #[derive(Clone, Copy)]

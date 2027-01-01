@@ -13,7 +13,7 @@ import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
 import { cx } from "../../../styles/cx";
-import { AgentQuote, type AgentQuoteProps } from "../../shared/agent-quote";
+import { AgentQuote, type CompactQuoteProps } from "../../shared/agent-quote";
 import { CheckPip, type CheckPipState } from "../check-pips";
 import { TargetReadings, type TargetReadingsProps } from "../target-readings";
 import styles from "./check-row.module.css";
@@ -21,7 +21,7 @@ import styles from "./check-row.module.css";
 export type CheckRowFinding =
   | {
       kind: "agent";
-      agent: AgentQuoteProps["agent"];
+      agent: CompactQuoteProps["agent"];
       text: string;
       label: string;
     }

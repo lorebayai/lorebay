@@ -503,6 +503,17 @@ Usage: `lorebay export [OPTIONS] --to <TO> <--org|--space <SPACE>>`
 
 Read the Feed in your namespace or one space
 
+### `lorebay feed add-mute`
+
+Mute an agent or a goal in your Feed, Activity, unseen counts and digest
+
+Usage: `lorebay feed add-mute [OPTIONS] <TARGET>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TARGET>` | Yes | Agent name or ID, or goal key or ID in --space |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
 ### `lorebay feed list`
 
 Read the newest changes in your spaces
@@ -519,6 +530,27 @@ Usage: `lorebay feed list [OPTIONS]`
 | `--since <SINCE>` | No | Changes since a local YYYY-MM-DD date or RFC 3339 time |
 | `--before <BEFORE>` | No | Changes before this time, from the next-page command |
 | `--before-card <BEFORE_CARD>` | No | Card ID at --before, from the next-page command |
+| `--include-muted` | No | Include changes from muted agents and goals |
+
+### `lorebay feed mutes`
+
+List your muted agents and goals, newest first
+
+Usage: `lorebay feed mutes [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay feed remove-mute`
+
+Unmute a previously muted agent or goal
+
+Usage: `lorebay feed remove-mute [OPTIONS] <MUTE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<MUTE>` | Yes | Mute ID from `lorebay feed mutes` |
 
 ## `lorebay goal`
 

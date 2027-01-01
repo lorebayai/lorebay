@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use super::{account_mail, declaration, delivery_when, email_pipeline, queue_mail, queue_through};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, moment, named, run_worker, seed_directory,
-    until, verbatim, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, moment, named, released, run_worker,
+    seed_directory, until, verbatim, with_database, worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
@@ -150,6 +150,34 @@ async fn stopped_account_gets_account_security_notice_but_not_agent_sign_in_noti
                 ),
             ]
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn new_sign_in_email_disconnect_link_names_the_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let (password, mut directory) = account_mail(1, start)?;
+        let account = password.account_id.context("missing account")?;
+        let sign_in = agent_sign_in(&mut directory, account)?;
+        let record = sign_in.refs.record.as_ref().context("missing sign-in")?.id;
+        seed_directory(db, sign_in.tenant_id, &directory).await?;
+        let clock = Arc::new(TestClock::new(start));
+        queue_mail(db, core_types(), &directory, &clock, &[sign_in]).await?;
+
+        let notifier = Arc::new(CapturingNotifier::default());
+        let mut settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        settings.released = released(&["agent_view"]);
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let rows = settled(db, account).await;
+        jobs.stop().await;
+        rows?;
+
+        let email = notifier.emails().pop().context("no email")?;
+        let link = format!("action=disconnect&sign_in={record}");
+        assert!(email.text.contains(&link), "{}", email.text);
         Ok(())
     })
     .await

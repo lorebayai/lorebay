@@ -106,6 +106,13 @@
   color: var(--button-danger-text-color);
 }
 
+@media (forced-colors: active) {
+  .button {
+    border: var(--space-border) solid ButtonText;
+    padding: calc(var(--space-2xs) - var(--space-border)) var(--button-padding);
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .button[data-variant="primary"]:hover:not(
       [data-disabled],

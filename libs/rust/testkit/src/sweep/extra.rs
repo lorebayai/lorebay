@@ -3,8 +3,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::TwoTenants;
-use crate::{OrgHandle, RunningServer, TokenHandle};
+use crate::{OrgHandle, PKCE_CHALLENGE, PKCE_VERIFIER, RunningServer, TokenHandle, TwoTenants};
 
 use super::mcp::tool;
 use super::routes::{Target, discovery, problem, read};
@@ -18,7 +17,7 @@ pub async fn consent(
     let client = register(server).await?;
     let foreign_client = register(server).await?;
     let input = json!({"client_id":client, "redirect_uri":REDIRECT, "response_type":"code",
-        "code_challenge":CHALLENGE, "code_challenge_method":"S256",
+        "code_challenge":PKCE_CHALLENGE, "code_challenge_method":"S256",
         "resource":format!("{}/{}/{}", server.mcp, fixture.personal_a.slug, fixture.personal_a.id)});
     let url = consent_url(server, &input)?;
     let own = server
@@ -250,8 +249,6 @@ pub async fn previews(
 }
 
 const REDIRECT: &str = "http://127.0.0.1:46137/callback";
-const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
 async fn register(server: &RunningServer) -> Result<String> {
     let response = server.client.post(format!("{}/register", server.oauth))
@@ -270,7 +267,7 @@ async fn exchange(server: &RunningServer, client: &str, code: &str) -> Result<re
             ("client_id", client),
             ("code", code),
             ("redirect_uri", REDIRECT),
-            ("code_verifier", VERIFIER),
+            ("code_verifier", PKCE_VERIFIER),
         ])
         .send()
         .await?)

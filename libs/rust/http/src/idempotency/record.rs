@@ -13,13 +13,12 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tracing::error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::IdempotencyKey;
 use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
-use crate::{ProblemResponse, messages, server_internal, validation_failed};
+use crate::{ProblemResponse, messages, record_server_error, server_internal, validation_failed};
 
 /// Time a key can be replayed from its first receipt, unless `history.advanced.write_replay` sets another.
 pub const DEFAULT_WRITE_REPLAY: Duration = Duration::from_secs(30 * 86_400);
@@ -315,7 +314,7 @@ impl From<IdempotencyError> for ProblemResponse {
         let detail = error.message();
         let code = match error {
             IdempotencyError::Database(error) => {
-                error!(%error, "idempotency database operation failed");
+                record_server_error("idempotency database operation", error);
                 return server_internal().into();
             }
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,

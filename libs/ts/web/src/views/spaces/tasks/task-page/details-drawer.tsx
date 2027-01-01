@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { ArrowLeft } from "lucide-react";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Button } from "@lorebay/ui/button";
 import {
   Drawer,
@@ -13,9 +15,11 @@ import {
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { StateChip } from "@lorebay/ui/state-chip";
-import { useRef, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
+import { AddFileButton } from "./add-file";
 import { DetailsTab } from "./details-tab";
 import { sameReason, StandingVerdictLine } from "./task-header";
 import { Facts } from "./task-facts";
@@ -102,8 +106,10 @@ function DetailsBody({
   view,
   extra,
   notMeRef,
+  onShowFiles,
 }: {
   view: TaskView;
+  onShowFiles?: () => void;
   extra?: ReactNode;
   notMeRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
@@ -172,7 +178,11 @@ function DetailsBody({
             )}
           {extra}
           <PhoneTaskExtraDetails view={view} />
-          <TaskFolds view={view} includeDetails={false} />
+          <TaskFolds
+            view={view}
+            includeDetails={false}
+            onShowFiles={onShowFiles}
+          />
         </>
       )}
       {view.notMeError && (
@@ -194,6 +204,129 @@ function DetailsBody({
   );
 }
 
+function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
+  const t = useTranslations();
+  const [screen, setScreen] = useState<"details" | "files" | "back">("details");
+  const sheet = useRef<HTMLDivElement>(null);
+  const notMeRef = useRef<HTMLButtonElement>(null);
+  const open = view.detailsOpen;
+  const preview = Boolean(
+    view.previewFile && !view.onResultPage(view.previewFile),
+  );
+  const showFiles = open && (screen === "files" || preview);
+  const filesScroll = useBlockScrollFade(showFiles);
+  const choose = view.adding?.onChoose;
+  const focusStandingNotMe =
+    Boolean(view.focusVerdictId) &&
+    view.focusVerdictId === view.scene.standingVerdictId;
+  const focusComment =
+    view.scene.kind === "canceled" &&
+    Boolean(view.resultComments?.linkedCommentId);
+
+  if (!open && screen !== "details") setScreen("details");
+
+  function returnToFiles() {
+    setScreen("files");
+    view.closeFilePreview();
+  }
+
+  function back() {
+    if (preview) returnToFiles();
+    else setScreen("back");
+  }
+
+  return (
+    <>
+      <PhoneSheet open={open && !showFiles} onOpenChange={view.setDetailsOpen}>
+        <PhoneSheetContent
+          ref={sheet}
+          variant="question"
+          size="tall"
+          presentation="record"
+          title={t("web.tasks.taskPage.detailsTab")}
+          context={view.scene.title}
+          initialFocus={
+            screen === "back"
+              ? () =>
+                  sheet.current?.querySelector<HTMLButtonElement>(
+                    "[data-show-task-files]",
+                  ) ?? null
+              : focusStandingNotMe
+                ? () => notMeRef.current
+                : focusComment
+                  ? () =>
+                      sheet.current?.querySelector<HTMLElement>(
+                        "[data-highlighted]",
+                      ) ?? sheet.current
+                  : "content"
+          }
+          finalFocus={showFiles ? "none" : undefined}
+          detail={
+            <DetailsBody
+              view={view}
+              extra={extra}
+              notMeRef={notMeRef}
+              onShowFiles={() => {
+                setScreen("files");
+              }}
+            />
+          }
+        >
+          {null}
+        </PhoneSheetContent>
+      </PhoneSheet>
+      <Drawer
+        side="bottom"
+        open={showFiles}
+        onOpenChange={(next, details) => {
+          if (next) return;
+          if (preview) details.cancel();
+          back();
+        }}
+      >
+        <DrawerContent
+          className={css.phoneFiles}
+          initialFocus="content"
+          finalFocus="none"
+        >
+          <div className={css.filesHead}>
+            <IconButton
+              icon={ArrowLeft}
+              size="touch"
+              label={t(
+                preview
+                  ? "web.tasks.taskPage.backToFiles"
+                  : "web.tasks.taskPage.backAction",
+              )}
+              onClick={back}
+            />
+            <DrawerTitle>{t("web.tasks.taskPage.filesTab")}</DrawerTitle>
+          </div>
+          <div
+            className={[css.filesScroll, scrollFadeClass]
+              .filter(Boolean)
+              .join(" ")}
+            ref={filesScroll}
+          >
+            <TaskFilesTab
+              view={view}
+              active={showFiles}
+              adding={view.adding}
+              onCloseFile={returnToFiles}
+              previewBackInHeader
+            />
+          </div>
+          {choose && !preview && (
+            <div className={css.filesFoot}>
+              <AddFileButton phone onChoose={choose} />
+            </div>
+          )}
+        </DrawerContent>
+      </Drawer>
+    </>
+  );
+}
+
 /** The task's record, kept off the result so the page reads first. */
 export function DetailsDrawer({
   view,
@@ -203,29 +336,8 @@ export function DetailsDrawer({
   extra?: ReactNode;
 }) {
   const t = useTranslations();
-  const notMeRef = useRef<HTMLButtonElement | null>(null);
   const open = view.detailsOpen;
-  const focusStandingNotMe =
-    open &&
-    Boolean(view.focusVerdictId) &&
-    view.focusVerdictId === view.scene.standingVerdictId;
-  if (view.phone) {
-    return (
-      <PhoneSheet open={open} onOpenChange={view.setDetailsOpen}>
-        <PhoneSheetContent
-          variant="question"
-          size="tall"
-          presentation="record"
-          title={t("web.tasks.taskPage.detailsTab")}
-          context={view.scene.title}
-          initialFocus={focusStandingNotMe ? () => notMeRef.current : "content"}
-          detail={<DetailsBody view={view} extra={extra} notMeRef={notMeRef} />}
-        >
-          {null}
-        </PhoneSheetContent>
-      </PhoneSheet>
-    );
-  }
+  if (view.phone) return <PhoneDetails view={view} extra={extra} />;
   return (
     <Drawer side="end" open={open} onOpenChange={view.setDetailsOpen}>
       <DrawerBackdrop />

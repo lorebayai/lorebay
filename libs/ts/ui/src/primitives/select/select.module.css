@@ -103,6 +103,89 @@
   text-align: match-parent;
 }
 
+.trigger[data-variant="title"] {
+  position: relative;
+  display: inline;
+  inline-size: auto;
+  max-inline-size: 100%;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variation-settings: inherit;
+  letter-spacing: inherit;
+  vertical-align: baseline;
+}
+
+.trigger[data-variant="title"] .value {
+  padding: 0;
+  overflow: visible;
+  overflow-wrap: break-word;
+  white-space: normal;
+  line-height: inherit;
+  text-overflow: clip;
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-decoration-thickness: var(--select-title-underline-size);
+  text-underline-offset: var(--select-title-underline-offset-size);
+}
+
+.trigger[data-variant="title"] .chevron,
+.trigger[data-variant="title"] .leading {
+  vertical-align: middle;
+}
+
+.trigger[data-variant="title"] .leading {
+  margin-inline-end: var(--space-xs);
+}
+
+.trigger[data-variant="title"] .chevron {
+  display: inline-block;
+  inline-size: var(--select-title-chevron-size);
+  block-size: var(--select-title-chevron-size);
+  margin-inline-start: var(--space-2xs);
+}
+
+.leading {
+  display: inline-grid;
+  place-items: center;
+}
+
+.trigger[data-variant="title"]:is([data-disabled], :disabled) {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.trigger[data-variant="title"]:focus-visible {
+  outline: var(--input-focus-size) solid var(--color-primary);
+  outline-offset: var(--space-3xs);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trigger[data-variant="title"]:not([data-disabled], :disabled):hover .value {
+    color: var(--color-primary);
+  }
+}
+
+.trigger[data-variant="title"]:not([data-disabled], :disabled):active .value {
+  color: var(--color-primary);
+}
+
+@media (pointer: coarse) {
+  .trigger[data-variant="title"]::before {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    min-inline-size: var(--space-target-touch);
+    block-size: max(100%, var(--space-target-touch));
+    content: "";
+    translate: 0 -50%;
+  }
+}
+
 .native {
   --select-press-scale: 1;
 
@@ -155,6 +238,7 @@
   background: var(--color-surface-raised);
   color: var(--color-on-surface);
   box-shadow: var(--shadow-float);
+  letter-spacing: normal;
 }
 
 .content[data-presentation="popover"] {

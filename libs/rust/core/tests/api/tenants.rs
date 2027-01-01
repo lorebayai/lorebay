@@ -1,15 +1,16 @@
 use crate::helpers::confirm_change_space_role_cap;
 use lorebay_core::StorageOrigin;
 use lorebay_http::PageSizes;
+use lorebay_types::Clock;
 mod agent_controls;
 mod agent_removal_reruns;
 mod space_role_caps;
 
 use std::mem::take;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
@@ -32,12 +33,12 @@ use lorebay_core::{
     active_space_count_in, add_finding, add_goal_update, add_person, add_person_from_setup_link,
     add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
     change_space_hold, change_tenant, count_private_spaces, create_space_as_owner, create_tenant,
-    default_entitlements, delete_space, delete_tenant, get_space_join_prompt_for_tool,
-    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
-    people_in_tenant, person_by_id, preview_add_member, private_space_ids_in, pursue_goal,
-    read_namespace, read_notifications_in, read_role, read_space, release_tenant_slug,
-    remove_person, resolve_space, restore_space, set_goal, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    default_entitlements, delete_space, delete_tenant, first_connect_tool_named_at,
+    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
+    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
+    private_space_ids_in, pursue_goal, read_namespace, read_notifications_in, read_role,
+    read_space, release_tenant_slug, remove_person, resolve_space, restore_space, set_goal,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -4024,5 +4025,76 @@ async fn assert_former_owner_read_guards(
     add_space_member(&f.state, cora, &sid, "ben", SpaceRole::Owner).await?;
     change_space_member_role(&f.state, ben, &sid, "cora", SpaceRole::Admin).await?;
     assert_eq!(check(tid, cora_id).await?, NotificationReadDecision::Denied);
+    Ok(())
+}
+
+struct StepClock(AtomicI64);
+
+impl Clock for StepClock {
+    fn now(&self) -> SystemTime {
+        let millis = self.0.load(Ordering::Relaxed);
+        UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).unwrap_or(0))
+    }
+}
+
+#[tokio::test]
+async fn first_connect_tool_named_at_keeps_first_time_and_isolates_tenant() {
+    with_postgres(async |f| check_first_connect_tool_named_at(f).await.unwrap()).await;
+    with_sqlite(async |f, _| check_first_connect_tool_named_at(f).await.unwrap()).await;
+}
+
+async fn check_first_connect_tool_named_at(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let t1 = DateTime::from_timestamp(1_700_000_000, 0).context("t1")?;
+    let t2 = t1 + TimeDelta::seconds(60);
+    let t3 = t2 + TimeDelta::seconds(60);
+    let clock = Arc::new(StepClock(AtomicI64::new(t1.timestamp_millis())));
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let owner = Caller {
+        account_id: Some(Uuid::now_v7().to_string()),
+        ..fixture.person.clone()
+    };
+    let name = |tool| {
+        let state = &state;
+        let owner = &owner;
+        async move {
+            get_space_join_prompt_for_tool(
+                state,
+                owner,
+                SPACE,
+                JoinPromptRequest::builder()
+                    .tool(Some(tool))
+                    .connect_step(ConnectStep::UnlessLive)
+                    .naming(ToolNaming::Keep)
+                    .build(),
+                &[],
+            )
+            .await
+        }
+    };
+    name("codex").await?;
+    clock.0.store(t2.timestamp_millis(), Ordering::Relaxed);
+    name("claude-app").await?;
+    clock.0.store(t3.timestamp_millis(), Ordering::Relaxed);
+    name("codex").await?;
+    let tid = Uuid::parse_str(&owner.tenant_id)?;
+    let pid = Uuid::parse_str(owner.person_id())?;
+    let rows = first_connect_tool_named_at(&fixture.database, tid, pid).await?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.get("codex"), Some(&t1));
+    assert_eq!(rows.get("claude-app"), Some(&t2));
+    assert!(
+        first_connect_tool_named_at(&fixture.database, tid, Uuid::now_v7())
+            .await?
+            .is_empty()
+    );
+    assert!(
+        first_connect_tool_named_at(&fixture.database, Uuid::parse_str(OTHER_TENANT_ID)?, pid)
+            .await?
+            .is_empty()
+    );
     Ok(())
 }

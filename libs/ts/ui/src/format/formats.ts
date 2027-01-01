@@ -284,7 +284,7 @@ function create(tag: string, zone: string) {
     return `${number(amount, { useGrouping: false })} ${unit}`;
   }
 
-  function decimalSize(bytes: number) {
+  function decimalSize(bytes: number, precision?: "exact") {
     if (bytes < 1_000) return `${number(bytes, { useGrouping: false })} B`;
     const [value, unit] =
       bytes < 1_000_000
@@ -292,8 +292,13 @@ function create(tag: string, zone: string) {
         : bytes < 1_000_000_000
           ? [bytes / 1_000_000, "MB"]
           : [bytes / 1_000_000_000, "GB"];
-    const decimals = Number.isInteger(value) || value >= 10 ? 0 : 1;
-    return `${number(Number(value.toFixed(decimals)), { useGrouping: false })} ${unit}`;
+    const decimals =
+      precision === "exact"
+        ? 9
+        : Number.isInteger(value) || value >= 10
+          ? 0
+          : 1;
+    return `${number(Number(value.toFixed(decimals)), { useGrouping: false, maximumFractionDigits: decimals })} ${unit}`;
   }
 
   function list(items: Iterable<string>, type: "dot"): string;

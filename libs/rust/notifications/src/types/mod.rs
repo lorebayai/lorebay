@@ -16,19 +16,20 @@ use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::card::Card;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
 pub use account::{ACCOUNT_CONTENT_ERASED_TYPE_KEY, ACCOUNT_EXPORTED_TYPE_KEY};
+pub(crate) use decisions::decision_target;
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
-pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
 pub use kind::*;
 pub(crate) use knowledge::{PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields};
 pub use registry::*;
 pub(crate) use requests::{
     ANSWER_NOT_SENT_KEY, WAITING_KEY, format_email_quote, is_question, is_request_type,
-    is_waiting_question, stored_kind,
+    is_waiting_question, large_words, one_line,
 };
 pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub use setup_links::*;
@@ -248,6 +249,9 @@ pub struct RenderContext {
     /// by ID, including proposal entry titles.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, MessageValue>,
+    /// The AI tool's vendor code of each agent or agent sign-in the email marks, by its ID.
+    #[builder(default = BTreeMap::new())]
+    pub vendor_codes: BTreeMap<Uuid, String>,
     /// The receiving person's ID in the update's organization, when the update has one.
     #[builder(default = None)]
     pub recipient_person_id: Option<Uuid>,
@@ -614,6 +618,13 @@ pub(crate) fn open_label(name: MessageValue) -> Message {
     message!(messages, "notifications-open", name = name)
 }
 
+/// The card of an email built around one large line; `None` for the rest.
+pub(crate) fn email_card(type_key: &str, fields: &Fields, context: &RenderContext) -> Option<Card> {
+    requests::card(type_key, fields, context)
+        .or_else(|| account::card(type_key, fields, context))
+        .or_else(|| agents::card(type_key, fields, context))
+}
+
 pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
     EventPolicy::builder()
         .class(NotificationClass::Activity { category: None })
@@ -660,7 +671,7 @@ mod account;
 mod agents;
 mod comments;
 mod decisions;
-pub(crate) use decisions::{approval_voider, named_take_back};
+pub(crate) use decisions::{approval_voider, named_take_back, worded_operation};
 mod exports;
 mod goals;
 pub(crate) use comments::COMMENT_MENTIONED;

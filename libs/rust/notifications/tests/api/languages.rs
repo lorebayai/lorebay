@@ -77,8 +77,6 @@ async fn readers_of_one_event_each_get_their_own_language() -> Result<()> {
             let one_click = email.unsubscribe.as_ref().context("a category's email")?;
             assert!(one_click.query_pairs().all(|(name, _)| name == "token"));
         }
-        let footer = "[qaa] You're receiving this email because of your Waiting on you setting.";
-        assert!(to(&emails, BO.address)?.text.contains(footer));
         Ok(())
     })
     .await

@@ -57,7 +57,9 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space,
     check_space_membership, local_viewer_refusal, tenant_space,
 };
-use super::space_files::{ErasedFileVersion, FileDetailBody, file_detail, space_file_at};
+use super::space_files::{
+    ErasedFileVersion, FileDetailBody, file_detail_with_capture, space_file_at,
+};
 use super::space_state::{SpaceEntry, open_locked_space, open_space};
 use super::storage_events::{PurgeEvents, StorageSettlement, ended_store_refs};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -383,6 +385,9 @@ pub async fn start_agent_file_store(
     write
         .begin_operation(caller, WriteOperation::RegisterAgentFile, target.into())
         .await??;
+    if input.file.capture {
+        caller.agent()?;
+    }
     let person_sign_in = if caller.is_agent() {
         caller.agent()?;
         None
@@ -391,17 +396,8 @@ pub async fn start_agent_file_store(
     };
     let id = Uuid::now_v7();
     write.check_store(caller, id, input.size).await??;
-    let location = Location::new(
-        &streams.root,
-        &Scope {
-            kind: ScopeKind::Tenant,
-            id: require_stored_id(&caller.tenant_id)?,
-        },
-        ObjectKind::Versions,
-        Uuid::now_v7(),
-    )?;
+    let location = store_version_location(streams, caller)?;
     let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
-    let multipart = Multipart::new()?;
     let store = version::ActiveModel {
         id: Set(id),
         person_sign_in_id: Set(person_sign_in),
@@ -410,7 +406,7 @@ pub async fn start_agent_file_store(
         received: Set(Some(0)),
         expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
         multipart: Set(Some(
-            serde_json::to_value(multipart).map_err(anyhow::Error::from)?,
+            serde_json::to_value(Multipart::new()?).map_err(anyhow::Error::from)?,
         )),
         ..Default::default()
     };
@@ -428,6 +424,21 @@ pub async fn start_agent_file_store(
     .await?;
     answer.removed = registration.removed;
     Ok(answer)
+}
+
+fn store_version_location(
+    streams: &FileStreams,
+    caller: &Caller,
+) -> Result<Location, AgentFileError> {
+    Ok(Location::new(
+        &streams.root,
+        &Scope {
+            kind: ScopeKind::Tenant,
+            id: require_stored_id(&caller.tenant_id)?,
+        },
+        ObjectKind::Versions,
+        Uuid::now_v7(),
+    )?)
 }
 
 /// Reads a started file as the repeat of its start or report answers it: the store while it is open, then the file it became.
@@ -1858,13 +1869,30 @@ pub(super) async fn read_file_text(
     if let Some((location, plain_size, chain)) = text_ref {
         let key = streams.keys.for_read(&chain).await?;
         let rendered = read_texts_object(streams, &key, &location, plain_size, text_limit).await?;
+        let mut is_link_capture = false;
         if let FileDetailBody::Live(detail) = &mut detail {
-            detail.file.file.text = Some(rendered.text);
+            if let Some(capture) = detail
+                .file
+                .file
+                .link
+                .as_mut()
+                .and_then(|link| link.capture.as_mut())
+            {
+                capture.text = Some(rendered.text);
+                capture.text_cut = rendered.text_cut.clone();
+                is_link_capture = true;
+            } else {
+                detail.file.file.text = Some(rendered.text);
+            }
         }
         return Ok(AgentFileRead {
             detail,
-            hidden_runs: Some(rendered.hidden_runs),
-            text_cut: rendered.text_cut,
+            hidden_runs: (!is_link_capture).then_some(rendered.hidden_runs),
+            text_cut: if is_link_capture {
+                None
+            } else {
+                rendered.text_cut
+            },
             download,
         });
     }
@@ -1927,14 +1955,33 @@ pub(super) async fn read_file_detail(
     if let Some(erased) = erased_version(tx, row.as_ref()).await? {
         return Ok((FileDetailBody::Erased(erased), None));
     }
-    let kind = parent
-        .file_name
-        .as_deref()
-        .map(file_scan::classify_file_kind);
-    // An SVG's extract is empty, so a read keeps the text its author gave.
-    let text_row = row.as_ref().filter(|_| kind != Some("svg"));
-    let text_ref = text_row.map(scanned_text_ref).transpose()?.flatten();
-    let detail = file_detail(state, tx, caller, parent.clone(), row.as_ref()).await?;
+    let (detail, capture_row) =
+        file_detail_with_capture(state, tx, caller, parent.clone(), row.as_ref()).await?;
+    let text_ref = if let Some(capture) = detail
+        .file
+        .file
+        .link
+        .as_ref()
+        .and_then(|link| link.capture.as_ref())
+    {
+        capture_row
+            .as_ref()
+            .filter(|_| capture.kind != "svg")
+            .map(scanned_text_ref)
+            .transpose()?
+            .flatten()
+    } else {
+        let kind = parent
+            .file_name
+            .as_deref()
+            .map(file_scan::classify_file_kind);
+        // An SVG's extract is empty, so a read keeps the text its author gave.
+        row.as_ref()
+            .filter(|_| kind != Some("svg"))
+            .map(scanned_text_ref)
+            .transpose()?
+            .flatten()
+    };
     Ok((FileDetailBody::Live(Box::new(detail)), text_ref))
 }
 

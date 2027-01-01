@@ -167,13 +167,45 @@ async fn create_org_for_alice(driver: &IdentityDriver) -> Result<(String, Uuid)>
     Ok((created.tenant.id, alice))
 }
 
-/// The code of a setup link for alice, given by a reset, which also deletes the password.
-async fn setup_code(driver: &IdentityDriver) -> Result<String> {
-    let (org, alice) = create_org_for_alice(driver).await?;
-    let code = give_server_admin_link(driver.state(), &org, alice, async |_| Ok(true))
-        .await?
-        .context("link")?;
-    Ok(code.expose().clone())
+async fn create_personal_token(
+    driver: &IdentityDriver,
+    bearer: &str,
+    name: &str,
+) -> Result<String> {
+    let state = driver.state_releasing(&["tokens"])?;
+    let created = auth_json(
+        &state,
+        (Method::POST, "/namespaces/recovery-org/tokens"),
+        json!({"name": name}),
+        Some(bearer),
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(created["secret"].as_str().context("secret")?.to_owned())
+}
+
+async fn assert_password_changed_ended(driver: &IdentityDriver, expected: &[&str]) -> Result<()> {
+    let database = driver.state().database.connection();
+    let events = wait_for_events(database, 1, |event| {
+        event.kind == "account.password_changed"
+    })
+    .await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].metadata["ended"], json!(expected));
+    Ok(())
+}
+
+/// Clears the stored password so `give_server_admin_link` issues a link without ending tokens.
+async fn clear_password(driver: &IdentityDriver, account: Uuid) -> Result<()> {
+    let state = driver.state();
+    let delete = Query::delete()
+        .from_table(Alias::new("account_password"))
+        .and_where(Expr::col(Alias::new("account_id")).eq(account))
+        .to_owned();
+    let transaction = state.database.begin_write().await?;
+    transaction.execute(&delete).await?;
+    state.database.commit_write(transaction).await?;
+    Ok(())
 }
 
 /// A signed-out set of a password on a server that released `sign_in` and not `recovery`.
@@ -336,13 +368,33 @@ async fn create_session_returns_validation_failed_past_hour_from_token_sign_in()
 async fn change_password_sets_password_by_setup_code_when_recovery_is_off() -> Result<()> {
     with_database(async |db| {
         let driver = database_driver(db).await?;
-        let code = setup_code(&driver).await?;
+        let (org, alice) = create_org_for_alice(&driver).await?;
+        let browser = create_browser_session(driver.state(), "alice").await?;
+        let personal = create_personal_token(&driver, token(&browser)?, "setup-token").await?;
+        clear_password(&driver, alice).await?;
+        let code = give_server_admin_link(driver.state(), &org, alice, async |_| Ok(false))
+            .await?
+            .context("link")?;
+        driver.take_events();
 
-        let response = patch_by_code(&driver, &code, PASSWORD).await?;
+        let response = patch_by_code(&driver, code.expose(), PASSWORD).await?;
 
         let body = response_json(response, StatusCode::OK).await?;
+        assert_eq!(
+            body["ended"],
+            json!({"browsers": 1, "cli_sign_ins": 0, "tokens": 1})
+        );
         assert!(body["session"]["access_token"].is_string(), "{body}");
+        assert_password_changed_ended(&driver, &["tokens", "browsers"]).await?;
         assert_password(&driver, "alice", PASSWORD).await?;
+        auth_json(
+            driver.state(),
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(&personal),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
         driver.finish().await
     })
     .await
@@ -413,21 +465,27 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
         create_org_for_alice(&driver).await?;
         let other = create_browser_session(driver.state(), "alice").await?;
         let (cli, agent) = driver.credentials("alice").await?;
+        let personal = create_personal_token(&driver, token(&other)?, "recovery-token").await?;
         let current = create_browser_session(driver.state(), "alice").await?;
         seed_proof(&driver, session_id(&current)?, "reference").await?;
         driver.take_events();
 
+        let key = new_key();
         let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
-        let response = patch_password(&driver, token(&current)?, body, new_key()).await?;
-        assert_eq!(
-            response_json(response, StatusCode::OK).await?["ended"],
-            json!({"browsers": 1, "cli_sign_ins": 1, "tokens": 0})
-        );
-        assert_eq!(password_changed_events(&driver), 1);
+        let expected_ended = json!({"browsers": 1, "cli_sign_ins": 1, "tokens": 1});
+        for _ in 0..2 {
+            let response = patch_password(&driver, token(&current)?, body.clone(), key).await?;
+            assert_eq!(
+                response_json(response, StatusCode::OK).await?["ended"],
+                expected_ended
+            );
+        }
+        assert_password_changed_ended(&driver, &["tokens", "browsers", "cli_sign_ins"]).await?;
         assert_password(&driver, "alice", PASSWORD).await?;
         for (bearer, status) in [
             (token(&other)?, StatusCode::UNAUTHORIZED),
             (cli.expose(), StatusCode::UNAUTHORIZED),
+            (personal.as_str(), StatusCode::UNAUTHORIZED),
             (token(&current)?, StatusCode::OK),
             // A live agent is refused for being no person, not for its sign-in.
             (agent.expose(), StatusCode::FORBIDDEN),
@@ -494,6 +552,7 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         create_org_for_alice(&driver).await?;
         let other = create_browser_session(driver.state(), "alice").await?;
         let (cli, agent) = driver.credentials("alice").await?;
+        let personal = create_personal_token(&driver, token(&other)?, "settings-token").await?;
         let key = new_key();
         let mut state = driver.state_releasing(&["sign_in_security"])?;
         state.settings.fresh_sign_in_for = Duration::ZERO;
@@ -520,6 +579,7 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
             (token(&other)?, StatusCode::UNAUTHORIZED),
             (token(&current)?, StatusCode::OK),
             (cli.expose(), StatusCode::OK),
+            (personal.as_str(), StatusCode::OK),
             (agent.expose(), StatusCode::FORBIDDEN),
         ] {
             let request = (Method::GET, "/me/profile");

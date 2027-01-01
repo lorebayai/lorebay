@@ -46,7 +46,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const NumberedRail: Story = {};
+export const NumberedSteps: Story = {};
 
 export const LongTitleOnPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -62,7 +62,7 @@ export const LongTitleOnPhone: Story = {
         id: "join",
         state: "current",
         title:
-          "Paste the join prompt for Harbor into a new chat to join Research and Development",
+          "Hold a parcel for international delivery until all documents are ready",
         status: "Not joined",
         children: (
           <Button className={styles.action}>Copy the join prompt</Button>

@@ -6,3 +6,13 @@ export {
   type CheckRowKind,
   type CheckRowProps,
 } from "./check-row";
+export {
+  CheckPlainList,
+  CheckPlainRow,
+  CheckProgress,
+  CheckWithOpen,
+  type CheckPlainListProps,
+  type CheckPlainRowProps,
+  type CheckProgressProps,
+  type CheckWithOpenProps,
+} from "./check-summary";

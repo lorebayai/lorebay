@@ -156,13 +156,13 @@
 .layout[data-compare] .tray {
   border-radius: var(--radius-md);
 }
-.root[data-media]:not([data-panel]) .inner,
-.root[data-media]:not([data-panel]) .previewColumn {
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .inner,
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .previewColumn {
   display: flex;
   flex: 1;
   flex-direction: column;
 }
-.root[data-media]:not([data-panel]) .layout {
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .layout {
   flex: 1;
   align-items: stretch;
 }
@@ -173,6 +173,15 @@
   display: grid;
   flex: 1;
   align-content: center;
+}
+.root[data-fill-tray]:not([data-panel]) {
+  padding-block-end: 0;
+}
+.root[data-fill-tray]:not([data-panel]) .tray {
+  flex: 1;
+}
+.root[data-fill-tray]:not([data-panel]) .tray:last-child {
+  margin-block-end: calc(-1 * var(--shell-inset-bottom));
 }
 .folds {
   display: grid;
@@ -377,6 +386,9 @@
 }
 .compareTools {
   margin-block-end: var(--space-sm);
+}
+.root[data-phone] .compareTools > [data-variant="primary"]:only-child {
+  flex: 1;
 }
 .sourceText pre {
   max-inline-size: 800px;
@@ -655,14 +667,23 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   align-items: center;
 }
 
-.root[data-phone] .versionLine {
+.versionLine[data-phone] {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2xs);
 }
 
-.root[data-phone] .versionAction {
+.versionLine[data-phone] .versionAction {
   --link-target-size: var(--space-target-touch);
+}
+
+.versionLine[data-staged] {
+  margin-inline: var(--space-md);
+}
+
+.versionLine[data-staged][data-phone] {
+  margin-left: max(var(--space-md), env(safe-area-inset-left));
+  margin-right: max(var(--space-md), env(safe-area-inset-right));
 }
 
 .description {
@@ -708,7 +729,7 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   gap: var(--space-sm);
 }
 .compareDownloads {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 .compareSource {
   display: grid;

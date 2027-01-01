@@ -290,8 +290,22 @@ pub(crate) enum AuditCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum FeedCommand {
+    /// Mute an agent or a goal in your Feed, Activity, unseen counts and digest.
+    AddMute {
+        #[arg(help = "Agent name or ID, or goal key or ID in --space")]
+        target: String,
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+    },
     /// Read the newest changes in your spaces.
     List(Box<FeedList>),
+    /// List your muted agents and goals, newest first.
+    Mutes(Page),
+    /// Unmute a previously muted agent or goal.
+    RemoveMute {
+        #[arg(help = "Mute ID from `lorebay feed mutes`")]
+        mute: String,
+    },
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]
@@ -313,6 +327,9 @@ pub(crate) struct FeedList {
     pub before: Option<String>,
     #[arg(long, help = "Card ID at --before, from the next-page command")]
     pub before_card: Option<String>,
+    #[arg(long, help = "Include changes from muted agents and goals")]
+    #[builder(default = false)]
+    pub include_muted: bool,
 }
 
 #[derive(Clone, Debug, Subcommand)]

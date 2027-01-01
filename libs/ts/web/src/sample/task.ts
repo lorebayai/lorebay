@@ -141,6 +141,9 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
         goalHref: "",
         gate,
         effect: `${request.asker} can send the ${gated ? "October print order" : "November handout order"}.`,
+        ...(gated
+          ? { stepUpHref: routePath("request_link", { token: request.id }) }
+          : {}),
         decisions: [
           {
             operation: "approve_request",
@@ -148,7 +151,7 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
             bound,
             required_parts: [],
             requires_step_up: gated,
-            channel_limit: gated ? "step_up_page" : "step_up_or_web",
+            channel_limit: "step_up_or_web",
           },
           {
             operation: "decline_request",

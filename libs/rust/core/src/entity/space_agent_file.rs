@@ -51,12 +51,9 @@ pub struct Model {
     pub number: i64,
     #[sea_orm(column_type = "Text", unique)]
     pub link_token: String,
-    #[sea_orm(
-        column_type = "Text",
-        nullable,
-        unique_key = "space_agent_file_task_id_file_name_key"
-    )]
+    #[sea_orm(column_type = "Text", nullable)]
     pub file_name: Option<String>,
+    pub capture: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -85,6 +82,8 @@ pub struct Model {
     pub link_audience: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub link_audience_people: Option<Json>,
+    pub link_capture_version_id: Option<Uuid>,
+    pub link_capture_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

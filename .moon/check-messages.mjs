@@ -151,7 +151,7 @@ const owners = [
     ["requests", "requestReview", "stepUpView"],
   ],
   [
-    /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
+    /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|approval-step-up|step-up-shell)/,
     ["stepUp", "goalStepUp", "requestStepUp", "requests"],
   ],
   [/^views\/spaces\/([a-z]+)\//],

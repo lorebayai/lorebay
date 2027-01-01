@@ -15,6 +15,10 @@ tasks:
     command: "cargo build --features sidecar --locked"
     options:
       mergeArgs: "replace"
+  lint:
+    command: "cargo clippy --all-targets --features sidecar --locked -- -D warnings"
+    options:
+      mergeArgs: "replace"
   image:
     toolchains: ["system"]
     script: "bash scripts/test-images.sh"
@@ -31,6 +35,7 @@ tasks:
       # The output is a local Docker image, which moon can neither hash nor restore.
       cache: false
   integration:
+    command: "cargo test --test api --features sidecar --locked"
     deps: ["~:image"]
     inputs:
       - "Dockerfile"
@@ -39,3 +44,4 @@ tasks:
       LOREBAY_TEST_DATABASE: sqlite
     options:
       cache: false
+      mergeArgs: "replace"

@@ -102,8 +102,8 @@ struct StepUpResponse {
     ),
     extensions(("x-internal" = json!(true))),
 )]
-/// Records a step-up for a Knowledge or goal change, or a goal confirmation.
-/// Goal changes take `request`, `version` and an optional `edit_hash`; Knowledge takes `proposal` and `hash`.
+/// Records a step-up for an Approval, a Knowledge or goal change, or a goal confirmation.
+/// Approvals take `request` and `decision: "approve"`; goal changes also take `version` and an optional `edit_hash`; Knowledge also takes `proposal` and `hash`.
 ///
 /// A live browser's proof can cover decisions within `sign_in.fresh_for`. At `0s`, each decision requires its own proof.
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
@@ -208,10 +208,16 @@ fn proposal_fields(
             }
             (None, None)
         }
-        "approve" if has_request => (
-            Some(required_text_field("proposal", body.proposal.as_ref())?),
-            Some(required_text_field("hash", body.hash.as_ref())?),
-        ),
+        "approve" if has_request => {
+            if body.proposal.is_none() && body.hash.is_none() {
+                (None, None)
+            } else {
+                (
+                    Some(required_text_field("proposal", body.proposal.as_ref())?),
+                    Some(required_text_field("hash", body.hash.as_ref())?),
+                )
+            }
+        }
         "confirm" => {
             if version.is_some() {
                 return Err(field_problem(

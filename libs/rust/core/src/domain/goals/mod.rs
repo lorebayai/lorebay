@@ -94,7 +94,7 @@ pub use write::set_goal;
 
 pub(in crate::domain) use check_state::state_words;
 pub(in crate::domain) use plan::compute_diff;
-pub(in crate::domain) use read::summaries_with_updates;
+pub(in crate::domain) use read::{check_counts, summaries_with_updates};
 pub(in crate::domain) use revise::revise as revise_goal_request;
 
 mod ack;
@@ -1313,6 +1313,10 @@ pub struct Goal {
     pub updated_at: ApiTime,
     /// The revision raised by each write to the goal, its checks or findings.
     pub revision: i64,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = None)]
+    pub raised_request: Option<Uuid>,
 }
 
 /// A goal in a space or namespace list.

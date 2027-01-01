@@ -153,6 +153,7 @@ impl<C: ConnectionTrait> TaskOutlineRepository<'_, C> {
             .filter(version::Column::TenantId.eq(self.tenant_id))
             .filter(version::Column::SpaceId.eq(self.space_id))
             .filter(version::Column::TaskId.eq(self.task_id))
+            .filter(super::agent_file::non_capture_file_condition())
             .all(self.connection)
             .await
     }

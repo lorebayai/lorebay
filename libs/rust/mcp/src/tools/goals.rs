@@ -4,15 +4,17 @@ use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAccept, GoalAcknowledgement,
     GoalAnswer, GoalBlock, GoalConfirm, GoalError, GoalNotYetAnswer, GoalOffer, GoalQuery,
     LibraryState, NewFinding, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
-    NewRoundFinding, NewRoundFound, NewRoundReadBack, NewRoundUsed, PursuitTarget, TargetKind,
-    Write, WriteOperation, accept_goal, ack_goal, answer_goal, block_goal, confirm_goal,
-    get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal,
-    list_goals, list_namespace_goals, not_yet_goal, offer_goal, pursue_goal, read_finding,
-    read_plan_revision, read_pursuit, read_round, release_goal,
+    NewRoundFinding, NewRoundFound, NewRoundReadBack, NewRoundUsed, PursuitTarget, RequestRead,
+    TargetKind, Write, WriteOperation, accept_goal, ack_goal, answer_goal, block_goal,
+    confirm_goal, get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition,
+    join_goal, list_goals, list_namespace_goals, not_yet_goal, offer_goal, pursue_goal,
+    read_finding, read_plan_revision, read_pursuit, read_round, release_goal,
 };
 use lorebay_http::{ApiTime, WriteResult};
+use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{Arguments, ToolError, Written, first_id, record_id, recorded, value, write_once};
 use crate::arguments::{goal_field_ids, id_only, task_id_only};
@@ -148,6 +150,7 @@ pub(super) async fn join(
         join_goal(write, caller, target).await
     })
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn release(
@@ -161,6 +164,7 @@ pub(super) async fn release(
         release_goal(write, caller, target, &reason).await
     })
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn add_finding(
@@ -479,6 +483,7 @@ pub(super) async fn not_yet(
         },
     )
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn confirm(
@@ -506,6 +511,7 @@ pub(super) async fn confirm(
         },
     )
     .await
+    .map(|(body, _)| body)
 }
 
 async fn write_goal(
@@ -513,7 +519,7 @@ async fn write_goal(
     caller: &Caller,
     (args, operation): (&Arguments, WriteOperation),
     write: impl AsyncFnOnce(&mut Write<'_>, PursuitTarget<'_>) -> Result<Goal, GoalError> + Clone,
-) -> Result<Value, ToolError> {
+) -> Result<(Value, Option<Uuid>), ToolError> {
     let goal_id = args.goal_id()?;
     let target = CallTarget::Object(TargetKind::Goal, &goal_id);
     let call = args.write_call(caller, operation, target);
@@ -552,16 +558,17 @@ async fn write_goal(
             return Err(error.into());
         }
     };
-    let goal = match written {
+    let mut goal = match written {
         Written::First(goal) => goal,
         Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
     };
+    let raised_request = goal.raised_request.take();
     let say = lorebay_core::relay_copy_say(state, caller, operation, &goal.id.to_string()).await?;
     let mut body = value(WriteResult::done(goal))?;
     if let Some(say) = say {
         body["say"] = serde_json::json!(say);
     }
-    Ok(body)
+    Ok((body, raised_request))
 }
 
 pub(super) async fn approve(
@@ -584,6 +591,7 @@ pub(super) async fn approve(
         },
     )
     .await
+    .map(|(body, _)| body)
 }
 pub(super) async fn decline(
     state: &LibraryState,
@@ -599,12 +607,13 @@ pub(super) async fn decline(
         async |write, target| lorebay_core::decline_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }
 pub(super) async fn propose(
     state: &LibraryState,
     caller: &Caller,
     args: &Arguments,
-) -> Result<Value, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let space = args.space_id()?;
     let mut input = args.ask_input::<lorebay_core::ProposedGoal>()?;
     for check in &mut input.checks {
@@ -632,7 +641,14 @@ pub(super) async fn propose(
                 .goal
         }
     };
-    value(WriteResult::done(goal))
+    let request_id = match &goal.proposed {
+        Some(RequestRead::Full(proposed)) => Some(proposed.request.id),
+        _ => None,
+    };
+    Ok((
+        CallToolResult::structured(value(WriteResult::done(goal))?),
+        request_id,
+    ))
 }
 
 enum GoalWriteExit {
@@ -717,7 +733,7 @@ pub(super) async fn propose_change(
     state: &LibraryState,
     caller: &Caller,
     args: &Arguments,
-) -> Result<Value, ToolError> {
+) -> Result<(Value, Option<Uuid>), ToolError> {
     let mut input = args.ask_input::<lorebay_core::ProposedGoalChange>()?;
     goal_field_ids(&mut input.fields);
     write_goal(
@@ -821,6 +837,7 @@ pub(super) async fn block(
         async |write, target| block_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn answer(
@@ -840,6 +857,7 @@ pub(super) async fn answer(
         async |write, target| answer_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn ack(
@@ -862,6 +880,7 @@ pub(super) async fn ack(
         async |write, target| ack_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn accept(
@@ -877,6 +896,7 @@ pub(super) async fn accept(
         async |write, target| accept_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }
 
 pub(super) async fn offer(
@@ -892,4 +912,5 @@ pub(super) async fn offer(
         async |write, target| offer_goal(write, caller, target, input).await,
     )
     .await
+    .map(|(body, _)| body)
 }

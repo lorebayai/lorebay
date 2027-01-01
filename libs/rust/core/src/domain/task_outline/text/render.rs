@@ -1,9 +1,8 @@
-use crate::domain::person_request_list::RequestWords;
-use crate::domain::stored::stored_id;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use lorebay_messages::TimeStyle;
 use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
@@ -20,6 +19,8 @@ use crate::domain::outline_text::render::{
     format_outcome_line, format_requester, format_waiting_request_whole,
     format_waiting_suggestion_whole, mark_agent, marked_name, truncate_chars,
 };
+use crate::domain::person_request_list::RequestWords;
+use crate::domain::stored::stored_id;
 use crate::domain::suggestions::OutlineSuggestion;
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
@@ -1026,6 +1027,13 @@ fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marke
             .as_deref()
             .map(|v| format!(" · {v}"))
             .unwrap_or_default();
+        let copy = link
+            .capture
+            .as_ref()
+            .map(|capture| {
+                agents.time_with(" · copy as of ", capture.taken_at, TimeStyle::DateOffset)
+            })
+            .unwrap_or_default();
         let reported = format_link_reports_line(&link.reports, agents.zone)
             .map(|line| format!(" · {line}"))
             .unwrap_or_default();
@@ -1034,6 +1042,7 @@ fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marke
             summary.file.key, link.address, summary.name
         ))
         .then(author)
+        .then(copy)
         .then(reported);
     }
     let ver = summary

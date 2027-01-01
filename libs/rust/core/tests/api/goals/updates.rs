@@ -24,7 +24,7 @@ pub(super) fn report(health: GoalHealthValue) -> NewGoalUpdate {
     }
 }
 
-pub(super) async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
+pub(crate) async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<StepClock>) {
     f.space().await;
     let clock = clock();
     let state = f.state_with(Gates {
@@ -50,7 +50,7 @@ pub(super) async fn setup(f: &Fixture, cadence: &str) -> (LibraryState, Arc<Step
     (state, clock)
 }
 
-pub(super) async fn send(
+pub(crate) async fn send(
     state: &LibraryState,
     caller: &Caller,
     input: NewGoalUpdate,

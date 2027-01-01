@@ -24,6 +24,7 @@ sidecar = [
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
     "dep:markup5ever_rcdom",
+    "dep:opentelemetry",
     "dep:pdfium-render",
     "dep:quick-xml",
     "dep:sha2",
@@ -61,6 +62,7 @@ lorebay-problem = { workspace = true, optional = true }
 lorebay-telemetry = { workspace = true, optional = true }
 lorebay-types.workspace = true
 markup5ever_rcdom = { workspace = true, optional = true }
+opentelemetry = { workspace = true, optional = true }
 pdfium-render = { workspace = true, optional = true, features = ["image_latest", "pdfium_latest", "thread_safe"] }
 quick-xml = { workspace = true, optional = true }
 reqwest = { workspace = true, features = ["json", "rustls", "stream"] }
@@ -80,8 +82,11 @@ zip = { workspace = true, optional = true, features = ["deflate-flate2-zlib-rs"]
 [dev-dependencies]
 cfb.workspace = true
 lorebay-renderer = { path = ".", features = ["sidecar"] }
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
+prost.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "time"] }
 wiremock.workspace = true
 
 [[bin]]
@@ -92,6 +97,7 @@ required-features = ["sidecar"]
 [[test]]
 name = "api"
 path = "tests/api/main.rs"
+required-features = ["sidecar"]
 
 [lints]
 workspace = true

@@ -27,7 +27,9 @@ mod worker;
 async fn digest_deduplicates_scaled_period_after_zone_change() -> Result<()> {
     with_database(async |db| {
         let timer = Duration::from_secs(3_600);
-        let clock = Arc::new(TestClock::new("2026-12-04T07:00:00Z".parse()?));
+        let clock = Arc::new(TestClock::new(
+            "2026-12-04T07:00:00Z".parse::<DateTime<Utc>>()?,
+        ));
         let mut directory = Directory::default();
         let account = Uuid::from_u128(1);
         let marker = Uuid::from_u128(2);
@@ -62,7 +64,9 @@ async fn digest_deduplicates_scaled_period_after_zone_change() -> Result<()> {
 async fn digest_scans_all_pages_and_advances_empty_and_stale_slots() -> Result<()> {
     with_database(async |db| {
         let timer = DEFAULT_DIGEST_TIMER;
-        let clock = Arc::new(TestClock::new("2026-12-03T06:00:00Z".parse()?));
+        let clock = Arc::new(TestClock::new(
+            "2026-12-03T06:00:00Z".parse::<DateTime<Utc>>()?,
+        ));
         let stale = Uuid::from_u128(1);
         let empty = Uuid::from_u128(2);
         let tail = Uuid::from_u128(504);
@@ -72,7 +76,7 @@ async fn digest_scans_all_pages_and_advances_empty_and_stale_slots() -> Result<(
         let mut directory = Directory::default();
         add_member(&mut directory, stale, tenant, stale, "UTC");
         seed_schedule(db, &clock, stale, (7, "UTC"), timer).await?;
-        clock.set("2026-12-04T06:00:00Z".parse()?);
+        clock.set("2026-12-04T06:00:00Z".parse::<DateTime<Utc>>()?);
         update_zone(&directory, empty, "UTC");
         seed_schedule(db, &clock, empty, (7, "UTC"), timer).await?;
         for account in [omitted, malformed] {

@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use crate::capacity::Capacity;
 use crate::config::LimitSettings;
 use crate::job::ConvertLimits;
+use crate::metrics::RenderMetrics;
 use crate::sandbox::DockerSandboxes;
 use crate::source::HttpSources;
 use crate::{SidecarSettings, api, sweeper};
@@ -20,6 +21,7 @@ pub(crate) struct ServiceState {
     pub(crate) sources: HttpSources,
     pub(crate) limits: LimitSettings,
     pub(crate) convert_limits: ConvertLimits,
+    pub(crate) metrics: RenderMetrics,
     pub(crate) shutdown: CancellationToken,
 }
 
@@ -33,7 +35,8 @@ pub async fn serve_sidecar(
         return Ok(());
     }
     let stop = CancellationToken::new();
-    let sandboxes = DockerSandboxes::connect(&settings.sandbox, stop.clone())
+    let metrics = RenderMetrics::new();
+    let sandboxes = DockerSandboxes::connect(&settings.sandbox, stop.clone(), metrics.clone())
         .context("sandbox.docker_host is unusable")?;
     let mut startup_shutdown = shutdown.clone();
     tokio::select! {
@@ -50,6 +53,7 @@ pub async fn serve_sidecar(
         )
         .limits(settings.limits)
         .convert_limits(ConvertLimits::new(&settings))
+        .metrics(metrics)
         .shutdown(stop.clone())
         .build();
     let _stop_on_drop = stop.clone().drop_guard();

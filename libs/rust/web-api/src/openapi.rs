@@ -7,9 +7,9 @@ use utoipa::openapi::schema::{AnyOf, Schema};
 use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 
 use crate::{
-    comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
-    personal_context, pins, search, seen_state, space_layouts, space_members, spaces, tasks,
-    view_choices, write_keys,
+    comments, exports, feed, figures, files, goals, home, knowledge, mutes, namespaces,
+    person_requests, personal_context, pins, search, seen_state, space_layouts, space_members,
+    spaces, tasks, view_choices, write_keys,
 };
 
 #[derive(OpenApi)]
@@ -167,6 +167,9 @@ use crate::{
     personal_context::approve,
     personal_context::decline,
     feed::list,
+    mutes::list,
+    mutes::add,
+    mutes::remove,
     seen_state::read,
     seen_state::mark,
     home::read,

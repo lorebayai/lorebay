@@ -1,5 +1,6 @@
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { FileStatus } from "@lorebay/ui/file-list-row";
+import { formats } from "@lorebay/ui/format";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { fileDownload } from "./file-download";
 import {
@@ -39,17 +40,20 @@ export function FileWarning({ file }: { file?: FileRecord }) {
 export function FileCard({
   file,
   phone,
+  showBack,
   onClose,
   onPrevious,
   onNext,
 }: {
   file: FileRecord;
   phone: boolean;
+  showBack?: boolean;
   onClose?: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   return (
     <FilePreview
       presentation="task"
@@ -57,7 +61,14 @@ export function FileCard({
       title={file.title}
       metadata={
         <>
-          {[fileKindName(t, file.kind), versionText(t, file), file.filename]
+          {[
+            fileKindName(t, file.kind),
+            versionText(t, file),
+            file.filename,
+            file.size === undefined
+              ? undefined
+              : formats(locale).size(file.size),
+          ]
             .filter(Boolean)
             .join(" · ")}
           {file.host && (
@@ -100,6 +111,7 @@ export function FileCard({
       onPrevious={onPrevious}
       onNext={onNext}
       phone={phone}
+      showBack={showBack}
       onClose={onClose}
     />
   );

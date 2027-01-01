@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    ActorChannel, AllowAll, AskedRequest, AttachmentKind, Caller, DecisionTarget,
+    ActorChannel, AllowAll, AskedRequest, AttachmentKind, Caller, DecisionPages, DecisionTarget,
     DisplayNameChange, Event, FileAt, FileDetailBody, FormAnswer, FormOffer, FormOutcome,
     KnowledgeChanges, KnowledgeProposalEntryFile, KnowledgeTarget, KnowledgeVersionKind,
     KnowledgeWriteOutcome, LibraryState, NewTask, NotMeKnowledgeInput, NotMeRead,
@@ -2928,4 +2928,139 @@ async fn refuses_erased_approval(f: &Fixture) {
         serde_json::to_value(before).unwrap(),
         serde_json::to_value(after).unwrap()
     );
+}
+
+#[tokio::test]
+async fn read_form_offer_opens_page_for_requests_a_form_never_takes() {
+    with_sqlite(async |f, _| opens_page_by_setting(f).await).await;
+    with_postgres(opens_page_by_setting).await;
+}
+
+async fn opens_page_by_setting(f: &Fixture) {
+    let asked = ask_plain_approval(f).await;
+    let plain = super::submit(&f.state, &f.person, "Team guide")
+        .await
+        .unwrap()
+        .person_request;
+    let rule = create(&f.state, &f.person, "RuleGuide", "Summary", "Original rule")
+        .await
+        .unwrap();
+    let rule_req = submit_rule_change(&f.state, &f.agent, &rule.path)
+        .await
+        .person_request;
+    let all_pages = DecisionPages {
+        space: true,
+        inbox: true,
+        step_up: false,
+    };
+    let no_pages = DecisionPages {
+        space: false,
+        inbox: false,
+        step_up: false,
+    };
+    let step_up_only = DecisionPages {
+        space: false,
+        inbox: false,
+        step_up: true,
+    };
+    let approval_url = format!(
+        "{}/team/{SPACE}/requests/{}",
+        f.state.settings().web_base,
+        asked.request.details.key.as_deref().unwrap()
+    );
+    assert_open_offer(
+        offer_with_pages(f, all_pages, "ask_approval", &asked.request.details.id).await,
+        Some(approval_url.as_str()),
+        asked.request.details.key.as_deref(),
+    );
+    assert!(matches!(
+        offer_with_pages(f, no_pages, "ask_approval", &asked.request.details.id).await,
+        FormOffer::None
+    ));
+    assert_open_offer(
+        offer_with_pages(f, all_pages, "propose_knowledge", &plain.details.id).await,
+        plain.details.short_link.as_deref(),
+        plain.details.key.as_deref(),
+    );
+    assert!(matches!(
+        offer_with_pages(f, no_pages, "propose_knowledge", &plain.details.id).await,
+        FormOffer::None
+    ));
+    assert!(matches!(
+        offer_with_pages(f, step_up_only, "propose_knowledge", &plain.details.id).await,
+        FormOffer::None
+    ));
+    assert_open_offer(
+        offer_with_pages(f, step_up_only, "propose_knowledge", &rule_req.details.id).await,
+        rule_req.details.short_link.as_deref(),
+        rule_req.details.key.as_deref(),
+    );
+}
+
+async fn ask_plain_approval(f: &Fixture) -> AskedRequest {
+    let (default_state, default_agent) = setup(f).await;
+    let input: lorebay_core::AskApproval =
+        serde_json::from_value(json!({"to":f.person.person_id,"action":"Deploy"})).unwrap();
+    default_state
+        .run_write(async |w| lorebay_core::ask_approval(w, &default_agent, SPACE, input).await)
+        .await
+        .unwrap()
+}
+
+async fn offer_with_pages(
+    f: &Fixture,
+    decision_pages: DecisionPages,
+    tool: &str,
+    request_id: &str,
+) -> FormOffer {
+    let gates = Gates {
+        decision_pages,
+        ..Gates::default()
+    };
+    let (state, agent) = relay_state(f, gates);
+    read_form_offer(&state, &agent, tool, request_id)
+        .await
+        .unwrap()
+}
+
+fn assert_open_offer(offer: FormOffer, expected_url: Option<&str>, expected_key: Option<&str>) {
+    assert!(matches!(offer, FormOffer::Open { .. }), "{offer:?}");
+    if let FormOffer::Open { url, key } = offer {
+        assert_eq!(Some(url.as_str()), expected_url);
+        assert_eq!(key.as_deref(), expected_key);
+    }
+}
+
+async fn submit_rule_change(
+    state: &LibraryState,
+    caller: &Caller,
+    path: &str,
+) -> SubmittedPersonRequest {
+    state
+        .run_write(async |w| {
+            submit_person_request(
+                w,
+                caller,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::new(Some(path.to_owned()), None).unwrap(),
+                        1,
+                    )
+                    .unwrap(),
+                    changes: KnowledgeChanges::new(
+                        None,
+                        DisplayNameChange::Keep,
+                        None,
+                        Some("Proposed rule".into()),
+                        Some(true),
+                    )
+                    .unwrap(),
+                    rationale: Some("Promote to rule".into()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
 }

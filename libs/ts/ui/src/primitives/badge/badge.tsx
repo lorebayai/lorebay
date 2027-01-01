@@ -10,7 +10,7 @@ export type BadgeProps = PartProps<"span"> & {
   count?: number;
   variant?: "count" | "total" | "dot" | "new";
   size?: "sm" | "md";
-  /** Use a positioned, named host. On phones, `container: badge-host / inline-size` keeps the pill inside the tab. */
+  /** Use a positioned host. On phones, the pill anchors outside the icon edge and moves inline at narrow widths. */
   placement?: "inline" | "rail" | "phone";
 };
 export function Badge({

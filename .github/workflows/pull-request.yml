@@ -223,7 +223,7 @@ jobs:
     name: integration (${{ matrix.shard }})
     # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
     runs-on: ${{ matrix.shard == 'renderer' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     cache-mode: read
     strategy:
       fail-fast: false

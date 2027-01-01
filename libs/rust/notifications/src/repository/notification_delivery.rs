@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use sea_orm::prelude::{DateTimeWithTimeZone, Json};
 use sea_orm::sea_query::{
-    Expr, ExprTrait, Func, InsertStatement, LockBehavior, LockType, OnConflict, Query,
+    Asterisk, Expr, ExprTrait, Func, InsertStatement, LockBehavior, LockType, OnConflict, Query,
 };
 use sea_orm::{
     ActiveEnum, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
@@ -229,7 +229,7 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
     pub(crate) async fn oldest_due_by_lane(
         &self,
         now: DateTimeWithTimeZone,
-    ) -> Result<Vec<(i16, DateTimeWithTimeZone)>, DbErr> {
+    ) -> Result<Vec<(i16, DateTimeWithTimeZone, i64)>, DbErr> {
         Entity::find()
             .select_only()
             .column(Column::Lane)
@@ -237,6 +237,7 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
                 Expr::from(Func::min(Expr::col(Column::NextAttemptAt))),
                 "oldest",
             )
+            .column_as(Expr::from(Func::count(Expr::col(Asterisk))), "pending")
             .filter(due_pending(now))
             .group_by(Column::Lane)
             .into_tuple()

@@ -1,7 +1,13 @@
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
 use lorebay_storage::{Scope as ErasureScope, ScopeKind};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set,
+};
 use uuid::Uuid;
 
 use super::display_caller::{guard_display_scopes, lock_display_caller};
@@ -12,6 +18,30 @@ use crate::{
     CallTarget, Caller, CallerError, JOIN_PROMPT_TOOLS, LibraryState, SpaceAccessError, Write,
     WriteOperation,
 };
+
+/// Returns each connect-step tool code the person has named in this tenant with the UTC time
+/// they first named it.
+///
+/// This is for the host's own rules, takes no lock and checks no caller.
+pub async fn first_connect_tool_named_at<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+    person_id: Uuid,
+) -> Result<BTreeMap<String, DateTime<Utc>>, DbErr> {
+    let rows: Vec<(String, DateTimeWithTimeZone)> = connect_tool::Entity::find()
+        .select_only()
+        .columns([connect_tool::Column::Tool, connect_tool::Column::CreatedAt])
+        .filter(connect_tool::Column::TenantId.eq(tenant_id))
+        .filter(connect_tool::Column::PersonId.eq(person_id))
+        .order_by_asc(connect_tool::Column::Tool)
+        .into_tuple()
+        .all(connection)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(tool, created_at)| (tool, created_at.to_utc()))
+        .collect())
+}
 
 /// The served tool the person last named in this tenant.
 pub(super) async fn last_named_tool(

@@ -2350,7 +2350,7 @@ async fn serve_until_shutdown(
         tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
     drained.unwrap_or(Ok(()))?;
-    let drain_ms = shutdown_started.elapsed().as_millis();
+    let drain_ms = u64::try_from(shutdown_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     tracing::info!(drain_ms, deadline_reached, "stopped");
     shutdown_outcome
 }

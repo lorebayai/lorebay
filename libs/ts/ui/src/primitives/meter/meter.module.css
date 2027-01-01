@@ -85,6 +85,46 @@
   min-inline-size: min(100%, var(--space-2xs));
 }
 
+.meter[data-presentation="goal"] {
+  display: block;
+}
+
+.meter[data-presentation="goal"] .track {
+  block-size: var(--meter-goal-height);
+  background: var(--meter-goal-background-color);
+}
+
+@media (forced-colors: active) {
+  .track {
+    outline: var(--space-border) solid CanvasText;
+    outline-offset: calc(-1 * var(--space-border));
+  }
+
+  .meter[data-variant] .indicator {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"]))
+    .meter[data-presentation="goal"][data-animate]
+    .indicator {
+    transform-origin: calc(50% - 50% * var(--inline-direction-sign));
+    animation: meter-grow var(--duration-bar-grow) var(--easing-out) both;
+  }
+}
+
+@keyframes meter-grow {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @media (width < 640px) {
   .meter[data-presentation="compact"] {
     inline-size: min(var(--meter-compact-width), 100%);

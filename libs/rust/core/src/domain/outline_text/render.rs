@@ -35,8 +35,12 @@ impl AgentForms<'_> {
     }
 
     pub fn time(&self, prefix: &str, millis: i64) -> Marked {
+        self.time_with(prefix, millis, self.time_style)
+    }
+
+    pub fn time_with(&self, prefix: &str, millis: i64, style: TimeStyle) -> Marked {
         let at = DateTime::from_timestamp_millis(millis).unwrap_or_default();
-        let clock = agent_time(at, self.zone, self.time_style);
+        let clock = agent_time(at, self.zone, style);
         Marked::from(prefix).then(Marked::mark(clock, "", false))
     }
 }
