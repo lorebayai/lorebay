@@ -104,6 +104,15 @@ goal-confirm-claimed-two = Only { $agents } report { $keys } { $pass ->
    *[other] pass
 }
 goal-confirm-wait = { $statement }, so check { $keys } yourself, then confirm { $goal }.
+goal-confirm-card-cancel = { $count ->
+    [one] If you confirm, 1 planned task is canceled.
+   *[other] If you confirm, { $count } planned tasks are canceled.
+}
+goal-confirm-card-release = { $agent } stops leading this goal.
+goal-confirm-card-tell = { $count ->
+    [one] The agent on 1 open task will be told.
+   *[other] The agents on { $count } open tasks will be told.
+}
 goal-decider-not-allowed =
     .title = Decider not allowed
 goal-decider-not-allowed-agent = Not saved: only a person can decide a check.

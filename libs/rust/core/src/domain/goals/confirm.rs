@@ -1425,13 +1425,19 @@ async fn preview(
         ("checks".to_owned(), json!(checks)),
         ("effects".to_owned(), json!(effect_words)),
         (
-            "effect_kinds".to_owned(),
+            "decision_effects".to_owned(),
             json!(
-                effects
+                ending_preview_lines(goal, pursuer.as_ref(), &open, PreviewCase::ConfirmationCard)
                     .iter()
-                    .map(|effect| match effect.id() {
-                        Some("goal-drop-preview-cancel") => "cancel",
-                        _ => "other",
+                    .map(|effect| {
+                        json!({
+                            "kind": if effect.id() == Some("goal-confirm-card-cancel") {
+                                "cancel"
+                            } else {
+                                "other"
+                            },
+                            "words": effect.english(),
+                        })
                     })
                     .collect::<Vec<_>>()
             ),
