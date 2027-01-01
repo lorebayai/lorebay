@@ -244,6 +244,10 @@
 }
 
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
+  :global(main):has(.page[data-closed]) {
+    min-block-size: 0;
+  }
+
   .page[data-closed],
   .page[data-phone][data-closed] {
     display: flex;
