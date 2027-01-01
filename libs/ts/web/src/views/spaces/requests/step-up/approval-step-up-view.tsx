@@ -163,18 +163,15 @@ export function ApprovalStepUpView({
               )}
               {pending && !model.readOnly && (
                 <>
-                  <p className={css.next} dir="auto">
-                    {model.serverActed
-                      ? t.rich("web.requests.requestDetail.afterApproveOnly", {
-                          asker: model.asker.name,
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                      : t.rich("web.requests.requestDetail.afterApprove", {
-                          asker: model.asker.name,
-                          brand: t("brand"),
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                        })}
-                  </p>
+                  {!model.serverActed && (
+                    <p className={css.next} dir="auto">
+                      {t.rich("web.requests.requestDetail.afterApprove", {
+                        asker: model.asker.name,
+                        brand: t("brand"),
+                        who: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                    </p>
+                  )}
                   <TextEnd textKey={readKey} />
                 </>
               )}
