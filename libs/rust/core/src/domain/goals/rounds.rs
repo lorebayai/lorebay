@@ -64,9 +64,9 @@ impl PursuerAction {
 #[builder(field_defaults(setter(into)))]
 pub(in crate::domain) struct UsedResults {
     count: usize,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub result_ids: Vec<Uuid>,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub task_ids: Vec<Uuid>,
 }
 
