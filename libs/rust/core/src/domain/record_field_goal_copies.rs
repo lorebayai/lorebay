@@ -253,7 +253,7 @@ pub(super) async fn apply_goal_family_copies(
             rewrite_event_headline(
                 tx,
                 record.tenant_id,
-                "round.added",
+                crate::ROUND_ADDED.name,
                 ("round_id", record.db_id),
                 text,
             )
@@ -315,7 +315,7 @@ async fn apply_update_headline_copies(
     let event_ids = rewrite_event_headline(
         tx,
         record.tenant_id,
-        "goal_update.added",
+        crate::GOAL_UPDATE_ADDED.name,
         ("update_id", record.db_id),
         text,
     )

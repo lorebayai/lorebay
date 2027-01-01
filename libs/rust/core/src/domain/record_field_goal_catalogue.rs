@@ -59,21 +59,7 @@ pub(super) async fn select_goal_family_field(
 }
 
 pub(super) fn plain_goal_text(value: &Value) -> Result<String> {
-    #[derive(Deserialize)]
-    struct StoredPart {
-        inferred: Option<String>,
-        quoted: Option<String>,
-    }
-    #[derive(Deserialize)]
-    struct StoredText {
-        parts: Vec<StoredPart>,
-    }
-    let parsed: StoredText = serde_json::from_value(value.clone())?;
-    Ok(parsed
-        .parts
-        .into_iter()
-        .filter_map(|p| p.quoted.or(p.inferred))
-        .collect())
+    Ok(super::goals::gate_wording(value)?)
 }
 
 pub(super) fn goal_text_replacement(text: &str) -> Value {
