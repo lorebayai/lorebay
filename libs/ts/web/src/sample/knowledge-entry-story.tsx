@@ -52,6 +52,7 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
+  EditorWaitingBand,
   type EntryDialog,
   type EntryHistoryDialog,
   type EntryVersion,
@@ -2819,6 +2820,37 @@ function KnowledgeRecordStory({
                   spaceName={spaceName}
                   base={base}
                   draft={draft}
+                  waitingBand={
+                    !creating &&
+                    writable &&
+                    !contributor &&
+                    waiting &&
+                    addressedProposal &&
+                    !addressedProposal.mine ? (
+                      <EditorWaitingBand
+                        hue={
+                          levelsAt(projected, location.path).at(-1)?.hue ??
+                          "rules"
+                        }
+                        phone={phone}
+                        actor={
+                          addressedProposal.person
+                            ? {
+                                name: addressedProposal.person.name,
+                                type: "person",
+                              }
+                            : {
+                                name: waiting.actor,
+                                bareName: addressedProposal.bareAgentName,
+                                harness: waiting.harness,
+                              }
+                        }
+                        count={waiting.count}
+                        label={t("web.library.client.review")}
+                        onReview={openReview}
+                      />
+                    ) : undefined
+                  }
                   entries={available.filter(({ removed }) => !removed)}
                   folders={folderNames}
                   creating={creating}

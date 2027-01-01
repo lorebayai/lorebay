@@ -1348,8 +1348,10 @@ here.
   short words (`<name> wants to change this`) when known, then `Review` (or a
   quiet `See your change` link for the sender) on the same row. It wraps only
   on very narrow panes or enlarged text. No extra line repeats the notice or
-  adds "Agents read this version." A Rule's line stays before it. When a
-  browser-saved draft exists for the entry, a quiet `"Your draft"` band with
+  adds "Agents read this version." A Rule's line stays before it in the
+  reader. In the editor, the band sits above "In one sentence" with a white
+  Review button in light mode. When a browser-saved draft exists for the
+  entry, a quiet `"Your draft"` band with
   `"Go on"` sits above the Byline.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
@@ -1364,7 +1366,9 @@ here.
   Contents and Links stay open in that column. The raised sheet fills the window
   height on every Knowledge page with one 24px bottom inset, and the editor
   writes inside its full-bleed cover with a centered reading-width column and
-  no empty side column. Search and New entry remain visible while editing.
+  no empty side column. The editor title aligns vertically with the cover
+  actions on a computer and uses the reader's cover height on a phone.
+  Search and New entry remain visible while editing.
   Entry questions ("Publish?", "Ask for approval?", "Restore this version?",
   "Review my edits", and unresolved conflicts) use the shared 460px centered
   question modal on a computer and a bottom sheet on a phone (large serif

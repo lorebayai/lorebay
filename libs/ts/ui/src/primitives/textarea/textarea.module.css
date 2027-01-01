@@ -100,6 +100,8 @@
 }
 
 .textarea[data-variant="document-title"] {
+  min-block-size: calc(var(--textarea-min-rows) * 1lh);
+  max-block-size: calc(var(--textarea-max-rows) * 1lh);
   font: var(--type-headline-lg);
   font-variation-settings: var(--type-headline-lg-variation);
   letter-spacing: var(--type-headline-lg-tracking);
