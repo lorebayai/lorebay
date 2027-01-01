@@ -106,6 +106,22 @@ export class SpaceMembersPage {
     }
   }
 
+  /** Presses the button on a sheet whose facts grew, and reads the new ones. */
+  async expectViewerChanged(goalTitle: string): Promise<void> {
+    const dialog = this.page.getByRole("alertdialog");
+    await dialog
+      .getByRole("button", { name: "Make Viewer", exact: true })
+      .click();
+    await expect(
+      dialog.getByText("This changed since you opened it.", { exact: true }),
+    ).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "See what changes", exact: true })
+      .click();
+    await expect(dialog.getByText(goalTitle, { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  }
+
   async confirmViewer(name: string): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
     await dialog
