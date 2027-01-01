@@ -634,7 +634,7 @@ pub(super) async fn assert_standalone_states(
     assert_notice(state, maker, &accepted.key, "acceptance of").await;
 }
 
-pub(super) async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
+pub(super) async fn accepted_event(fixture: &Fixture, decision: &str) -> lorebay_core::Event {
     let matches = |event: &lorebay_core::Event| {
         event.kind == "task.accepted"
             && event
@@ -646,13 +646,14 @@ pub(super) async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
     let events = wait_for_events(&fixture.database, 1, matches)
         .await
         .unwrap();
-    events
-        .iter()
-        .find(|event| matches(event))
-        .unwrap()
+    events.into_iter().find(|event| matches(event)).unwrap()
+}
+
+pub(super) async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
+    accepted_event(fixture, decision)
+        .await
         .refs
         .record
-        .as_ref()
         .unwrap()
         .id
 }

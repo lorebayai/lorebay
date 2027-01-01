@@ -22,7 +22,7 @@ use super::relays::{relay_state, setup};
 use super::writes::{member, person};
 use crate::request_reads::RequestReadExt;
 use delivery::finish_next;
-use task_not_me::{verdict_task_id, void_task_verdict};
+use task_not_me::{accepted_event, verdict_task_id, void_task_verdict};
 
 const ACCEPT_WORDS: &str = "Accept the result, it covers everything.";
 const RETURN_WORDS: &str = "Please send this back for another pass.";
@@ -453,29 +453,12 @@ async fn omits_voided_across_versions(fixture: &Fixture) {
         items[0].verdict_id,
         Uuid::parse_str(&v2_accepted.verdict.id).unwrap()
     );
+    let event = accepted_event(fixture, &v2_accepted.verdict.id).await;
     assert_eq!(
         items[0].version_id,
-        accepted_event_version_id(fixture, &v2_accepted.verdict.id).await
+        Uuid::parse_str(event.metadata["version_id"].as_str().unwrap()).unwrap()
     );
     assert!(items[0].own_party);
-}
-
-async fn accepted_event_version_id(fixture: &Fixture, decision: &str) -> Uuid {
-    let matches = |event: &lorebay_core::Event| {
-        event.kind == "task.accepted"
-            && event
-                .metadata
-                .get("decision")
-                .and_then(serde_json::Value::as_str)
-                == Some(decision)
-    };
-    let events = wait_for_events(&fixture.database, 1, matches)
-        .await
-        .unwrap();
-    let version = events.iter().find(|event| matches(event)).unwrap().metadata["version_id"]
-        .as_str()
-        .unwrap();
-    Uuid::parse_str(version).unwrap()
 }
 
 #[tokio::test]
