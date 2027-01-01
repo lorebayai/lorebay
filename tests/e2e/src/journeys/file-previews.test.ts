@@ -309,8 +309,9 @@ previewTest(
       if (previews) {
         const sheet = page.locator("[data-staged-sheet]");
         await expect(
-          sheet.getByText("no preview for this kind", { exact: true }),
+          sheet.getByText("No preview for this kind of file.", { exact: true }),
         ).toBeVisible();
+        await expect(sheet.getByText("PDF", { exact: true })).toBeVisible();
         await expect(page.locator("article pre")).toHaveCount(0);
       }
       await expect(

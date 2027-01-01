@@ -119,6 +119,7 @@ export type PlainFilePreview = {
   kind: string;
   grant?: PreviewGrant;
   preview?: FilePreview;
+  overLimit?: { size: number; limit: number };
   text?: FilePreviewText;
   listing?: FilePreviewListing;
   fault: boolean;

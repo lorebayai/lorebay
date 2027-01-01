@@ -122,9 +122,10 @@ Stories in Storybook
 ## Rendered Markdown
 
 The preview sheet uses serif headings above the file's body and tables.
-It has a Source toggle and, when hidden runs are present, a
-control for revealing them in place. Source shows numbered lines and keeps
-the run count in the header. The preview limit appears below both views.
+Source and the control for revealing hidden runs sit together at the end of
+the first row, beside the leading heading where it fits. Source shows numbered
+lines and keeps the run count in the header. The preview limit appears below
+both views.
 An image in Markdown shows its alt text and address. Opening the address
 is a separate choice.
 
@@ -146,8 +147,10 @@ Stories in Storybook
 
 ## Preview load failure
 
-The raised sheet shows the kind, extension, size and why the preview could
-not load. Download is available from the sheet or the phone dock.
+The raised sheet names the kind and size and explains why the preview could
+not load. For an unknown kind, show its extension. The explanation for a
+known reason uses the reader's language. Download is available from the sheet
+or the phone dock.
 
 Stories in Storybook
 

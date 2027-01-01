@@ -11,7 +11,11 @@ import {
   type FileDetail,
 } from "../../api/files";
 import type { Discovery } from "../../api/discovery";
-import { getFilePreviewListing, getFilePreviewText } from "../../api/previews";
+import {
+  getFilePreviewListing,
+  getFilePreviewText,
+  type PlainFilePreview,
+} from "../../api/previews";
 import { readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { previewKindForFile } from "../../file-kind";
@@ -30,6 +34,23 @@ const query = z.object({
   v: fileVersionSelector.optional(),
   compare: fileCompareSelector.optional(),
 });
+
+const sizeUnits: Readonly<Record<string, number>> = {
+  B: 1,
+  KB: 1_000,
+  KiB: 1_024,
+  MB: 1_000_000,
+  MiB: 1_048_576,
+  GB: 1_000_000_000,
+  GiB: 1_073_741_824,
+};
+
+function previewLimit(value?: string) {
+  const match = value?.match(/^(\d+)(B|KB|KiB|MB|MiB|GB|GiB)$/u);
+  if (!match) return;
+  const bytes = Number(match[1]) * (sizeUnits[match[2] ?? ""] ?? 0);
+  if (Number.isSafeInteger(bytes) && bytes > 0) return bytes;
+}
 
 function requiresGrant(kind: string, kinds: readonly string[]) {
   switch (kind) {
@@ -76,8 +97,8 @@ async function previewContent<T>(read: Promise<T>) {
 async function readPlainPreview(
   namespace: string,
   file: FileDetail,
-  kinds: readonly string[],
-) {
+  discovery: Discovery,
+): Promise<PlainFilePreview | undefined> {
   const selected = file.versions.find(({ number }) => number === file.version);
   const version =
     file.version_id ?? (selected && "id" in selected ? selected.id : undefined);
@@ -88,7 +109,7 @@ async function readPlainPreview(
     spaceId: file.space.id,
     fileId: file.id,
     versionId: version,
-    needsGrant: requiresGrant(kind, kinds),
+    needsGrant: requiresGrant(kind, discovery.capabilities.preview_kinds),
   });
   if (entry.kind === "unreleased") return;
   const grant = "grant" in entry ? entry.grant : undefined;
@@ -107,10 +128,17 @@ async function readPlainPreview(
       ? previewContent(call(getFilePreviewListing, input))
       : undefined,
   ]);
+  const limit =
+    preview?.reason === "over_limit"
+      ? previewLimit(discovery.limits?.largest_preview)
+      : undefined;
+  const size = selected && "size" in selected ? selected.size : file.size;
   return {
     kind,
     grant,
     preview,
+    overLimit:
+      limit !== undefined && size !== undefined ? { size, limit } : undefined,
     text: text ?? undefined,
     listing: listing ?? undefined,
     fault: entry.kind === "fault" || text === null || listing === null,
@@ -179,11 +207,7 @@ export async function readFileView(
   const scope = { namespace: target.namespace, space: file.space.id };
   const preview =
     previewsReleased && !file.link && !comparison
-      ? readPlainPreview(
-          target.namespace,
-          file,
-          discovery.capabilities.preview_kinds,
-        )
+      ? readPlainPreview(target.namespace, file, discovery)
       : undefined;
   const taskRead = task
     ? Promise.all([

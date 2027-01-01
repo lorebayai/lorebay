@@ -32,6 +32,7 @@ import {
 import { personLabel } from "@lorebay/ui/person-label";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { FoldRow } from "@lorebay/ui/fold-row";
+import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
@@ -858,6 +859,7 @@ function FileRecordView({
   operations: ReturnType<typeof useFileOperations>;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const dialog = offeredDialog?.action;
   const released = navigation.released;
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
@@ -2616,26 +2618,52 @@ function FileRecordView({
   const storedBy = storedFor
     ? (copy.author.bareName ?? copy.author.name)
     : copy.author.name;
-  const previewExtension = plainPreview && fileExtension(file.filename);
+  const stagedExtension = fileExtension(file.filename);
+  const stagedKind =
+    stagedExtension === ".key" ? (
+      t("web.files.stagedSheet.kindKeynote")
+    ) : (plainPreview?.kind ?? file.kindCode) === "other" && stagedExtension ? (
+      <bdi>{stagedExtension}</bdi>
+    ) : (
+      file.kind
+    );
   const audioDuration =
     plainState === "audio"
       ? plainPreview?.preview?.facts.duration_ms
       : undefined;
-  const unavailableReason =
-    plainPreview?.preview?.reason === "password_protected"
-      ? plainPreview.kind === "archive"
-        ? t("web.files.plainPreview.lockedArchive")
-        : t("web.files.plainPreview.lockedFile")
-      : plainPreview?.fault && plainPreview.preview?.state !== "failed"
-        ? t("web.files.plainPreview.loadFailed")
-        : (plainPreview?.preview?.detail ??
-          t("web.files.stagedSheet.noPreview"));
+  function unavailableReason() {
+    const preview = plainPreview?.preview;
+    switch (preview?.reason) {
+      case "no_preview":
+        return t("web.files.stagedSheet.noPreview");
+      case "failed":
+        return t("web.files.plainPreview.loadFailed");
+      case "password_protected":
+        return plainPreview?.kind === "archive"
+          ? t("web.files.plainPreview.lockedArchive")
+          : t("web.files.plainPreview.lockedFile");
+      case "over_limit": {
+        const sizes = plainPreview?.overLimit;
+        return sizes
+          ? t("web.files.plainPreview.overLimit", {
+              size: format.decimalSize(sizes.size, "exact"),
+              limit: format.decimalSize(sizes.limit, "exact"),
+            })
+          : t("web.files.plainPreview.tooLarge");
+      }
+      default:
+        if (preview?.reason && preview.detail) return preview.detail;
+        return plainPreview?.fault || preview?.state === "failed"
+          ? t("web.files.plainPreview.loadFailed")
+          : t("web.files.stagedSheet.noPreview");
+    }
+  }
   const stagedReason = preparing ? (
     t("web.files.fileView.preparingTitle")
   ) : audioDuration != null ? (
     <bdi dir="ltr">{formatDurationMs(audioDuration)}</bdi>
   ) : (
-    unavailableReason
+    unavailableReason()
   );
   const page = staged ? (
     <StagedSheet
@@ -2668,17 +2696,7 @@ function FileRecordView({
           }
         />
       }
-      meta={
-        previewExtension ? (
-          <>
-            {file.kind.toLowerCase() !== previewExtension.slice(1) &&
-              `${file.kind} `}
-            <bdi>{previewExtension}</bdi>
-          </>
-        ) : (
-          file.kind
-        )
-      }
+      meta={<span>{stagedKind}</span>}
       end={copy.size}
       facts={[
         {

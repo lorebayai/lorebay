@@ -147,6 +147,12 @@ function TextPreview({
     };
   }, [sourceOpen, raw, failed]);
   const countOnly = sourceOpen || text.form === "table";
+  const firstBlock =
+    text.form === "markdown" && !sourceOpen && (source || hiddenCount > 0)
+      ? text.blocks[0]
+      : undefined;
+  const leadingHeading =
+    firstBlock?.type === "heading" ? firstBlock : undefined;
   return (
     <div
       className={styles.plainPaper}
@@ -155,41 +161,57 @@ function TextPreview({
       {textOnlyFault && (
         <p role="status">{t("web.files.plainPreview.loadFailed")}</p>
       )}
-      <div className={styles.previewTools}>
-        {text.form === "lines" && text.language && <bdi>{text.language}</bdi>}
-        {hiddenCount > 0 &&
-          (countOnly ? (
-            <span>
-              {t("web.files.plainPreview.hiddenCount", { count: hiddenCount })}
-            </span>
-          ) : (
+      <div
+        className={
+          text.form === "markdown" ? styles.markdownPreviewHead : undefined
+        }
+      >
+        {leadingHeading && (
+          <MarkdownBlocksPreview
+            blocks={[leadingHeading]}
+            showHidden={showHidden}
+          />
+        )}
+        <div className={styles.previewTools}>
+          {text.form === "lines" && text.language && <bdi>{text.language}</bdi>}
+          {hiddenCount > 0 &&
+            (countOnly ? (
+              <span>
+                {t("web.files.plainPreview.hiddenCount", {
+                  count: hiddenCount,
+                })}
+              </span>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-pressed={showHidden}
+                onClick={() => {
+                  setShowHidden(!showHidden);
+                }}
+              >
+                {showHidden
+                  ? t("web.files.plainPreview.hideHidden", {
+                      count: hiddenCount,
+                    })
+                  : t("web.files.plainPreview.showHidden", {
+                      count: hiddenCount,
+                    })}
+              </Button>
+            ))}
+          {source && text.form === "markdown" && (
             <Button
               size="sm"
               variant="secondary"
-              aria-pressed={showHidden}
+              aria-pressed={sourceOpen}
               onClick={() => {
-                setShowHidden(!showHidden);
+                setSourceOpen(!sourceOpen);
               }}
             >
-              {showHidden
-                ? t("web.files.plainPreview.hideHidden", { count: hiddenCount })
-                : t("web.files.plainPreview.showHidden", {
-                    count: hiddenCount,
-                  })}
+              {t("web.files.fileView.source")}
             </Button>
-          ))}
-        {source && text.form === "markdown" && (
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-pressed={sourceOpen}
-            onClick={() => {
-              setSourceOpen(!sourceOpen);
-            }}
-          >
-            {t("web.files.fileView.source")}
-          </Button>
-        )}
+          )}
+        </div>
       </div>
       {text.form === "markdown" &&
         (sourceOpen ? (
@@ -212,7 +234,10 @@ function TextPreview({
             <p role="status">{t("web.files.plainPreview.loadingSource")}</p>
           )
         ) : (
-          <MarkdownBlocksPreview blocks={text.blocks} showHidden={showHidden} />
+          <MarkdownBlocksPreview
+            blocks={leadingHeading ? text.blocks.slice(1) : text.blocks}
+            showHidden={showHidden}
+          />
         ))}
       {text.form === "lines" && (
         <CodeLinesPreview lines={text.lines} showHidden={showHidden} />

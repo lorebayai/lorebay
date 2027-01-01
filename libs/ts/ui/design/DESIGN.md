@@ -1290,15 +1290,20 @@ here.
   sunken reading well, label and value rows, and actions. A link shows its
   domain, saved copy and agent summary when recorded. Put access reports before
   the copy and give long copies an in-place disclosure. A stored file shows
-  its filename, available storage and secret-check facts, and Download.
+  its filename, kind, available storage and secret-check facts, and Download.
+  Use the extension for an unknown kind. Give a known preview failure reason
+  in the reader's language.
   While a preview prepares, the sheet shows its status. For audio without
   a visual rendition, the sheet shows the duration when available.
-  Keep versions and exact times behind See details. On a phone, the title
+  Keep versions and exact times behind a See details row with the same spacing
+  as the storage facts. On a phone, the title
   moves to the bar and repeats in the sheet if truncated. The action dock
   above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
   viewer, provenance and storage details open at the side on request. The
-  Source control switches a Markdown preview in place. Tables scroll vertically
+  Source control switches a Markdown preview in place. Place Source and the
+  hidden-text control together at the end of the first row, beside the leading
+  heading where it fits. Tables scroll vertically
   with the file view, and CSV row numbers stay visible during horizontal
   scrolling. Image zoom stays over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
