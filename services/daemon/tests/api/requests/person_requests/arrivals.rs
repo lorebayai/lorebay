@@ -16,6 +16,7 @@ use crate::helpers::{
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
+use crate::requests::person_requests::control_changes::step_up_approval;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
 #[tokio::test]
@@ -562,12 +563,10 @@ async fn ask_to_archive(server: &Server, agent: &Value, space: &str) -> Value {
 }
 
 async fn approve_space_request(server: &Server, space: &str, request: &Value) {
-    let path = format!(
-        "{}/requests/{}",
-        namespace_space_path(space),
-        request["id"].as_str().unwrap()
-    );
+    let id = request["id"].as_str().unwrap();
+    let path = format!("{}/requests/{id}", namespace_space_path(space));
     let owner = create_password_session_ok(server, DEVICE_A).await;
+    step_up_approval(server, &owner, id).await;
     let read = approval(server, &owner, &path).await;
     let path = format!("{path}/approve");
     let key = Uuid::now_v7().to_string();
