@@ -499,8 +499,7 @@ export function SettingsFrame({
                     }
                     hideHeading={!inlineIndex && hideHeading}
                     back={
-                      compact &&
-                      !inlineIndex && (
+                      compact && !inlineIndex ? (
                         <IconButton
                           className={styles.back}
                           data-settings-back=""
@@ -513,7 +512,7 @@ export function SettingsFrame({
                             });
                           }}
                         />
-                      )
+                      ) : undefined
                     }
                   >
                     {inlineIndex ? (
