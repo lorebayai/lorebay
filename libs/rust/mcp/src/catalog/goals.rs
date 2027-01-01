@@ -161,6 +161,10 @@ pub(super) fn add_finding(texts: &TextSettings) -> (ToolName, Tool) {
     )
 }
 
+pub(super) fn used_result_schema() -> Value {
+    json!({"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}})
+}
+
 pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
     let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
     tool(
@@ -173,7 +177,7 @@ pub(super) fn add_round(texts: &TextSettings) -> (ToolName, Tool) {
             "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string","maxLength":texts.note},"reason":{"type":"string","maxLength":texts.note},"alternatives_ruled_out":{"type":"string","maxLength":texts.note},"dead_ends":{"type":"string","maxLength":texts.note}},"required":["choice"],"additionalProperties":false}},
             "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string","maxLength":texts.note},"evidence_link":{"type":"string","maxLength":texts.link_address}},"required":["words"],"additionalProperties":false}},
             "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string","maxLength":texts.link_address},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
-            "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}},
+            "used":used_result_schema(),
             "plan_read_back":{"type":"string","minLength":1,"maxLength":texts.note},
             "read_backs":{"type":"array","items":{"type":"object","properties":{"suggestion_id":{"type":"string","format":"uuid"},"as":{"type":"string","minLength":1,"maxLength":texts.suggestion}},"required":["suggestion_id","as"],"additionalProperties":false}}
         }),

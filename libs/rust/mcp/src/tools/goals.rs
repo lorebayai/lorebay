@@ -4,11 +4,11 @@ use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalAccept, GoalAcknowledgement,
     GoalAnswer, GoalBlock, GoalConfirm, GoalError, GoalNotYetAnswer, GoalOffer, GoalQuery,
     LibraryState, NewFinding, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
-    NewRoundFinding, NewRoundFound, NewRoundReadBack, NewRoundUsed, PursuitTarget, RequestRead,
-    TargetKind, Write, WriteOperation, accept_goal, ack_goal, answer_goal, block_goal,
-    confirm_goal, get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition,
-    join_goal, list_goals, list_namespace_goals, not_yet_goal, offer_goal, pursue_goal,
-    read_finding, read_plan_revision, read_pursuit, read_round, release_goal,
+    NewRoundFinding, NewRoundFound, NewRoundReadBack, PursuitTarget, RequestRead, TargetKind,
+    Write, WriteOperation, accept_goal, ack_goal, answer_goal, block_goal, confirm_goal,
+    get_goal_bearings, get_goal_by_id, get_goal_dead_ends, get_goal_done_condition, join_goal,
+    list_goals, list_namespace_goals, not_yet_goal, offer_goal, pursue_goal, read_finding,
+    read_plan_revision, read_pursuit, read_round, release_goal,
 };
 use lorebay_http::{ApiTime, WriteResult};
 use rmcp::model::CallToolResult;
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{Arguments, ToolError, Written, first_id, record_id, recorded, value, write_once};
-use crate::arguments::{goal_field_ids, id_only, task_id_only};
+use crate::arguments::{RoundUsedArguments, goal_field_ids, id_only, task_id_only};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -229,12 +229,6 @@ struct RoundFindingArguments {
     finding: NewFinding,
 }
 
-#[derive(Deserialize)]
-struct RoundUsedArguments {
-    task_id: String,
-    version: i64,
-}
-
 pub(super) async fn add_round(
     state: &LibraryState,
     caller: &Caller,
@@ -255,14 +249,7 @@ pub(super) async fn add_round(
                 finding: item.finding,
             })
             .collect(),
-        used: parsed
-            .used
-            .into_iter()
-            .map(|item| NewRoundUsed {
-                task: task_id_only(item.task_id),
-                version: item.version,
-            })
-            .collect(),
+        used: parsed.used.into_iter().map(Into::into).collect(),
         plan_read_back: parsed.plan_read_back,
         read_backs: parsed
             .read_backs

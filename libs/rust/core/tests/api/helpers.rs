@@ -1515,6 +1515,7 @@ pub async fn append(
     content: &str,
 ) -> CheckpointAdded {
     let content = NewCheckpoint {
+        used: Vec::new(),
         spend: None,
         headline: content.to_owned().try_into().unwrap(),
         body: None,

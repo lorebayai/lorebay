@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
-    RequestAnswer, ResultSection, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
-    TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person,
-    add_space_member, answer_request, ask_question, cancel_task, change_space_role_cap,
+    Caller, CancelTaskInput, CreatedTask, LibraryState, NewCheckpoint, NewSpace, PersonDetails,
+    PersonTimeZones, RequestAnswer, ResultSection, ReturnTaskInput, SpaceRole, SpaceRoleCapInput,
+    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
+    add_person, add_space_member, answer_request, ask_question, cancel_task, change_space_role_cap,
     change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
     read_task_results, renew_task_claim, return_task,
 };
@@ -1043,6 +1043,7 @@ async fn add_timed_checkpoints(
     for seconds in intervals {
         clock.advance(*seconds);
         let cp = NewCheckpoint {
+            used: Vec::new(),
             spend: None,
             headline: "Progress".to_owned().try_into().unwrap(),
             body: None,
@@ -1932,23 +1933,38 @@ async fn assert_canceled_time(fixture: &Fixture) {
             Some("Dec 4, 11:30 PM UTC"),
         ),
     ] {
-        let content = NewCheckpoint {
-            spend: None,
-            headline: "Late".to_owned().try_into().unwrap(),
-            body: None,
-            steps: None,
-            result: None,
-        };
-        let error = state
-            .run_write(async |w| add_checkpoint(w, agent, target(&task), content).await)
+        assert_checkpoint_refused(state, &task, agent, (code, time))
             .await
-            .unwrap_err();
-        assert_eq!(error.code(), code);
-        if let Some(expected) = time {
-            let words = error.message().english();
-            assert!(words.contains(expected), "{words}");
-        }
+            .unwrap();
     }
+}
+
+async fn assert_checkpoint_refused(
+    state: &LibraryState,
+    task: &CreatedTask,
+    agent: &Caller,
+    (code, time): (&str, Option<&str>),
+) -> anyhow::Result<()> {
+    let content = NewCheckpoint {
+        used: Vec::new(),
+        spend: None,
+        headline: "Late".to_owned().try_into()?,
+        body: None,
+        steps: None,
+        result: None,
+    };
+    let result = state
+        .run_write(async |w| add_checkpoint(w, agent, target(task), content).await)
+        .await;
+    let Err(error) = result else {
+        anyhow::bail!("Expected checkpoint refusal {code}");
+    };
+    assert_eq!(error.code(), code);
+    if let Some(expected) = time {
+        let words = error.message().english();
+        assert!(words.contains(expected), "{words}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

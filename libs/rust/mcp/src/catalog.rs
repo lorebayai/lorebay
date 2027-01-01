@@ -633,16 +633,18 @@ fn get_task_outline() -> (ToolName, Tool) {
 }
 
 fn add_checkpoint(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut used = goals::used_result_schema();
+    used["default"] = json!([]);
     tool(
         ToolName::AddCheckpoint,
         format!(
-            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+            "Append a checkpoint with a required one-line headline and optional body, steps, and result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. List used results by task_id and submitted version in used. The results must be from tasks you planned under this task's goal. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at {note} characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), used_task_ids when results are named, and next when a picked-up suggestion is still unanswered. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
             note = texts.note
         ),
         json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":texts.title},
             "body":{"type":["string","null"],"maxLength":texts.note},
             "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false},
-            "spend": goals::spend_schema(texts), "result": task_result_schema(texts)}),
+            "spend": goals::spend_schema(texts), "result": task_result_schema(texts), "used": used}),
         &["task_id", "headline"],
         false,
     )

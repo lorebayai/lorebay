@@ -156,7 +156,7 @@ Relay your person's acknowledgment of a blocked goal with quote and a future RFC
 
 **Annotations:** Write
 
-Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), and next when a picked-up suggestion is still unanswered. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. List used results by task_id and submitted version in used. The results must be from tasks you planned under this task's goal. When given, result replaces the whole draft and is kept with the checkpoint; sections other than headline are capped at 20000 characters. Returns outcome done, task_id, key, title, the saved checkpoint (with its result snapshot when given), lacks (empty sections and Verified items lacking evidence), used_task_ids when results are named, and next when a picked-up suggestion is still unanswered. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of a Markdown, plain text, code, JSON or CSV deliverable. A file added by a person cannot be cited in a result passage. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -201,6 +201,9 @@ Append a checkpoint with a required one-line headline and optional body, steps, 
 | `steps.done` | `integer` | Yes | min 0, max 9223372036854775807. |
 | `steps.of` | `integer` | Yes | min 1, max 9223372036854775807. |
 | `task_id` | `string` | Yes |  |
+| `used` | `array` | No | Default: `[]`. |
+| `used[].task_id` | `string` | Yes |  |
+| `used[].version` | `integer` | Yes | min 1. |
 
 ## `add_finding`
 

@@ -11,6 +11,7 @@ use sea_orm::sea_query::SelectStatement;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
+use serde_json::json;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,7 +21,10 @@ use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
-use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
+use super::goals::{
+    GoalError, GoalQuery, SpendSource, UsedResults, finish_task_spend, hold_after_close,
+    list_goals, mark_used_results, record_task_spend, validate_used_results,
+};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::live::{can_read_live_task, readable_live_tasks};
@@ -41,13 +45,13 @@ use super::space_files::FileVisibility;
 use super::space_hold::{EffectiveClaim, HoldEpisodes};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{
-    GoalLocks, TaskAccessError, TaskAction, TaskCheck, TaskStateHint, check_file_task, check_task,
-    check_task_with_goal, display_error, resolve_task,
+    GoalLocks, TaskAccessError, TaskAction, TaskCheck, TaskStateHint, check_checkpoint_task,
+    check_file_task, check_task, check_task_with_goal, display_error, resolve_task,
 };
 use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_history::checkpoint_preview;
 use super::task_holds::sponsor_can_write;
-use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
+use super::task_leases::{check_live_claim, task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
     add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
     resolve_blockers,
@@ -321,6 +325,10 @@ pub struct CheckpointAdded {
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+    /// Public IDs of source tasks, in first-seen order.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub used_task_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -1183,19 +1191,54 @@ pub async fn add_checkpoint(
     write
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
         .await??;
-    caller.agent()?;
-    let (mut task, goal) = super::task_access::check_task_with_goal(
+    let agent_id = require_stored_id(caller.agent()?)?;
+    let (mut task, goals, locked) = check_checkpoint_task(
         write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
-        &[],
+        &input.used,
     )
     .await?;
+    let goal = goals.current.as_ref();
     if input.spend.is_some() {
-        super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
-            .await?;
+        let ids: Vec<_> = goal.into_iter().map(|row| row.id).collect();
+        hold_after_close(write, &ids).await?;
     }
+    let uses = if input.used.is_empty() {
+        UsedResults::default()
+    } else {
+        check_live_claim(write, caller, &mut task).await?;
+        let goal = goal.ok_or_else(|| GoalError::Validation {
+            field: "used".into(),
+            detail: message!(
+                messages,
+                "core-validation-failed-checkpoint-use-requires-goal"
+            ),
+        })?;
+        validate_used_results(
+            write.transaction(),
+            goal,
+            (&input.used, &goals.used_tasks),
+            &locked,
+            Some(agent_id),
+        )
+        .await
+        .map_err(|error| match error {
+            GoalError::NotFound => TaskError::NotFound,
+            error => error.into(),
+        })?
+    };
     super::task_leases::renew(write, caller, &mut task).await?;
+    save_checkpoint(write, caller, task, goal, (input, uses, agent_id)).await
+}
+
+async fn save_checkpoint(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: task::Model,
+    goal: Option<&space_goal::Model>,
+    (input, uses, agent_id): (NewCheckpoint, UsedResults, Uuid),
+) -> Result<CheckpointAdded, TaskError> {
     let key = format_key(KeyKind::Task, task.number);
     let spend = input.spend.clone();
     let transaction = write.transaction();
@@ -1220,20 +1263,48 @@ pub async fn add_checkpoint(
     )
     .await?;
     let source = SpendSource::Checkpoint(checkpoint.id);
-    let pending = record_task_spend(write, caller, goal.as_ref(), spend, source).await?;
+    let pending = record_task_spend(write, caller, goal, spend, source).await?;
     let task = if has_result {
         settle_task_requests(write, caller, task, true).await?
     } else {
         task
     };
-    super::goals::finish_task_spend(write, caller, goal.as_ref(), pending).await?;
+    finish_task_spend(write, caller, goal, pending).await?;
     let marks = (write.state(), caller);
     let mut added = checkpoint_added(marks, write.handle(), &task, checkpoint.clone()).await?;
     added.removed = sanitizer.into_removals();
-    let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
-    refs.outermost = Some(object_ref("task", task.id));
-    write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
+    added.used_task_ids = uses.task_ids.into_iter().map(encode_task_id).collect();
+    mark_used_results(
+        write,
+        agent_id,
+        &uses.result_ids,
+        checkpoint.created_at.to_utc(),
+    )
+    .await?;
+    record_checkpoint_event(write, caller, &task, checkpoint.id, &uses.result_ids);
     Ok(added)
+}
+
+fn record_checkpoint_event(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &task::Model,
+    checkpoint_id: Uuid,
+    used: &[Uuid],
+) {
+    let mut refs = object_refs("checkpoint", checkpoint_id, Some(task.space_id));
+    refs.outermost = Some(object_ref("task", task.id));
+    let mut metadata = BTreeMap::new();
+    if let Some(goal_id) = task.goal_id.filter(|_| !used.is_empty()) {
+        metadata.insert("goal_id".into(), json!(goal_id));
+        metadata.insert("used_result_ids".into(), json!(used));
+    }
+    write.record_metadata(
+        WriteOperation::AddCheckpoint,
+        &caller.tenant_id,
+        vec![refs],
+        metadata,
+    );
 }
 
 async fn save_checkpoint_and_result(
@@ -1315,13 +1386,7 @@ pub async fn change_task(
     } else {
         let (task, current) =
             check_task_with_goal(write.access(), caller, target.check(action), &[]).await?;
-        (
-            task,
-            GoalLocks {
-                current,
-                target: None,
-            },
-        )
+        (task, GoalLocks::builder().current(current).build())
     };
     if action == TaskAction::File {
         super::task_leases::check_live_claim(write, caller, &mut task).await?;
@@ -1894,7 +1959,7 @@ pub async fn read_task_by_id(
         .await
 }
 
-/// Returns the checkpoint as a repeat of `add_checkpoint` would.
+/// Reads the checkpoint and its current result snapshot for write replay.
 pub async fn read_checkpoint(
     state: &LibraryState,
     caller: &Caller,
@@ -3560,6 +3625,7 @@ async fn checkpoint_added(
         lacks,
         next,
         removed: Vec::new(),
+        used_task_ids: Vec::new(),
     })
 }
 
@@ -4130,6 +4196,7 @@ fn clean_checkpoint(
             .transpose()?,
         steps: input.steps,
         result: input.result,
+        used: Vec::new(),
     };
     if let Some(body) = &input.body {
         check_checkpoint_body_length(key, body.as_str(), limits.note)?;

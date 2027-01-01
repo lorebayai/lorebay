@@ -81,6 +81,9 @@ pub(in crate::domain) use pursuit::{
 };
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
+pub(in crate::domain) use rounds::{
+    UsedResults, lookup_used_tasks, mark_used_results, validate_used_results,
+};
 pub use rounds::{add_round, read_round};
 pub(super) use spend::AMOUNT_PRECISION;
 pub use spend::{RecordedSpendReport, SpendInput, add_spend_report, read_spend_report};
@@ -554,7 +557,7 @@ pub struct NewRoundFinding {
     pub finding: NewFinding,
 }
 
-/// One planned task result version used during a round.
+/// One planned task result version used during a round or checkpoint.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundUsed {

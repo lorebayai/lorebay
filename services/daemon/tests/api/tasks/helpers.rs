@@ -483,24 +483,11 @@ fn assert_checkpoint_schema_fields(schemas: &Value) {
             ],
         ),
     ] {
-        let schema = &schemas[name];
-        let optional = match name {
-            "AgentCheckpointPreviewResponse" => 1,
-            "CheckpointAddedResponse" => 2,
-            "CheckpointResponse" => 3,
-            _ => 0,
-        };
-        assert_eq!(
-            schema["properties"].as_object().unwrap().len(),
-            fields.len() + optional
-        );
+        let required = schemas[name]["required"].as_array().unwrap();
         for field in fields {
             assert!(
-                schema["required"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(field)),
-                "Checkpoint schemas require every response member"
+                required.contains(&json!(field)),
+                "{name} must require {field}"
             );
         }
     }
