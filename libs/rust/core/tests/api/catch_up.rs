@@ -422,7 +422,7 @@ impl LiveBus for Hints {
 }
 
 #[tokio::test]
-async fn feed_pages_matching_cards_across_spaces_and_resolves_bridged_ids() {
+async fn feed_merges_bridged_cards_and_resolves_requested_ids() {
     with_postgres(check_feed).await;
     with_sqlite(async |fixture, _| check_feed(fixture).await).await;
 }
@@ -577,22 +577,14 @@ async fn feed_hides_removed_remote_knowledge_entry_title() {
 }
 
 async fn check_removed_remote_knowledge(fixture: &Fixture) {
-    let (_, events) = seed_purge_events(fixture).await;
-    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+    let _ = seed_purge_events(fixture).await;
     let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
     let handler = consumer.after_commit().unwrap();
     let remote = seed_feed_space(fixture).await;
     let at = DateTime::from_timestamp_millis((Utc::now() + TimeDelta::hours(2)).timestamp_millis())
         .unwrap();
     let top = feed_event(&remote, at + TimeDelta::microseconds(101));
-    let starter = Event {
-        states: Some(States {
-            before: Some("working".into()),
-            after: Some("failed".into()),
-        }),
-        ..feed_event(result, Utc::now() - TimeDelta::hours(8))
-    };
-    apply_batch(&fixture.runtime, handler, &[top.clone(), starter.clone()])
+    apply_batch(&fixture.runtime, handler, from_ref(&top))
         .await
         .unwrap();
     mark(
@@ -611,11 +603,54 @@ async fn check_removed_remote_knowledge(fixture: &Fixture) {
     };
     let page = read_feed(fixture, &fixture.state, filters).await;
     let remote_card = page.items.iter().find(|c| c.id == top.id).unwrap();
-    let later = page.items.iter().find(|c| c.id == starter.id).unwrap();
     assert_eq!(
         remote_card.newest_at,
         at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     );
+    assert_eq!(remote_card.lines[0].records[0].path, None);
+    assert_eq!(remote_card.lines[0].text, "Wrote a removed Knowledge entry");
+}
+
+#[tokio::test]
+async fn feed_erases_result_version_and_rewinds_card() {
+    with_postgres(check_erased_result_version).await;
+    with_sqlite(async |fixture, _| check_erased_result_version(fixture).await).await;
+}
+
+async fn check_erased_result_version(fixture: &Fixture) {
+    let (_, events) = seed_purge_events(fixture).await;
+    let result = events.iter().find(|e| e.kind == "task.finished").unwrap();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+    let handler = consumer.after_commit().unwrap();
+    let erased = feed_event(result, Utc::now() - TimeDelta::hours(8));
+    let starter = Event {
+        states: Some(States {
+            before: Some("working".into()),
+            after: Some("failed".into()),
+        }),
+        ..feed_event(result, erased.occurred_at - TimeDelta::minutes(5))
+    };
+    apply_batch(&fixture.runtime, handler, &[erased, starter.clone()])
+        .await
+        .unwrap();
+    mark(
+        fixture,
+        result,
+        ErasureScope {
+            kind: ScopeKind::Version,
+            id: version(result),
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    let filters = FeedFilters {
+        kinds: BTreeSet::from(["results".into()]),
+        ..FeedFilters::default()
+    };
+    let page = read_feed(fixture, &fixture.state, filters).await;
+    assert_eq!(page.items.len(), 1);
+    let later = &page.items[0];
+    assert_eq!(later.id, starter.id);
     assert_eq!(later.count, 1);
     assert_eq!(later.lines[0].changes, [starter.id]);
     assert_eq!(
@@ -624,8 +659,6 @@ async fn check_removed_remote_knowledge(fixture: &Fixture) {
             .occurred_at
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     );
-    assert_eq!(remote_card.lines[0].records[0].path, None);
-    assert_eq!(remote_card.lines[0].text, "Wrote a removed Knowledge entry");
 }
 
 #[tokio::test]
