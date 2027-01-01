@@ -107,6 +107,7 @@ function CheckOverview({
   phone,
   credits,
   showBreakdown,
+  showSummary,
   evidence,
 }: {
   preview: GoalConfirmation;
@@ -114,6 +115,7 @@ function CheckOverview({
   phone: boolean;
   credits: LinkDetails["credits"];
   showBreakdown: boolean;
+  showSummary: boolean;
   evidence: Omit<Parameters<typeof CheckEvidence>[0], "check">;
 }) {
   const t = useTranslations();
@@ -174,8 +176,8 @@ function CheckOverview({
           ))}
         </ul>
       </DisclosurePanel>
-      {!open && compact && !phone && checkList}
-      {!open && !compact && (
+      {!open && showSummary && compact && !phone && checkList}
+      {!open && showSummary && !compact && (
         <ul className={css.creditList}>
           {checkCredits(preview.checks, credits).map(({ credit, count }) => (
             <li
@@ -233,6 +235,7 @@ export function GoalLinkQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   const continueButton = useRef<HTMLButtonElement>(null);
   const [reason, setReason] = useState(emptyReason);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -563,6 +566,7 @@ export function GoalLinkQuestion({
                 passed={passed}
                 phone={phone}
                 showBreakdown={!card.needsPassword}
+                showSummary={!detailsOpen}
                 evidence={evidenceProps}
               />
               <DecisionEffects preview={preview} />
@@ -576,6 +580,8 @@ export function GoalLinkQuestion({
                   preview={preview}
                   spend={link.spendDetails}
                   href={model.target.href}
+                  open={detailsOpen}
+                  onOpenChange={setDetailsOpen}
                 />
               )}
             </>
@@ -672,13 +678,16 @@ function DecisionDetails({
   preview,
   spend,
   href,
+  open,
+  onOpenChange,
 }: {
   preview: GoalConfirmation;
   spend: string[];
   href?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
   const t = useTranslations();
-  const [open, setOpen] = useState(false);
   const effects =
     preview.decision_effects?.filter(({ kind }) => kind === "other") ?? [];
   if (!href && !effects.length && !spend.length) return null;

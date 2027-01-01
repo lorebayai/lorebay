@@ -248,6 +248,7 @@
   .withFile .asker {
     position: relative;
     padding: var(--space-md) var(--sheet-pad) 0;
+    margin-block-start: calc(-1 * var(--space-sm));
     margin-inline: calc(-1 * var(--sheet-pad));
     border-radius: var(--confirm-dialog-sheet-rounded)
       var(--confirm-dialog-sheet-rounded) 0 0;
