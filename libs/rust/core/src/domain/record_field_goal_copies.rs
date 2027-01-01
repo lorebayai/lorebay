@@ -926,8 +926,17 @@ async fn rebuild_goal_change_values(
     let lines = if let Some(reason) = latest.drop_reason.as_deref() {
         vec![drop_line(&goal_row, reason)]
     } else if let Some(raw_draft) = latest.draft {
-        let proposed: Draft = serde_json::from_value(raw_draft)?;
+        let mut proposed: Draft = serde_json::from_value(raw_draft)?;
         let base = draft_at(tx, &goal_row, base_version).await?;
+        for id in &base.identities {
+            if !proposed
+                .identities
+                .iter()
+                .any(|existing| existing.id == id.id)
+            {
+                proposed.identities.push(id.clone());
+            }
+        }
         named_lines(tx, &req.tenant_id.to_string(), &base, &proposed).await?
     } else {
         return Ok(());

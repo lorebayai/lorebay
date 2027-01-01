@@ -255,6 +255,11 @@ async fn run_goal_erase_test() -> Result<()> {
         "{refused:#}"
     );
     let erasures = [
+        (
+            &seeded.change_req_id,
+            "versions.1.draft.checks.1.wording",
+            &seeded.change_req_id,
+        ),
         (&seeded.goal_id, "outcome", &seeded.goal_id),
         (&seeded.goal_link, "title", &seeded.goal_id),
         (&seeded.goal_id, "checks.1.wording", &seeded.goal_id),
@@ -922,7 +927,13 @@ async fn seed_goal_work(
         t.public,
         agent,
         "propose_goal_change",
-        json!({"goal_id": goal_id, "version": 2, "title": "Updated focus", "rationale": "Sharpen goal"}),
+        json!({
+            "goal_id": goal_id,
+            "version": 2,
+            "title": "Updated focus",
+            "checks": [{"check": "C-1", "wording": {"parts": [{"inferred": "Privateproposedcheckwording"}]}}],
+            "rationale": "Sharpen goal",
+        }),
     )
     .await?;
     let round = tool(
@@ -1072,6 +1083,11 @@ async fn assert_goal_terms_reads(t: &Test, goal_id: &str) -> Result<()> {
 async fn assert_goal_request_reads(t: &Test, seeded: &SeededGoal) -> Result<()> {
     let checks = [
         (&seeded.change_req_id, OLD_GOAL[0], "goal_change"),
+        (
+            &seeded.change_req_id,
+            "Privateproposedcheckwording",
+            "goal_change check",
+        ),
         (&seeded.achievement_req_id, OLD_GOAL[2], "achievement"),
         (&seeded.question_req_id, OLD_GOAL[5], "question"),
     ];
@@ -1088,7 +1104,9 @@ async fn assert_goal_request_reads(t: &Test, seeded: &SeededGoal) -> Result<()> 
             .await;
         let text = serde_json::to_string(&req)?;
         assert!(
-            text.contains("Erased by the server's operator") && !text.contains(old),
+            text.contains("Erased by the server's operator")
+                && !text.contains(old)
+                && (kind != "goal_change check" || text.contains("C-1")),
             "{kind}: {text}"
         );
     }

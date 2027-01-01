@@ -1177,18 +1177,22 @@ async fn select_proposal_version_field(
                 writer_agent: named.author_agent_id,
             })
         }
-        ["draft", goal_field @ ..] => select_proposal_draft_field(named, &all, goal_field).await,
+        ["draft", goal_field @ ..] => {
+            select_proposal_draft_field(tx, req.goal_id, named, &all, goal_field).await
+        }
         _ => bail!("unknown field; fields: {}", goal_family_fields("request")),
     }
 }
 
 async fn select_proposal_draft_field(
+    tx: &DatabaseTransaction,
+    goal_id: Option<Uuid>,
     named: &proposal_version::Model,
     all: &[proposal_version::Model],
     goal_field: &[&str],
 ) -> Result<SelectedField> {
     let raw = named.draft.as_ref().context("nothing to erase")?;
-    let target = proposal_draft_target(raw, goal_field)?;
+    let target = proposal_draft_target(tx, goal_id, raw, goal_field).await?;
     ensure!(
         rewrite_draft(raw.clone(), &target, "x")?.is_some(),
         "nothing to erase"
@@ -1216,7 +1220,12 @@ async fn select_proposal_draft_field(
     })
 }
 
-fn proposal_draft_target(raw: &Value, goal_field: &[&str]) -> Result<DraftTarget> {
+async fn proposal_draft_target(
+    tx: &DatabaseTransaction,
+    goal_id: Option<Uuid>,
+    raw: &Value,
+    goal_field: &[&str],
+) -> Result<DraftTarget> {
     let draft: Draft = serde_json::from_value(raw.clone())?;
     Ok(match goal_field {
         ["title"] => DraftTarget::Title,
@@ -1240,12 +1249,21 @@ fn proposal_draft_target(raw: &Value, goal_field: &[&str]) -> Result<DraftTarget
             f @ ("wording" | "evidence_needed" | "target_name"),
         ] => {
             let check_num = parse_number(n)?;
-            let check_id = draft
-                .identities
-                .iter()
-                .find(|c| c.number == check_num)
-                .context("nothing to erase")?
-                .id;
+            let check_id = match draft.identities.iter().find(|c| c.number == check_num) {
+                Some(c) => c.id,
+                None => {
+                    let goal_id = goal_id.context("nothing to erase")?;
+                    GoalCheckRepository::builder()
+                        .connection(tx)
+                        .build()
+                        .for_goal(goal_id)
+                        .await?
+                        .into_iter()
+                        .find(|c| c.number == check_num)
+                        .context("nothing to erase")?
+                        .id
+                }
+            };
             match *f {
                 "wording" => DraftTarget::CheckWording(check_id),
                 "evidence_needed" => DraftTarget::CheckEvidenceNeeded(check_id),
