@@ -16,7 +16,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { StateChip } from "@lorebay/ui/state-chip";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
 import { AddFileButton } from "./add-file";
 import { DetailsTab } from "./details-tab";
@@ -205,26 +205,25 @@ function DetailsBody({
 
 function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
   const t = useTranslations();
-  const [files, setFiles] = useState(false);
-  const [returnToFiles, setReturnToFiles] = useState(false);
+  const [screen, setScreen] = useState<"details" | "files" | "back">("details");
   const sheet = useRef<HTMLDivElement>(null);
   const notMeRef = useRef<HTMLButtonElement>(null);
   const open = view.detailsOpen;
   const preview = Boolean(
     view.previewFile && !view.onResultPage(view.previewFile),
   );
-  const showFiles = open && (files || preview);
+  const showFiles = open && (screen === "files" || preview);
   const choose = view.adding?.onChoose;
   const focusStandingNotMe =
     Boolean(view.focusVerdictId) &&
     view.focusVerdictId === view.scene.standingVerdictId;
 
-  useLayoutEffect(() => {
-    if (!open) {
-      setFiles(false);
-      setReturnToFiles(false);
-    }
-  }, [open]);
+  if (!open && screen !== "details") setScreen("details");
+
+  function returnToDetails() {
+    setScreen("back");
+    if (preview) view.closeFilePreview();
+  }
 
   return (
     <>
@@ -237,7 +236,7 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
           initialFocus={
-            returnToFiles
+            screen === "back"
               ? () =>
                   sheet.current?.querySelector<HTMLButtonElement>(
                     "[data-show-task-files]",
@@ -246,13 +245,15 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
                 ? () => notMeRef.current
                 : "content"
           }
-          finalFocus={showFiles ? false : undefined}
+          finalFocus={showFiles ? "none" : undefined}
           detail={
             <DetailsBody
               view={view}
               extra={extra}
               notMeRef={notMeRef}
-              onShowFiles={() => setFiles(true)}
+              onShowFiles={() => {
+                setScreen("files");
+              }}
             />
           }
         >
@@ -263,24 +264,20 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
         side="bottom"
         open={showFiles}
         onOpenChange={(next) => {
-          if (!next) view.setDetailsOpen(false);
+          if (!next) returnToDetails();
         }}
       >
         <DrawerContent
           className={css.phoneFiles}
           initialFocus="content"
-          finalFocus={false}
+          finalFocus="none"
         >
           <div className={css.filesHead}>
             <IconButton
               icon={ArrowLeft}
               size="touch"
               label={t("web.tasks.taskPage.backAction")}
-              onClick={() => {
-                setReturnToFiles(true);
-                setFiles(false);
-                if (preview) view.closeFilePreview();
-              }}
+              onClick={returnToDetails}
             />
             <DrawerTitle>{t("web.tasks.taskPage.filesTab")}</DrawerTitle>
           </div>

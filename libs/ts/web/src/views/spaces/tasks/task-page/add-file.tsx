@@ -178,7 +178,9 @@ export function UploadRowItems({
             ? () => adding.onRetry?.(row.key)
             : undefined
         }
-        onDismiss={(element) => onDismiss(row.key, element)}
+        onDismiss={(element) => {
+          onDismiss(row.key, element);
+        }}
         onRefresh={renamed ? undefined : adding.onRefresh}
         onOpenRefused={
           adding.onOpenRefused && (tooBig || row.code === "file.secret_found")

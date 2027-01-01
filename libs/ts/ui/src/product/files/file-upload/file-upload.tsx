@@ -119,7 +119,13 @@ function UploadThumbnail({
   return (
     <span className={grid.thumbnail} aria-hidden="true">
       {previewSrc && previewSrc !== failedSrc ? (
-        <img src={previewSrc} alt="" onError={() => setFailedSrc(previewSrc)} />
+        <img
+          src={previewSrc}
+          alt=""
+          onError={() => {
+            setFailedSrc(previewSrc);
+          }}
+        />
       ) : extension && kind !== "document" && kind !== "pdf" ? (
         <span className={css.extension} dir="ltr">
           <Icon icon={File} />
@@ -227,8 +233,10 @@ export function FileUploadRow(props: FileUploadRowProps) {
       tabIndex={-1}
     >
       {thumbnail}
-      <span className={grid.copy} id={words}>
-        <bdi className={grid.name}>{name}</bdi>
+      <span className={grid.copy}>
+        <bdi className={grid.name} id={words}>
+          {name}
+        </bdi>
         {reason && (
           <span
             className={cx(grid.description, error && css.error)}
@@ -288,7 +296,7 @@ export function FileUploadRow(props: FileUploadRowProps) {
                     </DrawerDescription>
                   )
                 }
-                finalFocus={() => (removing.current ? false : trigger.current)}
+                finalFocus={() => (removing.current ? null : trigger.current)}
               >
                 {action && (
                   <PhoneSheetAction

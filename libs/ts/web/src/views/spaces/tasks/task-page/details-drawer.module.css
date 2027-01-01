@@ -104,7 +104,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2xs);
-  min-block-size: var(--space-2xl);
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
   padding-inline: var(--space-2xs) var(--space-md);
 }
 

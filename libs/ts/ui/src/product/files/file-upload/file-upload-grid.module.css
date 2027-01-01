@@ -1,8 +1,13 @@
 .list,
 .row {
   --file-row-end: var(--file-upload-end-size);
-  --file-row-columns: calc(var(--file-upload-glyph-size) + var(--space-md))
-    minmax(0, 1fr) min(8em, 28%) calc(var(--file-row-end) + var(--space-md));
+  --file-row-start-padding: calc(var(--space-md) + var(--space-2xs));
+  --file-row-end-padding: var(--space-sm);
+  --file-row-columns: calc(
+      var(--file-upload-glyph-size) + var(--file-row-start-padding)
+    )
+    minmax(0, 1fr) min(8em, 28%)
+    calc(var(--file-row-end) + var(--file-row-end-padding));
 
   display: grid;
   column-gap: var(--file-upload-gap-size);
@@ -12,8 +17,12 @@
 .list[data-phone],
 .row[data-phone] {
   --file-row-end: var(--space-target-touch);
-  --file-row-columns: calc(var(--file-upload-glyph-size) + var(--space-md))
-    minmax(0, 1fr) calc(var(--file-row-end) + var(--space-2xs));
+  --file-row-start-padding: var(--space-md);
+  --file-row-end-padding: var(--space-2xs);
+  --file-row-columns: calc(
+      var(--file-upload-glyph-size) + var(--file-row-start-padding)
+    )
+    minmax(0, 1fr) calc(var(--file-row-end) + var(--file-row-end-padding));
 
   column-gap: var(--space-sm);
 }
@@ -42,12 +51,9 @@
   grid-template-columns: subgrid;
   align-items: center;
   min-block-size: var(--file-upload-row-height);
-  padding: var(--space-sm) var(--space-md);
+  padding-block: var(--space-sm);
+  padding-inline: var(--file-row-start-padding) var(--file-row-end-padding);
   box-shadow: inset 0 calc(-1 * var(--space-border)) transparent;
-}
-
-.row[data-phone] {
-  padding-inline-end: var(--space-2xs);
 }
 
 .row:not(:last-child) {
@@ -72,10 +78,9 @@
 }
 
 .row[data-standalone] {
-  grid-template-columns: var(--file-upload-glyph-size) minmax(0, 1fr) min(
-      8em,
-      28%
-    ) var(--file-row-end);
+  grid-template-columns:
+    var(--file-upload-glyph-size) minmax(0, 1fr) min(8em, 28%)
+    var(--file-row-end);
 }
 
 .row[data-phone][data-standalone] {
@@ -100,6 +105,11 @@
   inline-size: 100%;
   block-size: 100%;
   aspect-ratio: auto;
+}
+
+.thumbnail [data-kind] {
+  --tray: var(--color-paper);
+  --blue: var(--color-on-paper-muted);
 }
 
 .thumbnail > img {
@@ -148,4 +158,10 @@
 .end > svg {
   inline-size: var(--space-icon-md);
   block-size: var(--space-icon-md);
+}
+
+@media (hover: hover) {
+  .row:has(.open:hover) {
+    background: var(--color-surface-hover);
+  }
 }

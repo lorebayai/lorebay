@@ -205,7 +205,9 @@ export function FilesTab({
       )?.querySelector<HTMLElement>("[data-add-file]");
       const target = next?.isConnected ? next : (add ?? previous);
       (
-        target?.querySelector<HTMLElement>("button, a[href]") ?? target
+        target?.querySelector<HTMLElement>(
+          'button:not([tabindex="-1"]), a[href]',
+        ) ?? target
       )?.focus();
     });
   }
@@ -304,7 +306,9 @@ export function FilesTab({
               className={css.more}
               aria-expanded={expanded}
               aria-controls={listId}
-              onClick={() => setExpanded(!expanded)}
+              onClick={() => {
+                setExpanded(!expanded);
+              }}
             >
               {expanded
                 ? t("web.tasks.taskPage.showFewerSupportingFiles")

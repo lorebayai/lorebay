@@ -144,7 +144,7 @@ export function TaskBody({
         {phoneFull && revealedReturned && !view.compareOpen && (
           <ReturnedAgentGuidance view={view} />
         )}
-        {!useWideLayout && strip}
+        {wide && showFiles && strip}
         <ResultPage
           view={view}
           wide={useWideLayout}

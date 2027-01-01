@@ -41,8 +41,8 @@
   display: grid;
   place-items: center;
   position: relative;
-  background: var(--color-surface-sunken);
-  color: var(--color-on-surface-muted);
+  background: var(--color-paper);
+  color: var(--color-on-paper-muted);
   font: var(--type-label-sm);
 }
 
@@ -61,11 +61,15 @@
 }
 
 .sheet[data-side="bottom"] {
-  --phone-sheet-question-title-typography: var(--type-lead);
+  --phone-sheet-question-title-typography: var(--type-headline-sm);
 
   padding-inline: max(var(--space-md), env(safe-area-inset-left))
     max(var(--space-md), env(safe-area-inset-right));
   padding-block-end: max(var(--space-2xs), env(safe-area-inset-bottom));
+}
+
+.sheet > :has(> :global([data-slot="drawer-title"])) {
+  padding-inline: 0;
 }
 
 .sheet :global([data-slot="drawer-title"]) {
@@ -83,7 +87,7 @@
 }
 
 .sheet .sheetReason {
-  margin-block-start: calc(-1 * var(--space-md));
+  margin-block-start: calc(-1 * (var(--space-md) + var(--space-2xs)));
   padding-inline-start: calc(var(--file-upload-glyph-size) + var(--space-sm));
   font: var(--type-body-md);
 }

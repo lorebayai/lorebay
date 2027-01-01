@@ -3,8 +3,8 @@ import {
   intersectSampleRouteScope,
   SampleRouteScope,
 } from "../../../../sample/sample-destination";
-import { IntlProvider, useMessages } from "use-intl";
-import { expect, userEvent, within } from "storybook/test";
+import { IntlProvider, useMessages } from "#translator";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { requiredFixture } from "../../../../sample/required-fixture";
@@ -318,10 +318,39 @@ export const AddFileViewerPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function checkUploadColumns({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const page = await openUploadFiles(canvasElement);
+  const list = await page.findByRole("list", { name: "Files", exact: true });
+  const rows = [...list.querySelectorAll<HTMLElement>(":scope > li")];
+  const edges = (elements: Element[]) =>
+    new Set(
+      elements.map((element) => Math.round(element.getBoundingClientRect().x)),
+    );
+  const names = rows.flatMap((row) => [
+    ...row.querySelectorAll(":scope > span > bdi"),
+  ]);
+  const buttons = [...list.querySelectorAll('button[aria-label^="Send "]')];
+  const ends = rows.flatMap((row) => [
+    ...row.querySelectorAll(
+      ':scope > button:is([aria-label^="Remove "], [aria-label^="More actions for "], [aria-label^="Download "])',
+    ),
+  ]);
+  await expect(names).toHaveLength(rows.length);
+  await expect(edges(names).size).toBe(1);
+  if (buttons.length) await expect(edges(buttons).size).toBe(1);
+  await expect(ends.length).toBeGreaterThan(0);
+  await expect(edges(ends).size).toBe(1);
+  await expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+}
+
 export const UploadLayout: Story = {
   name: "Upload rows",
   args: { state: "working", adding: taskUploadLayout, files: drawingTaskFiles },
-  tags: ["rtl"],
+  play: checkUploadColumns,
 };
 
 export const UploadLayoutPhone: Story = {
@@ -329,7 +358,7 @@ export const UploadLayoutPhone: Story = {
   name: "Upload rows on a phone",
   args: { ...UploadLayout.args, state: "working", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: showPhoneFiles,
+  play: checkUploadColumns,
 };
 
 export const UploadLong: Story = {
@@ -386,6 +415,56 @@ export const UploadActionsPhone: Story = {
   ...UploadLayoutPhone,
   name: "Upload actions on a phone",
   play: showFailureSheet,
+};
+
+function RemovableFiles({ phone }: { phone?: boolean }) {
+  const [rows, setRows] = useState(taskUploadLayout.rows);
+  return (
+    <TaskStory
+      state="working"
+      phone={phone}
+      files={drawingTaskFiles}
+      adding={{
+        ...taskUploadLayout,
+        rows,
+        onDismiss: (key) => {
+          setRows((current) => current.filter((row) => row.key !== key));
+        },
+      }}
+    />
+  );
+}
+
+export const RemoveUploadPhone: Story = {
+  ...UploadActionsPhone,
+  name: "Remove a failed upload on a phone",
+  render: ({ phone }) => <RemovableFiles phone={phone} />,
+  play: async ({ canvasElement }) => {
+    const page = await openUploadFiles(canvasElement);
+    const failed = await page.findByRole("button", {
+      name: /More actions for .*signed-catering-quote/u,
+    });
+    failed.focus();
+    await userEvent.keyboard("{Enter}");
+    const sheet = within(
+      await page.findByRole("dialog", { name: "signed-catering-quote.pdf" }),
+    );
+    const remove = sheet.getByRole("button", {
+      name: /Remove .*signed-catering-quote/u,
+    });
+    remove.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      page.queryByText("signed-catering-quote.pdf"),
+    ).not.toBeInTheDocument();
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("button", {
+          name: /More actions for .*launch-venue-floorplan/u,
+        }),
+      ).toHaveFocus();
+    });
+  },
 };
 
 export const FilesFirst: Story = {
