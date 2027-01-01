@@ -2663,7 +2663,9 @@ function FileRecordView({
       meta={
         previewExtension ? (
           <>
-            {file.kind} <bdi>{previewExtension}</bdi>
+            {file.kind.toLowerCase() !== previewExtension.slice(1) &&
+              `${file.kind} `}
+            <bdi>{previewExtension}</bdi>
           </>
         ) : (
           file.kind
