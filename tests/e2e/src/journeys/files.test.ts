@@ -341,10 +341,17 @@ async function openVersions(page: Page) {
   return versions;
 }
 
-async function openFileDetails(page: Page) {
+async function checkRestoreInDetails(page: Page) {
   await page.getByRole("button", { name: "More file actions" }).click();
   await page.getByRole("menuitem", { name: "Details" }).click();
-  return page.getByRole("dialog", { name: "Details" });
+  // A preparing preview shows Details on the page; a ready one shows them in a panel.
+  const hide = page.getByRole("button", { name: "Hide details" });
+  const panel = page.getByRole("dialog", { name: "Details" });
+  await expect(
+    panel.or(page.getByRole("article").filter({ has: hide })),
+  ).toContainText(/Restored by .+ from version 1/u);
+  await hide.or(panel.getByRole("button", { name: "Close the panel" })).click();
+  await expect(panel.or(hide)).toBeHidden();
 }
 
 async function restoreAfterLosingReply(page: Page, address: URL) {
@@ -392,10 +399,7 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     failRead.resolve(undefined);
   }
   await page.getByRole("button", { name: "Try again" }).click();
-  const details = await openFileDetails(page);
-  await expect(details).toContainText(/Restored by .+ from version 1/u);
-  await page.keyboard.press("Escape");
-  await expect(details).toBeHidden();
+  await checkRestoreInDetails(page);
   const reloaded = await openVersions(page);
   await expect(
     reloaded.getByRole("link", { name: /^Version 3/u }),
@@ -494,10 +498,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await expect(
     reader.getByRole("button", { name: "Versions 3", exact: true }),
   ).toBeVisible();
-  const details = await openFileDetails(reader);
-  await expect(details).toContainText(/Restored by .+ from version 1/u);
-  await reader.keyboard.press("Escape");
-  await expect(details).toBeHidden();
+  await checkRestoreInDetails(reader);
   await expect(
     reader.getByRole("combobox", { name: "To version" }),
   ).toHaveCount(0);
