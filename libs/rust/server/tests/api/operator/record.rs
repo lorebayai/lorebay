@@ -223,6 +223,12 @@ async fn operator_erase_goal_round_update_and_request_fields() -> Result<()> {
 async fn run_goal_erase_test() -> Result<()> {
     let t = Box::pin(Test::new(&["alice", "bob"], None)).await?;
     let seeded = Box::pin(seed_goal_fields(&t)).await?;
+    Box::pin(assert_control_approval_erase(
+        &t,
+        &seeded.agent,
+        &seeded.space,
+    ))
+    .await?;
     let export = Box::pin(start_export(&t)).await?;
     Box::pin(t.api(
         ("POST", "/v1/namespaces/team/spaces/team/archive"),
@@ -806,6 +812,8 @@ async fn assert_export_content(t: &Test, export: &str, task: &str) -> Result<()>
 }
 
 struct SeededGoal {
+    agent: String,
+    space: String,
     goal_id: String,
     goal_link: String,
     round_id: String,
@@ -848,6 +856,8 @@ async fn seed_goal_fields(t: &Test) -> Result<SeededGoal> {
     })
     .await?;
     Ok(SeededGoal {
+        agent,
+        space,
         goal_id,
         goal_link,
         round_id,
@@ -1124,5 +1134,107 @@ async fn assert_goal_export_content(t: &Test, export: &str, goal_id: &str) -> Re
     for old in OLD_GOAL {
         assert!(!text.contains(old), "{text}");
     }
+    Ok(())
+}
+
+async fn assert_control_approval_erase(t: &Test, agent: &str, space: &str) -> Result<()> {
+    let space_req = tool(
+        t.public,
+        agent,
+        "ask_approval",
+        json!({
+            "space_id": space,
+            "operation": "change_space",
+            "arguments": {"about": "Privatespaceabout"},
+        }),
+    )
+    .await?;
+    let space_req_id = space_req["request"]["id"]
+        .as_str()
+        .context("space approval id")?
+        .to_owned();
+    let token_req = tool(
+        t.public,
+        agent,
+        "ask_approval",
+        json!({
+            "operation": "create_token",
+            "arguments": {"name": "private-secret-script", "space": "team", "can": "read", "expires": "30d"},
+        }),
+    )
+    .await?;
+    let token_req_id = token_req["request"]["id"]
+        .as_str()
+        .context("token approval id")?
+        .to_owned();
+    for (id, field) in [
+        (&space_req_id, "values.1.value"),
+        (&token_req_id, "details.1.value"),
+    ] {
+        let err = Box::pin(run_cmd(t.cfg.clone(), command(id, field, None)?))
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("pending"), "{err:#}");
+    }
+    let pending = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert!(
+        serde_json::to_string(&pending)?.contains("Privatespaceabout"),
+        "{pending}"
+    );
+    decline_and_erase_control(t, &space_req_id, &token_req_id).await
+}
+
+async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &str) -> Result<()> {
+    for path in [
+        format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}/decline"),
+        format!("/v1/namespaces/team/requests/{token_req_id}/decline"),
+    ] {
+        t.api(("POST", &path), json!({"reason": "Not now"}), 200)
+            .await;
+    }
+    let space_out = Box::pin(t.cli(space_req_id, "values.1.value", Some(space_req_id))).await?;
+    let token_out = Box::pin(t.cli(token_req_id, "details.1.value", Some(token_req_id))).await?;
+    assert!(
+        space_out.contains("done") && token_out.contains("done"),
+        "{space_out}\n{token_out}"
+    );
+    let token_preview = Box::pin(t.cli(token_req_id, "details.1.value", None)).await?;
+    assert!(token_preview.contains("previous_act="), "{token_preview}");
+    let resolved = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let resolved_text = serde_json::to_string(&resolved)?;
+    assert!(
+        resolved_text.contains("Erased by the server's operator")
+            && !resolved_text.contains("Privatespaceabout"),
+        "{resolved_text}"
+    );
+    let search = t
+        .api(
+            (
+                "GET",
+                "/v1/namespaces/team/spaces/team/requests?keyword=Privatespaceabout",
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert_eq!(search["items"], json!([]), "{search}");
     Ok(())
 }

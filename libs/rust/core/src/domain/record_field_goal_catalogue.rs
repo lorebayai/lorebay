@@ -1029,8 +1029,8 @@ fn select_request_approval_value(
         matches!(row.kind.as_str(), "approval" | "agent_join"),
         "{which} is only erasable on approval or agent_join requests"
     );
-    if row.operation.is_some() {
-        bail!("control approval {which} awaits decision on request arguments");
+    if row.operation.is_some() && row.status == "pending" {
+        bail!("pending control approval {which} cannot be erased until resolved");
     }
     let index = usize::try_from(number - 1).context("invalid item index")?;
     let (column, raw) = if which == "values" {
