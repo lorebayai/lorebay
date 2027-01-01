@@ -3,6 +3,8 @@
 import { personFirstName } from "@lorebay/ui/person-initials";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
@@ -140,6 +142,7 @@ export function RequestDetail({
   actionOverride,
   error,
   back,
+  closedBack,
   afterActions,
   recovery,
   details,
@@ -220,12 +223,14 @@ export function RequestDetail({
   pageHeading?: boolean;
   /** Set once an open question stops accepting answers while on screen. */
   closed?: ClosedQuestion;
+  closedBack?: ReactNode;
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const [desktopDetailsOpen, setDesktopDetailsOpen] = useState(false);
   const [headScrolledOut, setHeadScrolledOut] = useState(false);
   const desktopDetailsRef = useRef<HTMLDivElement>(null);
   const paneBodyRef = useRef<HTMLDivElement>(null);
+  const unsentText = useRef<HTMLParagraphElement>(null);
   const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
@@ -1012,6 +1017,15 @@ export function RequestDetail({
       </>
     ) : undefined;
   const noAccess = closed?.reason === "no-access";
+  const closedDraft = isCard && Boolean(draft.trim());
+  const closedFooter = (closedDraft || closedBack) && (
+    <DialogFooter data-sheet={phone || undefined}>
+      {closedBack}
+      {closedDraft && (
+        <CopyButton text={draft} selectionRef={unsentText} variant="primary" />
+      )}
+    </DialogFooter>
+  );
   const hasDraftWords = draft.trim() ? "yes" : "no";
   const closedLine = closed
     ? closed.reason === "withdrawn"
@@ -1069,12 +1083,15 @@ export function RequestDetail({
           : undefined
       }
       scrollBodyRef={paneBodyRef}
+      data-ends-as-dialog={closed ? "" : undefined}
       data-request-resolved={(inSplit && decisionRecorded) || undefined}
       unified={!phone && (isCard || (inSplit && decisionRecorded))}
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
-        closed || (!recovered && !footer) ? undefined : (
+        closed ? (
+          closedFooter || undefined
+        ) : !recovered && !footer ? undefined : (
           <>
             {recovered}
             {footer}
@@ -1130,7 +1147,7 @@ export function RequestDetail({
               >
                 {closedLine}
               </p>
-              <UnsentWords words={draft} phone={phone} />
+              <UnsentWords words={draft} textRef={unsentText} hideActions />
             </>
           ) : (
             <>

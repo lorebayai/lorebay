@@ -290,6 +290,24 @@ export function FocusedRequestView({
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
   const detailSpace = noAccess ? undefined : space;
+  const closedBack = !closedQuestion
+    ? undefined
+    : variant === "drawer"
+      ? onClose && (
+          <Button onClick={onClose}>
+            {t("web.focusedRequest.focused.close")}
+          </Button>
+        )
+      : back && (
+          <Button
+            render={<a href={back.href} />}
+            onClick={(event) => {
+              followRouteLink(event, back.href, navigation.onNavigate);
+            }}
+          >
+            {t("web.focusedRequest.focused.back")}
+          </Button>
+        );
 
   const detail = (
     <RequestDetail
@@ -327,6 +345,7 @@ export function FocusedRequestView({
       proposalNotMe={proposalNotMe}
       restLabel={variant === "page" ? readRestLabel : undefined}
       closed={closedQuestion}
+      closedBack={closedBack}
     />
   );
 
@@ -336,7 +355,7 @@ export function FocusedRequestView({
         phone={phone}
         open={open}
         title={heading}
-        back={noAccess ? undefined : back?.label}
+        back={closedQuestion ? undefined : back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}
         finalFocus={finalFocus}
@@ -350,9 +369,10 @@ export function FocusedRequestView({
     <div
       className={css.page}
       data-phone={phone || undefined}
+      data-closed={closedQuestion ? "" : undefined}
       data-phone-content-scroll=""
     >
-      {back && (
+      {back && !closedQuestion && (
         <div className={css.pageHeader}>
           <Link
             className={css.backLink}

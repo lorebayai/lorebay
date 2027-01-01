@@ -171,11 +171,12 @@ async function openAndSearchTimeZone({
     type: (target: Element, text: string) => Promise<void>;
   };
 }) {
-  const trigger = within(canvasElement).getByRole("button", {
+  const body = within(canvasElement.ownerDocument.body);
+  const dialog = await body.findByRole("dialog", { name: /time zone/iu });
+  const trigger = within(dialog).getByRole("button", {
     name: /Time zone/u,
   });
   await userEvent.click(trigger);
-  const body = within(canvasElement.ownerDocument.body);
   const search = await body.findByRole("combobox", {
     name: "Find a time zone",
   });
