@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType, Order, Query, SelectStatement,
-    WindowStatement,
+    SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, QueryFilter,
@@ -56,6 +56,36 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .into_tuple()
             .all(self.connection)
             .await
+    }
+
+    pub async fn evidence_checks_for(
+        &self,
+        tenant: Uuid,
+        file_id: Uuid,
+        version_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        let query = |filter: SimpleExpr| {
+            Entity::find()
+                .select_only()
+                .column(Column::GoalId)
+                .column(Column::CheckId)
+                .filter(Column::TenantId.eq(tenant))
+                .filter(filter)
+                .into_tuple::<(Uuid, Uuid)>()
+        };
+        let mut pairs = query(Column::EvidenceFileId.eq(file_id))
+            .all(self.connection)
+            .await?;
+        for chunk in super::unique_uuids(version_ids).chunks(super::RESULT_BATCH) {
+            pairs.extend(
+                query(Column::EvidenceVersionId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        Ok(pairs)
     }
 
     pub async fn has_evidence_version(&self, tenant: Uuid, version: Uuid) -> Result<bool, DbErr> {

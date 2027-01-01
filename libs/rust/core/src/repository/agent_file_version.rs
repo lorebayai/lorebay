@@ -350,6 +350,17 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(rows)
     }
 
+    pub async fn ids_for_file(&self, tenant: Uuid, file_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FileId.eq(file_id))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_file_and_number(
         &self,
         file: Uuid,
