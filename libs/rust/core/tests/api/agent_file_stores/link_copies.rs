@@ -1,10 +1,13 @@
+use std::sync::Arc;
+
 use lorebay_core::{
     AgentFileError, AgentFileLinkOutcome, AgentFileName, AgentFileStore, Caller, CreatedTask,
-    FileAt, GoalVerdict, LinkAddress, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
-    NewFinding, NewGoalCheck, NewLinkCapture, PursuitTarget, TaskOutlineTextInput, add_finding,
-    get_file_storage, link_agent_file, list_space_files, list_space_files_ranked, list_task_files,
-    parse_link_status_at, read_agent_file, read_space_file, read_task, read_task_outline_text,
-    resolve_file_restore, set_goal, start_agent_file_store,
+    EvidenceFor, FileAt, GoalCheck, GoalRead, GoalVerdict, LinkAddress, LinkText, NewAgentFile,
+    NewAgentFileLink, NewAgentFileStore, NewFinding, NewGoalCheck, NewLinkCapture, PursuitTarget,
+    TaskOutlineTextInput, add_finding, get_file_storage, get_goal, link_agent_file,
+    list_space_files, list_space_files_ranked, list_task_files, parse_link_status_at,
+    read_agent_file, read_space_file, read_task, read_task_outline_text, resolve_file_restore,
+    set_goal, start_agent_file_store,
 };
 
 use super::support::{StoreFixture, put, report};
@@ -13,7 +16,7 @@ use super::{
     with_blob_stores, with_local_blob_stores,
 };
 use crate::goals;
-use crate::helpers::{file_short_link, page, target};
+use crate::helpers::{Gates, RefuseRead, file_short_link, page, target};
 
 const DOC_URL: &str = "https://example.com/evidence-doc";
 const OTHER_URL: &str = "https://example.com/second-doc";
@@ -475,4 +478,139 @@ async fn assert_person_capture_and_restore_refused(
     .await
     .unwrap_err();
     assert!(matches!(restore_err, AgentFileError::NotTaskFile));
+}
+
+#[tokio::test]
+async fn web_file_read_names_backed_goal_checks_without_leaking_to_hidden_readers_or_mcp() {
+    with_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Evidence checks").await;
+        let c1 = upload_capture(store, &f.agent, &task, "c1.txt", b"link copy").await;
+        let link = link_with_capture(store, &task, DOC_URL, &c1.file_id).await;
+        let stored = uploaded_named(store, &task, "stored.txt", b"stored body").await;
+
+        setup_two_check_goal_findings(store, &link.file.key, &stored.key).await;
+        let goal = get_goal(&f.state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap();
+
+        assert_backed_check(store, &f.state, &link.file.id, &goal, &goal.checks[0]).await;
+        assert_backed_check(store, &f.state, &stored.file_id, &goal, &goal.checks[1]).await;
+        assert_hidden_goal_omits_evidence(store, &[&link.file.id, &stored.file_id]).await;
+
+        let mcp = read_agent_file(&f.state, &store.streams, &f.agent, &link.file.id, None)
+            .await
+            .unwrap();
+        let json = serde_json::to_value(&mcp).unwrap();
+        assert!(json.get("evidence_for").is_none(), "{json}");
+    })
+    .await;
+}
+
+async fn setup_two_check_goal_findings(store: &StoreFixture, link_key: &str, stored_key: &str) {
+    let f = &store.fixture;
+    let mut goal = goals::input();
+    goal.checks = ["Link check", "Stored check"]
+        .into_iter()
+        .map(|wording| NewGoalCheck {
+            wording: Some(wording.into()),
+            evidence_needed: None,
+            kind: None,
+            target: None,
+            decider: None,
+        })
+        .collect();
+    f.state
+        .run_write(async |write| set_goal(write, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    for (check, key) in [("C-1", link_key), ("C-2", stored_key)] {
+        let short = file_short_link(&f.state, &f.person, key).await;
+        f.state
+            .run_write(async |write| {
+                add_finding(
+                    write,
+                    &f.person,
+                    PursuitTarget {
+                        path_space: Some(SPACE),
+                        goal_id: "G-1",
+                    },
+                    check,
+                    NewFinding {
+                        verdict: Some(GoalVerdict::Pass),
+                        evidence: Some(short),
+                        wording_version: Some(1),
+                        ..NewFinding::default()
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+}
+
+async fn assert_backed_check(
+    store: &StoreFixture,
+    state: &lorebay_core::LibraryState,
+    file_id: &str,
+    goal: &GoalRead,
+    expected: &GoalCheck,
+) {
+    let read = read_space_file(
+        state,
+        &store.streams,
+        &store.fixture.person,
+        FileAt {
+            space: SPACE,
+            file: file_id,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let evidence = live(read.detail).evidence_for;
+    assert_eq!(evidence.len(), 1);
+    assert_evidence_matches(&evidence[0], goal, expected);
+}
+
+fn assert_evidence_matches(entry: &EvidenceFor, goal: &GoalRead, expected: &GoalCheck) {
+    assert_eq!(entry.goal.id, goal.goal.id);
+    assert_eq!(entry.goal.key, goal.goal.key);
+    assert_eq!(entry.goal.title, goal.goal.title);
+    assert_eq!(entry.check.id, expected.id);
+    assert_eq!(entry.check.key, expected.key);
+    assert_eq!(
+        serde_json::to_value(&entry.wording).unwrap(),
+        serde_json::to_value(&expected.wording).unwrap()
+    );
+    assert_eq!(entry.state, expected.state);
+    assert_eq!(entry.state_line, expected.state_line);
+}
+
+async fn assert_hidden_goal_omits_evidence(store: &StoreFixture, file_ids: &[&str]) {
+    let f = &store.fixture;
+    let hidden = f.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_goal",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    for file_id in file_ids {
+        let read = read_space_file(
+            &hidden,
+            &store.streams,
+            &f.person,
+            FileAt {
+                space: SPACE,
+                file: file_id,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(live(read.detail).evidence_for.is_empty());
+    }
 }
