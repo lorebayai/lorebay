@@ -260,22 +260,7 @@ async fn run_goal_erase_test() -> Result<()> {
             || format!("{refused:#}").contains("prompt"),
         "{refused:#}"
     );
-    Box::pin(t.cli(
-        &seeded.change_req_id,
-        "versions.1.draft.checks.1.wording",
-        Some(&seeded.change_req_id),
-    ))
-    .await?;
-    let change_req_text = assert_erased_request(
-        &t,
-        &format!(
-            "/v1/namespaces/team/spaces/team/requests/{}",
-            seeded.change_req_id
-        ),
-        "Privateproposedcheckwording",
-    )
-    .await?;
-    assert!(change_req_text.contains("C-1"), "{change_req_text}");
+    Box::pin(assert_goal_change_check_erase(&t, &seeded.change_req_id)).await?;
     let erasures = [
         (&seeded.goal_id, "outcome", &seeded.goal_id),
         (&seeded.goal_link, "title", &seeded.goal_id),
@@ -1226,6 +1211,23 @@ async fn assert_control_approval_erase(t: &Test, agent: &str, space: &str) -> Re
         "{pending}"
     );
     decline_and_erase_control(t, &space_req_id, &token_req_id).await
+}
+
+async fn assert_goal_change_check_erase(t: &Test, change_req_id: &str) -> Result<()> {
+    Box::pin(t.cli(
+        change_req_id,
+        "versions.1.draft.checks.1.wording",
+        Some(change_req_id),
+    ))
+    .await?;
+    let text = assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{change_req_id}"),
+        "Privateproposedcheckwording",
+    )
+    .await?;
+    assert!(text.contains("C-1"), "{text}");
+    Ok(())
 }
 
 async fn assert_erased_request(t: &Test, path: &str, absent: &str) -> Result<String> {
