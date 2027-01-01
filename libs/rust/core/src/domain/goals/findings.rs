@@ -483,24 +483,15 @@ async fn keep_live_evidence_versions(
             .filter_map(|item| item.evidence_version_id)
             .collect::<Vec<_>>(),
     );
+    if ids.is_empty() {
+        return Ok(());
+    }
     let locked = AgentFileVersionRepository::builder()
         .connection(tx)
         .build()
         .lock_ids(ids)
         .await?;
-    let mut live_ids = HashSet::new();
-    for version in locked {
-        if version.completed_at.is_some()
-            && version.refused_at.is_none()
-            && version.erased_at.is_none()
-            && covering_tombstones(tx, &version_scopes(&version))
-                .await
-                .map_err(AgentFileError::from)?
-                .is_empty()
-        {
-            live_ids.insert(version.id);
-        }
-    }
+    let live_ids = live_version_ids(tx, locked).await?;
     for item in validated {
         if item
             .evidence_version_id
@@ -510,6 +501,44 @@ async fn keep_live_evidence_versions(
         }
     }
     Ok(())
+}
+
+async fn live_version_ids(
+    tx: &DatabaseTransaction,
+    versions: Vec<space_agent_file_version::Model>,
+) -> Result<HashSet<Uuid>, GoalError> {
+    let candidates: Vec<_> = versions
+        .into_iter()
+        .filter(|version| {
+            version.completed_at.is_some()
+                && version.refused_at.is_none()
+                && version.erased_at.is_none()
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let scopes: Vec<_> = candidates
+        .iter()
+        .flat_map(version_scopes)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let covered: HashSet<_> = covering_tombstones(tx, &scopes)
+        .await
+        .map_err(AgentFileError::from)?
+        .into_iter()
+        .map(|tombstone| tombstone.scope)
+        .collect();
+    Ok(candidates
+        .into_iter()
+        .filter(|version| {
+            version_scopes(version)
+                .into_iter()
+                .all(|scope| !covered.contains(&scope))
+        })
+        .map(|version| version.id)
+        .collect())
 }
 
 /// Renders an already-loaded finding inside an existing read transaction (avoids nested SQLite reads).
@@ -1361,17 +1390,8 @@ async fn link_capture_version(
     else {
         return Ok(None);
     };
-    if version.completed_at.is_none()
-        || version.refused_at.is_some()
-        || version.erased_at.is_some()
-        || !covering_tombstones(tx, &version_scopes(&version))
-            .await
-            .map_err(AgentFileError::from)?
-            .is_empty()
-    {
-        return Ok(None);
-    }
-    Ok(Some(version.id))
+    let live = live_version_ids(tx, vec![version]).await?;
+    Ok(live.contains(&version_id).then_some(version_id))
 }
 
 /// Starts a person's file upload attached as evidence on a check.
