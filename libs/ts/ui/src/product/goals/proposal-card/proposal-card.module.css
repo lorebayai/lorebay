@@ -358,7 +358,6 @@
 }
 
 @media (pointer: coarse) {
-  .actions > button,
   .banner button,
   .effect button {
     min-block-size: var(--space-target-touch);
