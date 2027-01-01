@@ -4,6 +4,7 @@ import type {
 } from "../files/file-preview";
 import { agent, person, space, world } from "./world";
 
+const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 const goal = world.requests.find(({ id }) => id === "r4");
 const payment = world.requests.find(({ id }) => id === "r1");
 const interview = world.requests.find(({ id }) => id === "r8");
@@ -33,7 +34,13 @@ const dollars = new Intl.NumberFormat("en-US", {
 });
 
 function asker(name: string, place?: string) {
-  return { name, harness: agent(name)?.harness, space: place };
+  const record = agent(name);
+  return {
+    name,
+    harness: record?.harness,
+    tone: record && tones[record.tint],
+    space: place,
+  };
 }
 
 export const storyDecision = {
@@ -52,7 +59,7 @@ export const storyDecision = {
     asker: asker(payment.agent, space(payment.space)?.name),
     sum: dollars.format(payment.payment.amount),
     purpose: "2,000 printed leaflets",
-    effect: `After you approve, ${payment.agent} can pay. Lorebay itself does nothing.`,
+    effect: `After you approve, ${payment.agent} can pay. Lorebay itself pays nothing.`,
   },
   agentQuestion: {
     title: interview.q,

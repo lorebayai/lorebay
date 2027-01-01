@@ -34,13 +34,13 @@
 
 .header {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-md);
 }
 
 .asker {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   font: var(--type-body-md);
 }
 
@@ -236,13 +236,8 @@
   }
 
   .file {
-    align-self: stretch;
-    background: var(--color-surface-raised);
-  }
-
-  .file[data-inset] {
     align-self: start;
-    margin-inline: var(--space-md);
+    margin: var(--space-md) var(--space-md) 0;
     overflow: clip;
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow-sheet);

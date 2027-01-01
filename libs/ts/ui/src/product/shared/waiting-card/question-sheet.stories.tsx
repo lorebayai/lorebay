@@ -165,7 +165,6 @@ export const PaymentWithFile: Story = {
     return (
       <Stage>
         <QuestionWithFile
-          insetFile
           file={
             <FilePreview
               {...storyDecisionFiles.invoice}

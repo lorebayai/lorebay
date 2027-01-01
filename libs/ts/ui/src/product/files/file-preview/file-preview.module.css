@@ -885,6 +885,20 @@
     height: min(var(--file-preview-frame-height), 60dvh);
     border-radius: var(--radius-xl);
   }
+
+  & :is(.page, .markdownPage, .markdownSource) {
+    --color-surface: var(--color-paper);
+    --color-surface-raised: var(--color-paper);
+    --color-surface-sunken: var(--color-paper-sunken);
+    --color-outline: var(--color-paper-outline);
+    --color-outline-subtle: var(--color-paper-outline-subtle);
+    --color-outline-strong: var(--color-on-paper-muted);
+    --color-on-surface: var(--color-on-paper);
+    --color-on-surface-muted: var(--color-on-paper-muted);
+    --color-on-surface-subtle: var(--color-on-paper-muted);
+    --color-primary: var(--color-on-paper);
+    color: var(--color-on-paper);
+  }
 }
 
 .embeddedControls {

@@ -986,8 +986,10 @@
 
 @container (width > 640px) {
   .page[data-width="slim"][data-appearance="sheet"] .layout {
-    grid-template-columns: fit-content(var(--question-sheet-slim-max-width));
-    justify-content: center;
+    grid-template-columns: fit-content(
+      min(var(--question-sheet-slim-max-width), 100%)
+    );
+    justify-content: safe center;
   }
 
   .page[data-width="slim"][data-appearance="sheet"] .center {

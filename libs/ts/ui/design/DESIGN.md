@@ -459,7 +459,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `on-surface-muted` | Secondary text and icons. |
 | `on-surface-disabled` | Disabled text. |
 | `on-surface-placeholder` | Placeholder text in enabled inputs. |
-| `on-surface-subtle` | Icons, marks and gridlines. Never text. |
+| `on-surface-subtle` | Icons, marks, gridlines and large previous values on `surface-raised`. |
 | `primary` | Primary buttons, row actions, focus rings, selection, current-item indicators. |
 | `primary-hover` | Primary while hovered. |
 | `primary-pressed` | Primary while pressed. |
@@ -491,7 +491,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 - `on-surface` and `on-surface-muted` reach 4.5:1 on every surface in both
   themes. `on-surface-placeholder` reaches 4.5:1 on enabled inputs, including
   read-only fills, and stays distinct from entered text.
-  `on-surface-disabled` is the only text below that.
+  Disabled text and large previous values in comparisons are the exceptions.
 - `primary` is the only interactive color.
 - Notices sit inline with nearby controls by default. Their text is
   `on-surface-muted`, with status color on the icon for success, warning and
@@ -504,10 +504,10 @@ colors come from Google's spec and appear only on sign-in buttons.
   count badge or the dot that stands for one, never text on a surface, where
   it falls under 4.5:1. It never marks an error or what is merely new, which
   takes a `primary` dot, and it covers less than a tenth of any screen.
-- `on-surface-subtle` is for icons, marks and gridlines only, never text, so
-  the rule that all text but disabled reaches 4.5:1 holds. In light it
-  measures 3.53:1 on `surface-raised` and 3.05:1 on `surface-sunken`; it
-  never sits on `surface-tray`, where it measures 2.76:1.
+- `on-surface-subtle` is for icons, marks and gridlines, and for large
+  previous values in comparisons on `surface-raised`, where it reaches
+  3.53:1 in light and 4.50:1 in dark. In light it measures 3.05:1 on
+  `surface-sunken` and stays off `surface-tray`, where it measures 2.76:1.
 - The `dot-` colors are 6px non-text marks that always sit beside a label in
   a state chip, so a dot never carries state alone. Every dot reaches 3:1
   on `surface-raised` and `surface-sunken` in both themes; the faintest, in
@@ -1953,9 +1953,10 @@ here.
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
   its buttons at the bottom. The sheet stays centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
-  the 372px question with a 32px gap. On a phone put the file edge to edge
-  above a question sheet that hugs its content at the bottom. A short
-  preview keeps its natural height, a 16px inset, and a soft shadow.
+  the 372px question with a 32px gap. Use light paper for documents in both
+  themes. On a phone, give the preview a 16px top and side inset and a soft
+  shadow above a question sheet that hugs its content at the bottom. Short
+  previews keep their natural height and tall previews scroll within the card.
 - **Password step.** Keep the question and losses in place and add the
   field to their card. “Forgot it?” goes above the field at its end.
   “Use Google instead” goes underneath for a person who signs in that way.
