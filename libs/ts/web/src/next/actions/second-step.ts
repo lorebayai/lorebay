@@ -27,11 +27,15 @@ import {
   type AuthState,
 } from "../auth/auth-action";
 
-type Setup = { kind: "set_up"; secret: string; uri: string };
+type Setup = Extract<
+  import("../../server/auth").SecondStepAnswer,
+  { kind: "set_up" }
+>;
 type Codes = { kind: "backup_codes"; codes: readonly string[] };
 export type SecondStepResult = AuthState<AuthFlow | Setup | Codes> & {
   setup?: Setup;
   reason?: SecondStepRefusalKind;
+  unanswered?: boolean;
 };
 
 const verification = z.object({
@@ -112,7 +116,14 @@ export async function secondStepAction(
       error.code === "session.second_step_required"
     )
       redirect(entryAddress("second_step", next), RedirectType.replace);
-    return { ...refused(error), setup };
+    const failure = refused(error);
+    return {
+      ...failure,
+      setup,
+      unanswered:
+        input.data.intent === "finish" &&
+        (error instanceof WebApiError ? error.kind !== "problem" : true),
+    };
   }
   switch (answer.kind) {
     case "refused":
@@ -127,7 +138,7 @@ export async function secondStepAction(
     case "set_up":
       return {
         ok: true,
-        value: { kind: "set_up", secret: answer.secret, uri: answer.uri },
+        value: answer,
       };
     case "done": {
       const store = await cookies();

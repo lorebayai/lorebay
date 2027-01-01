@@ -33,7 +33,7 @@ export const host: Host = {
   get auth() {
     const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
     if (variant === "hosted") return hostedAccountAuth;
-    return variant === "second-step" ? secondStepAuth : ossAuth;
+    return variant.startsWith("second-step") ? secondStepAuth : ossAuth;
   },
   get passwordRule() {
     return getFixtureConfig().WEB__FIXTURE__VARIANT === "hosted"
@@ -45,9 +45,12 @@ export const host: Host = {
       : undefined;
   },
   get secondStepCodeRules() {
-    return getFixtureConfig().WEB__FIXTURE__VARIANT === "second-step"
+    const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
+    return variant.startsWith("second-step")
       ? () => ({
-          authenticator: "Enter the 6-digit code from your authenticator app.",
+          authenticator: "Enter the code from your authenticator app.",
+          authenticatorFormat:
+            variant === "second-step" ? ("six-digits" as const) : undefined,
           backup: "Enter one of your saved backup codes.",
         })
       : undefined;

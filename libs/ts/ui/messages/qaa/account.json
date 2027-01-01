@@ -1,0 +1,9 @@
+{
+  "secretOnceField": {
+    "setupLabel": "[Two-step account sign-in]",
+    "setupDescription": "[If you lose your mobile phone, each backup code signs you in one time. You only see these codes now.]",
+    "backupTitle": "[Save your one-time backup codes]",
+    "download": "[Download codes]",
+    "saved": "[I have saved them]"
+  }
+}

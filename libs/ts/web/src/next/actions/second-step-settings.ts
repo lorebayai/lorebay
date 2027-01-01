@@ -18,10 +18,16 @@ export type SecondStepChange =
   { change: "start" } | { change: "finish" | "new" | "off"; code: string };
 
 export type SecondStepSettingsResult = ActionResult<
-  | { kind: "set_up"; secret: string; uri: string }
+  | {
+      kind: "set_up";
+      secret: string;
+      uri: string;
+      backupCodesOffered?: boolean;
+    }
   | { kind: "done"; codes?: readonly string[] }
 > & {
   nothingRan?: boolean;
+  storeRefused?: boolean;
   reason?: SecondStepRefusalKind;
   retryAt?: string;
 };
@@ -106,6 +112,7 @@ export async function secondStepSettingsAction(
         ok: false,
         code: answer.code,
         detail: answer.sentence,
+        storeRefused: true,
         ...(answer.reason !== undefined && { reason: answer.reason }),
         ...(answer.retryAt !== undefined && { retryAt: answer.retryAt }),
       };

@@ -21,6 +21,8 @@ export function observeBlockScrollEdges(viewport: HTMLElement): () => void {
   };
   update();
   viewport.addEventListener("scroll", update, { passive: true });
+  viewport.addEventListener("animationend", update);
+  viewport.addEventListener("animationcancel", update);
   const observer = new ResizeObserver(update);
   observer.observe(viewport);
   for (const child of viewport.children) observer.observe(child);
@@ -33,6 +35,8 @@ export function observeBlockScrollEdges(viewport: HTMLElement): () => void {
   mutations.observe(viewport, { childList: true });
   return () => {
     viewport.removeEventListener("scroll", update);
+    viewport.removeEventListener("animationend", update);
+    viewport.removeEventListener("animationcancel", update);
     observer.disconnect();
     mutations.disconnect();
   };

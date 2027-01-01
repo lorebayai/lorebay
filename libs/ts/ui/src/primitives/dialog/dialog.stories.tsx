@@ -209,7 +209,7 @@ export const Disabled: Story = {
 function AccountFormExample({ phone = false }: { phone?: boolean }) {
   const confirm = (
     <DialogClose render={<Button size="page-action" variant="primary" />}>
-      Turn on and view codes
+      Send confirmation
     </DialogClose>
   );
   const cancel = (
@@ -222,16 +222,16 @@ function AccountFormExample({ phone = false }: { phone?: boolean }) {
       <DialogBackdrop />
       <DialogContent layout="form" initialFocus="content">
         <DialogHeader>
-          <DialogTitle>Set up two-step sign-in</DialogTitle>
+          <DialogTitle>Add a recovery address</DialogTitle>
           <DialogClose />
         </DialogHeader>
         <DialogBody>
           <DialogDescription>
-            Step 1 of 2 · Connect your authenticator
+            We’ll send a confirmation link to this address.
           </DialogDescription>
           <Field>
-            <FieldLabel>Code from your authenticator app</FieldLabel>
-            <Input inputMode="numeric" autoComplete="one-time-code" />
+            <FieldLabel>Recovery email address</FieldLabel>
+            <Input type="email" autoComplete="email" />
           </Field>
         </DialogBody>
         <DialogFooter>

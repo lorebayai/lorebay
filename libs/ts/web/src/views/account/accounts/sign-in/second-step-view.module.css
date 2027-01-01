@@ -12,3 +12,40 @@
 .actionShape {
   min-block-size: var(--space-2xl);
 }
+
+.backupProgress {
+  inline-size: 100%;
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--account-setup-body-typography);
+  text-align: start;
+}
+
+.backupReceipt[data-appearance="outcome"] {
+  --focused-page-width: var(--account-setup-width);
+}
+
+.backupReceipt[data-appearance="outcome"][data-full-screen] h1 {
+  font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.backupReceipt[data-appearance="outcome"]
+  [data-size="answer"][data-variant="primary"] {
+  min-block-size: var(--button-answer-height);
+}
+
+.backupReceipt .backupLead {
+  font: var(--account-setup-body-typography);
+}
+
+@media (width <= 640px) {
+  .backupReceipt {
+    --account-setup-title-size: var(--account-setup-title-phone-size);
+  }
+}

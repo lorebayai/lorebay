@@ -214,6 +214,8 @@ export interface SecondStepState {
   onSince: Date | null;
   waitingForAuthenticator: boolean;
   backupCodesLeft: number;
+  /** False when the account store never issues backup codes. */
+  backupCodesOffered?: boolean;
   requiredBy: readonly string[];
 }
 
@@ -222,13 +224,18 @@ export type SecondStepRefusalKind = "wrong_code" | "too_many_codes" | "other";
 
 /** Setup details, the new state after a change, or a refusal from the account store. */
 export type SecondStepAnswer =
-  | { kind: "set_up"; secret: string; uri: string }
+  | {
+      kind: "set_up";
+      secret: string;
+      uri: string;
+      backupCodesOffered?: boolean;
+    }
   | { kind: "done"; backupCodes?: readonly string[]; state: SecondStepState }
   | {
       kind: "refused";
       code: string;
       sentence: string;
-      /** Optional until every host adapter supplies it; callers treat omission as `"other"`. */
+      /** May be absent when the account store did not classify the refusal. */
       reason?: SecondStepRefusalKind;
       /** ISO timestamp when a locked account may try again; may be absent. */
       retryAt?: string;

@@ -177,3 +177,19 @@ export const OnPhone: Story = {
   render: () => <PhoneCodeExample />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const Setup: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <main className={styles.stage}>
+      <Card className={styles.card}>
+        <OtpInput
+          variant="setup"
+          aria-label={appCodePrompt}
+          defaultValue={demoAppCode.slice(0, 4)}
+          hideFeedback
+        />
+      </Card>
+    </main>
+  ),
+};

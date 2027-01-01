@@ -122,6 +122,7 @@ export function ActionDialog({
   phone,
   full,
   scrollFade,
+  hideClose,
   onClose,
   finalFocus,
   appearance,
@@ -138,6 +139,7 @@ export function ActionDialog({
   phone: boolean;
   full?: boolean;
   scrollFade?: boolean;
+  hideClose?: boolean;
   onClose: () => void;
   finalFocus?: () => HTMLElement | null;
   appearance?: "form";
@@ -180,7 +182,7 @@ export function ActionDialog({
             <IconButton label={backLabel} icon={ArrowLeft} onClick={onClose} />
           )}
           <DialogTitle>{title}</DialogTitle>
-          {!fullPanel && <DialogClose />}
+          {!fullPanel && !hideClose && <DialogClose />}
         </DialogHeader>
         {(description || children) && (
           <DialogBody scrollFade={scrollFade}>

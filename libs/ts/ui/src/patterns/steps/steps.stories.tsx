@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { Tray } from "../../primitives/tray";
-import { Steps } from "./steps";
+import { StepProgress, Steps } from "./steps";
 import styles from "./steps-stories.module.css";
 
 const meta = {
@@ -70,4 +70,15 @@ export const LongTitleOnPhone: Story = {
       },
     ],
   },
+};
+
+export const CurrentStep: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <div className={styles.stage}>
+      <Card className={styles.sheet}>
+        <StepProgress step={2} total={3} />
+      </Card>
+    </div>
+  ),
 };

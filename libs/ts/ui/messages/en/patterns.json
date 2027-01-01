@@ -193,7 +193,8 @@
     "saved": "Layout saved"
   },
   "steps": {
-    "done": "Done"
+    "done": "Done",
+    "progress": "Step {step, number} of {total, number}"
   },
   "unsentWords": {
     "notSent": "Not sent from this page",

@@ -327,6 +327,7 @@ async function SettingsSecurityPage() {
                   timeZone,
                 ),
                 backupCodesLeft: state.backupCodesLeft,
+                backupCodesOffered: state.backupCodesOffered,
               }
             : undefined
         }

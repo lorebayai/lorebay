@@ -9,99 +9,50 @@ import {
   type ConfirmDialogProps,
 } from "@lorebay/ui/confirm-dialog";
 import { ConsequenceList } from "@lorebay/ui/consequence-list";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
-import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
-import { OtpInput } from "@lorebay/ui/otp-input";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
-import { QrCode } from "@lorebay/ui/qr-code";
 import { SecretOnceField } from "@lorebay/ui/secret-once-field";
-import { CircleAlert, Clock } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { ActionDialog, EmailAddress } from "../../../../shell/dialog-parts";
 import {
-  AccountAlert,
-  AccountFocused,
-  AccountForm,
   AccountPasswordField,
   AccountTextField,
-  type AccountFormControls,
-  type AccountNotice,
 } from "../sign-up/account-parts";
-import { useEarlyCode } from "../use-early-code";
 import {
   securityMethodKey,
   securityMethodLabel,
-  type AuthenticatorSetup,
   type CodeFeedback,
   type SecurityDialog,
   type SecuritySubmission,
 } from "./security-model";
+import { AuthenticatorSetupView } from "./authenticator-setup";
 import styles from "./security-view.module.css";
+
+export {
+  AuthenticatorSetupView,
+  type AuthenticatorSetupViewProps,
+} from "./authenticator-setup";
 
 function AuthenticatorField({
   label,
   value,
   verification,
   codeRule,
-  codeFormat,
-  busy,
   phone,
-  describedBy,
-  pinError,
   onEdit,
 }: {
   label: string;
   value: string;
   verification?: CodeFeedback;
   codeRule?: string;
-  codeFormat?: "six-digits";
-  busy?: boolean;
   phone: boolean;
-  describedBy?: string;
-  pinError?: boolean;
   onEdit: (next: string) => void;
 }) {
   const t = useTranslations();
   const status = verification?.status;
-  const pinned = Boolean(
-    pinError && (status === "wrong" || status === "locked"),
-  );
-  if (codeFormat === "six-digits") {
-    return (
-      <div className={styles.codeField} data-phone={phone || undefined}>
-        <label>{label}</label>
-        <OtpInput
-          name="code"
-          autoComplete="one-time-code"
-          aria-label={label}
-          aria-describedby={pinned ? describedBy : undefined}
-          value={value}
-          size={phone ? "phone" : "default"}
-          status={
-            status === "verifying"
-              ? "verifying"
-              : status === "locked"
-                ? "locked"
-                : status === "wrong"
-                  ? "wrong"
-                  : "idle"
-          }
-          message={verification?.message}
-          hideFeedback={pinned}
-          readOnly={busy || status === "verifying" || status === "locked"}
-          onValueChange={onEdit}
-        />
-        {codeRule && <p className={styles.muted}>{codeRule}</p>}
-      </div>
-    );
-  }
+  const locked = status === "locked";
+  const busy = status === "verifying";
   return (
     <div className={styles.codeField} data-phone={phone || undefined}>
       <AccountTextField
@@ -109,24 +60,22 @@ function AuthenticatorField({
         label={label}
         value={value}
         hint={codeRule}
-        invalid={pinned && status === "wrong" ? true : undefined}
-        aria-describedby={pinned ? describedBy : undefined}
         error={
-          !pinned && status === "wrong"
+          status === "wrong" || status === "other"
             ? (verification?.message ?? t("web.account.security.code.wrong"))
             : undefined
         }
         autoComplete="one-time-code"
-        readOnly={busy || status === "verifying" || status === "locked"}
+        readOnly={busy || locked}
         onChange={onEdit}
       />
-      {(status === "verifying" || (!pinned && status === "locked")) && (
+      {(busy || locked) && (
         <p role="status">
           {verification?.message ??
             t(
-              status === "verifying"
+              busy
                 ? "web.account.security.code.verifying"
-                : "web.account.security.code.locked",
+                : "web.account.security.code.lockedLater",
             )}
         </p>
       )}
@@ -134,307 +83,10 @@ function AuthenticatorField({
   );
 }
 
-export type AuthenticatorSetupViewProps = {
-  setup: AuthenticatorSetup;
-  phone: boolean;
-  recovery?: boolean;
-  busy?: boolean;
-  notice?: AccountNotice;
-  /** Posts the code where the page also works without script. */
-  controls?: AccountFormControls;
-  backHref?: string;
-  onQrOpenChange: (open: boolean) => void;
-  onClose: () => void;
-  onVerify: (code: string) => void;
-};
-
-export function AuthenticatorSetupView({
-  setup,
-  phone,
-  recovery,
-  busy,
-  notice,
-  controls,
-  backHref,
-  onQrOpenChange,
-  onClose,
-  onVerify,
-}: AuthenticatorSetupViewProps) {
-  const t = useTranslations();
-  const brand = t("brand");
-  const form = useId();
-  const errorId = useId();
-  const key = useRef<HTMLElement>(null);
-  const [code, setCode] = useState(setup.verification?.value ?? "");
-  const early = useEarlyCode(setCode);
-  const [showManual, setShowManual] = useState(false);
-  const feedback =
-    setup.verification?.status === "wrong" &&
-    setup.verification.value?.trim() !== code.trim()
-      ? undefined
-      : setup.verification;
-  const pinError = !recovery && !controls;
-  const pinnedError =
-    pinError &&
-    feedback &&
-    (feedback.status === "wrong" || feedback.status === "locked")
-      ? feedback
-      : undefined;
-  const keyOnly = !setup.qrPayload && !setup.authenticatorHref;
-  const ready =
-    code.trim().length > 0 &&
-    feedback?.status !== "locked" &&
-    feedback?.status !== "verifying";
-  const title = t(
-    recovery
-      ? "web.account.security.setup.recoveryTitle"
-      : "web.account.security.setup.title",
-  );
-  const symbol = setup.qrPayload && (
-    <QrCode
-      variant="authenticator"
-      value={setup.qrPayload}
-      aria-label={t("web.account.security.setup.qrLabel")}
-    />
-  );
-  const accept = (
-    <Button
-      type="submit"
-      form={form}
-      size="page-action"
-      variant="primary"
-      loading={busy}
-      disabled={(!controls && !ready) || feedback?.status === "locked"}
-    >
-      {t(
-        recovery
-          ? "web.account.security.setup.recoverySubmit"
-          : "web.account.security.setup.submit",
-      )}
-    </Button>
-  );
-  const cancel = (backHref || !controls) && (
-    <Button
-      size={phone ? "touch" : "page-action"}
-      variant={phone && !recovery ? "secondary" : "ghost"}
-      render={backHref ? <a href={backHref} /> : undefined}
-      onClick={backHref ? undefined : onClose}
-    >
-      {t(
-        recovery
-          ? "web.account.security.setup.backToSignIn"
-          : "web.account.security.setup.cancel",
-      )}
-    </Button>
-  );
-  const body = (
-    <AccountForm
-      id={form}
-      busy={busy}
-      errors={controls && feedback?.message}
-      focusKey={controls && !busy ? feedback?.status : undefined}
-      controls={controls}
-      onSubmit={() => {
-        if (ready) onVerify(code);
-      }}
-    >
-      <div
-        className={styles.form}
-        data-recovery={recovery || undefined}
-        data-required-marker={!controls || undefined}
-      >
-        <div ref={early} className={styles.setupGrid}>
-          <div className={styles.scan}>
-            {phone && !keyOnly && (
-              <>
-                <p>{t("web.account.security.setup.addApp", { brand })}</p>
-                <Button
-                  size="page-action"
-                  render={
-                    setup.authenticatorHref ? (
-                      <a href={setup.authenticatorHref} />
-                    ) : undefined
-                  }
-                  onClick={
-                    setup.authenticatorHref
-                      ? undefined
-                      : () => {
-                          setShowManual(true);
-                        }
-                  }
-                >
-                  {t("web.account.security.setup.openInAuthenticator")}
-                </Button>
-                {showManual && (
-                  <p className={styles.muted} role="status">
-                    {t("web.account.security.setup.addManually", { brand })}
-                  </p>
-                )}
-              </>
-            )}
-            {!phone && symbol && (
-              <>
-                <p>{t("web.account.security.setup.scanQr")}</p>
-                {symbol}
-              </>
-            )}
-            {!phone && setup.authenticatorHref && (
-              <div className={styles.appLink}>
-                <Link href={setup.authenticatorHref}>
-                  {t("web.account.security.setup.openInAuthenticator")}
-                </Link>
-              </div>
-            )}
-            <div className={styles.manual} data-alone={keyOnly || undefined}>
-              {!phone && !recovery && symbol ? (
-                <Disclosure>
-                  <DisclosureTrigger
-                    variant="inline"
-                    className={styles.qrTrigger}
-                  >
-                    {t("web.account.security.setup.cantScan")}
-                  </DisclosureTrigger>
-                  <DisclosurePanel>
-                    <div className={styles.manualRow}>
-                      <code ref={key}>
-                        {setup.key.match(/.{1,4}/gu)?.join(" ")}
-                      </code>
-                      <CopyButton
-                        iconOnly
-                        label={t("web.account.security.setup.copyKey")}
-                        text={setup.key}
-                        selectionRef={key}
-                      />
-                    </div>
-                  </DisclosurePanel>
-                </Disclosure>
-              ) : (
-                <>
-                  <span>
-                    {t(
-                      keyOnly
-                        ? "web.account.security.setup.enterKey"
-                        : "web.account.security.setup.orEnterKey",
-                    )}
-                  </span>
-                  <div className={styles.manualRow}>
-                    <code ref={key}>
-                      {setup.key.match(/.{1,4}/gu)?.join(" ")}
-                    </code>
-                    <CopyButton
-                      iconOnly
-                      label={t("web.account.security.setup.copyKey")}
-                      text={setup.key}
-                      selectionRef={key}
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-            {phone && symbol && (
-              <Disclosure
-                open={Boolean(setup.qrOpen)}
-                onOpenChange={onQrOpenChange}
-              >
-                <DisclosureTrigger
-                  variant="inline"
-                  className={styles.qrTrigger}
-                >
-                  {t("web.account.security.setup.showQr")}
-                </DisclosureTrigger>
-                <DisclosurePanel>
-                  <div className={styles.qrPreview}>
-                    {symbol}
-                    <p className={styles.muted}>
-                      {t("web.account.security.setup.scanOtherDevice")}
-                    </p>
-                  </div>
-                </DisclosurePanel>
-              </Disclosure>
-            )}
-          </div>
-          <AuthenticatorField
-            label={t("web.account.security.code.label")}
-            codeRule={setup.codeRule}
-            codeFormat={setup.codeFormat}
-            value={code}
-            verification={feedback}
-            busy={busy}
-            phone={phone}
-            pinError={pinError}
-            describedBy={pinnedError ? errorId : undefined}
-            onEdit={setCode}
-          />
-        </div>
-        <p className={styles.muted}>
-          {t(
-            recovery
-              ? "web.account.security.setup.otherBrowsersRecoveryNote"
-              : "web.account.security.setup.otherBrowsersNote",
-          )}
-        </p>
-      </div>
-    </AccountForm>
-  );
-  if (recovery)
-    return (
-      <AccountFocused
-        appearance="outcome"
-        title={title}
-        titleSize="section"
-        primaryAction={accept}
-        secondaryAction={cancel}
-        actionLayout="stack"
-      >
-        <p className={styles.recoveryLead}>
-          {t("web.account.security.setup.recoveryLead")}
-        </p>
-        <AccountAlert notice={notice} />
-        {body}
-      </AccountFocused>
-    );
-  return (
-    <ActionDialog
-      className={styles.setupDialog}
-      backLabel={t("web.account.security.setup.backLabel")}
-      appearance="form"
-      scrollFade
-      title={title}
-      description={t("web.account.security.setup.description")}
-      phone={phone}
-      onClose={onClose}
-      beforeFooter={
-        pinnedError && (
-          <p
-            id={errorId}
-            className={styles.pinnedError}
-            role="alert"
-            data-status={pinnedError.status}
-          >
-            <Icon
-              icon={pinnedError.status === "locked" ? Clock : CircleAlert}
-            />
-            <span>
-              {pinnedError.message ??
-                t(
-                  pinnedError.status === "locked"
-                    ? "web.account.security.code.locked"
-                    : "web.account.security.code.wrong",
-                )}
-            </span>
-          </p>
-        )
-      }
-      actions={
-        <>
-          {cancel}
-          {accept}
-        </>
-      }
-    >
-      {body}
-    </ActionDialog>
-  );
+function useVerificationCode(verification?: CodeFeedback) {
+  const [code, setCode] = useState(verification?.value ?? "");
+  if (verification?.status === "locked" && code !== "") setCode("");
+  return [code, setCode] as const;
 }
 
 function ManageCodes({
@@ -453,10 +105,11 @@ function ManageCodes({
   onSubmit: (action: SecuritySubmission) => void;
 }) {
   const t = useTranslations();
-  const [code, setCode] = useState(dialog.verification?.value ?? "");
+  const [code, setCode] = useVerificationCode(dialog.verification);
   const removing = dialog.kind === "remove";
   const verification =
-    dialog.verification?.status === "wrong" &&
+    (dialog.verification?.status === "wrong" ||
+      dialog.verification?.status === "other") &&
     dialog.verification.value !== code
       ? undefined
       : dialog.verification;
@@ -505,7 +158,11 @@ function ManageCodes({
         verification?.status === "verifying" ||
         verification?.status === "locked"
       }
-      blockedLabel={t("web.account.security.code.enter")}
+      blockedLabel={
+        verification?.status === "locked"
+          ? undefined
+          : t("web.account.security.code.enter")
+      }
       tone="danger"
       cancelLabel={t(
         dialog.unconfirmed
@@ -644,7 +301,7 @@ function FreshDialog({
     initialMethod && securityMethodKey(initialMethod),
   );
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState(dialog.verification?.value ?? "");
+  const [code, setCode] = useVerificationCode(dialog.verification);
   const [hiddenError, setHiddenError] = useState<typeof dialog.error>();
   const second = dialog.step === "code";
   const choice =
@@ -667,7 +324,8 @@ function FreshDialog({
         })
     : t("web.account.security.fresh.description");
   const feedback =
-    dialog.verification?.status === "wrong" &&
+    (dialog.verification?.status === "wrong" ||
+      dialog.verification?.status === "other") &&
     dialog.verification.value !== code
       ? undefined
       : dialog.verification;
@@ -812,7 +470,6 @@ export function SecurityOverlay({
   agentsHref,
   onNavigate,
   onClose,
-  onQrOpenChange,
   onSubmit,
 }: {
   presence: ConfirmationPresence;
@@ -823,7 +480,6 @@ export function SecurityOverlay({
   agentsHref?: string;
   onNavigate?: (href: string) => void;
   onClose: () => void;
-  onQrOpenChange: (open: boolean) => void;
   onSubmit: (action: SecuritySubmission) => void;
 }) {
   const t = useTranslations();
@@ -848,11 +504,37 @@ export function SecurityOverlay({
           setup={dialog.setup}
           busy={dialog.busy}
           phone={phone}
-          onQrOpenChange={onQrOpenChange}
           onClose={onClose}
           onVerify={(code) => {
             onSubmit({ kind: "setup", code });
           }}
+        />
+      );
+    case "setup-done":
+      return (
+        <ActionDialog
+          className={styles.setupDialog}
+          backLabel={t("web.account.security.setup.backLabel")}
+          appearance="form"
+          hideClose
+          title={t("web.account.security.setup.doneTitle")}
+          description={t("web.account.security.setup.doneLead")}
+          children={null}
+          phone={phone}
+          onClose={() => {
+            onSubmit({ kind: "setup-done" });
+          }}
+          actions={
+            <Button
+              variant="primary"
+              size="answer"
+              onClick={() => {
+                onSubmit({ kind: "setup-done" });
+              }}
+            >
+              {t("web.account.security.setup.done")}
+            </Button>
+          }
         />
       );
     case "backup":
