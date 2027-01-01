@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from helpers import fail
@@ -42,6 +43,10 @@ def _build_parser():
 
 
 def main():
+    if sys.argv[1:2] == ["lorebayd"]:
+        if os.geteuid() != 0:
+            fail("Run it with sudo")
+        return run_lorebayd(argparse.Namespace(args=sys.argv[2:]))
     args = _build_parser().parse_args()
     if os.geteuid() != 0:
         fail("Run it with sudo")
