@@ -326,12 +326,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         let query = Entity::find()
             .filter(Column::GoalId.is_in(goals.iter().copied()))
-            .filter(Column::FromTaskId.is_null())
+            .filter(
+                Condition::any().add(Column::FromTaskId.is_null()).add(
+                    Condition::all()
+                        .add(Column::Kind.eq("approval"))
+                        .add(Column::Gate.is_not_null()),
+                ),
+            )
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
-        let status = self.status_with_gates(&query, now, reopened_gates).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
+        let waits_on = effective_waits_on(now, &picks);
         query
-            .filter(status.eq("pending"))
+            .filter(effective_request_status(now, &picks).eq("pending"))
+            .select_only()
+            .columns(Column::iter().filter(|c| !matches!(c, Column::WaitsOn)))
+            .expr_as(waits_on, Column::WaitsOn)
             .all(self.connection)
             .await
     }

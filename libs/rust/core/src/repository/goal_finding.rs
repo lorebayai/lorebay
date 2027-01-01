@@ -22,6 +22,7 @@ use crate::entity::{space_goal_check as check, space_goal_term_check as term_che
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckStanding {
     pub goal_id: Uuid,
+    pub check_id: Uuid,
     pub number: i64,
     pub state: String,
     /// When the finding that set the state was recorded.
@@ -250,18 +251,9 @@ fn states(
     bounds: &HashMap<Uuid, (DateTimeWithTimeZone, DateTimeWithTimeZone)>,
 ) -> SelectStatement {
     let setter = Alias::new("setter");
-    let later = Alias::new("later");
     let finding = |column| Expr::col((Entity, column));
-    let other = |column| Expr::col((later.clone(), column));
-    let mut newer = Query::select()
-        .expr(Expr::val(1))
-        .from_as(Entity, later.clone())
-        .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
-        .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
-        .and_where(other(Column::Number).gt(finding(Column::Number)))
-        .to_owned();
+    let newer = newer_finding_query(pairs, bounds);
     let within = period_scope(pairs, bounds, Entity.into_iden());
-    newer.cond_where(period_scope(pairs, bounds, later.into_iden()));
     let terms = pairs
         .iter()
         .fold(Condition::any(), |any, &(goal, version)| {
@@ -273,6 +265,10 @@ fn states(
         });
     Query::select()
         .expr_as(finding(Column::GoalId), Alias::new("goal_id"))
+        .expr_as(
+            Expr::col((term_check::Entity, term_check::Column::CheckId)),
+            Alias::new("check_id"),
+        )
         .expr_as(
             Expr::col((check::Entity, check::Column::Number)),
             Alias::new("number"),
@@ -308,6 +304,23 @@ fn states(
         .and_where(Expr::exists(newer).not())
         .order_by((check::Entity, check::Column::Number), Order::Asc)
         .to_owned()
+}
+
+fn newer_finding_query(
+    pairs: &[(Uuid, i64)],
+    bounds: &HashMap<Uuid, (DateTimeWithTimeZone, DateTimeWithTimeZone)>,
+) -> SelectStatement {
+    let later = Alias::new("later");
+    let other = |column| Expr::col((later.clone(), column));
+    let mut newer = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Entity, later.clone())
+        .and_where(other(Column::CheckId).equals((Entity, Column::CheckId)))
+        .and_where(other(Column::WordingVersion).equals((Entity, Column::WordingVersion)))
+        .and_where(other(Column::Number).gt(Expr::col((Entity, Column::Number))))
+        .to_owned();
+    newer.cond_where(period_scope(pairs, bounds, later.into_iden()));
+    newer
 }
 
 /// Numbers each check's entries from the newest, leaving out the rows a later failure folds in.
