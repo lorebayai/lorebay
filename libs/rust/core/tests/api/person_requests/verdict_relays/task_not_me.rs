@@ -634,7 +634,7 @@ pub(super) async fn assert_standalone_states(
     assert_notice(state, maker, &accepted.key, "acceptance of").await;
 }
 
-async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
+pub(super) async fn verdict_task_id(fixture: &Fixture, decision: &str) -> Uuid {
     let matches = |event: &lorebay_core::Event| {
         event.kind == "task.accepted"
             && event
