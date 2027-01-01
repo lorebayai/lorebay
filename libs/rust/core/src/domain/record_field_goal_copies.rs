@@ -22,7 +22,8 @@ use crate::entity::{
     space_goal_pursuit as pursuit, space_person_request as request,
 };
 use crate::repository::{
-    GoalCheckRepository, GoalProposalVersionRepository, SearchNameRepository, folded_request_text,
+    GoalCheckRepository, GoalProposalVersionRepository, GoalTermsRepository,
+    PersonRequestRepository, SearchNameRepository, folded_request_text,
 };
 
 pub(super) async fn collect_goal_extra_rows(
@@ -328,6 +329,28 @@ fn parse_i64(raw: &str) -> Result<i64> {
     Ok(raw.parse()?)
 }
 
+async fn locked_goal_requests(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal_id: Uuid,
+    kinds: &[&str],
+) -> Result<Vec<request::Model>> {
+    let ids: Vec<Uuid> = request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(request::Column::TenantId.eq(tenant_id))
+        .filter(request::Column::GoalId.eq(goal_id))
+        .filter(request::Column::Kind.is_in(kinds.iter().copied()))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .locked_ids(&ids)
+        .await?)
+}
+
 async fn apply_goal_title_copies(
     tx: &DatabaseTransaction,
     record: &OperatorRecord,
@@ -351,12 +374,13 @@ async fn apply_goal_title_copies(
         SearchNameRepository(tx).rename(&goal_row).await?;
         rewrite_record_names(tx, record.tenant_id, record.db_id, text).await?;
     }
-    let requests = request::Entity::find()
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::GoalId.eq(record.db_id))
-        .filter(request::Column::Kind.is_in(["ownership", "goal_proposal", "goal_change"]))
-        .all(tx)
-        .await?;
+    let requests = locked_goal_requests(
+        tx,
+        record.tenant_id,
+        record.db_id,
+        &["ownership", "goal_proposal", "goal_change"],
+    )
+    .await?;
     let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
     rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &DraftTarget::Title, text)
         .await?;
@@ -438,10 +462,10 @@ async fn apply_goal_drop_reason_copies(
     if matched_req_ids.is_empty() {
         return Ok(());
     }
-    let requests = request::Entity::find()
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::Id.is_in(matched_req_ids))
-        .all(tx)
+    let requests = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .locked_ids(&matched_req_ids)
         .await?;
     for mut req in requests {
         if let Some(val) = req.values.as_mut()
@@ -475,12 +499,13 @@ async fn apply_goal_terms_field_copies(
         ) => DraftTarget::GateById(gate_id.clone()),
         _ => return Ok(()),
     };
-    let requests = request::Entity::find()
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::GoalId.eq(record.db_id))
-        .filter(request::Column::Kind.is_in(["goal_proposal", "goal_change"]))
-        .all(tx)
-        .await?;
+    let requests = locked_goal_requests(
+        tx,
+        record.tenant_id,
+        record.db_id,
+        &["goal_proposal", "goal_change"],
+    )
+    .await?;
     let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
     let latest_versions =
         rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
@@ -537,15 +562,18 @@ async fn apply_goal_check_copies(
         _ => DraftTarget::CheckTargetName(check_row.id),
     };
     let check_key = format!("C-{check_num}");
+    let kinds: &[&str] = if field == "wording" {
+        &["achievement", "goal_proposal", "goal_change"]
+    } else {
+        &["goal_proposal", "goal_change"]
+    };
+    let locked = locked_goal_requests(tx, record.tenant_id, record.db_id, kinds).await?;
+    let (achievement_reqs, requests): (Vec<_>, Vec<_>) = locked
+        .into_iter()
+        .partition(|req| req.kind == "achievement");
     if field == "wording" {
-        rewrite_achievement_wordings(tx, record, &check_key, text).await?;
+        rewrite_achievement_wordings(tx, record, &check_key, text, achievement_reqs).await?;
     }
-    let requests = request::Entity::find()
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::GoalId.eq(record.db_id))
-        .filter(request::Column::Kind.is_in(["goal_proposal", "goal_change"]))
-        .all(tx)
-        .await?;
     let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
     rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
         .await?;
@@ -577,6 +605,7 @@ async fn rewrite_achievement_wordings(
     record: &OperatorRecord,
     check_key: &str,
     text: &str,
+    requests: Vec<request::Model>,
 ) -> Result<()> {
     let replacement = super::record_field_goal_catalogue::goal_text_replacement(text);
     let replacement_text: super::goals::GoalText = serde_json::from_value(replacement)?;
@@ -600,12 +629,6 @@ async fn rewrite_achievement_wordings(
             active.update(tx).await?;
         }
     }
-    let requests = request::Entity::find()
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::GoalId.eq(record.db_id))
-        .filter(request::Column::Kind.eq("achievement"))
-        .all(tx)
-        .await?;
     for mut req in requests {
         if let Ok(mut values) = AchievementValues::read(&req) {
             let mut changed = false;
@@ -685,10 +708,13 @@ async fn apply_proposal_version_copies(
     rows: &[FieldRows],
     text: &str,
 ) -> Result<()> {
-    let Some(mut req) = request::Entity::find_by_id(record.db_id)
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .one(tx)
+    let Some(mut req) = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .locked_ids(&[record.db_id])
         .await?
+        .into_iter()
+        .find(|r| r.tenant_id == record.tenant_id)
     else {
         return Ok(());
     };

@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{
-    FieldRows, FieldTable, SelectedField, apply_rows, logical_field_rows, select_field,
+    FieldRows, FieldTable, RowKey, SelectedField, apply_rows, logical_field_rows, select_field,
 };
 use super::record_field_copies::{derived_copies, rewrite_names};
 use super::record_field_goal_copies::{apply_goal_family_copies, collect_goal_extra_rows};
@@ -366,6 +366,8 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
         date = MessageValue::Text(date.format("%b %-d").to_string())
     )
     .english();
+    // Lock referenced requests before mutating proposal versions or request rows (`goal -> request -> proposal_version`).
+    lock_part_requests(tx, &part.rows).await?;
     for rows in &part.rows {
         apply_rows(tx, part.tenant, rows, &text).await?;
     }
@@ -386,13 +388,42 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     if let Some(extra) = apply_snapshot_source_draft(tx, &record, part, &text).await? {
         copy_rows.push(extra);
     }
-    for copy in derived_copies(tx, &record, &part.field, &copy_rows).await? {
-        apply_rows(tx, part.tenant, &copy, &text).await?;
+    let copies = derived_copies(tx, &record, &part.field, &copy_rows).await?;
+    lock_part_requests(tx, &copies).await?;
+    for copy in &copies {
+        apply_rows(tx, part.tenant, copy, &text).await?;
     }
     if part.kind == "task" && part.field == "title" {
         rewrite_names(tx, part.tenant, part.outermost, &text).await?;
     }
     apply_goal_family_copies(tx, &record, &part.field, &part.rows, &text).await?;
+    Ok(())
+}
+
+async fn lock_part_requests(tx: &DatabaseTransaction, rows: &[FieldRows]) -> Result<()> {
+    let mut req_ids = Vec::new();
+    for field_rows in rows {
+        match field_rows.table {
+            FieldTable::Request => req_ids.extend(field_rows.ids.iter().copied()),
+            FieldTable::GoalProposalVersion => {
+                for key in &field_rows.keys {
+                    if let RowKey::ProposalVersion { request_id, .. } = key {
+                        req_ids.push(*request_id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    req_ids.sort_unstable();
+    req_ids.dedup();
+    if !req_ids.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .locked_ids(&req_ids)
+            .await?;
+    }
     Ok(())
 }
 
