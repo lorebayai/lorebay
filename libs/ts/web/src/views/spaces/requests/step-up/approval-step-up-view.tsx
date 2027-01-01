@@ -88,8 +88,11 @@ export function ApprovalStepUpView({
     model.spaceId ?? "",
     model.requestId,
     String(model.approveVersion ?? 0),
+    model.approvePreview ?? "",
     model.gate,
     model.action,
+    JSON.stringify(model.values),
+    JSON.stringify(model.preview ?? []),
   );
   const quoteAgent =
     model.asker.kind === "agent"
