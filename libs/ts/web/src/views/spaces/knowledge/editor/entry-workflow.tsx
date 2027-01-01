@@ -501,25 +501,43 @@ export function EntryHistory({
       <MarkdownView markdown={chosenDraft.body} entries={entryLinks} />
     ));
 
+  const removalByline = entry.removed && (
+    <p className={css.byline}>
+      {t.rich("web.library.history.removedBy", {
+        name: entry.removed.name,
+        date: entry.removed.date,
+        person: (chunks) => (
+          <>
+            <Face name={entry.removed?.name ?? ""} /> <bdi>{chunks}</bdi>
+          </>
+        ),
+        when: (chunks) => <span>{chunks}</span>,
+      })}
+    </p>
+  );
+
   if (phone && phoneStep === "list") {
     return (
       <section
         className={css.page}
         data-workflow="history"
         data-phone=""
+        data-phone-header=""
         data-step="list"
       >
         <Cover
-          title={
-            entry.removed
-              ? t("web.library.history.removedEntry")
-              : t("web.library.history.versionsTitle")
-          }
+          title={entry.name}
+          note={t("web.library.history.versionsTitle")}
           hue={hue}
           variant="entry"
-          phoneBack={entry.removed ? undefined : { label: entry.name, onBack }}
+          phoneBack={{
+            label: t("web.library.client.backToEntry"),
+            iconOnly: true,
+            onBack,
+          }}
         />
-        <div className={css.historyListBody}>{rows}</div>
+        {removalByline}
+        {rows}
       </section>
     );
   }
@@ -529,6 +547,7 @@ export function EntryHistory({
       className={css.page}
       data-workflow="history"
       data-phone={phone || undefined}
+      data-phone-header={(phone && Boolean(chosen)) || undefined}
       data-step={phone ? "detail" : undefined}
     >
       {!phone && (
@@ -546,12 +565,16 @@ export function EntryHistory({
         <div className={css.historyPane}>
           <Cover
             title={chosen.date}
+            note={phone ? entry.name : undefined}
             hue={hue}
             variant="entry"
             phoneBack={
               phone
                 ? {
-                    label: t("web.library.history.versionsTitle"),
+                    label: t("ui.knowledge.spine.backTo", {
+                      name: t("web.library.history.versionsTitle"),
+                    }),
+                    iconOnly: true,
                     onBack: () => {
                       setPhoneStep("list");
                     },
@@ -665,21 +688,7 @@ export function EntryHistory({
                   )}
                 </>
               )}
-              {entry.removed && (
-                <p className={css.byline}>
-                  {t.rich("web.library.history.removedBy", {
-                    name: entry.removed.name,
-                    date: entry.removed.date,
-                    person: (chunks) => (
-                      <>
-                        <Face name={entry.removed?.name ?? ""} />{" "}
-                        <bdi>{chunks}</bdi>
-                      </>
-                    ),
-                    when: (chunks) => <span>{chunks}</span>,
-                  })}
-                </p>
-              )}
+              {removalByline}
               {chosen.kind !== "erased" && chosen.ownParty && (
                 <p>{chosen.ownParty}</p>
               )}

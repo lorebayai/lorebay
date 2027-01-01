@@ -52,6 +52,17 @@
   padding-inline: 0;
 }
 
+.inner[data-back-icon-only] {
+  display: flex;
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+}
+
+.backIcon {
+  --icon-button-text-color: var(--cover-ink);
+  --icon-button-hover-text-color: var(--cover-ink);
+}
+
 .cover[data-variant="folder"] .inner {
   flex-direction: column;
   align-items: stretch;
