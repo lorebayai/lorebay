@@ -302,8 +302,11 @@ export const LeaveOrganization: Story = {
         dialog.getByRole("button", { name: /^Leave$/u }),
       ).toBeEnabled();
       await expect(
-        dialog.getByRole("button", { name: /^Cancel$/u }),
-      ).toBeVisible();
+        dialog.getByRole("button", { name: /^Cancel$/u }).checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }),
+      ).toBe(true);
     });
   },
 };

@@ -575,23 +575,6 @@ function EraseVersionGuardStory({
           webBase="/preview/team"
           navigation={sampleNavigation(arrangeFrame, undefined, true)}
           dialog="erase-version"
-          erasePreview={
-            mode === "success"
-              ? {
-                  scopeKey: removeEntry.id,
-                  generation: 0,
-                  loading: false,
-                  restoresOlderContent: true,
-                  items: [
-                    "Version: v2",
-                    "Proposals: 0",
-                    "Comments and replies: 2",
-                    "Pins: 0",
-                    "This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.",
-                  ],
-                }
-              : undefined
-          }
           canErase
           emailOffered
           onlyVersion={onlyVersion}
@@ -728,6 +711,23 @@ function NewestVersionEraseWorkspace({
           webBase="/preview/team"
           navigation={sampleNavigation(arrangeFrame, undefined, true)}
           dialog="erase-version"
+          erasePreview={
+            mode === "success"
+              ? {
+                  scopeKey: removeEntry.id,
+                  generation: 0,
+                  loading: false,
+                  restoresOlderContent: true,
+                  items: [
+                    "Version: v2",
+                    "Proposals: 0",
+                    "Comments and replies: 2",
+                    "Pins: 0",
+                    "This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.",
+                  ],
+                }
+              : undefined
+          }
           canErase
           emailOffered
           onlyVersion={onlyVersion}
@@ -837,9 +837,16 @@ export const EraseNewestVersionReceiptStays: Story = {
     const dialog = await page.findByRole("alertdialog", {
       name: "Erase for good?",
     });
-    await expect(
-      within(dialog).getByText(/If an older version remains/u),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(dialog)
+          .getByText(/If an older version remains/u)
+          .checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }),
+      ).toBe(true),
+    );
     await userEvent.type(within(dialog).getByRole("textbox"), removeEntry.name);
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Erase for good" }),
