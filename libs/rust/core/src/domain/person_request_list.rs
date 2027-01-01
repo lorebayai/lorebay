@@ -2748,6 +2748,9 @@ impl RequestProjection<'_> {
             "approval" => {
                 let mut approve =
                     request_decision("approve_request", "Approve", row.target_version);
+                if super::step_ups::approval_requires_step_up(row) {
+                    approve.requires_step_up = true;
+                }
                 if row
                     .operation
                     .as_deref()

@@ -221,6 +221,7 @@
     "askedForApprovalVerb": "asked for approval",
     "answerAct": "Answer",
     "approveAct": "Approve",
+    "continueToApproval": "Continue to approval",
     "stoppedVerb": "stopped",
     "retryPrompt": "{hasNext, select, yes {{hasNeeds, select, yes {Start a new task linked to {target}. Last next step: {next}. It needs: {needs}.} other {Start a new task linked to {target}. Last next step: {next}.}}} other {{hasNeeds, select, yes {Start a new task linked to {target}. It needs: {needs}.} other {Start a new task linked to {target}.}}}}",
     "retryTitleWithAgent": "Start a new task with ⁨{agent}⁩",
