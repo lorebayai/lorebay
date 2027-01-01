@@ -67,9 +67,15 @@ pub(super) struct UploadedTaskFile {
     pub start_removed: Vec<String>,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ReadBound {
+    AllowParts,
+    InlineOnly,
+}
+
 /// Reads at most `INLINE_LIMIT` bytes once, hashing and encoding the same bytes.
 pub(super) fn read_inline_upload(path: &Path) -> Result<InlineUpload> {
-    let prepared = prepare_upload(path, INLINE_LIMIT)?;
+    let prepared = read_upload(path, INLINE_LIMIT, ReadBound::InlineOnly)?;
     let Some(content) = prepared.inline_content else {
         return Err(Failure::local(
             CLI_USAGE,
@@ -108,6 +114,10 @@ pub(super) fn inline_refusal(error: Failure, mode: OutputMode) -> Failure {
 }
 
 pub(super) fn prepare_upload(path: &Path, inline_limit: u64) -> Result<PreparedUpload> {
+    read_upload(path, inline_limit, ReadBound::AllowParts)
+}
+
+fn read_upload(path: &Path, inline_limit: u64, bound: ReadBound) -> Result<PreparedUpload> {
     let name = file_name(path)?;
     let mut file = open_upload_file(path)?;
     let mut buffer = [0_u8; STREAM_CHUNK_BYTES];
@@ -115,23 +125,35 @@ pub(super) fn prepare_upload(path: &Path, inline_limit: u64) -> Result<PreparedU
     let mut size: u64 = 0;
     let mut inline_bytes = Some(Vec::new());
     loop {
+        let to_read = match bound {
+            ReadBound::InlineOnly => {
+                let remaining = inline_limit.saturating_add(1).saturating_sub(size);
+                usize::try_from(remaining).map_or(buffer.len(), |cap| cap.min(buffer.len()))
+            }
+            ReadBound::AllowParts => buffer.len(),
+        };
+        if to_read == 0 {
+            break;
+        }
         let read = file
-            .read(&mut buffer)
+            .read(&mut buffer[..to_read])
             .map_err(|error| Failure::local(CLI_USAGE, format!("Could not read file: {error}")))?;
         if read == 0 {
             break;
         }
-        let chunk = &buffer[..read];
-        hasher.update(chunk);
         size = size
             .checked_add(read as u64)
             .ok_or_else(|| Failure::local(CLI_USAGE, "The file size exceeds supported bounds."))?;
-        if let Some(bytes) = &mut inline_bytes {
-            if size <= inline_limit {
-                bytes.extend_from_slice(chunk);
-            } else {
-                inline_bytes = None;
+        if size > inline_limit {
+            inline_bytes = None;
+            if bound == ReadBound::InlineOnly {
+                break;
             }
+        }
+        let chunk = &buffer[..read];
+        hasher.update(chunk);
+        if let Some(bytes) = &mut inline_bytes {
+            bytes.extend_from_slice(chunk);
         }
     }
     let digest = hasher.finish_hex();
