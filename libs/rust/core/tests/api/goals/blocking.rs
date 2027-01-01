@@ -147,6 +147,7 @@ async fn block_waits_for_named_person_and_answer_reaches_pursuer() {
         let request = blocked.waiting[0].expect_full();
         assert_eq!(request.waits_on.id, uid(sam.person_id()));
         assert_eq!(request.needs.as_deref(), Some("Vendor login"));
+        super::assert_list_waiting(&f.state, &f.person, "G-1").await;
         let answer = GoalAnswer {
             request: Some(request.request.key.clone()),
             answer: "Use the team vault".into(),
@@ -305,6 +306,7 @@ async fn shared_goal_block_reads_only_notice_and_request_address() {
             .await
             .unwrap();
         assert_eq!(listed.items[0].health.reason, shared.health.reason);
+        super::assert_list_waiting(&state, &f.agent, "G-1").await;
         let history = super::history::history(&state, &f.agent, Some(1)).await;
         let blocked_event = history.items[0]
             .events

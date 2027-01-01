@@ -453,6 +453,7 @@ async fn change_goal_gates_refreshes_goal_health_after_staling_gate_ask() {
         assert_eq!(before_ask.spend.coverage, Some(false));
         assert_ne!(before_ask.health.health, Some(GoalHealthValue::AtRisk));
         ask_gate_with_task(&state, &worker, &task).await;
+        super::assert_list_waiting(&state, &f.person, "G-1").await;
         let waiting = get_goal(&state, &f.person, SPACE, "G-1", None)
             .await
             .unwrap()
@@ -777,6 +778,7 @@ async fn expired_held_not_me_projects_fallback_gate_approval_for_current_goal_ow
             waiting[0].expect_full().waits_on.id.to_string(),
             priya.person_id
         );
+        super::assert_list_waiting(&f.state, &f.person, "G-1").await;
         assert_eq!(
             count_waiting_requests(&f.state, &priya)
                 .await

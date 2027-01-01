@@ -1344,12 +1344,17 @@ pub struct GoalSummary {
     pub state: GoalState,
     /// The contract kind of this record.
     pub kind: GoalKind,
+    /// The finite goal's calendar deadline in YYYY-MM-DD, or null for a standing goal.
+    #[schema(required = true)]
+    pub deadline: Option<String>,
     /// The accountable person, whose effective space role is Contributor or higher.
     pub owner: PersonRef,
     /// The goal's health or its explanation; null before a health rule fires.
     pub health: GoalHealth,
     /// Independent passing checks out of the total, such as Checks 0 of 3.
     pub checks_passed: String,
+    /// Each check's state in the goal's check order: passed, failed, claimed_pass or not_checked.
+    pub check_states: Vec<String>,
     #[serde(skip)]
     #[schema(ignore)]
     #[builder(default = 0)]
@@ -1368,6 +1373,8 @@ pub struct GoalSummary {
     /// How long ago the latest update was recorded, or null.
     #[schema(required = true)]
     pub update_age: Option<String>,
+    /// Requests or tasks currently waiting on people.
+    pub waiting: Vec<RequestRead<GoalWaiting>>,
     /// The reader's confirmation label or the owner's dated Not yet, or null.
     #[schema(required = true)]
     pub confirmation: Option<GoalConfirmation>,
