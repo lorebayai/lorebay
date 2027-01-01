@@ -328,6 +328,10 @@
   min-block-size: var(--space-target-touch);
 }
 
+.layout[data-compact] .muteList li {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .layout[data-compact] .switch::before {
   position: absolute;
   inset: 50% auto auto 50%;

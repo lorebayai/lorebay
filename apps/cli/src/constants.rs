@@ -54,6 +54,7 @@ pub(crate) const INBOX_GROUP: &str = "inbox";
 pub(crate) const INBOX_SURFACE: &str = "inbox";
 pub(crate) const FEED_GROUP: &str = "feed";
 pub(crate) const FEED_SURFACE: &str = "feed";
+pub(crate) const MUTES_SURFACE: &str = "mutes";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
@@ -112,10 +113,15 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 12] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 14] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
-    (&[FEED_SURFACE], &[FEED_GROUP]),
+    (&[FEED_SURFACE, MUTES_SURFACE], &[FEED_GROUP]),
+    (&[FEED_SURFACE], &["feed list"]),
+    (
+        &[MUTES_SURFACE],
+        &["feed mutes", "feed add-mute", "feed remove-mute"],
+    ),
     (&[INBOX_SURFACE], &[INBOX_GROUP]),
     (&[PINS_SURFACE], &[PIN_GROUP]),
     (&[PROFILE_SURFACE], &[PROFILE_GROUP]),

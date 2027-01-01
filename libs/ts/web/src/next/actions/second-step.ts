@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
+import type { SecondStepRefusalKind } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
@@ -30,6 +31,7 @@ type Setup = { kind: "set_up"; secret: string; uri: string };
 type Codes = { kind: "backup_codes"; codes: readonly string[] };
 export type SecondStepResult = AuthState<AuthFlow | Setup | Codes> & {
   setup?: Setup;
+  reason?: SecondStepRefusalKind;
 };
 
 const verification = z.object({
@@ -114,7 +116,14 @@ export async function secondStepAction(
   }
   switch (answer.kind) {
     case "refused":
-      return { ok: false, code: answer.code, detail: answer.sentence, setup };
+      return {
+        ok: false,
+        code: answer.code,
+        detail: answer.sentence,
+        ...(answer.reason !== undefined && { reason: answer.reason }),
+        ...(answer.retryAt !== undefined && { retryAt: answer.retryAt }),
+        setup,
+      };
     case "set_up":
       return {
         ok: true,

@@ -13,6 +13,18 @@ pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "other",
 ];
 
+/// Maps a connect-step tool code to its kind (`chat_app`, `coding_tool`, or `other`).
+/// Update this whenever a tool is added to [`JOIN_PROMPT_TOOLS`].
+pub fn connect_tool_kind(tool: &str) -> &'static str {
+    match tool {
+        "claude-app" => "chat_app",
+        "claude-code" | "codex" | "cursor" | "copilot-cli" | "gemini-cli" | "antigravity" => {
+            "coding_tool"
+        }
+        _ => "other",
+    }
+}
+
 pub(super) const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay";
 
 /// Whether the person already belongs to a live space in this namespace.

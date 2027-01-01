@@ -74,6 +74,7 @@ impl FakeServer {
                 "oauth",
                 "goals",
                 "feed",
+                "mutes",
                 "inbox",
                 "audit_log",
                 "file_search",

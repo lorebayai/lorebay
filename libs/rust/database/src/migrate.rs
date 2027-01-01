@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Instant;
 
 use anyhow::{Context, Error, Result};
 use sea_orm::sea_query::{Alias, Func, Query};
@@ -9,6 +10,7 @@ use sea_orm::{
 };
 use sea_orm_migration::{MigratorTrait, MigratorTraitSelf, async_trait};
 use thiserror::Error;
+use tracing::info;
 
 use crate::protected_tables;
 
@@ -71,6 +73,7 @@ pub async fn migrate<O: MigrationSet>(
     oss: O,
     host: HostMigrations,
 ) -> Result<(), MigrateError> {
+    let started = Instant::now();
     check_history(&oss, &host)?;
     let transaction = database
         .begin_with_options(TransactionOptions {
@@ -113,8 +116,15 @@ pub async fn migrate<O: MigrationSet>(
     transaction
         .commit()
         .await
-        .context("could not commit database migrations")
-        .map_err(MigrateError::from)
+        .context("could not commit database migrations")?;
+    let backend = match database.get_database_backend() {
+        DbBackend::Postgres => "postgres",
+        DbBackend::Sqlite => "sqlite",
+        _ => "unknown",
+    };
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    info!(duration_ms, backend, "migrations finished");
+    Ok(())
 }
 
 type MigrationRun = for<'a> fn(

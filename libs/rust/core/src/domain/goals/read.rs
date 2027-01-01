@@ -671,6 +671,7 @@ async fn render_with_words(
             created_at: words::api_time(row.created_at),
             updated_at: words::api_time(row.updated_at),
             revision: row.revision,
+            raised_request: None,
         },
         words,
     ))

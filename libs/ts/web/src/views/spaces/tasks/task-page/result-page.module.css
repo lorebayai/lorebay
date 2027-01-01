@@ -468,12 +468,16 @@
 }
 
 .previewClip {
+  --preview-pad-block: var(--space-sm);
+  --preview-pad-inline: var(--space-md);
+
   position: relative;
   flex: 0 1 auto;
   min-block-size: 72px;
-  overflow: clip;
+  overflow: auto;
+  overscroll-behavior: contain;
   max-block-size: 38dvh;
-  padding: var(--space-sm) var(--space-md);
+  padding: var(--preview-pad-block) var(--preview-pad-inline);
   background: var(--color-surface-raised);
   border-radius: var(--radius-md);
   box-shadow: 0 0 0 1px var(--color-outline-subtle);
@@ -481,10 +485,13 @@
 
 .previewClip[data-overflowing]::after {
   content: "";
-  position: absolute;
+  position: sticky;
+  display: block;
   inset-inline: 0;
-  inset-block-end: 0;
+  inset-block-end: calc(-1 * var(--preview-pad-block));
   block-size: var(--space-2xl);
+  margin-block-start: calc(-1 * var(--space-2xl));
+  margin-inline: calc(-1 * var(--preview-pad-inline));
   pointer-events: none;
   background: linear-gradient(
     to bottom,
@@ -724,8 +731,10 @@
   }
 
   .result[data-phone-review] .previewClip {
+    --preview-pad-block: var(--space-2xs);
+    --preview-pad-inline: var(--space-sm);
+
     min-block-size: 5rem;
-    padding: var(--space-2xs) var(--space-sm);
   }
 
   .result[data-phone-review] .checksTrigger {

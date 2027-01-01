@@ -137,7 +137,8 @@
   },
   "dialogParts": {
     "noMatches": "No matches",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "done": "Done"
   },
   "settingsSection": {
     "failedTitle": "{section} didn't load",

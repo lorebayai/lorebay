@@ -548,6 +548,7 @@ pub struct TaskWrite {
     pub reviewer_note: Option<String>,
     /// The review request's web address, given with `say`.
     pub address: Option<String>,
+    pub review_request: Option<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -1576,6 +1577,7 @@ pub(super) async fn task_write_response(
         removed,
         say: None,
         address: None,
+        review_request: None,
     })
 }
 

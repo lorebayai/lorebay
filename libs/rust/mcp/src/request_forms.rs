@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use lorebay_core::{
     Caller, FormAnswer, FormOffer, FormOutcome, LibraryState, PersonRequest, RequestAsker,
-    RequestWords, WriteOperation, answer_request_in_form, form_request_id, read_form_offer,
-    relay_copy_say,
+    RequestWords, WriteOperation, answer_request_in_form, form_request_id, opened_result,
+    read_form_offer, relay_copy_say, sealed_open,
 };
 use lorebay_messages::{Locale, Value as MessageValue, message};
 use rmcp::model::{
@@ -20,11 +20,12 @@ use crate::messages;
 use crate::tools::knowledge::repeat_ask;
 
 const INPUT_KEY: &str = "answer";
+const OPEN_KEY: &str = "open";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Shows {
     Cards,
-    Form,
+    Elicit { form: bool, url: bool },
     Text,
 }
 
@@ -42,11 +43,15 @@ impl Shows {
         } else if meta
             .protocol_version()
             .is_some_and(|version| version.as_str() >= ProtocolVersion::V_2026_07_28.as_str())
-            && capabilities
-                .elicitation
-                .is_some_and(|elicitation| elicitation.form.is_some())
+            && let Some(elicitation) = capabilities.elicitation
         {
-            Self::Form
+            let form = elicitation.form.is_some();
+            let url = elicitation.url.is_some();
+            if form || url {
+                Self::Elicit { form, url }
+            } else {
+                Self::Text
+            }
         } else {
             Self::Text
         }
@@ -66,22 +71,24 @@ pub(super) async fn offer(
     state: &LibraryState,
     caller: &Caller,
     tool: &str,
-    result: CallToolResult,
+    (result, raised_id): (CallToolResult, Option<Uuid>),
     shows: Shows,
 ) -> Result<CallToolResponse, ToolError> {
-    if shows != Shows::Form || tool != "ask_question" || result.is_error == Some(true) {
-        return Ok(result.into());
-    }
-    let Some(id) = result
-        .structured_content
-        .as_ref()
-        .and_then(|body| body.get("id"))
-        .and_then(Value::as_str)
+    let Shows::Elicit {
+        form: can_form,
+        url: can_url,
+    } = shows
     else {
         return Ok(result.into());
     };
-    match read_form_offer(state, caller, tool, id).await? {
-        offer @ FormOffer::Form { .. } => {
+    if result.is_error == Some(true) {
+        return Ok(result.into());
+    }
+    let Some(id) = raised_id else {
+        return Ok(result.into());
+    };
+    match read_form_offer(state, caller, tool, &id.to_string()).await? {
+        offer @ FormOffer::Form { .. } if can_form => {
             let notice = result
                 .structured_content
                 .as_ref()
@@ -96,6 +103,9 @@ pub(super) async fn offer(
                 });
             form(offer, notice, state.person_locale(caller).await?)
         }
+        FormOffer::Open { url, key } if can_url => {
+            open_round(state, caller, tool, (&url, key.as_deref(), id), result).await
+        }
         _ => Ok(result.into()),
     }
 }
@@ -104,9 +114,13 @@ pub(super) async fn retry(
     state: &LibraryState,
     caller: &Caller,
     request: &CallToolRequestParams,
+    shows: Shows,
 ) -> Result<CallToolResponse, ToolError> {
     let tool = request.name.as_ref();
     let handle = request.request_state.as_deref().ok_or_else(invalid_retry)?;
+    if let Ok(body) = opened_result(state, caller, tool, handle) {
+        return Ok(CallToolResult::structured(body).into());
+    }
     let id = form_request_id(state, caller, tool, handle)?;
     if tool != "ask_question" {
         return Err(invalid_retry());
@@ -155,7 +169,7 @@ pub(super) async fn retry(
     let outcome = state
         .run_write(async |write| answer_request_in_form(write, caller, tool, handle, input).await)
         .await?;
-    complete(state, caller, id, outcome).await
+    complete(state, caller, id, outcome, shows).await
 }
 
 async fn complete(
@@ -163,8 +177,11 @@ async fn complete(
     caller: &Caller,
     id: Uuid,
     outcome: FormOutcome,
+    shows: Shows,
 ) -> Result<CallToolResponse, ToolError> {
     let mut removed = Vec::new();
+    let can_url = matches!(shows, Shows::Elicit { url: true, .. });
+    let mut refused_page = None;
     let say = match outcome {
         FormOutcome::Recorded(recorded) => {
             removed = recorded.removed;
@@ -179,12 +196,19 @@ async fn complete(
             .map(Value::String)
         }
         FormOutcome::Outcome(sentence) | FormOutcome::ReadOnly(sentence) => Some(json!(sentence)),
-        FormOutcome::Refused { sentence, page } => Some(json!(
-            page.filter(|page| !sentence.contains(page))
-                .map_or(sentence.clone(), |page| format!(
-                    "{sentence} Open in Lorebay: {page}"
+        FormOutcome::Refused { sentence, page } => {
+            if can_url && let Some(page) = page {
+                refused_page = Some(page);
+                Some(json!(sentence))
+            } else {
+                Some(json!(
+                    page.filter(|page| !sentence.contains(page))
+                        .map_or(sentence.clone(), |page| format!(
+                            "{sentence} Open in Lorebay: {page}"
+                        ))
                 ))
-        )),
+            }
+        }
     };
     let mut result = repeat_ask(state, caller, id).await?;
     if let Some(mut body) = result.structured_content.take() {
@@ -198,7 +222,49 @@ async fn complete(
         }
         result = CallToolResult::structured(body);
     }
+    if let Some(page) = refused_page {
+        return open_round(state, caller, "ask_question", (&page, None, id), result).await;
+    }
     Ok(result.into())
+}
+
+async fn open_round(
+    state: &LibraryState,
+    caller: &Caller,
+    tool: &str,
+    (url, key, id): (&str, Option<&str>, Uuid),
+    result: CallToolResult,
+) -> Result<CallToolResponse, ToolError> {
+    let Some(body) = result.structured_content.as_ref() else {
+        return Ok(result.into());
+    };
+    let request_state = sealed_open(state, caller, tool, body)?;
+    let locale = state.person_locale(caller).await?;
+    let prompt = match key {
+        Some(key) => message!(
+            messages,
+            "mcp-open-request",
+            key = MessageValue::Text(key.to_owned())
+        )
+        .render(&locale),
+        None => message!(messages, "mcp-open-request-unnamed").render(&locale),
+    }
+    .unwrap_or_default();
+    let input: InputRequest = serde_json::from_value(json!({
+        "method": "elicitation/create",
+        "params": {
+            "mode": "url",
+            "message": prompt,
+            "url": url,
+            "elicitationId": id.to_string(),
+        }
+    }))
+    .map_err(|_| ToolError::internal())?;
+    Ok(InputRequiredResult::new(
+        Some(BTreeMap::from([(OPEN_KEY.into(), input)])),
+        Some(request_state),
+    )
+    .into())
 }
 
 fn invalid_retry() -> ToolError {
