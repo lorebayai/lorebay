@@ -811,10 +811,34 @@ export function buildRemovalData(
   return {
     agents,
     goals,
+    requestsWithdrawn: preview.requestsWithdrawn,
     confirmation: preview.confirmation,
     changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
+  };
+}
+
+/** Who can take over from somebody leaving. */
+export function leaveRecipients(rows: readonly RosterPerson[], leaver: string) {
+  return rows
+    .filter(
+      (entry) => !entry.left && entry.id !== leaver && entry.role !== "Viewer",
+    )
+    .map(({ id, name, username }) => ({ id, name, username }));
+}
+
+/** The pickers follow the roster, which can change under an open sheet. */
+export function offerCurrentRecipients(
+  data: RemovalData,
+  recipients: ReturnType<typeof leaveRecipients>,
+): RemovalData {
+  return {
+    ...data,
+    goals: data.goals.map((goal) => ({ ...goal, recipients })),
+    ...(data.requestOverride && {
+      requestOverride: { ...data.requestOverride, recipients },
+    }),
   };
 }
 
@@ -829,12 +853,7 @@ export function buildLeaveData(
   },
   overrideRequestRecipient?: string,
 ): RemovalData {
-  const recipients = rows
-    .filter(
-      (entry) =>
-        !entry.left && entry.id !== person.id && entry.role !== "Viewer",
-    )
-    .map(({ id, name, username }) => ({ id, name, username }));
+  const recipients = leaveRecipients(rows, person.id);
 
   const agents = preview.agents.map((item) => {
     const known = person.agents.find((agent) => agent.id === item.agent_id);
@@ -896,6 +915,7 @@ export function buildLeaveData(
   return {
     agents,
     goals,
+    requestsWithdrawn: preview.requestsWithdrawn,
     confirmation: preview.confirmation,
     changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),

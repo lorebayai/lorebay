@@ -126,10 +126,13 @@ const openChanges: NonNullable<Story["play"]> = async ({
 function RemovalExample({
   state,
   changing,
+  offers,
 }: {
   state: "small" | "large" | "pending" | "error" | "refusal";
   /** Shows the sheet after the facts grew under it. */
   changing?: "remove" | "viewer" | "leave";
+  /** Task offers that end unanswered, beside any agent's work. */
+  offers?: number;
 }) {
   const phone = usePhonePreference() === true;
   const fixture = removalStoryFixture(state === "large");
@@ -149,6 +152,7 @@ function RemovalExample({
       data={{
         ...data,
         changed: Boolean(changing),
+        requestsWithdrawn: offers,
         refusal:
           state === "refusal" ? "Make someone else Owner first." : undefined,
       }}
@@ -268,3 +272,14 @@ export const ViewerChanged: Story = changedStory("viewer", "Make Viewer");
 export const ViewerChangedPhone = onPhone(ViewerChanged);
 export const LeaveChanged: Story = changedStory("leave", "Leave");
 export const LeaveChangedPhone = onPhone(LeaveChanged);
+
+export const OfferWithdrawn: Story = {
+  render: () => <RemovalExample state="small" changing="remove" offers={1} />,
+  play: async ({ canvasElement }) => {
+    const dialog = await dialogQueries(canvasElement);
+    const offer = await dialog.findByText(/1 request( is withdrawn|$)/u);
+    await waitFor(() => expect(offer).toBeVisible());
+    await expectInViewport(dialog.getByRole("button", { name: "Remove" }));
+  },
+};
+export const OfferWithdrawnPhone = onPhone(OfferWithdrawn);
