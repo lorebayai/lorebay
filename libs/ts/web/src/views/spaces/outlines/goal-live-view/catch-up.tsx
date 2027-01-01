@@ -439,9 +439,11 @@ export function CatchUp({
             </div>
           </DialogFooter>
         ) : (
-          <DialogFooter>
-            <DialogDone />
-          </DialogFooter>
+          phone && (
+            <DialogFooter>
+              <DialogDone />
+            </DialogFooter>
+          )
         )}
       </DialogContent>
     </Dialog>

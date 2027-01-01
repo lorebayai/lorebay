@@ -191,7 +191,16 @@ export function ActionDialog({
           </DialogBody>
         )}
         {beforeFooter}
-        {actions && <DialogFooter>{actions}</DialogFooter>}
+        {actions ? (
+          <DialogFooter>{actions}</DialogFooter>
+        ) : (
+          phone &&
+          !full && (
+            <DialogFooter>
+              <DialogDone />
+            </DialogFooter>
+          )
+        )}
       </DialogContent>
     </Dialog>
   );

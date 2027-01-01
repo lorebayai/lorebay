@@ -212,6 +212,10 @@
   font: var(--type-body-xs);
 }
 
+.sheet .hint {
+  flex: none;
+}
+
 .spinner {
   display: inline-block;
   inline-size: var(--suggest-composer-small-icon-size);

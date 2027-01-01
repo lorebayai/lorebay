@@ -402,7 +402,6 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           <ConfirmDialogBody
             {...props}
             sheet
-            showSheetClose={presentation === "sheet"}
             viewingDetails={viewingDetails}
             onViewingDetailsChange={setViewingDetails}
             onDraftChange={onDraftChange}
@@ -469,7 +468,6 @@ function ConfirmDialogBody(
     alertController?: boolean;
     sheet?: boolean;
     stackedActions?: boolean;
-    showSheetClose?: boolean;
     viewingDetails?: boolean;
     onViewingDetailsChange?: (open: boolean) => void;
     onDraftChange?: (hasDraft: boolean) => void;
@@ -762,7 +760,7 @@ function ConfirmDialogBody(
   );
   return (
     <>
-      {props.layout === "membership-departure" && props.showSheetClose ? (
+      {props.layout === "membership-departure" && props.sheet ? (
         <DialogHeader className={styles.departureHeader}>
           {question}
         </DialogHeader>

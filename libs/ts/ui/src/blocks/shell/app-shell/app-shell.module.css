@@ -597,6 +597,7 @@ a:is(.area, .tab, .section) {
 
   .tab {
     flex: 1 1 auto;
+    grid-template-rows: max(var(--space-icon-md), 1.4em) auto;
   }
 
   .tab > span:last-child {
@@ -612,6 +613,7 @@ a:is(.area, .tab, .section) {
     align-items: center;
     justify-content: center;
     gap: var(--space-3xs);
+    min-block-size: max(var(--space-icon-md), 1.4em);
   }
 
   .tab .dot {

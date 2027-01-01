@@ -471,8 +471,8 @@
   position: relative;
   flex: 0 1 auto;
   min-block-size: 72px;
-  overflow-x: auto;
-  overflow-y: clip;
+  overflow: auto;
+  overscroll-behavior: contain;
   max-block-size: 38dvh;
   padding: var(--space-sm) var(--space-md);
   background: var(--color-surface-raised);
@@ -482,10 +482,13 @@
 
 .previewClip[data-overflowing]::after {
   content: "";
-  position: absolute;
+  position: sticky;
+  display: block;
   inset-inline: 0;
-  inset-block-end: 0;
+  inset-block-end: calc(-1 * var(--space-sm));
   block-size: var(--space-2xl);
+  margin-block-start: calc(-1 * var(--space-2xl));
+  margin-inline: calc(-1 * var(--space-md));
   pointer-events: none;
   background: linear-gradient(
     to bottom,

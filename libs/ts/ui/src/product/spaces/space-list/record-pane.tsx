@@ -290,13 +290,29 @@ export function Modal({
       {children}
     </div>
   );
-  const footer = action && (
+  const defaultPhoneFooter =
+    phone && !action && onClose ? (
+      <DialogFooter className={css.actions} data-phone-actions="">
+        {scrollBody ? (
+          <DrawerClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaces.toolbar.done")}
+          </DrawerClose>
+        ) : (
+          <DialogClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaces.toolbar.done")}
+          </DialogClose>
+        )}
+      </DialogFooter>
+    ) : undefined;
+  const footer = action ? (
     <DialogFooter
       className={css.actions}
       data-phone-actions={phone || undefined}
     >
       {orderFooterActions(action, phone)}
     </DialogFooter>
+  ) : (
+    defaultPhoneFooter
   );
   const insets = phone
     ? {

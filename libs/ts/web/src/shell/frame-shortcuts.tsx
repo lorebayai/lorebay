@@ -121,7 +121,7 @@ export function FrameShortcuts({
             </Link>
           </p>
         )}
-        <DialogFooter>
+        <DialogFooter className={css.sheetFooter}>
           <DialogClose render={<Button size="touch" variant="primary" />}>
             {t("web.shell.dialogParts.done")}
           </DialogClose>

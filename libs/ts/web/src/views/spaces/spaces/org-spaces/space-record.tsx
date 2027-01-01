@@ -87,34 +87,39 @@ export function SpaceRecord({
         : t("web.spaces.spaceRecord.join")}
     </Button>
   );
-  const actionFooter =
-    space.archived && canRestore && !offline ? (
-      <>
-        {open}
-        <Button
-          size={size}
-          variant="secondary"
-          loading={outcome?.kind === "pending"}
-          focusableWhenDisabled
-          onClick={() => {
-            onRestore(space);
-          }}
-        >
-          {t("web.spaces.spaceRecord.restore")}
-        </Button>
-      </>
-    ) : (
-      open || join
-    );
-  const doneButton = phone ? <DialogDone variant="ghost" /> : undefined;
-  const footer = actionFooter ? (
+  const hasTwoActions = Boolean(
+    space.archived && canRestore && !offline && openHref,
+  );
+  const actionFooter = hasTwoActions ? (
     <>
-      {actionFooter}
-      {doneButton}
+      {open}
+      <Button
+        size={size}
+        variant="secondary"
+        loading={outcome?.kind === "pending"}
+        focusableWhenDisabled
+        onClick={() => {
+          onRestore(space);
+        }}
+      >
+        {t("web.spaces.spaceRecord.restore")}
+      </Button>
     </>
   ) : (
-    doneButton
+    open || join
   );
+  const footer = actionFooter ? (
+    hasTwoActions || !phone ? (
+      actionFooter
+    ) : (
+      <>
+        {actionFooter}
+        <DialogDone variant="ghost" />
+      </>
+    )
+  ) : phone ? (
+    <DialogDone variant="primary" />
+  ) : undefined;
 
   return (
     <DirectoryDialog

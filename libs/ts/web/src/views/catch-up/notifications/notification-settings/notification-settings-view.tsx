@@ -724,11 +724,16 @@ function Preferences({
               if (closedByUnmute.current) {
                 closedByUnmute.current = false;
                 const origin = unmuteFocus.current;
-                unmuteFocus.current = null;
+                const fallbackId = mutedItems.findLast(
+                  ({ id }) => id !== origin?.id,
+                )?.id;
                 const next =
                   (origin?.nextId && mutedButton(origin.nextId)) ||
                   (origin?.previousId && mutedButton(origin.previousId)) ||
-                  mutedButton(mutedItems.at(-1)?.id ?? "");
+                  (fallbackId ? mutedButton(fallbackId) : undefined);
+                if (origin && !mutedItems.some(({ id }) => id === origin.id)) {
+                  unmuteFocus.current = null;
+                }
                 if (next && !next.disabled) return next;
                 return alwaysSent.current ?? noEmail.current ?? null;
               }

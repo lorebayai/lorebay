@@ -54,6 +54,7 @@ export type SuggestComposerLabels = {
   suggestTo: string;
   suggestAgain: string;
   close: string;
+  cancel: string;
   done: string;
   field: string;
   placeholder: (agent: string) => string;
@@ -203,6 +204,7 @@ function Composer({
     suggestTo: t("ui.compositions.suggestComposer.suggestTo"),
     suggestAgain: t("ui.compositions.suggestComposer.suggestAgain"),
     close: t("ui.compositions.suggestComposer.close"),
+    cancel: t("ui.compositions.suggestComposer.cancel"),
     done: t("ui.compositions.suggestComposer.done"),
     field: t("ui.compositions.suggestComposer.field"),
     placeholder: (agent) =>
@@ -612,7 +614,7 @@ function Composer({
           <DrawerClose
             render={<Button size="lg" variant="secondary" disabled={sending} />}
           >
-            {t("ui.compositions.suggestComposer.cancel")}
+            {labels.cancel}
           </DrawerClose>
         )}
         <p className={styles.hint}>{nextCall}</p>

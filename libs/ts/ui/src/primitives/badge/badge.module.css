@@ -62,13 +62,6 @@
   --count-padding: var(--space-2xs);
 }
 
-@container badge-host (inline-size > 0px) {
-  .badge[data-placement="phone"] {
-    /* Anchor at the icon's outer edge so enlarged numerals never pull back over the glyph. */
-    inset-inline: calc(50% + var(--space-icon-md) / 2) auto;
-  }
-}
-
 .badge[data-variant="dot"] {
   width: var(--badge-change-size);
   height: var(--badge-change-size);
