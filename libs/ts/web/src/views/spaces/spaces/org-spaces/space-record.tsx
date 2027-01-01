@@ -16,6 +16,7 @@ import {
 } from "@lorebay/ui/space-card";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { RefObject } from "react";
+import { DialogDone } from "../../../../shell/dialog-parts";
 import { DirectoryDialog } from "./directory-dialog";
 
 export function SpaceRecord({
@@ -86,25 +87,38 @@ export function SpaceRecord({
         : t("web.spaces.spaceRecord.join")}
     </Button>
   );
-  const footer =
-    space.archived && canRestore && !offline ? (
-      <>
-        {open}
-        <Button
-          size={size}
-          variant="secondary"
-          loading={outcome?.kind === "pending"}
-          focusableWhenDisabled
-          onClick={() => {
-            onRestore(space);
-          }}
-        >
-          {t("web.spaces.spaceRecord.restore")}
-        </Button>
-      </>
+  const showRestore = Boolean(space.archived && canRestore && !offline);
+  const hasTwoActions = Boolean(showRestore && openHref);
+  const actionFooter = showRestore ? (
+    <>
+      {open}
+      <Button
+        size={size}
+        variant="secondary"
+        loading={outcome?.kind === "pending"}
+        focusableWhenDisabled
+        onClick={() => {
+          onRestore(space);
+        }}
+      >
+        {t("web.spaces.spaceRecord.restore")}
+      </Button>
+    </>
+  ) : (
+    open || join
+  );
+  const footer = actionFooter ? (
+    hasTwoActions || !phone ? (
+      actionFooter
     ) : (
-      open || join
-    );
+      <>
+        {actionFooter}
+        <DialogDone variant="ghost" />
+      </>
+    )
+  ) : phone ? (
+    <DialogDone variant="primary" />
+  ) : undefined;
 
   return (
     <DirectoryDialog

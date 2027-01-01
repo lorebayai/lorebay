@@ -305,6 +305,18 @@
   padding-block-start: var(--space-xs);
 }
 
+@container spaces (inline-size < 22rem) {
+  .phoneActionLabel,
+  .identityText h3,
+  .name,
+  .about {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 @container spaces (inline-size < 640px) {
   .page > .heading h1 {
     font: var(--type-headline-md);

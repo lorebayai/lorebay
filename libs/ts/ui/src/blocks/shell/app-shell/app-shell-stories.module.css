@@ -89,10 +89,6 @@
   min-width: 0;
 }
 
-.phoneHeading {
-  display: none;
-}
-
 .divider {
   margin: var(--space-xs) 10px;
   border-top: var(--space-border) solid var(--color-outline);
@@ -238,14 +234,6 @@
 }
 
 @container app-shell (width <= 640px) {
-  .phoneHeading {
-    display: block;
-  }
-
-  .hero[data-section] {
-    display: none;
-  }
-
   .hero h1 {
     font-size: var(--app-shell-phone-title-size);
   }

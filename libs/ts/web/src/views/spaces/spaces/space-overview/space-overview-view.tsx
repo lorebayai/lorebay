@@ -180,7 +180,7 @@ function OverviewHeading({
   mark,
   phone,
 }: Pick<SpaceOverviewViewProps, "title" | "mark" | "phone">) {
-  return (
+  const header = (
     <PageHeader
       className={css.header}
       title={
@@ -191,6 +191,7 @@ function OverviewHeading({
       }
     />
   );
+  return phone ? <div data-space-tab-heading="">{header}</div> : header;
 }
 
 function LoadingOverview({
