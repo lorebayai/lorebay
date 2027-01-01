@@ -35,6 +35,7 @@ const initial = (extraProblem?: string) => ({
   signUpMode: "hosted" as "hosted" | "run",
   recoveryMode: "hosted" as "hosted" | "run",
   linkUsed: false,
+  usedRecoveryCodes: [] as string[],
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
@@ -343,15 +344,33 @@ export async function startBackend(
       });
       return;
     }
+    if (path === "/v1/fixture/recovery-state" && request.method === "GET") {
+      const code =
+        new URL(request.url ?? "/", "http://localhost").searchParams.get(
+          "code",
+        ) ?? "";
+      return json({ used: state.usedRecoveryCodes.includes(code) });
+    }
     if (path === "/v1/fixture/account") {
       void readBody(request).then((call) => {
         calls.push(call);
         // The account store keeps the password a confirmed sign-up chose.
         const { form } = call as {
-          form?: { step?: string; password?: string };
+          form?: {
+            step?: string;
+            kind?: string;
+            code?: string;
+            password?: string;
+          };
         };
         if (form?.step === "confirm_link" && form.password)
           state.password = form.password;
+        if (
+          form?.step === "confirm_link" &&
+          form.kind === "recovery" &&
+          form.code
+        )
+          state.usedRecoveryCodes.push(form.code);
         json({});
       });
       return;

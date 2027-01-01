@@ -12,6 +12,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import { heldRecovery } from "../../server/held-recovery";
+import { AccountStoreUnreachable } from "../../server/session";
 import { slotContext } from "../../slots";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import { confirmAuthAction } from "../actions/auth-confirm";
@@ -79,20 +80,25 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   }
   const link = { code: code.data, kind: kind.data };
   const recoveryMode = discovery.capabilities.flow_modes.recovery;
+  const hasReadRecoveryLink = host.auth.readRecoveryLink !== undefined;
   // A consumed link whose first save failed still holds a usable session in cookies.
   const held =
-    kind.data === "recovery" && recoveryMode === "hosted"
+    kind.data === "recovery" && recoveryMode === "hosted" && hasReadRecoveryLink
       ? heldRecovery(await readCookies(), code.data)
       : undefined;
   const recoveryState =
     kind.data === "recovery" && !held
       ? await readRecoveryState(code.data)
       : undefined;
-  if (recoveryState?.kind === "ended") {
+  if (
+    recoveryMode !== "hosted" &&
+    kind.data === "recovery" &&
+    recoveryState?.kind === "ended"
+  ) {
     return wrap(
       <EndedAuthLink
         href={forgotPassword}
-        newerEmail={recoveryMode === "hosted"}
+        newerEmail={false}
         signInHref={access.viewer ? undefined : signInHref}
       />,
     );
@@ -100,12 +106,18 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const heldSession = held
     ? await host.session.read(liveCookies(held))
     : undefined;
+  if (heldSession?.kind === "unreachable") throw new AccountStoreUnreachable();
   const heldEmail =
     heldSession?.kind === "signed_in" && isReleased("profile", released)
       ? await call(getProfile, {}, { token: heldSession.accessToken })
           .then((profile) => profile.email ?? undefined)
           .catch((error: unknown) => {
-            if (error instanceof WebApiError) return undefined;
+            if (
+              error instanceof WebApiError &&
+              error.kind === "problem" &&
+              error.status < 500
+            )
+              return undefined;
             throw error;
           })
       : undefined;
@@ -146,11 +158,12 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   // A hosted reset is one form, and saving it uses the link.
   if (kind.data === "recovery" && recoveryMode === "hosted") {
     const locale = await getLocale();
+    const ended = recoveryState?.kind === "ended";
     return wrap(
       <NewPasswordClient
         action={recoveryLinkAction.bind(null, code.data, expected)}
         passwordRule={host.passwordRule?.(locale).sentence}
-        signInHref={signInHref}
+        signInHref={ended && access.viewer ? undefined : signInHref}
         accountEmail={liveRecovery?.email}
         switchesBrowser={switchesBrowser}
         recovery={{
@@ -158,6 +171,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
           newerEmail: true,
           webBase: host.bases.web,
           replacesSession: true,
+          expired: ended,
         }}
       />,
     );

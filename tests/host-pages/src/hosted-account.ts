@@ -194,31 +194,46 @@ export const hostedAccountAuth: WebAuth = {
     };
   },
   // Skip record() so reading a link leaves existing call-count assertions unchanged.
-  readRecoveryLink(code) {
+  async readRecoveryLink(code) {
     switch (code) {
-      case "reset":
+      case "reset": {
+        const response = await fetch(
+          new URL(
+            `/v1/fixture/recovery-state?code=${encodeURIComponent(code)}`,
+            getConfig().api.url,
+          ),
+        );
+        const state = (await response.json()) as { used?: boolean };
+        return state.used
+          ? { kind: "ended" }
+          : {
+              kind: "live",
+              email: "elena@rowanfield.example",
+              accountId: "viewer",
+            };
+      }
       case "mismatch":
-        return Promise.resolve({
+        return {
           kind: "live",
           email: "elena@rowanfield.example",
           accountId: "viewer",
-        });
+        };
       case "reset-other":
-        return Promise.resolve({
+        return {
           kind: "live",
           email: "jordan@rowanfield.example",
           accountId: "another",
-        });
+        };
       case "reset-long":
-        return Promise.resolve({
+        return {
           kind: "live",
           email: longRecoveryEmail,
           accountId: "long",
-        });
+        };
       case "dead":
-        return Promise.resolve({ kind: "ended" });
+        return { kind: "ended" };
       default:
-        return Promise.resolve({ kind: "not_known" });
+        return { kind: "not_known" };
     }
   },
   async signIn(form) {
