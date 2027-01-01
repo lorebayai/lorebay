@@ -2859,7 +2859,8 @@ async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
 #[tokio::test]
 async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
     with_database(async |db| {
-        let (h, state) = cli_deletion_harness(db, true).await?;
+        let (h, state) = cli_deletion_harness(db, false).await?;
+        let state = h.with_personal_step_up(&state)?;
         let cli = cli_sign_in(&state, "alice").await?;
         let browser = create_browser_session(&state, "alice").await?;
         let personal = h.personal_tenant("alice").await?;
