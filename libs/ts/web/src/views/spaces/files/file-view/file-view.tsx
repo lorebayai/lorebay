@@ -1485,7 +1485,11 @@ function FileRecordView({
   const candidate = opening && !comparing ? selectedPreview : undefined;
   const plainState = candidate && plainPreviewState(candidate);
   const plainPreview =
-    plainState === "fallback" && file.text !== undefined
+    plainState === "fallback" &&
+    file.text !== undefined &&
+    candidate?.preview?.reason === "no_preview" &&
+    !candidate.fault &&
+    ["markdown", "plain_text", "code", "json", "csv"].includes(candidate.kind)
       ? undefined
       : candidate;
   const preparing =

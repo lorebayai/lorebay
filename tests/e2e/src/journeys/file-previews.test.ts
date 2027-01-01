@@ -301,10 +301,18 @@ previewTest(
     if (!file) return;
     const { page, href } = file;
     await page.goto(href);
-    if (!test.needs("surface.previews") || !test.needs("preview_kinds.pdf")) {
+    const previews = test.needs("surface.previews");
+    if (!previews || !test.needs("preview_kinds.pdf")) {
       await expect(
         page.getByRole("navigation", { name: "Preview pages" }),
       ).toHaveCount(0);
+      if (previews) {
+        const sheet = page.locator("[data-staged-sheet]");
+        await expect(
+          sheet.getByText("no preview for this kind", { exact: true }),
+        ).toBeVisible();
+        await expect(page.locator("article pre")).toHaveCount(0);
+      }
       await expect(
         page.getByRole("button", { name: "Download", exact: true }).first(),
       ).toBeVisible();
