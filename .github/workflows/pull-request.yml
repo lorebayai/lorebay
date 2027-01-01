@@ -323,7 +323,6 @@ jobs:
     needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    cache-mode: read
     strategy:
       fail-fast: false
       matrix:
