@@ -87,6 +87,10 @@ export const sampleControlApprovalStepUp: ApprovalStepUpModel = {
   meanwhile: null,
   serverActed: true,
   approvePreview: "role-preview-digest",
+  preview: [
+    "Ana switches from Contributor to Viewer in Annual plans.",
+    "Lark stops its working task in Annual plans.",
+  ],
   values: [
     { name: "Goals", value: "G-2 loses its agent." },
     {
@@ -105,6 +109,7 @@ export const sampleSpacelessControlApprovalStepUp: ApprovalStepUpModel = {
   requestKey: null,
   spaceId: undefined,
   action: "Disconnect Harbor from Rowanfield",
+  preview: undefined,
   values: [
     {
       name: "Effects",
