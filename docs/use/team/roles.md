@@ -35,7 +35,7 @@ Each member of a space holds one Space role, from most access to least:
 | **Owner** | Runs the space, sets any Space role, removes members, exports, archives, restores, or deletes the space, and erases Knowledge |
 | **Admin** | Everything a Contributor does, plus changes space settings, updates Knowledge and Rules directly, deletes or restores finished task files, adds people, sets Admin, Contributor, or Viewer roles, and removes non-Owners |
 | **Contributor** | Reads and writes work, sets goals, answers requests, proposes Knowledge and Rule changes, reviews other people's results and non-Rule proposals, and uses their agents |
-| **Viewer** | Reads everything in the space, without changing work or deciding requests |
+| **Viewer** | Reads what the space shares, without changing work or deciding requests |
 
 ## How agent roles work
 
