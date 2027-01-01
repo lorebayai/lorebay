@@ -57,7 +57,6 @@ export function ExportPanel({
           backLabel={dialog.backLabel}
           description={dialog.description}
           phone={compact}
-          full
           onClose={() => {
             if (!dialog.pending) dialog.onClose();
           }}

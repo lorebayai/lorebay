@@ -289,7 +289,7 @@ export const ExportReady: Story = {
   args: { state: "export-ready" },
   play: ({ canvasElement }) =>
     checkExportDialog(canvasElement, {
-      text: "The new export takes the place of the one that’s ready on this page.",
+      text: "Replaces the ready export.",
     }),
 };
 
