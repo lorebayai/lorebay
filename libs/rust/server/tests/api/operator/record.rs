@@ -1219,6 +1219,16 @@ async fn assert_control_approval_erase(t: &Test, agent: &str, space: &str) -> Re
     decline_and_erase_control(t, &space_req_id, &token_req_id).await
 }
 
+async fn assert_erased_request(t: &Test, path: &str, absent: &str) -> Result<String> {
+    let body = t.api(("GET", path), Value::Null, 200).await;
+    let text = serde_json::to_string(&body)?;
+    assert!(
+        text.contains("Erased by the server's operator") && !text.contains(absent),
+        "{path}: {text}"
+    );
+    Ok(text)
+}
+
 async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &str) -> Result<()> {
     for path in [
         format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}/decline"),
@@ -1235,38 +1245,18 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
     );
     let token_preview = Box::pin(t.cli(token_req_id, "details.1.value", None)).await?;
     assert!(token_preview.contains("previous_act="), "{token_preview}");
-    let resolved = t
-        .api(
-            (
-                "GET",
-                &format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}"),
-            ),
-            Value::Null,
-            200,
-        )
-        .await;
-    let resolved_text = serde_json::to_string(&resolved)?;
-    assert!(
-        resolved_text.contains("Erased by the server's operator")
-            && !resolved_text.contains("Privatespaceabout"),
-        "{resolved_text}"
-    );
-    let resolved_token = t
-        .api(
-            (
-                "GET",
-                &format!("/v1/namespaces/team/requests/{token_req_id}"),
-            ),
-            Value::Null,
-            200,
-        )
-        .await;
-    let resolved_token_text = serde_json::to_string(&resolved_token)?;
-    assert!(
-        resolved_token_text.contains("Erased by the server's operator")
-            && !resolved_token_text.contains("private-secret-script"),
-        "{resolved_token_text}"
-    );
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{space_req_id}"),
+        "Privatespaceabout",
+    )
+    .await?;
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/requests/{token_req_id}"),
+        "private-secret-script",
+    )
+    .await?;
     let search = t
         .api(
             (
@@ -1281,7 +1271,7 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
     Ok(())
 }
 
-async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &str) -> Result<()> {
+async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String, String)> {
     let proposed = tool(
         t.public,
         agent,
@@ -1331,6 +1321,11 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         .and_then(|r| r["id"].as_str())
         .context("goal proposal request")?
         .to_owned();
+    Ok((goal_id, proposal_req_id))
+}
+
+async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &str) -> Result<()> {
+    let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space).await?;
     t.api(
         (
             "POST",
@@ -1351,22 +1346,14 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
     .await;
     Box::pin(t.cli(&goal_id, "gates.1.wording", Some(&goal_id))).await?;
     Box::pin(t.cli(&goal_id, "checks.2.target_name", Some(&goal_id))).await?;
-    let req = t
-        .api(
-            (
-                "GET",
-                &format!("/v1/namespaces/team/spaces/team/requests/{proposal_req_id}"),
-            ),
-            Value::Null,
-            200,
-        )
-        .await;
-    let text = serde_json::to_string(&req)?;
+    let text = assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{proposal_req_id}"),
+        "Privatesecondgate",
+    )
+    .await?;
     assert!(
-        text.contains("Privatefirstgate")
-            && !text.contains("Privatesecondgate")
-            && !text.contains("p99 latency")
-            && text.contains("Erased by the server's operator"),
+        text.contains("Privatefirstgate") && !text.contains("p99 latency"),
         "{text}"
     );
     Ok(())
