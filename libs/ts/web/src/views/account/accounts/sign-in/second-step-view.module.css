@@ -26,13 +26,18 @@
   --focused-page-width: var(--account-setup-width);
 }
 
-.backupReceipt h1 {
+.backupReceipt[data-appearance="outcome"][data-full-screen] h1 {
   font: var(--account-setup-heading-typography);
   font-size: min(
     var(--account-setup-title-size),
     var(--account-setup-heading-size)
   );
   font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.backupReceipt[data-appearance="outcome"]
+  [data-size="answer"][data-variant="primary"] {
+  min-block-size: var(--button-answer-height);
 }
 
 .backupReceipt .backupLead {

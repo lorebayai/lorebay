@@ -238,6 +238,10 @@
 .boxes[data-variant="setup"] {
   --setup-cell-height: var(--otp-input-setup-height);
   --setup-cell-type: var(--otp-input-setup-typography);
+  --setup-cell-border: light-dark(
+    var(--color-outline),
+    var(--color-outline-strong)
+  );
 
   grid-template-columns: minmax(0, 1fr);
 }
@@ -248,7 +252,7 @@
 
 .boxes[data-variant="setup"] .cell {
   min-block-size: max(var(--setup-cell-height), calc(1lh + var(--space-xs)));
-  border-color: var(--color-outline);
+  border-color: var(--setup-cell-border);
   border-radius: var(--otp-input-setup-rounded);
   background: transparent;
   font: var(--setup-cell-type);
@@ -278,7 +282,7 @@
 }
 
 .boxes[data-variant="setup"][data-status="wrong"] .cell {
-  border-color: var(--color-outline);
+  border-color: var(--setup-cell-border);
 }
 
 .boxes[data-variant="setup"][data-status="wrong"] .cell[data-active] {
