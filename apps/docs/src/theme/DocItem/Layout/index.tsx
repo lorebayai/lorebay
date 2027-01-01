@@ -43,7 +43,7 @@ export default function DocItemLayout(props: Props): ReactNode {
   }
 
   return (
-    <div className={styles.readingPage}>
+    <div className={styles.readingPage} data-reading-page="">
       <ContentVisibility metadata={metadata} />
       <DocVersionBanner />
       <article>

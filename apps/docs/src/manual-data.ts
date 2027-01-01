@@ -73,8 +73,7 @@ export const PART_CONFIG: Record<PartId, PartConfig> = {
   },
   use: {
     kind: "groups",
-    // TODO(#2741): Change to "use/work/spaces" once Make a space lands.
-    startHereId: "use/work/knowledge",
+    startHereId: "use/work/spaces",
   },
   connect: {
     kind: "groups",

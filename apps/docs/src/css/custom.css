@@ -352,7 +352,17 @@ body {
 
 .menu__list .menu__list {
   margin-top: var(--space-2xs);
-  padding-inline-start: var(--space-xs);
+  padding-inline-start: 0;
+}
+
+.theme-doc-sidebar-menu .menu__list .menu__link {
+  padding-inline-start: var(--space-lg);
+}
+
+@media (min-width: 997px) {
+  .theme-doc-sidebar-container .manual-sidebar-content {
+    padding: 0;
+  }
 }
 
 .pagination-nav__link {
@@ -517,6 +527,12 @@ html.docs-doc-id-index main {
 
 html.docs-doc-id-index .main-wrapper {
   background: var(--color-surface);
+}
+
+.container:has([data-reading-page]) {
+  padding-inline: 0;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,29 +1,8 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { ThemeClassNames } from "@docusaurus/theme-common";
-import {
-  useAnnouncementBar,
-  useScrollPosition,
-} from "@docusaurus/theme-common/internal";
+import { useMemo, type ReactNode } from "react";
 import { isActiveSidebarItem } from "@docusaurus/plugin-content-docs/client";
 import type { PropSidebarItem } from "@docusaurus/plugin-content-docs";
-import { translate } from "@docusaurus/Translate";
-import DocSidebarItems from "@theme/DocSidebarItems";
+import OriginalDocSidebarDesktopContent from "@theme-original/DocSidebar/Desktop/Content";
 import type { Props } from "@theme/DocSidebar/Desktop/Content";
-import styles from "./styles.module.css";
-
-function useShowAnnouncementBar(): boolean {
-  const { isActive } = useAnnouncementBar();
-  const [showAnnouncementBar, setShowAnnouncementBar] = useState(isActive);
-  useScrollPosition(
-    ({ scrollY }) => {
-      if (isActive) {
-        setShowAnnouncementBar(scrollY === 0);
-      }
-    },
-    [isActive],
-  );
-  return isActive && showAnnouncementBar;
-}
 
 function normalizeSidebar(
   items: readonly PropSidebarItem[],
@@ -53,36 +32,19 @@ export default function DocSidebarDesktopContent({
   sidebar,
   className,
 }: Props): ReactNode {
-  const showAnnouncementBar = useShowAnnouncementBar();
   const { items, activeCategoryKey } = useMemo(
     () => normalizeSidebar(sidebar, path),
     [sidebar, path],
   );
 
   return (
-    <nav
-      aria-label={translate({
-        id: "theme.docs.sidebar.navAriaLabel",
-        message: "Docs sidebar",
-        description: "The ARIA label for the sidebar navigation",
-      })}
-      className={[
-        "menu thin-scrollbar",
-        styles.menu,
-        showAnnouncementBar ? styles.menuWithAnnouncementBar : undefined,
-        className,
-      ]
+    <OriginalDocSidebarDesktopContent
+      key={activeCategoryKey}
+      path={path}
+      sidebar={items}
+      className={[className, "manual-sidebar-content"]
         .filter(Boolean)
         .join(" ")}
-    >
-      <ul className={`${ThemeClassNames.docs.docSidebarMenu} menu__list`}>
-        <DocSidebarItems
-          key={activeCategoryKey}
-          items={items}
-          activePath={path}
-          level={1}
-        />
-      </ul>
-    </nav>
+    />
   );
 }
