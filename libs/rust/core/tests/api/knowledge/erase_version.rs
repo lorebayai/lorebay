@@ -542,23 +542,19 @@ async fn seed(f: &Fixture) {
 }
 
 async fn erase(f: &Fixture, version: i64) -> Result<EraseKnowledgeResult, KnowledgeError> {
-    f.state
-        .run_write(async |w| {
-            confirm_erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(version),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
+    confirm_erase_knowledge(
+        &f.state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target().unwrap()),
+            proposal: None,
+            version: Some(version),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
 }
 
 async fn set_rule(f: &Fixture, caller: &Caller, key: &str, version: i64, rule: bool) {
@@ -943,24 +939,20 @@ async fn erases_taken_back_version(f: &Fixture) {
     let request_id = submit_approve_and_take_back(&state, f, (&proposer, &relay_agent)).await;
     assert_reopened_erase_preview(&state, f).await;
     list_arrivals(&state, &proposer, None).await.unwrap();
-    state
-        .run_write(async |w| {
-            confirm_erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    target: Some(target().unwrap()),
-                    proposal: None,
-                    version: Some(2),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        &state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            target: Some(target().unwrap()),
+            proposal: None,
+            version: Some(2),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     assert_reopened_erased(&state, f, &proposer, &request_id).await;
 }
 

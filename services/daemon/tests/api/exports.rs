@@ -27,7 +27,7 @@ use super::comments::add;
 use super::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     create_password_session_ok, create_space, decode_claims, done_result, list_page, login,
-    namespace_path, namespace_space_path, password_session, request,
+    namespace_path, namespace_space_path, password_session, preview_confirmation, request,
 };
 use super::idempotency::send as send_keyed;
 use super::knowledge::helpers::{by_key, change, seed};
@@ -1561,12 +1561,14 @@ async fn erase_knowledge_voids_ready_export() {
     let export = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
     ready_export(&server, &owner, &export).await;
     let path = format!("{}/history", by_key(entry["key"].as_str().unwrap()));
+    let confirmation =
+        preview_confirmation(&server, &owner, Method::DELETE, &path, json!({})).await;
     let response = request(
         &server,
         &owner,
         Method::DELETE,
         &path,
-        json!({"confirm":true,"name":"Discounts"}),
+        json!({"confirm":true,"name":"Discounts","confirmation":confirmation}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

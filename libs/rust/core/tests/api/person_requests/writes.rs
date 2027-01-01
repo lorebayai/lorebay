@@ -1101,7 +1101,7 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let person = &fixture.person;
     let state = &fixture.state;
-    let capped = state
+    state
         .run_write(async |write| {
             change_person_grants(
                 write,
@@ -1110,18 +1110,16 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
                 &person.person_id,
                 PersonGrantChanges::new(Some(Some("first".into())))?.reach(Some(true)),
             )
-            .await?;
-            Ok::<_, anyhow::Error>(
-                helpers::confirm_change_space_role_cap(
-                    write,
-                    (&person.tenant_id, TenantKind::Org, &person.person_id),
-                    None,
-                    SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
-                )
-                .await?,
-            )
+            .await
         })
         .await?;
+    let capped = helpers::confirm_change_space_role_cap(
+        state,
+        (&person.tenant_id, TenantKind::Org, &person.person_id),
+        None,
+        SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
+    )
+    .await?;
     assert!(capped.person.grants.reach);
     assert_eq!(
         capped.person.grants.takes_ownerless.as_deref(),
@@ -1245,17 +1243,13 @@ async fn cap_member_role(
     role: SpaceRole,
 ) -> anyhow::Result<()> {
     let cap = SpaceRoleCapInput::new(Some(role), "Team policy")?;
-    state
-        .run_write(async |write| {
-            helpers::confirm_change_space_role_cap(
-                write,
-                (&person.tenant_id, TenantKind::Org, &person.person_id),
-                None,
-                cap,
-            )
-            .await
-        })
-        .await?;
+    helpers::confirm_change_space_role_cap(
+        state,
+        (&person.tenant_id, TenantKind::Org, &person.person_id),
+        None,
+        cap,
+    )
+    .await?;
     Ok(())
 }
 

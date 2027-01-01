@@ -237,11 +237,7 @@ async fn assert_foreign_deletes(fixture: &Fixture, task: &CreatedTask, file: &st
         .await
         .unwrap_err();
     assert_eq!(error.code(), "task.not_found");
-    let error = fixture
-        .state
-        .run_write(async |write| {
-            delete_file_version(write, &fixture.person, target(task), file).await
-        })
+    let error = delete_file_version(&fixture.state, &fixture.person, target(task), file)
         .await
         .unwrap_err();
     assert_eq!(error.code(), "agent_file.not_found");

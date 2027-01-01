@@ -215,8 +215,7 @@ pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
         confirm: RemovalConfirmation::Preview,
         revision: None,
     };
-    state
-        .run_write(async |write| helpers::confirm_drop_goal(write, person, SPACE, key, input).await)
+    helpers::confirm_drop_goal(state, person, SPACE, key, input)
         .await
         .unwrap();
 }
@@ -504,16 +503,7 @@ pub(super) async fn disconnect(f: &Fixture, agent: &str) {
 async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) {
     let input = SpaceRoleCapInput::new(Some(role), "Team policy").unwrap();
     let (tenant, id) = (&person.tenant_id, person.person_id());
-    f.state
-        .run_write(async |write| {
-            helpers::confirm_change_space_role_cap(
-                write,
-                (tenant, TenantKind::Org, id),
-                None,
-                input,
-            )
-            .await
-        })
+    helpers::confirm_change_space_role_cap(&f.state, (tenant, TenantKind::Org, id), None, input)
         .await
         .unwrap();
 }

@@ -264,23 +264,28 @@ async fn remove(
     file: &str,
     (version, reason, confirm): (i64, &str, bool),
 ) -> Result<(), AgentFileError> {
-    store
-        .fixture
-        .state
-        .run_write(async |write| {
-            let input = FileVersionDeletion {
-                version,
-                reason: reason.into(),
-                confirm: RemovalConfirmation::Preview,
-            };
-            if confirm {
-                confirm_delete_file_version(write, caller, FileAt { space: SPACE, file }, input)
-                    .await
-            } else {
-                delete_file_version(write, caller, FileAt { space: SPACE, file }, input).await
-            }
-        })
+    let input = FileVersionDeletion {
+        version,
+        reason: reason.into(),
+        confirm: RemovalConfirmation::Preview,
+    };
+    if confirm {
+        confirm_delete_file_version(
+            &store.fixture.state,
+            caller,
+            FileAt { space: SPACE, file },
+            input,
+        )
         .await
+    } else {
+        store
+            .fixture
+            .state
+            .run_write(async |write| {
+                delete_file_version(write, caller, FileAt { space: SPACE, file }, input).await
+            })
+            .await
+    }
 }
 
 #[tokio::test]

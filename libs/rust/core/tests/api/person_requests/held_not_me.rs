@@ -821,25 +821,20 @@ async fn erased_decline(f: &Fixture) {
         })
         .await
         .unwrap();
-    declined
-        .state
-        .run_write(async |w| {
-            helpers::confirm_erase_knowledge(
-                w,
-                &owner,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(target),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    helpers::confirm_erase_knowledge(
+        &declined.state,
+        &owner,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(target),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     questions::backdate(f, &declined.id).await.unwrap();
     let kept = read(&declined.state, &declined.web, &declined.id).await;
     assert_eq!(statuses(&kept), ["rejected"]);
@@ -875,9 +870,7 @@ async fn post_erase_decline_not_me(f: &Fixture, relayed: &Relayed, owner: &Calle
         confirm: RemovalConfirmation::Preview,
         name: Some("Guide".into()),
     };
-    second
-        .state
-        .run_write(async |w| helpers::confirm_erase_knowledge(w, owner, SPACE, erase_v3).await)
+    helpers::confirm_erase_knowledge(&second.state, owner, SPACE, erase_v3)
         .await
         .unwrap();
     assert_eq!(not_me_state(f, &second.id, second.decision).await, None);

@@ -708,25 +708,21 @@ async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, Strin
 }
 
 async fn drop_file_version(f: &Fixture, key: &str, version: i64) {
-    f.state
-        .run_write(async |write| {
-            confirm_delete_file_version(
-                write,
-                &f.person,
-                FileAt {
-                    space: SPACE,
-                    file: key,
-                },
-                FileVersionDeletion {
-                    version,
-                    reason: "Drop bad version".into(),
-                    confirm: RemovalConfirmation::Preview,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_delete_file_version(
+        &f.state,
+        &f.person,
+        FileAt {
+            space: SPACE,
+            file: key,
+        },
+        FileVersionDeletion {
+            version,
+            reason: "Drop bad version".into(),
+            confirm: RemovalConfirmation::Preview,
+        },
+    )
+    .await
+    .unwrap();
 }
 
 async fn finish_v1_with_decision_and_check(
@@ -1222,24 +1218,20 @@ async fn assert_stepped_in_erasure(f: &Fixture, state: &LibraryState) {
             .id,
         request_id
     );
-    state
-        .run_write(async |write| {
-            confirm_erase_knowledge(
-                write,
-                &f.person,
-                SPACE,
-                EraseKnowledgeInput {
-                    version: None,
-                    target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
-                    proposal: None,
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some(title),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_erase_knowledge(
+        state,
+        &f.person,
+        SPACE,
+        EraseKnowledgeInput {
+            version: None,
+            target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
+            proposal: None,
+            confirm: RemovalConfirmation::Preview,
+            name: Some(title),
+        },
+    )
+    .await
+    .unwrap();
     let after_erase = read_task_by_id(state, &f.person, erased_task.task_id.expose(), None)
         .await
         .unwrap();

@@ -558,24 +558,19 @@ async fn assert_deleted_link_answers(
 }
 
 async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
-    fixture
-        .state
-        .run_write(async |write| {
-            confirm_delete_file_version(
-                write,
-                &fixture.person,
-                FileAt {
-                    space: SPACE,
-                    file: key,
-                },
-                FileVersionDeletion {
-                    version,
-                    reason: "Outdated".into(),
-                    confirm: RemovalConfirmation::Preview,
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    confirm_delete_file_version(
+        &fixture.state,
+        &fixture.person,
+        FileAt {
+            space: SPACE,
+            file: key,
+        },
+        FileVersionDeletion {
+            version,
+            reason: "Outdated".into(),
+            confirm: RemovalConfirmation::Preview,
+        },
+    )
+    .await
+    .unwrap();
 }

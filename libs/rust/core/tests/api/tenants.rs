@@ -2663,17 +2663,13 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
         access_change(None, Some(SpaceRole::Admin), None)?,
     )
     .await?;
-    state
-        .run_write(async |write| {
-            confirm_change_space_role_cap(
-                write,
-                (&person.tenant_id, TenantKind::Org, &id),
-                None,
-                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?,
-            )
-            .await
-        })
-        .await?;
+    confirm_change_space_role_cap(
+        state,
+        (&person.tenant_id, TenantKind::Org, &id),
+        None,
+        SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?,
+    )
+    .await?;
     check_person_join_refusal(fixture, &person, &space.slug).await?;
     check_direct_join_policy(fixture, &person, &space.id).await?;
     let records = Records::default();
@@ -3025,11 +3021,7 @@ async fn add_member_names_subject_person_in_preview_and_write() {
 
 async fn cap_viewer(state: &LibraryState, tenant: &str, id: &str) -> anyhow::Result<()> {
     let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?;
-    state
-        .run_write(async |w| {
-            confirm_change_space_role_cap(w, (tenant, TenantKind::Org, id), None, cap).await
-        })
-        .await?;
+    confirm_change_space_role_cap(state, (tenant, TenantKind::Org, id), None, cap).await?;
     Ok(())
 }
 

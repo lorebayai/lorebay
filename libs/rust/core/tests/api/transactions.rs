@@ -1,10 +1,10 @@
-use crate::helpers::delete_file_version;
+use crate::helpers::preview_delete;
 use lorebay_core::{
-    AgentFileError, AgentMembershipEffect, CallTarget, CallerError, CreatedTask, LibraryState,
-    NewCheckpoint, RecordRef, Refs, SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation,
-    WriteOutcome, WriteScope, add_checkpoint, claim_task, create_task, delete_task,
-    end_sponsored_agent_work, list_space_members, list_task_groups, plan_task, read_space,
-    start_agent_file_store,
+    AgentFileError, AgentMembershipEffect, CallTarget, CallerError, CreatedTask, FileAt,
+    FileVersionDeletion, LibraryState, NewCheckpoint, RecordRef, Refs, RemovalConfirmation,
+    SpaceMemberFilters, TaskGroupQuery, TaskState, WriteOperation, WriteOutcome, WriteScope,
+    add_checkpoint, claim_task, create_task, delete_task, end_sponsored_agent_work,
+    list_space_members, list_task_groups, plan_task, read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 
@@ -338,13 +338,27 @@ async fn persisted_ids(fixture: &Fixture) -> (Uuid, Vec<Uuid>) {
 async fn pending_delete(
     fixture: &Fixture,
     state: &LibraryState,
-    task: &CreatedTask,
+    _task: &CreatedTask,
     key: &str,
 ) -> (DatabaseTransaction, WriteOutcome<()>) {
+    let preview = preview_delete(state, &fixture.person, key, 1).await;
     let transaction = fixture.database.begin().await.unwrap();
     let outcome = state
         .run_write_in_transaction(&transaction, async |write| {
-            delete_file_version(write, &fixture.person, target(task), key).await
+            lorebay_core::delete_file_version(
+                write,
+                &fixture.person,
+                FileAt {
+                    space: SPACE,
+                    file: key,
+                },
+                FileVersionDeletion {
+                    version: 1,
+                    reason: "No longer needed".into(),
+                    confirm: RemovalConfirmation::Confirmed(preview.confirmation),
+                },
+            )
+            .await
         })
         .await
         .unwrap();

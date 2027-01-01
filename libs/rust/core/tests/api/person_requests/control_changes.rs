@@ -1592,22 +1592,18 @@ async fn expanded_erasure(
         json!({"entry":entry.id,"name":"Guide","version":2}),
     )
     .await?;
-    f.state
-        .run_write(async |w| {
-            helpers::confirm_erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(target.clone()),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await?;
+    helpers::confirm_erase_knowledge(
+        &f.state,
+        &f.person,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(target.clone()),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await?;
     Ok((asked, target))
 }

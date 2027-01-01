@@ -667,10 +667,7 @@ async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Calle
         confirm: RemovalConfirmation::Preview,
         revision: Some(pursued.goal.revision),
     };
-    state
-        .run_write(async |write| {
-            helpers::confirm_drop_goal(write, owner, SPACE, &old.key, drop).await
-        })
+    helpers::confirm_drop_goal(state, owner, SPACE, &old.key, drop)
         .await
         .unwrap();
     old
@@ -4008,24 +4005,20 @@ async fn seed_export_stepped_in(
     let (entry_key, title, _) = seed_erased_task_knowledge_proposal(f, state, owner, &task).await;
     let dan_q = seed_former_decider_answer(f, state, owner, &dan, &task).await;
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
-    state
-        .run_write(async |write| {
-            helpers::confirm_erase_knowledge(
-                write,
-                owner,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    version: None,
-                    target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
-                    proposal: None,
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some(title),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    helpers::confirm_erase_knowledge(
+        state,
+        owner,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            version: None,
+            target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
+            proposal: None,
+            confirm: RemovalConfirmation::Preview,
+            name: Some(title),
+        },
+    )
+    .await
+    .unwrap();
     SeededExportSteppedIn {
         task,
         sent_id,

@@ -1093,10 +1093,7 @@ async fn drop_and_reopen_goal(
         confirm: RemovalConfirmation::Preview,
         revision: None,
     };
-    plain
-        .run_write(async |w| {
-            helpers::confirm_drop_goal(w, person, SPACE, "G-1", drop.clone()).await
-        })
+    helpers::confirm_drop_goal(plain, person, SPACE, "G-1", drop.clone())
         .await
         .unwrap();
     reply1.send(extract_stream("Stale clean")).unwrap();

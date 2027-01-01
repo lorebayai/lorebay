@@ -406,18 +406,18 @@ async fn set_cap_on(
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     let tenant = &fixture.person.tenant_id;
     let input = SpaceRoleCapInput::new(role, " Team policies ")?;
-    fixture
-        .state
-        .run_write(async |write| {
-            if confirm {
-                helpers::confirm_change_space_role_cap(
-                    write,
-                    (tenant, TenantKind::Org, person),
-                    None,
-                    input,
-                )
-                .await
-            } else {
+    if confirm {
+        helpers::confirm_change_space_role_cap(
+            &fixture.state,
+            (tenant, TenantKind::Org, person),
+            None,
+            input,
+        )
+        .await
+    } else {
+        fixture
+            .state
+            .run_write(async |write| {
                 change_space_role_cap(
                     write,
                     tenant,
@@ -428,9 +428,9 @@ async fn set_cap_on(
                     RemovalConfirmation::Preview,
                 )
                 .await
-            }
-        })
-        .await
+            })
+            .await
+    }
 }
 
 async fn rename_space(fixture: &Fixture) -> Result<lorebay_core::Space, lorebay_core::SpaceError> {

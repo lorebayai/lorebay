@@ -128,25 +128,21 @@ async fn trim_keeps_version_held_after_plan() {
             .await
             .unwrap();
         evidence(&state, f, &files[1].key).await;
-        state
-            .run_write(async |write| {
-                confirm_delete_file_version(
-                    write,
-                    &caller,
-                    FileAt {
-                        space: SPACE,
-                        file: &files[2].key,
-                    },
-                    FileVersionDeletion {
-                        version: 2,
-                        reason: "Wrong edition".into(),
-                        confirm: RemovalConfirmation::Preview,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        confirm_delete_file_version(
+            &state,
+            &caller,
+            FileAt {
+                space: SPACE,
+                file: &files[2].key,
+            },
+            FileVersionDeletion {
+                version: 2,
+                reason: "Wrong edition".into(),
+                confirm: RemovalConfirmation::Preview,
+            },
+        )
+        .await
+        .unwrap();
         let later = versions(store, "later.bin", 2).await;
         let run = start(&state, &caller, &plan).await.unwrap();
         assert_eq!(

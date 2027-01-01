@@ -37,14 +37,14 @@ async fn capped_successor(fixture: &Fixture) -> anyhow::Result<()> {
     let bob = person(fixture, "bob").await?;
     grants(fixture, &bob, Some("first")).await?;
     let cap = SpaceRoleCapInput::new(Some(SpaceRole::Admin), "Team policy")?;
-    fixture
-        .state
-        .run_write(async |write| {
-            let (tenant, id) = (&bob.tenant_id, &bob.person_id);
-            helpers::confirm_change_space_role_cap(write, (tenant, TenantKind::Org, id), None, cap)
-                .await
-        })
-        .await?;
+    let (tenant, id) = (&bob.tenant_id, &bob.person_id);
+    helpers::confirm_change_space_role_cap(
+        &fixture.state,
+        (tenant, TenantKind::Org, id),
+        None,
+        cap,
+    )
+    .await?;
     let space = space_id(fixture, &fixture.person, SPACE).await?;
     assert!(matches!(
         remove(fixture, &fixture.person, space).await,

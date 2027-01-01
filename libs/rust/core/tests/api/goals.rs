@@ -571,15 +571,12 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
     let ana = member(f, "ana-refused", SpaceRole::Admin).await;
     let dropped = set(f, &ana, SPACE, input()).await.unwrap();
     let offered = set(f, &ana, SPACE, input()).await.unwrap();
-    f.state
-        .run_write(async |w| {
-            let input = GoalDrop {
-                reason: "Done".into(),
-                confirm: RemovalConfirmation::Preview,
-                revision: None,
-            };
-            confirm_drop_goal(w, &ana, SPACE, &dropped.key, input).await
-        })
+    let input = GoalDrop {
+        reason: "Done".into(),
+        confirm: RemovalConfirmation::Preview,
+        revision: None,
+    };
+    confirm_drop_goal(&f.state, &ana, SPACE, &dropped.key, input)
         .await
         .unwrap();
     f.state
@@ -961,15 +958,12 @@ async fn assert_viewer_offer_refusals(
     (lead, ana, priya): (&Caller, &Caller, &Caller),
     (dropped_key, offered_key): (&str, &str),
 ) {
-    f.state
-        .run_write(async |w| {
-            let input = GoalDrop {
-                reason: "Done".into(),
-                confirm: RemovalConfirmation::Preview,
-                revision: None,
-            };
-            confirm_drop_goal(w, ana, SPACE, dropped_key, input).await
-        })
+    let input = GoalDrop {
+        reason: "Done".into(),
+        confirm: RemovalConfirmation::Preview,
+        revision: None,
+    };
+    confirm_drop_goal(&f.state, ana, SPACE, dropped_key, input)
         .await
         .unwrap();
     f.state

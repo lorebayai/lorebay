@@ -369,11 +369,7 @@ async fn assert_deletion_tombstones(
         .parse()
         .unwrap();
     assert_mention_count(fixture, &candidates, 2).await;
-    fixture
-        .state
-        .run_write(async |write| {
-            delete_file_version(write, &fixture.person, target(task), &file.key).await
-        })
+    delete_file_version(&fixture.state, &fixture.person, target(task), &file.key)
         .await
         .unwrap();
     assert_mention_count(fixture, &candidates, 1).await;

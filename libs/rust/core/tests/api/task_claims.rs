@@ -89,18 +89,14 @@ async fn claim_after_role_change(fixture: &Fixture) {
     let owner = &fixture.person;
     for cap in [Some(SpaceRole::Viewer), None, Some(SpaceRole::Viewer)] {
         let input = SpaceRoleCapInput::new(cap, "Limit writing during review").unwrap();
-        state
-            .run_write(async |write| {
-                helpers::confirm_change_space_role_cap(
-                    write,
-                    (&owner.tenant_id, TenantKind::Org, sponsor.person_id()),
-                    None,
-                    input,
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        helpers::confirm_change_space_role_cap(
+            state,
+            (&owner.tenant_id, TenantKind::Org, sponsor.person_id()),
+            None,
+            input,
+        )
+        .await
+        .unwrap();
         if cap.is_none() {
             let refused = state
                 .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)

@@ -185,17 +185,18 @@ async fn change_cap(
     confirm: bool,
 ) -> Result<(), SpaceRoleCapError> {
     let input = SpaceRoleCapInput::new(Some(role), "Team policy").unwrap();
-    state
-        .run_write(async |write| {
-            if confirm {
-                helpers::confirm_change_space_role_cap(
-                    write,
-                    (&person.tenant_id, TenantKind::Org, person.person_id()),
-                    None,
-                    input,
-                )
-                .await
-            } else {
+    if confirm {
+        helpers::confirm_change_space_role_cap(
+            state,
+            (&person.tenant_id, TenantKind::Org, person.person_id()),
+            None,
+            input,
+        )
+        .await
+        .map(|_| ())
+    } else {
+        state
+            .run_write(async |write| {
                 change_space_role_cap(
                     write,
                     &person.tenant_id,
@@ -206,10 +207,10 @@ async fn change_cap(
                     RemovalConfirmation::Preview,
                 )
                 .await
-            }
-        })
-        .await
-        .map(|_| ())
+            })
+            .await
+            .map(|_| ())
+    }
 }
 
 fn assert_problem(error: SpaceRoleCapError) {

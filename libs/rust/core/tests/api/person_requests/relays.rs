@@ -2297,24 +2297,20 @@ async fn removal_predecessor_keeps_not_me(fixture: &Fixture) {
     let restored = relayed_restore(fixture, &state, &agent).await;
     let entry = &restored.details.proposals[0].target.id;
     let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
-    state
-        .run_write(async |write| {
-            helpers::confirm_erase_knowledge(
-                write,
-                &fixture.person,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(target.clone()),
-                    proposal: None,
-                    version: Some(1),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Restored guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    helpers::confirm_erase_knowledge(
+        &state,
+        &fixture.person,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(target.clone()),
+            proposal: None,
+            version: Some(1),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Restored guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     let history =
         lorebay_core::list_knowledge_versions(&state, &fixture.person, SPACE, target, page())
             .await
@@ -2743,24 +2739,20 @@ async fn not_me_knowledge_skips_erased_previous_version() {
 async fn takes_back_around_erasure(f: &Fixture) {
     let (state, agent) = setup(f).await;
     let entry = relayed_versions(f, &state, &agent).await;
-    state
-        .run_write(async |w| {
-            helpers::confirm_erase_knowledge(
-                w,
-                &f.person,
-                SPACE,
-                lorebay_core::EraseKnowledgeInput {
-                    target: Some(KnowledgeTarget::from_reference(entry.clone()).unwrap()),
-                    proposal: None,
-                    version: Some(2),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some("Guide".into()),
-                },
-            )
-            .await
-        })
-        .await
-        .unwrap();
+    helpers::confirm_erase_knowledge(
+        &state,
+        &f.person,
+        SPACE,
+        lorebay_core::EraseKnowledgeInput {
+            target: Some(KnowledgeTarget::from_reference(entry.clone()).unwrap()),
+            proposal: None,
+            version: Some(2),
+            confirm: RemovalConfirmation::Preview,
+            name: Some("Guide".into()),
+        },
+    )
+    .await
+    .unwrap();
     let target = DecisionTarget::Knowledge {
         entry_id: Uuid::parse_str(&entry).unwrap(),
         version: 2,
@@ -2849,24 +2841,20 @@ async fn hides_unreversible_approval(f: &Fixture) {
     let entry = relayed_versions(f, &state, &agent).await;
     let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
     for version in 1..=2 {
-        state
-            .run_write(async |w| {
-                helpers::confirm_erase_knowledge(
-                    w,
-                    &f.person,
-                    SPACE,
-                    lorebay_core::EraseKnowledgeInput {
-                        target: Some(target.clone()),
-                        proposal: None,
-                        version: Some(version),
-                        confirm: RemovalConfirmation::Preview,
-                        name: Some("Guide".into()),
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        helpers::confirm_erase_knowledge(
+            &state,
+            &f.person,
+            SPACE,
+            lorebay_core::EraseKnowledgeInput {
+                target: Some(target.clone()),
+                proposal: None,
+                version: Some(version),
+                confirm: RemovalConfirmation::Preview,
+                name: Some("Guide".into()),
+            },
+        )
+        .await
+        .unwrap();
     }
     let history = lorebay_core::list_knowledge_versions(&state, &f.person, SPACE, target, page())
         .await

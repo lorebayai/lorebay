@@ -114,20 +114,18 @@ async fn drop_g(
     (space, goal): (&str, &str),
     (reason, confirm): (&str, bool),
 ) -> Result<GoalWrite, GoalError> {
-    state
-        .run_write(async |w| {
-            let input = GoalDrop {
-                reason: reason.into(),
-                confirm: RemovalConfirmation::Preview,
-                revision: None,
-            };
-            if confirm {
-                confirm_drop_goal(w, caller, space, goal, input).await
-            } else {
-                drop_goal(w, caller, space, goal, input).await
-            }
-        })
-        .await
+    let input = GoalDrop {
+        reason: reason.into(),
+        confirm: RemovalConfirmation::Preview,
+        revision: None,
+    };
+    if confirm {
+        confirm_drop_goal(state, caller, space, goal, input).await
+    } else {
+        state
+            .run_write(async |w| drop_goal(w, caller, space, goal, input).await)
+            .await
+    }
 }
 
 pub(super) async fn ask(

@@ -157,22 +157,18 @@ pub(crate) async fn erase_text(
     caller: &Caller,
     (id, name): (&str, &str),
 ) -> Result<uuid::Uuid, KnowledgeError> {
-    state
-        .run_write(async |w| {
-            confirm_erase_knowledge(
-                w,
-                caller,
-                SPACE,
-                EraseKnowledgeInput {
-                    version: None,
-                    target: None,
-                    proposal: Some(id.into()),
-                    confirm: RemovalConfirmation::Preview,
-                    name: Some(name.into()),
-                },
-            )
-            .await
-            .map(|result| result.entry_id)
-        })
-        .await
+    confirm_erase_knowledge(
+        state,
+        caller,
+        SPACE,
+        EraseKnowledgeInput {
+            version: None,
+            target: None,
+            proposal: Some(id.into()),
+            confirm: RemovalConfirmation::Preview,
+            name: Some(name.into()),
+        },
+    )
+    .await
+    .map(|result| result.entry_id)
 }

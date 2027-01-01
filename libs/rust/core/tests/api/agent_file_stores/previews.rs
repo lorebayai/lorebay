@@ -211,11 +211,7 @@ async fn removing_a_file_purges_its_rendition_bytes() {
         let deleted = uploaded_named(store, &task, "deleted.txt", b"ok").await;
         let state = record_text(store, &deleted).await;
         assert_eq!(listing(store, &prefix).await.len(), 1);
-        fixture
-            .state
-            .run_write(async |write| {
-                delete_file_version(write, &fixture.person, target(&task), &deleted.key).await
-            })
+        delete_file_version(&fixture.state, &fixture.person, target(&task), &deleted.key)
             .await
             .unwrap();
         let runner = purge(store).await;

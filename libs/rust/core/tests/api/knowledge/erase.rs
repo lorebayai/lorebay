@@ -225,21 +225,19 @@ async fn erase(
     confirm: bool,
     name: Option<&str>,
 ) -> Result<uuid::Uuid, KnowledgeError> {
-    f.state
-        .run_write(async |w| {
-            let input = EraseKnowledgeInput {
-                version: None,
-                target: Some(target().unwrap()),
-                proposal: None,
-                confirm: RemovalConfirmation::Preview,
-                name: name.map(str::to_owned),
-            };
-            if confirm {
-                confirm_erase_knowledge(w, caller, SPACE, input).await
-            } else {
-                erase_knowledge(w, caller, SPACE, input).await
-            }
-            .map(|result| result.entry_id)
-        })
-        .await
+    let input = EraseKnowledgeInput {
+        version: None,
+        target: Some(target().unwrap()),
+        proposal: None,
+        confirm: RemovalConfirmation::Preview,
+        name: name.map(str::to_owned),
+    };
+    if confirm {
+        confirm_erase_knowledge(&f.state, caller, SPACE, input).await
+    } else {
+        f.state
+            .run_write(async |w| erase_knowledge(w, caller, SPACE, input).await)
+            .await
+    }
+    .map(|result| result.entry_id)
 }

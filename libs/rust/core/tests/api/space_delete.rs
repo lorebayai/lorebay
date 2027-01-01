@@ -771,10 +771,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         confirm: RemovalConfirmation::Preview,
         revision: None,
     };
-    f.state
-        .run_write(async |write| {
-            helpers::confirm_drop_goal(write, &f.person, SPACE, "G-1", drop).await
-        })
+    helpers::confirm_drop_goal(&f.state, &f.person, SPACE, "G-1", drop)
         .await
         .unwrap();
 }
