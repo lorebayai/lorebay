@@ -96,7 +96,7 @@ function FormSelect({
           </SelectValue>
         </SelectTrigger>
       </Field>
-      <SelectContent sheetTitle={label}>
+      <SelectContent size="lg" sheetTitle={label}>
         <SelectList>
           {options.map((option) => (
             <SelectItem
@@ -272,6 +272,7 @@ export function AddPeople({
         space: `\u2068${space}\u2069`,
       })}
       phone={phone}
+      size="form"
       onClose={onClose}
       scrollBody
       hideClose

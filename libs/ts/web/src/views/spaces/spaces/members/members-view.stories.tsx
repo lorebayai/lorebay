@@ -90,6 +90,20 @@ export const Add: Story = {
       <SlotPlaceholder name="addPeopleOutside" layout="block" />
     ),
   },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const role = dialog.getByRole("combobox", { name: /Role in/u });
+    await userEvent.click(role);
+    const list = await page.findByRole("listbox");
+    const popup = list.closest('[data-slot="select-content"]');
+    await waitFor(() =>
+      expect(popup).toHaveStyle({ width: getComputedStyle(role).width }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(list).not.toBeVisible());
+    await expect(role).toHaveFocus();
+  },
 };
 
 export const AddPhone: Story = {
@@ -149,7 +163,9 @@ export const AddFound: Story = {
     await expect(dialog.getByRole("combobox")).toHaveTextContent("Contributor");
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
-    await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+    const status = dialog.getByRole("status");
+    await expect(status).toBeEmptyDOMElement();
+    await expect(status).toHaveStyle({ position: "absolute" });
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeDisabled();
     await userEvent.type(input, foundMember.email);
     later.resolve(foundMember.id);

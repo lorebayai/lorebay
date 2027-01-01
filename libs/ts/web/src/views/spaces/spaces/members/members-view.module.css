@@ -338,6 +338,10 @@
   inline-size: 100%;
 }
 
+.pickNote:empty {
+  position: absolute;
+}
+
 .actionSlot {
   display: contents;
 }

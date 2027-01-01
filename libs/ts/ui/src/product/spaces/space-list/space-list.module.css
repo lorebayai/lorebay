@@ -754,6 +754,10 @@
   font: var(--confirm-dialog-sheet-question-typography);
   font-variation-settings: var(--type-headline-lg-variation);
 }
+.formModal[data-presentation="dialog"] {
+  --dialog-width: var(--confirm-dialog-width);
+  --dialog-padding: var(--confirm-dialog-padding);
+}
 .modal[data-scroll-body] {
   overflow: hidden;
 }
