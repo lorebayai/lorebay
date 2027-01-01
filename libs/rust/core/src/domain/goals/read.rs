@@ -186,6 +186,34 @@ pub async fn list_namespace_goals(
         .await
 }
 
+pub(in crate::domain) async fn current_checks(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    space_name: &str,
+) -> Result<(String, Vec<(i64, GoalCheck)>), GoalError> {
+    let Some(terms) = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(row.id, row.terms_version)
+        .await?
+    else {
+        return Ok((row.title.clone(), Vec::new()));
+    };
+    let (term_checks, identities, board, names) =
+        load_goal_board((tx, state, caller), row, space_name, &terms).await?;
+    let numbers: HashMap<Uuid, i64> = identities.iter().map(|id| (id.id, id.number)).collect();
+    let checks = words::checks(&identities, &term_checks, &names, &board)?
+        .into_iter()
+        .filter_map(|check| {
+            numbers
+                .get(&check.id)
+                .copied()
+                .map(|number| (number, check))
+        })
+        .collect();
+    Ok((terms.title, checks))
+}
+
 async fn own_goal_spaces(
     tx: &DatabaseTransaction,
     caller: &Caller,
@@ -831,11 +859,28 @@ async fn goal_board(
             .await?;
         return Ok((checks, identities, board, names));
     }
+    load_goal_board((tx, state, caller), row, &space.space.name, terms).await
+}
+
+async fn load_goal_board(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    space_name: &str,
+    terms: &space_goal_terms::Model,
+) -> Result<
+    (
+        Vec<space_goal_term_check::Model>,
+        Vec<space_goal_check::Model>,
+        Board,
+        words::Names,
+    ),
+    GoalError,
+> {
     let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
     let board = Board::load(
         (tx, state, Some(caller)),
         row,
-        &space.space.name,
+        space_name,
         (&checks, terms.version, words::gate_people(terms)?),
         &[],
     )

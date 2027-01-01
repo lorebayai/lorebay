@@ -58,6 +58,29 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
+    pub async fn evidence_checks_for(
+        &self,
+        tenant: Uuid,
+        file_id: Uuid,
+        version_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        let mut evidence = Condition::any().add(Column::EvidenceFileId.eq(file_id));
+        if !version_ids.is_empty() {
+            evidence =
+                evidence.add(Column::EvidenceVersionId.is_in(super::unique_uuids(version_ids)));
+        }
+        Entity::find()
+            .select_only()
+            .column(Column::GoalId)
+            .column(Column::CheckId)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(evidence)
+            .distinct()
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn has_evidence_version(&self, tenant: Uuid, version: Uuid) -> Result<bool, DbErr> {
         Ok(Entity::find()
             .select_only()
