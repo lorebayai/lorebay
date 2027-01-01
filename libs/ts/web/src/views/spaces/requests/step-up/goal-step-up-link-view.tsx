@@ -296,7 +296,6 @@ export function GoalLinkQuestion({
         <Button
           variant="primary"
           size="page-action"
-          nativeButton={false}
           render={<a href={model.target.href} />}
         >
           {t("web.goalStepUp.linkSeeGoal")}
@@ -430,7 +429,6 @@ export function GoalLinkQuestion({
                 variant="ghost"
                 size="page-action"
                 leadingIcon={ArrowLeft}
-                nativeButton={false}
                 render={<a href={backHref} />}
               >
                 {t("web.stepUp.back")}
@@ -446,7 +444,6 @@ export function GoalLinkQuestion({
                 rel="noreferrer"
                 className={css.filePreview}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={file.previewHref} alt={file.name} />
               </a>
             )}

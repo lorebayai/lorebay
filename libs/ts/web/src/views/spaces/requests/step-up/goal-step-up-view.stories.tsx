@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -225,7 +225,7 @@ export const GoalLinkPhone: Story = {
     await expect(checks).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(checks);
     await expect(
-      canvas.getByText("Print contract is signed", { exact: true }).first(),
+      canvas.getAllByText("Print contract is signed", { exact: true })[0],
     ).toBeVisible();
   },
 };
@@ -243,13 +243,17 @@ export const GoalLinkClaimed: Story = {
   play: async ({ canvas, userEvent }) => {
     await expect(canvas.queryByRole("checkbox")).toBeNull();
     await userEvent.click(canvas.getByRole("button", { name: "Yes, ready" }));
-    await expect(
-      canvas.getByRole("heading", { name: "The launch page is ready" }),
-    ).toHaveFocus();
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "The launch page is ready" }),
+      ).toHaveFocus(),
+    );
     await userEvent.click(canvas.getByRole("button", { name: "Back" }));
-    await expect(
-      canvas.getByRole("heading", { name: "Print contract is signed" }),
-    ).toHaveFocus();
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "Print contract is signed" }),
+      ).toHaveFocus(),
+    );
   },
 };
 export const GoalLinkClaimedWithFile: Story = {
