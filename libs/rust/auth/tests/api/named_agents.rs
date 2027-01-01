@@ -3496,7 +3496,7 @@ async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> 
             t0,
         )?;
         let (created, _) = lorebay_auth::create_space_for_agent(
-            &auth,
+            auth,
             &caller,
             new_space.clone(),
             Some(create_key.clone()),
@@ -3511,13 +3511,13 @@ async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> 
             .await
             .unwrap_err();
         assert_eq!(blocked.code(), "agent.too_many_writes");
-        let replayed = lorebay_auth::join_space(&auth, &connected, input, Some(join_key)).await?;
+        let replayed = lorebay_auth::join_space(auth, &connected, input, Some(join_key)).await?;
         assert_eq!(
             replayed.agent.context("replayed agent")?.id,
             caller.agent()?
         );
         let (replayed_space, _) =
-            lorebay_auth::create_space_for_agent(&auth, &caller, new_space, Some(create_key))
+            lorebay_auth::create_space_for_agent(auth, &caller, new_space, Some(create_key))
                 .await?;
         assert_eq!(replayed_space.space.id, created.space.id);
         harness.clock.set(t0 + Duration::from_secs(60));
@@ -3687,12 +3687,12 @@ async fn deliver_session_skips_repeat_write_and_delete_org_clears_delivery_rows(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
             2
         );
-        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        lorebay_auth::delete_org_tenant(auth, None, &org.to_string()).await?;
         assert_eq!(
             count_tenant_table_rows(&auth.database, "space_agent_delivery", org).await?,
             0
         );
-        assert!(read_space(&auth.library, &owner, "team").await.is_err());
+        assert!(read_space(&auth.library, owner, "team").await.is_err());
         Ok(())
     })
     .await
