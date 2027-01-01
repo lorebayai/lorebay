@@ -331,6 +331,22 @@ pub async fn count_private_spaces<C: ConnectionTrait>(
         .await
 }
 
+/// Returns the IDs of all Private spaces in a tenant in ID order, including archived ones
+/// and excluding deleted and erased ones.
+///
+/// This is for the host's own rules, takes no lock and checks no caller; do not show its
+/// answer to a person who can't find those spaces.
+pub async fn private_space_ids_in<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, DbErr> {
+    SpaceRepository::builder()
+        .connection(connection)
+        .build()
+        .private_ids_in(tenant_id)
+        .await
+}
+
 /// Counts active spaces, including held spaces, on the supplied connection.
 /// Archived spaces still count toward the separate Private space count.
 /// A missing, deleted, or erased tenant returns `SpaceAccessError::NotFound`.
