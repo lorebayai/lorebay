@@ -93,10 +93,30 @@
   padding: var(--space-lg);
 }
 
-@media (width <= 640px) {
-  .sheet.sheet {
-    padding: var(--confirm-dialog-sheet-padding);
-  }
+.sheet.sheet[data-compact] {
+  flex: 1 1 auto;
+  inline-size: 100%;
+  border-radius: 0;
+  padding: var(--space-md) 0 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.sheetMain {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheet[data-compact] .sheetMain {
+  justify-items: center;
+  margin-block: auto;
+  text-align: center;
+}
+
+.sheet[data-compact] .sheetValue {
+  inline-size: 100%;
 }
 
 .sheetTitle {
@@ -108,6 +128,7 @@
 .sheetBody {
   display: grid;
   gap: var(--space-sm);
+  inline-size: 100%;
   min-inline-size: 0;
 }
 
@@ -124,6 +145,10 @@
 
 .sheetActions.sheetActions {
   margin-block-start: var(--space-2xs);
+}
+
+.sheet[data-compact] .sheetActions.sheetActions {
+  margin-block-start: 0;
 }
 
 .sheetActions.sheetActions[data-row]:not([data-measuring]) > * {

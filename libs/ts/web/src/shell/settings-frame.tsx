@@ -129,7 +129,7 @@ export type SettingsFrameProps = SettingsFrameData & {
   screen?: SettingsScreen;
   composition?: "shell" | "organization";
   title: string;
-  width?: "narrow" | "list";
+  width?: "narrow" | "list" | "sheet";
   count?: number;
   description?: ReactNode;
   headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
@@ -499,6 +499,7 @@ export function SettingsFrame({
                     }
                     hideHeading={!inlineIndex && hideHeading}
                     back={
+                      compact &&
                       !inlineIndex && (
                         <IconButton
                           className={styles.back}

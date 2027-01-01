@@ -28,15 +28,18 @@ export function ExportPanel({
   compact?: boolean;
 }) {
   const sheetAction = row.sheetAction ?? row.action;
+  const sheetHint = row.sheetHint ?? row.hint;
   return (
     <>
-      <Card className={css.sheet}>
-        <CardTitle variant="record" className={css.sheetTitle}>
-          {row.sheetTitle ?? row.label}
-        </CardTitle>
-        <div className={css.sheetBody}>
-          <div className={css.sheetValue}>{row.sheetValue ?? row.value}</div>
-          {row.hint && <div className={css.sheetHint}>{row.hint}</div>}
+      <Card className={css.sheet} data-compact={compact ? "" : undefined}>
+        <div className={css.sheetMain}>
+          <CardTitle variant="record" className={css.sheetTitle}>
+            {row.sheetTitle ?? row.label}
+          </CardTitle>
+          <div className={css.sheetBody}>
+            <div className={css.sheetValue}>{row.sheetValue ?? row.value}</div>
+            {sheetHint && <div className={css.sheetHint}>{sheetHint}</div>}
+          </div>
         </div>
         {sheetAction && (
           <DialogFooter
@@ -106,7 +109,10 @@ export function ExportView({
 }) {
   const t = useTranslations();
   return (
-    <SettingsSection title={title ?? t("web.dataExport.page.title")}>
+    <SettingsSection
+      title={title ?? t("web.dataExport.page.title")}
+      width="sheet"
+    >
       {(frame) => (
         <ExportPanel
           row={row}

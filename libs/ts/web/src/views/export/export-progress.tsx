@@ -31,7 +31,7 @@ export function ExportProgressMeter({
           value={current}
           min={0}
           max={total}
-          presentation="compact"
+          presentation={variant === "sheet" ? "default" : "compact"}
           aria-label={meterLabel}
           className={css.exportMeter}
         >

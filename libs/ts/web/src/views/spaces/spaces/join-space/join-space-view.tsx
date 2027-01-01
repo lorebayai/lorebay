@@ -49,6 +49,7 @@ export function JoinSpaceView({
     return (
       <FocusedPage
         fullScreen
+        align="center"
         brand={<Logo size="lg" />}
         trust={<SpaceTile space={space} large />}
         title={<h1 dir="auto">{space.name}</h1>}

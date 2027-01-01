@@ -38,11 +38,11 @@ Stories in Storybook
 ## A request link
 
 A request short link into an Open space the person hasn't joined opens outside
-the app shell in a centered card under the wordmark: the space's tile, its
+the app shell in a centered column under the wordmark: the space's tile, its
 name, its About, the people count (and the agent count when nonzero), “You can
 join this space.”, Join, and any outcome line directly under Join. Nothing of
-the request shows, and opening the link decides nothing. On a phone the card
-fills the width and Join spans the card at 48 px height. After joining, the
+the request shows, and opening the link decides nothing. On a phone the column
+fills the width and Join spans the column at 48 px height. After joining, the
 same link opens the request.
 
 Stories in Storybook

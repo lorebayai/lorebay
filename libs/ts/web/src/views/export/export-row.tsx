@@ -6,7 +6,6 @@ import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
-import { Download } from "lucide-react";
 import {
   Children,
   cloneElement,
@@ -44,6 +43,7 @@ export type ExportRowData = {
   readonly action?: ReactNode;
   readonly sheetTitle?: string;
   readonly sheetValue?: ReactNode;
+  readonly sheetHint?: ReactNode;
   readonly sheetAction?: ReactNode;
 };
 
@@ -316,11 +316,27 @@ export function exportRow({
           : date && time
             ? t.rich("web.dataExport.export.readyUntil", { date, time, ltr })
             : t("web.dataExport.export.ready");
+    const sheetValue =
+      size && date && time
+        ? t.rich("web.dataExport.export.readySheetSizeUntil", {
+            size,
+            date,
+            time,
+            ltr,
+          })
+        : size
+          ? t.rich("web.dataExport.export.readySheetSize", { size, ltr })
+          : date && time
+            ? t.rich("web.dataExport.export.readySheetUntil", {
+                date,
+                time,
+                ltr,
+              })
+            : undefined;
     const downloadButton = (
       <Button
         variant={editing ? "secondary" : "primary"}
         size="page-action"
-        leadingIcon={Download}
         render={<a href={downloadHref} />}
       >
         {t("web.dataExport.export.download")}
@@ -331,6 +347,7 @@ export function exportRow({
       label,
       sheetTitle: sheetTitleFor(t, scope, "ready"),
       value,
+      sheetValue,
       hint: hintWithAlert(
         t,
         scope.kind === "personal" ? (
@@ -341,6 +358,12 @@ export function exportRow({
         ) : (
           t("web.dataExport.export.readyHint")
         ),
+        error,
+        conflict,
+      ),
+      sheetHint: hintWithAlert(
+        t,
+        t("web.dataExport.export.readyHint"),
         error,
         conflict,
       ),

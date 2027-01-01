@@ -14,7 +14,7 @@ import styles from "./settings-layout.module.css";
 
 type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
   title: string;
-  width?: "narrow" | "list";
+  width?: "narrow" | "list" | "sheet";
   count?: number;
   description?: ReactNode;
   children: ReactNode;

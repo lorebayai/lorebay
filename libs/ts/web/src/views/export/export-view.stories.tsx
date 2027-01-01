@@ -66,6 +66,7 @@ function ExportStory({
       screen={kind === "org" ? "host:org_export" : "profile"}
       settingsNavItems={navItems}
       title={title}
+      width="sheet"
     >
       {(compact) => {
         const row = exportRow({
