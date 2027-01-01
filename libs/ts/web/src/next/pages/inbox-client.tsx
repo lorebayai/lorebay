@@ -984,7 +984,7 @@ export function InboxClient({
   const previewLinkedTakeBack = useEffectEvent(() => {
     if (previewed.current || !linkedTakeBack || linkedTakeBack.held) return;
     previewed.current = true;
-    void reversal(linkedTakeBack.subject, linkedTakeBack.binding, false);
+    void takeBackFromLink(linkedTakeBack);
   });
   useEffect(() => {
     previewLinkedTakeBack();
@@ -2586,6 +2586,21 @@ export function InboxClient({
     );
   }
 
+  // Only the view's own buttons run in its queue, which reports a thrown send.
+  async function takeBackFromLink({
+    subject,
+    binding,
+  }: NonNullable<typeof linkedTakeBack>) {
+    try {
+      await reversal(subject, binding, false);
+    } catch {
+      recordError(subject.id, {
+        kind: "key",
+        key: "web.catchUp.inbox.saveFailedRetry",
+      });
+    }
+  }
+
   function reversal(
     subject: InboxSubject,
     binding: InboxDecisionBinding,
@@ -3252,11 +3267,7 @@ export function InboxClient({
                 phone={phone}
                 onConfirm={() => {
                   setHeldQuestionClosed(true);
-                  void reversal(
-                    heldQuestion.subject,
-                    heldQuestion.binding,
-                    false,
-                  );
+                  void takeBackFromLink(heldQuestion);
                 }}
                 onClose={() => {
                   setHeldQuestionClosed(true);
