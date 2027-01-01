@@ -66,7 +66,7 @@ export const OnPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const CodeRevealedOnPhone: Story = {
+export const KeyRevealedOnPhone: Story = {
   ...OnPhone,
   render: () => <PhoneExample open />,
 };
@@ -89,7 +89,7 @@ export const AuthenticatorInSettings: Story = {
     <main className={styles.stage}>
       <QrCode
         variant="authenticator"
-        value="https://example.invalid/lorebay-authenticator-preview"
+        value={setupValue}
         aria-label="Preview of the authenticator setup QR code"
       />
     </main>

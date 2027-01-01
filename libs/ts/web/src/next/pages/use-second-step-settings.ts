@@ -1,15 +1,7 @@
 "use client";
 
-import type { Formats } from "@lorebay/ui/format";
-import type { Translate } from "@lorebay/ui/messages";
 import { useRouter } from "next/navigation";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { WebMessageKey } from "../../../messages";
 import type {
@@ -22,6 +14,7 @@ import {
   type SecondStepSettingsResult,
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
+import { useSecondStepLock } from "../../views/account/accounts/use-second-step-lock";
 import { useAppRefresh } from "../../shell/navigation";
 
 export type SecurityMessage = {
@@ -31,31 +24,6 @@ export type SecurityMessage = {
   locked?: boolean;
   retryAt?: string;
 };
-
-/** Rounds a valid ISO timestamp up to the next minute so retrying at the shown time isn't refused. */
-export function nextMinuteMs(retryAt: string): number | undefined {
-  const parsed = Date.parse(retryAt);
-  if (!Number.isFinite(parsed)) return undefined;
-  return Math.ceil(parsed / 60_000) * 60_000;
-}
-
-/** Formats a lock retry timestamp in the viewer's zone, or UTC with a suffix when none is available. */
-export function formatLockedRetry(
-  t: Translate,
-  format: Formats,
-  hasTimeZone: boolean,
-  retryAt: string,
-  key: "web.account.signIn.locked" | "web.account.secondStep.locked",
-): string | undefined {
-  const at = nextMinuteMs(retryAt);
-  if (at === undefined) return undefined;
-  const clock =
-    format.isoDay(at) === format.isoDay(Date.now())
-      ? format.time(at)
-      : format.dateTime(at, { dateStyle: "medium", timeStyle: "short" });
-  const retryTime = hasTimeZone ? clock : `${clock} UTC`;
-  return t(key, { retryTime });
-}
 
 export type SecurityFeedbackState =
   | {
@@ -99,53 +67,44 @@ export function useSecondStepSettings({
   // A refresh with the connection down replaces the page, so it waits for the dialog to close.
   const unread = useRef(false);
   const [starting, setStarting] = useState(false);
-  const [lockUntil, setLockUntil] = useState<number>();
+  const [startLock, setStartLock] =
+    useState<Extract<SecurityFeedbackState, { kind: "refusal" }>>();
+  const attempt = useRef(0);
   const issue = useRef(0);
   const emailed = showSecurityEmails
     ? ({ kind: "two-step-emailed" } as const)
     : undefined;
-  const lockOpen =
+  const verification =
     dialog?.kind === "setup"
-      ? dialog.setup.verification?.status === "locked"
-      : dialog?.kind === "remove" || dialog?.kind === "new"
-        ? dialog.verification?.status === "locked"
-        : false;
-
-  useEffect(() => {
-    if (!lockOpen || lockUntil === undefined) return;
-    let timer: number | undefined;
-    const maxDelay = 2_147_483_647;
-    const tick = () => {
-      const remaining = lockUntil - Date.now();
-      if (remaining > 0) {
-        timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
-        return;
-      }
-      setLockUntil(undefined);
-      setError((current) => (current?.locked ? undefined : current));
-      setDialog((current) => {
-        if (current?.kind === "setup") {
-          if (current.setup.verification?.status !== "locked") return current;
-          return {
-            ...current,
-            setup: { ...current.setup, verification: undefined },
-          };
-        }
-        if (current?.kind === "remove" || current?.kind === "new") {
-          if (current.verification?.status !== "locked") return current;
-          return { ...current, verification: undefined };
-        }
-        return current;
-      });
-    };
-    timer = window.setTimeout(
-      tick,
-      Math.max(0, Math.min(lockUntil - Date.now(), maxDelay)),
-    );
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [lockOpen, lockUntil, setDialog, setError]);
+      ? dialog.setup.verification
+      : dialog?.kind === "remove" ||
+          dialog?.kind === "new" ||
+          dialog?.kind === "fresh"
+        ? dialog.verification
+        : undefined;
+  const lock = verification?.status === "locked" ? verification : undefined;
+  useSecondStepLock(startLock?.retryAt, startLock, (expired) => {
+    setStartLock((current) => (current === expired ? undefined : current));
+  });
+  useSecondStepLock(lock?.retryAt, lock, (expired) => {
+    if (!expired || expired !== lock) return;
+    setError((current) => (current?.locked ? undefined : current));
+    setDialog((current) => {
+      if (current?.kind === "setup" && current.setup.verification === expired)
+        return {
+          ...current,
+          setup: { ...current.setup, verification: undefined },
+        };
+      if (
+        (current?.kind === "remove" ||
+          current?.kind === "new" ||
+          current?.kind === "fresh") &&
+        current.verification === expired
+      )
+        return { ...current, verification: undefined };
+      return current;
+    });
+  });
 
   function run(change: SecondStepChange): Promise<SecondStepSettingsResult> {
     return networkResult(() =>
@@ -172,13 +131,12 @@ export function useSecondStepSettings({
   }
 
   function open(kind: "setup" | "remove" | "new") {
+    if (kind === "setup" && (startPending.current || startLock)) return;
     setError(undefined);
-    setLockUntil(undefined);
     if (kind !== "setup") {
       setDialog({ kind, codeRule });
       return;
     }
-    if (startPending.current) return;
     startPending.current = true;
     setStarting(true);
     void run({ change: "start" }).then((result) => {
@@ -186,7 +144,7 @@ export function useSecondStepSettings({
       setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
         const locked = !result.ok && result.reason === "too_many_codes";
-        setFeedback({
+        const refusal = {
           kind: "refusal",
           messageKey: !result.ok ? result.messageKey : undefined,
           detail: !result.ok ? result.detail : undefined,
@@ -194,11 +152,16 @@ export function useSecondStepSettings({
           ...(locked && { locked: true }),
           ...(!result.ok &&
             result.retryAt !== undefined && { retryAt: result.retryAt }),
-        });
+        } as const;
+        if (locked) {
+          setStartLock(refusal);
+        } else {
+          setFeedback(refusal);
+        }
         if (result.ok || result.code !== "unavailable") router.refresh();
         return;
       }
-      const { secret, uri } = result.value;
+      const { secret, uri, backupCodesOffered } = result.value;
       const app = URL.parse(uri)?.protocol === "otpauth:" ? uri : undefined;
       // A dialog opened while the setup started stays.
       setDialog(
@@ -209,6 +172,7 @@ export function useSecondStepSettings({
               key: secret,
               qrPayload: app,
               authenticatorHref: app,
+              backupCodesOffered,
               codeRule,
               codeFormat,
             },
@@ -218,18 +182,28 @@ export function useSecondStepSettings({
   }
 
   function saved() {
+    if (dialog?.kind !== "backup") return;
+    if (dialog.stage === "authenticator-setup") {
+      setDialog({ kind: "setup-done" });
+      return;
+    }
     setDialog(undefined);
     setError(undefined);
-    setLockUntil(undefined);
     setFeedback(emailed);
-    // Setting up signed the other browsers out.
+    refresh();
+  }
+
+  function done() {
+    if (dialog?.kind !== "setup-done") return;
+    unread.current = false;
+    setDialog(undefined);
+    setFeedback(undefined);
     refresh();
   }
 
   function submit(kind: "setup" | "remove" | "new", code: string) {
     if (pending.current) return;
     setError(undefined);
-    setLockUntil(undefined);
     if (dialog?.kind === "setup") setDialog({ ...dialog, busy: true });
     else showCode({ value: code, status: "verifying" });
     const change =
@@ -239,7 +213,7 @@ export function useSecondStepSettings({
       pending.current = false;
       if (!result.ok || result.value.kind !== "done") {
         const unavailable = !result.ok && result.code === "unavailable";
-        const lost = unavailable && !result.nothingRan;
+        const lost = unavailable && !result.nothingRan && !result.storeRefused;
         const locked = !result.ok && result.reason === "too_many_codes";
         if (lost) {
           unread.current = true;
@@ -267,14 +241,17 @@ export function useSecondStepSettings({
                   result.retryAt !== undefined && { retryAt: result.retryAt }),
               },
         );
-        const until =
-          !lost && locked && result.retryAt
-            ? nextMinuteMs(result.retryAt)
-            : undefined;
-        const activeLock =
-          !lost && locked && (until === undefined || until > Date.now());
-        setLockUntil(activeLock && until !== undefined ? until : undefined);
-        showCode({ value: code, status: activeLock ? "locked" : "wrong" });
+        const retryAt = locked ? result.retryAt : undefined;
+        showCode({
+          value: locked ? undefined : code,
+          status: locked
+            ? "locked"
+            : !result.ok && result.reason === "wrong_code"
+              ? "wrong"
+              : "other",
+          retryAt,
+          attempt: ++attempt.current,
+        });
         if (!unavailable) router.refresh();
         return;
       }
@@ -288,6 +265,10 @@ export function useSecondStepSettings({
         });
         return;
       }
+      if (kind === "setup") {
+        setDialog({ kind: "setup-done" });
+        return;
+      }
       setDialog(undefined);
       setFeedback(
         kind === "remove"
@@ -299,7 +280,6 @@ export function useSecondStepSettings({
   }
 
   function closed() {
-    setLockUntil(undefined);
     if (!unread.current) return;
     unread.current = false;
     refresh();
@@ -311,13 +291,8 @@ export function useSecondStepSettings({
     submit,
     saved,
     starting,
+    startLock,
     busy: () => pending.current,
-    setQrOpen: (qrOpen: boolean) => {
-      setDialog((current) =>
-        current?.kind === "setup"
-          ? { ...current, setup: { ...current.setup, qrOpen } }
-          : current,
-      );
-    },
+    done,
   };
 }

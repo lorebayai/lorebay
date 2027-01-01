@@ -70,3 +70,29 @@ export function Steps({
     render,
   );
 }
+
+export function StepProgress({
+  step,
+  total,
+  id,
+}: {
+  step: number;
+  total: number;
+  id?: string;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={styles.progress} id={id}>
+      <VisuallyHidden>
+        {t("ui.patterns.steps.progress", { step, total })}
+      </VisuallyHidden>
+      {Array.from({ length: total }, (_, index) => (
+        <span
+          key={index}
+          aria-hidden="true"
+          data-filled={index < step || undefined}
+        />
+      ))}
+    </div>
+  );
+}

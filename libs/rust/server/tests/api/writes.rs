@@ -51,6 +51,7 @@ use crate::languages::messages;
 use crate::listeners::{configure, serve};
 
 mod approval_erasure;
+mod checkpoint_replay;
 mod exports;
 mod person_requests;
 mod removal_freshness;

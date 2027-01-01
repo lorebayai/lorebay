@@ -79,24 +79,6 @@
   },
   {
     "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-copied",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-copy-failed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-account-secretoncefield--backup-codes-shown",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "product-agents-trackrecord--too-few-to-rate",
     "state": "open",
     "check": "zero-row"

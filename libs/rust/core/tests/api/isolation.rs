@@ -50,6 +50,7 @@ async fn isolation(fixture: &Fixture) {
                 &agent,
                 target(&task),
                 NewCheckpoint {
+                    used: Vec::new(),
                     spend: None,
                     headline: "Other checkpoint".to_owned().try_into().unwrap(),
                     body: None,

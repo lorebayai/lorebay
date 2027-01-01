@@ -4,9 +4,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::{
-    DecisionInput, DecisionItem, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
-    ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
-    empty_sections_for, validate_nonempty_no_nul,
+    DecisionInput, DecisionItem, NewRoundUsed, NotePassageInput, OpenNote, OpenNoteInput,
+    OpenNoteKind, ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem,
+    VerifiedItemInput, empty_sections_for, validate_nonempty_no_nul,
 };
 use crate::{OverLimit, check_length, messages};
 
@@ -134,6 +134,9 @@ pub struct NewCheckpoint {
     pub steps: Option<CheckpointSteps>,
     #[builder(default = None)]
     pub result: Option<TaskResultInput>,
+    /// Submitted result versions from tasks the caller planned under this task's goal.
+    #[builder(default = Vec::new())]
+    pub used: Vec<NewRoundUsed>,
 }
 
 #[derive(Clone, Debug)]

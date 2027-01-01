@@ -7,7 +7,7 @@ use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
-    LockBehavior, LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
+    LockBehavior, LockType, Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -1307,6 +1307,31 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         let row = model.update(self.connection).await?;
         SearchNameRepository(self.connection).rename(&row).await?;
         Ok(row)
+    }
+
+    pub async fn deletion_dependents(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        id: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let dependents = |link: Column| {
+            Query::select()
+                .column(Column::Id)
+                .from(Entity)
+                .and_where(Column::TenantId.eq(tenant_id))
+                .and_where(Column::SpaceId.eq(space_id))
+                .and_where(link.eq(id))
+                .to_owned()
+        };
+        let mut query = dependents(Column::ParentId);
+        query.union(UnionType::All, dependents(Column::CancelOf));
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| row.try_get_by_index(0))
+            .collect()
     }
 
     pub async fn delete(&self, tenant_id: Uuid, id: Uuid) -> Result<(), DbErr> {

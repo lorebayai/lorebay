@@ -64,6 +64,8 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             SpaceTask::Table,
             [SpaceTask::CancelOf, SpaceTask::SpaceId],
         ),
+        task_deletion_link_index("space_task_tenant_space_parent_idx", SpaceTask::ParentId),
+        task_deletion_link_index("space_task_tenant_space_cancel_of_idx", SpaceTask::CancelOf),
         index(
             "space_task_space_activity",
             SpaceTask::Table,
@@ -95,6 +97,16 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     Ok(())
+}
+
+fn task_deletion_link_index(name: &str, link: SpaceTask) -> IndexCreateStatement {
+    let mut definition = index(
+        name,
+        SpaceTask::Table,
+        [SpaceTask::TenantId, SpaceTask::SpaceId, link],
+    );
+    definition.cond_where(Expr::col(link).is_not_null());
+    definition
 }
 
 async fn task_verdict_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

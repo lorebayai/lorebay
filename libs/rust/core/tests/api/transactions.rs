@@ -414,6 +414,7 @@ async fn checkpoint_records(
                 &fixture.agent,
                 target(task),
                 NewCheckpoint {
+                    used: Vec::new(),
                     spend: None,
                     headline: "Checkpoint".to_owned().try_into().unwrap(),
                     body: None,

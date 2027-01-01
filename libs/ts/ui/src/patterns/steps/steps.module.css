@@ -82,3 +82,21 @@
   gap: var(--space-sm);
   margin-block-start: var(--steps-body-padding);
 }
+
+.progress {
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--step-progress-gap-width);
+}
+
+.progress > span[aria-hidden="true"] {
+  block-size: var(--step-progress-height);
+  border-radius: var(--radius-full);
+  background: var(--color-outline);
+}
+
+.progress > span[data-filled] {
+  background: var(--color-primary);
+}

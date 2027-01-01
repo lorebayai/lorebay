@@ -4,6 +4,7 @@ use std::mem::take;
 use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -12,15 +13,16 @@ use uuid::Uuid;
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, CancelTaskInput, Checkpoint, CheckpointBody,
     CheckpointHeadline, CheckpointSteps, ConfidenceLevel, DecisionInput, DeclineTaskInput,
-    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, NewCheckpoint, NotePassageInput,
-    OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions, PeopleListOptions, PeopleSort,
-    ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef, SpaceMemberFilters,
-    SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode, TaskCancelReason,
-    TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFilters,
-    TaskFinishInput, TaskGoalChange, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude,
-    TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
+    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, HistoryPageInput, NewCheckpoint, NewRoundUsed,
+    NotePassageInput, OpenNoteInput, OpenNoteKind, OrgRole, PageArgument, PageOptions,
+    PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode,
+    TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGoalChange, TaskGroup, TaskGroupError,
+    TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError,
+    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    decode_task_id,
 };
 use lorebay_http::{ApiTime, KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
@@ -48,6 +50,23 @@ pub(crate) struct Arguments {
     #[builder(default = None)]
     resolved_space: Option<String>,
     pages: PageSizes,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RoundUsedArguments {
+    task_id: String,
+    version: i64,
+}
+
+impl From<RoundUsedArguments> for NewRoundUsed {
+    fn from(item: RoundUsedArguments) -> Self {
+        Self {
+            task: task_id_only(item.task_id),
+            version: item.version,
+        }
+    }
 }
 
 impl Arguments {
@@ -398,13 +417,21 @@ impl Arguments {
                 CheckpointSteps::try_new(done, of).map_err(ToolError::from)
             })
             .transpose()?;
-        let result = self.optional_task_result()?;
+        let used = self
+            .values
+            .get("used")
+            .cloned()
+            .map(serde_json::from_value::<Vec<RoundUsedArguments>>)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("used", "invalid", &error.to_string()))?
+            .unwrap_or_default();
         Ok(NewCheckpoint {
             headline,
             body,
             steps,
-            result,
+            result: self.optional_task_result()?,
             spend: self.optional_spend()?,
+            used: used.into_iter().map(Into::into).collect(),
         })
     }
 

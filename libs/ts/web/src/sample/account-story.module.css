@@ -7,6 +7,34 @@
   margin-inline: auto;
 }
 
+.numberKeys {
+  position: fixed;
+  z-index: 10;
+  inset-inline: 0;
+  inset-block-end: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-xs);
+  block-size: 291px;
+  box-sizing: border-box;
+  padding: var(--space-md);
+  background: var(--color-surface-sunken);
+  pointer-events: none;
+}
+
+.numberKeys > kbd {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.numberKeys > kbd:empty {
+  visibility: hidden;
+}
+
 @media (width > 640px) {
   .phoneCanvas {
     min-block-size: 100dvh;

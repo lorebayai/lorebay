@@ -1,7 +1,5 @@
 .page,
 .form,
-.scan,
-.manual,
 .codeField {
   display: grid;
   min-inline-size: 0;
@@ -33,8 +31,11 @@
   text-wrap: pretty;
 }
 
-.browserFacts,
-.manualRow {
+.requiredNote:empty {
+  padding-block: 0;
+}
+
+.browserFacts {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -73,8 +74,6 @@
 }
 
 .codeField label,
-.scan > p:first-child,
-.manual[data-alone] > span,
 .methods legend {
   color: var(--color-on-surface);
   font: var(--type-label-md);
@@ -148,106 +147,6 @@
   gap: var(--space-sm);
 }
 
-/* AccountForm hides the required mark, which the settings dialogs show. */
-.form[data-required-marker] {
-  --field-required-marker: initial;
-}
-
-.scan,
-.codeField {
-  gap: var(--space-sm);
-}
-
-.setupDialog[data-presentation="dialog"] {
-  inline-size: min(460px, 100%);
-}
-
-.pinnedError {
-  display: flex;
-  flex-shrink: 0;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-  line-height: max(var(--space-icon-md), 1.45em);
-  overflow-wrap: anywhere;
-}
-
-.pinnedError svg {
-  flex: none;
-  margin-block-start: var(--space-3xs);
-}
-
-.pinnedError[data-status="wrong"] {
-  color: var(--color-danger);
-}
-
-.setupGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: var(--space-md);
-}
-
-.setupGrid .scan {
-  justify-items: center;
-  text-align: center;
-}
-
-.setupGrid .manualRow {
-  justify-content: center;
-}
-
-.setupGrid .qrTrigger {
-  margin-inline: auto;
-}
-
-.setupGrid .codeField {
-  inline-size: 100%;
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-block-start: var(--space-sm);
-}
-
-/* A touch screen can't scan its own QR code, and without script Copy can't copy the key. */
-.appLink {
-  display: none;
-}
-
-@media (scripting: none), (pointer: coarse) {
-  .appLink {
-    display: block;
-  }
-}
-
-.manual {
-  gap: var(--space-3xs);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.manualRow {
-  align-items: center;
-  gap: var(--space-2xs);
-}
-
-.manualRow code {
-  color: var(--color-on-surface);
-  font: var(--type-mono-md);
-}
-
-.form[data-recovery] .scan {
-  text-align: center;
-}
-
-.form[data-recovery] .manualRow {
-  justify-content: center;
-}
-
-.form[data-recovery] .qrTrigger {
-  margin-inline: auto;
-}
-
 .codeField {
   align-content: start;
   gap: var(--space-xs);
@@ -304,11 +203,6 @@
   gap: var(--space-2xs);
 }
 
-.recoveryLead {
-  margin: 0;
-  text-align: center;
-}
-
 @media (width <= 640px), (pointer: coarse) and (height <= 500px) {
   .methods {
     display: grid;
@@ -316,15 +210,303 @@
   }
 }
 
-.qrPreview {
-  display: grid;
-  gap: var(--space-xs);
-  padding-block: var(--space-xs);
-  padding-inline: var(--space-border);
-  text-align: center;
+.setupDialog[data-layout="form"] {
+  --dialog-width: var(--account-setup-width);
+  --dialog-padding: var(--space-xl);
+
+  gap: var(--space-md);
 }
 
-.form[data-recovery] .scan > svg,
-.qrPreview > svg {
-  justify-self: center;
+.setupDialog[data-layout="form"][data-presentation="sheet"] {
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+}
+
+.setupDialog[data-layout="form"] > .setupHeader[data-slot="dialog-header"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}
+
+.setupProgress,
+.setupStep,
+.setupManual {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.setupTransition {
+  --setup-step-animation: setup-enter;
+
+  animation: var(--setup-step-animation) var(--duration-setup-step)
+    var(--easing-setup-step) both;
+}
+
+@keyframes setup-enter {
+  from {
+    opacity: 0;
+    translate: 0 var(--offset-setup-step);
+  }
+}
+
+@keyframes setup-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setupTransition {
+    --setup-step-animation: setup-fade;
+  }
+}
+
+:global([data-motion="reduce"]) .setupTransition {
+  --setup-step-animation: setup-fade;
+}
+
+.setupTitle {
+  display: block;
+  font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
+  font-variation-settings: var(--type-headline-lg-variation);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.setupProgress {
+  inline-size: 100%;
+}
+
+.setupDialog[data-layout="form"] [data-slot="dialog-title"] {
+  font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.setupDialog [data-slot="dialog-title"]:focus,
+.setupRecovery h1:focus {
+  outline: none;
+}
+
+.setupDialog[data-presentation="sheet"],
+.setupRecovery:has(.setupRecoveryActions[data-phone]) {
+  --account-setup-title-size: var(--account-setup-title-phone-size);
+}
+
+.setupLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--account-setup-body-typography);
+  text-align: start;
+}
+
+.setupLabel .setupCancel[data-variant] {
+  flex: none;
+  min-block-size: var(--space-target-touch);
+  padding-inline: 0;
+  color: var(--color-primary);
+}
+
+.setupStep p,
+.setupDialog[data-layout="form"] [data-slot="dialog-description"] {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--account-setup-body-typography);
+  text-align: start;
+  text-wrap: pretty;
+}
+
+.setupStep .setupDisclosure[data-variant] {
+  inline-size: fit-content;
+  font: var(--account-setup-body-typography);
+  font-weight: 500;
+}
+
+.setupStep .setupError {
+  max-inline-size: var(--account-setup-error-width);
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.setupKey {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2xs) var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.setupKey > button[data-variant] {
+  --button-padding: var(--space-xs);
+  --copy-button-label-justify: end;
+
+  flex: none;
+  justify-items: end;
+  margin-inline-start: auto;
+  padding-inline-end: 0;
+  color: var(--color-primary);
+  text-align: end;
+}
+
+.setupKey code {
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--account-setup-key-typography);
+  overflow-wrap: anywhere;
+}
+
+.setupDevice {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .setupComputer {
+    display: none;
+  }
+
+  .setupDevice {
+    display: inline;
+  }
+}
+
+.setupBack[data-variant][data-disabled] {
+  --button-disabled-background-color: var(--button-secondary-background-color);
+
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+}
+
+.setupDialog[data-setup-step="scan"] .setupStep,
+.setupDialog[data-setup-step="scan"] .setupManual {
+  gap: var(--space-sm);
+}
+
+.setupDialog[data-layout="form"][data-setup-step="scan"]
+  > [data-slot="dialog-body"] {
+  padding-block-end: var(--space-2xs);
+}
+
+.setupDialog[data-layout="form"][data-presentation="sheet"][data-setup-step="scan"] {
+  container: setup-scan / inline-size;
+  gap: var(--space-sm);
+  overflow: auto;
+  padding-block-end: max(
+    calc(var(--space-md) + var(--space-2xs)),
+    env(safe-area-inset-bottom)
+  );
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupProgress {
+  gap: var(--space-sm);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupStep {
+  gap: var(--space-xs);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  > [data-slot="dialog-body"] {
+  padding-block-end: var(--space-xs);
+}
+
+/* Keep the body height steady while the already stacked footer is measured. */
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  > [data-slot="dialog-footer"][data-measuring] {
+  flex-direction: column;
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupManual {
+  padding-block-start: var(--space-2xs);
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  .setupCancel[data-variant] {
+  margin-block: calc(-1 * var(--space-xs));
+}
+
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  .setupDisclosure[data-variant] {
+  margin-block: calc(-1 * var(--space-2xs));
+}
+
+@container setup-scan (inline-size < 14rem) {
+  .setupDialog[data-setup-step="scan"] > [data-slot="dialog-body"] {
+    flex-shrink: 0;
+    overflow: visible;
+    mask-image: none;
+  }
+
+  .setupLabel > span {
+    max-inline-size: 10ch;
+  }
+
+  .setupKey {
+    flex-wrap: wrap;
+  }
+}
+
+@media (width <= 640px) and (height <= 720px) {
+  .setupDialog[data-presentation="sheet"][data-setup-step="code"] {
+    gap: var(--space-xs);
+    max-block-size: calc(
+      var(--dialog-viewport-height) -
+        max(var(--space-2xs), env(safe-area-inset-top))
+    );
+  }
+
+  .setupDialog[data-setup-step="code"]
+    > .setupHeader[data-slot="dialog-header"],
+  .setupDialog[data-setup-step="code"] .setupStep {
+    gap: var(--space-xs);
+  }
+
+  .setupDialog[data-setup-step="code"] > [data-slot="dialog-body"] {
+    padding-block-end: var(--space-2xs);
+  }
+}
+
+.setupRecovery[data-appearance="outcome"] {
+  --focused-page-width: var(--account-setup-width);
+}
+
+.setupRecoveryActions {
+  display: flex;
+  justify-content: stretch;
+  gap: var(--space-xs);
+}
+
+.setupRecoveryActions > * {
+  flex: 1;
+}
+
+.setupRecoveryActions[data-phone] {
+  flex-direction: column;
+}
+
+@media (width <= 640px) {
+  .setupRecovery {
+    --account-setup-title-size: var(--account-setup-title-phone-size);
+  }
+
+  .setupRecoveryActions {
+    flex-direction: column;
+  }
+
+  .setupRecoveryActions[data-native] {
+    flex-direction: column-reverse;
+  }
 }

@@ -3404,6 +3404,7 @@ async fn add_harbor_checkpoint(
                 .task_id(task_id)
                 .build();
             let checkpoint = lorebay_core::NewCheckpoint {
+                used: Vec::new(),
                 spend: None,
                 headline: headline
                     .to_owned()
@@ -4762,6 +4763,7 @@ pub(super) async fn add_task_checkpoint(
                     .task_id(task_id)
                     .build(),
                 lorebay_core::NewCheckpoint {
+                    used: Vec::new(),
                     spend: None,
                     headline,
                     body: None,

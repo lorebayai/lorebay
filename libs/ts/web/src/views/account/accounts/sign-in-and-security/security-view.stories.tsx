@@ -1,8 +1,15 @@
 import { expect, fireEvent, waitFor, within } from "storybook/test";
-import { setupData, previewFirstCodes } from "../../../../sample/account";
+import {
+  previewFirstCodes,
+  previewWrongCode,
+  setupData,
+  wrongAuthenticator,
+} from "../../../../sample/account";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
+import { scaleStoryRootText } from "../../../../sample/story-appearance";
 import {
   AccountStoryPhone,
+  AccountStoryNumberKeys,
   SecurityStory,
 } from "../../../../sample/account-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -65,11 +72,11 @@ export const SetupPhone: Story = {
 
 export const SetupQr: Story = {
   ...story("setup-qr"),
-  name: "Scan from another device",
+  name: "Scan with the setup key open",
 };
 export const SetupQrPhone: Story = {
   ...story("setup-qr", true),
-  name: "Scan from another device on a phone",
+  name: "Scan with the setup key open on a phone",
 };
 
 export const WrongCode: Story = {
@@ -384,4 +391,205 @@ export const BackupCodesCopyRefused: Story = {
       ).toBeNull();
     });
   },
+};
+
+export const EnterCode: Story = {
+  ...story("setup-code"),
+  name: "Enter the authenticator code",
+};
+export const EnterCodePhone: Story = {
+  ...story("setup-code", true),
+  name: "Enter the authenticator code on a phone",
+};
+export const CheckingCode: Story = {
+  ...story("setup-checking"),
+  name: "Checking the authenticator code",
+};
+export const CheckingCodePhone: Story = {
+  ...story("setup-checking", true),
+  name: "Checking the authenticator code on a phone",
+};
+export const LockedWithoutTime: Story = {
+  ...story("locked-no-time"),
+  name: "Authenticator code locked without a time",
+};
+export const NoAnswer: Story = {
+  ...story("setup-no-answer"),
+  name: "No answer from the account store",
+};
+export const OtherRefusal: Story = {
+  ...story("setup-other"),
+  name: "Account store refuses the change",
+};
+export const PlainCode: Story = {
+  ...story("setup-plain"),
+  name: "Enter a code from a store with another format",
+};
+export const KeyOnly: Story = {
+  ...story("setup-no-link", true),
+  name: "Only a setup key",
+};
+export const LongKey: Story = {
+  ...story("setup-long", true),
+  name: "Long account name and setup key",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Can’t scan it?" }),
+    );
+    const copy = await page.findByRole("button", { name: "Copy setup key" });
+    const body = copy.closest('[data-slot="dialog-body"]');
+    if (!body) throw new Error("Missing scan dialog body");
+    await waitFor(async () => {
+      await expect(body).not.toHaveAttribute("data-fade-after");
+      await expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        body.getBoundingClientRect().bottom,
+      );
+    });
+  },
+};
+
+export const SetupKeyCopied: Story = {
+  ...SetupQrPhone,
+  name: "Setup key copied on a phone",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("button", { name: "Copy setup key" });
+    await userEvent.click(copy);
+    await waitFor(() =>
+      expect(copy).toHaveAttribute("data-copy-state", "copied"),
+    );
+  },
+};
+
+export const CodeUnlocked: Story = {
+  ...story("setup-unlocked"),
+  name: "Authenticator code after its lock expires",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    await expect(code).toHaveValue("");
+    await expect(code).toHaveFocus();
+  },
+};
+
+export const WrongCodeTwice: Story = {
+  ...EnterCode,
+  name: "Authenticator code refused twice",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const code = await page.findByLabelText("Code from your authenticator app");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await userEvent.type(code, previewWrongCode);
+      await expect(await page.findByRole("alert")).toHaveTextContent(
+        wrongAuthenticator,
+      );
+      await expect(code).toHaveValue("");
+      await expect(code).toHaveFocus();
+    }
+  },
+};
+export const NoBackupCodes: Story = {
+  ...story("setup-no-backup"),
+  name: "Setup without backup codes",
+};
+export const ReplacementCodes: Story = {
+  ...story("replacement-codes"),
+  name: "Save replacement backup codes",
+};
+export const SetupDone: Story = {
+  ...story("setup-done"),
+  name: "Two-step sign-in is on",
+};
+export const SetupDonePhone: Story = {
+  ...story("setup-done", true),
+  name: "Two-step sign-in is on on a phone",
+};
+export const FreshSignInLocked: Story = {
+  ...story("fresh-locked"),
+  name: "Fresh sign-in code locked",
+};
+
+export const PressedTooEarly: Story = {
+  ...EnterCode,
+  name: "Turn on pressed before six digits",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^Turn on$/u }),
+    );
+    await expect(page.getByRole("alert")).toHaveTextContent(
+      "Type all 6 digits",
+    );
+  },
+};
+
+export const ScanAtDoubleText: Story = {
+  ...SetupPhone,
+  name: "Scan at 200 percent text size",
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const BackupCodesAtDoubleText: Story = {
+  ...BackupCodesPhone,
+  name: "Save backup codes on a phone at 200 percent text size",
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const NewBackupCodesAtDoubleText: Story = {
+  ...story("replacement-codes", true),
+  name: "Save replacement codes on a phone at 200 percent text size",
+  beforeEach: () => scaleStoryRootText(2),
+};
+
+export const PartialCode: Story = {
+  ...story("setup-partial"),
+  name: "Partially typed authenticator code",
+  tags: ["rtl"],
+};
+export const PartialCodePhone: Story = {
+  ...story("setup-partial", true),
+  name: "Partially typed authenticator code on a phone",
+  tags: ["rtl"],
+};
+export const LongLanguageScan: Story = {
+  ...SetupQrPhone,
+  name: "Scan in the longer test language on a phone",
+  globals: { ...SetupQrPhone.globals, locale: "qaa" },
+};
+export const PhoneWithNumberKeys: Story = {
+  ...PartialCodePhone,
+  name: "Code above the number keyboard on a short phone",
+  tags: ["short-phone"],
+  globals: { viewport: { value: "shortPhone", isRotated: false } },
+  render: (args) => (
+    <>
+      <SecurityStory {...args} />
+      <AccountStoryNumberKeys />
+    </>
+  ),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const turnOn = await dialog.findByRole("button", { name: "Turn on" });
+    const back = dialog.getByRole("button", { name: "Back" });
+    await waitFor(async () => {
+      const available = window.visualViewport?.height ?? window.innerHeight;
+      await expect(turnOn.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        available,
+      );
+      await expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        available,
+      );
+    });
+  },
+};
+
+export const AfterSetup: Story = {
+  ...story("setup-complete"),
+  name: "Security settings after setup",
+};
+export const AfterSetupPhone: Story = {
+  ...story("setup-complete", true),
+  name: "Security settings after setup on a phone",
 };

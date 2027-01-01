@@ -74,6 +74,11 @@ mod agent_files;
     reason = "The scenarios require the server's records, plugin outputs, and CLI JSON fields."
 )]
 mod agent_shell;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
+mod agent_uploads;
 mod knowledge;
 mod person_requests;
 #[expect(

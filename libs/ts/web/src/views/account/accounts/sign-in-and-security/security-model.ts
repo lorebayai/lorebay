@@ -25,8 +25,11 @@ export type BrowserSession = {
 
 export type CodeFeedback = {
   value?: string;
-  status?: "verifying" | "wrong" | "locked";
+  status?: "verifying" | "wrong" | "locked" | "other";
   message?: string;
+  retryAt?: string;
+  retryTime?: string;
+  attempt?: number | object;
 };
 
 export type AuthenticatorSetup = {
@@ -36,7 +39,9 @@ export type AuthenticatorSetup = {
   /** Uses the six-cell code input only when the account store enforces six digits. */
   codeFormat?: "six-digits";
   authenticatorHref?: string;
-  qrOpen?: boolean;
+  backupCodesOffered?: boolean;
+  initialStep?: "code";
+  initialManual?: boolean;
   verification?: CodeFeedback;
 };
 
@@ -49,6 +54,7 @@ export type SecurityChange =
 
 export type SecurityDialog =
   | { kind: "setup"; setup: AuthenticatorSetup; busy?: boolean }
+  | { kind: "setup-done" }
   | { kind: "backup"; codes: OnceBackupCodes; stage?: "authenticator-setup" }
   | {
       kind: "remove" | "new";
@@ -95,6 +101,7 @@ export type SecurityDialog =
 
 export type SecuritySubmission =
   | { kind: "setup" | "remove" | "new" | "fresh-code"; code: string }
+  | { kind: "setup-done" }
   | { kind: "backup-saved"; id: string }
   | { kind: "sign-out" }
   | { kind: "sign-out-browser"; id: string }

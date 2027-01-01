@@ -9,11 +9,15 @@ use lorebay_core::{
     review_task, set_goal,
 };
 use lorebay_http::PageSizes;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::findings::{Team, pass_fail, start, team};
 use super::pursuit::{assert_refused, at, drop_key, pursue, release};
 use super::{databases, input, member};
-use crate::helpers::{Fixture, SPACE, TestCallerResolver, org_member, target, title};
+use crate::helpers::{
+    Fixture, SPACE, TestCallerResolver, org_member, target, title, wait_for_events,
+};
 use crate::isolation::other_tenant;
 
 const EVIDENCE: &str = "https://ci.example.com/runs/4821";
@@ -50,6 +54,15 @@ async fn round_answers_its_number_and_get_goal_gives_doing_now_headline_and_age(
             .await
             .unwrap();
         assert_eq!(first.number, 1);
+        let goal = read(&t.state, &t.sam, "G-1").await.goal.id;
+        assert_eq!(
+            round_metadata(f, first.id).await.unwrap()["goal_id"],
+            json!(goal)
+        );
+        assert_eq!(
+            round_metadata(f, first.id).await.unwrap()["used_result_ids"],
+            json!([])
+        );
         let doing = read(&t.state, &t.sam, "G-1").await.doing_now.unwrap();
         assert_eq!(doing.headline, "Drafting email");
         assert_eq!(doing.age, "just now");
@@ -357,7 +370,7 @@ fn refusal_cases<'a>(
     ]
 }
 
-pub(super) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
+pub(crate) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
     let mut item = NewTask::builder().title(title(name)).build();
     item.goal = Some("G-1".to_owned());
     state
@@ -366,7 +379,7 @@ pub(super) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &st
         .unwrap()
 }
 
-pub(super) async fn claim_and_finish_task(
+pub(crate) async fn claim_and_finish_task(
     state: &LibraryState,
     planner: &Caller,
     task: &CreatedTask,
@@ -398,7 +411,7 @@ pub(super) async fn claim_and_finish_task(
         .unwrap();
 }
 
-pub(super) async fn finish_planned_task(
+pub(crate) async fn finish_planned_task(
     state: &LibraryState,
     planner: &Caller,
     parent: &CreatedTask,
@@ -439,18 +452,20 @@ async fn used_results_show_used_by_agent_and_keep_review_request_open() {
         let round = NewRound {
             headline: "Used outputs".into(),
             used: vec![
-                NewRoundUsed {
-                    task: plain.key.clone(),
-                    version: 1,
-                },
-                NewRoundUsed {
-                    task: req_task.key.clone(),
-                    version: 1,
-                },
+                used_version(&plain.key),
+                used_version(&req_task.key),
+                used_version(plain.task_id.expose()),
             ],
             ..NewRound::default()
         };
-        send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let first = send_round(&t.state, &t.quill, "G-1", round).await.unwrap();
+        let first_id = finished_result_id(f, &plain.key).await.unwrap();
+        let second_id = finished_result_id(f, &req_task.key).await.unwrap();
+        let metadata = round_metadata(f, first.id).await.unwrap();
+        let goal_id = read(&t.state, &t.sam, "G-1").await.goal.id;
+        assert_eq!(metadata["goal_id"], json!(goal_id));
+        assert_eq!(metadata["used_result_ids"], json!([first_id, second_id]));
+        assert_eq!(metadata["used"], json!(3));
         let req_key = asked
             .request
             .unwrap()
@@ -460,31 +475,78 @@ async fn used_results_show_used_by_agent_and_keep_review_request_open() {
             .clone()
             .unwrap();
         assert_used_task_views(&t, &plain.key, &req_task.key, &req_key).await;
-        assert_first_use_preserved(f, &t, &plain.key).await;
+        assert_first_use_preserved(f, &t, &plain.key, first_id)
+            .await
+            .unwrap();
     })
     .await;
 }
 
-async fn assert_first_use_preserved(f: &Fixture, t: &Team, plain_key: &str) {
-    release(&t.state, &t.quill, "G-1", "Handover")
-        .await
-        .unwrap();
+pub(crate) fn used_version(task: &str) -> NewRoundUsed {
+    NewRoundUsed {
+        task: task.to_owned(),
+        version: 1,
+    }
+}
+
+pub(crate) async fn finished_result_id(fixture: &Fixture, key: &str) -> anyhow::Result<Value> {
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id)?;
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "task.finished"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_deref())
+                == Some(key)
+            && event.tenant_id == Some(tenant)
+    };
+    wait_for_events(&fixture.database, 1, matches)
+        .await?
+        .into_iter()
+        .find(matches)
+        .and_then(|mut event| event.metadata.remove("version_id"))
+        .ok_or_else(|| anyhow::anyhow!("Missing submitted result for {key}"))
+}
+
+async fn round_metadata(f: &Fixture, id: Uuid) -> anyhow::Result<serde_json::Map<String, Value>> {
+    let matches = |event: &lorebay_core::Event| {
+        event.kind == "round.added" && event.metadata.get("round_id") == Some(&json!(id))
+    };
+    wait_for_events(&f.database, 1, matches)
+        .await?
+        .into_iter()
+        .find(matches)
+        .map(|event| event.metadata)
+        .ok_or_else(|| anyhow::anyhow!("Missing round event for {id}"))
+}
+
+async fn assert_first_use_preserved(
+    f: &Fixture,
+    t: &Team,
+    plain_key: &str,
+    id: Value,
+) -> anyhow::Result<()> {
+    release(&t.state, &t.quill, "G-1", "Handover").await?;
     let ledger = f.agent_named(&t.ana, "Ledger").await;
-    pursue(&t.state, &ledger, "G-1").await.unwrap();
+    pursue(&t.state, &ledger, "G-1").await?;
     let reuse = NewRound {
         headline: "Re-use".into(),
-        used: vec![NewRoundUsed {
-            task: plain_key.to_owned(),
-            version: 1,
-        }],
+        used: vec![used_version(plain_key)],
         ..NewRound::default()
     };
-    send_round(&t.state, &ledger, "G-1", reuse).await.unwrap();
-    let after = read_task(&t.state, &t.sam, SPACE, plain_key, None)
-        .await
-        .unwrap();
-    assert_eq!(after.task.used_by.unwrap().name, "Quill");
+    let round = send_round(&t.state, &ledger, "G-1", reuse).await?;
+    assert_eq!(
+        round_metadata(f, round.id).await?["used_result_ids"],
+        json!([id])
+    );
+    let after = read_task(&t.state, &t.sam, SPACE, plain_key, None).await?;
+    assert_eq!(
+        after.task.used_by.map(|agent| agent.id),
+        t.quill.agent_id().map(|id| id.to_string())
+    );
     assert_eq!(after.task.review_words.as_deref(), Some("used by Quill"));
+    Ok(())
 }
 
 async fn assert_used_task_views(t: &Team, plain_key: &str, req_key: &str, req_ref: &str) {
@@ -582,7 +644,12 @@ async fn used_refuses_version_zero_missing_version_and_non_planned_task_without_
     .await;
 }
 
-async fn create_space_task(f: &Fixture, sponsor: &Caller, slug: &str, name: &str) -> String {
+pub(crate) async fn create_space_task(
+    f: &Fixture,
+    sponsor: &Caller,
+    slug: &str,
+    name: &str,
+) -> String {
     f.state
         .run_write(async |write| {
             create_space(

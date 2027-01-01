@@ -13,12 +13,18 @@ use crate::constants::CLI_USAGE;
 use crate::error::{Failure, Result};
 
 pub(crate) const DEFAULT_DEVICE_NAME_MAX_CHARS: usize = 100;
+// Protocol minimum inline upload size (64 KiB).
+pub(crate) const DEFAULT_INLINE_UPLOAD: u64 = 64 * 1024;
+// Protocol minimum multipart upload part size (5 MiB).
+pub(crate) const DEFAULT_PART_SIZE: u64 = 5 * 1024 * 1024;
 pub(crate) const DEFAULT_REFRESH_EVERY: Duration = Duration::from_secs(3600);
 pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DEFAULT_STEP_SECONDS: u64 = 600;
 pub(crate) const DEFAULT_TITLE_LIMIT: usize = 200;
 pub(crate) const DEFAULT_WRITE_REPLAY_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub(crate) const REQUEST_TIMEOUT_BUFFER: Duration = Duration::from_secs(5);
+// Protocol multipart upload frame size (64 KiB).
+const UPLOAD_FRAME_BYTES: u64 = 64 * 1024;
 
 const AGENT_SHELL_OUTPUT_ENV: &str = "LOREBAY_AGENT_SHELL_OUTPUT";
 const AGENT_SHELL_TIMEOUT_ENV: &str = "LOREBAY_AGENT_SHELL_TIMEOUT";
@@ -86,6 +92,20 @@ pub(crate) struct DiscoveryLimits {
         skip_serializing_if = "Option::is_none"
     )]
     #[builder(default = None)]
+    pub inline_upload: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lossy_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[builder(default = None)]
+    pub part_size: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lossy_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[builder(default = None)]
     pub texts: Option<DiscoveryTextLimits>,
 }
 
@@ -127,6 +147,8 @@ pub(crate) struct ResolvedLimits {
     pub write_replay_ms: u64,
     pub step_seconds: u64,
     pub refresh_every: Duration,
+    pub inline_upload: u64,
+    pub part_size: u64,
     pub title_max_chars: usize,
     pub device_name_max_chars: usize,
 }
@@ -204,6 +226,8 @@ impl Default for ResolvedLimits {
             write_replay_ms: DEFAULT_WRITE_REPLAY_MS,
             step_seconds: DEFAULT_STEP_SECONDS,
             refresh_every: DEFAULT_REFRESH_EVERY,
+            inline_upload: DEFAULT_INLINE_UPLOAD,
+            part_size: DEFAULT_PART_SIZE,
             title_max_chars: DEFAULT_TITLE_LIMIT,
             device_name_max_chars: DEFAULT_DEVICE_NAME_MAX_CHARS,
         }
@@ -237,6 +261,17 @@ impl DiscoveryLimits {
             .and_then(|hook| hook.refresh_every.as_deref())
             .and_then(parse_positive_duration)
             .unwrap_or(DEFAULT_REFRESH_EVERY);
+        let inline_upload = self
+            .inline_upload
+            .as_deref()
+            .and_then(parse_positive_size)
+            .unwrap_or(DEFAULT_INLINE_UPLOAD);
+        let part_size = self
+            .part_size
+            .as_deref()
+            .and_then(parse_positive_size)
+            .filter(|&bytes| bytes >= DEFAULT_PART_SIZE && bytes.is_multiple_of(UPLOAD_FRAME_BYTES))
+            .unwrap_or(DEFAULT_PART_SIZE);
         let title_max_chars = self
             .texts
             .as_ref()
@@ -254,6 +289,8 @@ impl DiscoveryLimits {
             write_replay_ms,
             step_seconds,
             refresh_every,
+            inline_upload,
+            part_size,
             title_max_chars,
             device_name_max_chars,
         }
@@ -278,6 +315,14 @@ pub(crate) fn parse_positive_duration(text: &str) -> Option<Duration> {
         Duration::from_millis(1)..,
     );
     (!checked.failed() && !checked.value.is_zero()).then_some(checked.value)
+}
+
+fn parse_positive_size(text: &str) -> Option<u64> {
+    let mut checks = Checks::new(Vec::new());
+    let checked = checks
+        .root()
+        .size("limit", Some(&SizeText::from(text)), 0, 1..=u64::MAX);
+    (!checked.failed() && checked.value > 0).then_some(checked.value)
 }
 
 fn check_duration(

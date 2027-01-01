@@ -115,36 +115,50 @@ runs by itself waits for it, and goes ahead once it passes.
 Where the account store offers `second_step`, shown after the first step
 to a person who has two-step sign-in on, for every way of signing in but a
 passkey. The field takes a code as the account store gives it. Continue
-runs when the last digit arrives, then the original destination opens.
+runs when the last digit arrives for a six-digit authenticator. The original
+destination opens after verification. A held sign-in lock shows when the
+person can retry, if a time is available.
 
 Stories: Sign in, the second step · No code typed.
 
 ## Set up a new authenticator
 
 A person who signed in with a backup code sets the authenticator app up
-again before the destination opens. A computer shows the QR code and the
-key. A touch screen wider than a phone also shows the link that opens the
-app, under the QR code. A phone leads with that link, then the key, and
-keeps the QR code closed. A setup with no app link shows the key alone. A
-refused code keeps the setup.
+again before the destination opens. Use the centered sign-in frame and
+the [same setup steps](../sign-in-and-security/wireframes.md#set-up-two-step-sign-in).
+Set up a new authenticator explains why the person is here. Back to sign
+in replaces Cancel. The scan step opens on entry when the session still
+needs setup. With script, a lock before key issuance disables Set up
+authenticator until the store’s retry time, when supplied. The code step
+shows a lock and restores empty boxes at its deadline. Without script,
+the start button submits to the store and stays available for a retry.
+When the store allows setup, the page shows the QR code, key, plain field
+and native submit.
 
 - Signed in with a backup code
 - New authenticator
 - New authenticator on a phone
-- New authenticator, wrong code
-- New authenticator, no code typed on a phone
+- New authenticator, the key open on a phone
 - New authenticator, the key alone
-- New authenticator, the key alone on a phone
+- New authenticator, code entered
+- New authenticator, no code typed on a phone
+- New authenticator, wrong code
+- New authenticator, wrong code on a phone
+- New authenticator locked
+- New authenticator locked without a time
+- New authenticator after its lock expires
+- New authenticator without script
 
 ## Save your backup codes
 
-The new codes are shown once, in two columns, with Copy and Download under
-them. I saved them opens the destination. Without script, the page shows
-the codes and I saved them.
+The one-time plate has two columns when both fit and one when space is
+tight. Copy and Download sit on the last row. I saved them opens the
+destination. Without script, the page shows the codes and I saved them.
 
 - New backup codes
 - New backup codes on a phone
 - New backup codes without script
+- Save backup codes without script on a phone at 200 percent text size
 
 ## Account deleted
 

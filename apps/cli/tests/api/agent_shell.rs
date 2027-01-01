@@ -360,7 +360,7 @@ fn fake_mcp_url(fake: &FakeServer) -> String {
     format!("{}/mcp/team/{}", fake.url, fake.namespace_id)
 }
 
-async fn fake_agent_shell(
+pub(crate) async fn fake_agent_shell(
     fake: &FakeServer,
     token: Option<&str>,
     choice: (Option<&str>, Option<&str>),

@@ -306,6 +306,8 @@ this section wins.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below). A third answer is an underlined ink link.
+   In authenticator setup on a phone, put Cancel at the end of the step label's first line
+   when both app actions need the bottom row. The one-time code plate puts Copy and Download on its last row.
 3. **Widths:** on a computer, a floating sheet or dialog is 460px to answer or
    560px to read, centered with both edges aligned. A workspace question sheet
    is up to 820px, a slim question page is 480–664px, and a question beside a
@@ -318,7 +320,7 @@ this section wins.
 | --- | --- |
 | Question (remove, leave, role, delete, one field) | Title, loss numbers with their words and who takes over. Aim for 30 words on phones |
 | Choice | 50 words |
-| Copy or connect panel | 40 words plus the text to copy |
+| Copy or connect panel | 40 words plus the text to copy. Authenticator setup can add the recovery explanation and the open key instructions. |
 | Approve page | 40 words plus full text to read (never shortened) |
 | Head of a list page | Title, one count, one search, one filter, one main button |
 | Small public page | Title, one sentence, one button |
@@ -338,6 +340,8 @@ page's question, never a row of numbers.
 - **Computer:** 72px rail (icons with words, org, Search, Feed, orange count on Inbox, person at
   foot), cream (`surface`) panel, copied behind dialogs too. Outside the frame (412px, no card,
   logo and title centered): sign-in, codes, invitations, ended links and letting an agent in.
+  After sign-in with a backup code, align the authenticator setup headings and text to the
+  start of the content column.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
   serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on
@@ -396,6 +400,7 @@ page's question, never a row of numbers.
 - **Disclosures and counts:** one closed gray facts line per view (arrow down in place above buttons
   on computer; arrow to side on phone — opens a page, or from a question opens a second sheet with
   `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight.
+  In authenticator setup, Can’t scan it? opens the key in place on every device.
   On goal confirmation, See details opens check evidence in place. An expandable count opens the same evidence.
   Reported spend and its stop and limit guidance sit together in details. Whole texts to read
   and closed sections with a count ("Activity 24"; empty ones omit) are not such a line. One count
@@ -813,6 +818,7 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-base` | 180ms | Menus and other standard transitions. |
 | `duration-popover` | 160ms | An anchored popover opens. |
 | `duration-menu-copy` | 200ms | The Copy link check appears. |
+| `duration-setup-step` | 200ms | A two-step sign-in setup step enters or rejects a code. |
 | `duration-card-enter` | 200ms | A newly added card rises and fades in on Home and Overview. |
 | `duration-slow` | 260ms | Dialogs, panels and view transitions. |
 | `duration-bar-grow` | 300ms | A goal check bar fills once on arrival. |
@@ -820,8 +826,11 @@ Only progress indicators loop. Marketing pages add their own rules in
 | `duration-loading-delay` | 400ms | Wait before a loading state shows. |
 | `duration-toast` | 5000ms | How long a toast stays. |
 | `easing-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | Things appearing and leaving. |
+| `easing-setup-step` | `cubic-bezier(0.23, 1, 0.32, 1)` | Two-step sign-in setup moves between steps. |
 | `easing-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | Things moving across the screen. |
 | `offset-dialog` | 8px | How far a dialog rises as it fades in. |
+| `offset-setup-step` | 16px | A setup step rises as it fades in. |
+| `offset-wrong-code` | 3px | The setup boxes move when a code is wrong. |
 | `offset-toast` | 12px | How far a toast slides up. |
 | `scale-menu` | 0.96 | The scale a menu grows from. |
 | `scale-popover` | 0.97 | Starting scale of an anchored popover. |
@@ -1052,19 +1061,28 @@ here.
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
-- **QR code.** Keep the scannable symbol dark on light in both themes with
-  a clear quiet zone. In two-step sign-in, show the selectable key in groups
-  of four and copy it as one string. In the desktop setup dialog, center the
-  QR and fold the manual key behind a closed “Can’t scan it?” disclosure; keep
-  the key open in the key-only fallback. On a phone, lead with the
-  authenticator link and manual key, and let the user reveal the QR for
-  another device. Where the setup is a page of its own, center the QR, link
-  and key under its title.
-- **Verification codes.** Give a six-digit app code six cells in two groups
-  of three, with one native field for typing, pasting and autofill. Check the
-  complete code and keep the digits available for correction on a wrong
-  result. Put feedback under the cells. Use one text field for a backup
-  code, split its eight characters with a dash and check it on Verify or Enter.
+- **QR code.** Use a black symbol on a white plate in both themes, with an
+  unbroken quiet margin. Authenticator setup keeps the plate visible on
+  computer and phone and shows the manual key in groups of four on request.
+  Set the key and its Copy label at equal insets from their edges of the key plate.
+  Use whole pixels per dot: 7 on computer, 5 in windows up to 760px high,
+  6 on phone and 4 on phones up to 720px high. Fit a denser symbol by
+  shrinking the dots while keeping the full margin. When large text crowds
+  the scan sheet, scroll the sheet as one, with the actions following the
+  symbol and the key disclosure. Where the store provides no link, show the
+  key plate in place of the symbol.
+- **Verification codes.** Use one native input for typing, paste and autofill.
+  Six-digit authenticator setup shows six adjacent boxes and checks each edit
+  that fills all six. Keep the action available before all digits arrive and
+  put its feedback directly below the boxes. A wrong code empties and
+  refocuses the field. Another refusal keeps the code. During a lock show
+  the local retry time, if known, and restore empty boxes at the server's
+  deadline. Other six-digit verification forms retain their two groups and
+  existing feedback. A store with another code format uses a plain field.
+- **Step progress.** Show one step at a time in setup. Place equal 4px bars
+  with 6px gaps under the step label. Fill the current and earlier bars and
+  expose the step number and total to assistive technology. A store without
+  backup codes uses two bars and goes directly to Done.
 - **Inputs.** An enabled input has an `outline-strong` border, which
   select, combobox, date range, search and time fields darken to
   `on-surface-muted` on hover. Keyboard focus turns it `primary` and adds the focus ring around the full control,
@@ -1884,16 +1902,15 @@ here.
   48px or taller. Before a successful copy, Done asks whether to close
   anyway or copy and close. After dismissal, the token list shows the
   masked value.
-  In the ordinary backup-code receipt, lay out ten codes in two rows on
-  desktop and two columns in a phone sheet. Keep Copy and Download side by
-  side until the available width would split a label, then stack them.
-  Enable I saved them after either action succeeds. The authenticator setup
-  receipt names the second step in the account form and shows two columns of
-  five 14px regular-weight codes. Give Copy and Download equal widths, one
-  under each column. Stack Copy and Download at full width and
-  48px on the phone sheet. I saved them is available as soon as the codes
-  appear, so the person can acknowledge a manual save. The settings row
-  marks the new codes after acknowledgement.
+  Lay out ten backup codes in two columns when both fit and in one column
+  when text size or available width calls for it. Keep each code whole.
+  Put Copy and Download on the last row of the plate, side by side until the
+  available width would split a label, then stack them. In the
+  setup receipt, I saved them advances without requiring an app action.
+  Dismissal by outside press, Escape or drag is blocked until acknowledgement.
+  For replacement codes, enable acknowledgement after Copy or Download
+  succeeds. A setup receipt includes step progress, then leads to Done in
+  settings or to the destination after recovery.
 - **AccessRecordRow.** Use the same selectable row for a personal token,
   a command-line sign-in, or an agent's space or tool sign-in row. Keep the
   name and one fact beside its mark, with the status/summary and chevron on
@@ -2981,10 +2998,10 @@ components:
   copy-button-phone-preview: {height: 560px}
   copy-button-agent-preview: {height: 52px}
   copy-button-alert: {size: 14px}
-  account-authenticator-qr: {size: 176px}
   form-dialog: {width: 620px}
   access-record-row: {height: 64px}
   secret-once-field: {width: 480px, size: 14px}
+  backup-receipt-code: {typography: "500 1.125rem/1.333 var(--font-ibm-plex-mono)"}
   secret-once-field-value: {width: 180px}
   secret-once-field-reason: {width: 160px}
   secret-once-field-story: {width: 1162px, height: 440px}
@@ -3613,6 +3630,19 @@ components:
   disclosure-story-stage: {width: 390px, height: 300px, rounded: 14px}
   disclosure-story-row: {height: 34px}
   disclosure-story-phone: {height: "{spacing.dialog-max}", rounded: 30px}
+  account-setup: {width: 460px}
+  account-setup-heading: {size: 44px, typography: "600 min(var(--account-setup-title-size), var(--account-setup-heading-size))/1.15 var(--font-fraunces)"}
+  account-setup-title: {size: 2rem}
+  account-setup-title-phone: {size: 1.75rem}
+  account-setup-body: {typography: "400 1rem/1.45 var(--font-instrument-sans)"}
+  account-setup-key: {typography: "500 1.125rem/1.4 var(--font-ibm-plex-mono)"}
+  account-setup-error: {width: 30ch}
+  step-progress: {height: 4px}
+  step-progress-gap: {width: 6px}
+  qr-authenticator: {backgroundColor: "#ffffff", textColor: "#000000", size: 7px, rounded: 14px}
+  qr-authenticator-short: {size: 5px}
+  qr-authenticator-phone: {size: 6px}
+  qr-authenticator-phone-short: {size: 4px}
   qr-code: {size: 168px, rounded: "{rounded.md}"}
   qr-code-paired: {width: 480px}
   qr-code-paired-key: {width: 180px}
@@ -3621,6 +3651,9 @@ components:
   qr-code-story-phone: {width: 390px, height: 620px, rounded: 30px}
   qr-code-story-verification: {height: 52px}
   otp-input: {typography: "500 1.25rem/1 var(--font-ibm-plex-mono)", height: "{spacing.2xl}", rounded: "{rounded.md}"}
+  otp-input-setup: {height: 64px, rounded: "{rounded.lg}", typography: "600 1.75rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-phone: {height: 60px, typography: "600 1.625rem/1 var(--font-ibm-plex-mono)"}
+  otp-input-setup-compact: {height: 52px}
   otp-input-phone: {typography: "500 1.375rem/1 var(--font-ibm-plex-mono)", height: 52px}
   otp-input-dash: {width: 10px, height: 1.5px}
   otp-input-focus: {size: 3px}

@@ -19,6 +19,7 @@
 
 .content {
   --figure-surface: var(--dialog-background-color);
+  --dialog-viewport-height: min(100dvh, var(--visual-viewport-height, 100dvh));
 
   display: flex;
   flex-direction: column;
@@ -26,8 +27,7 @@
   width: var(--dialog-width);
   max-width: calc(100% - 2 * var(--space-gutter-phone));
   max-height: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 *
-      var(--space-gutter-phone)
+    var(--dialog-viewport-height) - 2 * var(--space-gutter-phone)
   );
   overflow: auto;
   overscroll-behavior: contain;
@@ -217,9 +217,7 @@
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Dialog height aligns with the approved 600px question breakpoint. */
 @media (width >= 600px) {
   .content[data-presentation="dialog"] {
-    max-height: calc(
-      min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 * var(--space-2xl)
-    );
+    max-height: calc(var(--dialog-viewport-height) - 2 * var(--space-2xl));
   }
 }
 
@@ -299,7 +297,7 @@
   --dialog-section-block: var(--space-md);
 
   max-block-size: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+    var(--dialog-viewport-height) -
       max(var(--space-sm), env(safe-area-inset-top))
   );
   padding-block-start: var(--space-xs);
@@ -314,7 +312,7 @@
 
   inline-size: 100%;
   max-inline-size: 100%;
-  block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
+  block-size: var(--dialog-viewport-height);
   max-block-size: 100dvh;
   border-radius: 0;
   padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
@@ -426,7 +424,7 @@
 
 .content[data-layout="form"][data-presentation="sheet"] {
   max-block-size: calc(
-    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+    var(--dialog-viewport-height) -
       max(var(--space-xl), env(safe-area-inset-top))
   );
 }

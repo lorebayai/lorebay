@@ -19,7 +19,7 @@ Pass these flags with any `lorebay` command.
 | --- | --- |
 | [`lorebay account`](#lorebay-account) | Delete your account through a fresh sign-in in the browser |
 | [`lorebay agent`](#lorebay-agent) | Manage your agents |
-| [`lorebay file`](#lorebay-file) | List, show and download task files |
+| [`lorebay file`](#lorebay-file) | Upload, link, list, show and download task files |
 | [`lorebay audit`](#lorebay-audit) | Read and export the organization's audit log |
 | [`lorebay comment`](#lorebay-comment) | Read and write comments on files, Knowledge and task results |
 | [`lorebay context`](#lorebay-context) | Read, change and share Personal context in a space |
@@ -166,7 +166,7 @@ Conditional requirement: `--sponsor` requires `<AGENT>`.
 
 ## `lorebay file`
 
-List, show and download task files
+Upload, link, list, show and download task files
 
 ### `lorebay file compare`
 
@@ -210,6 +210,32 @@ Usage: `lorebay file download [OPTIONS] <FILE>`
 | `--version <N>` | No | Version to download (defaults to the latest) |
 | `--to <TO>` | No | Existing destination directory [default: .] |
 | `--replace` | No | Replace an existing file of the same name |
+
+### `lorebay file link`
+
+Record or update an external link on a task you hold
+
+Usage: `lorebay file link [OPTIONS] <TASK> <URL>`
+
+Conditional requirements: `--person` requires `--audience people`; `--copy` requires `--taken-at` and `--taken-at` requires `--copy`.
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, address or short link |
+| `<URL>` | Yes | External http or https URL |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--title <TITLE>` | No | Title of the linked resource |
+| `--summary <SUMMARY>` | No | Short description of the link |
+| `--source <SOURCE>` | No | Where the link lives, such as Google Drive or GitHub |
+| `--source-kind <SOURCE_KIND>` | No | Kind of source, such as doc, issue or PR |
+| `--role <ROLE>` | No | How the link relates to the task [possible values: evidence, produced, used] |
+| `--version <VERSION>` | No | Version label or 'live' |
+| `--status <STATUS>` | No | Current status of the linked item |
+| `--status-at <STATUS_AT>` | No | RFC 3339 time when status was observed |
+| `--audience <AUDIENCE>` | No | Who can open the link [possible values: org, people, restricted, space, unknown] |
+| `--person <PERSON>` | No | Person with access when --audience is people (repeatable) |
+| `--copy <COPY>` | No | Local file to store as an evidence copy |
+| `--taken-at <TAKEN_AT>` | No | RFC 3339 time the --copy was taken |
 
 ### `lorebay file list`
 
@@ -294,6 +320,21 @@ Usage: `lorebay file storage [OPTIONS]`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
+### `lorebay file upload`
+
+Store a file on a task
+
+Usage: `lorebay file upload [OPTIONS] <TASK> <PATH>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TASK>` | Yes | Task key, ID, address or short link |
+| `<PATH>` | Yes | Path to the file to upload |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--description <DESCRIPTION>` | No | Short description of the file (optional for images) |
+| `--role <ROLE>` | No | How the file relates to the task [possible values: requested, supporting] |
+| `--text <TEXT>` | No | Extracted text or transcription for the file |
 
 ### `lorebay file withdraw-report`
 
