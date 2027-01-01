@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::result::Result as StdResult;
 use std::sync::Arc;
@@ -8,10 +8,11 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerPolicy,
-    CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
-    ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
+    ActorChannel, AgentAdmissionFacts, AgentIdentity, AgentVendorMark, Caller, CallerError,
+    CallerPolicy, CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities,
+    PersonSignInLookup, PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor,
+    RequestAudience, ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength,
+    VerifiedDeliveryCaller, connect_tool_kind,
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
@@ -28,7 +29,10 @@ use crate::domain::access::{
     read_caller_in_transaction, refresh_caller_in_transaction, request_audience_in_transaction,
     signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
-use crate::domain::agents::{agent_has_live_sign_in, holds_current_refresh, is_unattended_run};
+use crate::domain::agents::{
+    agent_has_live_sign_in, holds_current_refresh, is_live_connection, is_unattended_run,
+    sign_in_tool,
+};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -36,7 +40,7 @@ use crate::domain::personal_context::personal_context_access_in_transaction;
 use crate::domain::plugin_offer::take_codex_offer;
 use crate::domain::stored::stored_id;
 use crate::domain::{authorization_server_metadata, mcp_resource};
-use crate::entity::session;
+use crate::entity::{agent_sign_in_agent, session};
 use crate::fresh_sign_in::{FreshCaller, FreshParts, FreshSignIn, Freshness, freshness};
 use crate::notification_reads::{
     LiveAccountStatus, lock_notification_account_in, person_identities_in,
@@ -45,6 +49,8 @@ use crate::notification_reads::{
 use crate::problem::agent_only;
 use crate::repository::account_person::{AccountPersonRepository, tenant_roles_select};
 use crate::repository::agent::AgentRepository;
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, PERSONAL_TOKEN_METHOD, TokenVerifier,
@@ -937,6 +943,18 @@ impl CallerResolver for SignInResolver {
             async move { load_agent_vendor_marks(transaction, tenant_id, agent_ids, now).await },
         )
     }
+    fn agent_admission_facts_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_ids: &'a [Uuid],
+        sign_in_id: Option<Uuid>,
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AgentAdmissionFacts>>> {
+        Box::pin(async move {
+            let now_ms = unix_millis(self.clock.now())?;
+            load_agent_admission_facts(transaction, tenant_id, agent_ids, sign_in_id, now_ms).await
+        })
+    }
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -1171,6 +1189,135 @@ async fn weakest_live_strengths(
         .into_iter()
         .map(|(agent_id, (_, strength))| (agent_id, strength))
         .collect())
+}
+
+async fn load_agent_admission_facts(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    agent_ids: &[Uuid],
+    sign_in_id: Option<Uuid>,
+    now_ms: i64,
+) -> Result<HashMap<Uuid, AgentAdmissionFacts>> {
+    if agent_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let unique_agents: Vec<Uuid> = agent_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let agents = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant_id, &unique_agents)
+        .await?;
+    let tools_by_agent = match sign_in_id {
+        Some(sid) => {
+            let tool = AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_ids_with_client(tenant_id, &[sid])
+                .await?
+                .into_iter()
+                .next()
+                .and_then(|(row, _)| sign_in_tool(&row));
+            unique_agents
+                .iter()
+                .filter_map(|&id| tool.map(|name| (id, name)))
+                .collect()
+        }
+        None => admission_tools_for_agents(transaction, tenant_id, &unique_agents, now_ms).await?,
+    };
+    Ok(agents
+        .into_iter()
+        .map(|agent| {
+            let tool = tools_by_agent.get(&agent.id).copied();
+            (
+                agent.id,
+                AgentAdmissionFacts::builder()
+                    .tool_code(tool.map(str::to_owned))
+                    .tool_kind(tool.map(|code| connect_tool_kind(code).to_owned()))
+                    .vendor_code(agent.vendor_code)
+                    .sponsor_id(agent.sponsor_person_id)
+                    .build(),
+            )
+        })
+        .collect())
+}
+
+async fn admission_tools_for_agents(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    agent_ids: &[Uuid],
+    now_ms: i64,
+) -> Result<HashMap<Uuid, &'static str>> {
+    let links = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(tenant_id, agent_ids)
+        .await?;
+    let sign_in_ids: Vec<Uuid> = links
+        .iter()
+        .map(|link| link.agent_sign_in_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if sign_in_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let sign_ins: HashMap<Uuid, (bool, &'static str)> = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(tenant_id, &sign_in_ids)
+        .await?
+        .into_iter()
+        .filter_map(|(row, _)| {
+            Some((
+                row.id,
+                (is_live_connection(&row, now_ms), sign_in_tool(&row)?),
+            ))
+        })
+        .collect();
+    Ok(pick_admission_tools(&links, &sign_ins))
+}
+
+fn pick_admission_tools(
+    links: &[agent_sign_in_agent::Model],
+    sign_ins: &HashMap<Uuid, (bool, &'static str)>,
+) -> HashMap<Uuid, &'static str> {
+    let mut live = HashMap::new();
+    let mut latest = HashMap::new();
+    for link in links {
+        let Some(&(sign_in_live, tool)) = sign_ins.get(&link.agent_sign_in_id) else {
+            continue;
+        };
+        if link.ended_at.is_none() && sign_in_live {
+            let key = (link.confirmed_at, link.id);
+            live.entry(link.agent_id)
+                .and_modify(|cur: &mut (_, _)| {
+                    if key < cur.0 {
+                        *cur = (key, tool);
+                    }
+                })
+                .or_insert((key, tool));
+        }
+        let key = (link.created_at, link.id);
+        latest
+            .entry(link.agent_id)
+            .and_modify(|cur: &mut (_, _)| {
+                if key > cur.0 {
+                    *cur = (key, tool);
+                }
+            })
+            .or_insert((key, tool));
+    }
+    let mut chosen: HashMap<Uuid, &'static str> = latest
+        .into_iter()
+        .map(|(id, (_, tool))| (id, tool))
+        .collect();
+    chosen.extend(live.into_iter().map(|(id, (_, tool))| (id, tool)));
+    chosen
 }
 
 fn parse_vendor_strength(value: &str) -> Option<(u8, VendorStrength)> {

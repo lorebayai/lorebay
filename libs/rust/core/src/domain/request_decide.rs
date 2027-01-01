@@ -4258,7 +4258,17 @@ async fn settle_org_joins(
         .await?;
     for row in rows {
         let agent = row.agent_id;
-        if !approved {
+        if approved {
+            write.record_kind_metadata(
+                WriteOperation::ApproveRequest,
+                crate::AGENT_JOINED,
+                tenant,
+                (
+                    vec![object_refs("agent", agent, None)],
+                    BTreeMap::from([("state".into(), serde_json::json!("admitted"))]),
+                ),
+            );
+        } else {
             let decider =
                 decider.ok_or_else(|| anyhow::anyhow!("An org join decline needs a decider"))?;
             let recipients: Vec<_> = (request.requested_by != decider)
