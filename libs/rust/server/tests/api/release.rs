@@ -51,6 +51,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "mcp",
     "me_tab",
     "members",
+    "mutes",
     "my_agents",
     "namespace_page",
     "namespace_settings",
@@ -99,6 +100,7 @@ async fn unreleased_surface_answers_not_released() {
     for name in [
         "mcp",
         "audit_log",
+        "mutes",
         "sign_in_security",
         "social_sign_in",
         "trim",
@@ -124,6 +126,7 @@ async fn unreleased_surface_answers_not_released() {
             "trim",
         ),
         ("GET", "/api/v1/namespaces/team/audit-events", "audit_log"),
+        ("GET", "/api/v1/namespaces/team/feed/mutes", "mutes"),
     ] {
         let response = call(&router, method, path, None).await;
         assert_unsupported(response, feature).await;

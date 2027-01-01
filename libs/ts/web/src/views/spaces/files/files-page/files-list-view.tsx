@@ -735,6 +735,9 @@ export function FilesListView(props: FilesListViewProps) {
             )}
           </>
         )}
+      {!hideHeading && props.phone && (
+        <VisuallyHidden render={<h1 />}>{title}</VisuallyHidden>
+      )}
       {!hideHeading && !props.phone && (
         <div className={css.topBar}>
           <h1 className={css.title}>{title}</h1>

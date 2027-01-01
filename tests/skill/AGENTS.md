@@ -65,5 +65,6 @@ configuration, evidence and person's verdict.
   outside this suite.
 - Switching organizations in Codex must stay by hand, in one interactive chat,
   outside this suite: a resumed turn after the switch is refused by design.
-- Answering a form in Claude Code, Codex or `agy` must stay by hand, outside
-  this suite: its non-interactive sessions draw no forms.
+- Answering a form or opening a request's page from the tool in Claude Code,
+  Codex or `agy` must stay by hand, outside this suite: its non-interactive
+  sessions draw no forms.

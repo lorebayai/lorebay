@@ -39,6 +39,7 @@ const initial = (extraProblem?: string) => ({
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
+  secondStepLock: undefined as { retryAt?: string } | undefined,
   refusal: undefined as string | undefined,
   shortLinks: false,
   gatewayRefuses: false,
@@ -290,7 +291,12 @@ export async function startBackend(
       return json({ password: { set_at: null }, identities: [] });
     if (path === "/v1/fixture/second-step") {
       void (readBody(request) as Promise<SecondStepCall>).then((input) => {
-        const { step, answer } = answerSecondStep(state.secondStep, input, web);
+        const { step, answer } = answerSecondStep(
+          state.secondStep,
+          input,
+          web,
+          state.secondStepLock,
+        );
         state.secondStep = step;
         json(answer);
       });

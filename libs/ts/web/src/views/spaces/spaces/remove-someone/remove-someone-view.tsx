@@ -66,6 +66,8 @@ export interface RemovalData {
   requestGroups?: readonly MemberHandoff[];
   requestOverride?: MemberHandoff;
   serverLines?: readonly string[];
+  /** Withdrawn offers no agent's work counts. */
+  requestsWithdrawn?: number;
   refusal?: string;
   confirmation?: string;
   changed?: boolean;
@@ -87,6 +89,7 @@ export interface RemoveSomeoneViewProps {
     recipients: Readonly<Record<string, string>>;
   };
   onClose: () => void;
+  /** Gets only the recipients the person picked. */
   onConfirm: (recipients: Readonly<Record<string, string>>) => void;
   onRefreshPreview?: (recipients: Readonly<Record<string, string>>) => void;
   onRetryPreview?: () => void;
@@ -142,6 +145,7 @@ export function RemoveSomeoneView({
     requestGroups,
     requestOverride,
     serverLines,
+    requestsWithdrawn: offersWithdrawn = 0,
     refusal,
   } = data;
   // Only an agent's own role change lists the subject among its agents.
@@ -180,6 +184,18 @@ export function RemoveSomeoneView({
       ];
     }),
   );
+  // The server fills the rest, so a stale default is never sent as a pick.
+  function pickedOnly(picks: Readonly<Record<string, string>>) {
+    return Object.fromEntries(
+      Object.entries(picks).filter(([handoffId, value]) =>
+        selectable.some(
+          ({ id, recipients }) =>
+            id === handoffId &&
+            recipients?.some((recipient) => recipient.id === value),
+        ),
+      ),
+    );
+  }
   const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   const titlePlain = leaving
     ? t("web.spaceManage.removeSomeone.leaveTitlePlain", {
@@ -241,7 +257,7 @@ export function RemoveSomeoneView({
     const next = { ...chosen, [handoffId]: value };
     setChosen(next);
     if (leaving && onRefreshPreview) {
-      onRefreshPreview({ ...recipients, [handoffId]: value });
+      onRefreshPreview(pickedOnly(next));
     }
   }
 
@@ -261,9 +277,11 @@ export function RemoveSomeoneView({
 
   function recipientControl(handoff: MemberHandoff) {
     if (handoff.recipients?.length) {
-      const selected = handoff.recipients.find(
-        ({ id }) => id === recipients[handoff.id],
-      );
+      // A goal's suggested person shows by name, even one the list no longer offers.
+      const selected =
+        handoff.id === "requests"
+          ? handoff.recipients.find(({ id }) => id === recipients.requests)
+          : selectedRecipient(handoff);
       return (
         <Select
           presentation={questionPhone ? "sheet" : "auto"}
@@ -413,9 +431,17 @@ export function RemoveSomeoneView({
       tone: tint ? agentTones[tint] : undefined,
       ...work,
     }));
-  const stops = changeStops(t, stoppingAgents, {}, 0);
+  const stops = changeStops(
+    t,
+    stoppingAgents,
+    { requestsWithdrawn: offersWithdrawn },
+    0,
+  );
   const hasChanges = Boolean(
-    fixedRecipients.length || handoffs.length || stoppingAgents.length,
+    fixedRecipients.length ||
+    handoffs.length ||
+    stoppingAgents.length ||
+    offersWithdrawn,
   );
   const closedStops = closedChangeStops(t, format, { ...stops, agents: [] });
   const { tasksCanceled, requestsWithdrawn } = stops.totalWork;
@@ -616,7 +642,7 @@ export function RemoveSomeoneView({
       </Notice>
     ) : undefined;
   const changedNotice =
-    data.changed && !confirmPending && !previewBlocked ? (
+    data.changed && !confirmPending && !previewBlocked && !confirmError ? (
       <PreviewChangedNotice />
     ) : undefined;
   const errorNotice =
@@ -669,7 +695,7 @@ export function RemoveSomeoneView({
         }
         details.cancel();
         if (previewBlocked) return;
-        onConfirm(recipients);
+        onConfirm(pickedOnly(chosen));
       }}
     />
   );

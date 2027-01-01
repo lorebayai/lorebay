@@ -27,6 +27,7 @@ export interface TaskFilePreviewProps {
   };
   unavailable?: string;
   phone?: boolean;
+  showBack?: boolean;
   /** Without it, the file sits where it is and there is nothing to go back to. */
   onClose?: () => void;
   onDownload?: () => void;
@@ -46,6 +47,7 @@ export function TaskFilePreview({
   media,
   unavailable,
   phone,
+  showBack = true,
   onClose,
   onDownload,
   onPrevious,
@@ -79,8 +81,14 @@ export function TaskFilePreview({
       })}
       data-phone={phone || undefined}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.nativeEvent.isComposing)
-          onClose?.();
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          onClose
+        ) {
+          event.stopPropagation();
+          onClose();
+        }
         if (event.target !== heading.current) return;
         const step =
           event.key === "ArrowDown"
@@ -94,7 +102,7 @@ export function TaskFilePreview({
         }
       }}
     >
-      {onClose && (
+      {onClose && showBack && (
         <Button
           variant="ghost"
           size={buttonSize}

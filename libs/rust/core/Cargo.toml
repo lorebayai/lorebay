@@ -41,6 +41,7 @@ lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
+opentelemetry.workspace = true
 png.workspace = true
 percent-encoding.workspace = true
 pulldown-cmark.workspace = true
@@ -69,7 +70,6 @@ zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
-opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 wiremock.workspace = true

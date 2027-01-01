@@ -7,7 +7,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { Copy } from "lucide-react";
 import { useState } from "react";
 
-import { ActionDialog } from "../../../shell/dialog-parts";
+import { ActionDialog, DialogDone } from "../../../shell/dialog-parts";
 import type { RouteNavigation } from "../../../shell/route-navigation";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { FailedTaskLink } from "./agent-status-task";
@@ -121,12 +121,15 @@ export function FailedTaskCard({
             setState(undefined);
           }}
           actions={
-            <AgentPromptCopy
-              size={phone ? "touch" : "page-action"}
-              variant="primary"
-              text={state.prompt}
-              label={t("web.agentPages.agent.copyPromptShort")}
-            />
+            <>
+              <AgentPromptCopy
+                size={phone ? "touch" : "page-action"}
+                variant="primary"
+                text={state.prompt}
+                label={t("web.agentPages.agent.copyPromptShort")}
+              />
+              {phone && <DialogDone variant="ghost" />}
+            </>
           }
         >
           <p style={{ whiteSpace: "pre-line" }}>{state.prompt}</p>

@@ -30,7 +30,7 @@ pub(super) async fn ask(
     caller: &Caller,
     name: ToolName,
     arguments: &Arguments,
-) -> Result<CallToolResult, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let operation = if matches!(name, ToolName::AskQuestion | ToolName::OfferTask) {
         WriteOperation::AskQuestion
     } else {
@@ -50,7 +50,13 @@ pub(super) async fn ask(
     })
     .await?;
     let asked = settle_asked(state, caller, waits, written).await?;
-    asked_result(state, caller, waits, asked).await
+    let request_id = match &asked {
+        RequestRead::Full(asked) if name != ToolName::OfferTask => {
+            Uuid::parse_str(&asked.request.details.id).ok()
+        }
+        _ => None,
+    };
+    Ok((asked_result(state, caller, waits, asked).await?, request_id))
 }
 
 pub(crate) async fn repeat_ask(
@@ -206,7 +212,7 @@ pub(super) async fn propose(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
-) -> Result<CallToolResult, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let task_id = arguments.string("task_id")?;
     let content = arguments.person_request()?;
     let source = PersonRequestSource::Task(target(&task_id));
@@ -237,7 +243,7 @@ pub(super) async fn propose(
             let RequestRead::Full(request) = request else {
                 let mut body = value(request)?;
                 body["proposal_ids"] = json!([id.to_string()]);
-                return Ok(CallToolResult::structured(body));
+                return Ok((CallToolResult::structured(body), None));
             };
             let read = read_task_by_id(state, caller, &task_id, None).await?;
             (
@@ -253,7 +259,8 @@ pub(super) async fn propose(
             )
         }
     };
-    request_result(request, Some(space))
+    let request_id = Uuid::parse_str(&request.person_request.details.id).ok();
+    Ok((request_result(request, Some(space))?, request_id))
 }
 
 pub(super) async fn person_requests(
@@ -355,7 +362,7 @@ pub(super) async fn revise(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
-) -> Result<CallToolResult, ToolError> {
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
     let request_id = arguments.string("request_id")?;
     let proposal_id = arguments.optional_id("proposal_id").unwrap_or_default();
     let revision = revision_input(arguments, &proposal_id)?;
@@ -376,8 +383,12 @@ pub(super) async fn revise(
     .await?;
     match written {
         Written::First((request, space)) => {
+            let raised = Uuid::parse_str(&request.person_request.details.id).ok();
             let say = rule_words(state.settings(), &request.person_request);
-            request_result(with_say(value(request)?, say), Some(space))
+            Ok((
+                request_result(with_say(value(request)?, say), Some(space))?,
+                raised,
+            ))
         }
         // The write's record holds no outdated mark, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
@@ -389,17 +400,22 @@ pub(super) async fn revise(
                     read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
                 (request, Some(space))
             };
-            let (mut request, space) = match present_person_request(state, caller, request).await? {
-                RequestRead::Full(request) => (
-                    with_say(value(&request)?, rule_words(state.settings(), &request)),
-                    space,
-                ),
-                notice => (value(notice)?, None),
-            };
+            let (mut request, space, raised) =
+                match present_person_request(state, caller, request).await? {
+                    RequestRead::Full(request) => {
+                        let raised = Uuid::parse_str(&request.details.id).ok();
+                        (
+                            with_say(value(&request)?, rule_words(state.settings(), &request)),
+                            space,
+                            raised,
+                        )
+                    }
+                    notice => (value(notice)?, None, None),
+                };
             if !proposal_id.is_empty() {
                 request["proposal_id"] = json!(id.to_string());
             }
-            request_result(request, space)
+            Ok((request_result(request, space)?, raised))
         }
     }
 }

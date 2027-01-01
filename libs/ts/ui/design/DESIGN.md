@@ -341,8 +341,11 @@ page's question, never a row of numbers.
   it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
-  a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
-  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  a dialog); goal pages and task pages without a Files section can use two columns from 1000px
+  (740px main, 64px gap, 304px side column; 1108px total, outer path aligned to both edges).
+  A task with a Files section uses one centered column up to 912px, with Activity and Details
+  below. A result waiting for a check keeps Files folded in that same column.
+  List widths: 880px for people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
   desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
@@ -1279,9 +1282,10 @@ here.
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
   When "Review" fills the bottom button, that file action is in the menu.
-- **Task file list.** Use one row form in For review or Requested,
-  Supporting, and Links. Each row starts with its cover; a draft uses a dashed
-  cover.
+- **Task file list.** Use one list with a thumbnail at the start of each
+  row and a dashed cover for drafts. Put uploads first in the order chosen,
+  then requested files, other files and links. Show more reveals the other
+  files past the first five.
 - **Link cards.** The linked document page and the stored file page without a
   preview share a 560px raised sheet centered on the sunken tray. A slim bar
   holds Back and More. Use the same edges for the source or kind, title,
@@ -1849,10 +1853,13 @@ here.
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
-- **DetailPage.** One centered 640px column for goals and tasks below 1000px
-  (from 1000px, task pages pair a 740px main column with a 304px side column
-  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
-  workspace). Put title, state and what waits first, then closed sections with
+- **DetailPage.** One centered 640px column below 1000px for goals and tasks
+  without a Files section.
+  A task with a Files section uses one centered column up to 912px, including
+  when Files is folded while a result waits for a check. From 1000px, a task
+  without a Files section can pair a 740px main column with a 304px side column
+  separated by a 64px gap and 1px hairline. Knowledge keeps its full-width
+  workspace. Put title, state and what waits first, then closed sections with
   counts ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
   1000px of page width via container query; 1280px viewports keep 640px). A
@@ -2744,8 +2751,11 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
-  file-upload-row: {height: 56px}
-  file-upload-glyph: {size: 36px}
+  task-files-column: {width: 912px}
+  file-upload-row: {height: 68px}
+  file-upload-glyph: {size: 40px}
+  file-upload-gap: {size: 14px}
+  file-upload-end: {size: 36px}
   file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
@@ -3723,43 +3733,45 @@ layout, so they read as the same product.
   It stays legible when a client darkens it: no text but the logo's is set
   in an image, and the logo has a transparent background with a thin edge in
   the light page color, so it stands out on a darkened page.
-- The layout is one column, at most `dialog-max` wide, centered on `surface`.
-  The content sits on `surface-raised` with an `outline-subtle` border,
-  `lg` corners and `lg` padding. Layout uses tables and inline styles,
-  because clients strip stylesheets.
+- The layout is one column, at most 560px wide, centered on `surface`. The
+  content sits on `surface-raised` with an `outline-subtle` border, 16px
+  corners and 28px padding, 40px by 44px from 600px wide. Layout uses tables
+  and inline styles, because clients strip stylesheets.
 - The light lockup sits above the content, 32px tall, linked to Lorebay,
   with the alt text "Lorebay". Email carries no seal.
-- The title is `headline-md` and the body `body-lg`, with sizes in px,
-  because some clients ignore rem. Email loads no font, so they render in
-  the Typography fallbacks.
-- No line repeats another. The title says what happened; the body adds only
-  what is new, and no sentence says what the button says.
-- Near the top, show who asks, one large line and one 52px primary button.
-  Its label says where it goes. Build it with a table cell so it renders
-  without images or stylesheet support. Any list follows the button.
-  Body links use ink with a thin underline. A relay with several recorded
-  answers gives each answer its own “Not me” link.
-- Email has no icons or file pictures. A face or agent mark may identify
-  who asks or acts. The content stays readable with images off.
+- The large line is 36px serif and the body 18px, with sizes in px, because
+  some clients ignore rem. Email loads no font, so they render in fallbacks.
+- No line repeats another. The large line says what happened; the other lines
+  add only what is new, and no sentence says what the button says.
+- A request, sign-in or relay email reads from the top: who asks or acts and
+  where, with the time and its zone; one large line; a short line or two; the
+  reader's or agent's words in quotes with who said them; one button. Other
+  emails read title, body, button. Any list follows the button.
+- A button is a 52px table cell across the content, so it renders without
+  images or stylesheet support. Its label says where it goes or what it
+  undoes. A button that takes something back is white with an outline. Body
+  links use ink with a thin underline.
+- Several recorded answers show their count large, then a row each with its
+  own white “Not me” button.
+- A goal offer says who is asked, then below a rule shows the goal's
+  underlined name and its checks as a figure and a bar.
+- Email has no icons or file pictures. A 40px square in the agent's color,
+  with its initial and its tool's mark, may stand beside who acts. The initial
+  still reads with images off.
 - A digest request or goal row starts with the underlined title link.
   The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
   after the quote in muted `body-sm`. Use words for spend and time. Separate
   rows with `md` spacing and sections with `lg` spacing and a rule, each
   under a semibold `body-lg` heading.
-- In a relay copy, each entry gives the decision in bold `body-lg`, then
-  its request or entry title (no key), then its provenance in muted
-  `body-sm`. Reported words follow in body ink when they differ beyond
-  case. The one-decision copy uses the navigation button. For several
-  decisions, each entry uses its own underlined text link.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
   when nothing waits. A goal's confirmation uses its row's line, since its
   words are the goal's checks and not the asker's.
 - The footer sits below the content, in `body-sm` and `on-surface-muted`.
-- Email Lorebay sends has a plain-text part with the same title, body,
-  action label with its URL, and footer.
+- Email Lorebay sends has a plain-text part with the same lines in the same
+  order, each button's label with its URL, and footer.
 - Images travel inside the message and are addressed by `cid:`, so they show
   when the server can't be reached and load nothing from the network.
 

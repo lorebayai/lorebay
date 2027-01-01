@@ -248,10 +248,17 @@ export const spaceMemberPreviewRequests = z.object({
   recipient: previewPerson,
 });
 
+/** Task offers that end unanswered, apart from those counted under an agent. */
+export const spaceMemberPreviewWithdrawn = z.object({
+  kind: z.literal("withdrawn_requests"),
+  count,
+});
+
 export const spaceMemberPreviewItem = z.discriminatedUnion("kind", [
   spaceMemberPreviewGoal,
   spaceMemberPreviewAgent,
   spaceMemberPreviewRequests,
+  spaceMemberPreviewWithdrawn,
 ]);
 
 export type SpaceMemberPreviewGoal = z.output<typeof spaceMemberPreviewGoal>;
@@ -273,6 +280,7 @@ export type SpaceMemberPreview = {
   goals: SpaceMemberPreviewGoal[];
   agents: SpaceMemberPreviewAgent[];
   requests: SpaceMemberPreviewRequests[];
+  requestsWithdrawn: number;
 };
 
 const memberPreviewWire = z.array(
@@ -288,6 +296,7 @@ export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
   const goals: SpaceMemberPreviewGoal[] = [];
   const agents: SpaceMemberPreviewAgent[] = [];
   const requests: SpaceMemberPreviewRequests[] = [];
+  let requestsWithdrawn = 0;
   for (const item of entries) {
     if (typeof item === "string") {
       if (item.trim()) lines.push(item);
@@ -297,9 +306,10 @@ export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
     const parsed = spaceMemberPreviewItem.parse(item);
     if (parsed.kind === "goal") goals.push(parsed);
     else if (parsed.kind === "agent") agents.push(parsed);
-    else requests.push(parsed);
+    else if (parsed.kind === "requests") requests.push(parsed);
+    else requestsWithdrawn += parsed.count;
   }
-  return { lines, goals, agents, requests };
+  return { lines, goals, agents, requests, requestsWithdrawn };
 }
 export const removeMember = endpoint({
   method: "DELETE",
