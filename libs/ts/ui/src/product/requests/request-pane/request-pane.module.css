@@ -298,7 +298,7 @@
   padding: var(--space-md) var(--sheet-pad);
 }
 
-@container app-shell (width <= 640px) {
+@container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
   .paneCard[data-staged] {
     display: grid;
     border: 0;
