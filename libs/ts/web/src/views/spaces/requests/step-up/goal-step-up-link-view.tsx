@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
-import { CheckPip } from "@lorebay/ui/check-pips";
 import {
   Disclosure,
   DisclosurePanel,
@@ -15,7 +14,7 @@ import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import { Notice } from "@lorebay/ui/notice";
 import { LargeNumber } from "@lorebay/ui/stat-figure";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Check } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { goalTextPlain } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
@@ -128,7 +127,7 @@ function CheckOverview({
     <ul className={css.checkList}>
       {preview.checks.map((check) => (
         <li key={check.key}>
-          <CheckPip state="passed" size="sm" aria-hidden="true" />
+          <Check className={css.checkMark} aria-hidden="true" />
           <bdi>{goalTextPlain(check.wording)}</bdi>
         </li>
       ))}

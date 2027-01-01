@@ -84,6 +84,13 @@
   gap: var(--space-xs);
 }
 
+.checkMark {
+  flex: none;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+  color: var(--color-primary);
+}
+
 .creditList > li {
   gap: var(--space-md);
 }
@@ -112,6 +119,7 @@
 .filePreview {
   display: block;
   overflow: hidden;
+  margin-block-end: var(--space-xs);
   border-radius: var(--radius-lg);
   background: var(--color-surface-tray);
 }
