@@ -36,7 +36,7 @@ export interface FileInputPreview {
 
 /** Sentences shown when the input rejects a file; each receives the chosen file's name. */
 export interface FileInputErrors {
-  /** `size` is the file's rounded size and `limit` is the exact maximum. */
+  /** `size` and `limit` are the exact file size and maximum, formatted for display. */
   tooLarge: (file: { name: string; size: string; limit: string }) => string;
   /** The file isn't a PNG, JPEG or WebP image, and its name has no extension or an image one. */
   notImage: (file: { name: string }) => string;
@@ -153,7 +153,7 @@ function fileError(
   if (!reasons.includes("file-type")) {
     return errors.tooLarge({
       name,
-      size: formats.decimalSize(file.size),
+      size: formats.decimalSize(file.size, "exact"),
       limit: formats.decimalSize(maxSize, "exact"),
     });
   }

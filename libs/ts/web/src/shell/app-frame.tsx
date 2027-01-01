@@ -527,12 +527,16 @@ function emptySubscription() {
   return () => {};
 }
 
-function AccountMenuSurface({ children }: { children: ReactNode }) {
-  const hydrated = useSyncExternalStore(
+function useHasHydrated() {
+  return useSyncExternalStore(
     emptySubscription,
     () => true,
     () => false,
   );
+}
+
+function AccountMenuSurface({ children }: { children: ReactNode }) {
+  const hydrated = useHasHydrated();
   return (
     <div className={css.accountMenu} data-account-menu="" inert={!hydrated}>
       {children}
@@ -606,6 +610,7 @@ export function AppFrame({
   pageRoutes,
   children,
 }: AppFrameProps): ReactNode {
+  const hydrated = useHasHydrated();
   const currentSpace = useContext(FrameSpaceScope);
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) =>
@@ -1388,7 +1393,18 @@ export function AppFrame({
     );
   }
 
-  function namespaceIdentity(compact: boolean) {
+  function namespaceIdentity({
+    compact,
+    interactive = true,
+  }: {
+    compact: boolean;
+    interactive?: boolean;
+  }) {
+    const hasMenuEnd = filled(namespaceMenuEnd);
+    const hasMenu = Boolean(namespace.settingsHref) || hasMenuEnd;
+    const className = hasMenu
+      ? [css.namespaceIdentity, css.namespaceTrigger].join(" ")
+      : css.namespaceIdentity;
     const identity = (
       <>
         <Tile
@@ -1406,15 +1422,12 @@ export function AppFrame({
         />
         {/* Keeps the letter and the name two words, as the trigger's label has them. */}{" "}
         {namespaceLabel(!compact)}
+        {compact && hasMenu && <Icon icon={ChevronDown} size="sm" />}
       </>
     );
-    const hasMenuEnd = filled(namespaceMenuEnd);
-    if (!namespace.settingsHref && !hasMenuEnd) {
+    if (!hasMenu || !interactive) {
       return (
-        <div
-          className={css.namespaceIdentity}
-          data-compact={compact || undefined}
-        >
+        <div className={className} data-compact={compact || undefined}>
           {identity}
         </div>
       );
@@ -1456,11 +1469,10 @@ export function AppFrame({
             initial: namespace.initial,
             name: namespace.name,
           })}
-          className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
+          className={className}
           data-compact={compact || undefined}
         >
           {identity}
-          {compact && <Icon icon={ChevronDown} size="sm" />}
         </MenuTrigger>
         <MenuContent
           aria-label={namespace.name}
@@ -1777,7 +1789,7 @@ export function AppFrame({
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
-        namespaceMenu={namespaceIdentity(false)}
+        namespaceMenu={namespaceIdentity({ compact: false })}
         account={accountMenu()}
         sidebar={
           settingsNavigation?.sidebar ??
@@ -1829,15 +1841,23 @@ export function AppFrame({
             </Button>
           )
         }
-        // CSS hides the phone logo on desktop before the shell measures its width.
-        phoneIdentity={({ compact }) =>
-          !agentNoticeShell &&
-          inSpace &&
-          selectedScope &&
-          (restrictedTo == null || canSwitchSpaces)
-            ? compact && scopeSwitcher(selectedScope, true)
-            : (compact || namespace.logo) && namespaceIdentity(true)
-        }
+        phoneIdentity={({ compact }) => {
+          if (
+            !agentNoticeShell &&
+            inSpace &&
+            selectedScope &&
+            (restrictedTo == null || canSwitchSpaces)
+          ) {
+            return compact && scopeSwitcher(selectedScope, true);
+          }
+          if (compact) return namespaceIdentity({ compact: true });
+          // CSS shows the phone logo before hydration without mounting another menu.
+          return (
+            !hydrated &&
+            namespace.logo &&
+            namespaceIdentity({ compact: true, interactive: false })
+          );
+        }}
         phoneSections={
           !agentNoticeShell &&
           inSpace &&
