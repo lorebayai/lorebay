@@ -69,6 +69,7 @@
 
 .content[data-layout="impact"] {
   --impact-inline-padding: var(--confirm-dialog-impact-padding);
+  --field-label-typography: var(--type-label-md);
   --field-required-marker: "";
 
   max-block-size: calc(100dvh - var(--confirm-dialog-impact-padding));
@@ -415,6 +416,15 @@
 
 .actions[data-column]:not([data-measuring]) > :is(button, a) {
   inline-size: 100%;
+}
+
+.content[data-layout="impact"]
+  > .actions[data-actions="2"]:is([data-column], [data-stacked]):not(
+    [data-measuring]
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, 1fr);
 }
 
 .content:is(

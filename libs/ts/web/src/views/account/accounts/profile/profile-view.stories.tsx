@@ -594,10 +594,20 @@ export const DeletionPrivateWithdrawals: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: /1 Task canceled/u }),
     );
-    await expect(page.getAllByText("In private spaces")).toHaveLength(1);
+    const row = page
+      .getByText("In private spaces", { exact: true })
+      .closest("li");
+    if (!row) throw new Error("Private losses should share one list item.");
+    const privateLosses = within(row);
     await expect(
-      page.getByText(/1.*Task canceled.*5.*Requests withdrawn/u),
+      privateLosses.getByText("1 task", { exact: true }),
     ).toBeVisible();
+    await expect(
+      privateLosses.getByText("5 requests", { exact: true }),
+    ).toBeVisible();
+    await expect(row).toHaveTextContent(
+      /1.*Task canceled.*5.*Requests withdrawn/u,
+    );
   },
 };
 

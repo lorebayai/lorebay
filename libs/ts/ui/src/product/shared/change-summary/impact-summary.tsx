@@ -160,6 +160,7 @@ function ImpactListRow({
       {row.agent && (
         <AgentMark
           {...row.agent}
+          className={styles.mark}
           badge="corner"
           size="compact"
           hideName
@@ -168,6 +169,7 @@ function ImpactListRow({
       )}
       {row.href ? (
         <a
+          className={styles.rowName}
           href={row.href}
           title={row.label}
           target="_blank"
@@ -176,7 +178,7 @@ function ImpactListRow({
           <bdi>{row.label}</bdi>
         </a>
       ) : (
-        <span title={row.label}>
+        <span className={styles.rowName} title={row.label}>
           <bdi>{row.label}</bdi>
         </span>
       )}

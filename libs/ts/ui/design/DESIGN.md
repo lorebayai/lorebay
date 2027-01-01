@@ -421,8 +421,9 @@ page's question, never a row of numbers.
   filled; more behind "Show N more answers"), one closed line; 10s Undo only for a picked list
   answer. "New for you" stays open first in Inbox. Critical failures take top place (what stopped,
   when, one action; what keeps working closed). **Phones:** below 600px a dialog is a sheet from the
-  bottom, as wide as the screen (20px edge). Show the question, a few loss numbers with their
-  words, who takes over, the line to the second sheet, then the main button (48px) and Cancel. Lists use flat
+  bottom, as wide as the screen (20px edge). Departure confirmations show the question, loss
+  figures and who takes over, with their lists opening in place. The main button and Cancel stack
+  below, main first, with equal heights of at least 48px. Lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
   end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
@@ -1945,9 +1946,10 @@ here.
   work that needs someone or stays. Omit zero figures. A number with names
   opens a list below it and gets a 3px underline. Show the first three names
   with a numbered control to reveal the rest. Following effects and the one
-  private summary row appear directly below this control. Rows are at least
-  36px high and include the full name in the accessible label, with ellipsis
-  when it does not fit.
+  private summary row appear directly below this control. The private row
+  pairs compact counts with their meanings and announces the full consequences.
+  Rows are at least 36px high. The badge and consequence tag stay visible
+  while an overlong name ends in an ellipsis and retains its full accessible name.
   Who takes over shows up to three 52px faces with a name beside a lone face
   and below each face in a group. When Others appears, the four positions
   span the available width. The selected face has a ring and its list opens
@@ -1960,7 +1962,8 @@ here.
   scrolls at normal text size.
   On a phone the 20px-corner sheet opens lists in place. The confirmation
   field, refusal notice and answers stay in sight above the scroll edge at
-  normal text sizes. At large text sizes or narrow widths, figures and faces
+  normal text sizes. The typed confirmation label, asking terminal caption and
+  blocker reasons use at least 14px. At large text sizes or narrow widths, figures and faces
   stack as needed and the sheet allows the answers to scroll into view. Focus
   starts on Cancel or the field. While working, Cancel, Escape, outside
   click and swipe leave the question open. A waiting box shows what comes

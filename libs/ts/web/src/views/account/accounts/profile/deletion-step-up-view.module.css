@@ -68,7 +68,7 @@
 
 .content p {
   margin: 0;
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .actions {
@@ -104,13 +104,18 @@
   }
 
   .actions {
-    flex-direction: column-reverse;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 1fr;
   }
 
   .actions > * {
-    flex: none;
     inline-size: 100%;
     min-block-size: var(--confirm-dialog-sheet-action-height);
+  }
+
+  .actions > :first-child {
+    order: 1;
   }
 }
 .terminal {
@@ -121,7 +126,7 @@
   min-inline-size: 0;
   max-inline-size: 100%;
   color: var(--color-on-surface);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   font-weight: 600;
   text-align: start;
   white-space: nowrap;
@@ -149,6 +154,7 @@
 }
 .page {
   --impact-inline-padding: var(--confirm-dialog-impact-padding);
+  --field-label-typography: var(--type-label-md);
   --field-required-marker: "";
 }
 

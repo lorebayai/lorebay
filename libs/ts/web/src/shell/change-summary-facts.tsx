@@ -7,6 +7,7 @@ import type {
   ImpactRow,
   ImpactSummaryProps,
 } from "@lorebay/ui/change-summary";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { NamedDepartureWork } from "../api/accounts";
 import { basedRouteHref, namespacedHref } from "./route-navigation";
 import { personFirstName } from "@lorebay/ui/person-initials";
@@ -160,23 +161,48 @@ function figureRows(
       });
     }
   }
-  const privateLosses = [main, ...folded].flatMap(({ id, privateCount }) => {
-    if (!privateCount) return [];
-    const count = format.number(privateCount);
-    const label = t("web.changeSummary.impactLabel", {
-      kind: id,
-      count: privateCount,
-    });
-    return [format.list([count, label], "dot")];
-  });
+  const privateLosses = [main, ...folded].flatMap(
+    ({ id, privateCount: count }) => {
+      if (!count) return [];
+      const consequence = format.list(
+        [
+          format.number(count),
+          t("web.changeSummary.impactLabel", { kind: id, count }),
+        ],
+        "dot",
+      );
+      return [{ id, count, consequence }];
+    },
+  );
   if (privateLosses.length > 0) {
     summaryRows.push({
       id: `${main.id}:private`,
       label: t("web.changeSummary.inPrivateSpaces"),
       detail:
-        privateLosses.length === 1 && main.privateCount
-          ? format.number(main.privateCount)
-          : format.list(privateLosses, "comma"),
+        privateLosses.length === 1 && main.privateCount ? (
+          format.number(main.privateCount)
+        ) : (
+          <>
+            <span aria-hidden="true">
+              {format.list(
+                privateLosses.map(({ id, count, consequence }) => (
+                  <bdi key={id}>
+                    {id === "needsAgent" || id === "needsPerson"
+                      ? consequence
+                      : t("web.changeSummary.count", { kind: id, count })}
+                  </bdi>
+                )),
+                "comma",
+              )}
+            </span>
+            <VisuallyHidden>
+              {format.list(
+                privateLosses.map(({ consequence }) => consequence),
+                "comma",
+              )}
+            </VisuallyHidden>
+          </>
+        ),
     });
   }
   return {
