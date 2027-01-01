@@ -106,7 +106,10 @@ async fn restorable_file(server: &Server, agent: &Value) -> Value {
 async fn upload_file_stores_parts_and_downloads_attachment() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Multipart attachment").await;
-    let bytes: Vec<u8> = (0..11 * MIB + 100).map(|i| (i % 251) as u8).collect();
+    let mut bytes: Vec<u8> = (0..11 * MIB + 100).map(|i| (i % 251) as u8).collect();
+    bytes[..25].copy_from_slice(format!("sk-{}", "1234567890abcdefghijkl").as_bytes());
+    let hidden_bytes = "<!-- keep -->\u{202E}".as_bytes();
+    bytes[25..25 + hidden_bytes.len()].copy_from_slice(hidden_bytes);
     let tid = task["task_id"].as_str().unwrap();
     let path = format!("{}/tasks/{tid}/upload", namespace_space_path(SPACE));
     let body = json!({"name":"report.bin", "size":bytes.len(), "description":"Report"});
@@ -229,17 +232,21 @@ async fn upload_multipart_file_replays_start_and_completion() {
     );
     let report_path = format!("{}&sent=64", store["upload"].as_str().unwrap());
     let report_key = uuid::Uuid::now_v7().to_string();
-    let file = server
-        .client
-        .post(&report_path)
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("Idempotency-Key", &report_key)
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
+    let auth = agent["access_token"].as_str().unwrap();
+    let complete = || {
+        server
+            .client
+            .post(&report_path)
+            .bearer_auth(auth)
+            .header("Idempotency-Key", &report_key)
+            .send()
+    };
+    let first = complete().await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let file = first.json::<Value>().await.unwrap();
+    let repeated_done = complete().await.unwrap();
+    assert_eq!(repeated_done.status(), StatusCode::CREATED);
+    assert_eq!(repeated_done.json::<Value>().await.unwrap(), file);
     let repeated_start =
         idempotency::send(&server, &agent, (Method::POST, &path, &key), body).await;
     assert_eq!(
@@ -253,7 +260,7 @@ async fn upload_multipart_file_replays_start_and_completion() {
 }
 
 #[tokio::test]
-async fn complete_multipart_upload_refuses_foreign_store() {
+async fn complete_multipart_upload_refuses_reused_key_for_other_store() {
     let (server, _, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Multipart conflict").await;
     let tid = task["task_id"].as_str().unwrap();
