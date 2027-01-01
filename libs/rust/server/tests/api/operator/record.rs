@@ -1334,7 +1334,7 @@ async fn propose_gate_goal(
         .as_array()
         .context("request items")?
         .iter()
-        .find(|r| r["kind"] == "proposal" && r["goal"]["id"] == goal_id)
+        .find(|r| r["kind"] == "proposal" && r["target"]["id"] == goal_id)
         .and_then(|r| r["id"].as_str())
         .context("goal proposal request")?
         .to_owned();
