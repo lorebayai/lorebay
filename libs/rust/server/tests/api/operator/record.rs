@@ -1284,6 +1284,16 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
 }
 
 async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String, String)> {
+    let members = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/members"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let alice_id = members["items"][0]["person"]["id"]
+        .as_str()
+        .context("alice member id")?;
     let proposed = tool(
         t.public,
         agent,
@@ -1308,8 +1318,8 @@ async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String
             ],
             "due": "2099-12-31",
             "gates": [
-                {"wording": {"parts": [{"inferred": "Privatefirstgate"}]}, "person": "alice"},
-                {"wording": {"parts": [{"inferred": "Privatesecondgate"}]}, "person": "alice"},
+                {"wording": {"parts": [{"inferred": "Privatefirstgate"}]}, "person": alice_id},
+                {"wording": {"parts": [{"inferred": "Privatesecondgate"}]}, "person": alice_id},
             ],
         }),
     )
