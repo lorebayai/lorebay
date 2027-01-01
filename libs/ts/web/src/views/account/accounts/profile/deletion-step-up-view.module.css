@@ -1,5 +1,9 @@
 .page[data-full-screen] [data-slot="focused-page-layout"] {
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.page [data-slot="focused-page-brand"] {
+  display: none;
 }
 
 .page[data-full-screen] [data-slot="focused-page-center"] {
@@ -11,8 +15,17 @@
 .page [data-slot="focused-page-center"] > div {
   display: flex;
   flex-direction: column;
-  align-self: stretch;
+  align-self: start;
   min-block-size: 0;
+  max-block-size: 100%;
+  padding: var(--confirm-dialog-impact-padding);
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.page [data-slot="input"] {
+  min-block-size: var(--confirm-dialog-sheet-action-height);
 }
 
 .page [data-slot="focused-page-center"] > div > :not(.content) {
@@ -73,6 +86,16 @@
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
 @media (width < 600px) {
+  .page[data-full-screen] [data-slot="focused-page-layout"] {
+    padding-inline: var(--confirm-dialog-impact-sheet-padding);
+    background: var(--color-surface-raised);
+  }
+
+  .page [data-slot="focused-page-center"] > div {
+    padding: 0;
+    border: 0;
+  }
+
   .content {
     gap: var(--space-xs);
   }
@@ -94,6 +117,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--type-body-sm);
+  text-align: start;
 }
 
 .question {
@@ -110,4 +134,5 @@
 }
 .page {
   --impact-inline-padding: var(--confirm-dialog-impact-padding);
+  --field-required-marker: "";
 }

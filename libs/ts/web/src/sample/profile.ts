@@ -19,18 +19,6 @@ export const profileAccount: ProfileAccount = {
   zone: "Europe/Berlin",
 };
 
-const jordan = person("jordan");
-if (!jordan) throw new Error("The Rowanfield fixture is missing Jordan.");
-
-export const ownerProfile: ProfileAccount = {
-  ...profileAccount,
-  id: "acct-demo-jordan",
-  name: jordan.name,
-  photo: undefined,
-  username: jordan.id,
-  email: jordan.email,
-};
-
 export const worstProfile: ProfileAccount = {
   ...profileAccount,
   id: "acct-demo-long",
@@ -58,9 +46,9 @@ export const deletionRefusalSample = {
       only_member: false,
     },
     {
-      id: "org-demo-northwind",
-      slug: world.worstCase.org.slug,
-      name: world.worstCase.org.name,
+      id: "org-demo-elena-studio",
+      slug: "elena-studio",
+      name: "Elena’s studio",
       only_member: true,
     },
   ] satisfies [DeletionRefusalOrg, DeletionRefusalOrg],

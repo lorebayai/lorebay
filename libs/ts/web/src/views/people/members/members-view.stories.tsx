@@ -14,11 +14,6 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
-const visibleText = (text: string) =>
-  text
-    .replace(/[\u2066-\u2069]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
 
 export const Members: Story = {
   args: {
@@ -492,7 +487,7 @@ const showRemovalChanges: NonNullable<Story["play"]> = async ({
 
 export const ManyEffects: Story = {
   name: "Remove a member with many effects",
-  args: { state: "many-effects", addressedUsername: "miles" },
+  args: { state: "many-effects", addressedUsername: "miles", actorId: "elena" },
   play: showRemovalChanges,
 };
 export const ManyEffectsPhone: Story = {
@@ -933,11 +928,15 @@ export const MembersWithoutAgentTiles: Story = {
 
 export const RemovalStandard: Story = {
   name: "Remove a member, standard",
-  args: { state: "removal-standard", addressedUsername: "priya" },
+  args: {
+    state: "removal-standard",
+    addressedUsername: "priya",
+    actorId: "elena",
+  },
 };
 export const RemovalFullClosed: Story = {
   name: "Remove a member, full preview",
-  args: { state: "many-effects", addressedUsername: "miles" },
+  args: { state: "many-effects", addressedUsername: "miles", actorId: "elena" },
 };
 export const RemovalFullAgents: Story = {
   ...RemovalFullClosed,

@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { useRef } from "react";
 import { useAccountDeletion } from "./account-deletion";
-import { useDeletionPreview } from "./use-deletion-preview";
+import { useDeletionPreview } from "../../shell/use-deletion-preview";
 import { useAppRefresh } from "../../shell/navigation";
 import { DeletionStepUpView } from "../../views/account/accounts/profile/deletion-step-up-view";
 import type {

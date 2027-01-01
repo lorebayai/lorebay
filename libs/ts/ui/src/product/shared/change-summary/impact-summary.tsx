@@ -134,7 +134,9 @@ function ImpactRows({
         <Button
           variant="ghost"
           className={styles.textButton}
-          onClick={() => setAll(true)}
+          onClick={() => {
+            setAll(true);
+          }}
         >
           {total !== undefined && total === rows.length
             ? t("ui.shared.impactSummary.showAllCount", { count: total })
@@ -183,7 +185,9 @@ function ImpactPeople({
         })}
         aria-expanded={open === person.id}
         aria-controls={panelId}
-        onClick={() => toggle(person.id)}
+        onClick={() => {
+          toggle(person.id);
+        }}
       >
         <span className={styles.personContent}>
           <ImpactFace {...person} />
@@ -229,7 +233,9 @@ function ImpactPeople({
             aria-label={t("ui.shared.impactSummary.otherPeople", {
               count: others.length,
             })}
-            onClick={() => toggle("others")}
+            onClick={() => {
+              toggle("others");
+            }}
           >
             <span className={styles.personContent}>
               <span className={styles.more}>
@@ -272,7 +278,9 @@ export function ImpactSummary({
   const t = useTranslations();
   const id = useId();
   const [open, setOpen] = useState<string>();
-  const toggle = (next: string) => setOpen(open === next ? undefined : next);
+  const toggle = (next: string) => {
+    setOpen(open === next ? undefined : next);
+  };
   const displayed = figures
     .filter(({ count }) => count > 0)
     .slice(0, initialRows);
@@ -297,7 +305,9 @@ export function ImpactSummary({
                 })}
                 aria-expanded={open === figure.id}
                 aria-controls={`${id}-figure`}
-                onClick={() => toggle(figure.id)}
+                onClick={() => {
+                  toggle(figure.id);
+                }}
               >
                 <FigureValue figure={figure} open={open === figure.id} />
               </Button>

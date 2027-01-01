@@ -8,15 +8,11 @@ import {
 import { call, newIdempotencyKey, WebApiError } from "./caller";
 import type {
   DeleteAccount,
+  DeletionPreviewRead,
   DeletionRefusalOrg,
 } from "../views/account/accounts/profile/model";
 
-export type DeletionPreviewRead = {
-  deletion?: DeleteAccount;
-  deletionRefusal?: string;
-  deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
-  deletionReadFailed?: boolean;
-};
+export type { DeletionPreviewRead } from "../views/account/accounts/profile/model";
 
 function parseRefusalOrgs(
   members: Record<string, unknown> | undefined,

@@ -3,8 +3,8 @@ import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useCallback, useState } from "react";
-import { useDeletionPreview } from "../../../../next/pages/use-deletion-preview";
-import { expect, waitFor, within } from "storybook/test";
+import { useDeletionPreview } from "../../../../shell/use-deletion-preview";
+import { expect, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionRefusalSample,
@@ -617,7 +617,9 @@ function DeletionReturnStory({
         readFailed ? "Couldn’t check whether these are settled." : undefined
       }
       panel={panel}
-      onPanelChange={(next) => setPanel(next === "delete" ? next : null)}
+      onPanelChange={(next) => {
+        setPanel(next === "delete" ? next : null);
+      }}
       onDelete={() => {}}
     />
   );

@@ -83,6 +83,13 @@ export type DeletionRefusalOrg = {
   only_member?: boolean;
 };
 
+export type DeletionPreviewRead = {
+  deletion?: DeleteAccount;
+  deletionRefusal?: string;
+  deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
+  deletionReadFailed?: boolean;
+};
+
 export type DeletionRequestGroup = {
   spaceId: string | null;
   spaceSlug?: string | null;

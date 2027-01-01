@@ -52,7 +52,7 @@ import {
   isDeleteAccountResume,
   type DeleteAccountResume,
 } from "./account-deletion";
-import { useDeletionPreview } from "./use-deletion-preview";
+import { useDeletionPreview } from "../../shell/use-deletion-preview";
 import {
   recordOfferedTimeZoneAction,
   updateProfileAction,

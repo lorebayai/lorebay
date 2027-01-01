@@ -116,7 +116,6 @@ export function MemberEffects({
   viewer?: Pick<ChangeSummaryPerson, "name" | "photo">;
   name: string;
   photo?: string | null;
-  organization?: string;
   namespaceSlug?: string;
   webBase?: string;
   impact: RemovalImpact;
@@ -200,6 +199,7 @@ export function MemberEffects({
   return (
     <ConfirmDialog
       open
+      className={styles.removalDialog}
       layout="impact"
       width={waiting ? "question" : "reading"}
       presentation={phone ? "sheet" : "dialog"}

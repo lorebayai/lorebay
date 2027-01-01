@@ -961,7 +961,7 @@ export function MembersClient({
               refusalCode: previewResult.code,
               refusal: previewResult.detail,
             },
-            confirm: async () => ({ refusal: "" }),
+            confirm: () => Promise.resolve({ refusal: "" }),
           },
         });
         return;

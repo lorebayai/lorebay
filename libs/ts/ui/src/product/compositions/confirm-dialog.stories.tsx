@@ -3,7 +3,7 @@ import { refundEntries } from "../story-data/work-examples";
 import { larkDeparture } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import {
   ConfirmDialog,
   type ConfirmDialogProps,

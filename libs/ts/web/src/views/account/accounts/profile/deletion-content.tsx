@@ -216,7 +216,7 @@ export function deletionImpact(
     ),
     unassigned: unassigned.reduce((sum, group) => sum + group.count, 0),
     unassignedRows: unassigned.map((group) => ({
-      id: `${group.namespace}:${group.spaceId}`,
+      id: `${group.namespace ?? ""}:${group.spaceId ?? ""}`,
       label: group.spaceName ?? "",
       href: departureHref(webBase, group.namespace, group.spaceSlug),
     })),

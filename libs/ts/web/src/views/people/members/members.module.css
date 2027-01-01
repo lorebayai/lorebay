@@ -113,6 +113,12 @@
   --side-panel-width: var(--side-panel-member-width);
 }
 
+:global(body):has(.removalDialog) .recordPanel:not(:has(.removalDialog)),
+:global(body):has(.removalDialog)
+  [data-slot="drawer-backdrop"]:has(+ .recordPanel:not(:has(.removalDialog))) {
+  opacity: 0;
+}
+
 .recordPanel .pane {
   border: 0;
   background: none;

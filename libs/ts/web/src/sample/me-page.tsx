@@ -36,7 +36,6 @@ import {
   deletionSample,
   offeredZone,
   onlyOwnerOf,
-  ownerProfile,
   pendingEmail,
   profileAccount,
   profileExportHref,
@@ -277,7 +276,6 @@ export function ProfileStory({
     initial !== "delete-recent" && initial !== "delete-failed";
   const [scenario, setScenario] = useState(initial);
   const [account, setAccount] = useState(() => {
-    if (initial === "only-owner") return ownerProfile;
     if (initial === "worst-case") return worstProfile;
     if (initial === "zone-updated")
       return { ...profileAccount, zone: offeredZone };

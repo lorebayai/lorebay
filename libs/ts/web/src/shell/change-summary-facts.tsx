@@ -240,7 +240,7 @@ export function buildImpactSummaryModel(
     agents.map((agent) => ({
       id: `agent:${agent.namespace ?? ""}:${agent.id}`,
       label: agent.name,
-      agent,
+      agent: { name: agent.name, harness: agent.harness, tone: agent.tone },
       href: basedRouteHref(webBase, "agent", { name: agent.id }),
     })),
   );

@@ -2229,8 +2229,14 @@ export function OrgMembersStory({
                 }),
               );
       const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
+      const signedInRemovalAdmin =
+        id === "elena" &&
+        actorId === id &&
+        (state === "many-effects" || state === "removal-standard");
       const sampleRole =
-        state === "role-saved" && id === "priya" ? "Admin" : role;
+        signedInRemovalAdmin || (state === "role-saved" && id === "priya")
+          ? "Admin"
+          : role;
       const coreRoleId =
         (override ?? sampleRole) === "Admin" ? "admin" : "member";
       return [

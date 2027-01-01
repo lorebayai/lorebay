@@ -204,7 +204,9 @@ export function DeletionStepUpView({
             <Input
               dir={confirmation.inputMode === "email" ? "ltr" : "auto"}
               value={typed}
-              onValueChange={(typed) => setDraft({ ...draft, typed })}
+              onValueChange={(typed) => {
+                setDraft({ ...draft, typed });
+              }}
               inputMode={confirmation.inputMode}
               required
               autoComplete="off"

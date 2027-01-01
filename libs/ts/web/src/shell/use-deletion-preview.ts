@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { DeletionPreviewRead } from "../../server/account-deletion";
+import type { DeletionPreviewRead } from "../views/account/accounts/profile/model";
 
 export function useDeletionPreview(
   viewerId: string,

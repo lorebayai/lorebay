@@ -65,10 +65,10 @@ const departureTitles = [
 ] as const;
 
 export const departureTasks = Array.from({ length: 30 }, (_, index) => ({
-  id: `departure-task-${index + 1}`,
+  id: `departure-task-${String(index + 1)}`,
   space_id: "crew-launch",
   space_slug: "crew-launch",
-  key: `T-${index + 1}`,
+  key: `T-${String(index + 1)}`,
   title: departureTitles[index % departureTitles.length] ?? departureTitles[0],
 }));
 
@@ -207,14 +207,12 @@ export function sampleOperation(
                 ? manyEffects
                 : state === "removal-standard"
                   ? {
-                      agents: manyAgents
-                        .slice(0, 1)
-                        .map((agent) => ({
-                          agent,
-                          tasks: 2,
-                          plannedTasks: 1,
-                          canceledTasks: departureTasks.slice(0, 2),
-                        })),
+                      agents: manyAgents.slice(0, 1).map((agent) => ({
+                        agent,
+                        tasks: 2,
+                        plannedTasks: 1,
+                        canceledTasks: departureTasks.slice(0, 2),
+                      })),
                       spaceOwners: fullDeparture.spaceOwners
                         .slice(1, 2)
                         .map((space) => ({

@@ -69,6 +69,7 @@
 
 .content[data-layout="impact"] {
   --impact-inline-padding: var(--confirm-dialog-impact-padding);
+  --field-required-marker: "";
 
   max-block-size: calc(100dvh - var(--confirm-dialog-impact-padding));
   gap: var(--space-sm);
@@ -78,6 +79,16 @@
   --impact-inline-padding: var(--confirm-dialog-impact-sheet-padding);
 
   max-block-size: calc(100dvh - var(--confirm-dialog-impact-sheet-padding));
+}
+
+.content[data-layout="impact"] > .details {
+  margin-inline: calc(-1 * var(--impact-inline-padding));
+  padding-inline: var(--impact-inline-padding);
+}
+
+.content[data-layout="impact"] .input[data-slot] {
+  min-block-size: var(--confirm-dialog-sheet-action-height);
+  font: var(--type-body-md);
 }
 
 .title[data-slot] {
