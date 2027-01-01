@@ -33,8 +33,9 @@ check marked **Not checked**. When you have a connected AI tool and no agent is
 pursuing the goal yet, the **Next step** card shows **Copy prompt** to hand the
 goal to your agent; otherwise it shows **Connect your tool**.
 
-![Goal page showing status, checks with findings and Check this, and the
-Confirm row](../../images/use/goals-page.png)
+![Goal page for a new goal with no agent yet, showing the prompt card to give
+the goal to an agent and checks marked Not checked
+yet](../../images/use/goals-page.png)
 
 ## Ask your agent
 
