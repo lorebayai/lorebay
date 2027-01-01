@@ -584,6 +584,7 @@ pub use knowledge_not_me::*;
 mod knowledge_rebase;
 mod knowledge_rules;
 mod live;
+mod metrics;
 mod notification_reads;
 pub(crate) mod pagination;
 mod people;

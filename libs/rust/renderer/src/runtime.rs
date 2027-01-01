@@ -50,8 +50,17 @@ pub(crate) enum JobError {
 
 /// Why a rendition's answer ended before its trailer.
 #[derive(Debug, Error)]
-#[error("rendition cut: {0}")]
-pub(crate) struct RenditionCut(String);
+#[error("rendition cut: {message}")]
+pub(crate) struct RenditionCut {
+    kind: CutKind,
+    message: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CutKind {
+    Deadline,
+    Other,
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct CallBudget {
@@ -102,12 +111,12 @@ impl CallBudget {
             return Err(JobError::ShuttingDown);
         }
         if Instant::now() >= self.deadline {
-            return Err(cut(PAST_DEADLINE).into());
+            return Err(RenditionCut::past_deadline().into());
         }
         tokio::select! {
             biased;
             () = self.shutdown.cancelled() => Err(JobError::ShuttingDown),
-            () = sleep_until(self.deadline) => Err(cut(PAST_DEADLINE).into()),
+            () = sleep_until(self.deadline) => Err(RenditionCut::past_deadline().into()),
             output = future => Ok(output),
         }
     }
@@ -115,7 +124,21 @@ impl CallBudget {
 
 impl RenditionCut {
     pub(crate) fn new(reason: impl Into<String>) -> Self {
-        Self(reason.into())
+        Self {
+            kind: CutKind::Other,
+            message: reason.into(),
+        }
+    }
+
+    pub(crate) fn past_deadline() -> Self {
+        Self {
+            kind: CutKind::Deadline,
+            message: PAST_DEADLINE.to_owned(),
+        }
+    }
+
+    pub(crate) fn timed_out(&self) -> bool {
+        self.kind == CutKind::Deadline
     }
 }
 

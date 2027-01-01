@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::str;
+use std::time::Instant;
 
 use lopdf::content::{Content, Operation};
 use lopdf::{
@@ -14,6 +15,7 @@ use typed_builder::TypedBuilder;
 
 use self::line_moves::end_moved_lines;
 use super::AgentFileError;
+use super::metrics::workflow_metrics;
 use crate::text_safety::find_first_secret;
 use crate::{FileSettings, messages};
 
@@ -275,7 +277,22 @@ fn secret_place(text: &str, places: Option<&[u64]>, secret_start: usize) -> Plac
 
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
 pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8], files: &FileSettings) -> ScanOutcome {
+    let started = Instant::now();
     let kind = classify_file_kind(file_name);
+    let outcome = scan_and_extract_inner(kind, bytes, files);
+    let elapsed = started.elapsed();
+    let verdict = match outcome.verdict {
+        Verdict::CannotScan(_) => "cannot_scan",
+        Verdict::Clean => "clean",
+        Verdict::Secret(_) => "secret",
+    };
+    let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    workflow_metrics().file_scan(verdict, elapsed);
+    tracing::info!(kind, outcome = verdict, duration_ms, "file scan finished");
+    outcome
+}
+
+fn scan_and_extract_inner(kind: &str, bytes: &[u8], files: &FileSettings) -> ScanOutcome {
     if kind == "pdf" {
         return scan_pdf(bytes, files);
     }
