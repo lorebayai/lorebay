@@ -361,28 +361,7 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
         .await?
         .error_for_status()?;
     let leave = format!("/v1/namespaces/team/people/{ren_id}");
-    let preview = server
-        .internal(Method::DELETE, &leave, "127.0.0.1")
-        .bearer_auth(ren_token)
-        .json(&json!({"confirm": false}))
-        .send()
-        .await?;
-    let confirmation = assert_problem(
-        preview,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await["confirmation"]
-        .as_str()
-        .context("leave confirmation")?
-        .to_owned();
-    server
-        .internal(Method::DELETE, &leave, "127.0.0.1")
-        .bearer_auth(ren_token)
-        .json(&json!({"confirm": true, "confirmation": confirmation}))
-        .send()
-        .await?
-        .error_for_status()?;
+    leave_org_confirmed(&server, ren_token, &leave).await?;
     let inbox = "/v1/namespaces/team/inbox?kind=people_and_spaces";
     let page = wait_for_inbox_update(&server, &alice_token, inbox, |item| {
         item["kind"] == "org" && item["record_key"] == "G-1"
@@ -400,6 +379,32 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
     let code = item["id"].as_str().context("update code")?;
     assert_goal_inbox_record(&server, &alice_token, code, "G-1").await?;
     server.stop().await;
+    Ok(())
+}
+
+async fn leave_org_confirmed(server: &Server, token: &str, path: &str) -> Result<()> {
+    let preview = server
+        .internal(Method::DELETE, path, "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({"confirm": false}))
+        .send()
+        .await?;
+    let confirmation = assert_problem(
+        preview,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await["confirmation"]
+        .as_str()
+        .context("leave confirmation")?
+        .to_owned();
+    server
+        .internal(Method::DELETE, path, "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({"confirm": true, "confirmation": confirmation}))
+        .send()
+        .await?
+        .error_for_status()?;
     Ok(())
 }
 
