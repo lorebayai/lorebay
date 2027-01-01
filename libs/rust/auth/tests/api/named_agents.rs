@@ -29,8 +29,8 @@ use lorebay_core::{
     VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope, add_person,
     agent_work_reason, approve_request_in_namespace, change_person, change_space,
     create_knowledge_entry, create_space_as_owner, end_agent_work, get_space_join_prompt,
-    join_space_in, list_waiting_requests, read_space, remove_agent, rotate_space_join_code,
-    rule_knowledge, submit_person_request,
+    join_space_in, list_waiting_requests, read_space, rotate_space_join_code, rule_knowledge,
+    submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
