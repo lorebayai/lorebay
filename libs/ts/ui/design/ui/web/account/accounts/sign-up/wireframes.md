@@ -109,6 +109,17 @@ in when signed out). An expired or used link leaves the address out. Send a
 new link opens Sign up or Forgot password; an expired email change link opens
 Profile (through Sign in when signed out).
 
+Where the account store can inspect a recovery link without using it, both
+the Confirm page and Set a new password name the account ("For <email>.")
+above the button or password field, and link that description to the password
+field so screen readers announce it on focus. When the browser is signed in to
+another account, a second line adds "Confirming switches this browser to this
+account." on Confirm and "Saving switches this browser to this account." on Set
+a new password. A link that has ended, was used, or was replaced shows "This
+link has ended" before anything is typed, with a centered underlined "Back to
+sign in" link. If the account store cannot inspect the link without using it,
+the page names no account and behaves as before.
+
 Where the account store runs recovery, its link opens Set a new password
 itself. Opening it uses nothing: Save password checks both fields, then uses
 the link. A password the account store refuses empties both fields, and the
@@ -127,6 +138,14 @@ Stories in Storybook
 
 - Confirm the link
 - Confirm the link on a phone
+- Confirm the recovery link for an account
+- Confirm the recovery link for an account on a phone
+- Confirm the recovery link switching account
+- Confirm the recovery link switching account on a phone
+- Set a new password for an account
+- Set a new password for an account on a phone
+- Set a new password switching account
+- Set a new password switching account on a phone
 - Confirm an email change
 - Confirm the other address
 - Expired link

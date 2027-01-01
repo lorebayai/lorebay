@@ -10,6 +10,7 @@ import {
   createSession,
   createRecoveryLink,
   getAppearance,
+  getRecoveryLinkState,
   resendConfirmation,
 } from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
@@ -200,6 +201,12 @@ export type RecoveryAnswer =
     }
   | { kind: "password_saved"; changes?: CookieChanges };
 
+/** What a recovery link does without using it up. `accountId` must match `WebSession.read`'s `userId`. */
+export type RecoveryLinkState =
+  | { kind: "live"; email: string; accountId?: string }
+  | { kind: "ended" }
+  | { kind: "not_known" };
+
 /** The account's second step, its remaining backup codes and unmet namespace rules. */
 export interface SecondStepState {
   onSince: Date | null;
@@ -293,6 +300,14 @@ export interface WebAuth {
   recover(form: RecoveryForm): Promise<RecoveryAnswer>;
   /** Gives the reference a confirmed recovery link left in this session, or null without one. */
   readRecoveryReference(cookies: SessionCookies): Promise<string | null>;
+  /**
+   * Reads what a recovery link does without consuming it.
+   * Optional: a host without this method leaves the page as today (`not_known`).
+   * `accountId` must be the exact `userId` returned by `WebSession.read`.
+   * Adapters supporting a second step or running without the `profile` surface must include `accountId`.
+   * Never log `code` or `email`, and keep both out of URLs and error messages.
+   */
+  readRecoveryLink?(code: string): Promise<RecoveryLinkState>;
   /**
    * Records a pass the account store holds, and says what the second step's page draws: `next` when no code is
    * needed, `setup` when the session may set up the authenticator, else `code`. It never refuses with
@@ -639,6 +654,20 @@ export const ossAuth: WebAuth = {
   },
   readRecoveryReference: (cookies) =>
     Promise.resolve(cookies[recoveryCookie]?.trim() || null),
+  async readRecoveryLink(code) {
+    try {
+      const answer = await call(
+        getRecoveryLinkState,
+        { code },
+        { token: null },
+      );
+      return answer.state === "live"
+        ? { kind: "live", email: answer.email, accountId: answer.account_id }
+        : { kind: "ended" };
+    } catch {
+      return { kind: "not_known" };
+    }
+  },
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,

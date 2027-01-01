@@ -38,6 +38,7 @@ use crate::me::{self, namespaces};
         agents::approve,
         agents::decline,
         recovery_links::create,
+        recovery_links::state,
         email_changes::confirm,
         confirmation_links::create,
         sessions::create,
