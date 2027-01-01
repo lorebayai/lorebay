@@ -48,8 +48,6 @@
     "checkingLabel": "Checking what this changes",
     "previewFailedSentence": "We couldn’t check what this changes.",
     "tryAgain": "Try again",
-    "requests": "{count, plural, one {# open request} other {# open requests}}",
-    "privateSpaceCount": "{count, plural, one {# private space} other {# private spaces}}",
     "stays": "Past work stays. Sign-ins and tokens end."
   },
   "memberRoster": {

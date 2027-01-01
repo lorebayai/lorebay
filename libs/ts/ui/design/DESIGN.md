@@ -1937,9 +1937,11 @@ here.
   the full name in the accessible label, with ellipsis when it does not fit.
   Who takes over shows up to three 52px faces with a name beside a lone face
   and below each face in a group. The selected face has a ring and its list
-  opens underneath. Use one edge-to-edge `warning-subtle` band for new
-  private access, with a lock beside the heading and a person and space per
-  row. The gray line says what stays and which access ends.
+  opens underneath. Show each remaining person's list under Others. Use one
+  edge-to-edge `warning-subtle` band for new private access, with a lock beside
+  the heading, an aligned person column, and the space as the link. The gray
+  line says what stays and which access ends. It stays above the answers when
+  the list scrolls at normal text size.
   On a phone the 20px-corner sheet opens lists in place. The confirmation
   field, refusal notice and answers stay in sight above the scroll edge at
   normal text sizes. At large text sizes or narrow widths, figures and faces
@@ -3623,6 +3625,8 @@ components:
   impact-summary-label: {size: 1rem}
   impact-summary-phone-label: {size: 0.9375rem}
   impact-summary-face: {size: 52px}
+  impact-summary-face-column: {width: 88px}
+  impact-summary-access-name: {width: 7rem}
   impact-summary-line: {height: 3px}
   impact-summary-row: {height: 36px, size: 1rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}

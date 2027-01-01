@@ -7,8 +7,8 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, SpaceOwnersPreview,
-    SpacePassingGoalPreview, TenantKind, read_namespace,
+    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, PrivateSpaceOwnersPreview,
+    SpaceOwnersPreview, SpacePassingGoalPreview, TenantKind, read_namespace,
 };
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
@@ -365,13 +365,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
             .map(|space| space_owners_preview(space, slugs)),
     );
     if let Some(private) = departure.private_space_owners {
-        items.push(record(
-            "private_space_owners",
-            [
-                ("spaces", json!(private.spaces)),
-                ("yours", json!(private.yours)),
-            ],
-        ));
+        items.push(private_space_owners_preview(private));
     }
     if cli_sign_ins > 0 {
         items.push(record(
@@ -384,6 +378,23 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
         items.push(refusal.preview_item());
     }
     items
+}
+
+fn private_space_owners_preview(private: PrivateSpaceOwnersPreview) -> PreviewItem {
+    let mut fields = BTreeMap::from([
+        ("kind".into(), json!("private_space_owners")),
+        ("spaces".into(), json!(private.spaces)),
+        ("yours".into(), json!(private.yours)),
+    ]);
+    for (name, count) in [
+        ("access_for_you", private.access_for_you),
+        ("access_for_others", private.access_for_others),
+    ] {
+        if count > 0 {
+            fields.insert(name.to_owned(), json!(count));
+        }
+    }
+    PreviewItem::Record(fields)
 }
 
 fn request_preview_items(

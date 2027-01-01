@@ -120,6 +120,8 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   thirdAnswer?: ReactNode;
   /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
   notice?: ReactNode;
+  /** Keeps the line about what stays in view when the impact list scrolls. */
+  effectsNote?: ReactNode;
   children?: ReactNode;
   confirmLabel?: ReactNode;
   primaryAction?: ReactNode;
@@ -501,6 +503,7 @@ function ConfirmDialogBody(
     notice,
     children,
     consequences,
+    effectsNote,
     secondaryAction,
     thirdAnswer,
     primaryAction,
@@ -910,6 +913,9 @@ function ConfirmDialogBody(
           <span>{resolvedDetailsLabel}</span>
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
+      )}
+      {effectsNote != null && (
+        <p className={styles.effectsNote}>{effectsNote}</p>
       )}
       {pinConfirmation && confirmationField}
       {notice != null && (

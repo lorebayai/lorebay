@@ -187,6 +187,8 @@ export const personRemovalPreviewItem = z.discriminatedUnion("kind", [
     kind: z.literal("private_space_owners"),
     spaces: count,
     yours: count,
+    access_for_you: count.optional(),
+    access_for_others: count.optional(),
   }),
   z.object({
     kind: z.literal("credentials"),

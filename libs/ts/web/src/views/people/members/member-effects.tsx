@@ -85,15 +85,41 @@ function* recipientItems(
       {
         id: `requests:${request.id}`,
         kind: "requests",
+        count: request.count ?? 1,
         spaceId: request.spaceId,
-        label: t("web.people.memberEffects.requests", {
-          count: request.count ?? 1,
-        }),
+        label: t("web.changeSummary.openRequests"),
         spaceName: peopleText(t, request.name),
         href: departureHref(webBase, namespace, request.spaceSlug),
       },
     ];
   }
+}
+
+function privateDepartureNotes(
+  t: Translate,
+  format: ReturnType<typeof useFormats>,
+  impact: RemovalImpact,
+  showViewer: boolean,
+) {
+  const privateOwners = impact.privateSpaceOwners;
+  const yours = privateOwners?.yours ?? 0;
+  const notes = [
+    ["yours", showViewer ? 0 : yours],
+    ["spaces", Math.max(0, (privateOwners?.spaces ?? 0) - yours)],
+    ["goals", impact.privateGoals?.goals ?? 0],
+    ["requests", impact.privateRequests?.requests ?? 0],
+  ] as const;
+  return notes.flatMap(([kind, count]) =>
+    count > 0
+      ? [
+          {
+            id: `private-${kind}`,
+            label: t("web.changeSummary.privateHandoff", { kind }),
+            detail: format.number(count),
+          },
+        ]
+      : [],
+  );
 }
 
 export function MemberEffects({
@@ -140,10 +166,9 @@ export function MemberEffects({
       {
         id: "private-spaces",
         kind: "private_spaces",
-        label: t("web.people.memberEffects.privateSpaceCount", {
+        label: t("web.changeSummary.privateSpace", {
           count: privateYours,
         }),
-        gainsAccess: true,
       },
     ]);
   }
@@ -167,6 +192,7 @@ export function MemberEffects({
   const unassigned = (impact.requests ?? []).filter(
     ({ recipient }) => recipient === null,
   );
+  const unassignedPrivate = impact.privateRequests?.unassigned ?? 0;
   const model = buildImpactSummaryModel(t, format, {
     webBase,
     agents,
@@ -181,15 +207,38 @@ export function MemberEffects({
       ...row,
       namespace: namespaceSlug,
     })),
+    unassignedPrivate,
     unassigned:
-      (impact.privateRequests?.unassigned ?? 0) +
+      unassignedPrivate +
       unassigned.reduce((sum, row) => sum + (row.count ?? 1), 0),
     unassignedRows: unassigned.map((row) => ({
       id: row.id,
-      label: row.name,
+      label: peopleText(t, row.name),
+      count: row.count,
       href: departureHref(webBase, namespaceSlug, row.spaceSlug),
     })),
   });
+  const privateAccess = [
+    ["you", impact.privateSpaceOwners?.accessForYou ?? 0],
+    ["others", impact.privateSpaceOwners?.accessForOthers ?? 0],
+  ] as const;
+  const access = [
+    ...(model.access ?? []),
+    ...privateAccess.flatMap(([who, count]) =>
+      count > 0
+        ? [
+            {
+              id: `private-access:${who}`,
+              label:
+                who === "you"
+                  ? t("ui.shared.impactSummary.you")
+                  : t("web.changeSummary.otherOwners"),
+              detail: t("web.changeSummary.privateSpace", { count }),
+            },
+          ]
+        : [],
+    ),
+  ];
   const pending = outcome?.kind === "pending";
   const hostLines = impact.hostLines ?? [];
   const showNotice =
@@ -215,6 +264,7 @@ export function MemberEffects({
           ? t("web.people.memberEffects.usersFileDetail", { name: firstName })
           : impact.refusal
       }
+      effectsNote={waiting ? undefined : t("web.people.memberEffects.stays")}
       notice={
         showNotice ? (
           <div className={styles.removalAnswer}>
@@ -251,12 +301,16 @@ export function MemberEffects({
       }}
     >
       {!waiting && (
-        <>
-          <ImpactSummary {...model} />
-          <p className={styles.impactStays}>
-            {t("web.people.memberEffects.stays")}
-          </p>
-        </>
+        <ImpactSummary
+          {...model}
+          access={access}
+          takeoverNotes={privateDepartureNotes(
+            t,
+            format,
+            impact,
+            Boolean(viewer),
+          )}
+        />
       )}
     </ConfirmDialog>
   );

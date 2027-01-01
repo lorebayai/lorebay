@@ -22,6 +22,10 @@ function compareStrings(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function workIds(work: readonly { id: string }[] = []) {
+  return work.map(({ id }) => id).sort(compareStrings);
+}
+
 function itemOrderKey(item: RemovalItem): string {
   switch (item.kind) {
     case "agent":
@@ -51,6 +55,10 @@ function projectedItem(item: RemovalItem) {
         planned_tasks_returned: item.planned_tasks_returned,
         requests_withdrawn: item.requests_withdrawn,
         goals_released: item.goals_released,
+        canceled_tasks: workIds(item.canceled_tasks),
+        returned_tasks: workIds(item.returned_tasks),
+        released_goals: workIds(item.released_goals),
+        withdrawn_requests: workIds(item.withdrawn_requests),
       };
     case "private_tasks":
       return {
@@ -66,6 +74,7 @@ function projectedItem(item: RemovalItem) {
         kind: item.kind,
         space_id: item.space_id,
         count: item.count,
+        requests: workIds(item.requests),
       };
     case "requests":
       return {
@@ -262,7 +271,12 @@ export function removalImpactFromPreview(
           : {}),
       });
     } else if (item.kind === "private_space_owners") {
-      privateSpaceOwners = { spaces: item.spaces, yours: item.yours };
+      privateSpaceOwners = {
+        spaces: item.spaces,
+        yours: item.yours,
+        accessForYou: item.access_for_you,
+        accessForOthers: item.access_for_others,
+      };
     } else if (item.kind === "credentials") {
       if (item.cli_sign_ins > 0) cliSignIns = item.cli_sign_ins;
       if (item.tokens) tokens = item.tokens;

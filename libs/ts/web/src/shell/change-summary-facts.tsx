@@ -8,7 +8,7 @@ import type {
   ImpactSummaryProps,
 } from "@lorebay/ui/change-summary";
 import type { NamedDepartureWork } from "../api/accounts";
-import { basedRouteHref } from "./route-navigation";
+import { basedRouteHref, namespacedHref } from "./route-navigation";
 import { personFirstName } from "@lorebay/ui/person-initials";
 
 type ImpactAgent = ChangeWork & {
@@ -53,14 +53,12 @@ function namedImpactRows(
   namespace: string | undefined,
   kind: "task" | "goal" | "request",
   items: readonly NamedDepartureWork[] = [],
-  detail?: string,
 ): ImpactRow[] {
   return items
     .filter((item) => item.title)
     .map((item) => ({
       id: `${kind}:${item.id}`,
       label: item.title,
-      detail,
       href: departureHref(webBase, namespace, item.space_slug, {
         kind,
         key: item.key,
@@ -68,61 +66,129 @@ function namedImpactRows(
     }));
 }
 
-function withPrivateImpact(
-  t: Translate,
-  format: Formats,
-  rows: readonly ImpactRow[],
-  count: number,
-) {
-  return count > 0 && rows.length > 0
-    ? [
-        ...rows,
-        {
-          id: "private",
-          label: t("web.changeSummary.inPrivateSpaces"),
-          detail: format.number(count),
-        },
-      ]
-    : rows;
-}
-
 function takeoverImpact(
   t: Translate,
+  format: Formats,
   recipients: readonly ChangeSummaryRecipient[],
 ) {
-  const takeovers = recipients.map(({ person, items }) => ({
-    ...person,
-    rows: items.map((item) => ({
-      id: item.id,
-      label: item.label,
-      href: item.href,
-      detail:
-        item.kind === "goal" || item.kind === "space"
-          ? t("web.changeSummary.impactTag", { kind: item.kind })
-          : undefined,
-    })),
-  }));
+  const takeovers = recipients.map(({ person, items }) => {
+    const requests = items.filter(({ kind }) => kind === "requests");
+    const rows: ImpactRow[] = items
+      .filter(({ kind }) => kind !== "requests")
+      .map((item) => ({
+        id: item.id,
+        label: item.label,
+        href: item.href,
+        detail:
+          item.kind === "goal" || item.kind === "space"
+            ? t("web.changeSummary.impactTag", { kind: item.kind })
+            : undefined,
+      }));
+    if (requests.length > 0) {
+      rows.push({
+        id: "open-requests",
+        label: t("web.changeSummary.openRequests"),
+        detail: format.number(
+          requests.reduce((count, item) => count + (item.count ?? 1), 0),
+        ),
+        href: requests.length === 1 ? requests[0]?.href : undefined,
+      });
+    }
+    return { ...person, rows };
+  });
   const firstNames = recipients.map(({ person }) =>
     personFirstName(person.name),
   );
   const access = recipients.flatMap(({ person, items }) =>
     items
       .filter((item) => item.gainsAccess)
-      .map((item) => ({
-        id: `${person.id}:${item.id}`,
-        label:
-          firstNames.filter((name) => name === personFirstName(person.name))
-            .length > 1
-            ? person.name
-            : personFirstName(person.name),
-        detail:
-          item.kind === "private_spaces"
-            ? t("web.changeSummary.aPrivateSpace")
-            : item.label,
-        href: item.href,
-      })),
+      .map((item) => {
+        const firstName = personFirstName(person.name);
+        return {
+          id: `${person.id}:${item.id}`,
+          label: person.isYou
+            ? t("ui.shared.impactSummary.you")
+            : firstNames.filter((name) => name === firstName).length > 1
+              ? person.name
+              : firstName,
+          detail:
+            item.kind === "private_spaces"
+              ? t("web.changeSummary.privateSpace", { count: item.count ?? 1 })
+              : item.label,
+          detailHref: item.href,
+        };
+      }),
   );
   return { takeovers, access };
+}
+
+type DepartureFigure = {
+  id: FigureKind;
+  count: number;
+  rows?: readonly ImpactRow[];
+  privateCount?: number;
+  unnamedCount?: number;
+};
+
+function figureRows(
+  t: Translate,
+  format: Formats,
+  main: DepartureFigure,
+  folded: readonly DepartureFigure[],
+): ImpactFigure {
+  const rows = [...(main.rows ?? [])];
+  const summaryRows: ImpactRow[] = [];
+  const privateCount = main.privateCount ?? 0;
+  if (privateCount > 0) {
+    summaryRows.push({
+      id: `${main.id}:private`,
+      label: t("web.changeSummary.inPrivateSpaces"),
+      detail: format.number(privateCount),
+    });
+  }
+  for (const extra of folded) {
+    const tag = t("web.changeSummary.impactTag", { kind: extra.id });
+    for (const row of extra.rows ?? []) {
+      rows.push({
+        ...row,
+        detail:
+          typeof row.detail === "string"
+            ? format.list([row.detail, tag], "dot")
+            : tag,
+      });
+    }
+    if (extra.privateCount) {
+      summaryRows.push({
+        id: `${extra.id}:private`,
+        label: t("web.changeSummary.inPrivateSpaces"),
+        detail: format.list([format.number(extra.privateCount), tag], "dot"),
+      });
+    }
+    if (extra.unnamedCount) {
+      summaryRows.push({
+        id: `${extra.id}:count`,
+        label: t("web.changeSummary.impactLabel", {
+          kind: extra.id,
+          count: extra.unnamedCount,
+        }),
+        detail: format.number(extra.unnamedCount),
+      });
+    }
+  }
+  return {
+    id: main.id,
+    count: main.count,
+    label: t("web.changeSummary.impactLabel", {
+      kind: main.id,
+      count: main.count,
+    }),
+    tone:
+      main.id === "needsAgent" || main.id === "needsPerson"
+        ? "muted"
+        : undefined,
+    rows,
+    summaryRows,
+  };
 }
 
 export function buildImpactSummaryModel(
@@ -137,6 +203,7 @@ export function buildImpactSummaryModel(
     spaces,
     personalAgents = 0,
     unassigned = 0,
+    unassignedPrivate = 0,
     unassignedRows = [],
   }: {
     webBase: string;
@@ -147,121 +214,117 @@ export function buildImpactSummaryModel(
     spaces?: { count: number; rows: readonly ImpactRow[] };
     personalAgents?: number;
     unassigned?: number;
-    unassignedRows?: readonly ImpactRow[];
+    unassignedPrivate?: number;
+    unassignedRows?: readonly (ImpactRow & { count?: number })[];
   },
 ): ImpactSummaryProps {
   const total = sumChangeWork([...agents, privateWork]);
-  const withdrawnCount =
-    total.requestsWithdrawn +
-    withdrawals.reduce((sum, item) => sum + item.count, 0);
-  const withdrawn = t("web.changeSummary.impactTag", { kind: "withdrawn" });
-  const needsAgent = t("web.changeSummary.impactTag", { kind: "needsAgent" });
-  const needsPerson = t("web.changeSummary.impactTag", { kind: "needsPerson" });
-  const figures: ImpactFigure[] = [];
-  const add = (
-    kind: FigureKind,
-    count: number,
-    rows: readonly ImpactRow[] = [],
-  ) => {
-    if (count <= 0) return;
-    figures.push({
-      id: kind,
-      count,
-      label: t("web.changeSummary.impactLabel", { kind, count }),
-      tone:
-        kind === "needsAgent" || kind === "needsPerson" ? "muted" : undefined,
-      rows,
-    });
-  };
-  const requestRows = [...agents, ...withdrawals].flatMap((entry) =>
-    namedImpactRows(
-      webBase,
-      entry.namespace,
-      "request",
-      "id" in entry ? entry.withdrawnRequests : entry.requests,
-      withdrawn,
+  const requestRows = [
+    ...agents.flatMap((agent) =>
+      namedImpactRows(
+        webBase,
+        agent.namespace,
+        "request",
+        agent.withdrawnRequests,
+      ),
     ),
-  );
-  const agentRows = agents.flatMap((agent) => [
-    ...namedImpactRows(
-      webBase,
-      agent.namespace,
-      "task",
-      agent.returnedTasks,
-      needsAgent,
+    ...withdrawals.flatMap((group) =>
+      namedImpactRows(webBase, group.namespace, "request", group.requests),
     ),
-    ...namedImpactRows(
-      webBase,
-      agent.namespace,
-      "goal",
-      agent.releasedGoals,
-      needsAgent,
-    ),
+  ];
+  const returnedRows = agents.flatMap((agent) => [
+    ...namedImpactRows(webBase, agent.namespace, "task", agent.returnedTasks),
+    ...namedImpactRows(webBase, agent.namespace, "goal", agent.releasedGoals),
   ]);
   const privateAgents =
     (privateWork.plannedTasksReturned ?? 0) + (privateWork.goalsReleased ?? 0);
   const needsAgentCount = total.plannedTasksReturned + total.goalsReleased;
-  const firstCount =
-    Number(Boolean(spaces?.count)) +
-    Number(total.tasksCanceled > 0) +
-    Number(agents.length + personalAgents > 0);
-  const agentFits = firstCount < 3;
-  const personFits = firstCount + Number(agentFits && needsAgentCount > 0) < 3;
-  if (spaces) add("spaces", spaces.count, spaces.rows);
-  add(
-    "tasks",
-    total.tasksCanceled,
-    withPrivateImpact(
-      t,
-      format,
-      [
-        ...agents.flatMap((agent) =>
-          namedImpactRows(
-            webBase,
-            agent.namespace,
-            "task",
-            agent.canceledTasks,
-          ),
-        ),
-        ...(!agentFits ? agentRows : []),
-        ...(!personFits
-          ? unassignedRows.map((row) => ({ ...row, detail: needsPerson }))
-          : []),
-        ...requestRows,
-      ],
-      (privateWork.tasksCanceled ?? 0) +
-        (privateWork.requestsWithdrawn ?? 0) +
-        (!agentFits ? privateAgents : 0),
+  const withdrawnCount =
+    total.requestsWithdrawn +
+    withdrawals.reduce((sum, group) => sum + group.count, 0);
+  const privateWithdrawn = privateWork.requestsWithdrawn ?? 0;
+  const withdrawn: DepartureFigure = {
+    id: "withdrawn",
+    count: withdrawnCount,
+    rows: requestRows,
+    privateCount: privateWithdrawn,
+    unnamedCount: Math.max(
+      0,
+      withdrawnCount - privateWithdrawn - requestRows.length,
     ),
-  );
-  add(
-    "agents",
-    agents.length + personalAgents,
-    agents.map((agent) => ({
-      id: `agent:${agent.namespace ?? ""}:${agent.id}`,
-      label: agent.name,
-      agent: { name: agent.name, harness: agent.harness, tone: agent.tone },
-      href: basedRouteHref(webBase, "agent", { name: agent.id }),
-    })),
-  );
-  if (total.tasksCanceled === 0)
-    add(
-      "withdrawn",
-      withdrawnCount,
-      withPrivateImpact(
-        t,
-        format,
-        requestRows,
-        privateWork.requestsWithdrawn ?? 0,
+  };
+  const losses: DepartureFigure[] = [
+    { id: "spaces", count: spaces?.count ?? 0, rows: spaces?.rows },
+    total.tasksCanceled > 0
+      ? {
+          id: "tasks",
+          count: total.tasksCanceled,
+          rows: agents.flatMap((agent) =>
+            namedImpactRows(
+              webBase,
+              agent.namespace,
+              "task",
+              agent.canceledTasks,
+            ),
+          ),
+          privateCount: privateWork.tasksCanceled,
+        }
+      : withdrawn,
+    {
+      id: "agents",
+      count: agents.length + personalAgents,
+      rows: agents.map((agent) => {
+        const href =
+          agent.namespace &&
+          basedRouteHref(webBase, "agent", { name: agent.id });
+        return {
+          id: `agent:${agent.id}`,
+          label: agent.name,
+          agent: { name: agent.name, harness: agent.harness, tone: agent.tone },
+          href: href
+            ? namespacedHref(webBase, href, agent.namespace)
+            : undefined,
+        };
+      }),
+    },
+    {
+      id: "needsAgent",
+      count: needsAgentCount,
+      rows: returnedRows,
+      privateCount: privateAgents,
+      unnamedCount: Math.max(
+        0,
+        needsAgentCount - privateAgents - returnedRows.length,
       ),
-    );
-  add(
-    "needsAgent",
-    needsAgentCount,
-    withPrivateImpact(t, format, agentRows, privateAgents),
+    },
+    {
+      id: "needsPerson",
+      count: unassigned,
+      rows: unassignedRows.map((row) => ({
+        ...row,
+        detail: format.number(row.count ?? 1),
+      })),
+      privateCount: unassignedPrivate,
+      unnamedCount: Math.max(
+        0,
+        unassigned -
+          unassignedPrivate -
+          unassignedRows.reduce((sum, row) => sum + (row.count ?? 1), 0),
+      ),
+    },
+  ];
+  const present = losses.filter(({ count }) => count > 0);
+  const shown = present.slice(0, 3);
+  const overflow = present.slice(3);
+  // Without a canceled or withdrawn figure, the last visible figure holds overflow.
+  const expanded =
+    shown.find(({ id }) => id === "tasks" || id === "withdrawn") ??
+    shown.at(-1);
+  if (total.tasksCanceled > 0 && withdrawn.count > 0) overflow.push(withdrawn);
+  const figures = shown.map((figure) =>
+    figureRows(t, format, figure, figure === expanded ? overflow : []),
   );
-  add("needsPerson", unassigned, unassignedRows);
-  return { figures, ...takeoverImpact(t, recipients) };
+  return { figures, ...takeoverImpact(t, format, recipients) };
 }
 
 export type ChangeWork = {

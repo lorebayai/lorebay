@@ -689,7 +689,7 @@
     "delete": {
       "stepUpTitle": "Delete your account?",
       "title": "Delete your account?",
-      "terminalNamed": "Your terminal {name} asks",
+      "terminalNamed": "Your terminal <terminal>{name}</terminal> asks",
       "terminalUnnamed": "Your terminal asks",
       "impactStays": "Past work stays. Profile, sign-ins and tokens end.",
       "exportFirst": "Export your spaces first",
@@ -701,11 +701,14 @@
       "deleteOrganization": "Delete organization",
       "ownerFirst": "First, give {organization} a new owner",
       "ownerFirstDetail": "You are its only owner. After that you can delete your account.",
+      "organizationFirst": "First, delete {organization}",
+      "organizationFirstDetail": "Only you are in it. After that you can delete your account.",
       "settleFirst": "{count, plural, =2 {First, settle these two} other {First, settle these #}}",
       "settleDetail": "Then you can delete your account.",
       "needsOwner": "needs an owner",
       "onlyMember": "only you are in it",
       "refreshFailed": "Couldn’t check whether these are settled.",
+      "previewFailed": "We couldn’t check what this changes.",
       "inspectAction": "See details…",
       "close": "Close",
       "mismatch": "That doesn’t match your email.",
@@ -718,8 +721,7 @@
       "deleting": "Deleting your account…",
       "continueToSignIn": "Continue to sign in",
       "confirm": "Delete account",
-      "cancel": "Cancel",
-      "passingRequests": "{count, plural, one {# open request} other {# open requests}}"
+      "cancel": "Cancel"
     }
   },
   "notifications": {

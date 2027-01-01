@@ -114,7 +114,12 @@ export interface RemovalImpact {
     gainsAccess?: boolean;
     gainingOwnerIds?: readonly string[];
   }[];
-  privateSpaceOwners?: { spaces: number; yours: number };
+  privateSpaceOwners?: {
+    spaces: number;
+    yours: number;
+    accessForYou?: number;
+    accessForOthers?: number;
+  };
   hostLines?: readonly string[];
   /** The server's words when its own rule already holds the removal back. */
   refusal?: string;

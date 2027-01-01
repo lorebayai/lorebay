@@ -87,8 +87,20 @@ export function sampleUsernameError(username: string) {
 export function deletionSample(
   account: ProfileAccount,
   freshSignInRequired: boolean,
-  size?: "small" | "large" | "empty" | "large-counts",
+  size?:
+    | "small"
+    | "large"
+    | "empty"
+    | "large-counts"
+    | "overflow"
+    | "private-withdrawals",
 ): DeleteAccount {
+  if (size === "overflow" || size === "private-withdrawals") {
+    return deletionConflictSample(
+      deletionSample(account, freshSignInRequired, "large"),
+      size,
+    );
+  }
   if (size === "empty" || size === "large-counts") {
     const sample = deletionSample(account, freshSignInRequired, "large");
     const empty = size === "empty";
@@ -229,6 +241,45 @@ export function deletionSample(
                 }),
       },
     ],
+  };
+}
+
+function deletionConflictSample(
+  sample: DeleteAccount,
+  kind: "overflow" | "private-withdrawals",
+): DeleteAccount {
+  if (kind === "overflow") {
+    return {
+      ...sample,
+      organizations: sample.organizations.map((org) => ({
+        ...org,
+        agents: org.agents.slice(0, 1).map((agent) => ({
+          ...agent,
+          tasksCanceled: 0,
+          canceledTasks: [],
+          plannedTasksReturned: 1,
+          returnedTasks: agent.canceledTasks?.slice(0, 1),
+          requests: 1,
+        })),
+      })),
+    };
+  }
+  return {
+    ...sample,
+    personal: undefined,
+    organizations: sample.organizations.map((org) => ({
+      ...org,
+      agents: [],
+      spaceOwners: undefined,
+      passingGoals: undefined,
+      privateWork: {
+        tasksCanceled: 1,
+        requestsWithdrawn: 5,
+        plannedTasksReturned: 0,
+        goalsReleased: 0,
+        spaces: 1,
+      },
+    })),
   };
 }
 

@@ -79,8 +79,16 @@
   --impact-inline-padding: var(--confirm-dialog-impact-sheet-padding);
 
   max-block-size: calc(100dvh - var(--confirm-dialog-impact-sheet-padding));
+  gap: var(--space-xs);
   overflow-y: auto;
   container: confirmation-impact / inline-size;
+}
+
+.effectsNote {
+  flex: none;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 /* When text leaves little room, the sheet scrolls as one surface. */
@@ -920,7 +928,7 @@
   background: var(--color-surface-raised);
 }
 
-.content[data-changes]
+.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
   > :is(.details, .detailsView):is([data-fade-before], [data-fade-after]) {
   mask-image: linear-gradient(
     to bottom,
@@ -931,11 +939,13 @@
   );
 }
 
-.content[data-changes] > :is(.details, .detailsView)[data-fade-before] {
+.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
+  > :is(.details, .detailsView)[data-fade-before] {
   --fade-before: var(--space-lg);
 }
 
-.content[data-changes] > :is(.details, .detailsView)[data-fade-after] {
+.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
+  > :is(.details, .detailsView)[data-fade-after] {
   --fade-after: var(--space-lg);
 }
 

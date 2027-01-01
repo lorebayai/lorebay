@@ -7,13 +7,26 @@
   list-style: none;
 }
 
+.organizations {
+  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  row-gap: 0;
+}
+
 .organization {
-  display: flex;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
   padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.organization + .organization {
   border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.deleteOrganization[data-slot] {
+  color: var(--color-danger);
 }
 
 .organization p,
@@ -22,9 +35,4 @@
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.stays {
-  padding-block-start: var(--space-sm);
-  border-block-start: 1px solid var(--color-outline-subtle);
 }

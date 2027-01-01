@@ -10,6 +10,7 @@ import {
   deletionRefusalSample,
   deletionSample,
   profileAccount,
+  profileExportHref,
   profileZones,
   worstProfile,
 } from "../../../../sample/profile";
@@ -569,6 +570,34 @@ export const DeletionLargeCounts: Story = {
   args: { initial: "delete-recent-large", deletionSize: "large-counts" },
 };
 
+export const DeletionOverflow: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete an account with work that needs a new agent",
+  args: { initial: "delete-recent-large", deletionSize: "overflow" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /1 Request withdrawn/u }),
+    );
+    await expect(
+      page.getByText("Needs an agent", { exact: true }),
+    ).toBeVisible();
+  },
+};
+
+export const DeletionPrivateWithdrawals: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete an account with unnamed private withdrawals",
+  args: { initial: "delete-recent-large", deletionSize: "private-withdrawals" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /1 Task canceled/u }),
+    );
+    await expect(page.getByText(/5.*Withdrawn/u)).toBeVisible();
+  },
+};
+
 export const DeletionWorking: Story = {
   ...DeletionTyped,
   name: "Account deletion in progress",
@@ -588,9 +617,11 @@ export const DeletionWorking: Story = {
 function DeletionReturnStory({
   start,
   fail,
+  keepSolo,
 }: {
   start: number;
   fail?: boolean;
+  keepSolo?: boolean;
 }) {
   const compact = useMedia(settingsCompactViewport);
   const [remaining, setRemaining] = useState(start);
@@ -603,7 +634,9 @@ function DeletionReturnStory({
     if (fail) setReadFailed(true);
     else setRemaining((count) => Math.max(0, count - 1));
   }, [fail]);
-  const [one] = useState(() => deletionRefusalSample.orgs.slice(0, 1));
+  const [one] = useState(() =>
+    deletionRefusalSample.orgs.slice(keepSolo ? 1 : 0, keepSolo ? 2 : 1),
+  );
   const orgs =
     remaining === 2
       ? deletionRefusalSample.orgs
@@ -634,6 +667,7 @@ function DeletionReturnStory({
       webBase={sampleBases.web}
       state="ready"
       account={profileAccount}
+      exportHref={profileExportHref()}
       timeZones={profileZones}
       onDismissZoneOffer={() => {}}
       onSaveField={() => {}}
@@ -669,6 +703,31 @@ export const DeletionOneBlocker: Story = {
         name: /First, give .*Rowanfield.* a new owner/u,
       }),
     ).toBeVisible();
+  },
+};
+
+export const DeletionSoloBlocker: Story = {
+  ...OnlyOwner,
+  name: "Account deletion, only organization member remains",
+  render: () => <DeletionReturnStory start={2} keepSolo />,
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await page.findByRole("heading", { name: "First, settle these two" });
+    returnToDeletion(canvasElement);
+    const studio = deletionRefusalSample.orgs[1];
+    await expect(
+      await page.findByRole("heading", {
+        name: /First, delete .*Elena’s studio/u,
+      }),
+    ).toBeVisible();
+    const organization = page.getByRole("link", {
+      name: "Delete organization",
+    });
+    await expect(organization).toHaveAttribute(
+      "href",
+      `${sampleBases.web}/${studio.slug}/settings`,
+    );
+    await expect(organization).toHaveAttribute("target", "_blank");
   },
 };
 

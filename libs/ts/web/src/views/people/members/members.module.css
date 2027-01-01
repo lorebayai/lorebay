@@ -513,10 +513,3 @@
   margin-inline-start: calc(-1 * var(--space-sm));
   color: var(--color-on-surface);
 }
-.impactStays {
-  margin: 0;
-  padding-block-start: var(--space-sm);
-  border-block-start: 1px solid var(--color-outline-subtle);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}

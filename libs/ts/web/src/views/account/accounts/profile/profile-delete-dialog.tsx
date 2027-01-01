@@ -80,6 +80,7 @@ export function ProfileDeleteDialog({
       title={waiting?.title ?? t("web.account.profile.delete.title")}
       face={action && <ImpactFace {...account} />}
       description={waiting?.detail}
+      effectsNote={action && t("web.account.profile.delete.impactStays")}
       primaryAction={waiting?.primaryAction}
       notice={
         error || deletion?.lines?.length ? (
@@ -130,9 +131,6 @@ export function ProfileDeleteDialog({
               viewerId: account.id,
             })}
           />
-          <p className={styles.stays}>
-            {t("web.account.profile.delete.impactStays")}
-          </p>
         </>
       )}
     </ConfirmDialog>

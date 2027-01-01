@@ -23,6 +23,7 @@ export type ImpactRow = {
   label: string;
   detail?: ReactNode;
   href?: string;
+  detailHref?: string;
   agent?: Pick<
     AgentMarkProps,
     "name" | "letter" | "tone" | "harness" | "provenance"
@@ -35,6 +36,7 @@ export type ImpactFigure = {
   label: string;
   tone?: "muted";
   rows?: readonly ImpactRow[];
+  summaryRows?: readonly ImpactRow[];
 };
 
 export type ImpactTakeover = ChangeSummaryPerson & {
@@ -44,6 +46,7 @@ export type ImpactTakeover = ChangeSummaryPerson & {
 export type ImpactSummaryProps = {
   figures: readonly ImpactFigure[];
   takeovers?: readonly ImpactTakeover[];
+  takeoverNotes?: readonly ImpactRow[];
   access?: readonly ImpactRow[];
   figureAside?: (openFigure: string | undefined) => ReactNode;
 };
@@ -82,54 +85,33 @@ function FigureValue({
 function ImpactRows({
   rows,
   total,
-  id,
   heading,
+  summaryRows = [],
+  access,
 }: {
   rows: readonly ImpactRow[];
   total?: number;
-  id?: string;
   heading?: ReactNode;
+  summaryRows?: readonly ImpactRow[];
+  access?: boolean;
 }) {
   const t = useTranslations();
   const [all, setAll] = useState(false);
-  if (rows.length === 0) return null;
+  const revealed = all ? rows : rows.slice(0, initialRows);
   return (
-    <div id={id} className={styles.list}>
+    <div className={styles.list} data-access={access || undefined}>
       {heading && <p className={styles.listTitle}>{heading}</p>}
-      <ul>
-        {(all ? rows : rows.slice(0, initialRows)).map((row, index) => (
-          <li
-            key={row.id}
-            tabIndex={all && index === initialRows ? -1 : undefined}
-            ref={all && index === initialRows ? focusRevealed : undefined}
-          >
-            {row.agent && (
-              <AgentMark
-                {...row.agent}
-                badge="corner"
-                size="compact"
-                hideName
-                nested
-              />
-            )}
-            {row.href ? (
-              <a
-                href={row.href}
-                title={row.label}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <bdi>{row.label}</bdi>
-              </a>
-            ) : (
-              <span title={row.label}>
-                <bdi>{row.label}</bdi>
-              </span>
-            )}
-            {row.detail && <span className={styles.detail}>{row.detail}</span>}
-          </li>
-        ))}
-      </ul>
+      {revealed.length > 0 && (
+        <ul>
+          {revealed.map((row, index) => (
+            <ImpactListRow
+              key={row.id}
+              row={row}
+              newlyShown={all && index === initialRows}
+            />
+          ))}
+        </ul>
+      )}
       {!all && rows.length > initialRows && (
         <Button
           variant="ghost"
@@ -138,12 +120,74 @@ function ImpactRows({
             setAll(true);
           }}
         >
-          {total !== undefined && total === rows.length
+          {total !== undefined
             ? t("ui.shared.impactSummary.showAllCount", { count: total })
             : t("ui.shared.impactSummary.showAll")}
         </Button>
       )}
+      {summaryRows.length > 0 && (
+        <ul>
+          {summaryRows.map((row) => (
+            <ImpactListRow key={row.id} row={row} summary />
+          ))}
+        </ul>
+      )}
     </div>
+  );
+}
+
+function ImpactListRow({
+  row,
+  newlyShown,
+  summary,
+}: {
+  row: ImpactRow;
+  newlyShown?: boolean;
+  summary?: boolean;
+}) {
+  return (
+    <li
+      data-summary={summary || undefined}
+      tabIndex={newlyShown ? -1 : undefined}
+      ref={newlyShown ? focusRevealed : undefined}
+    >
+      {row.agent && (
+        <AgentMark
+          {...row.agent}
+          badge="corner"
+          size="compact"
+          hideName
+          nested
+        />
+      )}
+      {row.href ? (
+        <a
+          href={row.href}
+          title={row.label}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <bdi>{row.label}</bdi>
+        </a>
+      ) : (
+        <span title={row.label}>
+          <bdi>{row.label}</bdi>
+        </span>
+      )}
+      {row.detailHref ? (
+        <a
+          className={styles.detail}
+          href={row.detailHref}
+          title={typeof row.detail === "string" ? row.detail : undefined}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <bdi>{row.detail}</bdi>
+        </a>
+      ) : (
+        row.detail && <span className={styles.detail}>{row.detail}</span>
+      )}
+    </li>
   );
 }
 
@@ -156,11 +200,15 @@ function ImpactPeople({
   open,
   toggle,
   panelId,
+  notes,
+  stacked,
 }: {
   people: readonly ImpactTakeover[];
   open?: string;
   toggle: (id: string) => void;
   panelId: string;
+  notes: readonly ImpactRow[];
+  stacked: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -191,37 +239,56 @@ function ImpactPeople({
       >
         <span className={styles.personContent}>
           <ImpactFace {...person} />
-          <span title={person.name}>
-            <bdi>
+          <span className={styles.personWords}>
+            <bdi className={styles.personName} title={person.name}>
               {person.isYou ? t("ui.shared.impactSummary.you") : shortName}
             </bdi>
+            {person.organization && <small>{person.organization}</small>}
           </span>
-          {person.organization && <small>{person.organization}</small>}
         </span>
       </Button>
     );
   };
+  const renderTakeover = (person: ImpactTakeover) => (
+    <ImpactRows
+      key={person.id}
+      rows={person.rows}
+      heading={t("ui.shared.impactSummary.goesTo", {
+        name: `\u2068${person.name}\u2069`,
+      })}
+    />
+  );
   return (
     <section className={styles.people}>
-      <Button
-        variant="ghost"
-        className={styles.textButton}
-        aria-expanded={current != null || open === "others"}
-        aria-controls={panelId}
-        onClick={() => {
-          const first = people[0];
-          if (first)
-            toggle(current?.id ?? (open === "others" ? "others" : first.id));
-        }}
-      >
-        <span className={styles.actionText}>
+      {people.length > 0 ? (
+        <Button
+          variant="ghost"
+          className={styles.textButton}
+          aria-expanded={current != null || open === "others"}
+          aria-controls={panelId}
+          onClick={() => {
+            const first = people[0];
+            if (first)
+              toggle(current?.id ?? (open === "others" ? "others" : first.id));
+          }}
+        >
+          <span className={styles.actionText}>
+            {t("ui.shared.impactSummary.whoTakesOver")}
+            <Icon
+              icon={current || open === "others" ? ChevronUp : ChevronDown}
+            />
+          </span>
+        </Button>
+      ) : (
+        <h3 className={styles.listTitle}>
           {t("ui.shared.impactSummary.whoTakesOver")}
-          <Icon icon={current || open === "others" ? ChevronUp : ChevronDown} />
-        </span>
-      </Button>
+        </h3>
+      )}
       <div
         className={styles.faces}
         data-single={people.length === 1 || undefined}
+        data-stack={stacked || undefined}
+        hidden={people.length === 0}
       >
         {visiblePeople.map(renderPerson)}
         {others.length > 0 && (
@@ -241,30 +308,18 @@ function ImpactPeople({
               <span className={styles.more}>
                 +{format.number(others.length)}
               </span>
-              <span>{t("ui.shared.impactSummary.others")}</span>
+              <span className={styles.personName}>
+                {t("ui.shared.impactSummary.others")}
+              </span>
             </span>
           </Button>
         )}
       </div>
       <div id={panelId}>
-        {open === "others" && (
-          <div className={styles.faces}>{others.map(renderPerson)}</div>
-        )}
-        {current && (
-          <>
-            {others.some((person) => person.id === current.id) && (
-              <div className={styles.faces}>{others.map(renderPerson)}</div>
-            )}
-            <ImpactRows
-              key={current.id}
-              rows={current.rows}
-              heading={t("ui.shared.impactSummary.goesTo", {
-                name: `\u2068${current.name}\u2069`,
-              })}
-            />
-          </>
-        )}
+        {open === "others" && others.map(renderTakeover)}
+        {current && renderTakeover(current)}
       </div>
+      {notes.length > 0 && <ImpactRows rows={notes} />}
     </section>
   );
 }
@@ -272,6 +327,7 @@ function ImpactPeople({
 export function ImpactSummary({
   figures,
   takeovers = [],
+  takeoverNotes = [],
   access = [],
   figureAside,
 }: ImpactSummaryProps) {
@@ -285,15 +341,22 @@ export function ImpactSummary({
     .filter(({ count }) => count > 0)
     .slice(0, initialRows);
   const current = displayed.find((figure) => figure.id === open);
+  const stacked = displayed.some(({ count }) => count >= 1000);
+  const aside = figureAside?.(current?.id);
+  if (
+    !displayed.length &&
+    !takeovers.length &&
+    !takeoverNotes.length &&
+    !access.length &&
+    !aside
+  )
+    return null;
   return (
     <div className={styles.summary}>
       {displayed.length > 0 && (
-        <div
-          className={styles.figures}
-          data-stack={displayed.some(({ count }) => count >= 1000) || undefined}
-        >
+        <div className={styles.figures} data-stack={stacked || undefined}>
           {displayed.map((figure) =>
-            figure.rows?.length ? (
+            figure.rows?.length || figure.summaryRows?.length ? (
               <Button
                 key={figure.id}
                 className={styles.figure}
@@ -324,21 +387,24 @@ export function ImpactSummary({
         </div>
       )}
       <div id={`${id}-figure`} hidden={!current}>
-        {current?.rows && (
+        {current && (
           <ImpactRows
             key={current.id}
-            rows={current.rows}
+            rows={current.rows ?? []}
             total={current.count}
+            summaryRows={current.summaryRows}
           />
         )}
       </div>
-      {figureAside?.(current?.id)}
-      {takeovers.length > 0 && (
+      {aside}
+      {(takeovers.length > 0 || takeoverNotes.length > 0) && (
         <ImpactPeople
           people={takeovers}
           open={open}
           toggle={toggle}
           panelId={`${id}-people`}
+          notes={takeoverNotes}
+          stacked={stacked}
         />
       )}
       {access.length > 0 && (
@@ -347,7 +413,7 @@ export function ImpactSummary({
             <Icon icon={LockOpen} />
             {t("ui.shared.impactSummary.canNowRead")}
           </h3>
-          <ImpactRows rows={access} />
+          <ImpactRows rows={access} access />
         </section>
       )}
     </div>

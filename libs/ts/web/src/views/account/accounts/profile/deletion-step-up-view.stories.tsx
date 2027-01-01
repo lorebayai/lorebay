@@ -20,7 +20,13 @@ function DeletionStory({
 }: {
   size?: Parameters<typeof deletionSample>[2];
   terminal?: "named" | "unnamed" | "long";
-  state?: "preview" | "mismatch" | "refusal" | "interrupted" | "working";
+  state?:
+    | "preview"
+    | "mismatch"
+    | "refusal"
+    | "interrupted"
+    | "working"
+    | "read-failed";
 }) {
   const t = useTranslations();
   const [error, setError] = useState(
@@ -31,10 +37,12 @@ function DeletionStory({
         : undefined,
   );
   const [deleting, setDeleting] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const readFailed = state === "read-failed" && !retried;
   const account = size === "large-counts" ? worstProfile : profileAccount;
   return (
     <DeletionStepUpView
-      deletion={deletionSample(account, false, size)}
+      deletion={readFailed ? undefined : deletionSample(account, false, size)}
       account={account}
       deleting={deleting}
       terminalName={
@@ -46,7 +54,14 @@ function DeletionStory({
       }
       webBase={sampleBases.web}
       exportHref={profileExportHref()}
-      error={error}
+      error={readFailed ? t("web.account.profile.delete.previewFailed") : error}
+      onRetry={
+        readFailed
+          ? () => {
+              setRetried(true);
+            }
+          : undefined
+      }
       deletionRefusal={
         state === "refusal" ? deletionRefusalSample.sentence : undefined
       }
@@ -72,6 +87,10 @@ export const DeleteFromCli: Story = {
   name: "Delete your account from the CLI",
   args: { state: "preview", size: "large" },
   tags: ["rtl"],
+};
+export const DeleteFromCliReadFailed: Story = {
+  name: "CLI deletion, preview could not be read",
+  args: { state: "read-failed", size: "large" },
 };
 export const DeleteFromCliEmpty: Story = {
   name: "Delete from the CLI with no losses",

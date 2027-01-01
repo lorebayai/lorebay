@@ -51,16 +51,21 @@ export function AccountDeletionStepUpClient({
     initialDeletion: preview.deletion,
     submittingRef,
   });
+  const haveBlockers = Boolean(preview.deletionRefusalOrgs?.length);
+  const error = deletionReadFailed
+    ? t(
+        haveBlockers
+          ? "web.account.profile.delete.refreshFailed"
+          : "web.account.profile.delete.previewFailed",
+      )
+    : deleteError;
   return (
     <DeletionStepUpView
       {...preview}
       account={account}
       terminalName={terminalName}
-      error={
-        deletionReadFailed
-          ? t("web.account.profile.delete.refreshFailed")
-          : deleteError
-      }
+      error={error}
+      onRetry={deletionReadFailed && !haveBlockers ? refresh : undefined}
       deleting={deleting}
       webBase={webBase}
       exportHref={exportHref}

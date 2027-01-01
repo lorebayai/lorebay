@@ -34,7 +34,10 @@ function organizationAction(
     basedRouteHref(webBase, route, params) ?? routePath(route, params);
   return (
     <Button
-      size={primary ? "answer" : "sm"}
+      className={
+        !primary && org.only_member ? styles.deleteOrganization : undefined
+      }
+      size={primary ? "answer" : "md"}
       variant={primary ? "primary" : "secondary"}
       render={<a href={href} target="_blank" rel="noopener noreferrer" />}
     >
@@ -54,26 +57,29 @@ export function deletionWaiting(
   webBase: string,
 ) {
   const only = orgs.length === 1 ? orgs[0] : undefined;
-  if (only && !only.only_member) {
+  if (only) {
     return {
-      title: t("web.account.profile.delete.ownerFirst", {
-        organization: `\u2068${only.name}\u2069`,
-      }),
-      detail: t("web.account.profile.delete.ownerFirstDetail"),
+      title: t(
+        only.only_member
+          ? "web.account.profile.delete.organizationFirst"
+          : "web.account.profile.delete.ownerFirst",
+        { organization: `\u2068${only.name}\u2069` },
+      ),
+      detail: t(
+        only.only_member
+          ? "web.account.profile.delete.organizationFirstDetail"
+          : "web.account.profile.delete.ownerFirstDetail",
+      ),
       primaryAction: organizationAction(t, only, webBase, true),
       rows: undefined,
     };
   }
   if (orgs.length > 0) {
     return {
-      title:
-        orgs.length > 1
-          ? t("web.account.profile.delete.settleFirst", { count: orgs.length })
-          : t("web.account.profile.delete.title"),
-      detail:
-        orgs.length > 1
-          ? t("web.account.profile.delete.settleDetail")
-          : refusal,
+      title: t("web.account.profile.delete.settleFirst", {
+        count: orgs.length,
+      }),
+      detail: t("web.account.profile.delete.settleDetail"),
       rows: (
         <ul className={styles.organizations}>
           {orgs.map((org) => (
@@ -160,11 +166,11 @@ function* deletionRecipients(
         {
           id: `${org.id}:requests:${group.spaceId ?? "outside"}`,
           kind: "requests",
+          count: group.count,
           spaceId: group.spaceId ?? undefined,
-          label: t("web.account.profile.delete.passingRequests", {
-            count: group.count,
-          }),
+          label: t("web.changeSummary.openRequests"),
           spaceName: group.spaceName ?? undefined,
+          href: departureHref(webBase, org.slug, group.spaceSlug),
         },
       ];
     }
@@ -191,7 +197,7 @@ export function deletionImpact(
   const unassigned = organizations.flatMap((org) =>
     (org.passingRequests ?? [])
       .filter(({ recipient }) => !recipient)
-      .map((group) => ({ ...group, namespace: org.slug })),
+      .map((group) => ({ ...group, orgId: org.id, namespace: org.slug })),
   );
   const model = buildImpactSummaryModel(t, format, {
     webBase,
@@ -216,8 +222,9 @@ export function deletionImpact(
     ),
     unassigned: unassigned.reduce((sum, group) => sum + group.count, 0),
     unassignedRows: unassigned.map((group) => ({
-      id: `${group.namespace ?? ""}:${group.spaceId ?? ""}`,
-      label: group.spaceName ?? "",
+      id: `${group.orgId}:${group.spaceId ?? "outside"}`,
+      label: group.spaceName ?? t("web.changeSummary.openRequests"),
+      count: group.count,
       href: departureHref(webBase, group.namespace, group.spaceSlug),
     })),
     personalAgents: personal?.agents,

@@ -114,15 +114,23 @@
   }
 }
 .terminal {
-  display: block;
+  display: flex;
+  gap: var(--space-3xs);
+  align-items: baseline;
   justify-self: start;
   min-inline-size: 0;
   max-inline-size: 100%;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 600;
+  text-align: start;
+}
+
+.terminal bdi {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--type-body-sm);
-  text-align: start;
 }
 
 .question {

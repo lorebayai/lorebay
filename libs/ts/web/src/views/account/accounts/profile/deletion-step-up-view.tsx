@@ -7,6 +7,7 @@ import { Button } from "@lorebay/ui/button";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { useEffect, useId, useRef, useState } from "react";
 import { basedRouteHref } from "../../../../shell/route-navigation";
@@ -57,6 +58,7 @@ export function DeletionStepUpView({
   cancelHref,
   account,
   terminalName,
+  onRetry,
   onDelete,
 }: {
   deletion?: DeleteAccount;
@@ -69,6 +71,7 @@ export function DeletionStepUpView({
   cancelHref?: string;
   account?: Pick<ProfileAccount, "id" | "name" | "photo">;
   terminalName?: string;
+  onRetry?: () => void;
   onDelete: (deletion: DeleteAccount, typed: string) => void;
 }) {
   const t = useTranslations();
@@ -91,14 +94,18 @@ export function DeletionStepUpView({
   const { typed } = draft;
   const formId = useId();
   const titleRef = useRef<HTMLSpanElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const previousTitle = useRef<string | undefined>(undefined);
   const waiting = deletionRefusal
     ? deletionWaiting(t, deletionRefusal, deletionRefusalOrgs ?? [], webBase)
     : undefined;
   const title = waiting?.title ?? t("web.account.profile.delete.stepUpTitle");
   useEffect(() => {
-    if (previousTitle.current && previousTitle.current !== title)
+    if (previousTitle.current === undefined) {
+      inputRef.current?.focus({ preventScroll: true });
+    } else if (previousTitle.current !== title) {
       titleRef.current?.focus({ preventScroll: true });
+    }
     previousTitle.current = title;
   }, [title]);
   const action = waiting ? undefined : deletion;
@@ -120,17 +127,18 @@ export function DeletionStepUpView({
         </span>
       }
       trust={
-        <span className={styles.terminal} title={terminalName}>
+        <span className={styles.terminal}>
           {terminalName
-            ? t("web.account.profile.delete.terminalNamed", {
-                name: `\u2068${terminalName}\u2069`,
+            ? t.rich("web.account.profile.delete.terminalNamed", {
+                name: terminalName,
+                terminal: (name) => <bdi title={terminalName}>{name}</bdi>,
               })
             : t("web.account.profile.delete.terminalUnnamed")}
         </span>
       }
       description={waiting?.detail}
       className={styles.page}
-      width="reading"
+      width={waiting || onRetry ? "question" : "reading"}
       variant="leading"
       titleSize="section"
       status={false}
@@ -138,7 +146,7 @@ export function DeletionStepUpView({
         <div className={styles.actions}>
           <Button
             variant="secondary"
-            size="lg"
+            size={waiting ? "answer" : "lg"}
             disabled={deleting}
             render={<a href={resolvedCancel} />}
           >
@@ -184,12 +192,14 @@ export function DeletionStepUpView({
                 viewerId: account?.id ?? action.accountId,
               })}
             />
-            <p className={impactStyles.stays}>
-              {t("web.account.profile.delete.impactStays")}
-            </p>
           </>
         )}
       </div>
+      {action && (
+        <p className={impactStyles.stays}>
+          {t("web.account.profile.delete.impactStays")}
+        </p>
+      )}
       {action && confirmation && (
         <form
           id={formId}
@@ -202,6 +212,7 @@ export function DeletionStepUpView({
           <Field>
             <FieldLabel>{confirmation.confirmationLabel}</FieldLabel>
             <Input
+              ref={inputRef}
               dir={confirmation.inputMode === "email" ? "ltr" : "auto"}
               value={typed}
               onValueChange={(typed) => {
@@ -218,11 +229,17 @@ export function DeletionStepUpView({
       {deletion?.lines?.map((line, index) => (
         <p key={index}>{line}</p>
       ))}
-      {error && (
-        <Notice role="alert" tone="danger">
-          {error}
-        </Notice>
-      )}
+      {error &&
+        (onRetry ? (
+          <OutcomeLine
+            outcome={{ kind: "failed", message: error }}
+            onRetry={onRetry}
+          />
+        ) : (
+          <Notice role="alert" tone="danger">
+            {error}
+          </Notice>
+        ))}
     </AccountFocused>
   );
 }

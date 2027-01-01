@@ -501,6 +501,10 @@ pub struct SpaceOwnersPreview {
 pub struct PrivateSpaceOwnersPreview {
     pub spaces: u64,
     pub yours: u64,
+    #[builder(default = 0)]
+    pub access_for_you: u64,
+    #[builder(default = 0)]
+    pub access_for_others: u64,
 }
 
 #[derive(Debug, Default)]
@@ -1035,8 +1039,8 @@ fn render_space_owners(
         let Some(successors) = owners.remove(&space.id) else {
             continue;
         };
+        let is_private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
         if visible.contains(&space.id) {
-            let is_private = space.visibility.as_deref() == Some(SpaceVisibility::Private.as_str());
             let mut gaining_owner_ids: Vec<_> = if is_private {
                 successors
                     .iter()
@@ -1064,8 +1068,9 @@ fn render_space_owners(
                 gaining_owner_ids,
             });
         } else {
-            private.spaces += 1;
-            private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+            count_private_owners(&mut private, &successors, viewer, |id| {
+                is_private && !active_pairs.contains(&(space.id, id))
+            });
             pairs.extend(
                 successors
                     .iter()
@@ -1074,6 +1079,26 @@ fn render_space_owners(
         }
     }
     (named, (private.spaces > 0).then_some(private))
+}
+
+fn count_private_owners(
+    private: &mut PrivateSpaceOwnersPreview,
+    successors: &[&space_person::Model],
+    viewer: Uuid,
+    gains_access: impl Fn(Uuid) -> bool,
+) {
+    private.spaces += 1;
+    private.yours += u64::from(successors.iter().any(|person| person.id == viewer));
+    private.access_for_you += u64::from(
+        successors
+            .iter()
+            .any(|person| person.id == viewer && gains_access(person.id)),
+    );
+    private.access_for_others += u64::from(
+        successors
+            .iter()
+            .any(|person| person.id != viewer && gains_access(person.id)),
+    );
 }
 
 async fn departure_space_names(
