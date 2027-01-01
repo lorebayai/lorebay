@@ -109,12 +109,15 @@ export function ProfilePhotoEditor({
   );
   const [crop, setCrop] = useState<{ src: string; objectUrl: boolean }>();
   const [cropFrame, setCropFrame] = useState<ImageCropperFrame>();
-  const [cropError, setCropError] = useState<string>();
+  const [cropTooLarge, setCropTooLarge] = useState(false);
   const adjust = useRef<HTMLButtonElement>(null);
   const cropBody = useRef<HTMLDivElement>(null);
   const cropPreviouslyOpened = useRef(false);
   const saving = save?.state === "saving";
   const message = save?.state === "error" ? save.message : undefined;
+  const cropMessage = cropTooLarge
+    ? t("web.account.profile.photo.errorCropTooLarge", { limit: isolate(limit) })
+    : message;
 
   useEffect(() => {
     if (crop) cropBody.current?.focus();
@@ -132,22 +135,16 @@ export function ProfilePhotoEditor({
     cropPreviouslyOpened.current = true;
     const objectUrl = image instanceof File;
     setCropFrame(undefined);
-    setCropError(undefined);
+    setCropTooLarge(false);
     setCrop({ src: objectUrl ? URL.createObjectURL(image) : src, objectUrl });
   }
 
   function saveCrop(file: File) {
     if (file.size > maxSize) {
-      setCropError(
-        photoLabels.errors.tooLarge({
-          name: file.name,
-          size: formats.decimalSize(file.size),
-          limit,
-        }),
-      );
+      setCropTooLarge(true);
       return;
     }
-    setCropError(undefined);
+    setCropTooLarge(false);
     onSave(file);
   }
 
@@ -228,9 +225,9 @@ export function ProfilePhotoEditor({
               {t("web.account.profile.photo.saving")}
             </p>
           )}
-          {crop && (cropError || message) && (
+          {crop && cropMessage && (
             <Notice role="alert" tone="danger">
-              {cropError || message}
+              {cropMessage}
             </Notice>
           )}
         </DialogBody>

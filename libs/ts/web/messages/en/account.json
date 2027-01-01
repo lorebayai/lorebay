@@ -681,6 +681,7 @@
       "openingFile": "Opening {name}",
       "progress": "Photo upload",
       "errorTooLarge": "{name} is larger than {limit}.",
+      "errorCropTooLarge": "Cropped photo is larger than {limit}.",
       "errorNotImage": "{name} is not an image. Choose a PNG, JPEG or WebP.",
       "errorWrongType": "Choose a PNG, JPEG or WebP for {name}.",
       "errorUnreadable": "Couldn’t open {name}. Try another photo."
