@@ -6,7 +6,7 @@ use std::path::Path;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use axum::body::{Body, to_bytes};
@@ -37,7 +37,6 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::Message;
 use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
@@ -53,6 +52,7 @@ use lorebay_storage::{
 };
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
 use lorebay_testkit::fixture_password_hash;
+pub(super) use lorebay_testkit::{TestClock, verbatim};
 use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DeriveIden};
@@ -85,24 +85,6 @@ pub(super) fn moment_values(
 ) -> HashMap<Uuid, BTreeMap<Uuid, MessageValue>> {
     let value = |(event, names)| (event, values(names));
     facts.into_iter().map(value).collect()
-}
-
-pub(super) struct TestClock(Mutex<SystemTime>);
-
-impl TestClock {
-    pub fn new(now: DateTime<Utc>) -> Self {
-        Self(Mutex::new(now.into()))
-    }
-
-    pub fn set(&self, now: DateTime<Utc>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = now.into();
-    }
-}
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 pub(super) struct TestDatabase {
@@ -589,12 +571,6 @@ pub(super) fn take_hints(message: LiveMessage) -> Result<Vec<Hint>> {
         LiveMessage::Hints(hints) => Ok(hints),
         other => anyhow::bail!("expected scoped hints, got {other:?}"),
     }
-}
-
-/// Test fixture text that reads the same in every language.
-pub(crate) fn verbatim(text: impl Into<String>) -> Message {
-    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
-    Message::verbatim(text.into())
 }
 
 /// The text with its messages worded in English, so a test compares them as text.

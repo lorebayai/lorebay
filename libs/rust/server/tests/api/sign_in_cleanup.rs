@@ -26,16 +26,13 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::auth_boundary::{
-    CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PASSWORD, SESSION_DEVICE, credential_authorization,
-    credential_body, credential_request, credential_request_with_device, log_in, with_auth,
-    with_mounted_users,
+    CREDENTIAL_REDIRECT, PASSWORD, SESSION_DEVICE, credential_authorization, credential_body,
+    credential_request, credential_request_with_device, log_in, with_auth, with_mounted_users,
 };
 use crate::helpers::{
-    Fixture, Records, TestUsersFileAccountMap, recording_library, users_file_builder,
-    write_users_file,
+    Fixture, PKCE_VERIFIER, Records, TestUsersFileAccountMap, cli_credentials, recording_library,
+    users_file_builder, write_users_file,
 };
-
-use crate::helpers::cli_credentials;
 
 const DAY: Duration = Duration::from_secs(86_400);
 
@@ -378,7 +375,7 @@ pub(super) async fn exchange_code(auth: &AuthState, client: &str, code: &str) ->
                     "client_id": client,
                     "code": code,
                     "redirect_uri": CREDENTIAL_REDIRECT,
-                    "code_verifier": CREDENTIAL_VERIFIER
+                    "code_verifier": PKCE_VERIFIER
                 }),
                 None,
             ),
@@ -765,7 +762,7 @@ async fn assert_ended_grants_rejected_and_reason_kept(
             "client_id": client,
             "code": orig_code,
             "redirect_uri": CREDENTIAL_REDIRECT,
-            "code_verifier": CREDENTIAL_VERIFIER,
+            "code_verifier": PKCE_VERIFIER,
         }),
         json!({
             "grant_type": "refresh_token",

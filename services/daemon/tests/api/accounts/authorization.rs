@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::helpers::join_agent_in_namespace;
 use crate::helpers::{
-    ACCEPT_TYPES, ADMIN_PERMISSIONS, DEVICE_A, NEWEST_VERSION, PKCE_VERIFIER,
+    ACCEPT_TYPES, ADMIN_PERMISSIONS, DEVICE_A, NEWEST_VERSION, PKCE_CHALLENGE, PKCE_VERIFIER,
     REDIRECT_URI as TOKEN_REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER, api,
     assert_problem, create_password_session_for, create_password_session_ok, decode_claims,
     join_authorized_agent, list, mcp_call, oauth, password_session, request, request_body,
@@ -15,7 +15,6 @@ use crate::helpers::{
 };
 
 const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback?tenant=example";
-const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const STATE: &str = "state + /?&=%# unchanged";
 
 #[tokio::test]
@@ -544,7 +543,7 @@ async fn registered_request(server: &Server) -> Value {
 
 async fn authorization_request(client: &str, redirect: &str, server: &Server) -> Value {
     json!({"client_id": client, "redirect_uri": redirect, "response_type": "code",
-        "code_challenge": CHALLENGE, "code_challenge_method": "S256", "state": STATE,
+        "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256", "state": STATE,
         "resource": format!("http://{}{}", server.address, server.mcp_path().await)})
 }
 
