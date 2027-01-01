@@ -1,3 +1,5 @@
+#[cfg(feature = "postgres")]
+use crate::helpers::{Backend, backend};
 use anyhow::Result;
 use lorebay_database::{DatabaseOptions, HostMigrations, MigrateError, MigrationSet, migrate};
 #[cfg(feature = "postgres")]
@@ -11,6 +13,9 @@ use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaMana
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn migrate_refuses_replaced_postgres_column_and_preserves_data_and_history() -> Result<()> {
+    if backend() != Backend::Postgres {
+        return Ok(());
+    }
     let fixture = postgres().await?;
     let options = DatabaseOptions::from_url(fixture.url().into())?;
     let database = options.connect_for_migrations().await?;

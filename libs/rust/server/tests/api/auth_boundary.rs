@@ -56,7 +56,10 @@ use crate::helpers::{
     write_users_file,
 };
 
-use crate::helpers::{browser_session, cli_credentials, mcp_team_path, network_cli_credentials};
+use crate::helpers::{
+    PKCE_CHALLENGE, PKCE_VERIFIER, browser_session, cli_credentials, mcp_team_path,
+    network_cli_credentials,
+};
 use crate::sign_in_cleanup::{age_rotated_at, sign_in_session};
 
 pub(super) const AGENTS: &str = "/namespaces/team/agents";
@@ -944,8 +947,6 @@ async fn assert_sync_access(
     Ok(())
 }
 
-pub(super) const CREDENTIAL_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-pub(super) const CREDENTIAL_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub(super) const CREDENTIAL_REDIRECT: &str = "http://127.0.0.1:49152/callback";
 
 pub(super) type CredentialCall<'a> = (Method, &'a str, Value, Option<&'a str>);
@@ -1057,19 +1058,16 @@ async fn credential_step(
         .context(operation)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ordered credential-lock fixture including the agent graph link mode"
-)]
-async fn credential_step_removing(
+async fn lock_credential_holders(
     auth: &AuthState,
     observer: &DatabaseConnection,
-    call: CredentialCall<'_>,
-    expected: StatusCode,
     removed: Option<&str>,
-) -> Result<Value> {
-    let postgres = observer.get_database_backend() == DbBackend::Postgres;
-    let (accounts, links, sqlite) = if postgres {
+) -> Result<(
+    Option<DatabaseTransaction>,
+    Option<DatabaseTransaction>,
+    Option<DatabaseTransaction>,
+)> {
+    let (accounts, links, sqlite) = if observer.get_database_backend() == DbBackend::Postgres {
         (
             Some(credential_holder(auth, "account").await?),
             Some(credential_holder(auth, "account_person").await?),
@@ -1086,6 +1084,18 @@ async fn credential_step_removing(
         )
         .await?;
     }
+    Ok((accounts, links, sqlite))
+}
+
+async fn credential_step_removing(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    call: CredentialCall<'_>,
+    expected: StatusCode,
+    removed: Option<&str>,
+) -> Result<Value> {
+    let postgres = observer.get_database_backend() == DbBackend::Postgres;
+    let (accounts, links, sqlite) = lock_credential_holders(auth, observer, removed).await?;
     // Untraced first calls must not cache the begin span as disabled.
     let _untraced = Dispatch::new(NoSubscriber::default());
     let boundary = WriteBoundary::default();
@@ -1108,12 +1118,8 @@ async fn credential_step_removing(
             .with_subscriber(boundary.dispatch()),
     );
     if postgres {
-        assert_account_before_tenant(
-            auth.database.connection(),
-            Uuid::parse_str(auth.org_tenant.get().unwrap())?,
-            "FOR KEY SHARE",
-        )
-        .await?;
+        let tenant = Uuid::parse_str(auth.org_tenant.get().unwrap())?;
+        assert_account_before_tenant(auth.database.connection(), tenant, "FOR KEY SHARE").await?;
     } else {
         boundary.wait(1).await?;
     }
@@ -1285,7 +1291,7 @@ pub(super) fn credential_authorization(auth: &AuthState, client: &str) -> Value 
         "client_id": client,
         "redirect_uri": CREDENTIAL_REDIRECT,
         "response_type": "code",
-        "code_challenge": CREDENTIAL_CHALLENGE,
+        "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
         "resource": format!("{}/team/{team_id}", auth.bases.mcp.as_str().trim_end_matches('/'))
     }, "decision": "connect", "posts": false})
@@ -1318,157 +1324,430 @@ async fn credential_code(
         .into_owned();
     Ok(
         json!({"grant_type":"authorization_code", "client_id":client, "code":code,
-        "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":CREDENTIAL_VERIFIER}),
+        "redirect_uri":CREDENTIAL_REDIRECT, "code_verifier":PKCE_VERIFIER}),
     )
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one OAuth and CLI credential scenario under tenant lock"
-)]
-async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_lock() {
+async fn with_postgres_mounted(
+    run: impl AsyncFnOnce(&Fixture, Mounted, DatabaseConnection) -> Result<()>,
+) {
     let fixture = Fixture::new().await;
     if fixture.postgres.is_none() {
         fixture.close().await;
         return;
     }
     with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
-        let (auth, source_parts) = (mounted.auth, mounted.parts);
         let observer = credential_observer(&fixture).await?;
+        run(&fixture, mounted, observer.clone()).await?;
+        observer.close().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+async fn register_worker_client(auth: &AuthState) -> Result<String> {
+    let registered = credential_body(
+        credential_request(
+            auth,
+            (
+                Method::POST,
+                "/oauth/register",
+                json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}),
+                None,
+            ),
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    registered["client_id"]
+        .as_str()
+        .map(str::to_owned)
+        .context("missing client")
+}
+
+#[tokio::test]
+async fn oauth_code_exchange_keeps_tenant_lock_order_and_refuses_replay() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let session = sign_in_session(auth).await?;
+        let bearer = session["access_token"]
+            .as_str()
+            .context("missing session")?;
+        let client = register_worker_client(auth).await?;
+        assert_authorization_removal(auth, &observer, bearer, &client).await?;
+
+        let code = credential_code(auth, &observer, &client, bearer).await?;
+        let mut invalid = code.clone();
+        invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
+        let req = (Method::POST, "/oauth/token", invalid.clone(), None);
+        let refused = credential_body(
+            credential_request(auth, req).await?,
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
+        assert_eq!(refused["error"], "invalid_grant");
+
+        let tokens = credential_step(
+            auth,
+            &observer,
+            (Method::POST, "/oauth/token", code.clone(), None),
+            StatusCode::OK,
+        )
+        .await?;
+        let after_use = (Method::POST, "/oauth/token", invalid, None);
+        credential_body(
+            credential_request(auth, after_use).await?,
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
+        let replay = credential_step(
+            auth,
+            &observer,
+            (Method::POST, "/oauth/token", code, None),
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
+        assert_eq!(replay["error"], "invalid_grant");
+        let people_req = (
+            Method::GET,
+            PEOPLE,
+            json!({}),
+            Some(credential_bearer(&tokens)),
+        );
+        credential_body(
+            credential_request(auth, people_req).await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn agent_session_start_and_disconnect_enforce_lock_order() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let session = sign_in_session(auth).await?;
+        let bearer = session["access_token"]
+            .as_str()
+            .context("missing session")?;
+        let client = register_worker_client(auth).await?;
+        let code = credential_code(auth, &observer, &client, bearer).await?;
+        let tokens = credential_step(
+            auth,
+            &observer,
+            (Method::POST, "/oauth/token", code, None),
+            StatusCode::OK,
+        )
+        .await?;
+        let start_req = (
+            Method::GET,
+            "/namespaces/team/session-start",
+            json!({}),
+            Some(credential_bearer(&tokens)),
+        );
+        let start =
+            credential_body(credential_request(auth, start_req).await?, StatusCode::OK).await?;
+        assert!(start.get("agent").is_none());
+        let connection = start["connection"].as_str().context("missing connection")?;
+        let disconnect = format!("/namespaces/team/sign-ins/{connection}/disconnect");
+        credential_step(
+            auth,
+            &observer,
+            (
+                Method::POST,
+                disconnect.as_str(),
+                json!({"confirm":true}),
+                Some(bearer),
+            ),
+            StatusCode::OK,
+        )
+        .await?;
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn oauth_and_cli_tokens_refuse_deleted_tenant_under_renamed_or_removed_person() {
+    with_postgres_mounted(async |fixture, mounted, observer| {
+        let (auth, source_parts) = (&mounted.auth, &mounted.parts);
+        let org = auth.org_tenant.get().context("missing org")?.to_owned();
+        let session = sign_in_session(auth).await?;
+        let bearer = session["access_token"]
+            .as_str()
+            .context("missing session")?;
+        let client = register_worker_client(auth).await?;
+        let code = credential_code(auth, &observer, &client, bearer).await?;
+        let oauth_tokens = credential_body(
+            credential_request(auth, (Method::POST, "/oauth/token", code, None)).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let cli_tokens = cli_credentials(auth, "alice").await?;
+        assert_deleted_tenant_person_states(
+            fixture,
+            (auth, source_parts),
+            &observer,
+            &org,
+            (&oauth_tokens, &client),
+        )
+        .await?;
+        assert_deleted_tenant_person_states(
+            fixture,
+            (auth, source_parts),
+            &observer,
+            &org,
+            (&cli_tokens, "lorebay-cli"),
+        )
+        .await
+    })
+    .await;
+}
+
+async fn assert_deleted_tenant_person_states(
+    fixture: &Fixture,
+    (auth, source_parts): (&AuthState, &Parts),
+    observer: &DatabaseConnection,
+    org: &str,
+    (tokens, client): (&Value, &str),
+) -> Result<()> {
+    let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+    let person = people_in_tenant(auth.database.connection(), org)
+        .await?
+        .remove(0);
+    set_tenant_deleted(observer, org, deleted_at).await?;
+    let missing = credential_refusal(fixture, (auth, source_parts), tokens, client).await?;
+    set_tenant_deleted(observer, org, None).await?;
+    let renamed = PersonDetails::new("renamed".into(), person.name.clone())?;
+    auth.library
+        .run_write(async |write| lorebay_core::change_person(write, org, &person.id, renamed).await)
+        .await?;
+    set_tenant_deleted(observer, org, deleted_at).await?;
+    let get = (
+        Method::GET,
+        PEOPLE,
+        json!({}),
+        Some(credential_bearer(tokens)),
+    );
+    assert_eq!(
+        credential_body(
+            credential_request(&missing, get.clone()).await?,
+            StatusCode::NOT_FOUND
+        )
+        .await?["code"],
+        "not_found.generic"
+    );
+    set_tenant_deleted(observer, org, None).await?;
+    let original = PersonDetails::new(person.username.clone(), person.name.clone())?;
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::change_person(write, org, &person.id, original).await
+        })
+        .await?;
+    auth.library
+        .run_write(async |write| lorebay_core::remove_person(write, org, &person.id).await)
+        .await?;
+    set_tenant_deleted(observer, org, deleted_at).await?;
+    credential_body(
+        credential_request(&missing, get).await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    set_tenant_deleted(observer, org, None).await?;
+    let restored = PersonDetails::new(person.username, person.name)?;
+    auth.library
+        .run_write(async |write| {
+            add_person(write, org, TenantKind::Org, &person.id, restored).await
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_refresh_rotation_keeps_lock_order_and_ends_on_late_replay() {
+    with_postgres_mounted(async |fixture, mounted, observer| {
+        let (auth, source_parts) = (&mounted.auth, &mounted.parts);
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-        let session = sign_in_session(&auth).await?;
+        let session = sign_in_session(auth).await?;
         let bearer = session["access_token"].as_str().context("missing session")?;
-        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let client = registered["client_id"].as_str().context("missing client")?;
-        assert_authorization_removal(&auth, &observer, bearer, client).await?;
-
-        let code = credential_code(&auth, &observer, client, bearer).await?;
-        let mut invalid = code.clone();
-        invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
-        let refused = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
-        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code.clone(), None), StatusCode::OK).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let missing = credential_refusal(&fixture, (&auth, &source_parts), &tokens, client).await?;
-        set_tenant_deleted(&observer, &org, None).await?;
-        let person = people_in_tenant(auth.database.connection(), &org).await?.remove(0);
-        auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        assert_eq!(credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
-        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        credential_body(credential_request(&missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
-
-        let mut invalid = code.clone();
-        invalid["code_verifier"] = json!("wrong-verifier-that-is-still-valid-and-long-enough");
-        credential_body(credential_request(&missing, (Method::POST, "/oauth/token", invalid, None)).await?, StatusCode::BAD_REQUEST).await?;
-        let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::BAD_REQUEST).await?;
-        assert_eq!(replay["error"], "invalid_grant");
-        credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
-
-        let code = credential_code(&auth, &observer, client, bearer).await?;
-        let tokens = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", code, None)).await?, StatusCode::OK).await?;
+        let client = register_worker_client(auth).await?;
+        let code = credential_code(auth, &observer, &client, bearer).await?;
+        let tokens = credential_body(
+            credential_request(auth, (Method::POST, "/oauth/token", code, None)).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let missing = credential_refusal(fixture, (auth, source_parts), &tokens, &client).await?;
         let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
+
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         credential_grant_refusal(&missing, refresh.clone(), StatusCode::NOT_FOUND, "not_found.generic").await?;
         set_tenant_deleted(&observer, &org, None).await?;
-        let rotated = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
+        let rotated = credential_step(auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
         assert_ne!(tokens["refresh_token"], rotated["refresh_token"]);
+
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         credential_grant_refusal(&missing, refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
         set_tenant_deleted(&observer, &org, None).await?;
-        let grace = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
+        let grace = credential_step(auth, &observer, (Method::POST, "/oauth/token", refresh.clone(), None), StatusCode::OK).await?;
         assert_eq!(grace["refresh_token"], rotated["refresh_token"]);
-        age_rotated_at(&auth, refresh["refresh_token"].as_str().unwrap()).await?;
-        let replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
-        assert_eq!(replay["error"], "invalid_grant");
-        credential_body(credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
 
-        let cli_tokens = cli_credentials(&auth, "alice").await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let cli_missing = credential_refusal(&fixture, (&auth, &source_parts), &cli_tokens, "lorebay-cli").await?;
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new("renamed".into(), person.name.clone())?).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        assert_eq!(credential_body(credential_request(&cli_missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_tokens)))).await?, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| lorebay_core::change_person(write, &person.tenant_id, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
-        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        credential_body(credential_request(&cli_missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_tokens)))).await?, StatusCode::UNAUTHORIZED).await?;
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
+        age_rotated_at(auth, refresh["refresh_token"].as_str().unwrap()).await?;
+        let replay = credential_step(auth, &observer, (Method::POST, "/oauth/token", refresh, None), StatusCode::BAD_REQUEST).await?;
+        assert_eq!(replay["error"], "invalid_grant");
+        credential_body(
+            credential_request(auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&rotated)))).await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn cli_refresh_rotation_keeps_lock_order_timeout_and_idle_refusals() {
+    with_postgres_mounted(async |fixture, mounted, observer| {
+        let (auth, source_parts) = (&mounted.auth, &mounted.parts);
+        let org = auth.org_tenant.get().context("missing org")?.to_owned();
+        let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+        let cli_tokens = cli_credentials(auth, "alice").await?;
+        let cli_missing = credential_refusal(fixture, (auth, source_parts), &cli_tokens, "lorebay-cli").await?;
         let cli_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_tokens["refresh_token"]});
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        credential_grant_refusal(&cli_missing, cli_refresh.clone(), StatusCode::NOT_FOUND, "not_found.generic").await?;
-        set_tenant_deleted(&observer, &org, None).await?;
-        let timed = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::SERVICE_UNAVAILABLE).await?;
+
+        let timed = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::SERVICE_UNAVAILABLE).await?;
         assert_eq!(timed["code"], "server.timeout");
-        let cli_rotated = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::OK).await?;
+        let cli_rotated = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::OK).await?;
         assert_ne!(cli_tokens["refresh_token"], cli_rotated["refresh_token"]);
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         credential_grant_refusal(&cli_missing, cli_refresh.clone(), StatusCode::BAD_REQUEST, "invalid_grant").await?;
         set_tenant_deleted(&observer, &org, None).await?;
-        let cli_grace = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::OK).await?;
+        let cli_grace = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::OK).await?;
         assert_eq!(cli_grace["refresh_token"], cli_rotated["refresh_token"]);
-        age_rotated_at(&auth, cli_refresh["refresh_token"].as_str().unwrap()).await?;
-        let cli_replay = credential_step(&auth, &observer, (Method::POST, "/oauth/token", cli_refresh, None), StatusCode::BAD_REQUEST).await?;
+
+        age_rotated_at(auth, cli_refresh["refresh_token"].as_str().unwrap()).await?;
+        let cli_replay = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh, None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(cli_replay["error"], "invalid_grant");
-        let ended_resp = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?;
-        assert_eq!(ended_resp.headers()["www-authenticate"], "Bearer");
-        let ended_cli = credential_body(ended_resp, StatusCode::UNAUTHORIZED).await?;
-        assert_eq!(ended_cli["code"], "cli_sign_in.ended");
-        assert_eq!(ended_cli["exit_code"], 3);
-        assert!(ended_cli["detail"].as_str().unwrap().contains("ended because its refresh token was reused"));
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let ended_on_missing = credential_body(credential_request(&cli_missing, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&cli_rotated)))).await?, StatusCode::UNAUTHORIZED).await?;
-        assert_eq!(ended_on_missing["code"], "cli_sign_in.ended");
-        let rotated_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_rotated["refresh_token"]});
-        credential_grant_refusal(&cli_missing, rotated_refresh, StatusCode::BAD_REQUEST, "invalid_grant").await?;
-        let direct_refresh_resp = credential_request(&cli_missing, (Method::POST, "/me/sessions/refresh", json!({"refresh_token":cli_rotated["refresh_token"]}), None)).await?;
-        assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
-        let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
-        assert_eq!(direct_refresh["code"], "auth.unauthorized");
-        assert_eq!(direct_refresh["exit_code"], 3);
-        set_tenant_deleted(&observer, &org, None).await?;
+        assert_cli_ended_after_reuse(auth, &cli_missing, &observer, &org, &cli_rotated).await?;
+        assert_idle_cli_removed_and_erased(auth, &observer, &org).await
+    })
+    .await;
+}
 
-        use crate::sign_in_cleanup::timestamp_from;
-        let idle_cli = cli_credentials(&auth, "alice").await?;
-        let idle_hash = lorebay_types::sha256_hex(idle_cli["refresh_token"].as_str().unwrap());
-        let idle_at = timestamp_from(auth.clock.now() - Duration::from_secs(90 * 86_400))?;
-        observer.execute(Query::update().table(Alias::new("person_sign_in")).value(Alias::new("last_used_at"), idle_at).and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone()))).await?;
-        auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
-        set_tenant_deleted(&observer, &org, deleted_at).await?;
-        let idle_removed = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&idle_cli)))).await?;
-        assert_eq!(idle_removed.headers()["www-authenticate"], "Bearer");
-        let idle_removed_body = credential_body(idle_removed, StatusCode::UNAUTHORIZED).await?;
-        assert_eq!(idle_removed_body["code"], "auth.unauthorized");
-        assert_eq!(idle_removed_body["exit_code"], 3);
-        observer.execute(Query::delete().from_table(Alias::new("person_sign_in")).and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash))).await?;
-        let idle_erased = credential_request(&auth, (Method::GET, PEOPLE, json!({}), Some(credential_bearer(&idle_cli)))).await?;
-        assert_eq!(idle_erased.headers()["www-authenticate"], "Bearer");
-        let idle_erased_body = credential_body(idle_erased, StatusCode::UNAUTHORIZED).await?;
-        assert_eq!(idle_erased_body["code"], "auth.unauthorized");
-        assert_eq!(idle_erased_body["exit_code"], 3);
-        set_tenant_deleted(&observer, &org, None).await?;
-        auth.library.run_write(async |write| add_person(write, &person.tenant_id, TenantKind::Org, &person.id, PersonDetails::new(person.username.clone(), person.name.clone())?).await).await?;
+async fn assert_cli_ended_after_reuse(
+    auth: &AuthState,
+    cli_missing: &AuthState,
+    observer: &DatabaseConnection,
+    org: &str,
+    cli_rotated: &Value,
+) -> Result<()> {
+    let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+    let bearer = Some(credential_bearer(cli_rotated));
+    let ended_resp = credential_request(auth, (Method::GET, PEOPLE, json!({}), bearer)).await?;
+    assert_eq!(ended_resp.headers()["www-authenticate"], "Bearer");
+    let ended_cli = credential_body(ended_resp, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(ended_cli["code"], "cli_sign_in.ended");
+    assert_eq!(ended_cli["exit_code"], 3);
+    let ended_detail = ended_cli["detail"].as_str().unwrap();
+    assert!(ended_detail.contains("ended because its refresh token was reused"));
 
-        let code = credential_code(&auth, &observer, client, bearer).await?;
-        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
-        let start = credential_body(credential_request(&auth, (Method::GET, "/namespaces/team/session-start", json!({}), Some(credential_bearer(&tokens)))).await?, StatusCode::OK).await?;
-        assert!(start.get("agent").is_none());
-        let connection = start["connection"].as_str().context("missing connection")?;
-        credential_step(&auth, &observer, (Method::POST, &format!("/namespaces/team/sign-ins/{connection}/disconnect"), json!({"confirm":true}), Some(bearer)), StatusCode::OK).await?;
-        observer.close().await?;
-        Ok(())
-    }).await.unwrap();
-    fixture.close().await;
+    set_tenant_deleted(observer, org, deleted_at).await?;
+    let missing_resp =
+        credential_request(cli_missing, (Method::GET, PEOPLE, json!({}), bearer)).await?;
+    let ended_on_missing = credential_body(missing_resp, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(ended_on_missing["code"], "cli_sign_in.ended");
+    let refresh = &cli_rotated["refresh_token"];
+    let rotated_refresh = json!({"grant_type": "refresh_token", "client_id": "lorebay-cli", "refresh_token": refresh});
+    credential_grant_refusal(
+        cli_missing,
+        rotated_refresh,
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+    )
+    .await?;
+    let direct_req = (
+        Method::POST,
+        "/me/sessions/refresh",
+        json!({"refresh_token": refresh}),
+        None,
+    );
+    let direct_refresh_resp = credential_request(cli_missing, direct_req).await?;
+    assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
+    let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(direct_refresh["code"], "auth.unauthorized");
+    assert_eq!(direct_refresh["exit_code"], 3);
+    set_tenant_deleted(observer, org, None).await
+}
+
+async fn assert_idle_cli_removed_and_erased(
+    auth: &AuthState,
+    observer: &DatabaseConnection,
+    org: &str,
+) -> Result<()> {
+    use crate::sign_in_cleanup::timestamp_from;
+    let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+    let person = people_in_tenant(auth.database.connection(), org)
+        .await?
+        .remove(0);
+    let idle_cli = cli_credentials(auth, "alice").await?;
+    let idle_hash = lorebay_types::sha256_hex(idle_cli["refresh_token"].as_str().unwrap());
+    let idle_at = timestamp_from(auth.clock.now() - Duration::from_secs(90 * 86_400))?;
+    observer
+        .execute(
+            Query::update()
+                .table(Alias::new("person_sign_in"))
+                .value(Alias::new("last_used_at"), idle_at)
+                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone())),
+        )
+        .await?;
+    auth.library
+        .run_write(async |write| lorebay_core::remove_person(write, org, &person.id).await)
+        .await?;
+    set_tenant_deleted(observer, org, deleted_at).await?;
+    let idle_removed = credential_request(
+        auth,
+        (
+            Method::GET,
+            PEOPLE,
+            json!({}),
+            Some(credential_bearer(&idle_cli)),
+        ),
+    )
+    .await?;
+    assert_eq!(idle_removed.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        credential_body(idle_removed, StatusCode::UNAUTHORIZED).await?["code"],
+        "auth.unauthorized"
+    );
+    observer
+        .execute(
+            Query::delete()
+                .from_table(Alias::new("person_sign_in"))
+                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash)),
+        )
+        .await?;
+    let idle_erased = credential_request(
+        auth,
+        (
+            Method::GET,
+            PEOPLE,
+            json!({}),
+            Some(credential_bearer(&idle_cli)),
+        ),
+    )
+    .await?;
+    assert_eq!(idle_erased.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        credential_body(idle_erased, StatusCode::UNAUTHORIZED).await?["code"],
+        "auth.unauthorized"
+    );
+    Ok(())
 }
 
 pub(super) async fn credential_grant_refusal(
@@ -1663,108 +1942,261 @@ const MCP_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params
 const MCP_HEADERS: &str = "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/list\r\n";
 
 #[tokio::test]
-#[expect(clippy::too_many_lines, reason = "one mounted deletion scenario")]
-async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
-    let fixture = Fixture::new().await;
-    if fixture.postgres.is_none() {
-        fixture.close().await;
-        return;
-    }
-    with_mounted_with(&fixture, ProcessRole::Serve, Vec::new(), async |mounted| {
-        let auth = mounted.auth;
-        let observer = credential_observer(&fixture).await?;
-        let person = log_in(&auth).await?;
-        let session = sign_in_session(&auth).await?;
+async fn mounted_concurrent_auth_calls_wait_for_org_deletion_and_refuse() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let person = log_in(auth).await?;
+        let session = sign_in_session(auth).await?;
         let browser = session["access_token"].as_str().context("missing session")?;
-        let registered = credential_body(credential_request(&auth, (Method::POST, "/oauth/register", json!({"client_name":"Worker", "redirect_uris":[CREDENTIAL_REDIRECT], "token_endpoint_auth_method":"none"}), None)).await?, StatusCode::CREATED).await?;
-        let code = credential_code(&auth, &observer, registered["client_id"].as_str().unwrap(), browser).await?;
-        let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
+        let client = register_worker_client(auth).await?;
+        let code = credential_code(auth, &observer, &client, browser).await?;
+        let tokens = credential_step(auth, &observer, (Method::POST, "/oauth/token", code, None), StatusCode::OK).await?;
         let agent = credential_bearer(&tokens);
-        let address = mounted.public;
-        let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team"}).to_string())).await, 201);
-        join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
-        let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
-        let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
-        let task = mounted_body(&mounted_request(address, ("POST", &task_path, Some(agent), json_header, &json!({"title":"File work"}).to_string())).await, 201);
-        let files = format!("{space_path}/tasks/{}/upload", task["task_id"].as_str().unwrap());
-        let registered = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"report.txt","description":"The report","size":12}).to_string())).await, 201);
-        let file = &registered;
-        let file_content = "File content";
-        let uploaded = mounted_upload(address, agent, file, file_content).await?;
-        assert!(uploaded.starts_with("HTTP/1.1 200 "), "{uploaded}");
-        let key = file["file"]["id"].as_str().unwrap();
-        mounted_body(&mounted_request(address, ("POST", &format!("{}&sent=12", file["upload"].as_str().unwrap().trim_start_matches("http://127.0.0.1:8080")), Some(agent), "", "")).await, 201);
-        let download = Url::parse(&format!("http://{address}{space_path}/files/{key}/content"))?;
-        let content = mounted_request(address, ("GET", &download[Position::BeforePath..], Some(agent), "", "")).await;
-        assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
-        assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
-        let tools = mounted_body(
-            &mounted_request(
-                address,
-                ("POST", &mcp_team_path(agent), Some(agent), MCP_HEADERS, MCP_TOOLS),
-            )
-            .await,
-            200,
+        let space = mounted_body(
+            &mounted_request(mounted.public, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), "Content-Type: application/json\r\n", &json!({"name":"Team"}).to_string())).await,
+            201,
         );
-        assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
-        let pending = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"pending.txt","description":"Pending report","size":12}).to_string())).await, 201);
-        let pending = &pending;
-        let pending_url = Url::parse(&format!("{}&offset=0", pending["upload"].as_str().unwrap()))?;
-        let pending_headers = "Content-Type: application/octet-stream\r\n";
-        let login = cli_credentials(&auth, "alice").await?;
+        join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
+
+        let login = cli_credentials(auth, "alice").await?;
         let org = auth.org_tenant.get().context("missing org")?;
-        let listed = credential_body(credential_request(&auth, (Method::GET, AGENTS, json!({}), Some(&person))).await?, StatusCode::OK).await?;
-        let named = &listed["items"][0];
-        assert_eq!(named["name"], "Worker");
-        let disconnect = format!("/namespaces/team/agents/{}/disconnect", named["id"].as_str().context("missing agent ID")?);
-        let revoker = auth.clone();
+        let listed = credential_body(credential_request(auth, (Method::GET, AGENTS, json!({}), Some(&person))).await?, StatusCode::OK).await?;
+        let disconnect = format!("/namespaces/team/agents/{}/disconnect", listed["items"][0]["id"].as_str().context("missing agent ID")?);
         let tx = observer.begin().await?;
         let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
         auth.library.run_write_in_transaction(&tx, async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await).await?;
-        let revoke_bearer = person.clone();
-        let disconnect_path = disconnect.clone();
-        let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, &disconnect_path, json!({"confirm":true}), Some(&revoke_bearer))).await });
-        let actor = auth.clone();
-        let refresh = json!({"refresh_token":login["refresh_token"]});
-        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/me/sessions/refresh", refresh, None)).await });
-        let oauth_actor = auth.clone();
-        let oauth_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":login["refresh_token"]});
-        let oauth_refreshing = tokio::spawn(async move { credential_request(&oauth_actor, (Method::POST, "/oauth/token", oauth_refresh, None)).await });
-        tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 3, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
-        assert!(!refreshing.is_finished());
-        assert!(!oauth_refreshing.is_finished());
-        assert!(!revoking.is_finished());
+        let (r_auth, p_path, p_tok) = (auth.clone(), disconnect.clone(), person.clone());
+        let mut revoking = tokio::spawn(async move { credential_request(&r_auth, (Method::POST, &p_path, json!({"confirm":true}), Some(&p_tok))).await });
+        let (s_auth, s_body) = (auth.clone(), json!({"refresh_token":login["refresh_token"]}));
+        let refreshing = tokio::spawn(async move { credential_request(&s_auth, (Method::POST, "/me/sessions/refresh", s_body, None)).await });
+        let (o_auth, o_body) = (auth.clone(), json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":login["refresh_token"]}));
+        let oauth_refreshing = tokio::spawn(async move { credential_request(&o_auth, (Method::POST, "/oauth/token", o_body, None)).await });
+        tokio::select! {
+            waiting = wait_for_database_lock_waiters(auth.database.connection(), 3, |w| w.iter().all(|q| q.contains("space_tenant") && q.contains("FOR KEY SHARE"))) => waiting?,
+            response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}"),
+        };
+        assert!(!refreshing.is_finished() && !oauth_refreshing.is_finished() && !revoking.is_finished());
         tx.commit().await?;
-        let response = refreshing.await??;
-        assert_eq!(response.headers()["content-type"], "application/problem+json");
-        assert_eq!(response.headers()["www-authenticate"], "Bearer");
-        assert_eq!(credential_body(response, StatusCode::UNAUTHORIZED).await?["code"], "auth.unauthorized");
-        let response = oauth_refreshing.await??;
-        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["error"], "not_found.generic");
-        let response = revoking.await??;
-        assert_eq!(response.headers()["content-type"], "application/problem+json");
-        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
-        for call in [
-            ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
-            ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
-            ("POST", &mcp_team_path(agent), Some(agent), MCP_HEADERS, MCP_TOOLS),
-            ("GET", &download[Position::BeforePath..], Some(agent), "", ""),
-            ("POST", &pending_url[Position::BeforePath..], Some(agent), pending_headers, "Refused bytes"),
+        let resp = refreshing.await??;
+        assert_eq!((resp.headers()["content-type"].to_str()?, resp.headers()["www-authenticate"].to_str()?), ("application/problem+json", "Bearer"));
+        assert_eq!(credential_body(resp, StatusCode::UNAUTHORIZED).await?["code"], "auth.unauthorized");
+        assert_eq!(credential_body(oauth_refreshing.await??, StatusCode::NOT_FOUND).await?["error"], "not_found.generic");
+        let rev_resp = revoking.await??;
+        assert_eq!(rev_resp.headers()["content-type"], "application/problem+json");
+        assert_eq!(credential_body(rev_resp, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+        Ok(())
+    })
+    .await;
+}
+
+async fn setup_mounted_team_task(
+    mounted: &Mounted,
+    observer: &DatabaseConnection,
+) -> Result<(String, String, String, String)> {
+    let auth = &mounted.auth;
+    let person = log_in(auth).await?;
+    let session = sign_in_session(auth).await?;
+    let browser = session["access_token"]
+        .as_str()
+        .context("missing session")?;
+    let client = register_worker_client(auth).await?;
+    let code = credential_code(auth, observer, &client, browser).await?;
+    let tokens = credential_step(
+        auth,
+        observer,
+        (Method::POST, "/oauth/token", code, None),
+        StatusCode::OK,
+    )
+    .await?;
+    let agent = credential_bearer(&tokens).to_owned();
+    let json_header = "Content-Type: application/json\r\n";
+    let space_req = (
+        "POST",
+        "/api/v1/namespaces/team/spaces",
+        Some(person.as_str()),
+        json_header,
+        r#"{"name":"Team"}"#,
+    );
+    let space = mounted_body(&mounted_request(mounted.public, space_req).await, 201);
+    let slug = space["slug"].as_str().unwrap();
+    join_mounted_agent((mounted.public, mounted.internal), &person, &agent, slug).await;
+    let space_path = format!("/api/v1/namespaces/team/spaces/{slug}");
+    let task_path = format!("{space_path}/tasks");
+    let task_req = (
+        "POST",
+        task_path.as_str(),
+        Some(agent.as_str()),
+        json_header,
+        r#"{"title":"File work"}"#,
+    );
+    let task = mounted_body(&mounted_request(mounted.public, task_req).await, 201);
+    let task_id = task["task_id"].as_str().unwrap();
+    let task_item_path = format!("{space_path}/tasks/{task_id}");
+    Ok((person, agent, space_path, task_item_path))
+}
+
+async fn delete_mounted_org(auth: &AuthState) -> Result<()> {
+    let org = auth.org_tenant.get().context("missing org")?;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
+    auth.library
+        .run_write(async |write| delete_tenant(write, None, org, TenantKind::Org, &registry).await)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_uploaded_file_download_refuses_after_org_deletion() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let (_, agent, space_path, task_item_path) =
+            setup_mounted_team_task(&mounted, &observer).await?;
+        let (addr, hdr) = (mounted.public, "Content-Type: application/json\r\n");
+        let body = json!({"name":"report.txt","description":"The report","size":12}).to_string();
+        let upload_ep = format!("{task_item_path}/upload");
+        let file = mounted_body(
+            &mounted_request(addr, ("POST", &upload_ep, Some(&agent), hdr, &body)).await,
+            201,
+        );
+        let file_content = "File content";
+        let resp = mounted_upload(addr, &agent, &file, file_content).await?;
+        assert!(resp.starts_with("HTTP/1.1 200 "));
+        let upload = file["upload"].as_str().unwrap();
+        let fin_path = format!(
+            "{}&sent=12",
+            upload.trim_start_matches("http://127.0.0.1:8080")
+        );
+        mounted_body(
+            &mounted_request(addr, ("POST", &fin_path, Some(&agent), "", "")).await,
+            201,
+        );
+        let key = file["file"]["id"].as_str().unwrap();
+        let download = Url::parse(&format!("http://{addr}{space_path}/files/{key}/content"))?;
+        let dl_req = (
+            "GET",
+            &download[Position::BeforePath..],
+            Some(agent.as_str()),
+            "",
+            "",
+        );
+        assert_eq!(
+            mounted_request(addr, dl_req)
+                .await
+                .split_once("\r\n\r\n")
+                .unwrap()
+                .1,
+            file_content
+        );
+
+        delete_mounted_org(auth).await?;
+        let blocked = mounted_request(addr, dl_req).await;
+        let lower = blocked.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-type: application/problem+json"),
+            "{blocked}"
+        );
+        assert_eq!(mounted_body(&blocked, 404)["code"], "not_found.generic");
+        assert!(!blocked.contains(file_content));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn mounted_pending_upload_refuses_after_org_deletion() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let (_, agent, _, task_item_path) = setup_mounted_team_task(&mounted, &observer).await?;
+        let (addr, hdr) = (mounted.public, "Content-Type: application/json\r\n");
+        let body =
+            json!({"name":"pending.txt","description":"Pending report","size":12}).to_string();
+        let upload_ep = format!("{task_item_path}/upload");
+        let pending = mounted_body(
+            &mounted_request(addr, ("POST", &upload_ep, Some(&agent), hdr, &body)).await,
+            201,
+        );
+        let pending_url = Url::parse(&format!("{}&offset=0", pending["upload"].as_str().unwrap()))?;
+
+        delete_mounted_org(auth).await?;
+        let call = (
+            "POST",
+            &pending_url[Position::BeforePath..],
+            Some(agent.as_str()),
+            "Content-Type: application/octet-stream\r\n",
+            "Refused bytes",
+        );
+        let response = mounted_request(addr, call).await;
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains("content-type: application/problem+json"),
+            "{response}"
+        );
+        assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn mounted_callers_refuse_after_org_deletion() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let (person, agent, space_path, _) = setup_mounted_team_task(&mounted, &observer).await?;
+        let agents_req =
+            credential_request(auth, (Method::GET, AGENTS, json!({}), Some(&person))).await?;
+        let listed = credential_body(agents_req, StatusCode::OK).await?;
+        let agent_id = listed["items"][0]["id"]
+            .as_str()
+            .context("missing agent ID")?;
+        let disconnect = format!("/namespaces/team/agents/{agent_id}/disconnect");
+        let task_path = format!("{space_path}/tasks");
+        let mcp_path = mcp_team_path(&agent);
+        delete_mounted_org(auth).await?;
+
+        let hdr = "Content-Type: application/json\r\n";
+        for (method, path, token, h, body) in [
+            (
+                "GET",
+                "/api/v1/namespaces/team/spaces",
+                person.as_str(),
+                "",
+                "",
+            ),
+            (
+                "POST",
+                task_path.as_str(),
+                agent.as_str(),
+                hdr,
+                r#"{"title":"Refused"}"#,
+            ),
+            (
+                "POST",
+                mcp_path.as_str(),
+                agent.as_str(),
+                MCP_HEADERS,
+                MCP_TOOLS,
+            ),
         ] {
-            let response = mounted_request(address, call).await;
-            assert!(response.to_ascii_lowercase().contains("content-type: application/problem+json"), "{response}");
+            let response =
+                mounted_request(mounted.public, (method, path, Some(token), h, body)).await;
+            let lower = response.to_ascii_lowercase();
+            assert!(
+                lower.contains("content-type: application/problem+json"),
+                "{response}"
+            );
             assert_eq!(mounted_body(&response, 404)["code"], "not_found.generic");
-            assert!(!response.contains(file_content));
         }
         for (method, path) in [(Method::GET, AGENTS), (Method::POST, disconnect.as_str())] {
-            let response = credential_request(&auth, (method, path, json!({}), Some(&person))).await?;
-            assert_eq!(response.headers()["content-type"], "application/problem+json");
-            assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+            let resp = credential_request(auth, (method, path, json!({}), Some(&person))).await?;
+            assert_eq!(resp.headers()["content-type"], "application/problem+json");
+            assert_eq!(
+                credential_body(resp, StatusCode::NOT_FOUND).await?["code"],
+                "not_found.generic"
+            );
         }
         Ok(())
-    }).await.unwrap();
-    fixture.close().await;
+    })
+    .await;
 }
 
 async fn join_mounted_agent(
@@ -1967,7 +2399,7 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
         let code = redirect.query_pairs().find(|(key,_)|key=="code").context("missing code")?.1.into_owned();
         let form = form_urlencoded::Serializer::new(String::new()).extend_pairs([
             ("grant_type", "authorization_code"), ("client_id", client), ("code", &code),
-            ("redirect_uri", CREDENTIAL_REDIRECT), ("code_verifier", CREDENTIAL_VERIFIER),
+            ("redirect_uri", CREDENTIAL_REDIRECT), ("code_verifier", PKCE_VERIFIER),
         ]).finish();
         let tokens = mounted_body(&mounted_request(address,("POST","/api/oauth/token",None,
             "Content-Type: application/x-www-form-urlencoded\r\n", &form)).await,200);

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::{Result, ensure};
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
-use lorebay_testkit::fixture_password_hash;
+use lorebay_testkit::{PKCE_CHALLENGE, PKCE_VERIFIER, TEST_HASH_KEY, write_users_file};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
@@ -23,7 +23,6 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 const DAEMON_MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
-const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 mod addresses;
 mod context;
@@ -54,8 +53,6 @@ pub const WAIT: Duration = Duration::from_secs(30);
 pub const HTTP_WAIT: Duration = Duration::from_secs(10);
 pub const PASSWORD: &str = "scenario password";
 pub const CLIENT_ID: &str = "lorebay-cli";
-pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-pub const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub const REDIRECT: &str = "http://127.0.0.1:46137/callback";
 
 pub struct CliHome {
@@ -192,7 +189,10 @@ impl Server {
         let directory = TempDir::new().unwrap();
         let username = scenario_username(&directory);
         let users = directory.path().join("users.json");
-        write_users(&users, &username);
+        write_users_file(
+            &users,
+            &[(&username, PASSWORD), (SECOND_USERNAME, PASSWORD)],
+        );
         let client = Client::builder()
             .no_proxy()
             .redirect(Policy::none())
@@ -505,7 +505,7 @@ impl Server {
                 ("client_id", client["client_id"].as_str().unwrap()),
                 ("redirect_uri", REDIRECT),
                 ("code", &code),
-                ("code_verifier", VERIFIER),
+                ("code_verifier", PKCE_VERIFIER),
             ])
             .await;
         self.join_agent(&person, &tokens, (name, username), namespace)
@@ -570,7 +570,7 @@ impl Server {
 
     async fn approve_agent(&self, client: &str, resource: &str, bearer: &str) -> String {
         let request = json!({"client_id":client,"redirect_uri":REDIRECT,"response_type":"code",
-            "code_challenge":CHALLENGE,"code_challenge_method":"S256","resource":resource});
+            "code_challenge":PKCE_CHALLENGE,"code_challenge_method":"S256","resource":resource});
         let mut query_string = form_urlencoded::Serializer::new(String::new());
         for (key, value) in request.as_object().unwrap() {
             query_string.append_pair(key, value.as_str().unwrap());
@@ -862,15 +862,6 @@ fn scenario_username(directory: &TempDir) -> String {
         .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
         .trim_matches('-')
         .to_owned()
-}
-
-fn write_users(path: &Path, username: &str) {
-    let hash = fixture_password_hash(PASSWORD).unwrap();
-    let users: Vec<_> = [username, SECOND_USERNAME]
-        .into_iter()
-        .map(|username| json!({"username":username,"password_hash":hash}))
-        .collect();
-    fs::write(path, serde_json::to_string(&users).unwrap()).unwrap();
 }
 
 async fn ready(

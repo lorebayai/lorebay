@@ -4122,6 +4122,7 @@ dependencies = [
  "axum",
  "futures-util",
  "lorebay-messages",
+ "lorebay-types",
  "reqwest",
  "sea-orm",
  "serde_json",

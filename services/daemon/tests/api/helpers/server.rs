@@ -24,8 +24,9 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 use url::Url;
 
+use lorebay_testkit::{TEST_HASH_KEY, write_users_file};
+
 use super::database::daemon_sqlite;
-use super::fixtures::write_users;
 use super::worker_events::{PRINTED_LINE, WorkerEvent, record_worker_event};
 use super::{
     DEVICE_A, Directory, NAMESPACE, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
@@ -54,9 +55,6 @@ pub struct Server {
 }
 
 impl Server {
-    pub const TEST_HASH_KEY: &str =
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
     pub async fn start() -> Self {
         Self::restart(TempDir::new().unwrap()).await
     }
@@ -75,11 +73,10 @@ impl Server {
     ) -> Self {
         let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
         let users = directory.path().join("users.json");
-        write_users(
+        write_users_file(
             &users,
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        )
-        .await;
+        );
         let public_url = directory.public_url();
         let config = directory.path().join("server.json");
         let mut settings = json!({
@@ -90,7 +87,7 @@ impl Server {
             "server_admins": [{"name": TEST_USERNAME, "username": TEST_USERNAME}],
             "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
-            "identity": {"hash_key": Server::TEST_HASH_KEY}, "web_process_url": WEB_PROCESS_URL
+            "identity": {"hash_key": TEST_HASH_KEY}, "web_process_url": WEB_PROCESS_URL
         });
         configure(&mut settings);
         fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -456,21 +453,6 @@ pub async fn web_page(server: &Server, web: &Value, path: &str, query: &[(&str, 
     response.json().await.unwrap()
 }
 
-pub async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
-    assert_eq!(response.status(), status);
-    assert_eq!(
-        response.headers()["content-type"],
-        "application/problem+json"
-    );
-    if status == StatusCode::UNAUTHORIZED {
-        assert_eq!(response.headers()["www-authenticate"], "Bearer");
-    }
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["status"], status.as_u16());
-    assert_eq!(body["code"], code);
-    body
-}
-
 pub async fn request(
     server: &Server,
     tokens: &Value,
@@ -756,7 +738,7 @@ async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Valu
 
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     let users_file = directory.path().join("users.json");
-    write_users(&users_file, users).await;
+    write_users_file(&users_file, users);
     let admin = users
         .first()
         .map_or(TEST_USERNAME, |(username, _)| *username);
@@ -776,7 +758,7 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
         "bases":{"web":public_url},
         "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
         "org": {"name":"Team", "slug":"team"},
-        "identity": {"hash_key": Server::TEST_HASH_KEY}, "telemetry": {},
+        "identity": {"hash_key": TEST_HASH_KEY}, "telemetry": {},
         "web_process_url": WEB_PROCESS_URL
     })
 }

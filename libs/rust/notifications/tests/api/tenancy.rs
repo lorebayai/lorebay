@@ -3,7 +3,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_database::Database;
 use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
@@ -26,7 +26,7 @@ const DELETED_AT: &str = "2026-12-04T06:00:00Z";
 #[tokio::test]
 async fn removal_queues_mail_only_when_someone_else_removes_person() -> Result<()> {
     with_database(async |db| {
-        let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
+        let clock = Arc::new(TestClock::new(DELETED_AT.parse::<DateTime<Utc>>()?));
         let (template, mut directory) = fan_out(1)?;
         let actor = Some(Uuid::now_v7());
         let tenant = template.tenant_id.context("missing org")?;

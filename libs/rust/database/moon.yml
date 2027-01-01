@@ -8,7 +8,7 @@ dependsOn:
 
 tasks:
   integration:
-    command: "cargo test --test api --features sqlite --locked"
+    command: "cargo test --test api --features postgres,sqlite --locked"
     env:
       LOREBAY_TEST_DATABASE: sqlite
     options:

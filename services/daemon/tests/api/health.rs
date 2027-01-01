@@ -16,9 +16,11 @@ use tokio::process::{Child, Command};
 use tokio::time::timeout;
 use url::Url;
 
+use lorebay_testkit::TEST_HASH_KEY;
+
 use crate::helpers::{
     Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
-    list, namespace_path, without_join_times, write_users,
+    list, namespace_path, without_join_times, write_users_file,
 };
 
 #[tokio::test]
@@ -30,7 +32,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
         &config,
         json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0",
             "bases":{"web":"https://lorebay.test","api":"https://api.lorebay.test/v2"},
-            "identity": {"hash_key": Server::TEST_HASH_KEY},
+            "identity": {"hash_key": TEST_HASH_KEY},
             "telemetry":{"otlp_endpoint":"file:///tmp/lorebay-collector"}}).to_string(),
     )
     .unwrap();
@@ -398,7 +400,7 @@ pub(crate) async fn executable_config(
     database_url: Option<String>,
 ) -> PathBuf {
     let users = directory.join("users.json");
-    write_users(&users, &[(TEST_USERNAME, TEST_PASSWORD)]).await;
+    write_users_file(&users, &[(TEST_USERNAME, TEST_PASSWORD)]);
     let config = directory.join("server.json");
     fs::write(
         &config,
@@ -412,7 +414,7 @@ pub(crate) async fn executable_config(
             "data_directory": data,
             "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
             "org": {"name":"Team", "slug":"team"},
-            "identity": {"hash_key": Server::TEST_HASH_KEY},
+            "identity": {"hash_key": TEST_HASH_KEY},
         })
         .to_string(),
     )
