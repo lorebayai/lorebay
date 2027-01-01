@@ -98,6 +98,7 @@ interface InboxContentProps {
   viewerId?: string;
   inboxBanner?: ReactNode;
   linkedClosed?: "stale" | "withdrawn";
+  linkedClosedId?: string;
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
   hasBanner?: boolean;
   /** In place of the empty Waiting on you, above the resolved requests. */

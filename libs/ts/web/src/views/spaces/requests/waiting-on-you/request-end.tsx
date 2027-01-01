@@ -31,9 +31,10 @@ export function RequestEnd({
     <RequestPane
       className={css.endPane}
       data-request-end={closed ? "closed" : "outcome"}
+      data-phone-end={phone || undefined}
       data-request-resolved
       wideCard
-      unified={!phone}
+      unified={!phone && !closed}
       footer={atFoot ? action : undefined}
     >
       <div className={css.endSummary}>

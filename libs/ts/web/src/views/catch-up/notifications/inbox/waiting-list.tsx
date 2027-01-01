@@ -196,6 +196,10 @@ export function WaitingList({
               (row) => Boolean(row.blocking) === blocking,
             );
             if (!group.length) return null;
+            const featured =
+              phone &&
+              blocking &&
+              group.find((row) => !outcomes[row.id] && !unavailable?.[row.id]);
             return (
               <section className={css.group} key={String(blocking)}>
                 <h2 data-queue-heading>
@@ -204,7 +208,7 @@ export function WaitingList({
                     : t("web.catchUp.inbox.otherRequests")}
                 </h2>
                 <div className={css.groupRows}>
-                  {group.map((row, index) =>
+                  {group.map((row) =>
                     queueRow(
                       row,
                       row.taskFinished ? (
@@ -216,13 +220,7 @@ export function WaitingList({
                       ) : (
                         <bdi>{requestActor(row, actors).name}</bdi>
                       ),
-                      Boolean(
-                        phone &&
-                        blocking &&
-                        index === 0 &&
-                        !outcomes[row.id] &&
-                        !unavailable?.[row.id],
-                      ),
+                      featured === row,
                     ),
                   )}
                 </div>

@@ -545,17 +545,24 @@ export const ClosedWithdrawnLongLandscape: Story = {
       "\n\n",
     );
     await typeThenClose(canvasElement, true, words);
-    const draft = await canvas.findByText(words, {
-      normalizer: (value) => value,
+    await waitFor(() => {
+      const draft = canvasElement.querySelector<HTMLElement>(
+        "[data-unsent-words] [data-scrollable]",
+      );
+      expect(draft?.textContent).toBe(words);
+      expect(draft?.clientHeight ?? 0).toBeGreaterThan(0);
+      expect(draft?.scrollHeight ?? 0).toBeGreaterThan(
+        draft?.clientHeight ?? 0,
+      );
     });
-    await expect(draft).toHaveTextContent(words, {
-      normalizeWhitespace: false,
-    });
-    await expect(draft.scrollHeight).toBeGreaterThan(draft.clientHeight);
-    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
-    await expect(
-      canvas.getByRole("button", { name: "Next request" }),
-    ).toBeVisible();
+    for (const name of ["Copy", "Next request"]) {
+      const button = canvas.getByRole("button", { name });
+      await expect(button).toBeVisible();
+      const bounds = button.getBoundingClientRect();
+      await expect(bounds.height).toBe(48);
+      await expect(bounds.top).toBeGreaterThanOrEqual(0);
+      await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
+    }
   },
 };
 

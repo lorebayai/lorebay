@@ -556,8 +556,7 @@
   border-block: 0;
 }
 
-.endPane[data-request-end="closed"]:not(:global([data-request-phone-pane]) *)
-  .nextButton {
+.endPane[data-request-end="closed"]:not([data-phone-end]) .nextButton {
   max-inline-size: 260px;
 }
 
@@ -579,4 +578,14 @@
 .amountFacts {
   background: transparent;
   padding: 0;
+}
+
+.endPane[data-phone-end] :global([data-unsent-words]) {
+  inline-size: 100%;
+}
+
+@media (height < 30rem) {
+  .endPane[data-phone-end] .endSummary {
+    gap: var(--space-xs);
+  }
 }

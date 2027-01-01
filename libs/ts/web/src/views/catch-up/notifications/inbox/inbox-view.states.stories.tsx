@@ -175,7 +175,8 @@ async function typeInInboxThenClose(canvasElement: HTMLElement, phone = false) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
+  await userEvent.click(await body.findByRole("textbox"));
+  await userEvent.paste(focusedUnsentAnswer);
   reviseInStory();
 }
 

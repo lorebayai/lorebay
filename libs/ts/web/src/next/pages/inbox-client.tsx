@@ -914,7 +914,7 @@ export function InboxClient({
     lostSelectedSpace &&
     selected &&
     "row" in selected &&
-    selected.row.kind === "question" &&
+    (selected.row.kind === "question" || selected.row.kind === "approval") &&
     (selected.row.state === "open" || isClosedCard) &&
     (closedCard?.id !== selected.row.id || closedCard.reason !== "no-access")
   ) {
@@ -1039,6 +1039,14 @@ export function InboxClient({
   }
   const evictRecord = useEffectEvent(evictRow);
 
+  function replaceRequestAddress(id?: string) {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("request", id);
+    else url.searchParams.delete("request");
+    if (url.href !== window.location.href)
+      window.history.replaceState(null, "", url);
+  }
+
   function pinClosed(
     item: InboxItem,
     reason: ClosedQuestion["reason"],
@@ -1055,6 +1063,7 @@ export function InboxClient({
       },
       source: item,
     });
+    if (reason !== "no-access") replaceRequestAddress(id);
     setClosedCard(closedCardFor(id, reason, asker));
     if (reason === "no-access") {
       for (const entry of acceptedWrites.current)
@@ -1093,7 +1102,12 @@ export function InboxClient({
   }, [closedCard?.id, closedCard?.reason]);
 
   useEffect(() => {
-    if (!currentWindow || !selected || lostSelectedSpace || isClosedCard)
+    if (
+      !currentWindow ||
+      !selected ||
+      lostSelectedSpace ||
+      (isClosedCard && closedCard.reason !== "decided")
+    )
       return;
     let active = true;
     const generation = focusSequence.current;
@@ -1113,6 +1127,7 @@ export function InboxClient({
           setFocusError(undefined);
           const now = Date.now();
           if (
+            !isClosedCard &&
             startedOpen &&
             result.value.kind === "request" &&
             result.value.row.id === itemId(selected)
@@ -1163,6 +1178,7 @@ export function InboxClient({
               }));
           }
         } else {
+          if (isClosedCard) return;
           setFocus(undefined);
           const missing =
             result.code.startsWith("not_found.") ||
@@ -1223,6 +1239,7 @@ export function InboxClient({
     current,
     lostSelectedSpace,
     isClosedCard,
+    closedCard?.reason,
     heldNotes.lost,
     selection,
     selectedId,
@@ -1800,7 +1817,6 @@ export function InboxClient({
       if (!page) return;
       const row = page.waiting?.items.find(
         (item) =>
-          item.state === "open" &&
           !(item.hold?.kind === "pick" && item.hold.state === "held") &&
           !known.has(item.id),
       );
@@ -3501,6 +3517,7 @@ export function InboxClient({
       )}
       inboxBanner={combinedBanner}
       linkedClosed={showLinkedNotice ? linkedClosed : undefined}
+      linkedClosedId={showLinkedNotice ? addressed : undefined}
       hasBanner={hasOpenBanner}
       joinWaitsOn={joinWaitsOn}
       emptyCardIsOffer={offer}
@@ -3607,11 +3624,11 @@ export function InboxClient({
       canReadSpace={canReadSpace}
       onLeaveLinkedClosed={() => {
         setLeftClosedAddress(addressed);
-        const url = new URL(window.location.href);
-        url.searchParams.delete("request");
-        window.history.replaceState(null, "", url);
+        replaceRequestAddress();
       }}
       onCloseClosed={(id) => {
+        if (new URL(window.location.href).searchParams.get("request") === id)
+          replaceRequestAddress();
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));
         if (selectedRef.current && itemId(selectedRef.current) === id)
@@ -3725,6 +3742,12 @@ export function InboxClient({
         if (!source) return;
         if (showLinkedNotice) setLeftClosedAddress(addressed);
         select({ position: next, source });
+        replaceRequestAddress(
+          "row" in source &&
+            (source.row.kind === "question" || source.row.kind === "approval")
+            ? source.row.id
+            : undefined,
+        );
         // A record that closed with a message may be picked again.
         if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
@@ -3743,7 +3766,9 @@ export function InboxClient({
       onUndoTakeBack={async (subject, binding) => {
         await reversal(subject, binding, true);
       }}
-      onLeaveOutcome={() => {
+      onLeaveOutcome={(id) => {
+        if (new URL(window.location.href).searchParams.get("request") === id)
+          replaceRequestAddress();
         setReceipt(undefined);
       }}
       onReadChange={mark}

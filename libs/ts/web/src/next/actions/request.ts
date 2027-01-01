@@ -113,8 +113,8 @@ export async function nextWaitingRequest(namespace: string, request: string) {
     limit: getConfig().lists.largeRows,
   };
   const first = await call(listWaitingFirst, query);
-  let page: Pick<typeof first, "items" | "next_cursor"> = first;
-  do {
+  let page: Pick<typeof first, "items" | "next_cursor"> | undefined = first;
+  while (page) {
     const row = page.items.find(
       (item) =>
         item.id !== request &&
@@ -130,9 +130,10 @@ export async function nextWaitingRequest(namespace: string, request: string) {
             : undefined);
       return { id: row.id, title: title || row.target?.title };
     }
-    if (!page.next_cursor) return;
-    page = await call(listWaitingNext, { ...query, cursor: page.next_cursor });
-  } while (true);
+    page = page.next_cursor
+      ? await call(listWaitingNext, { ...query, cursor: page.next_cursor })
+      : undefined;
+  }
 }
 
 export async function notMeRequestAction(

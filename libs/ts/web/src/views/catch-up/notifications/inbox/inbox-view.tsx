@@ -9,6 +9,7 @@ import type { KindActor } from "@lorebay/ui/kind-mark";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
+import { emptyReason } from "../../../spaces/requests/waiting-on-you/decision-reason";
 import { RequestEnd } from "../../../spaces/requests/waiting-on-you/request-end";
 import { ArrowLeft } from "lucide-react";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
@@ -61,6 +62,7 @@ import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
   useKeptEntries,
+  useKeptDraft,
 } from "../../../../shell/kept-draft";
 import {
   ConfirmDialogPresence,
@@ -123,6 +125,7 @@ export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
 const onePage = 25;
 
 function InboxTabs({
+  hidden,
   allTab,
   tab,
   count,
@@ -131,6 +134,7 @@ function InboxTabs({
   onChange,
   children,
 }: {
+  hidden?: boolean;
   allTab: boolean;
   tab: InboxViewProps["tab"];
   count?: number;
@@ -141,6 +145,7 @@ function InboxTabs({
 }) {
   const t = useTranslations();
   const fmt = useFormats();
+  if (hidden) return null;
   if (!allTab) {
     return (
       <>
@@ -175,6 +180,30 @@ function InboxTabs({
       </div>
       {children}
     </Tabs>
+  );
+}
+
+function LinkedRequestEnd({
+  id,
+  title,
+  phone,
+  action,
+}: {
+  id: string;
+  title: string;
+  phone: boolean;
+  action: ReactNode;
+}) {
+  const [draft] = useKeptDraft(id, "answer", "");
+  const [decline] = useKeptDraft(id, "decline", emptyReason);
+  return (
+    <RequestEnd closed phone={phone} pageHeading title={title} action={action}>
+      <UnsentWords
+        words={draft.trim() ? draft : decline.text}
+        phone={phone}
+        scrollable
+      />
+    </RequestEnd>
   );
 }
 
@@ -419,6 +448,8 @@ function InboxContent(projection: InboxViewProps) {
   const t = useTranslations();
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
+  const advanceAttempt = useRef<symbol>(undefined);
+  const advancing = useRef(false);
   const [dismissedPane, setDismissedPane] = useState<string>();
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
   const [foldSelection, setFoldSelection] = useState<FoldSelection>();
@@ -847,6 +878,10 @@ function InboxContent(projection: InboxViewProps) {
     ...also.map(({ id }) => ({ id, section: "queue" as const })),
     ...resolvedRows.map(({ id }) => ({ id, section: "resolved" as const })),
   ];
+  const linkedNext =
+    tab === "waiting" && view.linkedClosed
+      ? displayedWaitingRows.find(canAdvance)
+      : undefined;
   const rowNavigation: InboxSelection[] =
     tab === "all"
       ? allRows.map(({ id }) => ({ id, section: "all" }))
@@ -1119,7 +1154,7 @@ function InboxContent(projection: InboxViewProps) {
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
-    advanceAttempt.current += 1;
+    advanceAttempt.current = undefined;
     setDismissedPane(undefined);
     endClosed(id);
     view.onSelect({ id, section });
@@ -1167,18 +1202,17 @@ function InboxContent(projection: InboxViewProps) {
     );
   }
 
-  const advanceAttempt = useRef(0);
-  const advancing = useRef(false);
   const filterKey = JSON.stringify(view.filters);
   useLayoutEffect(() => {
     return () => {
-      advanceAttempt.current += 1;
+      advanceAttempt.current = undefined;
     };
   }, [tab, currentId, open, filterKey]);
 
   async function next(id: string, wrap = true) {
     if (advancing.current) return;
-    const attempt = ++advanceAttempt.current;
+    const attempt = Symbol();
+    advanceAttempt.current = attempt;
     let remaining = nextWaitingTarget(id, false);
     if (!remaining && view.onLoadNextWaiting) {
       advancing.current = true;
@@ -1485,7 +1519,7 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
-    advanceAttempt.current += 1;
+    advanceAttempt.current = undefined;
     if (view.closed?.id === id) {
       endClosed();
       view.onCloseClosed?.(id);
@@ -1682,7 +1716,9 @@ function InboxContent(projection: InboxViewProps) {
       takeBack={takeBack}
       readChange={readChange}
       busy={busy}
-      next={next}
+      next={(id) => {
+        void next(id);
+      }}
       decide={decide}
       showEffects={viewEffects}
       writeManagement={writeManagement}
@@ -2086,10 +2122,9 @@ function InboxContent(projection: InboxViewProps) {
         {view.inboxBanner}
         {view.linkedClosed && (
           <div className={css.closedAddress}>
-            <RequestEnd
-              closed
+            <LinkedRequestEnd
+              id={view.linkedClosedId ?? ""}
               phone={phone}
-              pageHeading
               title={t(
                 view.linkedClosed === "stale"
                   ? "web.catchUp.inbox.linkedRequestStale"
@@ -2100,13 +2135,12 @@ function InboxContent(projection: InboxViewProps) {
                   variant="primary"
                   size="touch"
                   onClick={() => {
-                    const first = displayedWaitingRows.find(canAdvance);
-                    if (first) pick(first.id, "queue", true);
+                    if (linkedNext) pick(linkedNext.id, "queue", true);
                     else view.onLeaveLinkedClosed?.();
                   }}
                 >
                   {t(
-                    displayedWaitingRows.some(canAdvance)
+                    linkedNext
                       ? "web.catchUp.inbox.nextRequest"
                       : "web.catchUp.inbox.backToInbox",
                   )}
@@ -2150,300 +2184,293 @@ function InboxContent(projection: InboxViewProps) {
             {content}
           </div>
         )}
-        {!view.linkedClosed && !centeredEnd && (
-          <InboxTabs
-            allTab={allTab}
-            tab={tab}
-            title={phone ? undefined : title}
-            controls={!phone && showControls ? controls : undefined}
-            count={
-              !loading && !problem && view.count > 0 ? view.count : undefined
-            }
-            onChange={(value) => {
-              if (value !== "waiting" && value !== "all") return;
-              endClosed();
-              setOpen(false);
-              view.onTabChange(value);
-            }}
-          >
-            {tab === "waiting" && (
-              <WaitingPanel allTab={allTab}>
-                {problem ??
-                  (loading
-                    ? skeleton
-                    : (() => {
-                        const newForYouNode = (
-                          <NewForYou
-                            view={view}
-                            display={displayChoice}
-                            readPending={busy}
-                            mark={readChange}
-                            all={allNew}
-                            onShowAll={() => {
-                              setAllNew(true);
-                            }}
-                          />
-                        );
-                        const emptyBlock = (
-                          <PageListState
-                            pose="approved"
-                            title={
-                              projection.joinWaitsOn
-                                ? emptyTitle
-                                : t(
-                                    "web.catchUp.inbox.nothingWaitingWithoutNamespace",
-                                  )
-                            }
-                            line={t(
-                              "web.catchUp.inbox.nothingWaitingDrawnLine",
-                            )}
-                            actionContent={liveWork}
-                          />
-                        );
-                        const waitingSplit = (
-                          <div
-                            ref={answerScope}
-                            className={css.split}
-                            data-only-resolved={onlyResolved || undefined}
-                            data-no-pane={
-                              !phone && !pane && !onlyResolved && !emptyPage
-                                ? ""
-                                : undefined
-                            }
-                          >
-                            <WaitingList
-                              top={
-                                (newForYou ||
-                                  (hasOpenRecord && !showingEmptyCard)) &&
-                                !rows.length &&
-                                !view.count &&
-                                !hasFilters &&
-                                !isRelayed ? (
-                                  <>
-                                    {newForYouNode}
-                                    <p className={css.quietEmpty}>
-                                      {t("web.catchUp.inbox.nothingWaitsQuiet")}
-                                    </p>
-                                  </>
-                                ) : (
-                                  newForYouNode
+        <InboxTabs
+          hidden={Boolean(view.linkedClosed || centeredEnd)}
+          allTab={allTab}
+          tab={tab}
+          title={phone ? undefined : title}
+          controls={!phone && showControls ? controls : undefined}
+          count={
+            !loading && !problem && view.count > 0 ? view.count : undefined
+          }
+          onChange={(value) => {
+            if (value !== "waiting" && value !== "all") return;
+            endClosed();
+            setOpen(false);
+            view.onTabChange(value);
+          }}
+        >
+          {tab === "waiting" && (
+            <WaitingPanel allTab={allTab}>
+              {problem ??
+                (loading
+                  ? skeleton
+                  : (() => {
+                      const newForYouNode = (
+                        <NewForYou
+                          view={view}
+                          display={displayChoice}
+                          readPending={busy}
+                          mark={readChange}
+                          all={allNew}
+                          onShowAll={() => {
+                            setAllNew(true);
+                          }}
+                        />
+                      );
+                      const emptyBlock = (
+                        <PageListState
+                          pose="approved"
+                          title={
+                            projection.joinWaitsOn
+                              ? emptyTitle
+                              : t(
+                                  "web.catchUp.inbox.nothingWaitingWithoutNamespace",
                                 )
-                              }
-                              rows={rows}
-                              resolved={resolvedRows}
-                              view={listView}
-                              display={displayChoice}
-                              list={queueList}
-                              viewed={viewed}
-                              cues={cues}
-                              selected={currentId}
-                              also={also}
-                              orgName={orgActor?.name}
-                              hasFilters={hasFilters}
-                              relayedEnd={
-                                view.relayedOlder && (
-                                  <LoadMore
-                                    state={pagingStates[view.relayedOlder]}
-                                    label={t(
-                                      "web.catchUp.inbox.loadMoreRelayed",
-                                    )}
-                                    loadingLabel={t(
-                                      "web.catchUp.inbox.loadingMoreRelayed",
-                                    )}
-                                    failedLabel={t(
-                                      "web.catchUp.inbox.moreRelayedFailed",
-                                    )}
-                                    onLoad={() => {
-                                      view.onLoadRelayed?.();
-                                    }}
-                                  />
-                                )
-                              }
-                              alsoEnd={
-                                view.alsoDecideOlder && (
-                                  <LoadMore
-                                    state={pagingStates[view.alsoDecideOlder]}
-                                    label={t(
-                                      "web.catchUp.inbox.loadMoreRequests",
-                                    )}
-                                    loadingLabel={t(
-                                      "web.catchUp.inbox.loadingMoreRequests",
-                                    )}
-                                    failedLabel={t(
-                                      "web.catchUp.inbox.moreRequestsFailed",
-                                    )}
-                                    onLoad={() => {
-                                      view.onLoadAlsoDecide?.();
-                                    }}
-                                  />
-                                )
-                              }
-                              end={older}
-                              undo={undo}
-                              undoTakeBack={(item) => takeBack(item, true)}
-                              zones={zones}
-                              toggle={(next) => {
-                                const openedRelayed =
-                                  next.includes("relayed") &&
-                                  !zones.includes("relayed");
-                                const closedRelayed =
-                                  !next.includes("relayed") &&
-                                  zones.includes("relayed");
-                                const openedResolved =
-                                  next.includes("resolved") &&
-                                  !zones.includes("resolved");
-                                if (openedRelayed) {
-                                  setZones(
-                                    next.filter((zone) => zone !== "resolved"),
-                                  );
-                                  view.onResolvedFilterChange?.("relayed");
-                                  return;
-                                }
-                                if (closedRelayed) {
-                                  setZones(next);
-                                  if (view.resolvedFilter === "relayed")
-                                    view.onResolvedFilterChange?.("recent");
-                                  return;
-                                }
-                                if (
-                                  openedResolved &&
-                                  view.resolvedFilter === "relayed"
-                                ) {
-                                  setZones(
-                                    next.filter((zone) => zone !== "relayed"),
-                                  );
-                                  view.onResolvedFilterChange?.("recent");
-                                  return;
-                                }
-                                setZones(next);
-                              }}
-                              pick={pick}
-                              receipt={(item) =>
-                                receiptOf(
-                                  t,
-                                  item,
-                                  view,
-                                  takeBack(item),
-                                  takeBack(item, true),
-                                ) ?? {
-                                  words: item.state ?? item.note,
-                                  when: readTime(item.minutes).label,
-                                }
-                              }
-                            />
-                            {!phone && pane}
-                          </div>
-                        );
-                        if (onlyResolved) {
-                          return (
-                            <div
-                              className={css.emptyCenter}
-                              data-only-resolved=""
-                            >
-                              {emptyBlock}
-                              {waitingSplit}
-                            </div>
-                          );
-                        }
-                        return (
-                          <>
-                            {!rows.length &&
-                              !isRelayed &&
-                              (hasFilters ? (
-                                <NoListMatches
-                                  message={t(
-                                    "web.catchUp.inbox.noRequestsMatch",
-                                  )}
-                                  onClear={() => {
-                                    view.onFiltersChange({});
-                                  }}
-                                />
-                              ) : view.count ? null : showingEmptyCard ? (
-                                view.emptyCard
-                              ) : showEmptyState && !keptBeside ? (
-                                <div className={css.emptyCenter}>
-                                  {emptyBlock}
-                                </div>
-                              ) : null)}
-                            {waitingSplit}
-                          </>
-                        );
-                      })())}
-              </WaitingPanel>
-            )}
-            {tab === "all" && (
-              <TabsPanel value="all" className={css.tabPanel}>
-                {markAllError && (
-                  <Notice tone="danger" role="alert">
-                    {markAllError}
-                  </Notice>
-                )}
-                {problem ??
-                  (loading ? (
-                    skeleton
-                  ) : (
-                    <>
-                      {!allRows.length &&
-                        (hasFilters ? (
-                          <NoListMatches
-                            onClear={() => {
-                              view.onFiltersChange({});
-                            }}
-                          />
-                        ) : (
-                          <PageListState
-                            title={t("web.catchUp.inbox.nothingHereYet")}
-                            line={t("web.catchUp.inbox.nothingHereLine")}
-                          />
-                        ))}
-                      {(allRows.length > 0 || activeAll || older) && (
+                          }
+                          line={t("web.catchUp.inbox.nothingWaitingDrawnLine")}
+                          actionContent={liveWork}
+                        />
+                      );
+                      const waitingSplit = (
                         <div
                           ref={answerScope}
                           className={css.split}
+                          data-only-resolved={onlyResolved || undefined}
                           data-no-pane={
-                            !phone && !pane && !emptyPage ? "" : undefined
+                            !phone && !pane && !onlyResolved && !emptyPage
+                              ? ""
+                              : undefined
                           }
-                          data-layout-columns
                         >
-                          <AllList
-                            rows={allRows}
-                            phone={phone}
+                          <WaitingList
+                            top={
+                              (newForYou ||
+                                (hasOpenRecord && !showingEmptyCard)) &&
+                              !rows.length &&
+                              !view.count &&
+                              !hasFilters &&
+                              !isRelayed ? (
+                                <>
+                                  {newForYouNode}
+                                  <p className={css.quietEmpty}>
+                                    {t("web.catchUp.inbox.nothingWaitsQuiet")}
+                                  </p>
+                                </>
+                              ) : (
+                                newForYouNode
+                              )
+                            }
+                            rows={rows}
+                            resolved={resolvedRows}
+                            view={listView}
                             display={displayChoice}
-                            actors={view.actors}
-                            org={orgActor}
-                            spaces={view.spaces}
-                            readTime={readTime}
-                            selected={phone ? undefined : activeAll?.id}
-                            unread={unread}
-                            listRef={allList}
-                            mark={readChange}
-                            readPending={busy}
-                            errors={listView.errors}
-                            choose={(item, keyboard) => {
-                              if (!isOpenRequest(item) && unread.has(item.id))
-                                readChange(item, true);
-                              pick(item.id, "all", keyboard);
-                            }}
-                            takenBack={view.takenBack}
-                            undos={Object.fromEntries(
-                              allRows.map((item) => [
-                                item.id,
-                                isTakenBack(view.takenBack, item.id)
-                                  ? takeBack(item, true)
-                                  : item.request && undo(item.request),
-                              ]),
-                            )}
+                            list={queueList}
+                            viewed={viewed}
+                            cues={cues}
+                            selected={currentId}
+                            also={also}
+                            orgName={orgActor?.name}
+                            hasFilters={hasFilters}
+                            relayedEnd={
+                              view.relayedOlder && (
+                                <LoadMore
+                                  state={pagingStates[view.relayedOlder]}
+                                  label={t("web.catchUp.inbox.loadMoreRelayed")}
+                                  loadingLabel={t(
+                                    "web.catchUp.inbox.loadingMoreRelayed",
+                                  )}
+                                  failedLabel={t(
+                                    "web.catchUp.inbox.moreRelayedFailed",
+                                  )}
+                                  onLoad={() => {
+                                    view.onLoadRelayed?.();
+                                  }}
+                                />
+                              )
+                            }
+                            alsoEnd={
+                              view.alsoDecideOlder && (
+                                <LoadMore
+                                  state={pagingStates[view.alsoDecideOlder]}
+                                  label={t(
+                                    "web.catchUp.inbox.loadMoreRequests",
+                                  )}
+                                  loadingLabel={t(
+                                    "web.catchUp.inbox.loadingMoreRequests",
+                                  )}
+                                  failedLabel={t(
+                                    "web.catchUp.inbox.moreRequestsFailed",
+                                  )}
+                                  onLoad={() => {
+                                    view.onLoadAlsoDecide?.();
+                                  }}
+                                />
+                              )
+                            }
                             end={older}
+                            undo={undo}
+                            undoTakeBack={(item) => takeBack(item, true)}
+                            zones={zones}
+                            toggle={(next) => {
+                              const openedRelayed =
+                                next.includes("relayed") &&
+                                !zones.includes("relayed");
+                              const closedRelayed =
+                                !next.includes("relayed") &&
+                                zones.includes("relayed");
+                              const openedResolved =
+                                next.includes("resolved") &&
+                                !zones.includes("resolved");
+                              if (openedRelayed) {
+                                setZones(
+                                  next.filter((zone) => zone !== "resolved"),
+                                );
+                                view.onResolvedFilterChange?.("relayed");
+                                return;
+                              }
+                              if (closedRelayed) {
+                                setZones(next);
+                                if (view.resolvedFilter === "relayed")
+                                  view.onResolvedFilterChange?.("recent");
+                                return;
+                              }
+                              if (
+                                openedResolved &&
+                                view.resolvedFilter === "relayed"
+                              ) {
+                                setZones(
+                                  next.filter((zone) => zone !== "relayed"),
+                                );
+                                view.onResolvedFilterChange?.("recent");
+                                return;
+                              }
+                              setZones(next);
+                            }}
+                            pick={pick}
+                            receipt={(item) =>
+                              receiptOf(
+                                t,
+                                item,
+                                view,
+                                takeBack(item),
+                                takeBack(item, true),
+                              ) ?? {
+                                words: item.state ?? item.note,
+                                when: readTime(item.minutes).label,
+                              }
+                            }
                           />
                           {!phone && pane}
                         </div>
-                      )}
-                    </>
-                  ))}
-              </TabsPanel>
-            )}
-          </InboxTabs>
-        )}
+                      );
+                      if (onlyResolved) {
+                        return (
+                          <div
+                            className={css.emptyCenter}
+                            data-only-resolved=""
+                          >
+                            {emptyBlock}
+                            {waitingSplit}
+                          </div>
+                        );
+                      }
+                      return (
+                        <>
+                          {!rows.length &&
+                            !isRelayed &&
+                            (hasFilters ? (
+                              <NoListMatches
+                                message={t("web.catchUp.inbox.noRequestsMatch")}
+                                onClear={() => {
+                                  view.onFiltersChange({});
+                                }}
+                              />
+                            ) : view.count ? null : showingEmptyCard ? (
+                              view.emptyCard
+                            ) : showEmptyState && !keptBeside ? (
+                              <div className={css.emptyCenter}>
+                                {emptyBlock}
+                              </div>
+                            ) : null)}
+                          {waitingSplit}
+                        </>
+                      );
+                    })())}
+            </WaitingPanel>
+          )}
+          {tab === "all" && (
+            <TabsPanel value="all" className={css.tabPanel}>
+              {markAllError && (
+                <Notice tone="danger" role="alert">
+                  {markAllError}
+                </Notice>
+              )}
+              {problem ??
+                (loading ? (
+                  skeleton
+                ) : (
+                  <>
+                    {!allRows.length &&
+                      (hasFilters ? (
+                        <NoListMatches
+                          onClear={() => {
+                            view.onFiltersChange({});
+                          }}
+                        />
+                      ) : (
+                        <PageListState
+                          title={t("web.catchUp.inbox.nothingHereYet")}
+                          line={t("web.catchUp.inbox.nothingHereLine")}
+                        />
+                      ))}
+                    {(allRows.length > 0 || activeAll || older) && (
+                      <div
+                        ref={answerScope}
+                        className={css.split}
+                        data-no-pane={
+                          !phone && !pane && !emptyPage ? "" : undefined
+                        }
+                        data-layout-columns
+                      >
+                        <AllList
+                          rows={allRows}
+                          phone={phone}
+                          display={displayChoice}
+                          actors={view.actors}
+                          org={orgActor}
+                          spaces={view.spaces}
+                          readTime={readTime}
+                          selected={phone ? undefined : activeAll?.id}
+                          unread={unread}
+                          listRef={allList}
+                          mark={readChange}
+                          readPending={busy}
+                          errors={listView.errors}
+                          choose={(item, keyboard) => {
+                            if (!isOpenRequest(item) && unread.has(item.id))
+                              readChange(item, true);
+                            pick(item.id, "all", keyboard);
+                          }}
+                          takenBack={view.takenBack}
+                          undos={Object.fromEntries(
+                            allRows.map((item) => [
+                              item.id,
+                              isTakenBack(view.takenBack, item.id)
+                                ? takeBack(item, true)
+                                : item.request && undo(item.request),
+                            ]),
+                          )}
+                          end={older}
+                        />
+                        {!phone && pane}
+                      </div>
+                    )}
+                  </>
+                ))}
+            </TabsPanel>
+          )}
+        </InboxTabs>
       </div>
       {/* Keep the record’s modal mounted while the list refreshes. */}
       {phone && pane}

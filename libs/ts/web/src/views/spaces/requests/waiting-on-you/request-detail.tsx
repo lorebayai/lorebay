@@ -631,11 +631,11 @@ export function RequestDetail({
                 { form, hasDraft: "no" },
               )
             : t("web.requests.requestDetail.outcomeTitle", { verb: endVerb });
-    const when = receipt?.when || notice?.when || outcome?.when;
+    const when = outcome?.when || receipt?.when || notice?.when;
     const target = shownTarget(request.target);
     const targetHref = target && requestTargetHref(base, navigation, target);
     const answer =
-      outcome?.answer && (endVerb === "answered" || outcome?.byReader === false)
+      outcome?.answer && (endVerb === "answered" || outcome.byReader === false)
         ? outcome.answer
         : undefined;
     const consequence =
@@ -688,13 +688,13 @@ export function RequestDetail({
                 )}
               </div>
             )}
-            {targetHref && target && (
+            {targetHref && (
               <Link
                 variant="place"
                 href={targetHref}
-                onClick={(event) =>
-                  followRouteLink(event, targetHref, navigation.onNavigate)
-                }
+                onClick={(event) => {
+                  followRouteLink(event, targetHref, navigation.onNavigate);
+                }}
               >
                 <bdi>{target.title}</bdi>
               </Link>
@@ -734,7 +734,7 @@ export function RequestDetail({
         )}
       {!notice && nextButton}
     </div>
-  ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
+  ) : isTrueAnswer && phone && request.kind === "Question" ? (
     nextButton || (held && onUndo) ? (
       <div
         className={css.phoneAnsweredFoot}
@@ -1035,7 +1035,7 @@ export function RequestDetail({
   const showOfferNote = Boolean(
     isQuestionCard &&
     !closed &&
-    !(phone && isTrueAnswer && outcome) &&
+    !(phone && isTrueAnswer) &&
     request.optionOnly &&
     request.why,
   );
@@ -1108,7 +1108,7 @@ export function RequestDetail({
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
   const phoneDetailsTrigger = phone &&
     isCard &&
-    !(isQuestionCard && isTrueAnswer && outcome) && (
+    !(isQuestionCard && isTrueAnswer) && (
       <div className={css.phoneDetailsRow}>
         <Button
           type="button"
@@ -1302,11 +1302,7 @@ export function RequestDetail({
       }
     >
       {!closed && back}
-      {isQuestionCard &&
-      !closed &&
-      phone &&
-      isTrueAnswer &&
-      outcome ? null : isCard ? (
+      {isQuestionCard && !closed && phone && isTrueAnswer ? null : isCard ? (
         <div
           ref={cardHeadRef}
           className={isQuestionCard ? css.questionCenter : css.cardHead}
@@ -1409,7 +1405,7 @@ export function RequestDetail({
           {request.movedReason && <Notice>{request.movedReason}</Notice>}
         </>
       )}
-      {isQuestionCard && !closed && phone && isTrueAnswer && outcome && (
+      {isQuestionCard && !closed && phone && isTrueAnswer && (
         <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <Heading data-pane-heading tabIndex={-1} className={css.question}>

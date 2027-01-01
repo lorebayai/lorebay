@@ -238,7 +238,7 @@ export function FocusedRequestClient({
   const canLookAhead = Boolean(
     inboxHref &&
     simple &&
-    (model?.status !== "pending" || optimisticOutcome || closedCard),
+    (model.status !== "pending" || optimisticOutcome || closedCard),
   );
   useEffect(() => {
     if (!canLookAhead || !nextFrom || !nextNamespace) return;
@@ -912,7 +912,12 @@ export function FocusedRequestClient({
         nextTitle: nextRequest?.title,
       }
     : back
-      ? { label: back.label, run: () => onNavigate(back.href) }
+      ? {
+          label: back.label,
+          run: () => {
+            onNavigate(back.href);
+          },
+        }
       : undefined;
 
   const view = (

@@ -399,14 +399,14 @@
 }
 
 @media (height < 30rem) {
-  .paneCard:not(:has([data-request-held], [data-closed-card])),
-  .phonePaneBody .paneCard:not(:has([data-request-held], [data-closed-card])) {
+  .paneCard:not([data-request-end], :has([data-request-held])),
+  .phonePaneBody .paneCard:not([data-request-end], :has([data-request-held])) {
     display: block;
     overflow: auto;
     overscroll-behavior: contain;
   }
 
-  .paneCard:not(:has([data-request-held], [data-closed-card])) .paneBody {
+  .paneCard:not([data-request-end], :has([data-request-held])) .paneBody {
     overflow: visible;
     mask-image: none;
   }
@@ -514,4 +514,10 @@
 .paneCard[data-request-end="closed"] .decisionFoot {
   border-block-start: 0;
   background: transparent;
+}
+
+@media (height < 30rem) {
+  .paneCard[data-phone-end] .paneBody {
+    padding-block: var(--space-xs);
+  }
 }
