@@ -219,6 +219,10 @@
   flex-direction: column;
 }
 
+.figures[data-stack] .figure {
+  flex: none;
+}
+
 .figures[data-stack] .figureContent {
   display: flex;
   align-items: center;
@@ -238,6 +242,11 @@
 @container impact (width < 19rem) {
   .figures {
     flex-direction: column;
+  }
+
+  .figure,
+  .figure[data-slot] {
+    flex: none;
   }
 
   .faces {

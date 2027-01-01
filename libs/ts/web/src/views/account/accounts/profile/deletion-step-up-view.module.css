@@ -108,6 +108,7 @@
   }
 
   .actions > * {
+    flex: none;
     inline-size: 100%;
     min-block-size: var(--confirm-dialog-sheet-action-height);
   }
