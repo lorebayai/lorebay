@@ -260,12 +260,23 @@ async fn run_goal_erase_test() -> Result<()> {
             || format!("{refused:#}").contains("prompt"),
         "{refused:#}"
     );
-    let erasures = [
-        (
-            &seeded.change_req_id,
-            "versions.1.draft.checks.1.wording",
-            &seeded.change_req_id,
+    Box::pin(t.cli(
+        &seeded.change_req_id,
+        "versions.1.draft.checks.1.wording",
+        Some(&seeded.change_req_id),
+    ))
+    .await?;
+    let change_req_text = assert_erased_request(
+        &t,
+        &format!(
+            "/v1/namespaces/team/spaces/team/requests/{}",
+            seeded.change_req_id
         ),
+        "Privateproposedcheckwording",
+    )
+    .await?;
+    assert!(change_req_text.contains("C-1"), "{change_req_text}");
+    let erasures = [
         (&seeded.goal_id, "outcome", &seeded.goal_id),
         (&seeded.goal_link, "title", &seeded.goal_id),
         (&seeded.goal_id, "checks.1.wording", &seeded.goal_id),
@@ -1110,9 +1121,7 @@ async fn assert_goal_request_reads(t: &Test, seeded: &SeededGoal) -> Result<()> 
             .await;
         let text = serde_json::to_string(&req)?;
         assert!(
-            text.contains("Erased by the server's operator")
-                && !text.contains(old)
-                && (kind != "goal_change check" || text.contains("C-1")),
+            text.contains("Erased by the server's operator") && !text.contains(old),
             "{kind}: {text}"
         );
     }
