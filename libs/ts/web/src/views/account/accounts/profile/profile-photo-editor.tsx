@@ -116,7 +116,9 @@ export function ProfilePhotoEditor({
   const saving = save?.state === "saving";
   const message = save?.state === "error" ? save.message : undefined;
   const cropMessage = cropTooLarge
-    ? t("web.account.profile.photo.errorCropTooLarge", { limit: isolate(limit) })
+    ? t("web.account.profile.photo.errorCropTooLarge", {
+        limit: isolate(limit),
+      })
     : message;
 
   useEffect(() => {
