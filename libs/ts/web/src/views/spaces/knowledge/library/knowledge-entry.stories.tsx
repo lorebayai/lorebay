@@ -325,8 +325,23 @@ export const EraseHeldPhone: Story = {
 export const EraseVersion: Story = {
   ...story("erase-version"),
   name: "Erase a version",
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole("alertdialog", { name: "Erase for good?" }),
+    );
+    await waitFor(() =>
+      expect(
+        dialog.getByText(/If this version is in force/u).checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }),
+      ).toBe(true),
+    );
+  },
 };
 export const EraseVersionPhone: Story = {
+  ...EraseVersion,
   ...story("erase-version", true),
   name: "Erase a version on a phone",
 };
@@ -685,6 +700,7 @@ function NewestVersionEraseWorkspace({
   const draft = seedDraft(removeEntry, removeRoot.name);
   const [open, setOpen] = useState(true);
   const [receipt, setReceipt] = useState<string>();
+  const [previewChanged, setPreviewChanged] = useState(false);
   const targetVersion = versions.find((item) => item.n === 2);
   return (
     <FrameWebBase.Provider value="/preview/team">
@@ -715,13 +731,15 @@ function NewestVersionEraseWorkspace({
             mode === "success"
               ? {
                   scopeKey: removeEntry.id,
-                  generation: 0,
+                  generation: previewChanged ? 1 : 0,
                   loading: false,
-                  restoresOlderContent: true,
+                  changed: previewChanged,
                   items: [
                     "Version: v2",
                     "Proposals: 0",
-                    "Comments and replies: 2",
+                    previewChanged
+                      ? "Comments and replies: 3"
+                      : "Comments and replies: 2",
                     "Pins: 0",
                     "This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.",
                   ],
@@ -746,6 +764,10 @@ function NewestVersionEraseWorkspace({
           }}
           onConfirm={() => {
             if (mode === "success") {
+              if (!previewChanged) {
+                setPreviewChanged(true);
+                return undefined;
+              }
               onErased();
               setReceipt(
                 `${t("web.library.client.versionErased")} · ${ruleLimitNotice}`,
@@ -840,17 +862,24 @@ export const EraseNewestVersionReceiptStays: Story = {
     await waitFor(() =>
       expect(
         within(dialog)
-          .getByText(/If an older version remains/u)
+          .getByText(/If this version is in force/u)
           .checkVisibility({
             opacityProperty: true,
             visibilityProperty: true,
           }),
       ).toBe(true),
     );
-    await userEvent.type(within(dialog).getByRole("textbox"), removeEntry.name);
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Erase for good" }),
-    );
+    const sheet = within(dialog);
+    const name = sheet.getByRole("textbox");
+    const erase = sheet.getByRole("button", { name: "Erase for good" });
+    await userEvent.type(name, removeEntry.name);
+    await userEvent.click(erase);
+    await expect(
+      await sheet.findByText("This changed since you opened it."),
+    ).toBeVisible();
+    await expect(sheet.getByText(/If this version is in force/u)).toBeVisible();
+    await expect(name).toHaveValue(removeEntry.name);
+    await userEvent.click(erase);
     const status = (await page.findByText(/Version erased\./u)).closest(
       '[role="status"]',
     );

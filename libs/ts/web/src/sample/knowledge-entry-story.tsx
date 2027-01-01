@@ -2493,7 +2493,20 @@ function KnowledgeRecordStory({
                   "The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.",
                 ],
               }
-            : undefined
+            : state === "erase-version" && chosen
+              ? {
+                  scopeKey: active.id,
+                  generation: 0,
+                  loading: false,
+                  items: [
+                    `Version: v${String(chosen.n)}`,
+                    "Proposals: 0",
+                    "Comments and replies: 2",
+                    "Pins: 0",
+                    "This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.",
+                  ],
+                }
+              : undefined
         }
         emailOffered
         key={dialog}

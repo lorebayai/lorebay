@@ -1306,7 +1306,6 @@ export type EntryConfirmationProps = SceneNavigation & {
     items?: readonly string[];
     changed?: boolean;
     nameMismatch?: boolean;
-    restoresOlderContent?: boolean;
   };
   /** Whether the server sends email (adds email recall warning on erase). */
   emailOffered?: boolean;
@@ -1554,7 +1553,7 @@ export function EntryConfirmation({
               {erasePreview.items.map((line, index) => (
                 <p key={`${String(index)}:${line}`}>{line}</p>
               ))}
-              {erasePreview.restoresOlderContent && (
+              {versionOnly && (
                 <p>{t("web.library.confirm.eraseCurrentVersionWarning")}</p>
               )}
               {emailOffered && (

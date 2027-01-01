@@ -530,7 +530,7 @@ type BannerReceipt = {
   removal?: true;
   /** Shown inside the desktop review drawer after erasing a proposal. */
   forProposal?: true;
-  /** Entry ID whose non-last version was just erased (handles concurrent last-version erase). */
+  /** Entry ID to check after refreshing History for a version erasure. */
   versionErasedEntryId?: string;
   /** Goes when the editor closes or the next publish is answered. */
   refusal?: boolean;
@@ -2967,11 +2967,6 @@ function KnowledgeWorkspace({
                 items: eraseReview.preview?.items,
                 changed: eraseReview.changed,
                 nameMismatch: eraseReview.nameMismatch,
-                restoresOlderContent:
-                  eraseTarget?.kind === "version" &&
-                  resolved.mode === "history" &&
-                  !resolved.entry.removed &&
-                  resolved.currentVersion === eraseTarget.version,
               }
             : undefined
         }
