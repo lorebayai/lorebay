@@ -154,7 +154,7 @@ pub(super) struct ConsumerRun<'a> {
     pub context: &'a JobContext,
     pub handler: &'a dyn LogHandler,
     clock: &'a dyn Clock,
-    metrics: ConsumerMetrics,
+    pub(super) metrics: ConsumerMetrics,
     needs_resync: AtomicBool,
     timed_out: AtomicBool,
 }

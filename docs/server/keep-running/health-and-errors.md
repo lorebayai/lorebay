@@ -158,7 +158,7 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.jobs.step.duration` | Histogram (`s`) | `lorebay-jobs`, `job` | Completed `JobContext::step` duration, with explicit long-running second-based buckets. |
 | `lorebay.jobs.last_success_age` | ObservableGauge (`s`) | `lorebay-jobs`, `job` | Seconds since the last `ok` periodic tick (or loop start before the first success) while the loop runs. |
 | `lorebay.events.consumer.applied` | Counter | `lorebay-core`, `consumer` | Events committed by a log consumer. |
-| `lorebay.events.consumer.batch.duration` | Histogram (`s`) | `lorebay-core`, `consumer` | Log consumer batch or retry read-and-write duration on commit, with explicit long-running second-based buckets. |
+| `lorebay.events.consumer.batch.duration` | Histogram (`s`) | `lorebay-core`, `consumer` | Log consumer batch, retry, or replay read-and-write duration on commit, with explicit long-running second-based buckets. |
 | `lorebay.events.consumer.lag` | ObservableGauge (`s`) | `lorebay-core`, `consumer` | Age of the oldest committed event a log consumer has not applied (`0` when caught up). |
 | `lorebay.events.consumer.parked` | ObservableGauge (`{event}`) | `lorebay-core`, `consumer` | Unapplied parked events per log consumer. |
 
