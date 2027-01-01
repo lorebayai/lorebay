@@ -23,7 +23,7 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{
     GoalError, GoalQuery, SpendSource, UsedResults, finish_task_spend, hold_after_close,
-    list_goals, lookup_used_tasks, mark_used_results, record_task_spend, validate_used_results,
+    list_goals, mark_used_results, record_task_spend, validate_used_results,
 };
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
@@ -1954,33 +1954,6 @@ pub async fn read_task_by_id(
             async |handle| {
                 let task = readable_task(handle, caller, task_id).await?;
                 task_with(handle, (state, caller), task, include).await
-            },
-        )
-        .await
-}
-
-/// Resolves checkpoint source addresses for a keyed call. Core validates them inside the write.
-pub async fn resolve_checkpoint_sources(
-    state: &LibraryState,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-    used: &[NewRoundUsed],
-) -> Result<Vec<Option<String>>, TaskError> {
-    state
-        .run_read(
-            caller,
-            WriteOperation::AddCheckpoint,
-            target.into(),
-            async |handle| {
-                let task = match target.path_space {
-                    Some(space) => task_in_space(handle, caller, space, target.task_id).await?,
-                    None => readable_task(handle, caller, target.task_id).await?,
-                };
-                let found = lookup_used_tasks(handle.transaction(), task.space_id, used).await?;
-                Ok(found
-                    .into_iter()
-                    .map(|task| task.map(|row| encode_task_id(row.random_id)))
-                    .collect())
             },
         )
         .await

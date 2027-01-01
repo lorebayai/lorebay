@@ -39,9 +39,8 @@ use lorebay_core::{
     get_space_join_prompt_for_tool, goals_to_file_under, list_namespace_tasks, list_task_groups,
     plan_task, read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, resolve_checkpoint_sources, resolve_result_passages,
-    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
-    verify_task,
+    record_task_opening_if_needed, resolve_result_passages, resolve_verified_item_id,
+    return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
     ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
@@ -3575,7 +3574,7 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(mut request): ApiJson<AddCheckpointRequest>,
+    ApiJson(request): ApiJson<AddCheckpointRequest>,
 ) -> Result<(StatusCode, Json<CheckpointAddedResponse>), ApiProblem> {
     let mut changes: NewCheckpoint = request.clone().try_into()?;
     caller.agent()?;
@@ -3584,16 +3583,6 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
         path_space: Some(&space),
         task_id: &task_id,
     };
-    if key.is_some() && !changes.used.is_empty() {
-        let sources =
-            resolve_checkpoint_sources(state.library(), &caller, target, &changes.used).await?;
-        for ((wire, input), source) in request.used.iter_mut().zip(&mut changes.used).zip(sources) {
-            if let Some(source) = source {
-                wire.task.clone_from(&source);
-                input.task = source;
-            }
-        }
-    }
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
