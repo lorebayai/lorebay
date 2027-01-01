@@ -299,13 +299,13 @@ export const LeaveOrganization: Story = {
         page.getByRole("alertdialog", { name: /^Leave /u }),
       );
       await expect(
-        dialog.getByRole("button", { name: "Leave", exact: true }),
+        dialog.getByRole("button", { name: /^Leave$/u }),
       ).toBeEnabled();
       return dialog;
     });
     if (args.phone)
       await expect(
-        sheet.getByRole("button", { name: "Close", exact: true }),
+        sheet.getByRole("button", { name: /^Close$/u }),
       ).toBeVisible();
   },
 };
