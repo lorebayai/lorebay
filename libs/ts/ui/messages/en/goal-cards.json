@@ -93,7 +93,7 @@
     "periodsLabel": "⁨{goalName}⁩, periods",
     "marksLabel": "{periodNumber, plural, one {{periodCount} period} other {{periodCount} periods}}, {failedNumber, plural, one {{failedCount} failed} other {{failedCount} failed}}{live, select, yes {, the last one live} other {}}",
     "markLive": "{range}: live, checks {passed} of {total}",
-    "markEnded": "{range}: {taskNumber, plural, one {{taskCount} task ended} other {{taskCount} tasks ended}}{hasFailed, select, yes {, {failedNumber, plural, one {{failedCount} failed} other {{failedCount} failed}}} other {}}, checks {passed} of {total}",
+    "markEnded": "{range}: {taskNumber, plural, =0 {} one {{taskCount} task ended, } other {{taskCount} tasks ended, }}{hasFailed, select, yes {{failedNumber, plural, one {{failedCount} failed} other {{failedCount} failed}}, } other {}}checks {passed} of {total}",
     "failedPeriod": "{number, plural, one {{range}: {count} failed} other {{range}: {count} failed}}",
     "spendNothingReported": "nothing reported",
     "spendSoFar": "<mono>{amount}</mono> so far",

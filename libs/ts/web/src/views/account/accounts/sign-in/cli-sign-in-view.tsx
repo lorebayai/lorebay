@@ -340,6 +340,8 @@ export function CliCodeLapsedView() {
   const t = useTranslations();
   return (
     <AccountFocused
+      align="center"
+      trust={<Seal pose="not-found" size="moment" />}
       title={t("web.accountAccess.cliCode.lapsedTitle")}
       titleSize="section"
       description={

@@ -133,11 +133,38 @@
 }
 
 .desktopFoot .checksScroll {
-  max-block-size: min(40dvh, 320px);
+  max-block-size: min(16dvh, 196px);
   margin-inline-end: calc(-1 * var(--space-xs));
   padding-inline-end: var(--space-xs);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.desktopFoot .checksScroll:has(ul [aria-expanded="true"]) {
+  max-block-size: min(40dvh, 320px);
+}
+
+.desktopFoot .checksScroll:is([data-fade-before], [data-fade-after]) {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--fade-before-edge),
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent calc(100% - var(--fade-after-edge))
+  );
+}
+
+.desktopFoot .checksScroll[data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.desktopFoot .checksScroll[data-fade-after] {
+  --fade-after: var(--space-lg);
 }
 
 .desktopFoot :global([data-slot="collapsible-panel"]):has(> .checksScroll) {
@@ -731,9 +758,14 @@
 }
 .returnedGuidance {
   display: grid;
-  justify-items: start;
+  justify-items: stretch;
   gap: var(--space-xs);
   font: var(--type-body-md);
+}
+
+.returnedGuidance:not([data-phone]) {
+  inline-size: 100%;
+  max-inline-size: var(--page-column-task-width);
 }
 
 .returnedGuidance > h2,
@@ -744,8 +776,4 @@
 
 .returnedGuidance > h2 {
   font-weight: 600;
-}
-
-.returnedGuidance[data-phone] {
-  justify-items: center;
 }

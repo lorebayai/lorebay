@@ -58,7 +58,7 @@
 }
 
 .page:is([data-appearance="sheet"], [data-appearance="record"])
-  .layout:not(:has(> .head)) {
+  .layout:not(:has(> .head)):not(:has(> .brand)) {
   grid-template-rows: 1fr;
 }
 

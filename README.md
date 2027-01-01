@@ -12,7 +12,8 @@ person runs `lorebay` and an agent harness (Claude Code, Codex or Antigravity)
 locally over HTTPS.
 
 - **Run / Self-host:** follow [deploy/README.md](deploy/README.md) (systemd or
-  Docker Compose behind nginx) or [docs/install.md](docs/install.md).
+  Docker Compose behind nginx) or
+  [docs/server/set-up/install.md](docs/server/set-up/install.md).
 - **CLI and agents:** on Linux, get
   `lorebay-$(uname -m)-unknown-linux-musl.tar.gz` from the same release, check
   `SHA256SUMS`, unpack and run the first command; elsewhere, build with Rust
@@ -40,7 +41,8 @@ locally over HTTPS.
   `docs/` (`@lorebay/docs`, the user-manual site).
 - `ci/`: CI checks, entity-generation and toolchain scripts.
 - `deploy/`: systemd and Docker Compose guides, nginx policy and TLS tools.
-- `docs/`: user, operator and contributor manuals ([index](docs/README.md)).
+- `docs/`: the user manual, shown as a website by `apps/docs`
+  ([index](docs/README.md)).
 - `libs/`: shared Rust crates (`rust/`) and TypeScript packages (`ts/`).
 - `playbook/`: conventions for coding agents, imported from `AGENTS.md`.
 - `services/`: `daemon/`, the Rust crate that builds `lorebayd`.
@@ -53,23 +55,33 @@ Start at the [manual index](docs/README.md), or jump by reader goal:
 
 ### Run / Self-host
 
-[Install](docs/install.md) · [Deploy](deploy/README.md) ·
-[Configuration](docs/configuration.md) · [People](docs/people.md) ·
-[Operations](docs/operations.md) · [Backup and restore](docs/backup.md) ·
-[Upgrades](docs/upgrades.md) · [Security](docs/security.md) ·
-[Troubleshooting](docs/troubleshooting.md)
+[Install](docs/server/set-up/install.md) · [Deploy](deploy/README.md) ·
+[All settings](docs/reference/server-owners/configuration.md) ·
+[Accounts](docs/server/set-up/accounts.md) ·
+[Health and errors](docs/server/keep-running/health-and-errors.md) ·
+[Back up and restore](docs/server/keep-running/back-up-and-restore.md) ·
+[Update](docs/server/keep-running/update.md) ·
+[Security](docs/server/set-up/security.md) ·
+[HTTPS](docs/server/set-up/https.md) ·
+[Troubleshooting](docs/start/first-hour/troubleshooting.md)
 
 ### Reference
 
-[Concepts](docs/concepts.md) · [Rules](docs/rules.md) ·
-[Connect agents](docs/connect-agents.md) · [CLI](docs/reference/cli.md) ·
-[MCP tools](docs/reference/mcp.md) · [Web API](docs/reference/web-api.md) ·
-[Data and privacy](docs/data.md) · [Operator](docs/operator.md)
+[Words we use](docs/start/before-you-begin/words.md) ·
+[Rules](docs/reference/agent-builders/rules.md) ·
+[Roles](docs/use/team/roles.md) ·
+[Connect your AI](docs/connect/index.md) ·
+[CLI](docs/reference/scripts/cli.md) ·
+[MCP tools](docs/reference/agent-builders/mcp.md) ·
+[Web API](docs/reference/scripts/web-api.md) ·
+[How search works](docs/reference/agent-builders/search.md) ·
+[Data and privacy](docs/server/internals/data.md) ·
+[Account commands](docs/server/internals/account-commands.md)
 
 ### Contribute / Architecture
 
-[Contributing](CONTRIBUTING.md) · [Repo and crates](docs/contributing.md) ·
-[Extending Lorebay](docs/extending.md) ·
+[Contributing](CONTRIBUTING.md) ·
+[Extending Lorebay](libs/rust/server/EXTENDING.md) ·
 [CI workflow](.github/workflows/pull-request.yml)
 
 ## License

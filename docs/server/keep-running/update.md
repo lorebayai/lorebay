@@ -19,7 +19,7 @@ work**.
 
 2. Back up and preserve the old database, data directory, storage root, master
    key file, host configs and users file intact (see
-   [Backup and restore](backup.md)). Do not restart the old services or delete
+   [Backup and restore](back-up-and-restore.md)). Do not restart the old services or delete
    the preserved set.
 
 3. Download and verify the new release bundle and archives (`SHA256SUMS`;
@@ -31,7 +31,7 @@ work**.
      (certificate replacement updates `live` without changing the original
      inputs, and uninstall deletes `/etc/nginx/lorebay-tls/`). Run
      `python3 -B deploy/native/install.py uninstall`, extract the new release
-     bundle, and follow [deploy/native/README.md](../deploy/native/README.md)
+     bundle, and follow [deploy/native/README.md](../../../deploy/native/README.md)
      with the target `--version`, matching archives (`lorebayd` and
      `lorebay-web`), the saved active TLS pair, and a **new empty `--data`
      path** (the installer refuses a nonempty directory and does not overwrite
@@ -44,7 +44,7 @@ work**.
      then open a **clean shell** (or refresh exported variables, because shell
      exports override `--env-file`). Follow the fresh-install ownership checks
      and startup commands in
-     [deploy/docker/README.md](../deploy/docker/README.md) and confirm the
+     [deploy/docker/README.md](../../../deploy/docker/README.md) and confirm the
      effective `/data` bind points to the new empty directory owned by
      `65532:65532` with mode `0700` before starting.
 
@@ -97,8 +97,8 @@ Matching migration names do not guarantee compatibility across releases.
 
 ## Configuration changes
 
-Check [configuration.md](configuration.md) for server and renderer settings,
+Check [configuration.md](../../reference/server-owners/configuration.md) for server and renderer settings,
 and the web's list sizes, waits and delays. Unknown keys refuse startup
 together; unknown `release.<surface>` keys log a warning and start. Update
 older `lorebay` CLI and skill plugin installs before changing a limit they
-follow; see [Running well](configuration.md#running-well).
+follow; see [Running well](../../reference/server-owners/configuration.md#running-well).

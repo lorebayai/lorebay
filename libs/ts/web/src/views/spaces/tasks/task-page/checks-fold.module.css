@@ -21,6 +21,15 @@
   min-inline-size: 0;
 }
 
+.checksInline > [data-size="compact"] {
+  flex: 0 0 var(--check-pips-compact-width);
+}
+
+.checksSummary {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .checksTrigger:hover {
   color: var(--color-on-surface);
 }
@@ -35,5 +44,9 @@
   /* A proportional track adds no width of its own, which wraps the count. */
   .checksInline > [data-size="compact"] {
     flex: 0 0 var(--space-3xl);
+  }
+
+  .checksSummary {
+    white-space: normal;
   }
 }

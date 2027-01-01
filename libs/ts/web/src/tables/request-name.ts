@@ -33,14 +33,14 @@ export function knowledgeChangeCount(proposals: readonly unknown[]) {
   return open.length || proposals.length;
 }
 
-/** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task or, with none, its asker. */
+/** Names a Knowledge Proposal request by its readable target's path, or a batch by its source task title or, with none, its asker. */
 export function knowledgeProposalName(
   t: Translate,
   request: RequestAsker & {
     target: { path: string } | null;
     proposals: readonly unknown[];
     words?: object | null;
-    task: { key: string } | null;
+    task: { key: string; title?: string } | null;
   },
   reader?: string,
 ): string {
@@ -65,10 +65,10 @@ export function knowledgeProposalName(
       path: request.target.path,
     });
   const count = knowledgeChangeCount(request.proposals);
-  if (request.task)
+  if (request.task?.title)
     return t("web.requests.name.knowledgeChangesFrom", {
       count,
-      key: request.task.key,
+      title: request.task.title,
     });
   const name = requestAskerName(t, request, reader);
   return t("web.requests.name.proposes", { name, count });

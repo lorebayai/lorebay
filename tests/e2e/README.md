@@ -10,7 +10,7 @@ journeys with this package's `test`. The `lorebayd` target starts this
 checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
 generated users file, and another pair for each org a journey asks to have
 on a server of its own. The package also holds the story sweep (every story of
-both Storybooks in Chromium) and `docs-shots` (manual PNGs in `docs/images/`).
+both Storybooks in Chromium) and `docs-shots` (manual PNGs in `docs/images/<part>/`).
 
 ## Usage
 

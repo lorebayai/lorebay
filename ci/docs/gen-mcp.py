@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/reference/mcp.md from dump-reference's registered MCP tool schemas."""
+"""Generate docs/reference/agent-builders/mcp.md from dump-reference's registered MCP tool schemas."""
 
 from pathlib import Path
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-OUT = ROOT / "docs/reference/mcp.md"
+OUT = ROOT / "docs/reference/agent-builders/mcp.md"
 COMMON_SELECTORS = {"agent_id", "session_id"}
 CONSTRAINT_KEYS = (
     ("minLength", "min len"),
@@ -152,8 +152,9 @@ def generate() -> str:
         "Tools marked with a surface (such as `feed`) are enabled by default",
         "and gated by that `release.<surface>` server setting. Tools that list",
         "`idempotency_key` in their arguments accept an optional UUID so retries",
-        "with the same key apply once. For roles, task states, keys, and short",
-        "links, see [Rules](../rules.md).",
+        "with the same key apply once. For task states, keys, and short links,",
+        "see [Rules](rules.md); for roles, see",
+        "[What each role may do](../../use/team/roles.md).",
         "",
         "## Tool summary",
         "",

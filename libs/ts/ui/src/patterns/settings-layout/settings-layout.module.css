@@ -462,6 +462,32 @@
   margin-inline: auto;
 }
 
+.shell[data-width="sheet"] {
+  inline-size: 100%;
+  max-inline-size: none;
+  margin-inline: auto;
+}
+
+.shell[data-width="sheet"] .shellBody {
+  inline-size: 100%;
+  max-inline-size: var(--confirm-dialog-width);
+  margin-inline: auto;
+}
+
+.shell[data-width="sheet"][data-compact] {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-block-size: 100%;
+  padding-block-end: var(--space-md);
+}
+
+.shell[data-width="sheet"][data-compact] .shellBody {
+  flex: 1 1 auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-inline-size: none;
+}
+
 .layout[data-width="list"] .page,
 .shell[data-width="list"] .shellBody {
   inline-size: 100%;

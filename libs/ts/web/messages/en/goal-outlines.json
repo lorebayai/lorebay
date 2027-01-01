@@ -139,6 +139,8 @@
     "checkFlips": "{count, plural, one {# check flip} other {# check flips}}",
     "revisions": "{count, plural, one {# revision} other {# revisions}}",
     "endedFailed": "{ended, number} ended · {failed, number} failed",
+    "endedOnly": "{ended, number} ended",
+    "failedOnly": "{failed, number} failed",
     "deliveredReturned": "{delivered, number} delivered · {returned, number} returned",
     "questions": "Questions",
     "answeredCount": "{count, number} answered",

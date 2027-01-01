@@ -9,11 +9,11 @@ refused.
 
 Requirements: x86_64 host, systemd as PID 1, root access, Python 3.11+, and
 root-owned Node.js 26 on `PATH` for all users (see prerequisites and full
-commands in [deploy/native/README.md](../deploy/native/README.md)). Dedicated
+commands in [deploy/native/README.md](../../../deploy/native/README.md)). Dedicated
 trusted-user hosts only: any local process can reach `lorebayd` on loopback
 without nginx caller limits.
 
-Summary of steps (follow [deploy/native/README.md](../deploy/native/README.md)
+Summary of steps (follow [deploy/native/README.md](../../../deploy/native/README.md)
 for the complete commands):
 
 1. Install packages, download `lorebay-deploy.tar.gz`,
@@ -40,7 +40,7 @@ Requirements: x86_64 Linux, Docker with Compose, Python 3.11+, OpenSSL, curl,
 coreutils and util-linux. Both `lorebayd` and `web` share one image as
 UID/GID `65532` and publish no ports; nginx terminates HTTPS.
 
-Summary of steps (follow [deploy/docker/README.md](../deploy/docker/README.md)
+Summary of steps (follow [deploy/docker/README.md](../../../deploy/docker/README.md)
 for the complete commands and ownership checks):
 
 1. Download and verify `lorebay-deploy.tar.gz` and `SHA256SUMS` (optional
@@ -102,7 +102,7 @@ architectures and a separate x86_64 web archive:
 
 A YAML list or JSON array of `username` and Argon2id PHC `password_hash`
 entries from `lorebayd hash-password` (all hashes share Argon2 parameters).
-See [deploy/README.md](../deploy/README.md#usage) for username rules and
+See [deploy/README.md](../../../deploy/README.md#usage) for username rules and
 collision checks.
 
 ## Process roles, local SSH access and IP addresses
@@ -126,4 +126,4 @@ collision checks.
   (checked with `openssl x509 -checkhost` and nginx `$ssl_server_name`/`$host`
   rules), so they cannot be used unchanged for bare IPs.
 - **Configuration:** server and renderer keys, and the web's list sizes,
-  waits and delays, are in [configuration.md](configuration.md).
+  waits and delays, are in [configuration.md](../../reference/server-owners/configuration.md).
