@@ -1530,6 +1530,7 @@ type BaseInboxState =
   | "undo-offline"
   | "decision-not-received"
   | "answer-unknown"
+  | "decision-unverifiable"
   | "decision-refused"
   | "lost"
   | "resolved-elsewhere"

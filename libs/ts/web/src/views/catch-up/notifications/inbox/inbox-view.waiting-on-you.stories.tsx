@@ -149,6 +149,28 @@ export const AnswerUnknownPhone = {
   name: "Checking decision · phone",
 };
 
+export const DecisionUnverifiable: Story = {
+  ...scenario("decision-unverifiable"),
+  name: "Decision could not be checked",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(
+        "Lorebay couldn’t check whether your decision was recorded.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Reload to see it." }),
+    ).toBeVisible();
+  },
+};
+
+export const DecisionUnverifiablePhone: Story = {
+  ...DecisionUnverifiable,
+  ...scenario("decision-unverifiable", true),
+  name: "Decision could not be checked · phone",
+};
+
 export const DecisionRefused = {
   ...scenario("decision-refused"),
   name: "Decision refused",

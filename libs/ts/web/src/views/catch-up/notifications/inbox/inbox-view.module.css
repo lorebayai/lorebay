@@ -812,11 +812,11 @@
   min-block-size: 100%;
 }
 
-.closedAddress button {
+.closedAddress button[data-variant="primary"] {
   inline-size: min(100%, 260px);
 }
 
-.page[data-phone] .closedAddress button {
+.page[data-phone] .closedAddress button[data-variant="primary"] {
   inline-size: 100%;
   min-block-size: var(--request-pane-action-phone-height);
 }
@@ -826,6 +826,13 @@
   justify-items: start;
   grid-template-rows: auto minmax(0, 1fr);
   min-block-size: calc(100dvh - 5rem);
+}
+
+.endBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  inline-size: 100%;
 }
 
 .endRecord {

@@ -227,7 +227,8 @@
 }
 
 .plainApproval :is(.askerMark, .askerTile),
-.questionCenter :is(.askerMark, .askerTile) {
+.questionCenter :is(.askerMark, .askerTile),
+.endSummary :is(.askerMark, .askerTile) {
   inline-size: var(--queue-row-tile-size);
   block-size: var(--queue-row-tile-size);
 }
@@ -323,6 +324,9 @@
 }
 
 .detailsPhoneButton {
+  min-block-size: var(--space-target-touch);
+  padding-inline-start: 0;
+  font: var(--type-body-lg);
   color: var(--color-on-surface-muted);
 }
 
@@ -551,9 +555,18 @@
   text-align: start;
 }
 
-.endPane[data-request-end="closed"] .endFacts {
-  justify-content: center;
-  border-block: 0;
+.endFooter {
+  display: grid;
+  gap: var(--space-sm);
+  text-align: center;
+}
+
+.endPane[data-request-end="outcome"] .question {
+  font: var(--question-sheet-title-typography);
+}
+
+.endPane[data-phone-end][data-request-end="outcome"] {
+  background: var(--color-surface);
 }
 
 .endPane[data-request-end="closed"]:not([data-phone-end]) .nextButton {
@@ -561,7 +574,7 @@
 }
 
 .endPane[data-request-end="closed"] .question {
-  font: var(--type-headline-lg);
+  font: var(--gone-page-title-typography);
   text-wrap: balance;
 }
 
@@ -569,10 +582,16 @@
   inline-size: min(100%, 36rem);
 }
 
+.endPane[data-phone-end] .endSummary .question {
+  font: var(--gone-page-phone-title-typography);
+}
+
 .leadAmount {
   --amount-figure-size: 6rem;
   --amount-figure-typography: 600 min(15cqi, var(--amount-figure-size)) / 1
     var(--font-fraunces);
+
+  margin-block: var(--space-lg);
 }
 
 .amountFacts {

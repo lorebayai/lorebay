@@ -6,6 +6,7 @@ import css from "./request-detail.module.css";
 
 export function RequestEnd({
   title,
+  attribution,
   phone,
   closed,
   pageHeading,
@@ -15,6 +16,7 @@ export function RequestEnd({
   children,
 }: {
   title: ReactNode;
+  attribution?: ReactNode;
   phone: boolean;
   closed?: boolean;
   pageHeading?: boolean;
@@ -37,9 +39,17 @@ export function RequestEnd({
       data-request-resolved
       wideCard
       unified={!phone && !closed}
-      footer={atFoot ? action : undefined}
+      footer={
+        atFoot && (action || hint) ? (
+          <div className={css.endFooter}>
+            {action}
+            {hint}
+          </div>
+        ) : undefined
+      }
     >
       <div className={css.endSummary} role={closed ? undefined : "status"}>
+        {attribution}
         <Heading
           ref={heading}
           data-pane-heading
@@ -51,7 +61,7 @@ export function RequestEnd({
         </Heading>
         {children}
         {!atFoot && action}
-        {hint}
+        {!atFoot && hint}
       </div>
     </RequestPane>
   );

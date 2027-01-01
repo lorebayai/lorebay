@@ -967,8 +967,10 @@ here.
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
   at the end once over a day). Desktop Inbox exception: the 340px list beside
-  the open card uses wrapping titles and shows who asked. Phone Inbox titles wrap,
-  including at enlarged text sizes.
+  the open card shows who asked. On desktop and phones, Inbox row titles wrap
+  to two lines and end in an ellipsis when longer, including on the raised card.
+  At enlarged text sizes titles may take more lines. The open request shows
+  the whole title.
 - **Inbox.** Title, tabs and Display in one line; 340px list beside the open
   card. "New for you" stays open with linked task names. "Holding up work" and
   "Other requests" use titles that wrap without clipping and no dividers. The
@@ -2025,11 +2027,15 @@ here.
   aligned with the names. On a phone hide desktop metadata and leave 20px
   from the bar to the open check. On wide screens the open check and its
   real file stand 48px beside the 316px list.
-- **Gone page.** A 48px title (36px on phones) says what happened. One line
-  in 16px type gives the actor, date and reason. One button at least 260px
+- **Answered request.** The asking mark and attribution come before the
+  40px outcome title (36px on phones). The question follows once in muted ink,
+  above one row with the effect and time. Pickup, when pending, is its own line.
+- **Gone page.** A 48px title (36px on phones) says what happened. Supporting
+  text gives the available date and reason. A recorded answer and its
+  attribution use separate lines. One button at least 260px
   by 48px leads on as the primary action and fills the width between 32px
   phone insets. Center the 15px “See details” or next-item note beneath
-  the button. At enlarged text sizes,
+  the button. A kept draft has a quiet Copy action in its heading. At enlarged text sizes,
   cap the title by the available width on phones and computers. The page
   uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles

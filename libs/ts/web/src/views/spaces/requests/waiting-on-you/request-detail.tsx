@@ -31,7 +31,7 @@ import {
   Ellipsis,
 } from "lucide-react";
 import { ApprovalBlock } from "../approval-block";
-import { RequestCardHead } from "./request-card-head";
+import { RequestAsker, RequestCardHead } from "./request-card-head";
 import { RequestEnd } from "./request-end";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -107,7 +107,15 @@ const currencyAmount =
 
 function isCurrencyAmount(value: string): boolean {
   const match = currencyAmount.exec(
-    value.trim().replace(/^([+\u2212-])(?=\s*(?:\p{Sc}|[A-Z]{3}))/u, ""),
+    value
+      .trim()
+      .replace(
+        /^[+\u2212-](?=\s*(\p{Sc}|[A-Z]{3}\s))/u,
+        (sign, currency: string) =>
+          currencies.has(currency.trim()) || /\p{Sc}/u.test(currency)
+            ? ""
+            : sign,
+      ),
   );
   const before = match?.[1];
   const after = match?.[3];
@@ -579,6 +587,45 @@ export function RequestDetail({
       {t("web.requests.requestDetail.hearsAtNextCall", { asker: shortAsker })}
     </p>
   );
+  const singleLineAttribution = plainApproval || isQuestionCard;
+  const askerSubline =
+    !singleLineAttribution && space
+      ? request.blocking && !inSplit && !receipt && !outcome && !closed
+        ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
+        : space.label
+      : undefined;
+  const asksLine = singleLineAttribution
+    ? space
+      ? t.rich("web.requests.requestDetail.asksInSpace", {
+          name: isolatedApprovalAsker,
+          space: space.label,
+          place: (chunks) => <bdi className={css.askerSpace}>{chunks}</bdi>,
+        })
+      : t("web.requests.requestDetail.asks", { name: isolatedApprovalAsker })
+    : request.goalAction === "confirm"
+      ? t(
+          outcome || closed
+            ? "web.requests.requestDetail.saidGoalReached"
+            : "web.requests.requestDetail.saysGoalReached",
+          { name: shortAsker },
+        )
+      : request.kind === "Approval" && !request.goalAction
+        ? t(
+            readOnlyHint
+              ? outcome || closed
+                ? "web.requests.requestDetail.askedApprovalReadOnly"
+                : "web.requests.requestDetail.asksApprovalReadOnly"
+              : outcome || closed
+                ? "web.requests.requestDetail.askedApproval"
+                : "web.requests.requestDetail.asksApproval",
+            { name: isolatedApprovalAsker },
+          )
+        : t(
+            outcome || closed
+              ? "web.requests.requestDetail.asked"
+              : "web.requests.requestDetail.asks",
+            { name: shortAsker },
+          );
   const nextButton = showNextButton ? (
     <Button
       variant="primary"
@@ -650,6 +697,43 @@ export function RequestDetail({
     const when = outcome?.when || receipt?.when || notice?.when;
     const target = shownTarget(request.target);
     const targetHref = target && requestTargetHref(base, navigation, target);
+    const referenceMenu =
+      phoneMoreTarget &&
+      !noAccess &&
+      target &&
+      targetHref &&
+      createPortal(
+        <Menu presentation="sheet">
+          <MenuTrigger
+            render={
+              <IconButton
+                icon={Ellipsis}
+                size="touch"
+                label={t("web.requests.requestDetail.moreActions")}
+              />
+            }
+          />
+          <MenuContent
+            align="end"
+            aria-label={t("web.requests.requestDetail.moreActions")}
+          >
+            <MenuItem
+              value={targetHref}
+              render={
+                <Link
+                  href={targetHref}
+                  onClick={(event) => {
+                    followRouteLink(event, targetHref, navigation.onNavigate);
+                  }}
+                />
+              }
+            >
+              <bdi>{target.title}</bdi>
+            </MenuItem>
+          </MenuContent>
+        </Menu>,
+        phoneMoreTarget,
+      );
     const answer =
       outcome?.answer &&
       (endVerb === "answered" ||
@@ -675,11 +759,23 @@ export function RequestDetail({
         title={title}
         pageHeading={pageHeading}
         phone={phone}
+        attribution={
+          ownOutcome && (
+            <RequestAsker
+              actor={actor}
+              shortAsker={shortAsker}
+              asksLine={t("web.requests.requestDetail.asked", {
+                name: isolatedApprovalAsker,
+              })}
+            />
+          )
+        }
         closed={Boolean(endReason)}
         action={nextButton}
         keepActionVisible={Boolean(unsentText)}
         hint={nextHint}
       >
+        {referenceMenu}
         {!noAccess && (
           <>
             {request.question && (
@@ -687,21 +783,28 @@ export function RequestDetail({
                 <bdi>{request.question}</bdi>
               </p>
             )}
-            {endReason && when && (
-              <LtrValue className={css.subdued}>{when}</LtrValue>
-            )}
-            {(answer || consequence || (!endReason && when)) && (
-              <div className={css.endFacts}>
+            {endReason ? (
+              <>
+                {when && <LtrValue className={css.subdued}>{when}</LtrValue>}
                 {answer && <bdi>{answer}</bdi>}
-                {consequence && consequence !== answer && (
+                {(consequence || outcome?.channel) &&
+                  (consequence || outcome?.channel) !== answer && (
+                    <p className={css.subdued} dir="auto">
+                      {consequence || outcome?.channel}
+                    </p>
+                  )}
+              </>
+            ) : (
+              <>
+                <div className={css.endFacts}>
                   <bdi>{consequence}</bdi>
-                )}
-                {!endReason && when && (
-                  <LtrValue className={css.subdued}>{when}</LtrValue>
-                )}
-              </div>
+                  {when && <LtrValue className={css.subdued}>{when}</LtrValue>}
+                </div>
+                {answer && answer !== consequence && <bdi>{answer}</bdi>}
+                {pickupLine}
+              </>
             )}
-            {targetHref && (
+            {targetHref && !referenceMenu && (
               <Link
                 variant="place"
                 href={targetHref}
@@ -712,7 +815,6 @@ export function RequestDetail({
                 <bdi>{target.title}</bdi>
               </Link>
             )}
-            {ownOutcome && pickupLine}
             {file}
           </>
         )}
@@ -721,7 +823,7 @@ export function RequestDetail({
             words={unsentText}
             phone={phone}
             scrollable
-            copyVariant="secondary"
+            copyInHeading
           />
         )}
       </RequestEnd>
@@ -1223,44 +1325,6 @@ export function RequestDetail({
         </span>
       </>
     ) : undefined;
-  const askerSubline =
-    !plainApproval && space
-      ? request.blocking && !inSplit && !receipt && !outcome && !closed
-        ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
-        : space.label
-      : undefined;
-  const asksLine = plainApproval
-    ? space
-      ? t.rich("web.requests.requestDetail.asksInSpace", {
-          name: isolatedApprovalAsker,
-          space: space.label,
-          place: (chunks) => <bdi className={css.askerSpace}>{chunks}</bdi>,
-        })
-      : t("web.requests.requestDetail.asks", { name: isolatedApprovalAsker })
-    : request.goalAction === "confirm"
-      ? t(
-          outcome || closed
-            ? "web.requests.requestDetail.saidGoalReached"
-            : "web.requests.requestDetail.saysGoalReached",
-          { name: shortAsker },
-        )
-      : request.kind === "Approval" && !request.goalAction
-        ? t(
-            readOnlyHint
-              ? outcome || closed
-                ? "web.requests.requestDetail.askedApprovalReadOnly"
-                : "web.requests.requestDetail.asksApprovalReadOnly"
-              : outcome || closed
-                ? "web.requests.requestDetail.askedApproval"
-                : "web.requests.requestDetail.asksApproval",
-            { name: isolatedApprovalAsker },
-          )
-        : t(
-            outcome || closed
-              ? "web.requests.requestDetail.asked"
-              : "web.requests.requestDetail.asks",
-            { name: shortAsker },
-          );
   return (
     <RequestPane
       topBar={closed ? undefined : topBar}
@@ -1274,6 +1338,7 @@ export function RequestDetail({
       unified={!phone && (isCard || (inSplit && decisionRecorded))}
       className={plainApproval ? css.plainApproval : undefined}
       data-plain-approval={plainApproval || undefined}
+      data-question-sheet={singleLineAttribution || undefined}
       wideCard={isCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.

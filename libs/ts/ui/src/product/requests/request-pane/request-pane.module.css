@@ -171,6 +171,26 @@
   }
 }
 
+@media (width > 640px) {
+  .paneCard[data-question-sheet] {
+    --sheet-pad: var(--question-sheet-inline-padding);
+    --request-pane-top-padding: var(--question-sheet-padding);
+  }
+
+  .paneCard[data-question-sheet] > .topBar {
+    padding-inline: var(--sheet-pad);
+  }
+
+  .paneCard[data-question-sheet]:has(> .topBar) > .paneBody {
+    padding-block-start: var(--space-sm);
+  }
+
+  .paneCard[data-question-sheet] > .paneBody:last-child,
+  .paneCard[data-question-sheet] > .decisionFoot {
+    padding-block-end: var(--question-sheet-padding);
+  }
+}
+
 @media (width <= 640px) {
   .paneCard {
     --sheet-pad: var(--focused-page-sheet-phone-padding);
@@ -294,6 +314,10 @@
 
   border-radius: 0;
   border: 0;
+  background: var(--color-surface);
+}
+
+.phoneDecision:has([data-request-end="outcome"]) {
   background: var(--color-surface);
 }
 

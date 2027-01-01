@@ -332,7 +332,10 @@ const elsewhere: Outcome = {
 };
 
 const cutOffNotes: Partial<
-  Record<InboxStoryState, { kind: WriteOutcome["kind"]; key: WebMessageKey }>
+  Record<
+    InboxStoryState,
+    { kind: WriteOutcome["kind"]; key: WebMessageKey; reload?: boolean }
+  >
 > = {
   "undo-offline": {
     kind: "pending",
@@ -345,6 +348,11 @@ const cutOffNotes: Partial<
   "decision-refused": {
     kind: "refused",
     key: "web.requests.heldAnswer.refusedFallback",
+  },
+  "decision-unverifiable": {
+    kind: "unknown",
+    key: "web.requests.heldAnswer.unverifiable",
+    reload: true,
   },
   "answer-unknown": {
     kind: "pending",
@@ -1375,12 +1383,17 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
-        lostReplies={cutOff?.kind === "pending" ? new Set(["R-31"]) : undefined}
+        lostReplies={
+          cutOff?.kind === "pending" || cutOff?.reload
+            ? new Set(["R-31"])
+            : undefined
+        }
         heldNotes={
           cutOff && {
             "R-31": {
               kind: cutOff.kind,
               message: t(cutOff.key, { brand: t("brand") }),
+              reload: cutOff.reload,
             },
           }
         }

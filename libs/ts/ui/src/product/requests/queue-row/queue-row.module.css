@@ -432,9 +432,14 @@
 }
 
 .indexEntry[data-inbox-row] :is(.indexWords, .shortenedWords) {
+  overflow-wrap: anywhere;
+}
+
+:global(html[data-text="larger"])
+  .indexEntry[data-inbox-row]
+  :is(.indexWords, .shortenedWords) {
   display: block;
   overflow: visible;
-  overflow-wrap: anywhere;
 }
 
 .indexEntry[data-inbox-row][data-featured] .indexItem {

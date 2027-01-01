@@ -20,6 +20,14 @@
   overflow-wrap: anywhere;
 }
 
+.wellHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
 .label {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -48,6 +56,6 @@
   }
 
   .root[data-phone] .text[data-scrollable] {
-    max-block-size: min(12dvh, 6rem);
+    max-block-size: 5lh;
   }
 }

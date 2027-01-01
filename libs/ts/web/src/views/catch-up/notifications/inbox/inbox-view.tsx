@@ -206,12 +206,7 @@ function LinkedRequestEnd({
       action={action}
       keepActionVisible={Boolean(words.trim())}
     >
-      <UnsentWords
-        words={words}
-        phone={phone}
-        scrollable
-        copyVariant="secondary"
-      />
+      <UnsentWords words={words} phone={phone} scrollable copyInHeading />
     </RequestEnd>
   );
 }
@@ -248,6 +243,7 @@ function InboxFrame({
     | "onInboxNavigate"
     | "phoneWorkspaceFooter"
     | "phoneHeaderEnd"
+    | "phonePage"
     | "title"
   >
 >) {
@@ -460,6 +456,10 @@ function InboxContent(projection: InboxViewProps) {
   const advanceAttempt = useRef<symbol>(undefined);
   const advancing = useRef(false);
   const [dismissedPane, setDismissedPane] = useState<string>();
+  const [phonePosition, setPhonePosition] = useState<{
+    id: string;
+    label: string;
+  }>();
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
   const [foldSelection, setFoldSelection] = useState<FoldSelection>();
   const [showEffects, setShowEffects] = useState(
@@ -1619,6 +1619,15 @@ function InboxContent(projection: InboxViewProps) {
           total: cardTotal,
         })
       : undefined;
+  if (
+    phone &&
+    phonePane &&
+    currentId &&
+    positionLabel &&
+    (currentId !== phonePosition?.id || positionLabel !== phonePosition.label)
+  ) {
+    setPhonePosition({ id: currentId, label: positionLabel });
+  }
   const canShowNextWaiting = tab === "waiting" && current;
   const onNextWaiting = canShowNextWaiting
     ? () => {
@@ -1859,11 +1868,12 @@ function InboxContent(projection: InboxViewProps) {
       open={phonePane}
       detail={detail}
       positionLabel={
-        closedPane?.reason === "no-access" ? undefined : positionLabel
+        closedPane?.reason === "no-access"
+          ? undefined
+          : (positionLabel ??
+            (phonePosition?.id === currentId ? phonePosition.label : undefined))
       }
-      moreActions={
-        phone && !closedPane ? <span ref={setPhoneMoreEl} /> : undefined
-      }
+      moreActions={phone ? <span ref={setPhoneMoreEl} /> : undefined}
       status={closedPane ? undefined : view.destinationStatus}
       initialFocus={closedPane ? undefined : paneFocus}
       title={
@@ -2054,6 +2064,7 @@ function InboxContent(projection: InboxViewProps) {
     <InboxFrame
       view={view}
       title={undefined}
+      phonePage={phone && centeredEnd ? "full" : undefined}
       onInboxKey={onInboxKey}
       onInboxNavigate={() => {
         setOpen(false);
@@ -2187,18 +2198,22 @@ function InboxContent(projection: InboxViewProps) {
         )}
         {centeredEnd && (
           <div className={css.centeredEnd}>
-            <Button
-              variant="ghost"
-              leadingIcon={ArrowLeft}
-              onClick={() => {
-                if (currentId) {
-                  setDismissedPane(currentId);
-                  closePane(currentId);
-                }
-              }}
-            >
-              {t("web.catchUp.inbox.title")}
-            </Button>
+            <div className={css.endBar} data-phone-header={phone || undefined}>
+              <Button
+                variant="ghost"
+                size={phone ? "touch" : undefined}
+                leadingIcon={ArrowLeft}
+                onClick={() => {
+                  if (currentId) {
+                    setDismissedPane(currentId);
+                    closePane(currentId);
+                  }
+                }}
+              >
+                {t("web.catchUp.inbox.title")}
+              </Button>
+              {phone && <span ref={setPhoneMoreEl} />}
+            </div>
             <div ref={phone ? detail : undefined} className={css.endRecord}>
               {content}
             </div>

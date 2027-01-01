@@ -1,10 +1,14 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useRef } from "react";
+import { useCallback, useRef } from "react";
 import { Button } from "../../primitives/button";
 import { CopyButton } from "../../primitives/copy-button";
 import { DialogFooter } from "../../primitives/dialog";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../primitives/scroll-area";
 import { cx } from "../../styles/cx";
 import css from "./unsent-words.module.css";
 
@@ -15,6 +19,7 @@ export type UnsentWordsProps = {
   title?: string;
   /** Optional dismiss handler shown beside Copy. */
   onDismiss?: () => void;
+  copyInHeading?: boolean;
   copyVariant?: "primary" | "secondary";
   phone?: boolean;
   scrollable?: boolean;
@@ -26,6 +31,7 @@ export function UnsentWords({
   words,
   title,
   onDismiss,
+  copyInHeading,
   copyVariant = "primary",
   phone,
   scrollable,
@@ -33,6 +39,14 @@ export function UnsentWords({
 }: UnsentWordsProps) {
   const t = useTranslations();
   const textRef = useRef<HTMLParagraphElement>(null);
+  const fadeRef = useBlockScrollFade(scrollable);
+  const attachText = useCallback(
+    (element: HTMLParagraphElement | null) => {
+      textRef.current = element;
+      fadeRef(element);
+    },
+    [fadeRef],
+  );
   if (!words.trim()) return null;
   return (
     <div
@@ -47,10 +61,20 @@ export function UnsentWords({
             {title}
           </p>
         )}
-        <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
+        <div className={css.wellHeading}>
+          <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
+          {copyInHeading && (
+            <CopyButton
+              text={words}
+              selectionRef={textRef}
+              variant="ghost"
+              size="sm"
+            />
+          )}
+        </div>
         <p
-          ref={textRef}
-          className={css.text}
+          ref={attachText}
+          className={cx(css.text, scrollable && scrollFadeClass)}
           dir="auto"
           data-scrollable={scrollable || undefined}
           tabIndex={scrollable ? 0 : undefined}
@@ -58,14 +82,22 @@ export function UnsentWords({
           {words}
         </p>
       </div>
-      <DialogFooter data-sheet={phone || undefined}>
-        {onDismiss && (
-          <Button onClick={onDismiss}>
-            {t("ui.patterns.unsentWords.dismiss")}
-          </Button>
-        )}
-        <CopyButton text={words} selectionRef={textRef} variant={copyVariant} />
-      </DialogFooter>
+      {(!copyInHeading || onDismiss) && (
+        <DialogFooter data-sheet={phone || undefined}>
+          {onDismiss && (
+            <Button onClick={onDismiss}>
+              {t("ui.patterns.unsentWords.dismiss")}
+            </Button>
+          )}
+          {!copyInHeading && (
+            <CopyButton
+              text={words}
+              selectionRef={textRef}
+              variant={copyVariant}
+            />
+          )}
+        </DialogFooter>
+      )}
     </div>
   );
 }
