@@ -24,6 +24,7 @@ import {
   focusedPassedOnQuestion,
   focusedQuill,
   focusedUnsentAnswer,
+  focusedLongUnsentAnswer,
   focusedRelayedReceipt,
   focusedResearchSpace,
   focusedResolvedOutcome,
@@ -65,6 +66,7 @@ function InteractiveFocusedRequest({
   initialHoldMs,
   decisionStatus,
   closeWith,
+  resolutionOnClose,
   relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
   revision,
@@ -79,6 +81,7 @@ function InteractiveFocusedRequest({
   decisionStatus?: "asking" | "refused" | "notReceived";
   /** Closes the question after the story types an answer. */
   closeWith?: ClosedQuestion;
+  resolutionOnClose?: { outcome: Outcome; receipt: Receipt };
   relayedNotMe?: boolean;
   allowedVerbs?: readonly string[];
   /** What the request reads once the story's play revises it. */
@@ -87,6 +90,8 @@ function InteractiveFocusedRequest({
 }) {
   const t = useTranslations();
   const revised = useStoryRevision();
+  const closure = revised ? closeWith : undefined;
+  const resolution = closure && resolutionOnClose;
   const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
   const [takenBack, setTakenBack] = useState(false);
@@ -139,15 +144,15 @@ function InteractiveFocusedRequest({
     <FocusedRequestView
       {...props}
       request={(revised && revision) || props.request}
-      closedQuestion={revised && closeWith ? closeWith : props.closedQuestion}
+      closedQuestion={closure ?? props.closedQuestion}
       open={props.open ?? open}
       onClose={() => {
         setOpen(false);
         props.onClose?.();
       }}
       navigation={sampleNavigation(sharedFrame)}
-      outcome={outcome}
-      receipt={shownReceipt}
+      outcome={resolution?.outcome ?? outcome}
+      receipt={resolution?.receipt ?? shownReceipt}
       held={held}
       actionsSuspended={decisionStatus === "asking"}
       recovery={recovery}
@@ -475,7 +480,11 @@ export const StalePagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
+async function typeThenClose(
+  canvasElement: HTMLElement,
+  phone: boolean,
+  draft = focusedUnsentAnswer,
+) {
   const canvas = within(canvasElement);
   if (phone) {
     await userEvent.click(
@@ -486,7 +495,8 @@ async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
+  await userEvent.click(await body.findByRole("textbox"));
+  await userEvent.paste(draft);
   reviseInStory();
 }
 
@@ -576,6 +586,10 @@ export const ClosedDecided: Story = {
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "decided" },
+    resolutionOnClose: {
+      outcome: focusedStaleOutcome,
+      receipt: focusedStaleNotice,
+    },
   },
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
@@ -585,6 +599,55 @@ export const ClosedDecided: Story = {
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedDecidedPhone: Story = {
+  ...ClosedDecided,
+  name: "Phone · question closed while open, already answered",
+  args: { ...ClosedDecided.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, true);
+    await expect(
+      await canvas.findByText(/This question was already answered\./i),
+    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
+    const dock = canvasElement.querySelector(
+      '[data-slot="request-pane-footer"]',
+    );
+    const navigation = canvas.getByRole("navigation", {
+      name: "Phone navigation",
+    });
+    await expect(dock).toHaveStyle({ borderBlockStartWidth: "1px" });
+    await expect(dock?.getBoundingClientRect().bottom).toBeCloseTo(
+      navigation.getBoundingClientRect().top,
+      0,
+    );
+  },
+};
+
+export const ClosedDecidedDrawerPhone: Story = {
+  ...ClosedDecidedPhone,
+  name: "Phone · question answered while a long draft is open in the drawer",
+  args: { ...ClosedDecidedPhone.args, variant: "drawer" },
+  play: async ({ canvasElement }) => {
+    await typeThenClose(canvasElement, true, focusedLongUnsentAnswer);
+    const page = within(canvasElement.ownerDocument.body);
+    const drawer = await page.findByRole("dialog", { name: "Request" });
+    const reading = drawer.querySelector('[data-slot="request-pane-body"]');
+    const dock = drawer.querySelector('[data-slot="request-pane-footer"]');
+    await expect(
+      within(drawer).getByText(/If the help guide is delayed/u),
+    ).toBeInTheDocument();
+    await expect(reading?.scrollHeight).toBeGreaterThan(
+      reading?.clientHeight ?? 0,
+    );
+    await expect(dock).toHaveStyle({ borderBlockStartWidth: "1px" });
+    await expect(dock?.getBoundingClientRect().bottom).toBeCloseTo(
+      drawer.getBoundingClientRect().bottom,
+      0,
+    );
   },
 };
 

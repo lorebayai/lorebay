@@ -1100,14 +1100,14 @@ export function RequestDetail({
         )
       }
       flow={
-        (decisionRecorded && phone) ||
-        (!closed &&
-          !outcome &&
-          !held &&
-          !currentReceipt &&
-          !actionOverride &&
-          !isCard &&
-          (request.options?.length ?? 0) >= 3)
+        !closed &&
+        ((decisionRecorded && phone) ||
+          (!outcome &&
+            !held &&
+            !currentReceipt &&
+            !actionOverride &&
+            !isCard &&
+            (request.options?.length ?? 0) >= 3))
       }
     >
       {!closed && back}

@@ -283,6 +283,15 @@ export const focusedStaleOutcome: Outcome = {
 export const focusedUnsentAnswer =
   "Send Starter on Dec 10 and Fleet on Dec 12.";
 
+export const focusedLongUnsentAnswer = [
+  focusedUnsentAnswer,
+  "Starter can go first because the support team has reviewed the onboarding notes. Before the morning send, please check that the help links point to the new guide and that the example screenshots show the new welcome page.",
+  "Keep the Fleet email scheduled for Thursday. The release is the same for every team, but Fleet customers use a different setup path. Put the migration instructions in the body of the email so their admins can forward the steps without having to share a private link.",
+  "Dana has the final recipient list. Please compare it with the names already on the pilot announcement and leave those recipients on the follow-up list. They should get the summary of what changed since the pilot, along with the same support contact as everyone else.",
+  "Before scheduling either email, open the preview on a phone and check the first paragraph, the call to action and the plain-text version. Ask Miles to review the French subject line before the Starter send, and save the final copies alongside the release notes so the support team can find them later.",
+  "If the help guide is delayed, hold the affected email and tell the support team which date changed. The other email can still go out once its own links and recipient list are ready.",
+].join("\n\n");
+
 export const focusedRelayedReceipt: Receipt = {
   words: "You answered “Dec 10”",
   detail: `in chat, relayed by ${focusedHarbor.actor.name} (Claude), which raised ${focusedStandaloneQuestion.targetRequestId ?? focusedStandaloneQuestion.id} · ${world.me.name} said “Go with Dec 10 before the call.”`,
