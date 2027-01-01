@@ -85,13 +85,7 @@ const config: Config = {
           path: "../../docs",
           routeBasePath: "/",
           sidebarPath: "./sidebars.ts",
-          exclude: [
-            "README.md",
-            "AGENTS.md",
-            "CLAUDE.md",
-            "extending.md",
-            "contributing.md",
-          ],
+          exclude: ["README.md", "AGENTS.md", "CLAUDE.md"],
           editUrl: ({ docPath }) =>
             `https://github.com/lorebayai/lorebay/edit/main/docs/${docPath}`,
           beforeDefaultRemarkPlugins: [

@@ -291,6 +291,10 @@ type NewAccountDraft = { name: string; password: string };
 
 export type ConfirmEmailLinkViewProps = {
   kind: keyof typeof confirmationKeys;
+  /** Names the recovery link's account when known before confirming. */
+  accountEmail?: string;
+  /** Warns that confirming replaces another account's active browser session. */
+  switchesBrowser?: boolean;
   /** Asks for the name and password of the account the link creates. */
   newAccount?: {
     email: string;
@@ -315,6 +319,8 @@ export type ConfirmEmailLinkViewProps = {
 
 export function ConfirmEmailLinkView({
   kind,
+  accountEmail,
+  switchesBrowser,
   newAccount,
   busy,
   offline,
@@ -332,16 +338,31 @@ export function ConfirmEmailLinkView({
 
   return (
     <AccountFocused
+      align={newAccount ? undefined : "center"}
       title={t(title)}
       titleSize={kind === "recovery" ? "headline" : "section"}
       description={
-        <FocusedPageLead>
-          {newAccount
-            ? t.rich("web.account.emailLink.confirmNewAccountLead", {
-                address: () => <EmailAddress address={newAccount.email} />,
-              })
-            : t(lead)}
-        </FocusedPageLead>
+        kind === "recovery" && !newAccount && accountEmail ? (
+          <FocusedPageLead
+            lines={[
+              t.rich("web.account.newPassword.forAccount", {
+                address: () => <EmailAddress address={accountEmail} />,
+              }),
+              t(lead),
+              ...(switchesBrowser
+                ? [t("web.account.emailLink.confirmRecoverySwitchesBrowser")]
+                : []),
+            ]}
+          />
+        ) : (
+          <FocusedPageLead>
+            {newAccount
+              ? t.rich("web.account.emailLink.confirmNewAccountLead", {
+                  address: () => <EmailAddress address={newAccount.email} />,
+                })
+              : t(lead)}
+          </FocusedPageLead>
+        )
       }
       actionLayout="stack"
       primaryAction={

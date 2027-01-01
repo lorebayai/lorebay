@@ -184,6 +184,12 @@ elif args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):
             print(json.dumps(row))
+elif args[:2] == ["space", "archive"] and "--confirmation" not in args:
+    print(json.dumps({{
+        "code": "cli.cancelled", "detail": "Confirm with --confirmation tok-1",
+        "preview": [], "confirmation": "tok-1", "exit_code": 2,
+    }}), file=sys.stderr)
+    raise SystemExit(2)
 elif args[1] in ("list", "history"):
     if (state / "worked").exists():
         print(json.dumps(record))
@@ -377,7 +383,7 @@ class TwoOrganizationsTest(unittest.TestCase):
 def _run_seeded_attempt(scenario, directory, ev, home, data_dir, mcp_url, cli_fn, harness_cls):
     class _Clients:
         secrets, redact, close = (), staticmethod(lambda t: t), staticmethod(lambda: None)
-        cli = staticmethod(cli_fn)
+        cli = confirm_cli = staticmethod(cli_fn)
 
     def fake_admit(_c, _ca, _sp, _h, rt, _cl, _ss):
         (data_dir / "choices.json").write_text(json.dumps({
@@ -1015,6 +1021,8 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             def cli(self, *args, **_kw):
                 return {"id": "s1", "slug": "sp"} if args[:2] == ("space", "create") else []
 
+            confirm_cli = cli
+
         def run_case(reachable_loaded):
             created = []
 
@@ -1077,8 +1085,8 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
 
             class _Clients:
                 secrets, redact, close = (), staticmethod(lambda text: text), staticmethod(lambda: None)
-                cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"}
-                                   if a[:2] == ("space", "create") else (["ok"] if state["done"] else []))
+                cli = confirm_cli = staticmethod(lambda *a, **_k: {"id": "s1", "slug": "sp"}
+                                                 if a[:2] == ("space", "create") else (["ok"] if state["done"] else []))
 
             class _Harness:
                 def __init__(self, home, *_args):

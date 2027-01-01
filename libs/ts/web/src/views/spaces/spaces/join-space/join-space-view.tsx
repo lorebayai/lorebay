@@ -35,7 +35,7 @@ export function JoinSpaceView({
     <Button
       variant="primary"
       size={phone ? "touch" : "lg"}
-      className={frame === "standalone" && phone ? css.buttonPhone : css.button}
+      className={phone ? css.buttonPhone : css.button}
       loading={outcome?.kind === "pending"}
       aria-label={t("web.spaces.joinSpace.joinLabel", {
         name: `\u2068${space.name}\u2069`,
@@ -49,6 +49,7 @@ export function JoinSpaceView({
     return (
       <FocusedPage
         fullScreen
+        align="center"
         brand={<Logo size="lg" />}
         trust={<SpaceTile space={space} large />}
         title={<h1 dir="auto">{space.name}</h1>}
@@ -75,17 +76,21 @@ export function JoinSpaceView({
     );
   }
   return (
-    <div className={css.join}>
-      <SpaceTile space={space} large />
-      <h1 dir="auto">{space.name}</h1>
-      <FrameOfflineNotice />
-      {space.about && (
-        <p className={css.about} dir="auto">
-          {space.about}
-        </p>
-      )}
-      <PeopleFacts space={space} className={css.facts} />
-      {linked && <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>}
+    <div className={css.join} data-phone={phone ? "" : undefined}>
+      <div className={css.main}>
+        <SpaceTile space={space} large />
+        <h1 dir="auto">{space.name}</h1>
+        <FrameOfflineNotice />
+        {space.about && (
+          <p className={css.about} dir="auto">
+            {space.about}
+          </p>
+        )}
+        <PeopleFacts space={space} className={css.facts} />
+        {linked && (
+          <p className={css.offer}>{t("web.spaces.joinSpace.offer")}</p>
+        )}
+      </div>
       {action}
       <OutcomeLine className={css.outcome} outcome={outcome} />
     </div>

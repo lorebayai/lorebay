@@ -1,3 +1,4 @@
+use crate::helpers;
 use lorebay_core::{SpaceRole, change_space_hold};
 use std::env;
 use std::iter::once;
@@ -24,11 +25,12 @@ use lorebay_core::{
 };
 use lorebay_core::{
     AgentStorage, EventLog, FILE_BYTES_FREED, PersonStorage, Position, SpaceAccessError,
-    SpaceHoldScope, StorageOrigin, StorageTotals, archive_space, read_events, remove_agent,
-    space_storage_in, tenant_storage_in,
+    SpaceHoldScope, StorageOrigin, StorageTotals, read_events, remove_agent, space_storage_in,
+    tenant_storage_in,
 };
 use lorebay_core::{
-    FILE_SEARCH_SURFACE, FileSearchPage, FileSearchQuery, FileSearchSort, search_space_files,
+    FILE_SEARCH_SURFACE, FileGroup, FileGroupHeading, FileSearchPage, FileSearchQuery,
+    FileSearchSort, search_space_files,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, Job, JobLimits, JobRunner, ProcessRole, RunnerSettings};
@@ -2042,7 +2044,7 @@ async fn file_lists_page_and_count_only_visible_files() {
         )
         .await
         .unwrap();
-        assert_eq!(page.items[0].task.key, b.key);
+        assert_eq!(group_task_key(&page.items[0]), Some(b.key.as_str()));
         assert!(page.next_cursor.is_some());
         let space = read_space(&fixture.state, &fixture.person, SPACE)
             .await
@@ -2634,6 +2636,13 @@ async fn put_agent_file_part_refuses_other_store() {
     .await;
 }
 
+fn group_task_key(group: &FileGroup) -> Option<&str> {
+    match &group.heading {
+        FileGroupHeading::Task { task } => Some(&task.key),
+        _ => None,
+    }
+}
+
 async fn assert_space_file_record(
     store_fixture: &StoreFixture,
     task: &CreatedTask,
@@ -2672,7 +2681,7 @@ async fn assert_space_file_record(
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].files.len(), 1);
     assert_eq!(page.items[0].files[0].file.id, store.file_id);
-    assert_eq!(page.items[0].task.key, task.key);
+    assert_eq!(group_task_key(&page.items[0]), Some(task.key.as_str()));
     let other = assert_file_read_policy(store_fixture, &store.file_id, &detail.space.id).await?;
     let state = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
@@ -3517,7 +3526,9 @@ async fn assert_storage_after_departure(
     remove_agent(state, person, SPACE, agent, true)
         .await
         .unwrap();
-    archive_space(state, person, &space.id, true).await.unwrap();
+    helpers::archive_space_confirmed(state, person, &space.id)
+        .await
+        .unwrap();
     let hold = SpaceHoldScope::Space(side.id.parse().unwrap());
     hold_for_review(state, TENANT_ID, hold).await.unwrap();
     let scope = version_scope(second_file);
@@ -3807,7 +3818,7 @@ async fn report_agent_file_refuses_upload_started_before_archive() {
         let task = fixture.task("Archive during upload").await;
         let file = start(store, state, &task, 4).await.unwrap();
         put(store, &task, &file, 0, b"data".to_vec()).await.unwrap();
-        archive_space(state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(state, &fixture.person, SPACE)
             .await
             .unwrap();
 
@@ -3839,7 +3850,7 @@ async fn delete_file_version_requires_owner_after_archive() {
         change_space_hold(state, TENANT_ID, SpaceHoldScope::Tenant, None)
             .await
             .unwrap();
-        archive_space(state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(state, &fixture.person, SPACE)
             .await
             .unwrap();
 

@@ -3,7 +3,11 @@ import { asker } from "./requests";
 
 import { goalTerms } from "./decision-review";
 import type { Endpoint } from "./endpoint";
-import { erasedVersionSchema, fileVersionSelector } from "./files";
+import {
+  erasedVersionSchema,
+  fileAttachmentSchema,
+  fileVersionSelector,
+} from "./files";
 import { knowledgeProvenance } from "./knowledge";
 import { spaceRole } from "./space-members";
 import { spaceAccessRecord } from "./space-settings";
@@ -16,12 +20,6 @@ const namedSpace = space.extend({ name: z.string() });
 const keyed = z.object({ id: z.string(), key: z.string() });
 const taskRef = z.object({ task_id: z.string(), key: z.string() });
 const version = z.number().int().positive().optional();
-const attachment = z.object({
-  goal: keyed.optional(),
-  check: keyed.optional(),
-  entry: keyed.optional(),
-  proposal: keyed.optional(),
-});
 const file = keyed.extend({ name: z.string() });
 
 export const getSpace = {
@@ -218,31 +216,6 @@ export const getKnowledge = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-/** Lists file groups, including attachments under their checks. */
-export const listFiles = {
-  method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
-  input: scope.extend({
-    goal: z.string().optional(),
-    group: z.enum(["task", "goal"]).optional(),
-    limit: z.number().int().min(1).max(100).optional(),
-    cursor: z.string().optional(),
-  }),
-  answer: z.object({
-    items: z.array(
-      z.object({
-        goal: keyed.nullish(),
-        check: keyed.nullish(),
-        files: z.array(file),
-      }),
-    ),
-    next_cursor: z.string().nullable(),
-  }),
-  surface: "web_api",
-  caller: "web_session",
-} as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-/** Reads a file by ID or key, including its attachment identity. */
 export const getFile = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
@@ -254,7 +227,7 @@ export const getFile = {
       version: z.number().int().positive().optional(),
       space: space.optional(),
       task: taskRef.nullish(),
-      attached_to: attachment.nullish(),
+      attached_to: fileAttachmentSchema.nullish(),
     }),
   ]),
   surface: "web_api",

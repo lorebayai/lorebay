@@ -31,6 +31,23 @@ export function cliRecord<T>(result: CliResult): T {
   return record as T;
 }
 
+/** Previews a confirmed CLI command with `--yes`, then runs it with its `--confirmation` token. */
+export async function confirmCli(
+  session: Session,
+  ...args: string[]
+): Promise<unknown> {
+  const preview = await session.cli.run(...args, "--yes");
+  expect(preview.exitCode).toBe(2);
+  const confirmation = preview.problem?.confirmation;
+  expect(typeof confirmation).toBe("string");
+  if (typeof confirmation !== "string") {
+    throw new Error("expected confirmation token");
+  }
+  return cliRecord(
+    await session.cli.run(...args, "--yes", "--confirmation", confirmation),
+  );
+}
+
 /** Every item a successful CLI list printed, without its `next` and `count` lines. */
 export function cliItems<T>(result: CliResult): T[] {
   expect(result.problem).toBeUndefined();

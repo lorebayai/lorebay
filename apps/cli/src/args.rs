@@ -159,7 +159,7 @@ pub(crate) enum AgentFileCommand {
         #[arg(long, help = "Replace an existing file of the same name")]
         replace: bool,
     },
-    /// List one page of a space's files by task, or one task's files.
+    /// List one page of a space's files by task, check or entry, or one task's files.
     List {
         #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
@@ -1200,6 +1200,15 @@ pub(crate) enum KnowledgeCommand {
         )]
         no_wait: bool,
     },
+    /// Attach a file to an entry; a Contributor's attachment is a proposal.
+    Attach {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(value_name = "PATH", help = "File to attach")]
+        file: PathBuf,
+    },
     /// Decline a Knowledge proposal.
     Decline {
         #[arg(long, help = "Space containing the proposal")]
@@ -1230,9 +1239,9 @@ pub(crate) enum KnowledgeCommand {
         )]
         proposal: String,
     },
-    /// Change an entry's name, summary or content.
+    /// Change an entry's name, summary or content, or remove its files.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
-        .args(["name", "summary", "content", "content_file"])))]
+        .args(["name", "summary", "content", "content_file", "remove_file"])))]
     Edit {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -1520,6 +1529,12 @@ pub(crate) enum MemberCommand {
         role: Role,
         #[arg(long, help = "Confirm making a person a Viewer without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview when making a member a Viewer"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of people and their agents.
     List {
@@ -1536,6 +1551,12 @@ pub(crate) enum MemberCommand {
         username: String,
         #[arg(long, help = "Confirm removal without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
 }
 
@@ -1924,6 +1945,12 @@ pub(crate) enum SpaceCommand {
         space: String,
         #[arg(long, help = "Confirm the archive without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// Change a space's name, About line or settings.
     #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role","visibility","joining_role","adders"])))]
@@ -2006,6 +2033,12 @@ pub(crate) enum SpaceCommand {
         requests: Option<String>,
         #[arg(long, help = "Confirm after printing the preview")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of spaces you can find.
     List {
@@ -2698,6 +2731,12 @@ pub(crate) struct KnowledgeEdits {
     pub name: Option<String>,
     #[arg(long, help = "New summary of the entry")]
     pub summary: Option<String>,
+    #[arg(
+        long = "remove-file",
+        value_name = "ID|NAME",
+        help = "Attached file to remove, by ID, key or name; repeat for more"
+    )]
+    pub remove_file: Vec<String>,
     #[command(flatten)]
     pub content: ContentOptions,
 }

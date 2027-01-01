@@ -78,6 +78,22 @@ async fn change_task_in_archived_space_refuses_space_archived_before_not_holder(
     let task = create(&server, &agent, SPACE, "Archived lookup").await;
     let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", "a\n")).await;
     let other = authorize_for(&server, &person, "Other agent").await;
+    let preview = send(
+        &server,
+        &person,
+        (
+            Method::POST,
+            "/v1/namespaces/team/spaces/team/archive",
+            &Uuid::now_v7().to_string(),
+        ),
+        json!({"confirm": false}),
+    )
+    .await;
+    assert_eq!(preview.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let archive_key = Uuid::now_v7().to_string();
     let archive = send(
         &server,
@@ -87,7 +103,7 @@ async fn change_task_in_archived_space_refuses_space_archived_before_not_holder(
             "/v1/namespaces/team/spaces/team/archive",
             &archive_key,
         ),
-        json!({"confirm": true}),
+        json!({"confirm": true, "confirmation": confirmation}),
     )
     .await;
     assert_eq!(archive.status(), StatusCode::OK);

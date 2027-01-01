@@ -16,13 +16,18 @@ import { Icon } from "../../icon";
 export type PasswordInputProps = Omit<
   ComponentProps<typeof UiPasswordInput>,
   "className"
-> & { className?: string };
+> & { className?: string; size?: "md" | "answer" };
 
-export function PasswordInput({ className, ...props }: PasswordInputProps) {
+export function PasswordInput({
+  className,
+  size = "md",
+  ...props
+}: PasswordInputProps) {
   return (
     <UiPasswordInput
       {...mergeProps(focusOriginProps, props)}
       className={cx(styles.root, className)}
+      data-size={size}
     />
   );
 }

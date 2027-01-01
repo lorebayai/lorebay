@@ -36,8 +36,8 @@ use lorebay_core::{
     RemovalConfirmation, SpaceMemberError, SpaceRole, accept_goal, add_space_member,
     change_space_member_role_in, decline_goal, drop_goal, find_link, get_goal, inbox_scope,
     list_goals, list_namespace_goals, offer_goal, read_browser_link, read_inbox_record,
-    read_notifications_in, read_space_member, remove_person, remove_space_member,
-    remove_space_member_in, resolve_short_link, set_goal,
+    read_notifications_in, read_space_member, remove_person, remove_space_member_in,
+    resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -419,6 +419,30 @@ async fn remove_with_goals(
         .await
 }
 
+async fn remove_with_goals_confirmed(
+    f: &Fixture,
+    actor: &Caller,
+    target: &str,
+    goals: BTreeMap<String, String>,
+) -> Result<(), SpaceMemberError> {
+    let confirmation = match remove_with_goals(
+        f,
+        actor,
+        target,
+        goals.clone(),
+        RemovalConfirmation::Preview,
+    )
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmPreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    remove_with_goals(f, actor, target, goals, confirmation).await
+}
+
 async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Caller) {
     let ana = member(f, "ana", SpaceRole::Admin).await;
     let viewer = member(f, "goal-viewer", SpaceRole::Viewer).await;
@@ -438,7 +462,7 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
         (&offered.key, &leads_own.key, &goals),
     )
     .await;
-    remove_with_goals(f, lead, "ana", goals, RemovalConfirmation::Confirmed)
+    remove_with_goals_confirmed(f, lead, "ana", goals)
         .await
         .unwrap();
     assert_offered_goals_waiting(
@@ -518,7 +542,7 @@ async fn assert_lead_removal_preview_and_validation(
             "Name only goals owned by the person you're removing.",
         ),
     ] {
-        let err = remove_with_goals(f, lead, "ana", bad_goals, RemovalConfirmation::Confirmed)
+        let err = remove_with_goals_confirmed(f, lead, "ana", bad_goals)
             .await
             .unwrap_err();
         assert!(
@@ -573,12 +597,11 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
         (&dropped.key, "goal.state_invalid"),
         (&offered.key, "goal.offer_not_allowed"),
     ] {
-        let err = remove_with_goals(
+        let err = remove_with_goals_confirmed(
             f,
             lead,
             "ana-refused",
             BTreeMap::from([(goal_key.clone(), priya.person_id().into())]),
-            RemovalConfirmation::Confirmed,
         )
         .await
         .unwrap_err();
@@ -607,6 +630,30 @@ async fn viewer_with_goals(
     goals: BTreeMap<String, String>,
     confirm: bool,
 ) -> Result<(), SpaceMemberError> {
+    let confirmation = if confirm {
+        match f
+            .state
+            .run_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    actor,
+                    SPACE,
+                    (target, None),
+                    (SpaceRole::Viewer, RemovalConfirmation::Preview, &goals),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(_) => return Ok(()),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     f.state
         .run_write(async |write| {
             change_space_member_role_in(
@@ -614,7 +661,7 @@ async fn viewer_with_goals(
                 actor,
                 SPACE,
                 (target, None),
-                (SpaceRole::Viewer, confirm, &goals),
+                (SpaceRole::Viewer, confirmation.clone(), &goals),
             )
             .await
         })
@@ -1189,7 +1236,7 @@ async fn depart_owner(f: &Fixture, owner: &Caller, (name, lead): (&str, &Caller)
             .unwrap();
     } else {
         let actor = if cause == "member_left" { owner } else { lead };
-        remove_space_member(&f.state, actor, SPACE, name, RemovalConfirmation::Confirmed)
+        super::helpers::remove_space_member_confirmed(&f.state, actor, SPACE, name)
             .await
             .unwrap();
     }

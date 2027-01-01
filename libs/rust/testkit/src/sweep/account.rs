@@ -116,6 +116,8 @@ async fn signed_out_routes(
     }
     recovery_link(server, advertised).await?;
     record(ledger, "POST", "/v1/me/recovery-links");
+    recovery_link_state(server, advertised).await?;
+    record(ledger, "POST", "/v1/me/recovery-links/state");
     confirmation_link(server).await?;
     record(ledger, "POST", "/v1/me/account/confirmation-links");
     email_change_confirmation(server).await?;
@@ -190,6 +192,33 @@ async fn recovery_link(server: &RunningServer, advertised: &Value) -> Result<()>
         ensure!(
             response.json::<Value>().await? == json!({"outcome":"done"}),
             "recovery request completed"
+        );
+    }
+    Ok(())
+}
+
+async fn recovery_link_state(server: &RunningServer, advertised: &Value) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/recovery-links/state", None)
+        .json(&json!({"code":"unknown"}))
+        .send()
+        .await?;
+    let offered = advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("recovery")))
+        && advertised["capabilities"]["flow_modes"]["recovery"] == "run";
+    if !offered {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    } else {
+        ensure!(response.status() == StatusCode::OK, "recovery link state");
+        ensure!(
+            response.json::<Value>().await? == json!({"state":"ended"}),
+            "unknown recovery link is ended"
         );
     }
     Ok(())

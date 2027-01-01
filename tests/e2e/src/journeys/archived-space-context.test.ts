@@ -3,6 +3,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  confirmCli,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -74,7 +75,7 @@ test("core/cli/cli: Return to an archived space and keep Personal context in han
     }),
   );
 
-  cliRecord(await owners.cli.run("space", "archive", space.slug, "--yes"));
+  await confirmCli(owners, "space", "archive", space.slug);
   const refused = await toolWrite(bot, "set_personal_context", {
     space_id: space.id,
     revision: saved.revision,

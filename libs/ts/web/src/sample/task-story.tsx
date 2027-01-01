@@ -97,7 +97,11 @@ import { taskAddress, taskShortLink } from "./task-address";
 import { fileHref } from "./space-files";
 import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
-import { firstReturn, review as crewResultAsk } from "./task-rows";
+import {
+  firstReturn,
+  fourteenTestedWithFailure,
+  review as crewResultAsk,
+} from "./task-rows";
 import {
   linkedTaskStates,
   relayedVerdicts,
@@ -1159,6 +1163,7 @@ function TaskState({
       : undefined;
   // One check fails, so a story can show that it is read first.
   const failedCheck = state === "review-sheet-failed";
+  const failedCheckLong = state === "failed-check-long";
   const boundTested =
     record?.resultVersions?.[activeVersion]?.tested ??
     outcomes[activeVersion] ??
@@ -1512,11 +1517,19 @@ function TaskState({
       }
       answerRecord={answerRecord}
       undoable={answerRecord?.due !== undefined}
-      tested={failedCheck ? failOneTested(boundTested) : boundTested}
+      tested={
+        failedCheckLong
+          ? fourteenTestedWithFailure
+          : failedCheck
+            ? failOneTested(boundTested)
+            : boundTested
+      }
       verifiedCount={
         outcomes[activeVersion]
           ? `${String(outcomes[activeVersion].filter(({ state }) => state === "passed").length)} of ${String(outcomes[activeVersion].length)} checked`
-          : (servedSnapshot?.verifiedCount ?? sample.verifiedCount)
+          : failedCheckLong
+            ? undefined
+            : (servedSnapshot?.verifiedCount ?? sample.verifiedCount)
       }
       stale={
         servedVerdictConflict?.kind === "version_changed" ||

@@ -166,6 +166,8 @@ pub(crate) struct KnowledgeProposalChangeResponse {
     #[schema(required = true)]
     entry: Option<KnowledgeProposalEntryAfterResponse>,
     difference: Vec<String>,
+    attached: Vec<KnowledgeProposalEntryFileResponse>,
+    removed: Vec<KnowledgeProposalEntryFileResponse>,
     folder: Vec<String>,
     text_changed: bool,
 }
@@ -449,6 +451,8 @@ impl From<KnowledgeProposalChange> for KnowledgeProposalChangeResponse {
             hash: change.hash,
             entry: change.entry.map(Into::into),
             difference: change.difference,
+            attached: change.attached.into_iter().map(Into::into).collect(),
+            removed: change.removed.into_iter().map(Into::into).collect(),
             folder: change.folder,
             text_changed: change.text_changed,
         }

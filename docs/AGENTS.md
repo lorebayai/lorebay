@@ -1,11 +1,9 @@
 ## Docs conventions
 
 - `docs/` holds manuals only: pages for people who use Lorebay Cloud or
-  install, run, administer, use or extend a self-hosted Lorebay server. Design
-  notes, plans and glossaries have no home here.
-- [README.md](README.md) stays the manual index of the pages that exist until
-  `docs/index.md` is written: one line per manual, linked once the manual is
-  written.
+  install, run, administer or use a self-hosted Lorebay server. Design notes,
+  plans and glossaries have no home here.
+- [README.md](README.md) lists every manual page by part and group.
 - A manual describes what is released today, in the product's words, and links
   rather than repeats another manual.
 
@@ -33,39 +31,44 @@
   use no "harness", "MCP" or "namespace" on a task page).
 - Write numbered steps with one action each.
 - Write screen labels exactly as shown in the app, in **bold**.
-- Show web or agent ways first; put commands only on self-hosted and command
-  line pages.
+- Show web or agent ways first.
 - Name no one AI tool first where any supported tool will do.
 - Document only what is released today. Do not name prices, tiers, or seats.
 - A renamed heading or file gets a redirect.
 - Pictures come only from `moon run tests/e2e:docs-shots`, which writes PNGs
-  into `docs/images/`; adding a new picture adds its story to
+  into `docs/images/<part>/`; adding a new picture adds its story to
   `tests/e2e/src/docs-shots/shots.ts`.
 
 ## Manual structure
 
 ```text
-Start page (`docs/index.md`): three things most people come for, then one door per part
-├─ Get started
-│   ├─ Before you begin: What Lorebay is · Words we use
-│   └─ Your first hour: Create your account or sign in · Connect your AI and start a space · Give your first task · If something doesn't work
-├─ Use Lorebay
-│   ├─ Do the work: Make a space · Set a goal · Follow and check tasks · Keep what your team learns · Share files and choose who sees them
-│   ├─ Keep up: Answer what waits for you · See what changed
-│   ├─ Your team: Add people to your team · What each role may do
-│   ├─ Your account: Your profile and sign-in · Choose your emails and alerts · Download or delete your data
-│   └─ Your organization (marked Lorebay Cloud): Set up your organization · Your plan
-├─ Connect your AI
-│   ├─ Pick your tool: Claude Code, Codex and other coding tools · Antigravity · Claude app and other chat apps · My agent can't connect or join
-│   └─ Look after your agents: Rename or remove an agent · What the plugin adds
-├─ Run your own server
-│   ├─ Set it up: Install · Change settings · Set up accounts and sign-in · Make it secure
-│   ├─ Keep it running: Update your server · Back up and restore · Check health and fix errors
-│   └─ Behind the scenes: Account commands · What is stored where
-└─ Reference
-    ├─ For scripts: Command line · Web API
-    └─ For agent builders: What agents can do · Exact rules, codes and errors
+docs/
+  README.md  AGENTS.md  CLAUDE.md     for the repo, not part of the manual
+  index.md                            start page
+  images/<part>/                      pictures
+  start/                              Get started
+    before-you-begin/  what-lorebay-is, words
+    first-hour/        sign-in, invite-an-agent, first-task, troubleshooting
+  use/                                Use Lorebay
+    work/              spaces, goals, tasks, knowledge, files
+    keep-up/           requests, catch-up
+    team/              add-people, roles
+    account/           profile, notifications, your-data
+    organization/      set-up, plan; Lorebay Cloud only
+  connect/                            Connect your AI
+    tools/             coding-tools, antigravity, chat-apps, cant-connect
+    manage/            rename-or-remove, plugin
+  server/                             Run your own server
+    set-up/            install, https, accounts, storage, settings, security
+    keep-running/      update, back-up-and-restore, health-and-errors
+    internals/         account-commands, data
+  reference/                          Reference
+    scripts/           cli, web-api
+    agent-builders/    mcp, rules, search
+    server-owners/     configuration
 ```
+
+Each part also has its opening page, `index.md`.
 
 - Three levels at most: a part (in the header), a group (in that part's
   sidebar), and a page.
@@ -77,3 +80,26 @@ Start page (`docs/index.md`): three things most people come for, then one door p
   line each.
 - A new page needs a place in this structure. A group that passes 7 is split or
   merged.
+
+## Page limits
+
+These limits apply to a page that shows how to do something. Reference pages
+and pages that only explain are exempt from 1 to 6.
+
+| # | Limit |
+| ---: | --- |
+| 1 | At most 8 numbered steps, one action each |
+| 2 | At most 3 commands to finish the task, 5 on the whole page |
+| 3 | A command is one line of at most 100 characters: no `\`, no pipe, no `$( )`, no text typed into a file |
+| 4 | The reader fills in at most 2 values, makes no secret by hand and edits no file (one, where the task is to change a setting) |
+| 5 | At most 80 words before the first action |
+| 6 | At most 500 words, "If it doesn't work" not counted, with at most 5 entries there |
+| 7 | One way to do it. Another way is one tab or one link |
+| 8 | **What you see now** names something visible: words on the screen or one line of output |
+| 9 | A warning about data stands before the command |
+| 10 | The task ends on its own page, never with "see another page for the commands" |
+| 11 | Headings go no deeper than `###`. Commands appear only in Run your own server, Reference and **Do it by hand** |
+
+A task that can't be described within these limits is a fault of the product:
+file an issue for a better default, a button or a short command instead of
+writing a longer page.

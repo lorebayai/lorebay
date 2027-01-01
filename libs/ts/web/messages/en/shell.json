@@ -158,6 +158,7 @@
     "unavailable": "This page isn’t on the web yet",
     "onHost": "On {host}",
     "inSpace": "{kind, select, space {A space in {space}} goal {A goal in {space}} task {A task in {space}} request {A request in {space}} knowledge {A Knowledge entry in {space}} file {A file in {space}} other {A suggestion in {space}}}",
+    "attached": "{on, select, proposal {A file on a proposed change to {target} in {space}} other {A file on {target} in {space}}}",
     "notInSpace": "You’re not in this space yet.",
     "pageUnsupported": "This page isn’t on the web yet.",
     "opensInAgent": "This {kind, select, namespace {namespace} space {space} goal {goal} task {task} request {request} knowledge {Knowledge entry} file {file} other {item}} opens in your agent. Copy the prompt and paste it in its chat.",

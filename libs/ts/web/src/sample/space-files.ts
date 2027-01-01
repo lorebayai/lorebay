@@ -274,6 +274,7 @@ export function fileFixtures(state: string): FileViewRecord[] {
         detail: "512 × 512",
         href: sampleFileAddress(logoFile),
         attached: true,
+        attachedTo: { kind: "check", title: goal.title, href: goal.href },
         task,
         goal,
         versions: [

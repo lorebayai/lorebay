@@ -3,6 +3,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
+import type { ChangedFile } from "./changed-files";
 import type { EntryParts } from "../editor/entry-draft";
 
 export type ReviewEntryIntent = {
@@ -62,6 +63,8 @@ export interface ReviewChange {
   context?: string;
   placement: string;
   effects: readonly string[];
+  attached?: readonly ChangedFile[];
+  removed?: readonly ChangedFile[];
   /** Other entries whose links stop working once this is approved. */
   breaks?: readonly { entry: string; links: number }[];
   similar?: readonly string[];

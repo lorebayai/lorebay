@@ -62,7 +62,7 @@ async function readFileRoute(
     if ("tombstone" in file) ({ file } = await readFileVersion(read, from));
   }
   const live = "id" in file ? file : undefined;
-  if (live && (live.space.id !== page.space.id || !live.task)) notFound();
+  if (live && live.space.id !== page.space.id) notFound();
   const pin =
     live && isReleased("pins", page.navigation.released)
       ? await readRecordPin(

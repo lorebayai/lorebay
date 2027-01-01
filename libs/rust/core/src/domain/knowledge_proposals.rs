@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::message;
 use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
-use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Serialize, Serializer};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
@@ -18,7 +18,7 @@ use super::knowledge::{display_name_or_derived, readable_entries, resolved_displ
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before, proposal_difference,
 };
-use super::knowledge_files::{ReviewFiles, file_ids, review_files};
+use super::knowledge_files::{ReviewFiles, file_ids, kept_files, review_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit::{self as held_edit, HeldEdits};
 use super::knowledge_input::{
@@ -255,6 +255,9 @@ pub struct KnowledgeProposalChange {
     pub hash: String,
     pub entry: Option<KnowledgeProposalEntryAfter>,
     pub difference: Vec<String>,
+    /// The files the change attaches, as this reader may see them.
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    pub removed: Vec<KnowledgeProposalEntryFile>,
     pub folder: Vec<String>,
     /// The difference's last row compares the text.
     pub text_changed: bool,
@@ -1005,14 +1008,33 @@ async fn load_comparison_material(
         .build()
         .by_pairs(&pairs)
         .await?;
-    let files = review_files(
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let mut files = review_files(
         (transaction, settings, Some(caller)),
-        require_stored_id(&caller.tenant_id)?,
+        tenant,
         proposals.values(),
         &versions,
     )
     .await?;
+    let kept = removed_entry_file_ids(entries, &versions)?;
+    files.extend(kept_files(transaction, settings, tenant, &kept).await?);
     Ok((versions, files))
+}
+
+fn removed_entry_file_ids(
+    entries: &HashMap<Uuid, entry::Model>,
+    versions: &[version::Model],
+) -> Result<Vec<Uuid>, DbErr> {
+    let mut ids = Vec::new();
+    for version in versions {
+        let kept = entries.get(&version.knowledge_id).is_some_and(|entry| {
+            entry.deleted_at.is_some() && files_version(entry) == Some(version.version)
+        });
+        if kept {
+            ids.extend(file_ids(version.file_ids.as_ref())?);
+        }
+    }
+    Ok(ids)
 }
 
 async fn load_effective_proposals(
@@ -1109,14 +1131,18 @@ fn collect_version_pairs(
         if let Some(version) = child.base_version {
             pairs.insert((child.knowledge_id, version));
         }
-        if let Some(version) = entries
-            .get(&child.knowledge_id)
-            .and_then(|entry| entry.latest_version)
-        {
-            pairs.insert((child.knowledge_id, version));
+        if let Some(entry) = entries.get(&child.knowledge_id) {
+            let versions = [entry.latest_version, files_version(entry)];
+            pairs.extend(versions.into_iter().flatten().map(|v| (entry.id, v)));
         }
     }
     pairs.into_iter().collect()
+}
+
+/// A deletion row lists no files, so a removed entry's are on the row before it.
+fn files_version(entry: &entry::Model) -> Option<i64> {
+    let before_deletion = i64::from(entry.deleted_at.is_some());
+    entry.latest_version.map(|latest| latest - before_deletion)
 }
 
 fn group_folder_rows(
@@ -1682,6 +1708,8 @@ fn build_change(
         hash,
         entry: entry_after,
         difference: diff.rows,
+        attached: diff.attached,
+        removed: diff.removed,
         folder,
         text_changed: diff.text_changed,
     }
@@ -1693,7 +1721,12 @@ fn files_after(
     versions: &[version::Model],
     files: &ReviewFiles,
 ) -> Vec<KnowledgeProposalEntryFile> {
-    let current = find_content_version(versions, entry.id, entry.latest_version)
+    // Not the version whose text is in force: erasing text leaves each row's files.
+    let current = versions
+        .iter()
+        .find(|version| {
+            version.knowledge_id == entry.id && files_version(entry) == Some(version.version)
+        })
         .and_then(|version| version.file_ids.as_ref());
     let removed = file_ids(child.removed_file_ids.as_ref()).unwrap_or_default();
     file_ids(current)

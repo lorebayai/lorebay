@@ -717,6 +717,10 @@
   white-space: normal;
 }
 
+.row.attachmentRow .rowText {
+  gap: var(--space-2xs);
+}
+
 @container rows (width < 11rem) {
   .row.attachmentRow .rowButton {
     grid-template: auto auto auto / minmax(0, 1fr) auto;
@@ -747,6 +751,11 @@
 
 .dialogTitle {
   text-wrap: balance;
+}
+.dialogTitle.questionTitle {
+  padding-inline-end: 0;
+  font: var(--confirm-dialog-sheet-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
 }
 .modal[data-scroll-body] {
   overflow: hidden;

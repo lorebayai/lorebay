@@ -14,7 +14,7 @@ import { Button } from "../../../primitives/button";
 import { isolateValues, LtrValue } from "../../../primitives/ltr-value";
 import { Tag } from "../../../primitives/tag";
 import { partClassName } from "../../../styles/part-class-name";
-import { AgentQuote, type AgentQuoteProps } from "../../shared/agent-quote";
+import { AgentQuote, type CompactQuoteProps } from "../../shared/agent-quote";
 import { ObjectRef } from "../../shared/object-ref";
 import {
   ProvenanceLine,
@@ -65,7 +65,7 @@ type RequestProposal = {
   previousDeadline: string;
   newDeadline: string;
   check?: { objectKey: string; title: string };
-  rationale?: Pick<AgentQuoteProps, "agent" | "text">;
+  rationale?: Pick<CompactQuoteProps, "agent" | "text">;
   href: string;
 };
 

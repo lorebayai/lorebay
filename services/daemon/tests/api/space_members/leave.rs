@@ -1,5 +1,5 @@
 use reqwest::{Method, StatusCode};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::helpers::{assert_problem, create_space, login, namespace_space_path, request};
 use crate::idempotency::{replay, send};
@@ -22,14 +22,25 @@ async fn private_space_leave_with_reused_key_returns_not_found() {
     )
     .await;
     assert_eq!(added.status(), StatusCode::CREATED);
+    let leave_path = format!("{}/leave", namespace_space_path(other_id));
+    let preview = request(
+        &server,
+        &bob,
+        Method::POST,
+        &leave_path,
+        json!({"confirm":false}),
+    )
+    .await;
+    assert_eq!(preview.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let (_, reused_key) = replay(
         &server,
         &bob,
-        (
-            Method::POST,
-            &format!("{}/leave", namespace_space_path(other_id)),
-        ),
-        (json!({"confirm":true}), None),
+        (Method::POST, &leave_path),
+        (json!({"confirm":true, "confirmation":confirmation}), None),
         StatusCode::OK,
     )
     .await;

@@ -23,6 +23,7 @@ import {
 
 import {
   fileSelection,
+  type FileAttachment,
   type FileComparison,
   type FileDetail,
   type FileVersion,
@@ -32,9 +33,11 @@ import {
 import type { RecordPinState } from "../../server/record-pin-read";
 import { isReleased } from "../../capabilities";
 import {
+  basedRouteHref,
   sceneRouteHref,
   viewStateKey,
   type RouteNavigation,
+  type SceneNavigation,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
 import type {
@@ -67,6 +70,7 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import FileLoading from "./file-loading";
 import FilePanelLoading from "./file-panel-loading";
 import {
+  removeCheckFileAction,
   reportLinkAction,
   restoreFileVersionAction,
   withdrawLinkReportAction,
@@ -117,6 +121,37 @@ function fileActor(t: Translate, file: SpaceFileSummary, reader: string) {
     ...spaceActor(name),
     name: agentName(t, name, file.agent_sponsor, reader),
     harness: file.agent_vendor?.name,
+  };
+}
+
+function attachmentParent(
+  webBase: string,
+  scene: SceneNavigation,
+  { goal, entry, proposal }: FileAttachment,
+): FileViewRecord["attachedTo"] {
+  if (goal)
+    return {
+      kind: "check",
+      title: goal.title,
+      href: sceneRouteHref(webBase, scene, "goal", goal.key),
+    };
+  if (!entry) return;
+  if (proposal)
+    return {
+      kind: "proposal",
+      title: entry.name,
+      href: sceneRouteHref(webBase, scene, "request", proposal.request_key),
+    };
+  return {
+    kind: "entry",
+    title: entry.name,
+    href:
+      scene.spaceSlug &&
+      basedRouteHref(webBase, "knowledge", {
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+        path: entry.path,
+      }),
   };
 }
 
@@ -630,6 +665,17 @@ function FileDetailView({
   );
   const showImagePreview =
     !file.link && file.kind === "image" && previewsAsImage(file.name);
+  const attachment = file.attached_to ?? undefined;
+  const attachmentRemoved = Boolean(
+    attachment && selected && "tombstone" in selected,
+  );
+  const mayRemove =
+    attachment?.kind === "check" &&
+    !attachmentRemoved &&
+    canActInSpace(space) &&
+    (attachment.attached_by.id === reader ||
+      space.role === "owner" ||
+      space.role === "admin");
 
   const [dialog, setDialog] = useState<FileDialog>();
   const [sentReports, setSentReports] = useState<{
@@ -680,6 +726,9 @@ function FileDetailView({
             reviewHref: canReview ? taskHref : undefined,
           }
         : undefined,
+    attached: Boolean(attachment),
+    attachedTo: attachment && attachmentParent(webBase, scene, attachment),
+    removed: attachmentRemoved,
     description: file.summary,
     text: file.link ? undefined : file.text,
     hiddenRuns: file.hidden_runs,
@@ -902,6 +951,7 @@ function FileDetailView({
         }}
         files={fileRecords}
         permissions={{
+          remove: mayRemove,
           restore: mayRestore,
           review: canReview,
           comment: commentsEnabled,
@@ -982,17 +1032,20 @@ function FileDetailView({
               }
         }
         onAction={async (_file, action, _words, subject) => {
+          const allowed =
+            (action.kind === "remove" && mayRemove) ||
+            (action.kind === "restore" &&
+              mayRestore &&
+              subject.version === action.version);
           if (
-            action.kind !== "restore" ||
-            !mayRestore ||
+            !allowed ||
             offline ||
             isBrowserOffline() ||
             !dialog ||
             subject.recordId !== file.id ||
             subject.namespaceId !== namespaceId ||
             subject.spaceId !== scene.spaceId ||
-            subject.viewerId !== reader ||
-            subject.version !== action.version
+            subject.viewerId !== reader
           )
             return refusedAction(t);
           const { offerId } = dialog;
@@ -1007,6 +1060,41 @@ function FileDetailView({
             const target = fileVersionHref(recordHref, version);
             if (new URL(target, webBase).href === address) refresh();
             else router.replace(target, { scroll: false });
+          }
+          if (action.kind === "remove") {
+            const removal = await removeCheckFileAction({
+              namespace: namespaceId,
+              space: scene.spaceId,
+              file: file.id,
+              confirm: true,
+              viewer: reader,
+              idempotencyKey: newIdempotencyKey(),
+            }).catch(() => undefined);
+            if (removal?.ok) {
+              if (
+                dialogId.current === offerId &&
+                window.location.href === address
+              ) {
+                changeDialog();
+                refresh();
+              }
+              return;
+            }
+            if (
+              !removal ||
+              removal.code === "unavailable" ||
+              removal.code === "idempotency.in_progress"
+            )
+              return {
+                kind: "unknown",
+                message: t("web.files.fileView.removeUnanswered"),
+              };
+            return {
+              kind: "refused",
+              message:
+                refusalText(t, removal) ??
+                t("web.files.fileClient.unavailableAction"),
+            };
           }
           const result = await restoreFileVersionAction({
             namespace: namespaceId,

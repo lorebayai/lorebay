@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{self, Duration};
 
 use anyhow::{Result, bail};
 use axum::body::{Body, Bytes};
@@ -22,6 +22,8 @@ use lorebay_http::{
     public_client_address, server_internal,
 };
 use lorebay_types::Bases;
+use opentelemetry::global;
+use opentelemetry::metrics::{Counter, Histogram};
 use rustls::crypto::aws_lc_rs;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -44,6 +46,8 @@ pub(crate) struct WebProxy {
     native_paths: Vec<String>,
     http: Config,
     limits: HttpLimits,
+    duration: Histogram<f64>,
+    errors: Counter<u64>,
 }
 
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
@@ -62,6 +66,7 @@ impl WebProxy {
             .https_or_http()
             .enable_http1()
             .build();
+        let meter = global::meter("lorebay-server");
         Ok(Some(Self {
             client: Client::builder(TokioExecutor::new())
                 .pool_timer(TokioTimer::new())
@@ -88,6 +93,11 @@ impl WebProxy {
                 .collect(),
             http: config.http.clone(),
             limits,
+            duration: meter
+                .f64_histogram("lorebay.web_proxy.duration")
+                .with_unit("s")
+                .build(),
+            errors: meter.u64_counter("lorebay.web_proxy.errors").build(),
         }))
     }
 
@@ -169,6 +179,7 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     {
         return next.run(request).await;
     }
+    let started = time::Instant::now();
     let http_request_id = request
         .extensions()
         .get::<RequestId>()
@@ -176,6 +187,7 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     let mut response = match proxy.forward(request).await {
         Ok(response) => response,
         Err(error) => {
+            proxy.errors.add(1, &[]);
             tracing::error!(
                 http_request_id = http_request_id.as_deref(),
                 error = format_args!("{error:#}"),
@@ -184,6 +196,7 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
             ProblemResponse::from(server_internal()).into_response()
         }
     };
+    proxy.duration.record(started.elapsed().as_secs_f64(), &[]);
     response.extensions_mut().insert(HttpRoute::WEB);
     response
 }

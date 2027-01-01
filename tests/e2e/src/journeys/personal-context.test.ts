@@ -10,6 +10,7 @@ import {
   cliItems,
   cliRecord,
   cliRefusal,
+  confirmCli,
   joinSpace,
   needsWithRefusals,
   onlyProposal,
@@ -396,17 +397,15 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
         text: "Teammate private note",
       }),
     );
-    cliRecord(
-      await owners.cli.run(
-        "member",
-        "change",
-        teammate.username,
-        "--role",
-        "viewer",
-        "--space",
-        space.slug,
-        "--yes",
-      ),
+    await confirmCli(
+      owners,
+      "member",
+      "change",
+      teammate.username,
+      "--role",
+      "viewer",
+      "--space",
+      space.slug,
     );
     const viewerCli = cliRecord<PersonalContextView>(
       await teammates.cli.run("context", "show", "--space", space.slug),
@@ -484,15 +483,13 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
   });
 
   await test.step("leaving erases Personal context and rejoining starts empty", async () => {
-    cliRecord(
-      await owners.cli.run(
-        "member",
-        "remove",
-        teammate.username,
-        "--space",
-        space.slug,
-        "--yes",
-      ),
+    await confirmCli(
+      owners,
+      "member",
+      "remove",
+      teammate.username,
+      "--space",
+      space.slug,
     );
     cliRefusal(
       await teammates.cli.run("context", "show", "--space", space.slug),

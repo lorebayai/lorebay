@@ -520,7 +520,7 @@ function KnowledgeScenario({
   function onAction(action: string) {
     if (
       linkedLibrary?.space &&
-      action === entry?.attachment?.href &&
+      entry?.attachments?.some(({ href }) => href === action) &&
       action.startsWith(home + "/")
     ) {
       navigateStory(action);

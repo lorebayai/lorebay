@@ -38,6 +38,8 @@ pub(super) async fn open(
 }
 
 enum Target {
+    /// The path under `knowledge` of an entry, or of a file attached to one.
+    EntryFile(Vec<String>),
     File(Vec<String>),
     Goal(String),
     Knowledge(Vec<String>),
@@ -123,7 +125,11 @@ async fn open_address(
         slug,
     };
     let target = parse_target(rest).ok_or_else(ToolError::link_not_found)?;
-    if !matches!(target, Target::Goal(_) | Target::File(_)) && has_query(query, "v") {
+    let versioned = matches!(
+        target,
+        Target::EntryFile(_) | Target::File(_) | Target::Goal(_)
+    );
+    if !versioned && has_query(query, "v") {
         return Err(ToolError::link_not_found());
     }
     let request = request_query(query)?;
@@ -146,6 +152,9 @@ async fn open_target(
         Target::Task(task) => resolve_task(state, caller, space_ref, &task).await?,
         Target::Goal(goal) => {
             resolve_goal(state, caller, space_ref, (&goal, version_query(query)?)).await?
+        }
+        Target::EntryFile(parts) => {
+            resolve_entry_file(state, caller, space_ref, (parts, query)).await?
         }
         Target::File(parts) => {
             let version = version_query(query)?;
@@ -333,15 +342,32 @@ async fn resolve_file(
     let FileDetailBody::Live(detail) = detail else {
         return Err(ToolError::link_not_found());
     };
-    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
     file_link_value(
         &state.settings().web_base,
-        (space_ref.namespace, &detail.space),
-        (&detail.file.file, task_key),
-        (&detail.versions, version, not_kept),
+        (space_ref.namespace, &detail),
+        (version, not_kept),
         detail.file.file.short_link.as_deref(),
     )
     .map_err(ToolError::from)
+}
+
+// `files` is not a reserved name, so an entry at the whole path wins over a file under its parent.
+async fn resolve_entry_file(
+    state: &LibraryState,
+    caller: &Caller,
+    space_ref: &SpaceRef<'_>,
+    (mut parts, query): (Vec<String>, &[(String, String)]),
+) -> Result<Value, ToolError> {
+    if is_live_knowledge_target(state, caller, space_ref.slug, &parts.join("/")).await? {
+        if has_query(query, "v") {
+            return Err(ToolError::link_not_found());
+        }
+        let revision = revision_query(query)?;
+        return resolve_knowledge(state, caller, space_ref, (&parts, revision)).await;
+    }
+    parts.insert(0, "knowledge".to_owned());
+    let version = version_query(query)?;
+    resolve_file(state, caller, space_ref, (&parts, version)).await
 }
 
 async fn resolve_knowledge(
@@ -444,9 +470,15 @@ fn parse_target(rest: &[&str]) -> Option<Target> {
         [section] if SPACE_LINK_SECTIONS.contains(section) => Target::Space,
         ["goals", goal] | ["goals", goal, "live"] => Target::Goal(key_or_uuid(goal, 'G')?),
         ["tasks", key] | ["tasks", key, "live"] => Target::Task(task_key_or_id(key)?),
+        ["goals", _, "checks", _, "files", _] => {
+            Target::File(rest.iter().map(|segment| (*segment).to_owned()).collect())
+        }
         ["knowledge", segment] => Target::Knowledge(vec![
             canonical_link_key(segment, 'K').unwrap_or_else(|| (*segment).to_owned()),
         ]),
+        ["knowledge", path @ ..] if matches!(path, [_, .., "files", _]) => {
+            Target::EntryFile(path.iter().map(|segment| (*segment).to_owned()).collect())
+        }
         ["knowledge", path @ ..] if !path.is_empty() => {
             Target::Knowledge(path.iter().map(|segment| (*segment).to_owned()).collect())
         }

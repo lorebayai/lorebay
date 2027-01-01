@@ -514,7 +514,7 @@ const sharedRoutes = {
   goal_check_file: {
     path: "/[namespace]/[space]/goals/[key]/checks/[check]/files/[...name]",
     surface: "space_pages",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["files", "comments"],

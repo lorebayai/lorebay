@@ -14,13 +14,13 @@ import styles from "./settings-layout.module.css";
 
 type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
   title: string;
-  width?: "narrow" | "list";
   count?: number;
   description?: ReactNode;
   children: ReactNode;
 } & (
     | {
         composition?: "standalone";
+        width?: "narrow" | "list";
         settingsTitle?: string;
         description?: ReactNode;
         sidebar: ReactNode;
@@ -28,6 +28,7 @@ type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
       }
     | {
         composition: "shell" | "organization";
+        width?: "narrow" | "list" | "sheet";
         compact: boolean;
         back?: ReactNode;
         headerAction?: ReactNode;
@@ -132,7 +133,7 @@ function ShellSettingsLayout({
                 className={styles.shellHeading}
                 data-phone-header={compact ? "" : undefined}
               >
-                {back != null && <div className={styles.shellBack}>{back}</div>}
+                {back && <div className={styles.shellBack}>{back}</div>}
                 <InlineOverflow as="h1" className={styles.shellTitle}>
                   {title}
                   {count !== undefined && (

@@ -102,25 +102,35 @@ pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
 
 pub async fn space_member(server: &Server, owner: &Value, method: Method, role: &str) {
     let members = format!("{}/members", namespace_space_path("team"));
-    let (path, body, status) = match method {
-        Method::POST => (
-            members,
+    if method == Method::POST {
+        let response = request(
+            server,
+            owner,
+            method,
+            &members,
             json!({"person":"bob","role":role}),
-            StatusCode::CREATED,
-        ),
-        Method::DELETE => (
-            format!("{members}/bob"),
-            json!({"confirm":true}),
-            StatusCode::OK,
-        ),
-        _ => (
-            format!("{members}/bob"),
-            json!({"role":role,"confirm":true}),
-            StatusCode::OK,
-        ),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        return;
+    }
+    let path = format!("{members}/bob");
+    let mut body = if method == Method::DELETE {
+        json!({"confirm":false})
+    } else {
+        json!({"role":role,"confirm":false})
     };
-    let response = request(server, owner, method, &path, body).await;
-    assert_eq!(response.status(), status);
+    let response = request(server, owner, method.clone(), &path, body.clone()).await;
+    let response = if response.status() == StatusCode::UNPROCESSABLE_ENTITY {
+        let preview = response.json::<Value>().await.unwrap();
+        let confirmation = preview["confirmation"].as_str().unwrap();
+        body["confirm"] = json!(true);
+        body["confirmation"] = json!(confirmation);
+        request(server, owner, method, &path, body).await
+    } else {
+        response
+    };
+    assert_eq!(response.status(), StatusCode::OK);
 }
 
 pub async fn assert_task_space(server: &Server, tokens: &Value, task: &Value) {

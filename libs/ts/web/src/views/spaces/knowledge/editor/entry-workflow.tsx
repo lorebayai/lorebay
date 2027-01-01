@@ -72,6 +72,7 @@ import {
 } from "../library/model";
 import { shownWhole } from "../review/review-model";
 import {
+  attachmentKey,
   draftChanges,
   hasDraftChanges,
   ruleImpact,
@@ -362,6 +363,10 @@ export function EntryHistory({
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
   const current = versions.find(({ n }) => n === currentVersion);
+  const phoneRemovalVersion =
+    phone && entry.removed && current?.kind === "removed"
+      ? current.n
+      : undefined;
   const isNow = Boolean(chosen && current && chosen.n === current.n);
   const canCompareNow = Boolean(
     chosen &&
@@ -415,7 +420,7 @@ export function EntryHistory({
     <ul className={css.versionList}>
       {versions.map((item) => {
         const status =
-          item.kind === "removed"
+          item.kind === "removed" && item.n !== phoneRemovalVersion
             ? t("web.library.history.statusRemoved")
             : item.kind === "erased"
               ? t("web.library.history.statusErased")
@@ -441,6 +446,11 @@ export function EntryHistory({
               <VisuallyHidden>
                 {t("web.library.history.versionShort", { version: item.n })}
               </VisuallyHidden>
+              {item.n === phoneRemovalVersion && (
+                <VisuallyHidden>
+                  {t("web.library.history.statusRemoved")}
+                </VisuallyHidden>
+              )}
               {status && <span className={css.versionStatus}>{status}</span>}
               {!phone && (
                 <span className={css.versionActor}>
@@ -500,6 +510,21 @@ export function EntryHistory({
       <MarkdownView markdown={chosenDraft.body} entries={entryLinks} />
     ));
 
+  const removalByline = entry.removed && (
+    <p className={css.byline}>
+      {t.rich("web.library.history.removedBy", {
+        name: entry.removed.name,
+        date: entry.removed.date,
+        person: (chunks) => (
+          <>
+            <Face name={entry.removed?.name ?? ""} /> <bdi>{chunks}</bdi>
+          </>
+        ),
+        when: (chunks) => <span>{chunks}</span>,
+      })}
+    </p>
+  );
+
   if (phone && phoneStep === "list") {
     return (
       <section
@@ -509,16 +534,18 @@ export function EntryHistory({
         data-step="list"
       >
         <Cover
-          title={
-            entry.removed
-              ? t("web.library.history.removedEntry")
-              : t("web.library.history.versionsTitle")
-          }
+          title={entry.name}
+          note={t("web.library.history.versionsTitle")}
           hue={hue}
           variant="entry"
-          phoneBack={entry.removed ? undefined : { label: entry.name, onBack }}
+          phoneBack={{
+            label: t("web.library.client.backToEntry"),
+            iconOnly: true,
+            onBack,
+          }}
         />
-        <div className={css.historyListBody}>{rows}</div>
+        {removalByline}
+        {rows}
       </section>
     );
   }
@@ -545,12 +572,14 @@ export function EntryHistory({
         <div className={css.historyPane}>
           <Cover
             title={chosen.date}
+            note={phone ? entry.name : undefined}
             hue={hue}
             variant="entry"
             phoneBack={
               phone
                 ? {
-                    label: t("web.library.history.versionsTitle"),
+                    label: t("web.library.history.backToVersions"),
+                    iconOnly: true,
                     onBack: () => {
                       setPhoneStep("list");
                     },
@@ -637,15 +666,17 @@ export function EntryHistory({
             })}
           >
             <div className={css.historyMain}>
-              <div className={css.versionByline}>
-                <div className={css.versionIdentity}>
-                  {renderBylineAvatar(chosen)}
-                  <div>
-                    <strong>{chosen.person}</strong>
-                    <p>{versionWords(t, chosen)}</p>
+              {chosen.n !== phoneRemovalVersion && (
+                <div className={css.versionByline}>
+                  <div className={css.versionIdentity}>
+                    {renderBylineAvatar(chosen)}
+                    <div>
+                      <strong>{chosen.person}</strong>
+                      <p>{versionWords(t, chosen)}</p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
               {copiedLink && (
                 <>
                   <Notice
@@ -664,21 +695,7 @@ export function EntryHistory({
                   )}
                 </>
               )}
-              {entry.removed && (
-                <p className={css.byline}>
-                  {t.rich("web.library.history.removedBy", {
-                    name: entry.removed.name,
-                    date: entry.removed.date,
-                    person: (chunks) => (
-                      <>
-                        <Face name={entry.removed?.name ?? ""} />{" "}
-                        <bdi>{chunks}</bdi>
-                      </>
-                    ),
-                    when: (chunks) => <span>{chunks}</span>,
-                  })}
-                </p>
-              )}
+              {removalByline}
               {chosen.kind !== "erased" && chosen.ownParty && (
                 <p>{chosen.ownParty}</p>
               )}
@@ -1601,10 +1618,18 @@ export function EntryConfirmation({
     verb = review.verb;
   }
 
-  const size = review ? "answer" : phone ? "touch" : "lg";
+  const removedFiles =
+    base.attachments?.filter(
+      (file) =>
+        !target.attachments?.some(
+          (kept) => attachmentKey(kept) === attachmentKey(file),
+        ),
+    ) ?? [];
+
+  const size = review || !phone ? "answer" : "touch";
   const cancel = (
     <Button
-      variant={review ? "secondary" : "ghost"}
+      variant={review || !phone ? "secondary" : "ghost"}
       size={size}
       disabled={sendingPublish}
       onClick={onClose}
@@ -1633,18 +1658,12 @@ export function EntryConfirmation({
       {verb}
     </ReadFirstButton>
   );
-  const action =
-    phone || review ? (
-      <>
-        {cancel}
-        {decide}
-      </>
-    ) : (
-      <>
-        {decide}
-        {cancel}
-      </>
-    );
+  const action = (
+    <>
+      {cancel}
+      {decide}
+    </>
+  );
   const details = (
     <form
       noValidate
@@ -1758,13 +1777,25 @@ export function EntryConfirmation({
           {review.limit.restriction}
         </Notice>
       )}
-      {target.attachment && (
-        <p>
-          {t.rich("web.library.confirm.attaches", {
-            name: target.attachment,
-            file: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
+      {(target.attachmentFile || removedFiles.length > 0) && (
+        <div className={css.fileChanges}>
+          {target.attachmentFile && (
+            <p>
+              {t.rich("web.library.confirm.attaches", {
+                name: target.attachmentFile.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          )}
+          {removedFiles.map((file) => (
+            <p key={attachmentKey(file)}>
+              {t.rich("web.library.confirm.removes", {
+                name: file.name,
+                file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
+              })}
+            </p>
+          ))}
+        </div>
       )}
       {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
@@ -1786,6 +1817,7 @@ export function EntryConfirmation({
     <Modal
       phone
       scrollBody
+      question
       title={title}
       description={description}
       action={action}
@@ -1798,7 +1830,6 @@ export function EntryConfirmation({
       title={title}
       description={description}
       action={action}
-      answers={Boolean(review)}
       onClose={sendingPublish ? undefined : onClose}
     >
       {details}
@@ -1810,14 +1841,12 @@ function InlineConfirmation({
   title,
   description,
   action,
-  answers,
   onClose,
   children,
 }: {
   title: string;
   description: ReactNode;
   action: ReactNode;
-  answers: boolean;
   onClose?: () => void;
   children: ReactNode;
 }) {
@@ -1855,12 +1884,7 @@ function InlineConfirmation({
       </div>
       {description && <p>{description}</p>}
       {children}
-      <div
-        className={css.confirmationActions}
-        data-answers={answers || undefined}
-      >
-        {action}
-      </div>
+      <div className={css.confirmationActions}>{action}</div>
     </section>
   );
 }

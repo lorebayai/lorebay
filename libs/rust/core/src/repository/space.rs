@@ -59,6 +59,13 @@ pub(super) fn active_space_ids() -> SelectStatement {
         .to_owned()
 }
 
+fn private_spaces_in(tenant: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(addressable_space((Entity, Column::Id)))
+        .filter(Column::TenantId.eq(tenant))
+        .filter(Column::Visibility.eq(SpaceVisibility::Private.as_str()))
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceRepository<'a, C> {
@@ -67,11 +74,16 @@ pub(crate) struct SpaceRepository<'a, C> {
 
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn count_private(&self, tenant: Uuid) -> Result<u64, DbErr> {
-        Entity::find()
-            .filter(addressable_space((Entity, Column::Id)))
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Visibility.eq(crate::SpaceVisibility::Private.as_str()))
-            .count(self.connection)
+        private_spaces_in(tenant).count(self.connection).await
+    }
+
+    pub async fn private_ids_in(&self, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        private_spaces_in(tenant)
+            .select_only()
+            .column(Column::Id)
+            .order_by_asc(Column::Id)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
             .await
     }
 

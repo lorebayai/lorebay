@@ -72,7 +72,7 @@ export class SpaceMembersPage {
   async expectViewerDialog(
     name: string,
     agentName: string,
-    effects: readonly string[],
+    goalTitle: string,
     phone = false,
   ): Promise<void> {
     const dialog = this.page.getByRole("alertdialog");
@@ -86,17 +86,18 @@ export class SpaceMembersPage {
     await dialog
       .getByRole("button", { name: "See what changes", exact: true })
       .click();
-    const section = dialog
-      .getByRole("heading", { name: agentName, exact: true })
-      .locator("..");
-    await expect(section).toBeVisible();
-    const row = section.locator("div").filter({ hasText: effects[0] ?? "" });
-    for (const effect of effects.slice(0, 2)) {
-      await expect(row.getByText(effect, { exact: true })).toBeVisible();
-    }
-    for (const effect of effects.slice(2)) {
-      await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
-    }
+    const stops = dialog.locator("section").filter({
+      has: this.page.getByRole("heading", { name: "Stops", exact: true }),
+    });
+    await expect(stops.getByText(agentName, { exact: true })).toBeVisible();
+    await expect(
+      stops.getByText("1 goal needs a new agent", { exact: true }),
+    ).toBeVisible();
+    const passesOn = dialog.locator("section").filter({
+      has: this.page.getByRole("heading", { name: "Passes on", exact: true }),
+    });
+    await expect(passesOn.getByText(goalTitle, { exact: true })).toBeVisible();
+    await expect(passesOn.getByText("You", { exact: true })).toBeVisible();
     if (phone) {
       await dialog.getByRole("button", { name: "Back", exact: true }).click();
       await expect(

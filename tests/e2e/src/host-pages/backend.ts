@@ -35,6 +35,7 @@ const initial = (extraProblem?: string) => ({
   signUpMode: "hosted" as "hosted" | "run",
   recoveryMode: "hosted" as "hosted" | "run",
   linkUsed: false,
+  usedRecoveryCodes: [] as string[],
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
@@ -213,18 +214,38 @@ export async function startBackend(
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: state.refusal }));
     }
-    if (path === "/v1/me/profile" && request.method === "GET")
+    if (path === "/v1/me/profile" && request.method === "GET") {
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
+      const payload = token?.split(".")[1];
+      let sub = "viewer";
+      if (payload) {
+        try {
+          const decoded = JSON.parse(
+            Buffer.from(payload, "base64url").toString("utf8"),
+          ) as { sub?: unknown };
+          if (typeof decoded.sub === "string") sub = decoded.sub;
+        } catch {
+          sub = "viewer";
+        }
+      }
+      const profileEmail =
+        sub === "another"
+          ? "jordan@rowanfield.example"
+          : sub === "long"
+            ? "aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example"
+            : "elena@rowanfield.example";
       return json({
-        id: "viewer",
+        id: sub,
         name: "Elena Ortiz",
         username: "elena",
         username_confirmed: state.usernameConfirmed,
-        email: "elena@rowanfield.example",
+        email: profileEmail,
         email_change: null,
         time_zone: "Europe/Lisbon",
         photo: null,
         updated_at: "2026-12-16T00:00:00Z",
       });
+    }
     if (path === "/v1/me/sessions/refresh") {
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: "session.ended" }));
@@ -323,15 +344,33 @@ export async function startBackend(
       });
       return;
     }
+    if (path === "/v1/fixture/recovery-state" && request.method === "GET") {
+      const code =
+        new URL(request.url ?? "/", "http://localhost").searchParams.get(
+          "code",
+        ) ?? "";
+      return json({ used: state.usedRecoveryCodes.includes(code) });
+    }
     if (path === "/v1/fixture/account") {
       void readBody(request).then((call) => {
         calls.push(call);
         // The account store keeps the password a confirmed sign-up chose.
         const { form } = call as {
-          form?: { step?: string; password?: string };
+          form?: {
+            step?: string;
+            kind?: string;
+            code?: string;
+            password?: string;
+          };
         };
         if (form?.step === "confirm_link" && form.password)
           state.password = form.password;
+        if (
+          form?.step === "confirm_link" &&
+          form.kind === "recovery" &&
+          form.code
+        )
+          state.usedRecoveryCodes.push(form.code);
         json({});
       });
       return;

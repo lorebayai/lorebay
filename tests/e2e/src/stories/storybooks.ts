@@ -7,6 +7,8 @@ import { extname, join, resolve, sep } from "node:path";
 export type Story = {
   book: Book;
   id: string;
+  title: string;
+  name: string;
   phone: boolean;
   rightToLeft: boolean;
 };
@@ -51,7 +53,13 @@ export function listStories(): Story[] {
     const { entries } = JSON.parse(readFileSync(index, "utf8")) as {
       entries: Record<
         string,
-        { id: string; type: string; name: string; tags?: string[] }
+        {
+          id: string;
+          type: string;
+          title: string;
+          name: string;
+          tags?: string[];
+        }
       >;
     };
     return Object.values(entries)
@@ -59,6 +67,8 @@ export function listStories(): Story[] {
       .map((entry) => ({
         book,
         id: entry.id,
+        title: entry.title,
+        name: entry.name,
         rightToLeft: (entry.tags ?? []).includes("rtl"),
         // A story renamed for its reviewers, such as "Worst case", keeps "phone" in its export's ID.
         phone:

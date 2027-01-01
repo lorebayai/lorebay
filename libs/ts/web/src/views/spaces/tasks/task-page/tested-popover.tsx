@@ -765,9 +765,12 @@ export function TestedRows({
       ? `${view.taskId}:${String(view.version)}:${view.initialTestedRow}`
       : null,
   );
+  const ordered = [...view.tested].sort(
+    (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
+  );
   return (
     <ul className={css.list}>
-      {view.tested.map((item) => {
+      {ordered.map((item) => {
         const rowKey = `${view.taskId}:${String(view.version)}:${item.id}`;
         return (
           <Row

@@ -2,9 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, grant_reach, list,
-    list_page, login, namespace_path, namespace_space_path, request, two_people, walk,
-    without_join_times,
+    DEVICE_A, Server, archive_space_confirmed, assert_problem, create_password_session_ok,
+    create_space, grant_reach, list, list_page, login, namespace_path, namespace_space_path,
+    request, two_people, walk, without_join_times,
 };
 use crate::idempotency::replay;
 use crate::requests::inbox::wait_for_inbox_update;
@@ -24,19 +24,7 @@ async fn list_spaces_lists_every_space_when_caller_has_reach() {
     let outside = create_with_visibility(&server, &owner, "Field research", "private").await;
     let member = create_space(&server, &bob, "Writing room").await;
     let archived = create_space(&server, &owner, "Archived research").await;
-    let archive_path = format!(
-        "{}/archive",
-        namespace_space_path(archived["slug"].as_str().unwrap())
-    );
-    let response = request(
-        &server,
-        &owner,
-        Method::POST,
-        &archive_path,
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    archive_space_confirmed(&server, &owner, archived["slug"].as_str().unwrap()).await;
 
     let path = namespace_path("/spaces");
     let listed = list(&server, &bob, &path).await;

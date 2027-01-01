@@ -1,0 +1,17 @@
+.stage {
+  display: grid;
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  padding: var(--space-xl);
+  background: var(--color-surface-tray);
+}
+
+.paymentEffect {
+  color: var(--color-on-surface-muted);
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: 0;
+  }
+}

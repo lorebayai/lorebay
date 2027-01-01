@@ -16,10 +16,12 @@ use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_adder, file_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::attached_addresses::{AttachedAddress, attached_file_at};
 use super::file_gone::{erased_values_with_by, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key, parse_key};
+use super::knowledge::resolved_display_name;
 use super::knowledge_proposals::{KnowledgeProposalActor, KnowledgeProposalVendor};
 use super::live::{ReadRecord, readable_records};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -32,7 +34,7 @@ use super::task_state::TaskState;
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{require_stored_id, stored_micros, valid_wire_time, wire_time};
 use crate::entity::{
-    space_agent_file, space_agent_file_report, space_agent_file_version, space_task,
+    space_agent_file, space_agent_file_report, space_agent_file_version, space_goal, space_task,
     space_task_result as result, space_task_result_deliverable as line,
 };
 use crate::events::tombstone_read_error;
@@ -40,9 +42,9 @@ use crate::operation::OperationAccess;
 use crate::repository::agent_file_version::FileVersionHistoryRow;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalCheckRepository, GoalFindingRepository,
-    GoalRepository, PersonRequestRepository, RESULT_BATCH, RankedFileListRequest, SpaceFileAfter,
-    SpaceFileListRequest, TaskFileAfter, TaskRepository, listed_file_condition,
-    live_version_condition, task_file_rank,
+    GoalRepository, KnowledgeRepository, PersonRequestRepository, RESULT_BATCH,
+    RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, TaskRepository,
+    listed_file_condition, live_version_condition, task_file_rank, unique_uuids,
 };
 use crate::{
     AgentFile, AgentFileError, AgentFileRead, AgentFileRole, AgentVendorMark, CallTarget, Caller,
@@ -94,10 +96,27 @@ pub struct SpaceFileSummary {
     pub kind: String,
 }
 
+/// What a group of the library's files is listed under: their task, check or Knowledge entry.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileGroupHeading {
+    Check {
+        goal: AttachmentGoal,
+        check: AttachmentCheck,
+    },
+    Entry {
+        entry: AttachmentEntry,
+    },
+    Task {
+        task: FileTaskIdentity,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct TaskFileGroup {
-    pub task: FileTaskIdentity,
+pub struct FileGroup {
+    #[serde(flatten)]
+    pub heading: FileGroupHeading,
     pub files: Vec<SpaceFileSummary>,
 }
 
@@ -134,6 +153,7 @@ pub struct AttachmentProposal {
     pub id: Uuid,
     #[schema(value_type = String, format = "uuid")]
     pub request_id: Uuid,
+    pub request_key: String,
 }
 
 #[derive(Clone, Debug, Serialize, utoipa::ToSchema, TypedBuilder)]
@@ -248,7 +268,7 @@ pub async fn list_space_files(
     space: &str,
     options: PageOptions,
     filters: SpaceFileFilters,
-) -> Result<Page<TaskFileGroup>, AgentFileError> {
+) -> Result<Page<FileGroup>, AgentFileError> {
     options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
@@ -450,6 +470,9 @@ pub(super) async fn space_file_at(
     caller: &Caller,
     at: FileAt<'_>,
 ) -> Result<space_agent_file::Model, AgentFileError> {
+    if let Some(address) = AttachedAddress::parse(at.file) {
+        return attached_file_at(handle, caller, at.space, address).await;
+    }
     let Some((task, name)) = at.file.split_once('/') else {
         return path_file(
             handle,
@@ -568,19 +591,7 @@ async fn attached_file_detail(
 ) -> Result<AgentFileDetail, AgentFileError> {
     let names = HashMap::new();
     let (versions, _, former) = file_history(state, tx, (&file, None), &names).await?;
-    let name = file
-        .check_name
-        .clone()
-        .or_else(|| file.file_name.clone())
-        .ok_or_else(|| DbErr::Type("Missing attached file name".into()))?;
-    let kind = classify_file_kind(&name).to_owned();
-    let mut summary = SpaceFileSummary {
-        space: None,
-        name: name.clone(),
-        title: name,
-        kind,
-        file: AgentFile::from_row(file, version, &names, &people, state.settings())?,
-    };
+    let mut summary = attached_summary(file, version, (&names, &people), state.settings())?;
     mark_former(&mut summary.file, &former);
     Ok(AgentFileDetail {
         file: summary,
@@ -588,6 +599,30 @@ async fn attached_file_detail(
         task: None,
         attached_to: Some(attached_to),
         versions,
+    })
+}
+
+/// A person's attached file goes by its name under its check or entry, not by a task's key.
+fn attached_summary(
+    file: space_agent_file::Model,
+    stored: Option<&space_agent_file_version::Model>,
+    (names, people): (&HashMap<Uuid, String>, &PeopleFlags),
+    settings: &crate::LibrarySettings,
+) -> Result<SpaceFileSummary, AgentFileError> {
+    let name = file
+        .knowledge_name
+        .clone()
+        .or_else(|| file.proposal_name.clone())
+        .or_else(|| file.check_name.clone())
+        .or_else(|| file.file_name.clone())
+        .ok_or_else(|| DbErr::Type("Missing attached file name".into()))?;
+    let kind = classify_file_kind(&name).to_owned();
+    Ok(SpaceFileSummary {
+        space: None,
+        name: name.clone(),
+        title: name,
+        kind,
+        file: AgentFile::from_row(file, stored, names, people, settings)?,
     })
 }
 
@@ -1672,7 +1707,7 @@ fn space_file_after(
     match position.sort_key {
         SortKey::Integer(completed_at) if valid_wire_time(completed_at) => {
             Ok(Some(SpaceFileAfter {
-                task: position.id,
+                group: position.id,
                 completed_at,
             }))
         }
@@ -1680,41 +1715,136 @@ fn space_file_after(
     }
 }
 
-async fn build_task_file_groups(
+async fn build_file_groups(
     tx: &DatabaseTransaction,
     (settings, caller, identity): (&crate::LibrarySettings, &Caller, &SpaceIdentity),
-    (space, task_ids): (Uuid, &[Uuid]),
+    (scope, group_ids): ((Uuid, Uuid), &[Uuid]),
     files: Vec<space_agent_file::Model>,
-) -> Result<Vec<(Uuid, TaskFileGroup)>, AgentFileError> {
-    let task_rows: HashMap<Uuid, space_task::Model> = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(task_ids)
-        .await?
-        .into_iter()
-        .map(|task| (task.id, task))
-        .collect();
-    let names = agent_names_for_caller(tx, &[space], caller).await?;
+) -> Result<Vec<(Uuid, FileGroup)>, AgentFileError> {
+    let mut headings = group_headings(tx, (settings, scope.0), &files).await?;
+    let names = agent_names_for_caller(tx, &[scope.1], caller).await?;
     let versions = FileVisibility::load(tx, &files).await?;
     let people = file_person_names(tx, &caller.tenant_id, &files, versions.rows()).await?;
     let turned_down = TurnedDown::load(tx, &files).await?;
     let reports = LinkReports::load(tx, &files).await?;
-    let mut items = Vec::with_capacity(task_ids.len());
-    for id in task_ids {
-        let task = task_rows.get(id).ok_or(AgentFileError::NotFound)?;
+    let mut items = Vec::with_capacity(group_ids.len());
+    for id in group_ids {
+        let Some((heading, task_number)) = headings.remove(id) else {
+            continue;
+        };
         let states = (&versions, &turned_down, &reports);
-        let group = task_file_group(
-            task,
+        let files = group_files(
+            (*id, task_number),
             &files,
             states,
             (&names, &people),
             (identity, settings),
         )?;
-        if !group.files.is_empty() {
-            items.push((*id, group));
+        if !files.is_empty() {
+            items.push((*id, FileGroup { heading, files }));
         }
     }
     Ok(items)
+}
+
+fn group_of(file: &space_agent_file::Model) -> Option<Uuid> {
+    file.task_id.or(file.check_id).or(file.knowledge_id)
+}
+
+/// Each group's heading, with the task's number where the group is a task's.
+type GroupHeadings = HashMap<Uuid, (FileGroupHeading, Option<i64>)>;
+
+async fn group_headings(
+    tx: &DatabaseTransaction,
+    (settings, tenant): (&crate::LibrarySettings, Uuid),
+    files: &[space_agent_file::Model],
+) -> Result<GroupHeadings, AgentFileError> {
+    let task_ids: Vec<Uuid> = files.iter().filter_map(|file| file.task_id).collect();
+    let mut headings: GroupHeadings = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&task_ids))
+        .await?
+        .into_iter()
+        .map(|task| {
+            let (id, number) = (task.id, task.number);
+            let task = FileTaskIdentity::from_model(task, settings);
+            (id, (FileGroupHeading::Task { task }, Some(number)))
+        })
+        .collect();
+    headings.extend(check_headings(tx, tenant, files).await?);
+    headings.extend(entry_headings(tx, files).await?);
+    Ok(headings)
+}
+
+async fn check_headings(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    files: &[space_agent_file::Model],
+) -> Result<GroupHeadings, AgentFileError> {
+    let goal_ids: Vec<Uuid> = files.iter().filter_map(|file| file.goal_id).collect();
+    let goals: HashMap<Uuid, space_goal::Model> = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&goal_ids))
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal))
+        .collect();
+    let wanted: HashSet<Uuid> = files.iter().filter_map(|file| file.check_id).collect();
+    let checks = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(tenant, &goal_ids)
+        .await?;
+    Ok(checks
+        .into_iter()
+        .filter(|check| wanted.contains(&check.id))
+        .filter_map(|check| {
+            let goal = goals.get(&check.goal_id)?;
+            let heading = FileGroupHeading::Check {
+                goal: AttachmentGoal {
+                    id: goal.id,
+                    key: format_key(KeyKind::Goal, goal.number),
+                    title: goal.title.clone(),
+                },
+                check: AttachmentCheck {
+                    id: check.id,
+                    key: format_key(KeyKind::Check, check.number),
+                },
+            };
+            Some((check.id, (heading, None)))
+        })
+        .collect())
+}
+
+async fn entry_headings(
+    tx: &DatabaseTransaction,
+    files: &[space_agent_file::Model],
+) -> Result<GroupHeadings, AgentFileError> {
+    let entry_ids: Vec<Uuid> = files.iter().filter_map(|file| file.knowledge_id).collect();
+    if entry_ids.is_empty() {
+        return Ok(GroupHeadings::new());
+    }
+    let entries = KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&unique_uuids(&entry_ids))
+        .await?;
+    Ok(entries
+        .into_iter()
+        .map(|entry| {
+            let heading = FileGroupHeading::Entry {
+                entry: AttachmentEntry {
+                    id: entry.id,
+                    key: format_key(KeyKind::Knowledge, entry.number),
+                    name: resolved_display_name(&entry),
+                    path: entry.path,
+                },
+            };
+            (entry.id, (heading, None))
+        })
+        .collect())
 }
 
 async fn collect_readable_file_task_ids(
@@ -1741,7 +1871,7 @@ async fn collect_readable_file_task_ids(
         }
         let exhausted = batch.len() < limit;
         cursor = batch.last().map(|(task, at)| SpaceFileAfter {
-            task: *task,
+            group: *task,
             completed_at: wire_time(*at),
         });
         let ids: Vec<Uuid> = batch.iter().map(|(id, _)| *id).collect();
@@ -1832,19 +1962,19 @@ async fn read_space_file_tasks(
     Ok(SpaceFileTasks { items, selected })
 }
 
-type TaskGroupEntry = (Uuid, DateTime<FixedOffset>, TaskFileGroup);
+type FileGroupEntry = (Uuid, DateTime<FixedOffset>, FileGroup);
 
-async fn collect_readable_task_groups(
+async fn collect_readable_file_groups(
     (state, tx, caller): BucketContext<'_>,
     (scope, task_filter, file_filter): BucketFilters<'_>,
     identity: &SpaceIdentity,
     (mut cursor, need): (Option<SpaceFileAfter>, usize),
-) -> Result<Vec<TaskGroupEntry>, AgentFileError> {
+) -> Result<Vec<FileGroupEntry>, AgentFileError> {
     let repository = AgentFileRepository::builder().connection(tx).build();
     let mut kept = Vec::new();
     while kept.len() < need {
         let batch = repository
-            .space_file_tasks(SpaceFileListRequest {
+            .space_file_groups(SpaceFileListRequest {
                 tenant: scope.0,
                 space: scope.1,
                 task: task_filter,
@@ -1857,24 +1987,24 @@ async fn collect_readable_task_groups(
             break;
         }
         let exhausted = batch.len() < need;
-        cursor = batch.last().map(|(task, at)| SpaceFileAfter {
-            task: *task,
+        cursor = batch.last().map(|(group, at)| SpaceFileAfter {
+            group: *group,
             completed_at: wire_time(*at),
         });
         let ids: Vec<_> = batch.iter().map(|(id, _)| *id).collect();
-        let mut files = repository.files_in_tasks(scope, file_filter, &ids).await?;
+        let mut files = repository.files_in_groups(scope, file_filter, &ids).await?;
         filter_readable_files(state, tx, caller, scope, &mut files).await?;
-        let groups = build_task_file_groups(
+        let groups = build_file_groups(
             tx,
             (state.settings(), caller, identity),
-            (scope.1, &ids),
+            (scope, &ids),
             files,
         )
         .await?;
         let times: HashMap<Uuid, DateTime<FixedOffset>> = batch.into_iter().collect();
-        for (task_id, group) in groups {
-            if let Some(&at) = times.get(&task_id) {
-                kept.push((task_id, at, group));
+        for (id, group) in groups {
+            if let Some(&at) = times.get(&id) {
+                kept.push((id, at, group));
                 if kept.len() == need {
                     break;
                 }
@@ -1893,7 +2023,7 @@ async fn list_file_page(
     caller: &Caller,
     space: &str,
     (options, filters): (&PageOptions, &SpaceFileFilters),
-) -> Result<Page<TaskFileGroup>, AgentFileError> {
+) -> Result<Page<FileGroup>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
     let identity = authorized.identity(handle).await?;
     let scope = (authorized.space.tenant_id, authorized.space.id);
@@ -1912,7 +2042,7 @@ async fn list_file_page(
             next_cursor: None,
         });
     };
-    let mut kept_groups = collect_readable_task_groups(
+    let mut kept_groups = collect_readable_file_groups(
         (state, tx, caller),
         (scope, task_filter, file_filter.as_deref()),
         &identity,
@@ -1929,34 +2059,30 @@ async fn list_file_page(
     Ok(Page { items, next_cursor })
 }
 
-fn task_file_group(
-    task: &space_task::Model,
+fn group_files(
+    (group, task_number): (Uuid, Option<i64>),
     files: &[space_agent_file::Model],
     (versions, turned_down, reports): (&FileVisibility, &TurnedDown, &LinkReports),
     (names, people): (&HashMap<Uuid, String>, &PeopleFlags),
     (identity, settings): (&SpaceIdentity, &crate::LibrarySettings),
-) -> Result<TaskFileGroup, AgentFileError> {
-    let files = files
+) -> Result<Vec<SpaceFileSummary>, AgentFileError> {
+    files
         .iter()
-        .filter(|file| file.task_id == Some(task.id) && versions.visible(file))
+        .filter(|file| group_of(file) == Some(group) && versions.visible(file))
         .map(|file| {
-            let mut summary = file_summary(
-                file.clone(),
-                versions.version(file.id),
-                task.number,
-                (names, people),
-                settings,
-            )?;
+            let version = versions.version(file.id);
+            let mut summary = match task_number {
+                Some(number) => {
+                    file_summary(file.clone(), version, number, (names, people), settings)?
+                }
+                None => attached_summary(file.clone(), version, (names, people), settings)?,
+            };
             summary.space = Some(identity.clone());
             turned_down.mark(file.id, &mut summary.file);
             reports.mark(file.id, &mut summary.file);
             Ok(summary)
         })
-        .collect::<Result<Vec<_>, AgentFileError>>()?;
-    Ok(TaskFileGroup {
-        task: FileTaskIdentity::from_model(task.clone(), settings),
-        files,
-    })
+        .collect()
 }
 
 pub(super) struct FileVisibility {

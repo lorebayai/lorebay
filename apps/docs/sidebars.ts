@@ -7,7 +7,13 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Before you begin",
       collapsed: true,
-      items: [{ type: "doc", id: "concepts", label: "Words we use" }],
+      items: [
+        {
+          type: "doc",
+          id: "start/before-you-begin/words",
+          label: "Words we use",
+        },
+      ],
     },
     {
       type: "category",
@@ -16,12 +22,12 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
-          id: "start/invite-an-agent",
+          id: "start/first-hour/invite-an-agent",
           label: "Connect your AI and start a space",
         },
         {
           type: "doc",
-          id: "troubleshooting",
+          id: "start/first-hour/troubleshooting",
           label: "If something doesn't work",
         },
       ],
@@ -36,24 +42,47 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
-          id: "knowledge",
+          id: "use/work/knowledge",
           label: "Keep what your team learns",
         },
         {
           type: "doc",
-          id: "files",
+          id: "use/work/files",
           label: "Share files and choose who sees them",
+        },
+      ],
+    },
+    {
+      type: "category",
+      label: "Your team",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/team/roles",
+          label: "What each role may do",
         },
       ],
     },
   ],
   connect: [
-    { type: "doc", id: "connect-agents", label: "Connect your AI" },
+    { type: "doc", id: "connect/index", label: "Connect your AI" },
     {
       type: "category",
       label: "Pick your tool",
       collapsed: true,
-      items: [{ type: "doc", id: "antigravity", label: "Antigravity" }],
+      items: [
+        {
+          type: "doc",
+          id: "connect/tools/coding-tools",
+          label: "Claude Code, Codex and other coding tools",
+        },
+        {
+          type: "doc",
+          id: "connect/tools/antigravity",
+          label: "Antigravity",
+        },
+      ],
     },
   ],
   server: [
@@ -63,14 +92,27 @@ const sidebars: SidebarsConfig = {
       label: "Set it up",
       collapsed: true,
       items: [
-        { type: "doc", id: "install", label: "Install" },
-        { type: "doc", id: "configuration", label: "Change settings" },
+        { type: "doc", id: "server/set-up/install", label: "Install" },
         {
           type: "doc",
-          id: "people",
+          id: "server/set-up/https",
+          label: "Web address and HTTPS",
+        },
+        {
+          type: "doc",
+          id: "server/set-up/accounts",
           label: "Set up accounts and sign-in",
         },
-        { type: "doc", id: "security", label: "Make it secure" },
+        {
+          type: "doc",
+          id: "server/set-up/settings",
+          label: "Change a setting",
+        },
+        {
+          type: "doc",
+          id: "server/set-up/security",
+          label: "Make it secure",
+        },
       ],
     },
     {
@@ -78,11 +120,19 @@ const sidebars: SidebarsConfig = {
       label: "Keep it running",
       collapsed: true,
       items: [
-        { type: "doc", id: "upgrades", label: "Update your server" },
-        { type: "doc", id: "backup", label: "Back up and restore" },
         {
           type: "doc",
-          id: "operations",
+          id: "server/keep-running/update",
+          label: "Update your server",
+        },
+        {
+          type: "doc",
+          id: "server/keep-running/back-up-and-restore",
+          label: "Back up and restore",
+        },
+        {
+          type: "doc",
+          id: "server/keep-running/health-and-errors",
           label: "Check health and fix errors",
         },
       ],
@@ -92,8 +142,16 @@ const sidebars: SidebarsConfig = {
       label: "Behind the scenes",
       collapsed: true,
       items: [
-        { type: "doc", id: "operator", label: "Account commands" },
-        { type: "doc", id: "data", label: "What is stored where" },
+        {
+          type: "doc",
+          id: "server/internals/account-commands",
+          label: "Account commands",
+        },
+        {
+          type: "doc",
+          id: "server/internals/data",
+          label: "What is stored where",
+        },
       ],
     },
   ],
@@ -104,8 +162,16 @@ const sidebars: SidebarsConfig = {
       label: "For scripts",
       collapsed: true,
       items: [
-        { type: "doc", id: "reference/cli", label: "Command line" },
-        { type: "doc", id: "reference/web-api", label: "Web API" },
+        {
+          type: "doc",
+          id: "reference/scripts/cli",
+          label: "Command line",
+        },
+        {
+          type: "doc",
+          id: "reference/scripts/web-api",
+          label: "Web API",
+        },
       ],
     },
     {
@@ -113,11 +179,32 @@ const sidebars: SidebarsConfig = {
       label: "For agent builders",
       collapsed: true,
       items: [
-        { type: "doc", id: "reference/mcp", label: "What agents can do" },
         {
           type: "doc",
-          id: "rules",
+          id: "reference/agent-builders/mcp",
+          label: "What agents can do",
+        },
+        {
+          type: "doc",
+          id: "reference/agent-builders/rules",
           label: "Exact rules, codes and errors",
+        },
+        {
+          type: "doc",
+          id: "reference/agent-builders/search",
+          label: "How search works",
+        },
+      ],
+    },
+    {
+      type: "category",
+      label: "For server owners",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "reference/server-owners/configuration",
+          label: "All settings",
         },
       ],
     },

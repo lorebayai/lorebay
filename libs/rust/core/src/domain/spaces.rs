@@ -86,6 +86,7 @@ pub enum SpaceError {
         name: String,
     },
     NotArchived,
+    PreviewChanged(Box<super::ArchivePreview>),
     SlugTaken {
         slug: String,
         suggestion: String,
@@ -107,6 +108,7 @@ impl SpaceError {
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NameChanged { .. } => "space.name_changed",
             Self::NotArchived => "space.not_archived",
+            Self::PreviewChanged(_) => "request.preview_changed",
             Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
         }
@@ -137,6 +139,7 @@ impl SpaceError {
                 name = MessageValue::Text(name.clone())
             ),
             Self::NotArchived => message!(messages, "space-not-archived"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::SlugTaken { slug, suggestion } => message!(
                 messages,
                 "core-space-slug-taken",
@@ -328,6 +331,22 @@ pub async fn count_private_spaces<C: ConnectionTrait>(
         .connection(connection)
         .build()
         .count_private(tenant_id)
+        .await
+}
+
+/// Returns the IDs of all Private spaces in a tenant in ID order, including archived ones
+/// and excluding deleted and erased ones.
+///
+/// This is for the host's own rules, takes no lock and checks no caller; do not show its
+/// answer to a person who can't find those spaces.
+pub async fn private_space_ids_in<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, DbErr> {
+    SpaceRepository::builder()
+        .connection(connection)
+        .build()
+        .private_ids_in(tenant_id)
         .await
 }
 

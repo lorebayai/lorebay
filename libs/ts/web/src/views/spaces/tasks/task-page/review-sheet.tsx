@@ -929,15 +929,6 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     "",
   );
   if (!open) return null;
-  // The phone sheet covers the result, so its failed checks lead.
-  const covering = view.phone
-    ? {
-        ...view,
-        tested: [...view.tested].sort(
-          (a, b) => Number(b.state === "failed") - Number(a.state === "failed"),
-        ),
-      }
-    : view;
   const checks =
     view.version === version
       ? {
@@ -948,7 +939,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
             : t("web.tasks.taskReview.noneStated"),
           content: (
             <TestedContent
-              view={covering}
+              view={view}
               onOpenEvidence={(file) => {
                 view.closeVerdictDialog();
                 view.openResultFile(file);

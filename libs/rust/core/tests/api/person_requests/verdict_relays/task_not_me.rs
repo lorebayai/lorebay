@@ -1,8 +1,8 @@
+use crate::helpers;
 use lorebay_core::{
     DeclineTaskInput, LeaveRecipients, LibraryState, NotMeTaskInput, NotMeTaskOutcome, OfferTask,
-    PersonDetails, RemovalConfirmation, TaskDeclineReason, TaskReviewState, TaskState,
-    change_person, claim_task, decline_task, leave_space, list_arrivals, not_me_task, offer_task,
-    remove_agent,
+    PersonDetails, TaskDeclineReason, TaskReviewState, TaskState, change_person, claim_task,
+    decline_task, list_arrivals, not_me_task, offer_task, remove_agent,
 };
 
 use super::super::super::helpers::wait_for_events;
@@ -249,15 +249,9 @@ async fn reopen_after_reviewer_leaves(fixture: &Fixture) {
     void_decision(&state, &sam, request_id, &accepted.verdict.id).await;
     let decision = &returned.verdict.id;
     let offered = preview(&state, &fixture.person, id, decision).await;
-    leave_space(
-        &state,
-        &sam,
-        SPACE,
-        &LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    helpers::leave_space_confirmed(&state, &sam, SPACE, &LeaveRecipients::default())
+        .await
+        .unwrap();
 
     take_back(&state, &fixture.person, id, decision, Some(offered))
         .await

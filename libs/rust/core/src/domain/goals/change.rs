@@ -569,7 +569,7 @@ pub(super) fn check_index(
 }
 
 /// The identity a check key or ID names, current or removed.
-pub(super) fn named_check<'a>(
+pub(in crate::domain) fn named_check<'a>(
     identities: &'a [space_goal_check::Model],
     reference: &str,
 ) -> Option<&'a space_goal_check::Model> {
