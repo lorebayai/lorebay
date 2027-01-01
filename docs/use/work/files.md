@@ -55,8 +55,9 @@ name, task, or text (see
 
 ## If it doesn't work
 
-- **No Add a file button:** Viewers cannot upload files, and Failed or Canceled
-  tasks do not accept new files.
+- **No Add a file button:** Viewers can only read a space, and a Failed or
+  Canceled task takes no new files. Ask a space Owner or Admin for the
+  Contributor role, or add the file to a task that is still open.
 - **A refusal appears under the file (such as a secret found or Too big):**
   Remove any secret or reduce the file size, then try adding it again.
 - **You cannot open a saved web link:** Choose **I can’t open this** on the
