@@ -362,6 +362,9 @@ export function OwnAgentApprovalView({
     <RequestPane
       ref={pane}
       data-phone={phone || undefined}
+      data-request-resolved={settled || undefined}
+      unified={!phone && settled}
+      flow={phone && settled}
       footer={
         <>
           {footer}

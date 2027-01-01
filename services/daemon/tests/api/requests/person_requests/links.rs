@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, authorize_for, create_password_session_for, create_space, list, login,
-    namespace_path, namespace_space_path, request, two_people,
+    namespace_path, namespace_space_path, remove_space_member_confirmed, request, two_people,
 };
 
 use crate::space_members::helpers::pending_member_join;
@@ -35,18 +35,7 @@ async fn get_link_hides_open_space_offer_from_agent_cli_and_removed_person() {
     let join = format!("{}/join", namespace_space_path("team"));
     let joined = request(&server, &bob_login, Method::POST, &join, json!({})).await;
     assert_eq!(joined.status(), StatusCode::OK);
-    let remove = format!("{}/members/bob", namespace_space_path("team"));
-    let removed = request(
-        &server,
-        &alice,
-        Method::DELETE,
-        &remove,
-        json!({"confirm": true}),
-    )
-    .await;
-    let status = removed.status();
-    let text = removed.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
+    remove_space_member_confirmed(&server, &alice, "team", "bob").await;
     assert_eq!(
         browser_link_answer(&server, &bob_browser, tok, query).await,
         browser_link_answer(&server, &bob_browser, "zzzzzzzz", query).await
@@ -103,18 +92,7 @@ async fn get_link_hides_approved_agent_join_from_removed_lead() {
         .await
         .unwrap();
     assert_eq!(approved.status(), StatusCode::OK);
-    let remove = format!("{}/members/bob", namespace_space_path("team"));
-    let removed = request(
-        &server,
-        &alice,
-        Method::DELETE,
-        &remove,
-        json!({"confirm":true}),
-    )
-    .await;
-    let status = removed.status();
-    let text = removed.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
+    remove_space_member_confirmed(&server, &alice, "team", "bob").await;
     let renamed = request(
         &server,
         &alice,

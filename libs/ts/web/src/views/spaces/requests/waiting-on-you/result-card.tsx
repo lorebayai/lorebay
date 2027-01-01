@@ -21,6 +21,7 @@ export function ResultCard({
   excerpt,
   presentation,
   hideName,
+  linkOnly,
 }: ResultEvidence & {
   name: string;
   href?: string;
@@ -29,6 +30,7 @@ export function ResultCard({
   excerpt?: string;
   presentation?: "pips";
   hideName?: boolean;
+  linkOnly?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -53,6 +55,19 @@ export function ResultCard({
       </>
     );
   }
+  const link = href && (
+    <Button
+      className={css.resultLink}
+      render={<a href={href} />}
+      size="sm"
+      onClick={(event) => {
+        followRouteLink(event, href, onNavigate);
+      }}
+    >
+      {t("web.requests.resultCard.seeResult")}
+    </Button>
+  );
+  if (linkOnly) return <div>{link}</div>;
   const states = Array.from({ length: checks?.total ?? 0 }, (_, index) => {
     const passed = checks?.passed ?? 0;
     if (index < passed) return "passed" as const;
@@ -97,18 +112,7 @@ export function ResultCard({
           </span>
         )}
       </span>
-      {href && (
-        <Button
-          className={css.resultLink}
-          render={<a href={href} />}
-          size="sm"
-          onClick={(event) => {
-            followRouteLink(event, href, onNavigate);
-          }}
-        >
-          {t("web.requests.resultCard.seeResult")}
-        </Button>
-      )}
+      {link}
     </div>
   );
 }

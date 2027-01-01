@@ -86,6 +86,7 @@ pub enum SpaceError {
         name: String,
     },
     NotArchived,
+    PreviewChanged(Box<super::ArchivePreview>),
     SlugTaken {
         slug: String,
         suggestion: String,
@@ -107,6 +108,7 @@ impl SpaceError {
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NameChanged { .. } => "space.name_changed",
             Self::NotArchived => "space.not_archived",
+            Self::PreviewChanged(_) => "request.preview_changed",
             Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
         }
@@ -137,6 +139,7 @@ impl SpaceError {
                 name = MessageValue::Text(name.clone())
             ),
             Self::NotArchived => message!(messages, "space-not-archived"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::SlugTaken { slug, suggestion } => message!(
                 messages,
                 "core-space-slug-taken",

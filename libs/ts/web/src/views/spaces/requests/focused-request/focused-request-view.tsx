@@ -132,7 +132,6 @@ function RequestDrawerFrame({
   phone,
   open,
   title,
-  keyLabel,
   back,
   onClose,
   bodyRef,
@@ -142,7 +141,6 @@ function RequestDrawerFrame({
   phone: boolean;
   open: boolean;
   title: string;
-  keyLabel?: string;
   back?: string;
   onClose: () => void;
   bodyRef?: Ref<HTMLDivElement>;
@@ -163,7 +161,6 @@ function RequestDrawerFrame({
       <PhonePane
         open={open}
         title={title}
-        keyLabel={keyLabel}
         back={backLabel}
         close={onClose}
         bodyRef={bodyRef}
@@ -289,12 +286,7 @@ export function FocusedRequestView({
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const noAccess = closedQuestion?.reason === "no-access";
-  const heading =
-    !noAccess && request.targetRequestId
-      ? t("web.focusedRequest.focused.requestWithId", {
-          id: request.targetRequestId,
-        })
-      : t("web.focusedRequest.focused.request");
+  const heading = t("web.focusedRequest.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
   const detailSpace = noAccess ? undefined : space;
@@ -344,7 +336,6 @@ export function FocusedRequestView({
         phone={phone}
         open={open}
         title={heading}
-        keyLabel={noAccess ? undefined : request.targetRequestId}
         back={noAccess ? undefined : back?.label}
         onClose={onClose ?? noop}
         bodyRef={answerScope}
@@ -361,27 +352,20 @@ export function FocusedRequestView({
       data-phone={phone || undefined}
       data-phone-content-scroll=""
     >
-      {(back || (!noAccess && request.targetRequestId)) && (
+      {back && (
         <div className={css.pageHeader}>
-          {back ? (
-            <Link
-              className={css.backLink}
-              href={back.href}
-              onClick={(event) => {
-                followRouteLink(event, back.href, navigation.onNavigate);
-              }}
-            >
-              <Icon icon={ArrowLeft} size="sm" />
-              <span>
-                {noAccess ? t("web.focusedRequest.focused.back") : back.label}
-              </span>
-            </Link>
-          ) : (
-            <span />
-          )}
-          {!noAccess && request.targetRequestId && (
-            <span className={css.requestKey}>{request.targetRequestId}</span>
-          )}
+          <Link
+            className={css.backLink}
+            href={back.href}
+            onClick={(event) => {
+              followRouteLink(event, back.href, navigation.onNavigate);
+            }}
+          >
+            <Icon icon={ArrowLeft} size="sm" />
+            <span>
+              {noAccess ? t("web.focusedRequest.focused.back") : back.label}
+            </span>
+          </Link>
         </div>
       )}
       <div ref={answerScope} className={css.pageCard}>

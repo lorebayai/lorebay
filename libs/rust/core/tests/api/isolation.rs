@@ -3,11 +3,11 @@ use std::env;
 
 use lorebay_core::{
     Caller, CommentError, CommentRecordRef, CommentTarget, CreatedTask, NewCheckpoint, NewTenant,
-    PersonDetails, PersonGrantChanges, PersonalContextAccess, RemovalConfirmation, SpaceRole,
-    SpaceRoleCapInput, TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint,
-    add_person, add_pin, add_space_member, change_person_grants, change_space_role_cap,
-    create_tenant, delete_task, delete_tenant, get_personal_context, list_comments,
-    list_namespace_tasks, list_pins, move_pin, person_by_id, read_task, remove_pin, tenants_by_id,
+    PersonDetails, PersonGrantChanges, PersonalContextAccess, SpaceRole, SpaceRoleCapInput,
+    TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person, add_pin,
+    add_space_member, change_person_grants, change_space_role_cap, create_tenant, delete_task,
+    delete_tenant, get_personal_context, list_comments, list_namespace_tasks, list_pins, move_pin,
+    person_by_id, read_task, remove_pin, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -169,10 +169,7 @@ async fn assert_same_space_personal_context_isolation(fix: &Fixture) {
     let ir = pc_iso.get(ana).await.revision;
     pc_iso.set(ana, &ir, "Ana iso").await.unwrap();
     let who = (ana_p.username.as_str(), Some(uid(&ana.person_id)));
-    pc_iso
-        .rm(&ben, who, RemovalConfirmation::Confirmed)
-        .await
-        .unwrap();
+    pc_iso.rm_confirmed(&ben, who).await.unwrap();
     let ben_iso = pc_iso.get(&ben).await;
     assert_eq!((ben_iso.text, ben_iso.proposals), (None, Some(vec![])));
 }

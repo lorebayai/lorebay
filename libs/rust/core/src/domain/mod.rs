@@ -37,6 +37,8 @@ mod comment_notification_reads;
 mod control_files;
 pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
+mod confirmation;
+pub(crate) use confirmation::*;
 mod control_members;
 pub use control_members::departing_agent_line;
 mod control_operations;

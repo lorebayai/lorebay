@@ -58,8 +58,8 @@ Unknown `WEB__` keys stop startup.
 | --- | --- |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 | `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
-| `WEB__API__TIMEOUT` | Wait for API calls; see [Configuration reference](../../../docs/configuration.md#web). |
-| `WEB__API__UPLOAD_REPORT_TIMEOUT` | Wait for the report of a finished upload; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__API__TIMEOUT` | Wait for API calls; see [Configuration reference](../../../docs/reference/server-owners/configuration.md#web). |
+| `WEB__API__UPLOAD_REPORT_TIMEOUT` | Wait for the report of a finished upload; see [Configuration reference](../../../docs/reference/server-owners/configuration.md#web). |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
 | `WEB__BASES__API` | Public base for the Web API. |
 | `WEB__BASES__MCP` | Public base for MCP. |
@@ -68,10 +68,10 @@ Unknown `WEB__` keys stop startup.
 | `WEB__CONNECT__CHECK_DURATION_SECONDS` | How long a page looks for the tool it's connecting, at least the interval. Defaults to `900`. |
 | `WEB__CONNECT__CHECK_INTERVAL_SECONDS` | How often a page looks for the tool it's connecting. Defaults to `3`. |
 | `WEB__DELETED_NOTICE__LIFETIME_SECONDS` | Lifetime for the deletion notice cookie. Defaults to `60`. |
-| `WEB__FORMS__*` | Form waits and delays; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__FORMS__*` | Form waits and delays; see [Configuration reference](../../../docs/reference/server-owners/configuration.md#web). |
 | `WEB__LANGUAGE_COOKIE__LIFETIME_SECONDS` | Lifetime for the signed-out language cookie. Defaults to `31536000`, max `34560000`. |
-| `WEB__LISTS__*` | List sizes; see [Configuration reference](../../../docs/configuration.md#web). |
-| `WEB__LIVE__*` | Live waits and delays; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__LISTS__*` | List sizes; see [Configuration reference](../../../docs/reference/server-owners/configuration.md#web). |
+| `WEB__LIVE__*` | Live waits and delays; see [Configuration reference](../../../docs/reference/server-owners/configuration.md#web). |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 
 ## Invariants

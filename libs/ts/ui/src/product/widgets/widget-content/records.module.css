@@ -413,6 +413,10 @@ button.changeRow:hover .changedSpace strong {
   justify-content: space-between;
 }
 
+.changeHeading:has(.contributorHarness) {
+  padding-block-end: var(--space-2xs);
+}
+
 .changedSpace {
   display: flex;
   align-items: center;

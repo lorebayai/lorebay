@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  confirmCli,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -52,7 +53,7 @@ test("web/agents/joining: Refused Continue names no space", async ({
     session.page.getByRole("heading", { name: /Continue as Alpha/i }),
   ).toBeVisible();
 
-  cliRecord(await session.cli.run("space", "archive", space.id, "--yes"));
+  await confirmCli(session, "space", "archive", space.id);
   await session.page
     .getByRole("button", { name: /Continue as Alpha/i })
     .click();

@@ -555,25 +555,26 @@ function MembersScenario({
               waiting: undefined,
               task: undefined,
             },
-            effects: [
-              { label: "1 goal", outcome: "Loses its agent" },
-              { label: "2 open tasks", outcome: "Canceled" },
-              { label: "1 planned task", outcome: "Free for others" },
-              { label: "1 request", outcome: "Withdrawn" },
-            ],
+            goalsReleased: 1,
+            tasksCanceled: 2,
+            plannedTasksReturned: 1,
+            requestsWithdrawn: 1,
           })),
           goals: world.goals
             .filter((goal) => goal.space === "crew")
             .slice(0, 2)
             .map((goal) => ({
               id: goal.key,
-              label: `${goal.key} ${goal.name}`,
-              defaultName: "Elena Vance",
+              label: goal.name,
+              defaultId: "elena",
+              defaultName: person("elena")?.name,
             })),
           requests: {
             id: "requests",
-            label: "3 open requests passing on",
-            defaultName: "Elena Vance",
+            label: "3 open requests",
+            count: 3,
+            defaultId: "elena",
+            defaultName: person("elena")?.name,
           },
         }
       : undefined;

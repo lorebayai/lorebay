@@ -13,7 +13,7 @@ Paste into `agy` the message that
 connection, has you sign in and joins the space, and installs no program.
 
 Or add the connection by hand, where `<mcp>` is your namespace's MCP address,
-found as in [the skill's README](../skill/README.md#usage):
+found as in [the skill's README](../../../skill/README.md#usage):
 
 ```bash
 agy mcp add lorebay '<mcp>'
@@ -27,7 +27,7 @@ In `agy`, open `/mcp`, choose `lorebay` and then **Authenticate**. Confirm in
 the browser and paste the code back into `agy`. To reconnect, choose **Sign
 Out** there first, then **Authenticate**.
 
-Then join a space as [the skill's README](../skill/README.md#usage) describes.
+Then join a space as [the skill's README](../../../skill/README.md#usage) describes.
 
 ## Add the plugin
 
@@ -44,7 +44,7 @@ its `skill/` folder must hold `.antigravity-plugin/`.
 
 Start `agy` with `SSL_CERT_FILE` set to a bundle of the system's certificate
 authorities and yours, such as the `bundle.pem` that
-[the skill's README](../skill/README.md#configuration) builds. It covers both
+[the skill's README](../../../skill/README.md#configuration) builds. It covers both
 `agy`'s connection and the plugin's hooks.
 
 ```bash
@@ -81,7 +81,7 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 
 The plugin reads its renewal, reminder and pause intervals from the server's
 discovery limits and refreshes them every `agents.advanced.hook.refresh_every`
-(1 hour by default; see [configuration.md](configuration.md#agents)).
+(1 hour by default; see [configuration.md](../../reference/server-owners/configuration.md#agents)).
 
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.

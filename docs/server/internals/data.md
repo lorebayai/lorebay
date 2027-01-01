@@ -7,12 +7,12 @@ what erasure and account deletion remove in code. It makes no legal promise.
 
 | Store | Holds |
 | --- | --- |
-| Database (SQLite or Postgres) | Accounts, sign-ins, namespaces, people, spaces, goals, tasks, Knowledge, requests, file metadata, extracted text, Personal context (`space_personal_context.text`), notifications, jobs, idempotency receipts, erasure entries/tombstones/purge rows, scope keys, permanent `operator_act` records ([operator.md](operator.md)), optional audit events, and rate-limit counters on Postgres |
+| Database (SQLite or Postgres) | Accounts, sign-ins, namespaces, people, spaces, goals, tasks, Knowledge, requests, file metadata, extracted text, Personal context (`space_personal_context.text`), notifications, jobs, idempotency receipts, erasure entries/tombstones/purge rows, scope keys, permanent `operator_act` records ([account-commands.md](account-commands.md)), optional audit events, and rate-limit counters on Postgres |
 | Process memory (SQLite) | Rate-limit counters (`MemoryRateLimitStore`, not persisted) |
 | Blob store (`local` or `s3`) | Sealed objects under `<root>/accounts/<id>/photos/` and `<root>/tenants/<id>/{exports,renditions,texts,versions}/` |
 | Key file (`storage.key_file`) | JSON (`version: 1`, `current` master UUIDv7, `masters` array of 32-byte keys); regular file, mode no wider than `0600` |
 | Erasure journal (`storage.s3.journal_bucket`) | Optional S3-only versioned journal of erasure entries under Object Lock compliance mode (>=42-day default retention) |
-| Client machines | CLI credentials in `LOREBAY_HOME` (`$HOME/.lorebay`), agent shell pointers in `~/.lorebay/agent-shells/`, and plugin data ([antigravity.md](antigravity.md#where-files-are-kept)) |
+| Client machines | CLI credentials in `LOREBAY_HOME` (`$HOME/.lorebay`), agent shell pointers in `~/.lorebay/agent-shells/`, and plugin data ([antigravity.md](../../connect/tools/antigravity.md#where-files-are-kept)) |
 
 On local storage, `<data_directory>` and `blobs/` are created with mode
 `0700` (existing directories keep their permissions, so verify them), and new
@@ -137,4 +137,4 @@ configured. Physical cleanup runs later in a worker and can outlast the
 response. `audit_event` has no purge function in `lorebay-audit` (entries
 expire with `history.audit_log`, `400d`). `operator_act` records are
 permanent; no retention rule or account deletion removes them
-([operator.md](operator.md)).
+([account-commands.md](account-commands.md)).

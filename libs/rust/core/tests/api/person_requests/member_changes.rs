@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+
+use crate::helpers;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -9,9 +11,9 @@ use lorebay_core::{
     FeedPosition, LibraryState, NewTask, PageOptions, PersonDetails, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
     RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    WaitingRequestFilters, add_space_member, archive_space, ask_question, change_agent_member_role,
-    change_person, change_space, change_space_member_role_in, claim_task, decide_agent_join,
-    decline_request, get_goal, list_feed, list_person_requests, list_waiting_requests, plan_task,
+    WaitingRequestFilters, add_space_member, ask_question, change_agent_member_role, change_person,
+    change_space, change_space_member_role_in, claim_task, decide_agent_join, decline_request,
+    get_goal, list_feed, list_person_requests, list_waiting_requests, plan_task,
     read_agent_admissions, read_export_content, read_person_request, read_person_request_by_id,
     read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
     resolve_tenant_person_id, restore_space, set_goal, withdraw_person_request,
@@ -77,7 +79,7 @@ async fn preview_agent_work(fixture: &Fixture) -> anyhow::Result<()> {
                     &fixture.person,
                     SPACE,
                     ("bob", None),
-                    (SpaceRole::Viewer, false, &empty),
+                    (SpaceRole::Viewer, RemovalConfirmation::Preview, &empty),
                 )
                 .await
             })
@@ -309,8 +311,7 @@ async fn reads_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     member(fixture, "olive", SpaceRole::Owner).await?;
     let wanted = json!({"member": "lee", "role": "admin"});
     let id = ask(fixture, "change_member", wanted).await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "lee").await?;
     approve(&fixture.state, &browser(&fixture.person), &id).await?;
 
     for party in [&fixture.person, &fixture.agent] {
@@ -572,7 +573,7 @@ async fn keeps_date(fixture: &Fixture) -> anyhow::Result<()> {
         clock: Some(clock),
         ..Gates::default()
     });
-    archive_space(&later, owner, SPACE, true).await?;
+    helpers::archive_space_confirmed(&later, owner, SPACE).await?;
     restore_space(&later, owner, SPACE).await?;
     assert_eq!(row(fixture, &ask().await?, "Removed on").await?, removed_on);
     Ok(())
@@ -597,8 +598,7 @@ async fn removes(fixture: &Fixture) -> anyhow::Result<()> {
     approve(&fixture.state, &owner, &id).await?;
     assert!(role_of(fixture, "lee").await?.is_none());
     let approved = approval_event(fixture, "member.removed", &id).await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(&fixture.state, &owner, SPACE, "sam", confirmed).await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &owner, SPACE, "sam").await?;
     assert_like_own(fixture, approved, "sam").await
 }
 

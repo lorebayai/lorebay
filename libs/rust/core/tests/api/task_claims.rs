@@ -1,3 +1,4 @@
+use crate::helpers;
 use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_http::PageSizes;
@@ -8,13 +9,13 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
-    RemovalConfirmation, RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput,
-    TaskAccessError, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError,
-    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint,
-    add_person, add_space_member, answer_request, ask_question, cancel_task, change_space_role_cap,
-    change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
-    read_task_results, remove_space_member, renew_task_claim, return_task,
+    RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError, TaskCancelCode,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure, TaskFailureInput,
+    TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person, add_space_member,
+    answer_request, ask_question, cancel_task, change_space_role_cap, change_task, claim_task,
+    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
+    renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -41,15 +42,9 @@ async fn claim_returned_task_preserves_result_after_sponsor_removal() {
 async fn claim_after_sponsor_removal(fixture: &Fixture) {
     let (task, sponsor) = returned_by_other_sponsor(fixture).await;
     let state = &fixture.state;
-    remove_space_member(
-        state,
-        &fixture.person,
-        SPACE,
-        "sam",
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    helpers::remove_space_member_confirmed(state, &fixture.person, SPACE, "sam")
+        .await
+        .unwrap();
     let claimed = state
         .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
         .await

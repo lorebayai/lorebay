@@ -1,12 +1,12 @@
+use crate::helpers;
 use std::slice::from_ref;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AskQuestion, Caller, Event, LeaveRecipients, LibraryState, NotificationObjectKind,
-    NotificationReadCandidate, NotificationReadDecision, RemovalConfirmation, SpaceRole,
-    SpaceRoleCapError, SpaceRoleCapInput, TenantKind, ask_question, change_space_role_cap,
-    get_goal, read_notifications_in, read_person_request, read_space, read_space_member,
-    remove_person, remove_person_as, remove_space_member_in,
+    AskQuestion, Caller, Event, LibraryState, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, TenantKind,
+    ask_question, change_space_role_cap, get_goal, read_notifications_in, read_person_request,
+    read_space, read_space_member, remove_person, remove_person_as,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -242,17 +242,7 @@ async fn read_notifications_denies_org_removed_transfer_after_leaving_space() {
             before,
             Some(NotificationReadDecision::Ready { .. })
         ));
-        f.state
-            .run_write(async |write| {
-                remove_space_member_in(
-                    write,
-                    actor,
-                    SPACE,
-                    ("", Some(uid(recipient.person_id()))),
-                    (RemovalConfirmation::Confirmed, &LeaveRecipients::default()),
-                )
-                .await
-            })
+        helpers::remove_space_member_confirmed(&f.state, actor, SPACE, recipient.person_id())
             .await
             .unwrap();
         let after = read_transfer_decision(f, recipient.person_id(), &cand).await;

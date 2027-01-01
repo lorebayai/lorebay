@@ -878,6 +878,22 @@ Usage: `lorebay goal offer [OPTIONS] --to <TO> <GOAL>`
 | `--to <TO>` | Yes |  |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal outline`
+
+Read a goal's outline as text, or one chapter or round in full
+
+Usage: `lorebay goal outline [OPTIONS] <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--round <ROUND>` | No |  |
+| `--chapter <CHAPTER>` | No | Read one chapter, by its number |
+| `--part <PART>` | No | Which part of an outline that comes in parts |
+| `--revision <REVISION>` | No | Revision the text gave; part 2 and later need it |
+| `--order <ORDER>` | No | Order of chapters and records (default oldest) [possible values: newest, oldest] |
+
 ### `lorebay goal plan`
 
 Submit a revised plan for a goal you pursue
@@ -1481,6 +1497,7 @@ Usage: `lorebay member change [OPTIONS] --role <ROLE> <MEMBER>`
 | `--sponsor <SPONSOR>` | No | Username or ID of the agent's sponsor |
 | `--role <ROLE>` | Yes | New space role for the member [possible values: admin, contributor, owner, viewer] |
 | `--yes` | No | Confirm making a person a Viewer without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview when making a member a Viewer |
 
 ### `lorebay member list`
 
@@ -1504,6 +1521,7 @@ Usage: `lorebay member remove [OPTIONS] <USERNAME>`
 | `<USERNAME>` | Yes | Username of the person to remove |
 | `--space <SPACE>` | No | Space to remove the person from |
 | `--yes` | No | Confirm removal without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ## `lorebay namespace`
 
@@ -1992,6 +2010,7 @@ Usage: `lorebay space archive [OPTIONS] <SPACE>`
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space to archive |
 | `--yes` | No | Confirm the archive without a prompt |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space change`
 
@@ -2083,6 +2102,7 @@ Repeatability: `--goal <GOAL=PERSON>` may be repeated.
 | `--goal <GOAL=PERSON>` | No | Goal ID or key and the person ID or username to take it |
 | `--requests <REQUESTS>` | No | Person ID or username to take your open requests |
 | `--yes` | No | Confirm after printing the preview |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space list`
 
@@ -2660,6 +2680,18 @@ Usage: `lorebayd message send [OPTIONS] --subject <SUBJECT> --body <BODY> --by <
 ### `lorebayd org`
 
 Operator commands for an organization
+
+#### `lorebayd org delete`
+
+Preview an org's deletion, record a waiting delete act, and mail everyone in the org
+
+Usage: `lorebayd org delete [OPTIONS] --by <BY> --reason <REASON> <ORG>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ORG>` | Yes | Org UUID or current or kept slug |
+| `--by <BY>` | Yes | Operator name; include no address or anyone's content |
+| `--reason <REASON>` | Yes | Reason; include no address or anyone's content |
 
 #### `lorebayd org owner`
 

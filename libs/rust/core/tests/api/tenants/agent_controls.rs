@@ -1,3 +1,4 @@
+use crate::helpers;
 use lorebay_core::{
     AgentMembershipEffect, AgentSpace, CallOperation, preview_sponsored_agent_departure,
     resolve_agent_space,
@@ -8,14 +9,13 @@ use anyhow::{Context, Result};
 use lorebay_core::{
     AgentAdmission, AgentAdmissionInput, AgentIdentity, CallTarget, Caller, CreatedTask,
     NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent, PersonRequestFilters,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RemovalConfirmation,
-    SpaceChanges, SpaceRole, TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskState, TenantKind, WriteOperation, add_person, add_space_member,
-    admit_named_agent, agent_join_code, authorize_repeat, change_person, change_space, claim_task,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, finish_task,
-    list_person_requests, plan_task, read_agent_admissions, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_in_namespace, read_space, remove_agent, remove_space_member,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole,
+    TargetKind, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, WriteOperation, add_person, add_space_member, admit_named_agent, agent_join_code,
+    authorize_repeat, change_person, change_space, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, finish_task, list_person_requests,
+    plan_task, read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
     submit_person_request, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
@@ -329,14 +329,8 @@ async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()>
         CallTarget::Object(TargetKind::Request, &id),
     )
     .await?;
-    remove_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        "canceler",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "canceler")
+        .await?;
     assert!(
         withdraw(None)
             .await
@@ -537,7 +531,7 @@ async fn archived_space_checks_agent_targets_without_exposing_hidden_ids() {
 
 async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
     use crate::helpers::{org_member, rm_person};
-    use lorebay_core::{archive_space, read_space};
+    use lorebay_core::read_space;
 
     fixture.space().await;
     let (state, owner) = (&fixture.state, &fixture.person);
@@ -572,7 +566,7 @@ async fn archived_agent_targets(fixture: &Fixture) -> Result<()> {
         })
         .await?;
     let hidden = opened.person_request.details.proposals[0].target.id.clone();
-    archive_space(state, owner, SPACE, true).await?;
+    helpers::archive_space_confirmed(state, owner, SPACE).await?;
     let archived = read_space(state, &agent, SPACE)
         .await
         .err()
@@ -718,27 +712,13 @@ async fn assert_latest_departure(fixture: &Fixture) -> Result<()> {
     let (sponsor, _) = org_member(state, &Default::default(), owner, "partner", &[SPACE]).await;
     let agent = fixture.agent_named(&sponsor, "Partner tool").await;
     let space = read_space(state, owner, SPACE).await?;
-    lorebay_core::leave_space(
-        state,
-        &sponsor,
-        &space.id,
-        &Default::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::leave_space_confirmed(state, &sponsor, &space.id, &Default::default()).await?;
     add_space_member(state, owner, &space.id, "partner", SpaceRole::Contributor).await?;
     let changes = SpaceChanges::new(Some("New name".into()), None, None, None, None)?;
     state
         .run_write(async |write| change_space(write, owner, &space.id, changes).await)
         .await?;
-    remove_space_member(
-        state,
-        owner,
-        &space.id,
-        "partner",
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::remove_space_member_confirmed(state, owner, &space.id, "partner").await?;
 
     let transaction = fixture.database.begin().await?;
     let code = agent_join_code(&transaction, &agent.tenant_id, &space.id).await?;

@@ -1,12 +1,12 @@
+use crate::helpers;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use lorebay_core::{
     AgentFileError, Caller, Goal, GoalChanges, GoalCheck, GoalCheckChange, GoalCheckKind,
     GoalDirection, GoalError, GoalHealthValue, GoalQuery, GoalVerdict, LibraryState, NewFinding,
-    NewGoalCheck, NewGoalReading, RecordedFinding, RemovalConfirmation, Settings, SpaceRole,
-    add_finding, add_space_member, change_goal, list_goals, read_space, remove_space_member,
-    set_goal,
+    NewGoalCheck, NewGoalReading, RecordedFinding, Settings, SpaceRole, add_finding,
+    add_space_member, change_goal, list_goals, read_space, set_goal,
 };
 
 use super::pursuit::{assert_refused, at, clocked, drop_key, pursue, read};
@@ -385,8 +385,7 @@ async fn the_owner_decides_a_check_while_its_decider_cannot() {
             format!("{owner} decides in ana's place · ana became a Viewer of {space}"),
         )
         .await;
-        let confirm = RemovalConfirmation::Confirmed;
-        remove_space_member(&f.state, &f.person, SPACE, "ana", confirm)
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, "ana")
             .await
             .unwrap();
         assert_in_place(

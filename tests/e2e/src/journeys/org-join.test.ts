@@ -3,7 +3,7 @@ import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliItems,
-  cliRecord,
+  confirmCli,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -114,7 +114,7 @@ async function withoutMemberSpaces(
   const person = personAt(seeded, 1);
   const member = await signIn(seeded, person);
   for (const { id } of await memberSpaces(member))
-    cliRecord(await member.cli.run("space", "leave", id, "--yes"));
+    await confirmCli(member, "space", "leave", id);
   expect(await memberSpaces(member)).toHaveLength(0);
   return {
     org: seeded,

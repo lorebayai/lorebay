@@ -129,6 +129,11 @@ The project is a black box: its API is the only way in.
   story sweep with `moon run tests/e2e:story-sweep`, which opens every story
   in light, dark and, where tagged, right-to-left, and fails on overflow, a
   console error or an axe violation. Journeys run once, with no retry.
+- In light, the sweep also opens a story's menus and disclosures and fails on
+  a layout fault that
+  [layout-baseline.json](../../tests/e2e/src/stories/layout-baseline.json)
+  does not list. A change may remove entries from that file; it adds one only
+  for a renamed story or trigger label.
 - Full runs happen on `main` for a batch of merges; whoever starts one finds
   the pull request each failure belongs to.
 

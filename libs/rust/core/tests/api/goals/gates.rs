@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,15 +79,9 @@ async fn gate_names_who_decides_in_its_persons_place() {
             format!("{owner} decides in {named}'s place · {named} became a Viewer of {space}"),
         )
         .await;
-        remove_space_member(
-            &f.state,
-            &f.person,
-            SPACE,
-            "morgan",
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, "morgan")
+            .await
+            .unwrap();
         assert_gate_in_place(
             f,
             format!("{owner} decides in {named}'s place · {named} left {space}"),
@@ -114,15 +109,9 @@ async fn assert_gate_in_place(f: &Fixture, words: String) {
 async fn ask_under_gate_whose_person_left_waits_on_the_reads_decider() {
     databases(async |f| {
         setup(f).await;
-        remove_space_member(
-            &f.state,
-            &f.person,
-            SPACE,
-            "morgan",
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&f.state, &f.person, SPACE, "morgan")
+            .await
+            .unwrap();
         let read = serde_json::to_value(goal(f).await).unwrap();
         let deciding = &read["terms"]["gates"][0]["in_place"]["by"]["id"];
         assert_eq!(deciding, &read["owner"]["id"]);
