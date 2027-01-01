@@ -88,7 +88,7 @@ function FileLine({
       {file.kind === "link" && file.host && <HostText host={file.host} />}
       {file.kind === "link" && file.host && summary && " · "}
       {summary}
-      {warning && <span className={css.fact}>{warning}</span>}
+      {warning && <span className={css.warning}>{warning}</span>}
       {!sameAsScene && file.mark && (
         <span className={css.fact}>{fileMarkLabel(t, file.mark)}</span>
       )}
@@ -113,6 +113,7 @@ export interface FilesTabProps {
   onCloseFile: () => void;
   onNavigate?: (href: string) => void;
   phone: boolean;
+  previewBackInHeader?: boolean;
   sceneStatus?: TaskStatus;
   adding?: TaskFileAdding;
   heading?: ReactNode;
@@ -128,6 +129,7 @@ export function FilesTab({
   onCloseFile,
   onNavigate,
   phone,
+  previewBackInHeader,
   sceneStatus,
   adding,
   heading,
@@ -139,7 +141,12 @@ export function FilesTab({
   const origin = useRef<string | null>(null);
   const file = active ? files.find(({ id }) => id === openFileId) : undefined;
   useLayoutEffect(() => {
-    if (!active || file || !origin.current) return;
+    if (!active) return;
+    if (file) {
+      origin.current = file.id;
+      return;
+    }
+    if (!origin.current) return;
     const row = surface.current?.querySelector<HTMLElement>(
       `[data-open-file="${CSS.escape(origin.current)}"]`,
     );
@@ -224,16 +231,14 @@ export function FilesTab({
           <FileCard
             file={file}
             phone={phone}
+            showBack={!previewBackInHeader}
             onPrevious={() => {
               shift(-1);
             }}
             onNext={() => {
               shift(1);
             }}
-            onClose={() => {
-              origin.current ??= file.id;
-              onCloseFile();
-            }}
+            onClose={onCloseFile}
           />
         </div>
       )}

@@ -1,8 +1,9 @@
 # A task's files
 
-One grouped Files list with covers by kind. Working tasks show drafts
-in the current work block, and people with write access can add files
-directly on a task's page.
+One Files list with uploads first, then requested files, other files and
+links. Show more reveals the other files past the first five. Working tasks
+show drafts in the current work block, and people with write access can add
+files directly on a task's page.
 
 Its states, in [the wireframes](wireframes.md):
 

@@ -225,9 +225,14 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
 
   if (!open && screen !== "details") setScreen("details");
 
-  function returnToDetails() {
-    setScreen("back");
-    if (preview) view.closeFilePreview();
+  function returnToFiles() {
+    setScreen("files");
+    view.closeFilePreview();
+  }
+
+  function back() {
+    if (preview) returnToFiles();
+    else setScreen("back");
   }
 
   return (
@@ -273,8 +278,10 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
       <Drawer
         side="bottom"
         open={showFiles}
-        onOpenChange={(next) => {
-          if (!next) returnToDetails();
+        onOpenChange={(next, details) => {
+          if (next) return;
+          if (preview) details.cancel();
+          back();
         }}
       >
         <DrawerContent
@@ -286,8 +293,12 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
             <IconButton
               icon={ArrowLeft}
               size="touch"
-              label={t("web.tasks.taskPage.backAction")}
-              onClick={returnToDetails}
+              label={t(
+                preview
+                  ? "ui.files.taskFilePreview.allFiles"
+                  : "web.tasks.taskPage.backAction",
+              )}
+              onClick={back}
             />
             <DrawerTitle>{t("web.tasks.taskPage.filesTab")}</DrawerTitle>
           </div>
@@ -297,7 +308,13 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
               .join(" ")}
             ref={filesScroll}
           >
-            <TaskFilesTab view={view} active={showFiles} adding={view.adding} />
+            <TaskFilesTab
+              view={view}
+              active={showFiles}
+              adding={view.adding}
+              onCloseFile={returnToFiles}
+              previewBackInHeader
+            />
           </div>
           {choose && !preview && (
             <div className={css.filesFoot}>

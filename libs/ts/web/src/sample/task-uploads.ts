@@ -205,4 +205,8 @@ export const germanUploadMessages = {
   sendFailed: "Diese Datei konnte nicht gesendet werden",
   tooBig: "Diese Datei ist zu groß zum Senden",
   justAdded: "Wurde gerade eben hinzugefügt",
+  sendAgain: "Erneut senden",
+  sendAgainFile: "Erneut senden, {name}",
+  remove: "Entfernen",
+  removeFile: "{name} entfernen",
 };

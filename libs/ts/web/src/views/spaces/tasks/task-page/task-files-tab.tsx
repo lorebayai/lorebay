@@ -10,12 +10,16 @@ export function TaskFilesTab({
   files = view.files,
   adding,
   heading,
+  onCloseFile = view.closeFilePreview,
+  previewBackInHeader,
 }: {
   view: TaskView;
   active: boolean;
   files?: readonly FileRecord[];
   adding?: TaskFileAdding;
   heading?: ReactNode;
+  onCloseFile?: () => void;
+  previewBackInHeader?: boolean;
 }) {
   const open = view.previewFile;
   return (
@@ -26,9 +30,10 @@ export function TaskFilesTab({
       hasResultDocument={view.hasResultDocument}
       onOpenFile={view.openFilePreview}
       onOpenResult={view.openResultFile}
-      onCloseFile={view.closeFilePreview}
+      onCloseFile={onCloseFile}
       onNavigate={view.navigate}
       phone={view.phone}
+      previewBackInHeader={previewBackInHeader}
       sceneStatus={view.scene.status}
       adding={adding}
       heading={heading}

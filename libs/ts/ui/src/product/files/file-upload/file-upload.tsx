@@ -4,9 +4,10 @@ import {
   FileInput as UiFileInput,
   FileInputDropzone as UiFileInputDropzone,
 } from "@ui-sdk/react/file-input";
-import { Ellipsis, File, X } from "lucide-react";
+import { Ellipsis, X } from "lucide-react";
 import {
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -18,7 +19,6 @@ import {
   PhoneSheetAction,
   PhoneSheetContent,
 } from "../../../patterns/phone-sheet";
-import { Icon } from "../../../icon";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
@@ -127,10 +127,18 @@ function UploadThumbnail({
           }}
         />
       ) : extension && kind !== "document" && kind !== "pdf" ? (
-        <span className={css.extension} dir="ltr">
-          <Icon icon={File} />
-          <span>{extension}</span>
-        </span>
+        <svg className={css.extension} viewBox="0 0 40 40">
+          <path d="M7 3.5H24L33 12.5V36.5H7Z M24 3.5V12.5H33" />
+          <text
+            x="20"
+            y="27"
+            textAnchor="middle"
+            textLength={extension.length > 3 ? 20 : undefined}
+            lengthAdjust="spacingAndGlyphs"
+          >
+            {extension}
+          </text>
+        </svg>
       ) : (
         <FileThumbnail
           fit="wide"
@@ -200,6 +208,7 @@ export function FileUploadRow(props: FileUploadRowProps) {
   const row = useRef<HTMLLIElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const removing = useRef(false);
+  const retrying = useRef(false);
   const active = phase === "queued" || phase === "sending";
   const error = phase === "refused" || phase === "failed";
   const reason = error ? message : statusLabel;
@@ -209,6 +218,11 @@ export function FileUploadRow(props: FileUploadRowProps) {
   const actionLabel = retry ? retryLabel : refreshLabel;
   const actionName = retry ? retryAriaLabel : refreshAriaLabel;
   const openRefused = phase === "refused" ? onOpenRefused : undefined;
+  useLayoutEffect(() => {
+    if (!active || !retrying.current) return;
+    retrying.current = false;
+    row.current?.focus({ preventScroll: true });
+  }, [active]);
   const thumbnail = (
     <UploadThumbnail name={name} kind={kind} previewSrc={previewSrc} />
   );
@@ -296,13 +310,18 @@ export function FileUploadRow(props: FileUploadRowProps) {
                     </DrawerDescription>
                   )
                 }
-                finalFocus={() => (removing.current ? null : trigger.current)}
+                finalFocus={() =>
+                  removing.current ? null : (trigger.current ?? row.current)
+                }
               >
                 {action && (
                   <PhoneSheetAction
                     variant="primary"
                     aria-label={actionName}
-                    onClick={action}
+                    onClick={() => {
+                      retrying.current = Boolean(retry);
+                      action();
+                    }}
                   >
                     {actionLabel}
                   </PhoneSheetAction>
@@ -327,6 +346,7 @@ export function FileUploadRow(props: FileUploadRowProps) {
             {action && (
               <Button
                 className={css.action}
+                data-upload-action=""
                 variant="secondary"
                 aria-label={actionName}
                 onClick={action}

@@ -38,26 +38,21 @@
 }
 
 .extension {
-  display: grid;
-  place-items: center;
-  position: relative;
+  display: block;
   background: var(--color-paper);
   color: var(--color-on-paper-muted);
-  font: var(--type-label-sm);
 }
 
-.extension svg {
-  position: absolute;
-  inset: var(--space-2xs);
-  inline-size: calc(100% - 2 * var(--space-2xs));
-  block-size: calc(100% - 2 * var(--space-2xs));
-  opacity: 0.5;
-  stroke-width: 1;
+.extension path {
+  fill: var(--color-surface-raised);
+  stroke: var(--color-outline-strong);
 }
 
-.extension > span {
-  z-index: 1;
-  margin-block-start: var(--space-2xs);
+.extension text {
+  direction: ltr;
+  fill: currentColor;
+  font-family: var(--font-instrument-sans);
+  font-size: 10px;
 }
 
 .sheet[data-side="bottom"] {

@@ -40,12 +40,14 @@ export function FileWarning({ file }: { file?: FileRecord }) {
 export function FileCard({
   file,
   phone,
+  showBack,
   onClose,
   onPrevious,
   onNext,
 }: {
   file: FileRecord;
   phone: boolean;
+  showBack?: boolean;
   onClose?: () => void;
   onPrevious?: () => void;
   onNext?: () => void;
@@ -109,6 +111,7 @@ export function FileCard({
       onPrevious={onPrevious}
       onNext={onNext}
       phone={phone}
+      showBack={showBack}
       onClose={onClose}
     />
   );

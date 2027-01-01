@@ -94,13 +94,13 @@ export function TaskBody({
     if (resultPreviewFile) setReturnedResultOpen(true);
   }
   const { kind } = view.scene;
-  const showFiles =
+  const filesInColumn =
     view.layout === "page" &&
     !view.phone &&
     !view.historyRequest &&
     !view.compareOpen &&
-    !isWaitingResultReview(view) &&
     hasTaskFiles(view);
+  const showFiles = filesInColumn && !isWaitingResultReview(view);
   const files = showFiles ? <TaskFilesSection view={view} /> : null;
   const revealedReturned =
     returnedResultOpen || view.version !== view.latestVersion;
@@ -123,7 +123,7 @@ export function TaskBody({
     }
     const useWideLayout =
       wide &&
-      !showFiles &&
+      !filesInColumn &&
       !view.phone &&
       !view.historyRequest &&
       !view.compareOpen;
@@ -150,7 +150,7 @@ export function TaskBody({
         {phoneFull && revealedReturned && !view.compareOpen && (
           <ReturnedAgentGuidance view={view} />
         )}
-        {wide && showFiles && strip}
+        {wide && filesInColumn && strip}
         <ResultPage
           view={view}
           wide={useWideLayout}

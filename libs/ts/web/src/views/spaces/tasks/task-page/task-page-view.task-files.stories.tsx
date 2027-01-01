@@ -104,6 +104,7 @@ export const FilesAwaitingReview: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const fold = await page.findByRole("button", { name: /^Files\b/u });
     await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(fold.closest("aside")).toBeNull();
   },
 };
 
@@ -124,12 +125,6 @@ export const PersonAddedFilePhone: Story = {
   args: { state: "files-person-added", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
-
-async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
-  const page = within(canvasElement.ownerDocument.body);
-  const tab = page.queryByRole("tab", { name: "Files" });
-  if (tab) await userEvent.click(tab);
-}
 
 async function openUploadFiles(canvasElement: HTMLElement) {
   const page = within(canvasElement.ownerDocument.body);
@@ -186,7 +181,6 @@ async function showFailureSheet({
 export const AddFileButtonState: Story = {
   name: "Add a file",
   args: { state: "working", adding: taskUploadAddOnly },
-  play: openFilesTab,
 };
 
 export const AddFileButtonStatePhone: Story = {
@@ -199,7 +193,6 @@ export const AddFileButtonStatePhone: Story = {
 export const AddFileEmpty: Story = {
   name: "Add a file · Empty",
   args: { state: "working", emptyFiles: true, adding: taskUploadAddOnly },
-  play: openFilesTab,
 };
 
 export const AddFileEmptyPhone: Story = {
@@ -217,7 +210,6 @@ export const AddFileEmptyPhone: Story = {
 export const AddFileSending: Story = {
   name: "Add a file · Sending",
   args: { state: "working", adding: taskUploadSending },
-  play: openFilesTab,
 };
 
 export const AddFileSendingPhone: Story = {
@@ -230,7 +222,6 @@ export const AddFileSendingPhone: Story = {
 export const AddFileRenamed: Story = {
   name: "Add a file · Renamed",
   args: { state: "working", adding: taskUploadRenamed },
-  play: openFilesTab,
 };
 
 export const AddFileRenamedPhone: Story = {
@@ -243,7 +234,6 @@ export const AddFileRenamedPhone: Story = {
 export const AddFileSecretRefusal: Story = {
   name: "Add a file · Secret refusal",
   args: { state: "working", adding: taskUploadSecretRefusal },
-  play: openFilesTab,
 };
 
 export const AddFileSecretRefusalPhone: Story = {
@@ -441,7 +431,7 @@ export const UploadActionsPhone: Story = {
   play: showFailureSheet,
 };
 
-function RemovableFiles({ phone }: { phone?: boolean }) {
+function InteractiveUploads({ phone }: { phone?: boolean }) {
   const [rows, setRows] = useState(taskUploadLayout.rows);
   return (
     <TaskStory
@@ -454,6 +444,13 @@ function RemovableFiles({ phone }: { phone?: boolean }) {
         onDismiss: (key) => {
           setRows((current) => current.filter((row) => row.key !== key));
         },
+        onRetry: (key) => {
+          setRows((current) =>
+            current.map((row) =>
+              row.key === key ? { ...row, phase: "queued" } : row,
+            ),
+          );
+        },
       }}
     />
   );
@@ -462,7 +459,7 @@ function RemovableFiles({ phone }: { phone?: boolean }) {
 export const RemoveUploadPhone: Story = {
   ...UploadActionsPhone,
   name: "Remove a failed upload on a phone",
-  render: ({ phone }) => <RemovableFiles phone={phone} />,
+  render: ({ phone }) => <InteractiveUploads phone={phone} />,
   play: async ({ canvasElement }) => {
     const page = await openUploadFiles(canvasElement);
     const failed = await page.findByRole("button", {
@@ -488,6 +485,25 @@ export const RemoveUploadPhone: Story = {
         }),
       ).toHaveFocus();
     });
+  },
+};
+
+export const RetryUploadPhone: Story = {
+  ...UploadActionsPhone,
+  name: "Retry a failed upload on a phone",
+  render: ({ phone }) => <InteractiveUploads phone={phone} />,
+  play: async ({ canvasElement }) => {
+    await showFailureSheet({ canvasElement });
+    const page = within(canvasElement.ownerDocument.body);
+    const retry = page.getByRole("button", {
+      name: /Send again, .*signed-catering-quote/u,
+    });
+    retry.focus();
+    await userEvent.keyboard("{Enter}");
+    const progress = await page.findByRole("progressbar", {
+      name: /Sending .*signed-catering-quote/u,
+    });
+    await waitFor(() => expect(progress.closest("li")).toHaveFocus());
   },
 };
 
@@ -544,6 +560,31 @@ export const FilesMixedPhone: Story = {
   name: "Files · Mixed file kinds on a phone",
   args: { state: "files-mixed", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FilesPreviewBackPhone: Story = {
+  ...FilesMixedPhone,
+  name: "Back from a file preview on a phone",
+  play: async ({ canvasElement }) => {
+    const page = await openUploadFiles(canvasElement);
+    const archive = await page.findByRole("button", {
+      name: "Launch artwork bundle",
+    });
+    await userEvent.click(archive);
+    const back = await page.findByRole("button", { name: "All files" });
+    await expect(
+      page.queryByRole("button", { name: "Back", exact: true }),
+    ).toBeNull();
+    await userEvent.click(back);
+    await waitFor(() => expect(archive).toHaveFocus());
+    await userEvent.keyboard("{Enter}");
+    await page.findByRole("heading", { name: "Launch artwork bundle" });
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(archive).toHaveFocus());
+    await expect(
+      page.getByRole("dialog", { name: "Files", exact: true }),
+    ).toBeVisible();
+  },
 };
 
 export const FilesNone: Story = {

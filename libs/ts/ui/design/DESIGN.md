@@ -1281,9 +1281,10 @@ here.
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
   When "Review" fills the bottom button, that file action is in the menu.
-- **Task file list.** Use one row form in For review or Requested,
-  Supporting, and Links. Each row starts with its cover; a draft uses a dashed
-  cover.
+- **Task file list.** Use one list with a thumbnail at the start of each
+  row and a dashed cover for drafts. Put uploads first in the order chosen,
+  then requested files, other files and links. Show more reveals the other
+  files past the first five.
 - **Link cards.** The linked document page and the stored file page without a
   preview share a 560px raised sheet centered on the sunken tray. A slim bar
   holds Back and More. Use the same edges for the source or kind, title,

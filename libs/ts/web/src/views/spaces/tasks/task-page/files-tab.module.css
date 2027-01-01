@@ -8,8 +8,13 @@
 }
 
 .fact,
+.warning,
 .newer {
   display: block;
+}
+
+.warning {
+  color: var(--color-warning);
 }
 
 .newer {
@@ -24,4 +29,10 @@
   max-inline-size: 100%;
   margin-block-start: var(--space-xs);
   white-space: normal;
+}
+
+.filesTab[data-phone] .more {
+  max-inline-size: calc(100% - 2 * var(--space-md));
+  margin-inline: var(--space-md);
+  margin-block-end: var(--space-md);
 }

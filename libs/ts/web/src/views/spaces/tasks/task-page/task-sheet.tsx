@@ -81,6 +81,8 @@ export function TaskFolds({
     loadedChapter ?? activityChapter ?? latestChapterNumber;
   const { registerEarlierVersions } = view;
   const showFiles = includeFiles && hasTaskFiles(view);
+  const fileCount = view.files.length + (view.adding?.rows.length ?? 0);
+  const filesLabel = t("web.tasks.taskPage.filesTab");
   const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
@@ -113,7 +115,7 @@ export function TaskFolds({
   if (view.historyRequest) return null;
 
   return (
-    <div className={css.folds}>
+    <div className={css.folds} data-task-files-fold={showFiles || undefined}>
       {subtaskCount > 0 && (
         <TaskFold
           label={
@@ -132,16 +134,26 @@ export function TaskFolds({
           size="touch"
           className={css.filesTrigger}
           data-show-task-files=""
-          trailingIcon={ChevronRight}
           onClick={onShowFiles}
         >
-          {t("web.tasks.taskPage.filesTab")}
+          <span className={css.filesTriggerContent}>
+            <span>
+              {fileCount > 0
+                ? t.rich("web.shell.fold.count", {
+                    count: fileCount,
+                    label: () => filesLabel,
+                    number: (chunks) => chunks,
+                  })
+                : filesLabel}
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </span>
         </Button>
       )}
       {showFiles && !onShowFiles && (
         <TaskFold
-          label={t("web.tasks.taskPage.filesTab")}
-          count={view.files.length + (view.adding?.rows.length ?? 0)}
+          label={filesLabel}
+          count={fileCount}
           open={effectiveFilesOpen}
           onOpenChange={(next) => {
             setFilesOpen(next);
