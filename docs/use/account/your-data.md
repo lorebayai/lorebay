@@ -37,8 +37,9 @@ belonged to any).
   account cannot be deleted yet. Choose **See details…** to resolve what blocks
   it—choose **Choose an owner** (for **First, give `<org>` a new owner**) or
   **Delete organization** (for **First, delete `<org>`**)—then try again.
-- **No Delete button in the Account row:** Your server manages accounts in a
-  users file. Ask your server operator to remove your account there.
+- **Your account comes from this server's users file, so it can't be deleted
+  here.** (under **See details…**): Ask your server operator to remove your
+  account from the users file.
 - **Type your email first** or **Type your username first** (button disabled):
   Type the exact email address or username shown above the field to enable the
   confirm button.
