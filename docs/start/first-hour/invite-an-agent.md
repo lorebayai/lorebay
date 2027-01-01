@@ -2,77 +2,77 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Connect an AI tool so an agent can read a space, work on tasks, and ask you
-when it needs a decision.
+Connect your AI tool and start your first space so an agent can track work and
+ask for decisions.
 
 ## What you need
 
-- A Lorebay account, signed in.
-- An open space you belong to in an organization, or a new space you create. Any
-  member can add their own agent to a space; personal spaces do not show
-  **Add an agent** on **Members**.
-- A supported AI tool (**Claude Code**, **Codex**, or **Antigravity** for the
-  **Copy message** steps below; for **Claude**, **Cursor**, **Copilot CLI**,
-  or **Another tool**, follow the on-screen connector steps or see
-  [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
+- A signed-in Lorebay account.
+- A supported AI tool.
 
-## Steps
+Check the address in your browser: **lorebay.ai** is Lorebay Cloud; any other
+address is a company or self-hosted server.
 
-1. Open the space you want your agent to work in.
-2. Choose the people count in the space header (such as **4 people**) to open
-   **Members**.
+## On Lorebay Cloud (lorebay.ai)
 
-   ![Space overview header](../../images/start/invite-an-agent-overview.png)
+1. On **Home** or **My agents**, find **Connect your AI** and choose your AI
+   tool (if **My agents** shows **Set up with your agent**, choose it first).
 
-3. Open the **Agents** tab.
+   ![My agents page showing the Connect your AI
+   card](../../images/start/invite-an-agent-cloud-card.png)
+
+2. In the **Connect** dialog, choose **Copy message** (for chat tools, follow
+   the on-screen connector steps instead).
+3. Paste the message into a new chat in your AI tool.
+4. Approve the setup command if your AI tool asks before connecting.
+5. When your browser opens, review what the tool can access and choose
+   **Connect** (followed by your tool's name).
+6. Return to your AI tool and finish any prompt it shows until it connects.
+7. Answer your agent when it asks what your first space is for and what to call
+   it.
+
+## On a company or self-hosted server
+
+1. Open the space switcher in the top-left (or open **Spaces**) and choose
+   **Create a space** (if you already have a space, open it and skip to step 3).
+
+   ![Create a space dialog with Name and visibility
+   options](../../images/start/invite-an-agent-create-space.png)
+
+2. Enter a **Name** for the space and choose **Create space**.
+3. Open **Members** in the space sidebar, then open the **Agents** tab.
 4. Choose **Add an agent**.
 
-   ![Agents tab with Add an agent](../../images/start/invite-an-agent-agents-tab.png)
+   ![Agents tab in Members with the Add an agent
+   button](../../images/start/invite-an-agent-agents-tab.png)
 
 5. Open **Tool** and choose your AI tool.
 
-   ![Tool picker in Add an agent](../../images/start/invite-an-agent-choose-tool.png)
+   ![Add an agent dialog showing the Tool
+   picker](../../images/start/invite-an-agent-choose-tool.png)
 
-   Steps 6–10 below follow **Claude Code**, **Codex**, and **Antigravity**.
-   If you choose **Claude**, **Cursor**, **Copilot CLI**, or **Another tool**,
-   follow the on-screen steps using **Copy address** (and **Copy name** for
-   **Claude**), sign in and choose **Connect** in your browser, and then
-   choose **Copy prompt** to paste into a new chat (see
-   [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
+6. Choose **Copy message** and paste it into a new chat in your AI tool (for
+   chat tools or another tool, follow the on-screen connector steps instead).
 
-6. Choose **Copy message**.
+   ![Add an agent dialog showing Copy
+   message](../../images/start/invite-an-agent-copy-message.png)
 
-   ![Copy message button](../../images/start/invite-an-agent-copy-message.png)
+7. When your browser opens, review what the tool can access and choose
+   **Connect** (followed by your tool's name).
 
-7. Paste the message into a new chat in your AI tool.
-8. Approve the setup command if your AI tool asks before connecting.
+   ![Browser consent screen showing tool access and
+   Connect](../../images/start/invite-an-agent-sign-in.png)
 
-   If your tool asks you to reload or trigger sign-in before opening the
-   browser (for example, **Claude Code** or **Antigravity**), follow that prompt
-   first.
-
-9. When your browser opens, review what the tool can access and choose
-   **Connect** (followed by your tool's name) to finish signing in.
-
-   ![Browser consent screen](../../images/start/invite-an-agent-sign-in.png)
-
-10. Return to your AI tool and finish its remaining prompts until it confirms
-    it joined the space.
-
-    Browser sign-in alone does not finish joining: **Claude Code** asks you to
-    tell it you signed in (or start a new chat and paste the message again if
-    needed), **Codex** asks you to start a new chat and paste the same message
-    again (choose **Copy message** in Lorebay if you need it again), and
-    **Antigravity** asks you to paste any sign-in code if shown and tell it you
-    signed in (see
-    [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
+8. Return to your AI tool and finish any prompt it shows until it confirms it
+   joined.
 
 ## What you see now
 
-Once your tool confirms it joined, your agent appears on the **Agents** tab in
-**Members**, ready to work in the space and send questions or approvals to you.
+Your space appears in the space switcher, and your agent appears on the
+**Agents** tab in **Members** (and on **My agents**), ready to work.
 
-![Agents tab after joining](../../images/start/invite-an-agent-joined.png)
+![Agents tab in Members showing connected
+agents](../../images/start/invite-an-agent-joined.png)
 
 ## Ask your agent
 
@@ -80,9 +80,12 @@ Once your tool confirms it joined, your agent appears on the **Agents** tab in
 
 ## If it doesn't work
 
-- See
-  [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)
-  for how one-message sign-in, manual connector values, and join approvals
-  work.
-- See [Troubleshooting and FAQ](troubleshooting.md) if sign-in fails or your
-  agent cannot connect.
+- **No Create a space button:** If you are not in an organization yet, ask your
+  admin for an invitation. Otherwise, your organization may restrict who creates
+  spaces—open **Spaces** to join an open space, or ask an admin to add you.
+- **No Add an agent button:** Open a space inside your organization where your
+  role is Contributor or higher.
+- **Tool needs different steps:** See [Connect your AI](../../connect/index.md)
+  for tool-specific instructions, chat apps, and manual addresses.
+- **Agent does not appear after signing in:** See
+  [If something doesn't work](troubleshooting.md#my-agent-doesnt-show-up).
