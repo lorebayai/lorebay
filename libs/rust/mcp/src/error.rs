@@ -406,6 +406,9 @@ impl From<AgentFileError> for ToolError {
                 error @ SpaceAccessError::Held { .. },
             )) => Self::from_space_access(&error),
             AgentFileError::InProgress => IdempotencyError::InProgress.into(),
+            AgentFileError::InvalidCapture { .. } => {
+                Self::validation_field("capture", "invalid", &error.to_string())
+            }
             AgentFileError::InvalidCursor => Self::invalid_cursor(),
             AgentFileError::Text { field, error } => Self::agent_file_text(field, error),
             AgentFileError::PartChanged { received }

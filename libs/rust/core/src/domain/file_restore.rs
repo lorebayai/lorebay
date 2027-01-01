@@ -290,7 +290,7 @@ async fn authorized_file(
     if caller.is_agent() || !CHANGE_ROLES.contains(&space.role) {
         return Err(restore_role_refusal(handle.transaction(), caller, &space.space).await?);
     }
-    if parent.task_id.is_none() || parent.link_address.is_some() {
+    if parent.task_id.is_none() || parent.link_address.is_some() || parent.capture {
         return Err(AgentFileError::NotTaskFile);
     }
     Ok(parent)
@@ -450,6 +450,9 @@ async fn lock_restore_target(
         Some(LockType::Update),
     )
     .await?;
+    if parent.capture {
+        return Err(AgentFileError::NotTaskFile);
+    }
     let number = source.version_number.ok_or(StorageError::Corrupt)?;
     let current = restore_source(tx, &parent, number).await?;
     if current.id != source.id {
