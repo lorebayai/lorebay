@@ -8,9 +8,9 @@
 
 .title {
   margin: 0 0 var(--space-lg);
-  font: 600 2.75rem/1.08 var(--font-fraunces);
-  letter-spacing: -0.025em;
-  font-variation-settings: var(--type-display-lg-variation);
+  font: var(--type-manual-home-title-phone);
+  letter-spacing: var(--type-manual-home-title-phone-tracking);
+  font-variation-settings: var(--type-manual-home-title-phone-variation);
   color: var(--color-on-surface);
   overflow-wrap: break-word;
   text-wrap: balance;
@@ -184,7 +184,9 @@
 
   .title {
     margin-bottom: var(--space-xl);
-    font: 600 3.375rem/1.08 var(--font-fraunces);
+    font: var(--type-manual-home-title);
+    letter-spacing: var(--type-manual-home-title-tracking);
+    font-variation-settings: var(--type-manual-home-title-variation);
   }
 
   .searchWrap {

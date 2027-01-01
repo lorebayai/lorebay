@@ -85,6 +85,7 @@
   background: var(--color-primary);
   color: var(--color-on-primary);
   font: var(--type-label-button-touch);
+  text-align: center;
   text-decoration: none;
   transition:
     background-color var(--duration-button-hover) var(--easing-button-hover),
@@ -114,7 +115,7 @@
 
 .stepLink {
   display: inline-block;
-  font: 400 1.125rem/1.4 var(--font-instrument-sans);
+  font: var(--type-manual-step-link);
   color: var(--color-on-surface);
   text-decoration: underline;
   text-decoration-thickness: var(--space-border);
@@ -171,7 +172,7 @@
 }
 
 .plainLinkFirst {
-  font: 400 1.25rem/1.45 var(--font-instrument-sans);
+  font: var(--type-manual-group-link-first);
 }
 
 .plainLink:focus-visible {

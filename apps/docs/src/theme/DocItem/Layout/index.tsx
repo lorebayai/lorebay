@@ -11,6 +11,7 @@ import ContentVisibility from "@theme/ContentVisibility";
 import ManualHome from "../../../components/ManualHome";
 import ManualPartIndex from "../../../components/ManualPartIndex";
 import { PART_INDEX_DOC_IDS } from "../../../manual-data";
+import styles from "./styles.module.css";
 
 export default function DocItemLayout(props: Props): ReactNode {
   const { metadata } = useDoc();
@@ -42,17 +43,15 @@ export default function DocItemLayout(props: Props): ReactNode {
   }
 
   return (
-    <div className="row">
-      <div className="col">
-        <ContentVisibility metadata={metadata} />
-        <DocVersionBanner />
-        <article>
-          <DocVersionBadge />
-          <DocItemContent>{props.children}</DocItemContent>
-          <DocItemFooter />
-        </article>
-        <DocItemPaginator />
-      </div>
+    <div className={styles.readingPage}>
+      <ContentVisibility metadata={metadata} />
+      <DocVersionBanner />
+      <article>
+        <DocVersionBadge />
+        <DocItemContent>{props.children}</DocItemContent>
+        <DocItemFooter />
+      </article>
+      <DocItemPaginator />
     </div>
   );
 }

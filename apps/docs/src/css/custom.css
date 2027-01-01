@@ -355,16 +355,6 @@ body {
   padding-inline-start: var(--space-xs);
 }
 
-.breadcrumbs__link {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.breadcrumbs__item--active .breadcrumbs__link {
-  background: var(--color-surface-sunken);
-  color: var(--color-on-surface);
-}
-
 .pagination-nav__link {
   background: var(--color-surface-raised);
   border-color: var(--color-outline-subtle);
