@@ -13,6 +13,7 @@ from server.common import (
     LETSENCRYPT_DIR,
     TLS_DIR,
     compose_command,
+    print_setup_link,
     require_done_state,
     verify_https,
 )
@@ -35,6 +36,7 @@ def run_restart(_args):
         return check.returncode
     run(*cmd, "up", "-d", "--wait", "--force-recreate")
     verify_https(state["address"])
+    print_setup_link(state)
     return 0
 
 

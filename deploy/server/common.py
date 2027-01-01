@@ -7,7 +7,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from helpers import atomic_write, fail, leaf_der
+from helpers import atomic_write, fail, leaf_der, output
 
 ROOT_DIR = Path("/srv/lorebay")
 STATE_FILE = ROOT_DIR / "state"
@@ -107,3 +107,10 @@ def verify_https(address, timeout=60):
             last_error = str(error)
         time.sleep(0.2)
     fail(f"Lorebay did not answer over HTTPS at https://{address}/readyz: {last_error}")
+
+
+def print_setup_link(state):
+    logs = output(*compose_command(state), "logs", "--no-color", "--no-log-prefix", "lorebayd")
+    matches = [line.strip() for line in logs.splitlines() if line.startswith("Setup link for Server admin ")]
+    if matches:
+        print(matches[-1], flush=True)

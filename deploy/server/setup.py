@@ -27,7 +27,6 @@ from helpers import (
     fail,
     fetch_release_files,
     lock,
-    output,
     run,
 )
 
@@ -47,6 +46,7 @@ from server.common import (
     TLS_DIR,
     compose_command,
     load_state,
+    print_setup_link,
     save_state,
     verify_https,
     zipapp_path,
@@ -395,13 +395,6 @@ def _install_self(tls_mode):
         run("systemctl", "enable", "--now", "lorebay-server-renew.timer")
 
 
-def _print_setup_link(state):
-    logs = output(*compose_command(state), "logs", "--no-color", "--no-log-prefix", "lorebayd")
-    matches = [line.strip() for line in logs.splitlines() if line.startswith("Setup link for Server admin ")]
-    if matches:
-        print(matches[-1], flush=True)
-
-
 def run_setup(args):
     try:
         with lock(LOCK_FILE):
@@ -497,7 +490,7 @@ def _run_setup_locked(args):
     print("Starting Lorebay...", flush=True)
     run(*compose_command(new_state), "up", "-d", "--wait")
     verify_https(address)
-    _print_setup_link(new_state)
+    print_setup_link(new_state)
     new_state["status"] = "done"
     save_state(new_state)
     print(f"Lorebay is running at https://{address}", flush=True)
