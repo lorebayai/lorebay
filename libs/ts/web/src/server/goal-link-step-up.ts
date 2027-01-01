@@ -271,7 +271,7 @@ export async function readGoalLinkStepUp(
         goal.state === "active" &&
         !preview &&
         goal.checks.some(
-          ({ state }) => state === "failed" || state === "unchecked",
+          ({ state }) => state === "failed" || state === "not_checked",
         ),
       credits,
       claimants,

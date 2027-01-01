@@ -681,6 +681,13 @@ test("web/spaces/goals: Owner answers Not yet at the goal short link", async ({
   const tab = session.page;
   const goal = await passed("Ship the revised price page");
   await tab.goto(goal.short_link);
+  const stale = await tab.context().newPage();
+  await stale.goto(goal.short_link);
+  const staleConfirm = stale.getByRole("button", {
+    name: "Confirm",
+    exact: true,
+  });
+  await expect(staleConfirm).toBeVisible();
   await tab.getByRole("button", { name: "Not yet", exact: true }).click();
   const reason = "The annual price still needs correction.";
   await tab.getByRole("textbox", { name: "What is missing?" }).fill(reason);
@@ -690,6 +697,14 @@ test("web/spaces/goals: Owner answers Not yet at the goal short link", async ({
   ).toBeVisible();
   await expect(tab.getByText("Then asks you again")).toBeVisible();
   await expect(tab).toHaveURL(goal.short_link);
+  await staleConfirm.click();
+  await expect(
+    stale.getByRole("heading", { name: reason, exact: false }),
+  ).toBeVisible();
+  await expect(stale.getByRole("link", { name: "See goal" })).toBeVisible();
+  await expect(stale.getByRole("main").getByRole("alert")).toHaveCount(0);
+  await expect(stale).toHaveURL(goal.short_link);
+  await stale.close();
   expect(await show(goal.id)).toMatchObject({
     state: "active",
     confirmation: { not_yet: { reason } },
@@ -826,33 +841,52 @@ test("web/spaces/goals: A changed check closes the decision on its short link", 
     connect,
   });
   if (!ctx) return;
-  const goal = await ctx.passed("Publish the revised support hours");
   const tab = ctx.session.page;
-  await tab.goto(goal.short_link);
-  const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
-  await expect(confirm).toBeVisible();
-  cliRecord(
-    await ctx.session.cli.run(
-      "goal",
-      "check",
-      goal.key,
-      "C-1",
-      "--fail",
-      "--wording-version",
-      "1",
-      "--note",
-      "The published hours are out of date.",
-      ...ctx.inSpace,
-    ),
-  );
-  await confirm.click();
-  await expect(
-    tab.getByRole("heading", { name: goal.title, exact: true }),
-  ).toBeVisible();
-  await expect(tab.getByText("A check no longer passes.")).toBeFocused();
-  await expect(tab.getByRole("link", { name: "See goal" })).toBeVisible();
-  await expect(tab.locator("main")).not.toContainText(goal.key);
-  await expect(tab.locator("main")).not.toContainText("C-1");
-  await expect(tab).toHaveURL(goal.short_link);
-  expect((await ctx.show(goal.id)).state).toBe("active");
+  const cases = [
+    {
+      title: "Publish the revised support hours",
+      change: (key: string) => [
+        "goal",
+        "check",
+        key,
+        "C-1",
+        "--fail",
+        "--wording-version",
+        "1",
+        "--note",
+        "The published hours are out of date.",
+      ],
+    },
+    {
+      title: "Publish the holiday support hours",
+      change: (key: string) => [
+        "goal",
+        "change",
+        key,
+        "--edit-check",
+        "C-1",
+        "--wording",
+        "The holiday hours are published and verified.",
+      ],
+    },
+  ];
+  for (const { title, change } of cases) {
+    await test.step(title, async () => {
+      const goal = await ctx.passed(title);
+      await tab.goto(goal.short_link);
+      const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
+      await expect(confirm).toBeVisible();
+      cliRecord(await ctx.session.cli.run(...change(goal.key), ...ctx.inSpace));
+      await confirm.click();
+      await expect(
+        tab.getByRole("heading", { name: goal.title, exact: true }),
+      ).toBeVisible();
+      await expect(tab.getByText("A check no longer passes.")).toBeFocused();
+      await expect(tab.getByRole("link", { name: "See goal" })).toBeVisible();
+      await expect(tab.locator("main")).not.toContainText(goal.key);
+      await expect(tab.locator("main")).not.toContainText("C-1");
+      await expect(tab).toHaveURL(goal.short_link);
+      expect((await ctx.show(goal.id)).state).toBe("active");
+    });
+  }
 });

@@ -199,6 +199,8 @@ async function changedOutcome(
     const page = await rereadAfterChange(token, shown, goalLink);
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
+    if (goalLink && page.kind === "goal" && !page.preview)
+      return { kind: "changed", page };
     return goalChanged || error.status === 409
       ? { kind: "changed", page, ...changedRefusal }
       : { kind: "changed", page };
