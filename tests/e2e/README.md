@@ -83,7 +83,8 @@ moon run tests/e2e:docs-shots
 | --- | --- | --- |
 | `LOREBAY_DOCS_STORYBOOK` | `libs/ts/web/storybook-static` | Built Storybook folder for `docs-shots` (relative paths resolve from the repo root). |
 | `LOREBAY_E2E_PORT` | `27180` | The first of twelve consecutive loopback ports, up to 65524 (four each for the shared, own-org, and database-accounts servers) |
-| `LOREBAY_E2E_ACHIEVEMENT_REQUESTS` | server default | Set to `false` to run the goal short-link confirmation journey with Achievement requests disabled and per-action sign-in proof. |
+| `LOREBAY_E2E_ACHIEVEMENT_REQUESTS` | server default | Set to `false` for goal short-link decisions. |
+| `LOREBAY_E2E_SIGN_IN_FRESH_FOR` | server default | Set to `0s` with Achievement requests disabled to exercise per-action password proof in the goal short-link journeys. |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 | `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
 | `LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL` | none | A third empty database on `DATABASE_URL`'s server, for an isolated database-accounts server. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
@@ -95,7 +96,5 @@ moon run tests/e2e:docs-shots
   only by its key.
 - `spawnWithBrowser` captures the URL opened by the CLI through `BROWSER`,
   which requires Linux (`webbrowser` ignores `BROWSER` on macOS).
-
-## Docs
 
 [E2E tests](../../playbook/topics/testing.md#e2e-tests)

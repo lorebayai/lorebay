@@ -398,8 +398,8 @@ function serverConfig(
         ? { hash_key: hashKey, sign_up: "invite_only" }
         : { hash_key: hashKey },
     sign_in: {
-      ...(process.env.LOREBAY_E2E_ACHIEVEMENT_REQUESTS === "false" && {
-        fresh_for: "0s",
+      ...(process.env.LOREBAY_E2E_SIGN_IN_FRESH_FOR && {
+        fresh_for: process.env.LOREBAY_E2E_SIGN_IN_FRESH_FOR,
       }),
       advanced: {
         // Every journey signs its people in from one address.

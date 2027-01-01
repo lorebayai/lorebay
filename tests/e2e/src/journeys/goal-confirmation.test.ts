@@ -604,13 +604,12 @@ test("core/spaces/goals: Approve a proposed goal directly on its step-up link", 
   expect((await show(proposed.key)).state).toBe("active");
 });
 
-test("web/spaces/goals: Owner answers at the goal short link", async ({
+test("web/spaces/goals: Owner confirms independent passes at the goal short link", async ({
   target,
   discovery,
   page,
   signIn,
   connect,
-  openContext,
 }) => {
   const ctx = await setupGoalSpace({
     target,
@@ -620,8 +619,7 @@ test("web/spaces/goals: Owner answers at the goal short link", async ({
     connect,
   });
   if (!ctx) return;
-  const { org, person, session, agent, passed, show } = ctx;
-  const web = org.web ?? discovery.bases.web;
+  const { session, agent, passed, show } = ctx;
   const tab = session.page;
   const goal = await passed("Open the support desk");
   if (
@@ -633,29 +631,52 @@ test("web/spaces/goals: Owner answers at the goal short link", async ({
       (url) => url.pathname !== new URL(goal.short_link).pathname,
     );
     await expect(
-      tab.getByRole("heading", { name: /^Is .* reached\?$/u }),
-    ).toHaveCount(0);
+      tab.getByRole("heading", { name: goal.title, exact: true }),
+    ).toBeVisible();
     return;
   }
   const arrivals = toolRecord<{ items: { words: string }[] }>(
     await agent.call("list_arrivals"),
   );
-  expect(arrivals.items.map(({ words }) => words).join("\n")).toContain(
-    `The check of ${goal.key} passes independently.`,
-  );
   expect(
-    arrivals.items.some(({ words }) => words.includes(goal.short_link)),
+    arrivals.items.some(
+      ({ words }) =>
+        words.includes(goal.short_link) &&
+        words.includes(`The check of ${goal.key} passes independently.`),
+    ),
   ).toBe(true);
-  const confirm = (view: Page) =>
-    view.getByRole("button", { name: "Confirm", exact: true });
   await tab.goto(goal.short_link);
-  await confirm(tab).click();
+  await tab.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(tab.getByText("You confirmed it")).toBeVisible();
+  await expect(tab.getByText("Led this goal")).toBeVisible();
   await expect(tab).toHaveURL(goal.short_link);
   expect((await show(goal.id)).state).toBe("achieved");
+});
 
-  const later = await passed("Ship the revised price page");
-  await tab.goto(later.short_link);
+test("web/spaces/goals: Owner answers Not yet at the goal short link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (
+    test.needs("surface.achievement_requests") ||
+    !test.needs("surface.step_up")
+  )
+    return;
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { session, passed, show } = ctx;
+  const tab = session.page;
+  const goal = await passed("Ship the revised price page");
+  await tab.goto(goal.short_link);
   await tab.getByRole("button", { name: "Not yet", exact: true }).click();
   const reason = "The annual price still needs correction.";
   await tab.getByRole("textbox", { name: "What is missing?" }).fill(reason);
@@ -663,23 +684,90 @@ test("web/spaces/goals: Owner answers at the goal short link", async ({
   await expect(
     tab.getByRole("heading", { name: reason, exact: false }),
   ).toBeVisible();
-  await expect(tab).toHaveURL(later.short_link);
-  expect(await show(later.id)).toMatchObject({
+  await expect(tab.getByText("Then asks you again")).toBeVisible();
+  await expect(tab).toHaveURL(goal.short_link);
+  expect(await show(goal.id)).toMatchObject({
     state: "active",
     confirmation: { not_yet: { reason } },
   });
+});
 
-  const claimed = await claimedGoal(session, agent, ctx.inSpace);
+test("web/spaces/goals: Password sign-in carries proof to the goal short link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+  openContext,
+}) => {
+  if (
+    test.needs("surface.achievement_requests") ||
+    !test.needs("surface.step_up")
+  )
+    return;
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { org, person, session, agent, inSpace, show } = ctx;
+  const goal = await claimedGoal(session, agent, inSpace);
   const browser = await openContext();
-  const signedOut = await browser.newPage();
-  const signInPage = new SignInPage(signedOut, web);
-  await signInPage.expectRedirectFrom(new URL(claimed.short_link));
+  const tab = await browser.newPage();
+  const signInPage = new SignInPage(tab, org.web ?? discovery.bases.web);
+  await signInPage.expectRedirectFrom(new URL(goal.short_link));
   await signInPage.submit(loginOf(person), person.password);
-  await signedOut.getByRole("button", { name: "Yes, ready" }).click();
-  await confirm(signedOut).click();
-  await expect(signedOut.getByText("You confirmed it")).toBeVisible();
-  await expect(signedOut).toHaveURL(claimed.short_link);
-  expect((await show(claimed.id)).state).toBe("achieved");
+  await tab.getByRole("button", { name: "Yes, ready" }).click();
+  await tab.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(tab.getByText("You confirmed it")).toBeVisible();
+  await expect(tab).toHaveURL(goal.short_link);
+  expect((await show(goal.id)).state).toBe("achieved");
+});
+
+test("web/spaces/goals: Owner retries a password at the goal short link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (
+    test.needs("surface.achievement_requests") ||
+    !test.needs("surface.step_up") ||
+    process.env.LOREBAY_E2E_SIGN_IN_FRESH_FOR !== "0s"
+  )
+    return;
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { person, session, agent, inSpace, show } = ctx;
+  const goal = await claimedGoal(session, agent, inSpace);
+  const tab = session.page;
+  await tab.goto(goal.short_link);
+  await tab.getByRole("button", { name: "Yes, ready" }).click();
+  const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
+  await confirm.click();
+  const password = tab.getByLabel("Your password", { exact: true });
+  await password.fill(`${person.password}x`);
+  await confirm.click();
+  await expect(password).toHaveAccessibleDescription(
+    /password doesn't match/iu,
+  );
+  await expect(tab).toHaveURL(goal.short_link);
+  expect((await show(goal.id)).state).toBe("active");
+  await password.fill(person.password);
+  await confirm.click();
+  await expect(tab.getByText("You confirmed it")).toBeVisible();
+  await expect(tab).toHaveURL(goal.short_link);
+  expect((await show(goal.id)).state).toBe("achieved");
 });
 
 test("web/spaces/goals: Goal short links leave decisions to the owner of a waiting goal", async ({
