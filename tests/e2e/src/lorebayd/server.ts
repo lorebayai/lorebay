@@ -383,9 +383,7 @@ function serverConfig(
     bases: options.previewBase
       ? { web: options.at.web, previews: options.previewBase }
       : { web: options.at.web },
-    ...(options.previewBase && {
-      previews: { grant_key: grantKey },
-    }),
+    previews: { grant_key: grantKey },
     org,
     audit: true,
     telemetry: { log_format: "json" },

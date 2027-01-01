@@ -82,10 +82,6 @@
   justify-content: center;
 }
 
-[dir="rtl"] .pagerChevron {
-  scale: -1 1;
-}
-
 @container page-image-preview (width <= 720px) {
   .pageLayout {
     grid-template-columns: minmax(0, 1fr);

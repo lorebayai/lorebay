@@ -59,7 +59,7 @@ function safeLink(input?: string, email = false) {
 function spanContent({ text, marks, token, href }: Span, showHidden: boolean) {
   const hidden = marks.includes("hidden");
   if (hidden && !showHidden) return null;
-  let content: ReactNode = text;
+  let content: ReactNode = hidden ? sourceCharacters(text) : text;
   if (marks.includes("code")) content = <code>{content}</code>;
   if (marks.includes("strong")) content = <strong>{content}</strong>;
   if (marks.includes("emphasis")) content = <em>{content}</em>;
@@ -131,7 +131,10 @@ function MarkdownBlock({
         </pre>
       );
     case "html_as_text":
-      return <pre>{content}</pre>;
+      return showHidden ||
+        block.spans.some(({ marks }) => !marks.includes("hidden")) ? (
+        <pre>{content}</pre>
+      ) : null;
     case "rule":
       return <hr />;
     case "table": {

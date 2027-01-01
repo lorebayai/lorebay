@@ -147,7 +147,7 @@ export function PageImagePreview({
                   icon={ChevronLeft}
                   label={t("ui.files.documentPreview.previousPage")}
                 >
-                  <Icon className={styles.pagerChevron} icon={ChevronLeft} />
+                  <Icon icon={ChevronLeft} />
                 </IconButton>
               }
             />
@@ -167,7 +167,7 @@ export function PageImagePreview({
                   icon={ChevronRight}
                   label={t("ui.files.documentPreview.nextPage")}
                 >
-                  <Icon className={styles.pagerChevron} icon={ChevronRight} />
+                  <Icon icon={ChevronRight} />
                 </IconButton>
               }
             />

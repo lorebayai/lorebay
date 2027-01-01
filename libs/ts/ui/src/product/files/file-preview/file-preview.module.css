@@ -868,11 +868,11 @@
 }
 
 .naturalFrame {
-  container-type: inline-size;
   background: transparent;
 }
 
 .naturalFrame .imageView {
+  container-type: inline-size;
   padding-block-start: var(--file-preview-image-inset-height);
 }
 
