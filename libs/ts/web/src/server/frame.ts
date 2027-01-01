@@ -144,7 +144,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     profileAvailable ||
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
-  const [profile, appearance, frameCounts, spaces] = await Promise.all([
+  const [profile, appearance, frameCounts, spaces, logo] = await Promise.all([
     profileAvailable ? readProfile().catch(onRefusal) : undefined,
     appearanceAvailable
       ? readAppearance().catch((error: unknown) => {
@@ -154,6 +154,12 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       : undefined,
     readFrameCounts(namespace.slug, availability).catch(onRefusal),
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
+    Promise.resolve()
+      .then(() => host.namespaceLogo?.(namespace.id))
+      .catch((error: unknown) => {
+        endSessionOnRefusal(error, address);
+        return undefined;
+      }),
   ]);
   const singleKeyShortcuts = appearance?.single_key_shortcuts ?? false;
   const rootAppearance =
@@ -201,6 +207,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       name: namespace.name,
       person: namespace.person_name,
       initial: initials(namespace.person_name ?? namespace.name, 1),
+      logo: logo ?? undefined,
       href: webAddress(
         host.bases,
         routePath("namespace", { namespace: namespace.slug }),

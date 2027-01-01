@@ -993,6 +993,7 @@ export function ProfileView(props: ProfileViewProps) {
                 accountId: photo.account.id,
                 name: photo.account.name,
                 photo: photo.account.photo,
+                maxSize: photo.photoMaxSize,
                 compact: photoLayout?.compact ?? false,
                 save:
                   photo.state === "offline-cached"

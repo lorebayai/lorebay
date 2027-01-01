@@ -1,5 +1,6 @@
 export {
   FileInput,
+  defaultImageMaxSize,
   type FileInputErrors,
   type FileInputImage,
   type FileInputLogoLabels,
