@@ -6,6 +6,10 @@ export interface ManualLink {
   to: string;
 }
 
+export interface ManualTopicLink extends ManualLink {
+  column: 1 | 2 | 3;
+}
+
 export type PartConfig =
   | {
       kind: "steps";
@@ -39,29 +43,51 @@ export const HOME_PRIMARY_LINKS: readonly ManualLink[] = [
   },
 ];
 
-// TODO(#2741): Add Spaces, Goals, Tasks, and Inbox once those pages land.
+// TODO(#2741): Add Inbox once its page lands.
 // TODO(#2742): Add Your account once its page lands.
 // TODO(#2744): Add Your plan once its page lands.
-export const HOME_TOPICS: readonly ManualLink[] = [
+export const HOME_TOPICS: readonly ManualTopicLink[] = [
+  {
+    labelId: "manual.home.topic.spaces",
+    defaultLabel: "Spaces",
+    to: "/use/work/spaces",
+    column: 1,
+  },
   {
     labelId: "manual.home.topic.knowledge",
     defaultLabel: "Knowledge",
     to: "/use/work/knowledge",
+    column: 2,
+  },
+  {
+    labelId: "manual.home.topic.goals",
+    defaultLabel: "Goals",
+    to: "/use/work/goals",
+    column: 1,
   },
   {
     labelId: "manual.home.topic.files",
     defaultLabel: "Files",
     to: "/use/work/files",
+    column: 2,
+  },
+  {
+    labelId: "manual.home.topic.tasks",
+    defaultLabel: "Tasks",
+    to: "/use/work/tasks",
+    column: 1,
   },
   {
     labelId: "manual.home.topic.server",
     defaultLabel: "Run your own server",
     to: "/server",
+    column: 3,
   },
   {
     labelId: "manual.home.topic.developers",
     defaultLabel: "For developers",
     to: "/reference",
+    column: 3,
   },
 ];
 

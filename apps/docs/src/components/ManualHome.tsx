@@ -55,7 +55,11 @@ export default function ManualHome(): ReactNode {
         </h2>
         <ul className={styles.topicsGrid}>
           {HOME_TOPICS.map((topic) => (
-            <li key={topic.to} className={styles.topicItem}>
+            <li
+              key={topic.to}
+              className={styles.topicItem}
+              data-col={topic.column}
+            >
               <Link to={topic.to} className={styles.topicLink}>
                 {translate({ id: topic.labelId, message: topic.defaultLabel })}
               </Link>

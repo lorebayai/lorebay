@@ -50,7 +50,7 @@ html:root[data-theme="dark"] {
   --ifm-navbar-link-hover-color: var(--color-primary);
   --ifm-navbar-shadow: none;
   --ifm-navbar-padding-horizontal: var(--space-md);
-  --ifm-navbar-height: 3.75rem;
+  --ifm-navbar-height: 3.5rem;
   --ifm-menu-color: var(--color-on-surface-muted);
   --ifm-menu-color-active: var(--color-on-surface);
   --ifm-menu-color-background-active: var(--color-surface-raised);
@@ -159,6 +159,11 @@ body {
 }
 
 @media (min-width: 997px) {
+  :root,
+  html:root[data-theme="dark"] {
+    --ifm-navbar-height: 4rem;
+  }
+
   .navbar {
     padding-inline: var(--space-lg);
   }
@@ -291,7 +296,8 @@ body {
 }
 
 .theme-doc-sidebar-menu.menu__list {
-  padding: var(--space-md) var(--space-sm);
+  padding: calc(var(--space-xl) + var(--space-xs)) var(--space-sm)
+    var(--space-md);
 }
 
 .theme-doc-sidebar-item-link-level-1:first-child > .menu__link {
@@ -300,6 +306,11 @@ body {
 }
 
 .theme-doc-sidebar-item-category-level-1 {
+  margin-top: var(--space-3xs);
+}
+
+.theme-doc-sidebar-item-link-level-1:first-child
+  + .theme-doc-sidebar-item-category-level-1 {
   margin-top: var(--space-md);
 }
 
@@ -519,6 +530,8 @@ body {
 html.docs-doc-id-index .container {
   max-width: 100%;
   padding-inline: 0;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
 }
 
 html.docs-doc-id-index main {
@@ -529,7 +542,8 @@ html.docs-doc-id-index .main-wrapper {
   background: var(--color-surface);
 }
 
-.container:has([data-reading-page]) {
+.container:has([data-reading-page]),
+.container:has([data-part-page]) {
   padding-inline: 0;
   padding-top: 0 !important;
   padding-bottom: 0 !important;

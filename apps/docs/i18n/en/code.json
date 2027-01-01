@@ -23,6 +23,18 @@
     "message": "My agent can’t connect",
     "description": "Primary link on the manual home page for agent connection troubleshooting"
   },
+  "manual.home.topic.spaces": {
+    "message": "Spaces",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.goals": {
+    "message": "Goals",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.tasks": {
+    "message": "Tasks",
+    "description": "Topic link on the manual home page"
+  },
   "manual.home.topic.knowledge": {
     "message": "Knowledge",
     "description": "Topic link on the manual home page"

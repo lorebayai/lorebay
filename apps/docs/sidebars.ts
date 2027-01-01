@@ -69,7 +69,7 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "use/work/tasks",
-          label: "Follow and check tasks",
+          label: "Follow tasks",
         },
         {
           type: "doc",

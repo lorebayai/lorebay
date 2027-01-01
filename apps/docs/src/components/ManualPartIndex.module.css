@@ -248,6 +248,13 @@
   border-bottom: 0;
 }
 
+.mobileGroups
+  :global([data-slot="accordion-item"]:first-child)
+  .accordionTrigger[data-open]
+  svg {
+  display: none;
+}
+
 .accordionHeader {
   margin: 0;
   font: var(--type-headline-md);

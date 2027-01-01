@@ -133,7 +133,7 @@ export default function ManualPartIndex({
     const laterSteps = steps.slice(1);
 
     return (
-      <div className={styles.page}>
+      <div className={styles.page} data-part-page="">
         <h1 className={styles.title}>{heading}</h1>
 
         {firstStep && (
@@ -201,7 +201,7 @@ export default function ManualPartIndex({
   const firstKey = allGroups[0]?.key;
 
   return (
-    <div className={styles.page}>
+    <div className={styles.page} data-part-page="">
       <h1 className={styles.title}>{heading}</h1>
 
       <div className={styles.desktopGroups}>
