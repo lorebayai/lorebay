@@ -35,9 +35,8 @@ belonged to any).
 
 - **See details…** appears instead of **Delete** in the **Account** row: Your
   account cannot be deleted yet. Choose **See details…** to resolve what blocks
-  it—choose **Choose an owner** (for **First, give `<org>` a new owner**),
-  choose **Delete organization** (for **First, delete `<org>`**), or ask your
-  server operator to remove you as a Server admin—then try again.
+  it—choose **Choose an owner** (for **First, give `<org>` a new owner**) or
+  **Delete organization** (for **First, delete `<org>`**)—then try again.
 - **No Delete button in the Account row:** Your server manages accounts in a
   users file. Ask your server operator to remove your account there.
 - **Type your email first** or **Type your username first** (button disabled):
