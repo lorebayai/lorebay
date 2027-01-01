@@ -167,7 +167,7 @@
   display: none;
 }
 
-.page[data-phone] {
+.page[data-phone]:not([data-bare]) {
   padding-block: var(--space-2xs) var(--space-3xl);
 }
 
