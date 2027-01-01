@@ -15,6 +15,7 @@ import {
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { useRef, useState, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
@@ -213,6 +214,7 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
     view.previewFile && !view.onResultPage(view.previewFile),
   );
   const showFiles = open && (screen === "files" || preview);
+  const filesScroll = useBlockScrollFade(showFiles);
   const choose = view.adding?.onChoose;
   const focusStandingNotMe =
     Boolean(view.focusVerdictId) &&
@@ -281,7 +283,10 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
             />
             <DrawerTitle>{t("web.tasks.taskPage.filesTab")}</DrawerTitle>
           </div>
-          <div className={css.filesScroll}>
+          <div
+            className={`${css.filesScroll} ${scrollFadeClass}`}
+            ref={filesScroll}
+          >
             <TaskFilesTab view={view} active={showFiles} adding={view.adding} />
           </div>
           {choose && !preview && (
