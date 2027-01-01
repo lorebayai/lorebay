@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
+use futures_util::stream::StreamExt;
 use opentelemetry::metrics::{Counter, Histogram};
 use opentelemetry::{KeyValue, global};
 
@@ -50,6 +51,20 @@ impl MeteredBlobStore {
             );
             result
         })
+    }
+
+    fn wrap_read_stream(&self, stream: ByteStream<'static>) -> ByteStream<'static> {
+        let metrics = self.metrics.clone();
+        let backend = self.backend;
+        let mut counted = false;
+        stream
+            .inspect(move |item| {
+                if !counted && let Err(error) = item {
+                    counted = true;
+                    metrics.record_error(backend, "read", error);
+                }
+            })
+            .boxed()
     }
 }
 
@@ -128,7 +143,12 @@ impl BlobStore for MeteredBlobStore {
         range: Option<Range<u64>>,
         max_bytes: u64,
     ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
-        self.measure("read", self.inner.read(location, range, max_bytes))
+        Box::pin(async move {
+            let stream = self
+                .measure("read", self.inner.read(location, range, max_bytes))
+                .await?;
+            Ok(self.wrap_read_stream(stream))
+        })
     }
 }
 
@@ -160,7 +180,13 @@ impl BlobMetrics {
                 KeyValue::new("operation", operation),
             ],
         );
-        if let Some(kind) = error.and_then(error_kind) {
+        if let Some(error) = error {
+            self.record_error(backend, operation, error);
+        }
+    }
+
+    fn record_error(&self, backend: &'static str, operation: &'static str, error: &StorageError) {
+        if let Some(kind) = error_kind(error) {
             self.errors.add(
                 1,
                 &[
