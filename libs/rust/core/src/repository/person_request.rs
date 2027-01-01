@@ -1801,7 +1801,7 @@ fn active_request_hold() -> SelectStatement {
         .to_owned()
 }
 
-fn folded_request_text(model: &ActiveModel) -> String {
+pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
     let mut fields = Vec::new();
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);
