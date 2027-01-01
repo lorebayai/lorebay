@@ -142,41 +142,44 @@ def lock(path):
 
 
 def certificate(certificate_path, key_path, domain):
-    run(
-        "openssl",
-        "x509",
-        "-in",
-        certificate_path,
-        "-noout",
-        "-checkend",
-        "0",
-        "-checkhost",
-        domain,
-        stdout=subprocess.DEVNULL,
-    )
-    run(
-        "openssl",
-        "pkey",
-        "-in",
-        key_path,
-        "-passin",
-        "pass:",
-        "-check",
-        "-noout",
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    cert_key = output("openssl", "x509", "-in", certificate_path, "-pubkey", "-noout")
-    private_key = output(
-        "openssl", "pkey", "-in", key_path, "-passin", "pass:", "-pubout"
-    )
-    if cert_key != private_key:
-        fail("Certificate and private key do not match")
-    # x509 -checkhost reports a mismatch on stdout without a failing exit status.
-    if "does match certificate" not in output(
-        "openssl", "x509", "-in", certificate_path, "-noout", "-checkhost", domain
-    ):
-        fail("Certificate does not cover the domain")
+    try:
+        run(
+            "openssl",
+            "x509",
+            "-in",
+            certificate_path,
+            "-noout",
+            "-checkend",
+            "0",
+            "-checkhost",
+            domain,
+            stdout=subprocess.DEVNULL,
+        )
+        run(
+            "openssl",
+            "pkey",
+            "-in",
+            key_path,
+            "-passin",
+            "pass:",
+            "-check",
+            "-noout",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        cert_key = output("openssl", "x509", "-in", certificate_path, "-pubkey", "-noout")
+        private_key = output(
+            "openssl", "pkey", "-in", key_path, "-passin", "pass:", "-pubout"
+        )
+        if cert_key != private_key:
+            fail("Certificate and private key do not match")
+        # x509 -checkhost reports a mismatch on stdout without a failing exit status.
+        if "does match certificate" not in output(
+            "openssl", "x509", "-in", certificate_path, "-noout", "-checkhost", domain
+        ):
+            fail("Certificate does not cover the domain")
+    except FileNotFoundError:
+        fail("openssl is required to validate certificates")
 
 
 def copy_pair(cert, key, directory):

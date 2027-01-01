@@ -116,12 +116,15 @@ def _prompt_value(label, flag, default, validate):
 
 
 def _existing_compose_containers():
-    result = subprocess.run(
-        ["docker", "ps", "-a", "-q", "--filter", "label=com.docker.compose.project=lorebay"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-a", "-q", "--filter", "label=com.docker.compose.project=lorebay"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return []
     if result.returncode != 0:
         return []
     return [line for line in result.stdout.splitlines() if line.strip()]
@@ -131,7 +134,10 @@ def _check_host(tls_mode):
     if platform.machine() != "x86_64":
         fail("Supported processor: x86_64 only")
     for args in (("docker", "version"), ("docker", "compose", "version")):
-        result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            result = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            fail("Docker with Compose is required: https://docs.docker.com/engine/install/")
         if result.returncode != 0:
             fail("Docker with Compose is required: https://docs.docker.com/engine/install/")
     if tls_mode == "letsencrypt" and not Path("/run/systemd/system").is_dir():
@@ -453,6 +459,8 @@ def _run_setup_locked(args):
                 fail(f"Required certificate input file is missing: {path}")
         try:
             certificate(args.certificate, args.key, address)
+        except FileNotFoundError:
+            fail("openssl is required to validate --certificate and --key")
         except subprocess.CalledProcessError:
             fail("Certificate or private key could not be validated by openssl")
 
