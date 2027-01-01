@@ -12,16 +12,18 @@ use lorebay_http::{
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{Problem, ProblemDocument};
+use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::Position;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AuthState;
-use crate::account_store::{AccountFeature, AccountFlow, FlowMode};
+use crate::account_store::{AccountFeature, AccountFlow, EmailChangeAddress, FlowMode};
 use crate::caller::{PersonAccount, bearer};
 use crate::domain::email_change::{EmailChangeInput, request_email_change};
 use crate::domain::named_agents::build_keyed_write;
@@ -86,21 +88,48 @@ pub(crate) struct AccountRecord {
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: PersonAccount,
+    headers: HeaderMap,
 ) -> Result<Json<AccountRecord>, AuthProblem> {
     let profile = read_profile(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, ""))?;
-    Ok(Json(AccountRecord::from_parts(profile)))
+    Ok(Json(
+        AccountRecord::read(&state, browser_credential(&caller, &headers), profile).await,
+    ))
+}
+
+pub(crate) fn browser_credential(
+    caller: &PersonAccount,
+    headers: &HeaderMap,
+) -> Option<Secret<String>> {
+    bearer(headers).filter(|_| caller.cli_tenant_id.is_none())
 }
 
 impl AccountRecord {
-    pub(crate) fn from_parts(profile: ProfileSnapshot) -> Self {
-        let email_change = profile.email_change.map(|row| {
-            EmailChangeRecord::builder()
-                .new_address(row.new_address)
-                .confirmed(Vec::new())
-                .build()
-        });
+    pub(crate) async fn read(
+        state: &AuthState,
+        credential: Option<Secret<String>>,
+        profile: ProfileSnapshot,
+    ) -> Self {
+        let email_change = match profile.email_change {
+            Some(row) => {
+                let confirmed = confirmed_email_change_addresses(
+                    state,
+                    credential.as_ref(),
+                    &profile.account.id.to_string(),
+                    profile.account.email.as_deref(),
+                    &row.new_address,
+                )
+                .await;
+                Some(
+                    EmailChangeRecord::builder()
+                        .new_address(row.new_address)
+                        .confirmed(confirmed)
+                        .build(),
+                )
+            }
+            None => None,
+        };
         Self::builder()
             .id(profile.account.id.to_string())
             .name(profile.account.name)
@@ -113,6 +142,46 @@ impl AccountRecord {
             .updated_at(ApiTime(profile.account.updated_at.to_utc()))
             .build()
     }
+}
+
+async fn confirmed_email_change_addresses(
+    state: &AuthState,
+    credential: Option<&Secret<String>>,
+    account_id: &str,
+    current_address: Option<&str>,
+    new_address: &str,
+) -> Vec<String> {
+    let call =
+        state
+            .identity
+            .account_store
+            .email_change_confirmed(credential, account_id, new_address);
+    let reported = match timeout(state.settings.quick_request_timeout, call).await {
+        Ok(Ok(confirmed)) => confirmed,
+        Ok(Err(_)) => {
+            tracing::warn!(
+                reason = "store_failed",
+                "email change confirmation read failed"
+            );
+            return Vec::new();
+        }
+        Err(_) => {
+            tracing::warn!(reason = "timeout", "email change confirmation read failed");
+            return Vec::new();
+        }
+    };
+    let mut addresses = Vec::new();
+    if reported.contains(&EmailChangeAddress::Current)
+        && let Some(current) = current_address
+    {
+        addresses.push(current.to_owned());
+    }
+    if reported.contains(&EmailChangeAddress::New)
+        && !addresses.iter().any(|existing| existing == new_address)
+    {
+        addresses.push(new_address.to_owned());
+    }
+    addresses
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -194,7 +263,9 @@ pub(crate) async fn change(
         .map_err(|error| profile_problem(error, &state, &username))?;
     Ok((
         no_store_headers(),
-        Json(WriteResult::done(AccountRecord::from_parts(profile))),
+        Json(WriteResult::done(
+            AccountRecord::read(&state, browser_credential(&caller, &headers), profile).await,
+        )),
     )
         .into_response())
 }
@@ -233,7 +304,7 @@ async fn change_email(
     let input = EmailChangeInput::builder()
         .account_id(caller.account_id)
         .session_id(caller.cli_tenant_id.is_none().then_some(caller.session_id))
-        .credential(bearer(headers))
+        .credential(browser_credential(caller, headers))
         .address(address)
         .key(
             key.unwrap_or_else(|| IdempotencyKey::mint(state.library.settings().core.write_replay)),
@@ -252,7 +323,7 @@ async fn change_email(
         .map(|row| serde_json::from_value::<Vec<String>>(row.addresses.clone()))
         .transpose()
         .map_err(|error| internal_problem(&error, "profile email links"))?;
-    let mut record = AccountRecord::from_parts(profile);
+    let mut record = AccountRecord::read(state, browser_credential(caller, headers), profile).await;
     if let Some(email_change) = &mut record.email_change {
         email_change.links_sent = links_sent;
     }

@@ -168,6 +168,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RevokeExports
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddMute
+        | WriteOperation::RemoveMute
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice

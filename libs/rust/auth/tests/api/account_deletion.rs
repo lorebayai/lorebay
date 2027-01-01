@@ -781,6 +781,7 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
         tx.execute(&row).await?;
     }
     seed_home_rows(&tx, setup).await?;
+    seed_mute_row(&tx, setup).await?;
     seed_hidden_card(&tx, setup).await?;
     seed_connect_tool(&tx, setup).await?;
     db.database.commit_write(tx).await?;
@@ -835,6 +836,33 @@ async fn seed_connect_tool(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<
     ];
     let row = Query::insert()
         .into_table(Alias::new("space_connect_tool"))
+        .columns(columns.map(Alias::new))
+        .values(values.map(Expr::val))?
+        .to_owned();
+    tx.execute(&row).await?;
+    Ok(())
+}
+
+async fn seed_mute_row(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let columns = [
+        "id",
+        "tenant_id",
+        "person_id",
+        "account_id",
+        "agent_id",
+        "created_at",
+    ];
+    let values: [sea_orm::Value; 6] = [
+        Uuid::now_v7().into(),
+        setup.org_a.into(),
+        setup.person_a.into(),
+        setup.alice.into(),
+        Uuid::now_v7().into(),
+        now.into(),
+    ];
+    let row = Query::insert()
+        .into_table(Alias::new("mute"))
         .columns(columns.map(Alias::new))
         .values(values.map(Expr::val))?
         .to_owned();
@@ -917,7 +945,7 @@ async fn assert_account_marks_purged(
     let runner =
         lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
     let result = until(LONG_WAIT, || async {
-        for table in ["seen_change", "last_look"] {
+        for table in ["seen_change", "last_look", "mute"] {
             let query = Query::select()
                 .expr(Expr::val(1))
                 .from(Alias::new(table))

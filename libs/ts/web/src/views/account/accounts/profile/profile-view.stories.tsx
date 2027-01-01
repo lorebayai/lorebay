@@ -150,10 +150,12 @@ export const EmailLinksSentPhone: Story = {
 export const OneEmailConfirmed: Story = {
   ...story("one-link"),
   name: "One email confirmed",
+  args: { initial: "one-link", confirmBoth: true },
 };
 export const OneEmailConfirmedPhone: Story = {
   ...story("one-link", true),
   name: "One email confirmed on a phone",
+  args: OneEmailConfirmed.args,
 };
 export const ChangeTimeZone: Story = {
   ...story("time-zone"),

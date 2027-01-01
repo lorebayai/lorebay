@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use lorebay_config::{Checks, SectionSources, load_sections, process_environment};
-use lorebay_telemetry::{Config as TelemetryConfig, ServiceInfo, init};
+use lorebay_telemetry::{ServiceInfo, init};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -66,7 +66,7 @@ async fn serve() -> Result<()> {
             .name(env!("CARGO_PKG_NAME"))
             .version(env!("CARGO_PKG_VERSION"))
             .build(),
-        &TelemetryConfig::default(),
+        &loaded.settings.telemetry,
     )?;
     log_numbers_set(&numbers_set);
 

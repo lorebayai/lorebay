@@ -52,9 +52,11 @@ import {
   apiRole,
   buildLeaveData,
   buildRemovalData,
+  leaveRecipients,
   memberActionRefusal,
   membersAddress,
   membersSearch,
+  offerCurrentRecipients,
   queryPatchFromAddress,
   type MembersQuery,
 } from "./space-members-data";
@@ -172,6 +174,7 @@ export function SpaceMembersClient({
   >(undefined);
   const pendingRecipientsRef = useRef<Readonly<Record<string, string>>>({});
   const writeUnresolvedRef = useRef(false);
+  const recheckLeaveRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -203,6 +206,7 @@ export function SpaceMembersClient({
     lastReviewedRef.current = undefined;
     pendingRecipientsRef.current = {};
     writeUnresolvedRef.current = false;
+    recheckLeaveRef.current = false;
     setPreviewPending(false);
     setPreviewError(undefined);
     setPreviewReset(undefined);
@@ -229,10 +233,11 @@ export function SpaceMembersClient({
   async function refreshLeavePreview(
     person: RosterPerson,
     recipients: Readonly<Record<string, string>>,
+    keepError?: boolean,
   ) {
     const seq = ++leavePreviewSeqRef.current;
     pendingRecipientsRef.current = recipients;
-    if (!writeUnresolvedRef.current) {
+    if (!writeUnresolvedRef.current && !keepError) {
       setConfirmError(undefined);
     }
     setPreviewPending(true);
@@ -271,7 +276,12 @@ export function SpaceMembersClient({
         return;
       }
       setPreviewPending(false);
-      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
+      const refused = !answer.ok && answer.code === "validation.failed";
+      setPreviewError(
+        (refused ? answer.detail : undefined) ??
+          t("web.spaceManage.removeSomeone.previewRefreshFailed"),
+      );
+      if (refused) refresh();
     } catch {
       if (seq !== leavePreviewSeqRef.current) return;
       setPreviewPending(false);
@@ -766,6 +776,11 @@ export function SpaceMembersClient({
           });
           return;
         }
+        if (answer.code === "validation.failed") {
+          pendingRecipientsRef.current = recipients;
+          recheckLeaveRef.current = true;
+          refresh();
+        }
         setConfirmError(
           memberActionRefusal(
             t,
@@ -956,6 +971,29 @@ export function SpaceMembersClient({
       ? reader
       : undefined;
 
+  function stillEligible(picks: Readonly<Record<string, string>>) {
+    const ids = new Set(
+      leaveRecipients(rows, leaveId ?? "").map(({ id }) => id),
+    );
+    return Object.fromEntries(
+      Object.entries(picks).filter(([, id]) => ids.has(id)),
+    );
+  }
+
+  // After a refused leave, the fresh roster says which picks still stand.
+  const recheckLeave = useEffectEvent(() => {
+    if (!recheckLeaveRef.current) return;
+    recheckLeaveRef.current = false;
+    const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+    if (self) {
+      const picks = stillEligible(pendingRecipientsRef.current);
+      void refreshLeavePreview(self, picks, true);
+    }
+  });
+  useEffect(() => {
+    recheckLeave();
+  }, [rows]);
+
   // The sidebar's actions come here as `?open=`, which goes once acted on, so a reload stays shut.
   const asked = useSearchParams().get("open");
   const openAsked = useEffectEvent((what: string) => {
@@ -1013,7 +1051,11 @@ export function SpaceMembersClient({
       waitingIncomplete={waitingIncomplete}
       address={membersAddress(shownQuery, { record })}
       dialog={targetGoneRefusal ? undefined : dialog}
-      removal={removal}
+      removal={
+        dialog?.kind === "leave" && removal && !removal.refusal
+          ? offerCurrentRecipients(removal, leaveRecipients(rows, dialog.id))
+          : removal
+      }
       add={add}
       onAddAgent={canAddAgent ? join.open : undefined}
       receipt={receipt}
@@ -1040,7 +1082,9 @@ export function SpaceMembersClient({
       }}
       onRetryPreview={() => {
         const self = rows.find((entry) => entry.id === leaveId && !entry.left);
-        if (self) void refreshLeavePreview(self, pendingRecipientsRef.current);
+        if (!self) return;
+        const picks = stillEligible(pendingRecipientsRef.current);
+        void refreshLeavePreview(self, picks);
       }}
       onRestorePreview={restoreLeavePreview}
       onDecideJoin={noop}

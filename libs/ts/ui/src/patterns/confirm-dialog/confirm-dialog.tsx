@@ -630,7 +630,8 @@ function ConfirmDialogBody(
       value="confirm"
       action={onConfirm}
       onClick={(event) => {
-        if (answerDisabled) event.preventDefault();
+        // A double click's second press may land on facts that just changed.
+        if (answerDisabled || event.detail > 1) event.preventDefault();
       }}
       render={
         <Button

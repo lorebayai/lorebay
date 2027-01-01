@@ -239,3 +239,381 @@ async fn date_goal_task_start(server: &Server, goal_id: &str) {
     assert_eq!(result.rows_affected(), 1);
     database.close().await.unwrap();
 }
+
+async fn mute_write(
+    server: &Server,
+    tokens: &Value,
+    (method, path, internal): (Method, &str, bool),
+    body: Option<Value>,
+    idempotency_key: &str,
+) -> Response {
+    let mut req = if internal {
+        server.internal(method, path, "127.0.0.1")
+    } else {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .request(method, format!("{}{path}", server.api_base()))
+    }
+    .bearer_auth(tokens["access_token"].as_str().unwrap())
+    .header("Idempotency-Key", idempotency_key);
+    if let Some(body) = body {
+        req = req.json(&body);
+    }
+    req.send().await.unwrap()
+}
+
+#[tokio::test]
+async fn feed_mutes_routes_enforce_callers_tokens_and_idempotency() {
+    let server = Server::configured(|_| {}).await;
+    let cli = server.tokens().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let agent = server.authorize_agent("Muted researcher").await.tokens;
+    let (agent_id, ops_goal_id, sales_goal_id) = seed_mute_targets(&server, &cli).await;
+    assert_mute_agent_and_readonly(&server, &browser, &agent, &agent_id).await;
+    let mute_id = assert_mute_idempotency(&server, &cli, &browser, &agent_id).await;
+    assert_mute_space_token(
+        &server,
+        &browser,
+        (&agent_id, &mute_id, &ops_goal_id, &sales_goal_id),
+    )
+    .await;
+    assert_mute_delete(&server, &browser, &mute_id).await;
+    server.stop().await;
+}
+
+async fn seed_mute_targets(server: &Server, cli: &Value) -> (String, String, String) {
+    let agents: Value = request(
+        server,
+        cli,
+        Method::GET,
+        "/v1/namespaces/team/agents",
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let agent_id = agents["items"][0]["id"].as_str().unwrap().to_owned();
+    for name in ["Team", "Sales"] {
+        let created = request(
+            server,
+            cli,
+            Method::POST,
+            "/v1/namespaces/team/spaces",
+            json!({"name": name}),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+    let goal_body = |title: &str| {
+        json!({
+            "title": title,
+            "outcome": "Usable",
+            "checks": [{"wording": "Works"}],
+            "due": "2099-12-31"
+        })
+    };
+    let ops_goal: Value = request(
+        server,
+        cli,
+        Method::POST,
+        "/v1/namespaces/team/spaces/team/goals",
+        goal_body("Team Goal"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let sales_goal: Value = request(
+        server,
+        cli,
+        Method::POST,
+        "/v1/namespaces/team/spaces/sales/goals",
+        goal_body("Sales Goal"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    (
+        agent_id,
+        ops_goal["id"].as_str().unwrap().to_owned(),
+        sales_goal["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn assert_mute_agent_and_readonly(
+    server: &Server,
+    browser: &Value,
+    agent: &Value,
+    agent_id: &str,
+) {
+    let agent_list = request(
+        server,
+        agent,
+        Method::GET,
+        "/v1/namespaces/team/feed/mutes",
+        Value::Null,
+    )
+    .await;
+    assert_problem(agent_list, StatusCode::FORBIDDEN, "caller.person_only").await;
+    let agent_add = mute_write(
+        server,
+        agent,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+        Some(json!({"agent": agent_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_eq!(agent_add.status(), StatusCode::FORBIDDEN);
+    let problem: Value = agent_add.json().await.unwrap();
+    assert_eq!(problem["code"], "caller.person_only");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("lorebay feed runs only as a person")
+    );
+
+    let ro: Value = server
+        .internal(Method::POST, "/v1/namespaces/team/tokens", "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"name": "ro-bot"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let ro_bearer = json!({"access_token": ro["secret"]});
+    let ro_get = request(
+        server,
+        &ro_bearer,
+        Method::GET,
+        "/v1/namespaces/team/feed/mutes",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(ro_get.status(), StatusCode::OK);
+    let ro_post = mute_write(
+        server,
+        &ro_bearer,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+        Some(json!({"agent": agent_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_problem(ro_post, StatusCode::FORBIDDEN, "token.read_only").await;
+}
+
+async fn assert_mute_idempotency(
+    server: &Server,
+    cli: &Value,
+    browser: &Value,
+    agent_id: &str,
+) -> String {
+    let key = Uuid::now_v7().to_string();
+    let created = mute_write(
+        server,
+        cli,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+        Some(json!({"agent": agent_id})),
+        &key,
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created_body: Value = created.json().await.unwrap();
+    assert_eq!(created_body["outcome"], "done");
+    assert_eq!(created_body["target"]["kind"], "agent");
+    assert_eq!(created_body["target"]["id"], agent_id);
+
+    let replayed = mute_write(
+        server,
+        cli,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+        Some(json!({"agent": agent_id})),
+        &key,
+    )
+    .await;
+    assert_eq!(replayed.status(), StatusCode::CREATED);
+    assert_eq!(
+        replayed.json::<Value>().await.unwrap()["id"],
+        created_body["id"]
+    );
+
+    let repeat_new_key = mute_write(
+        server,
+        browser,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", true),
+        Some(json!({"agent": agent_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_eq!(repeat_new_key.status(), StatusCode::OK);
+    assert_eq!(
+        repeat_new_key.json::<Value>().await.unwrap()["id"],
+        created_body["id"]
+    );
+    created_body["id"].as_str().unwrap().to_owned()
+}
+
+async fn assert_mute_space_token(
+    server: &Server,
+    browser: &Value,
+    (agent_id, agent_mute_id, ops_goal_id, sales_goal_id): (&str, &str, &str, &str),
+) {
+    let space_tok: Value = server
+        .internal(Method::POST, "/v1/namespaces/team/tokens", "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"name": "team-bot", "can": "read-write", "space": "team"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let space_bearer = json!({"access_token": space_tok["secret"]});
+    for payload in [json!({"agent": agent_id}), json!({"goal": sales_goal_id})] {
+        let refused = mute_write(
+            server,
+            &space_bearer,
+            (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+            Some(payload),
+            &Uuid::now_v7().to_string(),
+        )
+        .await;
+        assert_problem(refused, StatusCode::FORBIDDEN, "token.space_only").await;
+    }
+    let space_goal_mute = mute_write(
+        server,
+        &space_bearer,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", false),
+        Some(json!({"goal": ops_goal_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await;
+    assert_eq!(space_goal_mute.status(), StatusCode::CREATED);
+    let space_goal_body: Value = space_goal_mute.json().await.unwrap();
+    let space_list: Value = request(
+        server,
+        &space_bearer,
+        Method::GET,
+        "/v1/namespaces/team/feed/mutes",
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let item = &space_list["items"][0];
+    assert_eq!(space_list["items"].as_array().unwrap().len(), 1);
+    assert_eq!(item["target"]["id"], ops_goal_id);
+    assert_eq!(item["target"]["space"], space_goal_body["target"]["space"]);
+    let ops_mute_id = space_goal_body["id"].as_str().unwrap();
+    let ids = (agent_mute_id, sales_goal_id, ops_mute_id);
+    assert_mute_space_token_delete(server, browser, &space_bearer, ids).await;
+}
+
+async fn assert_mute_space_token_delete(
+    server: &Server,
+    browser: &Value,
+    space_bearer: &Value,
+    (agent_mute_id, sales_goal_id, ops_mute_id): (&str, &str, &str),
+) {
+    let sales_goal_mute: Value = mute_write(
+        server,
+        browser,
+        (Method::POST, "/v1/namespaces/team/feed/mutes", true),
+        Some(json!({"goal": sales_goal_id})),
+        &Uuid::now_v7().to_string(),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let sales_mute_id = sales_goal_mute["id"].as_str().unwrap();
+    for forbidden_id in [agent_mute_id, sales_mute_id] {
+        let del_path = format!("/v1/namespaces/team/feed/mutes/{forbidden_id}");
+        let refused = mute_write(
+            server,
+            space_bearer,
+            (Method::DELETE, &del_path, false),
+            None,
+            &Uuid::now_v7().to_string(),
+        )
+        .await;
+        assert_problem(refused, StatusCode::FORBIDDEN, "token.space_only").await;
+    }
+
+    let ops_del_path = format!("/v1/namespaces/team/feed/mutes/{ops_mute_id}");
+    let del_key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let res = mute_write(
+            server,
+            space_bearer,
+            (Method::DELETE, &ops_del_path, false),
+            None,
+            &del_key,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.json::<Value>().await.unwrap()["outcome"], "done");
+    }
+
+    let after_list: Value = request(
+        server,
+        space_bearer,
+        Method::GET,
+        "/v1/namespaces/team/feed/mutes",
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(after_list["items"].as_array().unwrap().len(), 0);
+}
+
+async fn assert_mute_delete(server: &Server, browser: &Value, mute_id: &str) {
+    let del_path = format!("/v1/namespaces/team/feed/mutes/{mute_id}");
+    let del_key = Uuid::now_v7().to_string();
+    let remove = mute_write(
+        server,
+        browser,
+        (Method::DELETE, &del_path, true),
+        None,
+        &del_key,
+    )
+    .await;
+    assert_eq!(remove.status(), StatusCode::OK);
+    assert_eq!(remove.json::<Value>().await.unwrap()["outcome"], "done");
+
+    let same_ns_replay = mute_write(
+        server,
+        browser,
+        (Method::DELETE, &del_path, true),
+        None,
+        &del_key,
+    )
+    .await;
+    assert_eq!(same_ns_replay.status(), StatusCode::OK);
+    assert_eq!(
+        same_ns_replay.json::<Value>().await.unwrap()["outcome"],
+        "done"
+    );
+
+    let wrong_ns_path = format!("/v1/namespaces/missing/feed/mutes/{mute_id}");
+    let wrong_ns_replay = mute_write(
+        server,
+        browser,
+        (Method::DELETE, &wrong_ns_path, true),
+        None,
+        &del_key,
+    )
+    .await;
+    assert_problem(wrong_ns_replay, StatusCode::NOT_FOUND, "not_found.generic").await;
+}
