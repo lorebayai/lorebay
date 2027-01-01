@@ -64,6 +64,7 @@ const archiveSpaceSchema = z.strictObject({
   namespace: liveSlug,
   space: z.uuid(),
   confirm: z.boolean(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
