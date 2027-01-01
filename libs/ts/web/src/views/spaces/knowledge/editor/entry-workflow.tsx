@@ -26,7 +26,7 @@ import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-pres
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
-import { Cover, type CoverHue } from "@lorebay/ui/cover";
+import { Cover, coverColors, type CoverHue } from "@lorebay/ui/cover";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -890,7 +890,62 @@ export type EntryEditorPageProps = SceneNavigation & {
   draftSaved?: boolean;
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
+  draftNotice?: ReactNode;
+  waitingBand?: ReactNode;
 };
+
+export function EditorWaitingBand({
+  hue,
+  phone,
+  actor,
+  label,
+  onReview,
+}: {
+  hue: CoverHue;
+  phone: boolean;
+  actor?: {
+    name: string;
+    bareName?: string;
+    harness?: string;
+    type?: "agent" | "person";
+  };
+  label: string;
+  onReview: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={[css.waitingBand, coverColors(hue)].join(" ")}>
+      {actor && (
+        <span className={css.waitingBandActor}>
+          {actor.type === "person" ? (
+            <Face name={actor.name} />
+          ) : (
+            <Agent
+              name={actor.name}
+              bareName={actor.bareName}
+              harness={actor.harness}
+            />
+          )}
+        </span>
+      )}
+      <p>
+        {actor
+          ? t.rich("web.library.reading.wantsToChange", {
+              actor: actor.bareName ?? actor.name,
+              name: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.library.reading.changeWaitingCount", { count: 1 })}
+      </p>
+      <Button
+        variant="secondary"
+        size={phone ? "touch" : "md"}
+        onClick={onReview}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+}
 
 export function EntryEditorPage({
   phone,
@@ -932,6 +987,8 @@ export function EntryEditorPage({
   draftSaved = false,
   hasSavedDraft = false,
   onDeleteDraft,
+  draftNotice,
+  waitingBand,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
@@ -1003,6 +1060,8 @@ export function EntryEditorPage({
       allowUnchanged={allowUnchanged}
       hasSavedDraft={hasSavedDraft}
       onDeleteDraft={onDeleteDraft}
+      waitingBand={waitingBand}
+      draftNotice={draftNotice}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -1713,7 +1772,6 @@ export function EntryConfirmation({
               })}
             </p>
           )}
-          <p dir="auto">{target.summary}</p>
         </div>
       )}
       {pathTaken && (
@@ -1828,9 +1886,13 @@ export function EntryConfirmation({
 
   return (
     <Modal
+      open={presence?.open ?? true}
+      onOpenChangeComplete={presence?.onOpenChangeComplete}
       phone={phone}
+      size="form"
       scrollBody
       question
+      hideClose
       title={title}
       description={description}
       action={action}

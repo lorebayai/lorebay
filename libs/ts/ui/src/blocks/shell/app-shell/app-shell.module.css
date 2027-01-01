@@ -235,6 +235,25 @@
     var(--shell-inset-bottom) var(--shell-inset-left);
 }
 
+.content:has([data-knowledge-view], [data-review-view], [data-health-view]) {
+  --shell-inset-bottom: var(--space-lg);
+}
+
+.frame:has(
+  [data-knowledge-view] [data-workflow="history"]:not([data-phone]),
+  [data-health-view]:not([data-phone])
+) {
+  height: var(--app-shell-height, 100dvh);
+}
+
+.frame:has(
+    [data-knowledge-view] [data-workflow="history"]:not([data-phone]),
+    [data-health-view]:not([data-phone])
+  )
+  .content {
+  min-block-size: 0;
+}
+
 .dock {
   display: none;
   position: sticky;

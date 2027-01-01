@@ -1179,3 +1179,33 @@ export async function eraseProposalAction(
       ),
   );
 }
+
+const checkDraftBaseSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  entry: z.string().min(1),
+  version: positive,
+});
+
+export async function checkDraftBaseAction(
+  input: z.input<typeof checkDraftBaseSchema>,
+): Promise<{ status: "ok" | "erased" | "unknown" }> {
+  const parsed = checkDraftBaseSchema.safeParse(input);
+  if (!parsed.success) return { status: "unknown" };
+  try {
+    const value = await call(readKnowledge, {
+      namespace: parsed.data.namespace,
+      space: parsed.data.space,
+      entry: parsed.data.entry,
+      r: parsed.data.version,
+    });
+    return value.not_kept_notice !== undefined
+      ? { status: "erased" }
+      : { status: "ok" };
+  } catch (error) {
+    if (error instanceof WebApiError && error.code === "not_found.generic") {
+      return { status: "erased" };
+    }
+    return { status: "unknown" };
+  }
+}

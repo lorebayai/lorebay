@@ -149,7 +149,7 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
             exact: true,
           }),
         );
-      // Hold the space-rename refresh until the confirmation unmounts the editor fields.
+      // Hold the space-rename refresh until the confirmation dialog is open.
       let holding = true;
       const paused: Route[] = [];
       const holdRefresh = (route: Route) => {
@@ -172,6 +172,11 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
         await Promise.all(paused.splice(0).map((route) => route.continue()));
         await writing.tab.unroute("**/*", holdRefresh);
       }
+      await expect(
+        writing.tab
+          .locator(`a[href*="/${renamed.slug}/${movedSpace}/knowledge"]`)
+          .first(),
+      ).toBeAttached();
       await expect(confirm).toBeVisible();
       await expect(confirm).toContainText(written);
       expect(writing.tab.url()).toBe(

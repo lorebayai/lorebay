@@ -12,8 +12,9 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  min-block-size: 0;
   padding-inline: var(--space-xs);
-  padding-block-end: var(--space-lg);
+  padding-block-end: 0;
 }
 
 .header {
@@ -80,7 +81,7 @@
 }
 
 .trail:has([data-workflow="history"]:not([data-phone])) {
-  max-block-size: calc(100dvh - 184px);
+  min-block-size: 0;
 }
 
 @container knowledge-page (width < 720px) {

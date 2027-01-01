@@ -33,6 +33,8 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  min-block-size: 0;
+  padding-block-end: 0;
 }
 
 .emptyState {
@@ -40,7 +42,7 @@
   flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  min-block-size: min(480px, calc(100dvh - 184px));
+  min-block-size: 0;
   padding: var(--space-2xl);
   box-sizing: border-box;
   background: var(--color-surface-raised);
@@ -60,8 +62,7 @@
   display: flex;
   flex: 1 1 auto;
   min-inline-size: 0;
-  min-block-size: min(480px, calc(100dvh - 184px));
-  max-block-size: calc(100dvh - 184px);
+  min-block-size: 0;
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);

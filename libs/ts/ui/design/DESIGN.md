@@ -1354,16 +1354,21 @@ here.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). The "Used by" row is omitted when zero tasks have
-  read the entry. At a pane width of 1000px, the prose grows to
-  18px with a 1.65 line height and a 740px measure. The sections move beside
-  it, with Contents first. Contents and Links stay open in that column.
-  The raised sheet fills the window height on every Knowledge page, and the
-  editor writes full-width inside its cover with a symmetric reading column
-  and no empty side column. Search and New entry remain visible while editing.
+  read the entry; Details omits the task count when "Used by" already shows it.
+  In one-column reading, "Used by N tasks" stays together on one phrase; on a
+  wide pane, labels and counts sit at opposite ends of the row (Versions omits
+  its chevron). On a phone, the entry ends after the text and attachments; Links,
+  Used by, Versions and Details sit in the cover's `⋯` menu, one tap away.
+  At a pane width of 1000px, the prose grows to 18px with a 1.65 line height
+  and a 740px measure. The sections move beside it, with Contents first.
+  Contents and Links stay open in that column. The raised sheet fills the window
+  height on every Knowledge page with one 24px bottom inset, and the editor
+  writes inside its full-bleed cover with a centered reading-width column and
+  no empty side column. Search and New entry remain visible while editing.
   Entry questions ("Publish?", "Ask for approval?", "Restore this version?",
-  and "Review my edits") use the shared 460px centered question modal on a
-  computer and a bottom sheet on a phone (large serif title, equal buttons, no
-  close button on a phone).
+  "Review my edits", and unresolved conflicts) use the shared 460px centered
+  question modal on a computer and a bottom sheet on a phone (large serif
+  title, 24px/20px edges, equal buttons, no close button).
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted

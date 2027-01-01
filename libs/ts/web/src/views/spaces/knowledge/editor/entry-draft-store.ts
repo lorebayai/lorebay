@@ -14,10 +14,61 @@ export type StoredEntryDraft = {
   base: StoredDraft;
   baseVersion: number;
   savedAt: number;
+  revision: string;
 };
 
+export type SaveDraftResult =
+  | { ok: true; entry: StoredEntryDraft }
+  | { ok: false; reason: "unavailable" }
+  | { ok: false; reason: "conflict"; current: StoredEntryDraft };
+
 const changes = new EventTarget();
-const cache = new Map<string, StoredEntryDraft | null>();
+const cache = new Map<
+  string,
+  { raw: string | null; value: StoredEntryDraft | null }
+>();
+
+function makeRevision(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  return `${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
+}
+
+function sameStringArray(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((item, index) => item === b[index]);
+}
+
+export function sameStoredDraft(a: StoredDraft, b: StoredDraft): boolean {
+  return (
+    a.name === b.name &&
+    a.summary === b.summary &&
+    a.body === b.body &&
+    a.rule === b.rule &&
+    a.folder === b.folder &&
+    a.reviewBy === b.reviewBy &&
+    sameStringArray(a.folderPath, b.folderPath) &&
+    sameStringArray(a.attachmentKeys, b.attachmentKeys)
+  );
+}
+
+export function matchesSavedDraft(
+  saved: StoredEntryDraft | undefined,
+  draft: Draft,
+  base: Draft,
+  baseVersion: number,
+): boolean {
+  if (!saved || draft.attachmentFile !== undefined) return false;
+  return (
+    saved.baseVersion === baseVersion &&
+    sameStoredDraft(saved.draft, toStoredDraft(draft)) &&
+    sameStoredDraft(saved.base, toStoredDraft(base))
+  );
+}
 
 export function knowledgeDraftKey(
   viewerPersonId: string,
@@ -137,6 +188,10 @@ function parseStoredEntryDraft(
       base,
       baseVersion: record.baseVersion,
       savedAt: record.savedAt,
+      revision:
+        typeof record.revision === "string" && record.revision
+          ? record.revision
+          : String(record.savedAt),
     };
   } catch {
     return undefined;
@@ -151,13 +206,57 @@ export function readKnowledgeDraft(
 ): StoredEntryDraft | undefined {
   if (!viewerPersonId || !namespaceId || !spaceId || !entryId) return undefined;
   const key = knowledgeDraftKey(viewerPersonId, namespaceId, spaceId, entryId);
-  if (cache.has(key)) return cache.get(key) ?? undefined;
   try {
-    const parsed = parseStoredEntryDraft(window.localStorage.getItem(key));
-    cache.set(key, parsed ?? null);
+    const raw = window.localStorage.getItem(key);
+    const cached = cache.get(key);
+    if (cached && cached.raw === raw) return cached.value ?? undefined;
+    const parsed = parseStoredEntryDraft(raw);
+    cache.set(key, { raw, value: parsed ?? null });
     return parsed;
   } catch {
     return undefined;
+  }
+}
+
+export function saveKnowledgeDraftIfUnchanged(
+  viewerPersonId: string,
+  namespaceId: string,
+  spaceId: string,
+  entryId: string,
+  value: { draft: Draft; base: Draft; baseVersion: number },
+  expectedRevision: string | null | undefined,
+): SaveDraftResult {
+  if (!viewerPersonId || !namespaceId || !spaceId || !entryId)
+    return { ok: false, reason: "unavailable" };
+  const key = knowledgeDraftKey(viewerPersonId, namespaceId, spaceId, entryId);
+  const current = readKnowledgeDraft(
+    viewerPersonId,
+    namespaceId,
+    spaceId,
+    entryId,
+  );
+  if (
+    expectedRevision !== undefined &&
+    current !== undefined &&
+    current.revision !== expectedRevision
+  ) {
+    return { ok: false, reason: "conflict", current };
+  }
+  const entry: StoredEntryDraft = {
+    draft: toStoredDraft(value.draft),
+    base: toStoredDraft(value.base),
+    baseVersion: value.baseVersion,
+    savedAt: Date.now(),
+    revision: makeRevision(),
+  };
+  try {
+    const raw = JSON.stringify(entry);
+    window.localStorage.setItem(key, raw);
+    cache.set(key, { raw, value: entry });
+    changes.dispatchEvent(new Event(key));
+    return { ok: true, entry };
+  } catch {
+    return { ok: false, reason: "unavailable" };
   }
 }
 
@@ -168,22 +267,44 @@ export function saveKnowledgeDraft(
   entryId: string,
   value: { draft: Draft; base: Draft; baseVersion: number },
 ): boolean {
+  return saveKnowledgeDraftIfUnchanged(
+    viewerPersonId,
+    namespaceId,
+    spaceId,
+    entryId,
+    value,
+    undefined,
+  ).ok;
+}
+
+export function deleteKnowledgeDraftIfMatch(
+  viewerPersonId: string,
+  namespaceId: string,
+  spaceId: string,
+  entryId: string,
+  match: string | ((stored: StoredEntryDraft) => boolean),
+): boolean {
   if (!viewerPersonId || !namespaceId || !spaceId || !entryId) return false;
+  const current = readKnowledgeDraft(
+    viewerPersonId,
+    namespaceId,
+    spaceId,
+    entryId,
+  );
+  if (!current) return false;
+  const matches =
+    typeof match === "string" ? current.revision === match : match(current);
+  if (!matches) return false;
   const key = knowledgeDraftKey(viewerPersonId, namespaceId, spaceId, entryId);
-  const entry: StoredEntryDraft = {
-    draft: toStoredDraft(value.draft),
-    base: toStoredDraft(value.base),
-    baseVersion: value.baseVersion,
-    savedAt: Date.now(),
-  };
   try {
-    window.localStorage.setItem(key, JSON.stringify(entry));
-    cache.set(key, entry);
-    changes.dispatchEvent(new Event(key));
-    return true;
+    window.localStorage.removeItem(key);
+    cache.set(key, { raw: null, value: null });
   } catch {
+    // Storage can be unavailable inside an embedded workspace.
     return false;
   }
+  changes.dispatchEvent(new Event(key));
+  return true;
 }
 
 export function deleteKnowledgeDraft(
@@ -194,7 +315,7 @@ export function deleteKnowledgeDraft(
 ): void {
   if (!viewerPersonId || !namespaceId || !spaceId || !entryId) return;
   const key = knowledgeDraftKey(viewerPersonId, namespaceId, spaceId, entryId);
-  cache.set(key, null);
+  cache.set(key, { raw: null, value: null });
   try {
     window.localStorage.removeItem(key);
   } catch {
@@ -217,12 +338,23 @@ export function useKnowledgeDraft(
     (listener: () => void) => {
       if (!key) return () => undefined;
       const onStorage = (event: StorageEvent) => {
-        if (event.key !== key) return;
+        if (event.key !== key && event.key !== null) return;
         cache.delete(key);
         listener();
       };
       changes.addEventListener(key, listener);
       window.addEventListener("storage", onStorage);
+      // Catch writes made in another tab while this component was unsubscribed.
+      const prev = cache.get(key);
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (prev && prev.raw !== raw) {
+          cache.delete(key);
+          listener();
+        }
+      } catch {
+        // Storage can be unavailable inside an embedded workspace.
+      }
       return () => {
         changes.removeEventListener(key, listener);
         window.removeEventListener("storage", onStorage);

@@ -39,6 +39,41 @@
   white-space: nowrap;
 }
 
+.waitingBand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  background: color-mix(
+    in oklab,
+    var(--cover) 16%,
+    var(--color-surface-raised)
+  );
+  color: var(--color-on-surface);
+}
+
+.waitingBandActor {
+  flex: none;
+  display: inline-flex;
+}
+
+.waitingBand p {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--type-body-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.waitingBand > :is(a, button) {
+  flex: none;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
 .editorPublish {
   --button-primary-background-color: var(--color-surface-raised);
   --button-primary-hover-background-color: var(--color-surface-hover);

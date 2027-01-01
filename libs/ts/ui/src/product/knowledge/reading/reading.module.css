@@ -75,11 +75,16 @@
 .usedBy {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-xs);
+  justify-content: flex-start;
+  gap: var(--space-2xs);
   min-block-size: var(--space-2xl);
   border-block-end: var(--space-border) solid var(--color-outline);
   font: var(--type-label-md);
+}
+
+.usedBy[data-wide] {
+  justify-content: space-between;
+  gap: var(--space-xs);
 }
 
 .usedBy span:last-child {
@@ -90,9 +95,16 @@
 
 .versionsContent {
   display: flex;
+  inline-size: 100%;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
+}
+
+.versionsCount {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 400;
 }
 
 .versionsContent svg {

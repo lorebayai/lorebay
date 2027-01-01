@@ -124,6 +124,7 @@ import {
   type RemoveTarget,
 } from "../../views/spaces/knowledge/editor/entry-draft";
 import {
+  EditorWaitingBand,
   EntryConfirmation,
   EntryEditorActions,
   EntryEditorPage,
@@ -171,13 +172,17 @@ import {
 } from "../../views/spaces/knowledge/review/review-view";
 import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
-  deleteKnowledgeDraft,
+  deleteKnowledgeDraftIfMatch,
+  matchesSavedDraft,
+  readKnowledgeDraft,
   rehydrateDraft,
-  saveKnowledgeDraft,
+  saveKnowledgeDraftIfUnchanged,
   useKnowledgeDraft,
+  type StoredEntryDraft,
 } from "../../views/spaces/knowledge/editor/entry-draft-store";
 import {
   approveProposalAction,
+  checkDraftBaseAction,
   declineProposalAction,
   dismissProposalAction,
   eraseEntryAction,
@@ -272,6 +277,7 @@ const emptyDraft: Draft = {
 };
 
 type EditorSession = {
+  sessionId?: number;
   creating: boolean;
   namesFolder?: boolean;
   recordId: string;
@@ -931,8 +937,18 @@ function KnowledgeWorkspace({
       window.removeEventListener("online", clear);
     };
   }, [attachmentOffline]);
-  const isPersistedDraftKind =
-    editor !== undefined && !editor.proposal && !editor.creating;
+  const editorSessionSeqRef = useRef(0);
+  const draftRevisionRef = useRef<{
+    sessionId: number;
+    revision: string | null;
+  }>({ sessionId: 0, revision: null });
+  const erasedCheckRef = useRef<Set<string>>(new Set());
+  const [otherTabDraft, setOtherTabDraft] = useState<{
+    sessionId: number;
+    entryId: string;
+    current: StoredEntryDraft;
+  }>();
+  const isPersistedDraftKind = editor !== undefined && !editor.proposal;
   const savedEntryDraft = useKnowledgeDraft(
     viewerPersonId,
     scene.namespaceId,
@@ -947,23 +963,111 @@ function KnowledgeWorkspace({
   );
   const draftDirty =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
+  const activeOtherTabDraft =
+    editor &&
+    otherTabDraft &&
+    otherTabDraft.sessionId === (editor.sessionId ?? 0) &&
+    otherTabDraft.entryId === editor.recordId
+      ? otherTabDraft.current
+      : undefined;
   const draftSaved =
     isPersistedDraftKind &&
     draftDirty &&
-    activeSavedDraft !== undefined &&
-    editor.draft.attachmentFile === undefined;
+    !activeOtherTabDraft &&
+    matchesSavedDraft(
+      activeSavedDraft,
+      editor.draft,
+      editor.base,
+      editor.version,
+    );
+  useEffect(() => {
+    if (
+      editor ||
+      !currentEntry ||
+      !savedEntryDraft ||
+      resolved.mode !== "entry"
+    )
+      return;
+    const liveVersion = resolved.version ?? 1;
+    if (savedEntryDraft.baseVersion === liveVersion) return;
+    const checkKey = `${currentEntry.id}:${String(savedEntryDraft.baseVersion)}`;
+    if (erasedCheckRef.current.has(checkKey)) return;
+    erasedCheckRef.current.add(checkKey);
+    void checkDraftBaseAction({
+      namespace: scene.namespace,
+      space: scene.spaceSlug,
+      entry: currentEntry.id,
+      version: savedEntryDraft.baseVersion,
+    }).then((answer) => {
+      if (answer.status === "erased") {
+        const deleted = deleteKnowledgeDraftIfMatch(
+          viewerPersonId,
+          scene.namespaceId,
+          scene.spaceId,
+          currentEntry.id,
+          (stored) => stored.baseVersion === savedEntryDraft.baseVersion,
+        );
+        if (deleted) {
+          setReceipt({
+            tone: "info",
+            title: t("web.library.editor.draftBaseErased"),
+          });
+        }
+      } else if (answer.status === "unknown") {
+        erasedCheckRef.current.delete(checkKey);
+      }
+    });
+  }, [
+    currentEntry,
+    editor,
+    resolved,
+    savedEntryDraft,
+    scene.namespace,
+    scene.namespaceId,
+    scene.spaceSlug,
+    scene.spaceId,
+    t,
+    viewerPersonId,
+  ]);
   useEffect(() => {
     if (!isPersistedDraftKind) return;
+    const sessionId = editor.sessionId ?? 0;
+    const tracked = draftRevisionRef.current;
+    const expectedRevision =
+      tracked.sessionId === sessionId ? tracked.revision : null;
     if (!draftDirty) {
-      deleteKnowledgeDraft(
-        viewerPersonId,
-        scene.namespaceId,
-        scene.spaceId,
-        editor.recordId,
-      );
+      if (expectedRevision !== null) {
+        const deleted = deleteKnowledgeDraftIfMatch(
+          viewerPersonId,
+          scene.namespaceId,
+          scene.spaceId,
+          editor.recordId,
+          expectedRevision,
+        );
+        if (deleted) {
+          draftRevisionRef.current = { sessionId, revision: null };
+        }
+      }
       return;
     }
-    saveKnowledgeDraft(
+    if (editor.draft.attachmentFile !== undefined) return;
+    if (activeOtherTabDraft) return;
+    const existing = readKnowledgeDraft(
+      viewerPersonId,
+      scene.namespaceId,
+      scene.spaceId,
+      editor.recordId,
+    );
+    if (
+      matchesSavedDraft(existing, editor.draft, editor.base, editor.version)
+    ) {
+      draftRevisionRef.current = {
+        sessionId,
+        revision: existing?.revision ?? expectedRevision,
+      };
+      return;
+    }
+    const result = saveKnowledgeDraftIfUnchanged(
       viewerPersonId,
       scene.namespaceId,
       scene.spaceId,
@@ -973,8 +1077,19 @@ function KnowledgeWorkspace({
         base: editor.base,
         baseVersion: editor.version,
       },
+      expectedRevision,
     );
+    if (result.ok) {
+      draftRevisionRef.current = { sessionId, revision: result.entry.revision };
+    } else if (result.reason === "conflict") {
+      setOtherTabDraft({
+        sessionId,
+        entryId: editor.recordId,
+        current: result.current,
+      });
+    }
   }, [
+    activeOtherTabDraft,
     isPersistedDraftKind,
     editor,
     draftDirty,
@@ -985,7 +1100,6 @@ function KnowledgeWorkspace({
   const unsaved =
     draftDirty &&
     (Boolean(editor.proposal) ||
-      editor.creating ||
       editor.draft.attachmentFile !== undefined ||
       !draftSaved);
   const skipUnloadRef = useRef(false);
@@ -1243,21 +1357,94 @@ function KnowledgeWorkspace({
   function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
-      folder: folderLabel(resolved.root, resolved.path, rootName),
-      folderPath: [...resolved.path],
+      folder:
+        resolved.path.length > 0
+          ? folderLabel(resolved.root, resolved.path, rootName)
+          : "",
+      folderPath: resolved.path.length > 0 ? [...resolved.path] : undefined,
       name: "",
       summary: "",
       body: "",
       rule: false,
     };
+    const stored = namesFolder
+      ? undefined
+      : readKnowledgeDraft(
+          viewerPersonId,
+          scene.namespaceId,
+          scene.spaceId,
+          "new",
+        );
+    editorSessionSeqRef.current += 1;
+    const sessionId = editorSessionSeqRef.current;
+    draftRevisionRef.current = {
+      sessionId,
+      revision: stored?.revision ?? null,
+    };
+    setOtherTabDraft(undefined);
     setDialog(undefined);
     setEditor({
+      sessionId,
       creating: true,
       namesFolder,
       recordId: "new",
       version: 1,
-      base,
-      draft: base,
+      base: stored ? rehydrateDraft(stored.base, {}) : base,
+      draft: stored ? rehydrateDraft(stored.draft, {}) : base,
+    });
+  }
+
+  function applyOpenedEntryEditor(
+    entry: Extract<typeof resolved, { mode: "entry" }>,
+    stored: StoredEntryDraft | undefined,
+  ) {
+    const livePath = [...entry.path, entry.entry.slug ?? entry.entry.id].join(
+      "/",
+    );
+    const liveBase: Draft = {
+      path: livePath,
+      folder: folderLabel(entry.root, entry.path, rootName),
+      folderPath: [...entry.path],
+      name: entry.entry.name,
+      summary: entry.entry.summary,
+      body: entry.entry.body,
+      rule: Boolean(entry.entry.rule),
+      attachments: entry.entry.attachments,
+    };
+    const rehydrated = stored
+      ? {
+          base: rehydrateDraft(stored.base, {
+            path: livePath,
+            attachments: entry.entry.attachments,
+          }),
+          draft: rehydrateDraft(stored.draft, {
+            path: livePath,
+            attachments: entry.entry.attachments,
+          }),
+          version: stored.baseVersion,
+        }
+      : {
+          base: liveBase,
+          draft: liveBase,
+          version: entry.version ?? 1,
+        };
+    editorSessionSeqRef.current += 1;
+    const sessionId = editorSessionSeqRef.current;
+    draftRevisionRef.current = {
+      sessionId,
+      revision: stored?.revision ?? null,
+    };
+    setOtherTabDraft(undefined);
+    setDialog(undefined);
+    // Keep stored.baseVersion without synthesizing a local conflict so submission runs server merge first.
+    setEditor({
+      sessionId,
+      creating: false,
+      recordId: entry.entry.id,
+      recordKey: entry.key,
+      version: rehydrated.version,
+      base: rehydrated.base,
+      draft: rehydrated.draft,
     });
   }
 
@@ -1269,76 +1456,41 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
-    const livePath = [
-      ...resolved.path,
-      resolved.entry.slug ?? resolved.entry.id,
-    ].join("/");
-    const liveBase: Draft = {
-      path: livePath,
-      folder: folderLabel(resolved.root, resolved.path, rootName),
-      folderPath: [...resolved.path],
-      name: resolved.entry.name,
-      summary: resolved.entry.summary,
-      body: resolved.entry.body,
-      rule: Boolean(resolved.entry.rule),
-      attachments: resolved.entry.attachments,
-    };
-    const stored =
-      savedEntryDraft && resolved.entry.id === currentEntry?.id
-        ? savedEntryDraft
-        : undefined;
-    const rehydrated = stored
-      ? {
-          base: rehydrateDraft(stored.base, {
-            path: livePath,
-            attachments: resolved.entry.attachments,
-          }),
-          draft: rehydrateDraft(stored.draft, {
-            path: livePath,
-            attachments: resolved.entry.attachments,
-          }),
-          version: stored.baseVersion,
+    const entry = resolved;
+    const liveVersion = entry.version ?? 1;
+    const stored = readKnowledgeDraft(
+      viewerPersonId,
+      scene.namespaceId,
+      scene.spaceId,
+      entry.entry.id,
+    );
+    if (stored && stored.baseVersion !== liveVersion) {
+      void checkDraftBaseAction({
+        namespace: scene.namespace,
+        space: scene.spaceSlug,
+        entry: entry.entry.id,
+        version: stored.baseVersion,
+      }).then((answer) => {
+        if (answer.status === "erased") {
+          deleteKnowledgeDraftIfMatch(
+            viewerPersonId,
+            scene.namespaceId,
+            scene.spaceId,
+            entry.entry.id,
+            (item) => item.baseVersion === stored.baseVersion,
+          );
+          setReceipt({
+            tone: "info",
+            title: t("web.library.editor.draftBaseErased"),
+          });
+          applyOpenedEntryEditor(entry, undefined);
+          return;
         }
-      : {
-          base: liveBase,
-          draft: liveBase,
-          version: resolved.version ?? 1,
-        };
-    const staleVersion =
-      stored !== undefined && stored.baseVersion !== (resolved.version ?? 1);
-    setDialog(undefined);
-    setEditor({
-      creating: false,
-      recordId: resolved.entry.id,
-      recordKey: resolved.key,
-      version: rehydrated.version,
-      base: rehydrated.base,
-      draft: rehydrated.draft,
-      ...(staleVersion
-        ? {
-            pendingConflict: {
-              version: resolved.version ?? 1,
-              conflict: {
-                path: livePath,
-                name: resolved.entry.name,
-                summary: resolved.entry.summary,
-                body: resolved.entry.body,
-                rule: Boolean(resolved.entry.rule),
-                attachments: resolved.entry.attachments,
-                who:
-                  resolved.entry.approver?.name ??
-                  resolved.entry.writtenBy?.name,
-                date:
-                  resolved.entry.approver?.isoDate ??
-                  resolved.entry.approver?.date ??
-                  resolved.entry.writtenBy?.isoDate ??
-                  resolved.entry.writtenBy?.date ??
-                  "",
-              },
-            },
-          }
-        : {}),
-    });
+        applyOpenedEntryEditor(entry, stored);
+      });
+      return;
+    }
+    applyOpenedEntryEditor(entry, stored);
   }
 
   const signInHref = (href?: string) =>
@@ -1661,28 +1813,57 @@ function KnowledgeWorkspace({
     }
     if (
       dirty &&
-      (Boolean(editor.proposal) ||
-        editor.creating ||
-        editor.draft.attachmentFile !== undefined)
+      (Boolean(editor.proposal) || editor.draft.attachmentFile !== undefined)
     ) {
       setDialog("discard");
       return;
     }
     if (dirty) {
-      const persisted = saveKnowledgeDraft(
+      if (activeOtherTabDraft) {
+        setDialog("discard");
+        return;
+      }
+      const sessionId = editor.sessionId ?? 0;
+      const expectedRevision =
+        draftRevisionRef.current.sessionId === sessionId
+          ? draftRevisionRef.current.revision
+          : null;
+      const existing = readKnowledgeDraft(
         viewerPersonId,
         scene.namespaceId,
         scene.spaceId,
         editor.recordId,
-        {
-          draft: editor.draft,
-          base: editor.base,
-          baseVersion: editor.version,
-        },
       );
-      if (!persisted) {
-        setDialog("discard");
-        return;
+      if (
+        !matchesSavedDraft(existing, editor.draft, editor.base, editor.version)
+      ) {
+        const result = saveKnowledgeDraftIfUnchanged(
+          viewerPersonId,
+          scene.namespaceId,
+          scene.spaceId,
+          editor.recordId,
+          {
+            draft: editor.draft,
+            base: editor.base,
+            baseVersion: editor.version,
+          },
+          expectedRevision,
+        );
+        if (!result.ok) {
+          if (result.reason === "conflict") {
+            setOtherTabDraft({
+              sessionId,
+              entryId: editor.recordId,
+              current: result.current,
+            });
+          }
+          setDialog("discard");
+          return;
+        }
+        draftRevisionRef.current = {
+          sessionId,
+          revision: result.entry.revision,
+        };
       }
     }
     void leaveBackStep().then(() => {
@@ -1708,12 +1889,11 @@ function KnowledgeWorkspace({
   const confirmationDraft: Draft | undefined =
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
-  function focusConfirmTrigger(kind: "publish" | "restore" | "not-me") {
-    if (kind !== "not-me") return;
+  function focusNotMeTrigger() {
     requestAnimationFrame(() => {
       document
         .querySelector<HTMLButtonElement>(
-          `button[data-confirm="${kind}"]:not(:disabled)`,
+          `button[data-confirm="not-me"]:not(:disabled)`,
         )
         ?.focus({ preventScroll: true });
     });
@@ -2680,22 +2860,28 @@ function KnowledgeWorkspace({
           if (dialog === "publish") {
             setPublishOutcome(undefined);
             setPublishProposalKey(undefined);
-            focusConfirmTrigger("publish");
-          }
-          if (dialog === "restore") {
-            focusConfirmTrigger("restore");
           }
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
-            if (editor && !editor.creating && !editor.proposal) {
-              deleteKnowledgeDraft(
-                viewerPersonId,
-                scene.namespaceId,
-                scene.spaceId,
-                editor.recordId,
-              );
+            if (editor && !editor.proposal) {
+              const sessionId = editor.sessionId ?? 0;
+              const expectedRevision =
+                draftRevisionRef.current.sessionId === sessionId
+                  ? draftRevisionRef.current.revision
+                  : null;
+              if (expectedRevision !== null) {
+                deleteKnowledgeDraftIfMatch(
+                  viewerPersonId,
+                  scene.namespaceId,
+                  scene.spaceId,
+                  editor.recordId,
+                  expectedRevision,
+                );
+                draftRevisionRef.current = { sessionId, revision: null };
+              }
             }
+            setOtherTabDraft(undefined);
             await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
             setPendingLeave(undefined);
@@ -2730,6 +2916,7 @@ function KnowledgeWorkspace({
             const key = idempotencyKeyFor(targetKey);
             const unconfirmed = eraseWrite === "unknown";
             const attempt = attemptRef.current;
+            const actionStartedAt = Date.now();
             erasingRef.current = true;
             setEraseWrite("sending");
             try {
@@ -2794,6 +2981,13 @@ function KnowledgeWorkspace({
                 eraseTarget.kind === "entry" ||
                 (eraseTarget.kind === "version" && liveOnlyVersion)
               ) {
+                deleteKnowledgeDraftIfMatch(
+                  viewerPersonId,
+                  scene.namespaceId,
+                  scene.spaceId,
+                  eraseTarget.entryId,
+                  (stored) => stored.savedAt <= actionStartedAt,
+                );
                 forgetRecentVisits(reader, scene.namespaceId, [
                   eraseTarget.entryId,
                 ]);
@@ -2843,6 +3037,13 @@ function KnowledgeWorkspace({
                 }
                 return undefined;
               }
+              deleteKnowledgeDraftIfMatch(
+                viewerPersonId,
+                scene.namespaceId,
+                scene.spaceId,
+                eraseTarget.entryId,
+                (stored) => stored.baseVersion === eraseTarget.version,
+              );
               setReceipt({
                 tone: "success",
                 title: t("web.library.client.versionErased"),
@@ -2879,6 +3080,7 @@ function KnowledgeWorkspace({
             );
             const unconfirmed = removeWrite === "unknown";
             const attempt = attemptRef.current;
+            const actionStartedAt = Date.now();
             setRemoveWrite("sending");
             try {
               const result = await removeEntryAction({
@@ -2911,6 +3113,15 @@ function KnowledgeWorkspace({
                 return undefined;
               }
               if ("path" in result.value && entryHref) {
+                deleteKnowledgeDraftIfMatch(
+                  viewerPersonId,
+                  scene.namespaceId,
+                  scene.spaceId,
+                  removeTarget.entryId,
+                  (stored) =>
+                    stored.baseVersion <= removeTarget.version &&
+                    stored.savedAt <= actionStartedAt,
+                );
                 const title =
                   result.value.removed.length > 0
                     ? result.value.removed.join(" ")
@@ -2962,6 +3173,7 @@ function KnowledgeWorkspace({
                   };
             restoreAttemptRef.current = pinned;
             setRestoreAttempt(pinned);
+            const actionStartedAt = Date.now();
             const result = await restoreEntryAction({
               namespace: scene.namespaceId,
               space: scene.spaceId,
@@ -2989,6 +3201,15 @@ function KnowledgeWorkspace({
               applyProposedReceipt(result.value, { backHref: entryHref });
               return undefined;
             }
+            deleteKnowledgeDraftIfMatch(
+              viewerPersonId,
+              scene.namespaceId,
+              scene.spaceId,
+              pinned.entryId,
+              (stored) =>
+                stored.baseVersion <= pinned.version &&
+                stored.savedAt <= actionStartedAt,
+            );
             navigateToEntryTarget(
               result.value,
               t("web.library.client.restoredFrom", { version: pinned.from }),
@@ -3348,14 +3569,24 @@ function KnowledgeWorkspace({
               submitted,
             );
             if (closesEditor) {
-              if (!submitted.creating && !submitted.proposal) {
-                deleteKnowledgeDraft(
-                  viewerPersonId,
-                  scene.namespaceId,
-                  scene.spaceId,
-                  submitted.recordId,
-                );
+              if (!submitted.proposal) {
+                const sessionId = submitted.sessionId ?? 0;
+                const expectedRevision =
+                  draftRevisionRef.current.sessionId === sessionId
+                    ? draftRevisionRef.current.revision
+                    : null;
+                if (expectedRevision !== null) {
+                  deleteKnowledgeDraftIfMatch(
+                    viewerPersonId,
+                    scene.namespaceId,
+                    scene.spaceId,
+                    submitted.recordId,
+                    expectedRevision,
+                  );
+                  draftRevisionRef.current = { sessionId, revision: null };
+                }
               }
+              setOtherTabDraft(undefined);
               await leaveBackStep();
               releaseLeaveGuard();
               skipUnloadRef.current = true;
@@ -3425,14 +3656,24 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (!submitted.creating && !submitted.proposal) {
-            deleteKnowledgeDraft(
-              viewerPersonId,
-              scene.namespaceId,
-              scene.spaceId,
-              submitted.recordId,
-            );
+          if (!submitted.proposal) {
+            const sessionId = submitted.sessionId ?? 0;
+            const expectedRevision =
+              draftRevisionRef.current.sessionId === sessionId
+                ? draftRevisionRef.current.revision
+                : null;
+            if (expectedRevision !== null) {
+              deleteKnowledgeDraftIfMatch(
+                viewerPersonId,
+                scene.namespaceId,
+                scene.spaceId,
+                submitted.recordId,
+                expectedRevision,
+              );
+              draftRevisionRef.current = { sessionId, revision: null };
+            }
           }
+          setOtherTabDraft(undefined);
           await leaveBackStep();
           releaseLeaveGuard();
           skipUnloadRef.current = true;
@@ -3952,7 +4193,7 @@ function KnowledgeWorkspace({
       }}
       onClose={() => {
         setTakeBackDialog(undefined);
-        focusConfirmTrigger("not-me");
+        focusNotMeTrigger();
       }}
     />
   );
@@ -4126,6 +4367,77 @@ function KnowledgeWorkspace({
       versionErasedGone ||
       removalNotice ||
       receipt?.removal);
+  function handleDeleteDraft() {
+    if (!editor || !isPersistedDraftKind) return;
+    const sessionId = editor.sessionId ?? 0;
+    const expectedRevision =
+      draftRevisionRef.current.sessionId === sessionId
+        ? draftRevisionRef.current.revision
+        : null;
+    if (expectedRevision !== null) {
+      deleteKnowledgeDraftIfMatch(
+        viewerPersonId,
+        scene.namespaceId,
+        scene.spaceId,
+        editor.recordId,
+        expectedRevision,
+      );
+      draftRevisionRef.current = { sessionId, revision: null };
+    }
+    setOtherTabDraft(undefined);
+    void leaveBackStep().then(() => {
+      releaseLeaveGuard();
+      setEditor(undefined);
+    });
+  }
+
+  function handleLoadOtherTabDraft() {
+    if (!editor || !activeOtherTabDraft) return;
+    const sessionId = editor.sessionId ?? 0;
+    const next = activeOtherTabDraft;
+    const livePath = editor.base.path;
+    const liveAttachments = editor.base.attachments;
+    draftRevisionRef.current = { sessionId, revision: next.revision };
+    setOtherTabDraft(undefined);
+    setEditor((active) =>
+      active && active.sessionId === editor.sessionId
+        ? {
+            ...active,
+            version: next.baseVersion,
+            base: rehydrateDraft(next.base, {
+              path: livePath,
+              attachments: liveAttachments,
+            }),
+            draft: rehydrateDraft(next.draft, {
+              path: livePath,
+              attachments: liveAttachments,
+            }),
+          }
+        : active,
+    );
+  }
+
+  function handleReplaceOtherTabDraft() {
+    if (!editor) return;
+    const sessionId = editor.sessionId ?? 0;
+    const result = saveKnowledgeDraftIfUnchanged(
+      viewerPersonId,
+      scene.namespaceId,
+      scene.spaceId,
+      editor.recordId,
+      {
+        draft: editor.draft,
+        base: editor.base,
+        baseVersion: editor.version,
+      },
+      undefined,
+    );
+    if (result.ok) {
+      draftRevisionRef.current = { sessionId, revision: result.entry.revision };
+      setOtherTabDraft(undefined);
+    }
+  }
+
   const goneMessage =
     removalNotice ?? (receipt?.removal ? receipt.title : undefined);
 
@@ -4348,24 +4660,54 @@ function KnowledgeWorkspace({
                   hasSavedDraft={
                     isPersistedDraftKind &&
                     (draftSaved ||
+                      activeSavedDraft !== undefined ||
                       (savedEntryDraft !== undefined &&
                         editor.recordId === currentEntry?.id))
                   }
                   onDeleteDraft={
-                    isPersistedDraftKind
-                      ? () => {
-                          deleteKnowledgeDraft(
-                            viewerPersonId,
-                            scene.namespaceId,
-                            scene.spaceId,
-                            editor.recordId,
-                          );
-                          void leaveBackStep().then(() => {
-                            releaseLeaveGuard();
-                            setEditor(undefined);
-                          });
+                    isPersistedDraftKind ? handleDeleteDraft : undefined
+                  }
+                  draftNotice={
+                    activeOtherTabDraft ? (
+                      <Notice
+                        tone="warning"
+                        role="status"
+                        action={{
+                          label: t("web.library.editor.loadOtherTabDraft"),
+                          onClick: handleLoadOtherTabDraft,
+                        }}
+                      >
+                        {t("web.library.editor.draftConflictOtherTab")}{" "}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleReplaceOtherTabDraft}
+                        >
+                          {t("web.library.editor.replaceOtherTabDraft")}
+                        </Button>
+                      </Notice>
+                    ) : undefined
+                  }
+                  waitingBand={
+                    !editor.creating &&
+                    !editor.proposal &&
+                    waitingChanges?.link &&
+                    changeHref ? (
+                      <EditorWaitingBand
+                        hue={
+                          levelsAt(
+                            resolved.root,
+                            editor.draft.folderPath ?? resolved.path,
+                          ).at(-1)?.hue ?? "rules"
                         }
-                      : undefined
+                        phone={phone}
+                        actor={waitingChanges.actor}
+                        label={t("web.library.client.review")}
+                        onReview={() => {
+                          leaveWithConfirm(changeHref);
+                        }}
+                      />
+                    ) : undefined
                   }
                   hue={
                     levelsAt(

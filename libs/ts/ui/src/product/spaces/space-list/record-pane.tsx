@@ -258,6 +258,8 @@ export function orderFooterActions(content: ReactNode, phone: boolean) {
 }
 
 export function Modal({
+  open = true,
+  onOpenChangeComplete,
   title,
   description,
   children,
@@ -269,6 +271,8 @@ export function Modal({
   hideClose,
   question,
 }: {
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
   title: string;
   description?: ReactNode;
   children?: ReactNode;
@@ -324,14 +328,21 @@ export function Modal({
         paddingRight: `max(${sheetInset}, env(safe-area-inset-right))`,
       }
     : undefined;
+  const titleClassName = cx(
+    css.dialogTitle,
+    question && css.questionTitle,
+    hideClose && css.noCloseTitle,
+  );
   if (phone && scrollBody)
     return (
       <FormSheet
+        open={open}
+        onOpenChangeComplete={onOpenChangeComplete}
         title={title}
         description={description}
         onClose={onClose}
         className={modalClassName}
-        titleClassName={cx(css.dialogTitle, question && css.questionTitle)}
+        titleClassName={titleClassName}
         closeClassName={css.plainClose}
         hideClose={hideClose || question}
         style={insets}
@@ -343,11 +354,12 @@ export function Modal({
 
   return (
     <Dialog
-      open
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       presentation={phone ? "sheet" : "dialog"}
       dismissible={Boolean(onClose)}
-      onOpenChange={(open) => {
-        if (!open) onClose?.();
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose?.();
       }}
     >
       <DialogBackdrop />
@@ -359,11 +371,7 @@ export function Modal({
         style={insets}
       >
         <DialogHeader>
-          <DialogTitle
-            className={cx(css.dialogTitle, question && css.questionTitle)}
-          >
-            {title}
-          </DialogTitle>
+          <DialogTitle className={titleClassName}>{title}</DialogTitle>
           {!hideClose && !(question && phone) && (
             <DialogClose
               className={css.plainClose}

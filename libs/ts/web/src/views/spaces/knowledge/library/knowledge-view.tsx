@@ -75,6 +75,7 @@ import { KnowledgeWaiting } from "./knowledge-waiting";
 import {
   countsFor,
   entriesIn,
+  knowledgeBacklinks,
   entryAddress,
   entryCount,
   knowledgeHref,
@@ -565,6 +566,10 @@ function KnowledgeLibrary(
     names.length > 2 ? [names[0], "…", names.at(-1)].join(" › ") : undefined;
   const [openCommentRecord, setOpenCommentRecord] = useState<string>();
   const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
+  const [phoneSection, setPhoneSection] = useState<{
+    entryId: string;
+    section: "links" | "details";
+  }>();
   const commentRecord =
     canOpenComments &&
     !listBlocked &&
@@ -607,6 +612,17 @@ function KnowledgeLibrary(
     ...(commentRecord && phone
       ? [{ id: commentAction, label: commentLauncher(t, commentRecord) }]
       : []),
+    ...(phone && entry && !entry.proposed && !entry.removed
+      ? [
+          ...(entry.linksTo?.length ||
+          knowledgeBacklinks(entry, all, format.compare).length ||
+          entry.brokenLinkCount
+            ? [{ id: "/phone-links", label: t("web.library.reading.links") }]
+            : []),
+          { id: "/history", label: t("web.library.history.versionsTitle") },
+          { id: "/phone-details", label: t("web.library.history.details") },
+        ]
+      : []),
     ...(props.entryActions ?? []).filter(({ id }) => id !== commentAction),
   ];
   const visibleComments = commentRecord && commentCount(commentRecord);
@@ -633,6 +649,14 @@ function KnowledgeLibrary(
   function handleEntryAction(action: string) {
     if (action === "/search") {
       setPhoneSearch(pathKey);
+      return;
+    }
+    if (action === "/phone-links" && entry) {
+      setPhoneSection({ entryId: entry.id, section: "links" });
+      return;
+    }
+    if (action === "/phone-details" && entry) {
+      setPhoneSection({ entryId: entry.id, section: "details" });
       return;
     }
     if (action === commentAction && commentRecord) {
@@ -712,6 +736,13 @@ function KnowledgeLibrary(
           notMeDisabled: props.notMeDisabled,
           markPending: props.markPending,
           provenanceOpen: props.provenanceOpen,
+          phoneSection:
+            phone && phoneSection?.entryId === entry.id
+              ? phoneSection.section
+              : undefined,
+          onClosePhoneSection: () => {
+            setPhoneSection(undefined);
+          },
         }}
       />
     ));

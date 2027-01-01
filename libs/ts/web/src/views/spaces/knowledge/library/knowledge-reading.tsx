@@ -71,6 +71,8 @@ export function KnowledgeReading({
   versionCount,
   onResumeDraft,
   attachmentError,
+  phoneSection,
+  onClosePhoneSection,
 }: {
   entry: Entry;
   hue: Folder["hue"];
@@ -103,6 +105,8 @@ export function KnowledgeReading({
   versionCount?: number;
   onResumeDraft?: () => void;
   attachmentError?: string;
+  phoneSection?: "links" | "details";
+  onClosePhoneSection?: () => void;
 }) {
   const locale = useLocale();
   const t = useTranslations();
@@ -320,11 +324,17 @@ export function KnowledgeReading({
   if (entry.agentReads && entry.agentReads.reads > 0) {
     detailRows.push({
       label: t("web.library.reading.agentReadsLabel"),
-      value: t("web.library.reading.agentReadsValue", {
-        reads: entry.agentReads.reads,
-        tasks: entry.agentReads.tasks,
-        days: entry.agentReads.days,
-      }),
+      value:
+        entry.agentReads.tasks > 0
+          ? t("web.library.reading.agentReadsNoTasks", {
+              reads: entry.agentReads.reads,
+              days: entry.agentReads.days,
+            })
+          : t("web.library.reading.agentReadsValue", {
+              reads: entry.agentReads.reads,
+              tasks: entry.agentReads.tasks,
+              days: entry.agentReads.days,
+            }),
     });
   }
   if (entry.version !== undefined) {
@@ -417,6 +427,8 @@ export function KnowledgeReading({
           : undefined
       }
       attachmentError={attachmentError}
+      phoneSection={phoneSection}
+      onClosePhoneSection={onClosePhoneSection}
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}
