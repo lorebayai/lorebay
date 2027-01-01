@@ -53,8 +53,9 @@ changes, not change space settings or approve Rules directly. If you are a
   **Settings** → **Who adds people**.
 - **Bringing someone new into the organization:** On Lorebay Cloud,
   organization **Owners** invite to any role and **Admins** invite to
-  **Admin**, **Member**, and **Viewer**. On a self-hosted server, organization
-  **Admins** add new people. For the steps, see
+  **Admin**, **Member**, and **Viewer**. On a self-hosted server with database
+  accounts, organization **Admins** add new people (on a users-file server,
+  the server operator adds them). For the steps, see
   [Add people to your team](add-people.md).
 
 For exact role codes, role caps, export checks, and enforcement rules, see

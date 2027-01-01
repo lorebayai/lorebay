@@ -48,8 +48,9 @@ to invite** (Contributors see **Copy a message** only).
 
 ## On a company or self-hosted server
 
-An organization admin adds the person first, then you add them to the space
-with steps 1–4.
+With database accounts, an organization admin adds the person first, then you
+add them to the space with steps 1–4. If the server uses a users file, ask your
+server operator to add the account there instead.
 
 ### Do it by hand
 
@@ -57,7 +58,8 @@ with steps 1–4.
 lorebay person add 'Lee Park' --username lee
 ```
 
-Pass the printed setup link to them yourself so they can set a password.
+Requires database accounts. Pass the printed setup link to them yourself so they
+can set a password.
 
 ## What you see now
 
@@ -73,8 +75,9 @@ For what each role allows, see [What each role may do](roles.md).
 ## If it doesn't work
 
 - **`<name>` is not in `<org>`.** (self-hosted): That person isn't in your
-  organization yet. Ask an organization admin to add them with `lorebay person
-  add`, then add them to the space.
+  organization yet. With database accounts, ask an organization admin to add
+  them with `lorebay person add` (or ask your server operator to add them to
+  the users file), then add them to the space.
 - **Nobody in `<org>` is called `<name>`. To invite someone new, type their
   email address.** (Lorebay Cloud): Enter their full email address instead of
   their name to send an invitation.
