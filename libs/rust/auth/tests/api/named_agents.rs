@@ -3637,6 +3637,10 @@ async fn deliver_session_skips_repeat_write_and_delete_org_clears_delivery_rows(
         let t0 = aligned_now()?;
         harness.clock.set(t0);
         let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let task_id = create_harbor_task(&auth.library, &caller, "Delivery task").await?;
+        for _ in 0..58 {
+            add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
+        }
         let org = caller.tenant_id.parse()?;
         let request = lorebay_core::DeliveryRequest::builder()
             .mode(lorebay_core::DeliveryMode::Ordinary)
