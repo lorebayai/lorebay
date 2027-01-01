@@ -566,7 +566,16 @@ async fn approve_space_request(server: &Server, space: &str, request: &Value) {
     let id = request["id"].as_str().unwrap();
     let path = format!("{}/requests/{id}", namespace_space_path(space));
     let owner = create_password_session_ok(server, DEVICE_A).await;
-    step_up_approval(server, &owner, id).await;
+    if list_page(server, &owner, &path, &[]).await["step_up"]["decisions"]
+        .as_array()
+        .is_some_and(|decisions| {
+            decisions
+                .iter()
+                .any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true)
+        })
+    {
+        step_up_approval(server, &owner, id).await;
+    }
     let read = approval(server, &owner, &path).await;
     let path = format!("{path}/approve");
     let key = Uuid::now_v7().to_string();
