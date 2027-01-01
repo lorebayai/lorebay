@@ -295,7 +295,7 @@ const workingQuestion = knowledgeProposalName(englishTranslator, {
   requester_agent_name: focusedQuill.actor.name,
   target: null,
   proposals: reviewRequests.severalChanges.review.proposals,
-  task: { key: workingTask.key },
+  task: { key: workingTask.key, title: workingTask.title },
 });
 
 export const focusedKnowledgeBatch: Request = {
@@ -360,7 +360,7 @@ function reviewBatch(proposals: typeof batchProposals) {
     ...focusedKnowledgeBatch,
     question: englishTranslator("web.requests.name.knowledgeChangesFrom", {
       count: proposals.length,
-      key: workingTask.key,
+      title: workingTask.title,
     }),
     review: { kind: "knowledge", proposals },
   } satisfies Request;

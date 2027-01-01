@@ -106,33 +106,13 @@
 }
 
 .header[data-scrollable] {
-  --fade-before: 0px;
-  --fade-before-edge: 0px;
-  --fade-after: 0px;
-  --fade-after-edge: 0px;
-
   overflow: auto;
   overscroll-behavior: contain;
+  padding-block-end: var(--space-lg);
 }
 
-.header[data-scrollable]:is([data-fade-before], [data-fade-after]) {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent var(--fade-before-edge),
-    var(--color-on-surface) var(--fade-before),
-    var(--color-on-surface) calc(100% - var(--fade-after)),
-    transparent calc(100% - var(--fade-after-edge))
-  );
-}
-
-.header[data-scrollable][data-fade-before] {
-  --fade-before: var(--space-xl);
-  --fade-before-edge: var(--space-2xs);
-}
-
-.header[data-scrollable][data-fade-after] {
-  --fade-after: var(--space-3xl);
-  --fade-after-edge: var(--space-xs);
+.content[data-variant="question"] .header[data-scrollable] {
+  padding-block-end: var(--space-lg);
 }
 
 .titleRow {
@@ -190,13 +170,15 @@
   overscroll-behavior: contain;
   margin: calc(-1 * var(--actions-focus-gutter));
   padding: var(--actions-focus-gutter);
+  padding-block-end: max(var(--space-lg), var(--actions-focus-gutter));
 }
 
 .content[data-variant="question"] .actions {
   gap: var(--space-xs);
   margin-block-end: calc(-1 * var(--actions-focus-gutter));
-  padding-block-end: calc(
-    var(--phone-sheet-padding) + var(--actions-focus-gutter)
+  padding-block-end: max(
+    var(--space-lg),
+    calc(var(--phone-sheet-padding) + var(--actions-focus-gutter))
   );
 }
 
@@ -253,7 +235,14 @@
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
-.header[data-scrollable]:focus-visible {
+.header[data-scrollable]:is(
+    [data-fade-before],
+    [data-fade-after]
+  ):focus-visible,
+.actions:is([data-fade-before], [data-fade-after]):is(
+    :focus-visible,
+    :has(:focus-visible)
+  ) {
   mask-image: none;
 }
 

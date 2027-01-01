@@ -50,6 +50,18 @@
   }
 }
 
+.paneBody:has(> .pinnedHeader)[data-fade-before] {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+}
+
+@media (height >= 30rem) {
+  .paneBody:has([data-sticky])[data-fade-after] {
+    --fade-after: 0px;
+    --fade-after-edge: 0px;
+  }
+}
+
 .paneBody > .pinnedHeader {
   position: sticky;
   inset-block-start: calc(-1 * var(--request-pane-top-padding));
@@ -147,20 +159,6 @@
   .paneCard[data-unified][data-wide-card] .decisionFoot {
     position: relative;
     padding-block-start: var(--space-sm);
-  }
-
-  .paneCard[data-unified][data-wide-card] .decisionFoot::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 100%;
-    block-size: var(--space-lg);
-    background: linear-gradient(
-      to bottom,
-      transparent,
-      var(--color-surface-raised)
-    );
-    pointer-events: none;
   }
 }
 
@@ -310,16 +308,6 @@
     position: relative;
     padding-block-start: var(--space-sm);
   }
-
-  .phonePaneBody .paneCard[data-wide-card] .decisionFoot::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 100%;
-    block-size: var(--space-lg);
-    background: linear-gradient(to bottom, transparent, var(--color-surface));
-    pointer-events: none;
-  }
 }
 
 .phonePaneBody .paneBody:has(> [data-question-center]),
@@ -371,6 +359,7 @@
 
 .phonePaneBody .paneCard[data-flow] .paneBody {
   overflow: visible;
+  mask-image: none;
 }
 
 .phonePaneBody .paneCard[data-flow] .decisionFoot {
@@ -406,6 +395,7 @@
 
   .paneCard:not(:has([data-request-held], [data-closed-card])) .paneBody {
     overflow: visible;
+    mask-image: none;
   }
 }
 
