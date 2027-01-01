@@ -8,7 +8,7 @@ use lorebay_auth::{
 use lorebay_core::StorageOrigin;
 use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, PageSizes, TargetNamespace};
 use lorebay_storage::Settings as StorageSettings;
-use lorebay_types::{Clock, Parts};
+use lorebay_types::{Clock, Parts, now_millis};
 use std::future::pending;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -19,16 +19,18 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode, header};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    ActorChannel, AllowAll, Allowance, ApproveRequestOutcome, CallContext, CallOperation,
-    CallTarget, Caller, CallerPolicy, ChangeConsumer, CreatedAgentSpace, DecidedRequest, Event,
-    HeldJoin, HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget,
-    NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
-    PersonRequestSource, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceAccessError,
-    SpaceChanges, SpaceHoldInput, SpaceHoldScope, SpaceJoinPrompt, SpaceRole, SpaceVisibility,
-    TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope,
-    add_person, approve_request_in_namespace, change_person, change_space, create_knowledge_entry,
-    create_space_as_owner, get_space_join_prompt, join_space_in, list_waiting_requests, read_space,
-    rotate_space_join_code, rule_knowledge, submit_person_request,
+    ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
+    ApproveRequestOutcome, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
+    ChangeConsumer, CreatedAgentSpace, DecidedRequest, Event, HeldJoin, HostRequestKind,
+    KindDecision, KindDecisionAsk, KindOperation, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
+    PageOptions, PersonDetails, PersonRequestContent, PersonRequestSource, RequestApproval,
+    RequestForm, RequestKinds, RouteAsk, SpaceAccessError, SpaceChanges, SpaceHoldInput,
+    SpaceHoldScope, SpaceJoinPrompt, SpaceRole, SpaceVisibility, TenantKind, TextSettings,
+    VersionedKnowledgeTarget, WaitingRequestFilters, Write, WriteOperation, WriteScope, add_person,
+    agent_work_reason, approve_request_in_namespace, change_person, change_space,
+    create_knowledge_entry, create_space_as_owner, end_agent_work, get_space_join_prompt,
+    join_space_in, list_waiting_requests, read_space, remove_agent, rotate_space_join_code,
+    rule_knowledge, submit_person_request,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
@@ -2123,123 +2125,160 @@ async fn agent_join_refuses_nonmember_sponsor_in_private_space_before_host_check
     .await
 }
 
+struct RemovedRenameCase {
+    auth: AuthState,
+    owner: Caller,
+    prompt: SpaceJoinPrompt,
+    tool: Value,
+    id: String,
+    caller: AgentCaller,
+    input: JoinSpaceInput,
+}
+
+async fn setup_removed_rename_case(db: &TestDatabase) -> Result<RemovedRenameCase> {
+    let (_, auth, _) = agent_org(db, &["alice"]).await?;
+    let alice = cli_sign_in(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+    let prompt = team_prompt(&auth, &alice).await?;
+    let tool = connection(&auth, token(&alice)?, "Rename tool").await?;
+    let id = seed_joined_agent(&auth, &prompt, &tool, "Rename racer").await?;
+    let caller = agent_caller(&auth, token(&tool)?).await?;
+    let input = JoinSpaceInput {
+        name: Some("Removed rename".into()),
+        join_code: Some(prompt.join_code.clone()),
+        target_space: Some(prompt.space.id.clone()),
+        rename_of: Some(id.clone()),
+        new_agent: false,
+        session: None,
+    };
+    Ok(RemovedRenameCase {
+        auth,
+        owner,
+        prompt,
+        tool,
+        id,
+        caller,
+        input,
+    })
+}
+
+async fn assert_removed_rename_refused(
+    case: &RemovedRenameCase,
+    result: Result<lorebay_auth::NamedJoin, NamedAgentError>,
+) -> Result<()> {
+    let problem = Problem::from(result.err().context("removed agent must not rename")?);
+    assert_eq!(problem.code.code, "validation.failed");
+    assert_eq!(problem.errors.len(), 1);
+    assert_eq!(
+        (&*problem.errors[0].field, &*problem.errors[0].code),
+        ("code", "invalid")
+    );
+    let page = PageOptions::new(None, None, PageSizes::default())?;
+    let roster = lorebay_core::list_space_members(
+        &case.auth.library,
+        &case.owner,
+        &case.prompt.space.id,
+        page,
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await?;
+    assert!(
+        roster
+            .items
+            .iter()
+            .flat_map(|r| &r.agents)
+            .all(|r| r.agent.id != case.id)
+    );
+    let agent = start(
+        &case.auth,
+        token(&case.tool)?,
+        &format!("/agents/{}", case.id),
+    )
+    .await?;
+    assert_eq!(agent["agent"]["name"], "Rename racer");
+    Ok(())
+}
+
 #[tokio::test]
 async fn rename_refuses_agent_removed_from_space() -> Result<()> {
     with_database(async |db| {
-        let (_, auth, _) = agent_org(db, &["alice"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Rename tool").await?;
-        let id = seed_joined_agent(&auth, &prompt, &tool, "Rename racer").await?;
-        let caller = agent_caller(&auth, token(&tool)?).await?;
-        let input = JoinSpaceInput {
-            name: Some("Removed rename".into()),
-            join_code: Some(prompt.join_code.clone()),
-            target_space: Some(prompt.space.id.clone()),
-            rename_of: Some(id.clone()),
-            new_agent: false,
-            session: None,
-        };
-        let result = if let Some(observer) = &db.observer {
-            race_removed_membership_rename(observer, (&auth, &owner), caller, (&prompt, &id), input)
-                .await?
-        } else {
-            lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, &id, true).await?;
-            lorebay_auth::join_space(&auth, &caller, input, None).await
-        };
-        let problem = Problem::from(result.err().context("removed agent must not rename")?);
-        assert_eq!(problem.code.code, "validation.failed");
-        assert_eq!(problem.errors.len(), 1);
-        assert_eq!(
-            (&*problem.errors[0].field, &*problem.errors[0].code),
-            ("code", "invalid")
-        );
-        let page = PageOptions::new(None, None, PageSizes::default())?;
-        let roster = lorebay_core::list_space_members(
-            &auth.library,
-            &owner,
-            &prompt.space.id,
-            page,
-            lorebay_core::SpaceMemberFilters::default(),
+        let case = setup_removed_rename_case(db).await?;
+        lorebay_core::remove_agent(
+            &case.auth.library,
+            &case.owner,
+            &case.prompt.space.id,
+            &case.id,
+            true,
         )
         .await?;
-        assert!(
-            roster
-                .items
-                .iter()
-                .flat_map(|r| &r.agents)
-                .all(|r| r.agent.id != id)
-        );
-        assert_eq!(
-            start(&auth, token(&tool)?, &format!("/agents/{id}")).await?["agent"]["name"],
-            "Rename racer"
-        );
-        Ok(())
+        let result =
+            lorebay_auth::join_space(&case.auth, &case.caller, case.input.clone(), None).await;
+        assert_removed_rename_refused(&case, result).await
     })
     .await
 }
 
-async fn race_removed_membership_rename(
-    observer: &sea_orm::DatabaseConnection,
-    (auth, owner): (&AuthState, &Caller),
-    caller: AgentCaller,
-    (prompt, agent): (&SpaceJoinPrompt, &str),
-    input: JoinSpaceInput,
-) -> Result<Result<lorebay_auth::NamedJoin, NamedAgentError>> {
-    let query = Query::select()
-        .column(Alias::new("id"))
-        .from(Alias::new("member"))
-        .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(&prompt.space.id)?))
-        .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(agent)?))
-        .to_owned();
-    let member = observer
-        .query_one(&query)
-        .await?
-        .context("missing member")?
-        .try_get("", "id")?;
-    let held = hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate).await?;
-    let worker_auth = auth.clone();
-    let worker =
-        tokio::spawn(
-            async move { lorebay_auth::join_space(&worker_auth, &caller, input, None).await },
-        );
-    wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-        q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
-    })
-    .await?;
-    let departure = lorebay_core::AgentDepartureInput {
-        agent_id: agent.into(),
-        space_id: Some(prompt.space.id.clone()),
-        cause: "agent_removed".into(),
-        reason: lorebay_core::agent_work_reason(
-            "alice",
-            None,
-            lorebay_core::TextSettings::default().reason,
-        ),
-        actor_id: Some(owner.person_id.clone()),
-        now: lorebay_types::now_millis()?,
-        membership: lorebay_core::AgentMembershipEffect::Remove,
-    };
-    let outcome = auth
-        .library
-        .run_write_in_transaction(&held, async |write| {
-            write
-                .begin_operation(
-                    owner,
-                    WriteOperation::RemoveAgent,
-                    CallTarget::Space(&prompt.space.id),
-                )
-                .await??;
-            lorebay_core::end_agent_work(write, &owner.tenant_id, &departure).await?;
-            write.record(WriteOperation::RemoveAgent, &owner.tenant_id, Vec::new());
-            Ok::<_, anyhow::Error>(())
+#[tokio::test]
+async fn rename_refuses_when_membership_removed_concurrently() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let case = setup_removed_rename_case(db).await?;
+        let (space, lib) = (&case.prompt.space.id, &case.auth.library);
+        let q = Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("member"))
+            .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(space)?))
+            .and_where(Expr::col(Alias::new("agent_id")).eq(Uuid::parse_str(&case.id)?))
+            .to_owned();
+        let member = observer
+            .query_one(&q)
+            .await?
+            .context("member")?
+            .try_get("", "id")?;
+        let held = hold_row(observer, "member", ("id", member), LockType::NoKeyUpdate).await?;
+        let (auth, caller, input) = (case.auth.clone(), case.caller.clone(), case.input.clone());
+        let worker =
+            tokio::spawn(
+                async move { lorebay_auth::join_space(&auth, &caller, input, None).await },
+            );
+        wait_for_database_lock_waiters(case.auth.database.connection(), 1, |q| {
+            q[0].contains("member") && q[0].contains("FOR NO KEY UPDATE")
         })
         .await?;
-    auth.library
-        .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
-        .await?;
-    Ok(worker.await?)
+        let reason = agent_work_reason("alice", None, TextSettings::default().reason);
+        let departure = AgentDepartureInput {
+            agent_id: case.id.clone(),
+            space_id: Some(space.clone()),
+            cause: "agent_removed".into(),
+            reason,
+            actor_id: Some(case.owner.person_id.clone()),
+            now: now_millis()?,
+            membership: AgentMembershipEffect::Remove,
+        };
+        let outcome = lib
+            .run_write_in_transaction(&held, async |w| {
+                w.begin_operation(
+                    &case.owner,
+                    WriteOperation::RemoveAgent,
+                    CallTarget::Space(space),
+                )
+                .await??;
+                end_agent_work(w, &case.owner.tenant_id, &departure).await?;
+                w.record(
+                    WriteOperation::RemoveAgent,
+                    &case.owner.tenant_id,
+                    Vec::new(),
+                );
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+        lib.finish_write(held, &outcome.records, outcome.rate_limit_reservation)
+            .await?;
+        assert_removed_rename_refused(&case, worker.await?).await
+    })
+    .await
 }
 
 pub(super) async fn verified(
@@ -3420,37 +3459,6 @@ async fn start_harbor_upload(
         .await
 }
 
-async fn complete_harbor_upload(
-    library: &lorebay_core::LibraryState,
-    streams: &lorebay_core::FileStreams,
-    caller: &Caller,
-    file: &lorebay_core::AgentFileStore,
-) -> Result<()> {
-    let part = lorebay_core::StorePart::builder()
-        .at(lorebay_core::FileAt::builder()
-            .space("team")
-            .file(file.key.as_str())
-            .build())
-        .store(file.id.as_str())
-        .offset(0_u64)
-        .build();
-    lorebay_core::put_agent_file_part(
-        library,
-        streams,
-        caller,
-        part,
-        Box::pin(stream::once(async { Ok(b"data".to_vec().into()) })),
-    )
-    .await?;
-    let report = lorebay_core::StoreReport::builder()
-        .at(None)
-        .store(file.id.as_str())
-        .sent(4_u64)
-        .build();
-    lorebay_core::report_agent_file(library, streams, caller, report).await?;
-    Ok(())
-}
-
 #[tokio::test]
 async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> Result<()> {
     with_database(async |db| {
@@ -3544,6 +3552,51 @@ async fn named_agent_write_limit_releases_debit_on_rollback_and_cancel() -> Resu
 }
 
 #[tokio::test]
+async fn agent_file_upload_completes_at_write_limit() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        let task_id = create_harbor_task(&auth.library, &caller, "Upload task").await?;
+        let streams = harbor_file_streams(&harness, &auth, &parts)?;
+        for _ in 0..57 {
+            add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
+        }
+        let file =
+            start_harbor_upload(&auth.library, &streams, &caller, &task_id, "proof.txt").await?;
+        let part = lorebay_core::StorePart::builder()
+            .at(lorebay_core::FileAt::builder()
+                .space("team")
+                .file(file.key.as_str())
+                .build())
+            .store(file.id.as_str())
+            .offset(0_u64)
+            .build();
+        lorebay_core::put_agent_file_part(
+            &auth.library,
+            &streams,
+            &caller,
+            part,
+            Box::pin(stream::once(async { Ok(b"data".to_vec().into()) })),
+        )
+        .await?;
+        let report = lorebay_core::StoreReport::builder()
+            .at(None)
+            .store(file.id.as_str())
+            .sent(4_u64)
+            .build();
+        lorebay_core::report_agent_file(&auth.library, &streams, &caller, report).await?;
+        let files = lorebay_core::read_task_by_id(&auth.library, &caller, &task_id, None)
+            .await?
+            .files;
+        assert_eq!(files.len(), 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
@@ -3552,10 +3605,7 @@ async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Resul
         let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
         let task_id = create_harbor_task(&auth.library, &caller, "Upload task").await?;
         let streams = harbor_file_streams(&harness, &auth, &parts)?;
-        let file =
-            start_harbor_upload(&auth.library, &streams, &caller, &task_id, "proof.txt").await?;
-        complete_harbor_upload(&auth.library, &streams, &caller, &file).await?;
-        for _ in 0..57 {
+        for _ in 0..58 {
             add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
         }
         harness.clock.set(t0 + Duration::from_secs(59));
@@ -3567,12 +3617,12 @@ async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Resul
         let files = lorebay_core::read_task_by_id(&auth.library, &caller, &task_id, None)
             .await?
             .files;
-        assert_eq!(files.len(), 1);
+        assert!(files.is_empty());
         harness.clock.set(t0 + Duration::from_secs(60));
         let next =
             start_harbor_upload(&auth.library, &streams, &caller, &task_id, "next.txt").await?;
         assert_eq!(
-            next.key, "F-2",
+            next.key, "F-1",
             "refused uploads create no store or file key"
         );
         Ok(())
