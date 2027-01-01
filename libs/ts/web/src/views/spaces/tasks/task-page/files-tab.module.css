@@ -3,6 +3,10 @@
   color: var(--color-on-surface);
 }
 
+.filesTab[data-phone] .preview {
+  padding-inline: var(--space-md);
+}
+
 .fact,
 .newer {
   display: block;

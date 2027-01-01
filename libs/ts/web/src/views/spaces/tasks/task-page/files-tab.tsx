@@ -220,20 +220,22 @@ export function FilesTab({
       data-phone={phone || undefined}
     >
       {file && (
-        <FileCard
-          file={file}
-          phone={phone}
-          onPrevious={() => {
-            shift(-1);
-          }}
-          onNext={() => {
-            shift(1);
-          }}
-          onClose={() => {
-            origin.current ??= file.id;
-            onCloseFile();
-          }}
-        />
+        <div className={css.preview}>
+          <FileCard
+            file={file}
+            phone={phone}
+            onPrevious={() => {
+              shift(-1);
+            }}
+            onNext={() => {
+              shift(1);
+            }}
+            onClose={() => {
+              origin.current ??= file.id;
+              onCloseFile();
+            }}
+          />
+        </div>
       )}
       <div hidden={Boolean(file)}>
         <FileDrop
