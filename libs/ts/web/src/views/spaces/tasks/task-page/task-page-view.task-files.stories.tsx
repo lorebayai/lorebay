@@ -571,19 +571,15 @@ export const FilesPreviewBackPhone: Story = {
       name: "Launch artwork bundle",
     });
     await userEvent.click(archive);
-    const back = await page.findByRole("button", { name: "All files" });
-    await expect(
-      page.queryByRole("button", { name: /^Back$/u }),
-    ).toBeNull();
+    const back = await page.findByRole("button", { name: "Back to files" });
+    await expect(page.queryByRole("button", { name: /^Back$/u })).toBeNull();
     await userEvent.click(back);
     await waitFor(() => expect(archive).toHaveFocus());
     await userEvent.keyboard("{Enter}");
     await page.findByRole("heading", { name: "Launch artwork bundle" });
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(archive).toHaveFocus());
-    await expect(
-      page.getByRole("dialog", { name: /^Files$/u }),
-    ).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^Files$/u })).toBeVisible();
   },
 };
 

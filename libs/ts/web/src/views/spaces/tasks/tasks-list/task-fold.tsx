@@ -26,6 +26,32 @@ type FoldState = Pick<
   "defaultOpen" | "open" | "onOpenChange"
 >;
 
+export function TaskFoldLabel({
+  label,
+  leading,
+  count,
+}: {
+  label: ReactNode;
+  leading?: ReactNode;
+  count?: number;
+}) {
+  const t = useTranslations();
+  return (
+    <span className={css.label}>
+      {leading}
+      <span>
+        {count === undefined
+          ? label
+          : t.rich("web.shell.fold.count", {
+              count,
+              label: () => label,
+              number: (chunks) => <span className={css.count}>{chunks}</span>,
+            })}
+      </span>
+    </span>
+  );
+}
+
 export function TaskFold({
   label,
   leading,
@@ -38,28 +64,15 @@ export function TaskFold({
   count?: number;
   children?: ReactNode;
 }) {
-  const t = useTranslations();
   return (
     <Disclosure className={css.fold} {...state}>
       <DisclosureTrigger variant="row">
         {({ open }) => (
-          <span className={css.label}>
-            {leading}
-            <span>
-              {count === undefined
-                ? typeof label === "function"
-                  ? label(open)
-                  : label
-                : t.rich("web.shell.fold.count", {
-                    count,
-                    label: () =>
-                      typeof label === "function" ? label(open) : label,
-                    number: (chunks) => (
-                      <span className={css.count}>{chunks}</span>
-                    ),
-                  })}
-            </span>
-          </span>
+          <TaskFoldLabel
+            label={typeof label === "function" ? label(open) : label}
+            leading={leading}
+            count={count}
+          />
         )}
       </DisclosureTrigger>
       <DisclosurePanel>{children}</DisclosurePanel>

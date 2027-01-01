@@ -339,6 +339,7 @@
     "fileGroup": "{group, select, review {For review} support {Supporting} other {Links}}",
     "fileMark": "{mark, select, Checked {Checked} Returned {Returned} other {Accepted}}",
     "filesTab": "Files",
+    "backToFiles": "Back to files",
     "finishThenStopPrompt": "Finish {key}, then stop: {link}",
     "followUpFromChapterPrompt": "Start a follow-up from chapter {chapter, number} of {key}: {link}",
     "followUpPromptCopyFallback": "Follow-up prompt to copy by hand",

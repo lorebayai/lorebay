@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { TaskFold } from "../tasks-list/task-fold";
+import { TaskFold, TaskFoldLabel } from "../tasks-list/task-fold";
 import { StandingVerdictLine } from "./task-header";
 import { DetailsTab, EarlierVerdictsFold } from "./details-tab";
 import { History } from "./history/history";
@@ -137,15 +137,7 @@ export function TaskFolds({
           onClick={onShowFiles}
         >
           <span className={css.filesTriggerContent}>
-            <span>
-              {fileCount > 0
-                ? t.rich("web.shell.fold.count", {
-                    count: fileCount,
-                    label: () => filesLabel,
-                    number: (chunks) => chunks,
-                  })
-                : filesLabel}
-            </span>
+            <TaskFoldLabel label={filesLabel} count={fileCount || undefined} />
             <ChevronRight aria-hidden="true" />
           </span>
         </Button>

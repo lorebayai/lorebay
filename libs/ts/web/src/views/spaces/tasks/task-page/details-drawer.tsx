@@ -295,7 +295,7 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
               size="touch"
               label={t(
                 preview
-                  ? "ui.files.taskFilePreview.allFiles"
+                  ? "web.tasks.taskPage.backToFiles"
                   : "web.tasks.taskPage.backAction",
               )}
               onClick={back}
