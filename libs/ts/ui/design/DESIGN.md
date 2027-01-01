@@ -340,6 +340,8 @@ page's question, never a row of numbers.
 - **Computer:** 72px rail (icons with words, org, Search, Feed, orange count on Inbox, person at
   foot), cream (`surface`) panel, copied behind dialogs too. Outside the frame (412px, no card,
   logo and title centered): sign-in, codes, invitations, ended links and letting an agent in.
+  After sign-in with a backup code, align the authenticator setup headings and text to the
+  start of the content column.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
   serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on

@@ -144,6 +144,7 @@ export function SaveBackupCodesView({
   return (
     <AccountFocused
       appearance="outcome"
+      variant="leading"
       align="center"
       className={styles.backupReceipt}
       titleDescribedBy={copyable === false ? undefined : progressId}
@@ -207,6 +208,7 @@ export function SetUpAgainView({
   return (
     <AccountFocused
       appearance="outcome"
+      variant="leading"
       title={t("web.account.secondStep.setupTitle")}
       titleSize="section"
       description={

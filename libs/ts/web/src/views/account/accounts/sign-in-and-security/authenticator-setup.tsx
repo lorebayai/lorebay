@@ -241,6 +241,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
     return (
       <AccountFocused
         appearance="outcome"
+        variant="leading"
         title={heading}
         trust={progress}
         titleDescribedBy={native ? undefined : progressId}
