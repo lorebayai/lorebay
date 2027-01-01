@@ -1,0 +1,194 @@
+.sheet {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  gap: var(--space-md);
+  box-sizing: border-box;
+  inline-size: min(100%, var(--question-sheet-width));
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding: var(--question-sheet-padding) var(--question-sheet-inline-padding);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-sheet);
+  overflow-wrap: anywhere;
+}
+
+.sheet[data-slim] {
+  inline-size: fit-content;
+  min-inline-size: min(100%, var(--question-sheet-slim-min-width));
+  max-inline-size: min(100%, var(--question-sheet-slim-max-width));
+}
+
+.lead {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.heading {
+  display: flex;
+  align-items: start;
+  gap: var(--space-sm);
+}
+
+.heading h2 {
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--question-sheet-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  text-wrap: pretty;
+}
+
+.face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--confirm-dialog-question-size);
+  min-block-size: var(--confirm-dialog-question-size);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  font: var(--type-body-lg);
+}
+
+.body > p {
+  margin: 0;
+}
+
+.footer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.footer > .actions {
+  margin-block-start: auto;
+}
+
+.actions {
+  gap: var(--confirm-dialog-action-gap-size);
+}
+
+.thirdAnswer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+}
+
+.thirdAnswer :is(a, button) {
+  text-decoration: underline;
+  text-underline-offset: var(--space-3xs);
+}
+
+.sheet :focus-visible {
+  scroll-margin-block: var(--space-xs);
+}
+
+.fileLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: question-file / inline-size;
+}
+
+.fileColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--question-sheet-aside-width);
+  gap: var(--question-sheet-file-gap-size);
+  align-items: start;
+  inline-size: 100%;
+  max-inline-size: calc(
+    var(--question-sheet-file-width) + var(--question-sheet-aside-width) +
+      var(--question-sheet-file-gap-size)
+  );
+  margin-inline: auto;
+}
+
+.file {
+  min-inline-size: 0;
+}
+
+.fileColumns .sheet {
+  padding: var(--space-lg);
+}
+
+.fileColumns .heading h2 {
+  font: var(--question-sheet-phone-title-typography);
+}
+
+@media (width <= 640px) {
+  .sheet,
+  .sheet[data-slim] {
+    align-self: stretch;
+    inline-size: 100%;
+    min-block-size: 100%;
+    padding-block: max(var(--space-lg), env(safe-area-inset-top))
+      max(var(--space-md), env(safe-area-inset-bottom));
+    padding-right: max(var(--space-md), env(safe-area-inset-right));
+    padding-left: max(var(--space-md), env(safe-area-inset-left));
+    border-radius: 0;
+    box-shadow: none;
+    overscroll-behavior: contain;
+  }
+
+  .sheet .heading h2 {
+    font: var(--question-sheet-phone-title-typography);
+  }
+
+  .actions:not([data-measuring]) {
+    flex-direction: column;
+  }
+
+  .actions:not([data-measuring]) > * {
+    inline-size: 100%;
+  }
+}
+
+@container question-file (width <= 48rem) {
+  .fileColumns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 0;
+  }
+
+  .fileColumns .sheet {
+    z-index: 0;
+    align-self: stretch;
+    padding-block: var(--space-lg)
+      max(var(--space-md), env(safe-area-inset-bottom));
+    padding-right: max(var(--space-md), env(safe-area-inset-right));
+    padding-left: max(var(--space-md), env(safe-area-inset-left));
+    border-radius: var(--confirm-dialog-sheet-rounded)
+      var(--confirm-dialog-sheet-rounded) 0 0;
+    box-shadow: var(--shadow-float);
+    overscroll-behavior: contain;
+  }
+
+  .actions:not([data-measuring]) {
+    flex-direction: column;
+  }
+
+  .actions:not([data-measuring]) > * {
+    inline-size: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"])) .sheet[data-request-arrived] {
+    animation: request-arrive var(--question-sheet-fade-size) var(--easing-out);
+  }
+}
+
+@keyframes request-arrive {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

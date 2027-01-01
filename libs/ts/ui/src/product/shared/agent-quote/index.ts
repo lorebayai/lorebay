@@ -1,1 +1,5 @@
-export { AgentQuote, type AgentQuoteProps } from "./agent-quote";
+export {
+  AgentQuote,
+  type AgentQuoteProps,
+  type CompactQuoteProps,
+} from "./agent-quote";

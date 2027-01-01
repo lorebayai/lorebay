@@ -1192,7 +1192,9 @@ here.
 - **Agent marks.** Agent squares carry their tool's corner mark everywhere
   (14px on 24px, 16px on 32px), with name and tool on hover and as screen-reader
   text. On a phone the name appears on the opened page.
-- **AgentQuote.** In a task or relayed reply, show the agent's own words
+- **AgentQuote.** A display quote sets the complete words in Fraunces with
+  quotation marks and room for an attribution. In a task or relayed reply,
+  show the agent's own words
   under its inline mark and source label. Use the agent tint at 14% on the
   raised sheet and at 55% on the subtle outline. The compact row writes
   “says” after the agent mark. Both forms cut after 80 graphemes and
@@ -2198,6 +2200,24 @@ here.
 
 ```yaml
 components:
+  question-sheet: {width: 820px, padding: 40px}
+  question-sheet-inline: {padding: "{spacing.2xl}"}
+  question-sheet-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
+  question-sheet-phone-title: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  question-sheet-slim-min: {width: 480px}
+  question-sheet-slim-max: {width: 664px}
+  question-sheet-fade: {size: 150ms}
+  question-sheet-file: {width: 960px}
+  question-sheet-aside: {width: 372px}
+  question-sheet-file-gap: {size: "{spacing.xl}"}
+  large-number: {typography: "600 4rem/1 var(--font-fraunces)"}
+  large-number-phone: {size: 3.75rem}
+  changed-value: {typography: "600 4rem/1 var(--font-fraunces)"}
+  changed-value-phone: {size: 3rem}
+  changed-value-arrow: {size: 20px}
+  amount-figure: {size: 3.5rem, typography: "600 3.5rem/1 var(--font-fraunces)"}
+  amount-figure-long: {size: 2.5rem}
+  agent-quote-display: {typography: "600 2.125rem/1.16 var(--font-fraunces)"}
   knowledge-pane: {width: 1240px}
   knowledge-pane-reading: {width: 740px}
   knowledge-pane-side: {width: 304px}

@@ -160,11 +160,17 @@ export type FilePreviewProps = Omit<
   onBack?: () => void;
   onPreviousFile?: () => void;
   onNextFile?: () => void;
-  onDownload: () => void;
   onCopyLink?: () => void;
   onOpenTask?: () => void;
   onOpenReview?: () => void;
-};
+} & (
+    | { embedded?: false; onDownload: () => void }
+    | {
+        /** Shows the file and its preview controls inside a surrounding decision. */
+        embedded: true;
+        onDownload?: () => void;
+      }
+  );
 
 type File = FilePreviewProps["file"];
 
@@ -214,13 +220,25 @@ function FileHeader({
   smallDetails,
   actions,
   children,
+  embedded,
 }: {
   file: File;
   copy: FilePreviewCopy;
   smallDetails?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
+  embedded?: boolean;
 }) {
+  if (embedded) {
+    if (!actions && !children) return null;
+    return (
+      <div className={styles.embeddedControls}>
+        {actions}
+        {children}
+      </div>
+    );
+  }
+
   return (
     <header className={styles.header}>
       <h2 className={styles.title} dir="auto">
@@ -252,9 +270,10 @@ function DownloadButton({
   onDownload,
 }: {
   label?: string;
-  onDownload: () => void;
+  onDownload?: () => void;
 }) {
   const t = useTranslations();
+  if (!onDownload) return null;
   return (
     <Button leadingIcon={Download} onClick={onDownload}>
       {label ?? t("ui.files.filePreview.download")}
@@ -329,22 +348,24 @@ function SinglePreview({
   copy,
   onOpenReview,
   onDownload,
+  embedded,
 }: {
   file: File;
   content: Exclude<FilePreviewContent, { kind: "pdf" }>;
   copy: FilePreviewCopy;
   onOpenReview?: () => void;
-  onDownload: () => void;
+  onDownload?: () => void;
+  embedded?: boolean;
 }) {
   const [source, setSource] = useState(false);
   switch (content.kind) {
     case "image":
       return (
         <>
-          <FileHeader file={file} copy={copy}>
-            {content.scanReason && (
+          <FileHeader file={file} copy={copy} embedded={embedded}>
+            {content.scanReason ? (
               <ScanNotice variant="header" reason={content.scanReason} />
-            )}
+            ) : null}
           </FileHeader>
           <ImagePreview image={content.image} labels={copy} />
         </>
@@ -355,6 +376,7 @@ function SinglePreview({
           <FileHeader
             file={file}
             copy={copy}
+            embedded={embedded}
             actions={
               content.review && (
                 <>
@@ -380,22 +402,25 @@ function SinglePreview({
           <FileHeader
             file={file}
             copy={copy}
+            embedded={embedded}
             actions={
-              <SegmentedControl
-                aria-label={copy.markdownViewLabel}
-                className={styles.markdownSwitch}
-                value={source ? "source" : "rendered"}
-                onValueChange={(value) => {
-                  setSource(value === "source");
-                }}
-              >
-                <SegmentedControlItem value="rendered">
-                  {copy.renderedLabel}
-                </SegmentedControlItem>
-                <SegmentedControlItem value="source">
-                  {copy.sourceLabel}
-                </SegmentedControlItem>
-              </SegmentedControl>
+              !embedded && (
+                <SegmentedControl
+                  aria-label={copy.markdownViewLabel}
+                  className={styles.markdownSwitch}
+                  value={source ? "source" : "rendered"}
+                  onValueChange={(value) => {
+                    setSource(value === "source");
+                  }}
+                >
+                  <SegmentedControlItem value="rendered">
+                    {copy.renderedLabel}
+                  </SegmentedControlItem>
+                  <SegmentedControlItem value="source">
+                    {copy.sourceLabel}
+                  </SegmentedControlItem>
+                </SegmentedControl>
+              )
             }
           />
           <div className={styles.frame}>
@@ -421,7 +446,7 @@ function SinglePreview({
     case "preparing":
       return (
         <>
-          <FileHeader file={file} copy={copy} />
+          <FileHeader file={file} copy={copy} embedded={embedded} />
           <div className={styles.frame}>
             <div className={cx(styles.view, styles.center)}>
               <div className={styles.preparing}>
@@ -445,10 +470,10 @@ function SinglePreview({
     case "unavailable":
       return (
         <>
-          <FileHeader file={file} copy={copy}>
-            {content.scanReason && (
+          <FileHeader file={file} copy={copy} embedded={embedded}>
+            {content.scanReason ? (
               <ScanNotice variant="header" reason={content.scanReason} />
-            )}
+            ) : null}
           </FileHeader>
           <div className={styles.frame}>
             <div className={cx(styles.view, styles.center)}>
@@ -475,10 +500,12 @@ function PdfPreview({
   file,
   content,
   copy,
+  embedded,
 }: {
   file: File;
   content: Extract<FilePreviewContent, { kind: "pdf" }>;
   copy: FilePreviewCopy;
+  embedded?: boolean;
 }) {
   const [page, setPage] = useState(
     Math.min(
@@ -517,6 +544,7 @@ function PdfPreview({
       <FileHeader
         file={file}
         copy={copy}
+        embedded={embedded}
         smallDetails={
           <>
             {file.kindLabel} · <LtrValue>{file.size}</LtrValue> ·{" "}
@@ -539,24 +567,27 @@ function PdfPreview({
           )
         }
       >
-        <div className={styles.hiddenHelp} id={helpId} hidden={!showHidden}>
-          <p>
-            <strong>{copy.hiddenTitle}</strong>
-            <span>{runDescription}</span>
-          </p>
-          <p>
-            <Icon icon={Bot} />
-            <span>{copy.hiddenForAgents(runCount)}</span>
-          </p>
-          <p>
-            <Icon icon={Download} />
-            <span>{copy.hiddenInDownload}</span>
-          </p>
-        </div>
+        {runCount > 0 && (
+          <div className={styles.hiddenHelp} id={helpId} hidden={!showHidden}>
+            <p>
+              <strong>{copy.hiddenTitle}</strong>
+              <span>{runDescription}</span>
+            </p>
+            <p>
+              <Icon icon={Bot} />
+              <span>{copy.hiddenForAgents(runCount)}</span>
+            </p>
+            <p>
+              <Icon icon={Download} />
+              <span>{copy.hiddenInDownload}</span>
+            </p>
+          </div>
+        )}
       </FileHeader>
       <DocumentPreview
         name={file.name}
         pages={content.pages}
+        embedded={embedded}
         page={page}
         onPageChange={setPage}
         showHidden={showHidden}
@@ -573,6 +604,7 @@ function FilePreviewPane({
   content,
   copy,
   presentation,
+  embedded,
   onBack,
   onPreviousFile,
   onNextFile,
@@ -586,6 +618,7 @@ function FilePreviewPane({
   | "content"
   | "copy"
   | "presentation"
+  | "embedded"
   | "onBack"
   | "onPreviousFile"
   | "onNextFile"
@@ -603,54 +636,56 @@ function FilePreviewPane({
   const nextFile = copy.nextFile ?? t("ui.files.filePreview.nextFile");
   return (
     <div className={styles.pane}>
-      <header className={styles.toolbar}>
-        {onBack && (
-          <Button
-            className={styles.back}
-            size="sm"
-            leadingIcon={ChevronLeft}
-            variant="ghost"
-            onClick={onBack}
-          >
-            {copy.back}
-          </Button>
-        )}
-        <span className={styles.phoneFilename}>{file.name}</span>
-        <div className={styles.fileSteps}>
-          <IconButton
-            label={previousFile}
-            icon={ArrowUp}
-            disabled={!onPreviousFile}
-            focusableWhenDisabled
-            onClick={onPreviousFile}
-          />
-          <IconButton
-            label={nextFile}
-            icon={ArrowDown}
-            disabled={!onNextFile}
-            focusableWhenDisabled
-            onClick={onNextFile}
-          />
-        </div>
-        <div className={styles.toolbarActions}>
-          <Button
-            leadingIcon={Download}
-            aria-label={download}
-            onClick={onDownload}
-          >
-            <span className={styles.toolbarLabel}>{download}</span>
-          </Button>
-          {onCopyLink && (
+      {!embedded && (
+        <header className={styles.toolbar}>
+          {onBack && (
             <Button
-              leadingIcon={Link}
-              aria-label={copyLink}
-              onClick={onCopyLink}
+              className={styles.back}
+              size="sm"
+              leadingIcon={ChevronLeft}
+              variant="ghost"
+              onClick={onBack}
             >
-              <span className={styles.toolbarLabel}>{copyLink}</span>
+              {copy.back}
             </Button>
           )}
-        </div>
-      </header>
+          <span className={styles.phoneFilename}>{file.name}</span>
+          <div className={styles.fileSteps}>
+            <IconButton
+              label={previousFile}
+              icon={ArrowUp}
+              disabled={!onPreviousFile}
+              focusableWhenDisabled
+              onClick={onPreviousFile}
+            />
+            <IconButton
+              label={nextFile}
+              icon={ArrowDown}
+              disabled={!onNextFile}
+              focusableWhenDisabled
+              onClick={onNextFile}
+            />
+          </div>
+          <div className={styles.toolbarActions}>
+            <Button
+              leadingIcon={Download}
+              aria-label={download}
+              onClick={onDownload}
+            >
+              <span className={styles.toolbarLabel}>{download}</span>
+            </Button>
+            {onCopyLink && (
+              <Button
+                leadingIcon={Link}
+                aria-label={copyLink}
+                onClick={onCopyLink}
+              >
+                <span className={styles.toolbarLabel}>{copyLink}</span>
+              </Button>
+            )}
+          </div>
+        </header>
+      )}
       <div className={styles.body} key={file.id}>
         {content.kind === "pdf" ? (
           <PdfPreview
@@ -658,6 +693,7 @@ function FilePreviewPane({
             file={file}
             content={content}
             copy={copy}
+            embedded={embedded}
           />
         ) : (
           <SinglePreview
@@ -665,12 +701,13 @@ function FilePreviewPane({
             file={file}
             content={content}
             copy={copy}
+            embedded={embedded}
             onDownload={onDownload}
             onOpenReview={onOpenReview}
           />
         )}
       </div>
-      {presentation !== "frame" && (
+      {!embedded && presentation !== "frame" && (
         <footer className={styles.dock}>
           {task && onOpenTask && (
             <Button size="touch" onClick={onOpenTask}>
@@ -691,6 +728,7 @@ function FrameFilePreview({
   content,
   copy,
   presentation = "auto",
+  embedded,
   onBack,
   onPreviousFile,
   onNextFile,
@@ -708,6 +746,8 @@ function FrameFilePreview({
       {
         className: partClassName(styles.preview, className),
         "data-variant": presentation,
+        "data-embedded": embedded || undefined,
+        "aria-label": embedded ? file.title : undefined,
         "data-kind": content.kind,
         children: (
           <FilePreviewPane
@@ -716,6 +756,7 @@ function FrameFilePreview({
               content,
               copy,
               presentation,
+              embedded,
               onBack,
               onPreviousFile,
               onNextFile,

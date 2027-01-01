@@ -119,3 +119,38 @@
   font: var(--type-body-sm);
   font-weight: 500;
 }
+
+.display {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.display :is(blockquote, p) {
+  margin: 0;
+}
+
+.display p {
+  font: var(--agent-quote-display-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  quotes: auto;
+}
+
+.display p::before {
+  content: open-quote;
+}
+
+.display p::after {
+  content: close-quote;
+}
+
+.display figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

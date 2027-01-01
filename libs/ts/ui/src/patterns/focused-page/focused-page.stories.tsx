@@ -193,3 +193,26 @@ export const AccountOutcomeOnPhone: Story = {
   ...AccountOutcome,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const Slim: Story = {
+  tags: ["rtl"],
+  args: { width: "slim" },
+};
+export const SlimSheet: Story = {
+  ...Slim,
+  args: {
+    ...Slim.args,
+    appearance: "sheet",
+    back: <Button variant="ghost">Back</Button>,
+    description:
+      "Review the launch date before you answer. The team will see the date you choose.",
+  },
+};
+export const SlimSheetPhone: Story = {
+  ...SlimSheet,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const SlimBare: Story = {
+  ...Slim,
+  args: { ...Slim.args, bare: true },
+};

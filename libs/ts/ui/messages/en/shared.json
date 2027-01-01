@@ -1,4 +1,11 @@
 {
+  "passwordStep": {
+    "label": "Your password",
+    "forgot": "Forgot it?",
+    "google": "Use Google instead",
+    "back": "Back",
+    "blocked": "Enter your password"
+  },
   "changeSummary": {
     "passesOn": "Passes on",
     "stops": "Stops",

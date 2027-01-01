@@ -252,6 +252,7 @@ function PagerControls({
 export function DocumentPreview({
   name,
   pages,
+  embedded,
   page,
   onPageChange,
   showHidden,
@@ -261,6 +262,7 @@ export function DocumentPreview({
   name: string;
   pages: readonly [FilePreviewPage, ...FilePreviewPage[]];
   page: number;
+  embedded?: boolean;
   onPageChange: (page: number) => void;
   showHidden: boolean;
   hiddenPages: readonly number[];
@@ -272,6 +274,7 @@ export function DocumentPreview({
   const count = pages.length;
   const selected = Math.min(page, count);
   const data = pages[selected - 1] ?? pages[0];
+  const singlePage = embedded && count === 1;
 
   useLayoutEffect(() => {
     if (view.current) view.current.scrollTop = 0;
@@ -349,7 +352,12 @@ export function DocumentPreview({
       onPageChange={onPageChange}
       onKeyDown={handleKeys}
     >
-      <div className={cx(styles.frame, styles.documentFrame)}>
+      <div
+        className={cx(
+          styles.frame,
+          singlePage ? styles.embeddedPage : styles.documentFrame,
+        )}
+      >
         <div
           className={cx(styles.view, styles.pageView)}
           ref={view}
@@ -365,37 +373,41 @@ export function DocumentPreview({
             copy={copy}
           />
         </div>
-        <PageRail
-          page={selected}
-          count={count}
-          markers={showHidden ? hiddenPages : []}
-          railPage={copy.railPage}
-        />
-      </div>
-      <div
-        className={styles.pager}
-        tabIndex={0}
-        role="group"
-        aria-roledescription={t("ui.files.documentPreview.pagerRole")}
-        aria-label={copy.pagerLabel(name)}
-        data-pager-focus=""
-        onKeyDown={handleKeys}
-        onPointerDown={startSwipe}
-        onPointerUp={finishSwipe}
-        onPointerCancel={cancelSwipe}
-        onLostPointerCapture={cancelSwipe}
-      >
-        <div className={styles.pagerPage}>
-          <Page
-            data={data}
+        {!singlePage && (
+          <PageRail
             page={selected}
             count={count}
-            showHidden={showHidden}
-            copy={copy}
+            markers={showHidden ? hiddenPages : []}
+            railPage={copy.railPage}
           />
-        </div>
-        <PagerControls page={selected} count={count} copy={copy} />
+        )}
       </div>
+      {!singlePage && (
+        <div
+          className={styles.pager}
+          tabIndex={0}
+          role="group"
+          aria-roledescription={t("ui.files.documentPreview.pagerRole")}
+          aria-label={copy.pagerLabel(name)}
+          data-pager-focus=""
+          onKeyDown={handleKeys}
+          onPointerDown={startSwipe}
+          onPointerUp={finishSwipe}
+          onPointerCancel={cancelSwipe}
+          onLostPointerCapture={cancelSwipe}
+        >
+          <div className={styles.pagerPage}>
+            <Page
+              data={data}
+              page={selected}
+              count={count}
+              showHidden={showHidden}
+              copy={copy}
+            />
+          </div>
+          <PagerControls page={selected} count={count} copy={copy} />
+        </div>
+      )}
     </Pagination>
   );
 }

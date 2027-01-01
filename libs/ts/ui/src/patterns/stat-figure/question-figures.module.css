@@ -1,0 +1,108 @@
+.number {
+  margin: 0;
+  font: var(--large-number-typography);
+}
+
+.change {
+  --changed-value-horizontal-columns: minmax(0, max-content)
+    var(--changed-value-arrow-size) minmax(0, max-content);
+
+  display: grid;
+  grid-template-columns: var(--changed-value-horizontal-columns);
+  align-items: start;
+  gap: var(--space-md);
+  font: var(--changed-value-typography);
+}
+
+.comparison,
+.amount {
+  container-type: inline-size;
+}
+
+.amount .value {
+  display: block;
+  font: var(--amount-figure-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.value {
+  font-variation-settings: var(--type-headline-lg-variation);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.amount .value[data-long] {
+  font-size: var(--amount-figure-long-size);
+}
+
+.note,
+.old,
+.arrow {
+  color: var(--color-on-surface-muted);
+}
+
+.note {
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.change .note,
+.amount .note {
+  margin-block-start: var(--space-2xs);
+}
+
+.arrow {
+  inline-size: var(--changed-value-arrow-size);
+  block-size: var(--changed-value-arrow-size);
+  margin-block-start: calc((1em - var(--changed-value-arrow-size)) / 2);
+}
+
+@media (width <= 640px) {
+  .number {
+    font-size: var(--large-number-phone-size);
+  }
+
+  .change {
+    gap: var(--space-xs);
+    font-size: var(--changed-value-phone-size);
+  }
+}
+
+@container (width <= 24rem) {
+  .change {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+  }
+
+  .arrow {
+    margin-block-start: 0;
+    transform: rotate(90deg);
+  }
+
+  @media (width <= 640px) {
+    @container (width > 21rem) {
+      .change {
+        grid-template-columns: var(--changed-value-horizontal-columns);
+      }
+
+      .arrow {
+        margin-block-start: calc((1em - var(--changed-value-arrow-size)) / 2);
+        transform: none;
+      }
+    }
+  }
+}
+
+@container (width <= 28rem) {
+  .amount .value {
+    font-size: min(17cqi, var(--amount-figure-size));
+  }
+
+  .amount .value[data-wide] {
+    font-size: min(13cqi, var(--amount-figure-size));
+  }
+
+  .amount .value[data-long] {
+    font-size: min(11cqi, var(--amount-figure-long-size));
+  }
+}
