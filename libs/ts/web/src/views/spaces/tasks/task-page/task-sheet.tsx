@@ -137,7 +137,7 @@ export function TaskFolds({
             open={versionsOpen}
             onOpenChange={setVersionsOpen}
           >
-            <div className={css.foldBody}>
+            <div className={css.versionControls}>
               <VersionSwitcher view={view} />
               {view.documents.some((doc) => !doc.singleVersion) && (
                 <Button
