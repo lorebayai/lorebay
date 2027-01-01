@@ -33,6 +33,7 @@ import {
   type InboxOperation,
   type InboxRequest,
   type NotMe,
+  type RelayedDecisionItem,
 } from "../../api/requests";
 import { matchRoute, routePath } from "../../routes";
 import { isAgentJoinRequest } from "../../tables/request-name";
@@ -242,6 +243,7 @@ function addressedRecord(
   tab: InboxFilters["tab"],
   address?: string,
   linked?: InboxRequest,
+  linkedRelayed?: RelayedDecisionItem,
 ): SelectedRecord | undefined {
   if (!address) return;
   const source =
@@ -249,7 +251,9 @@ function addressedRecord(
       "row" in item
         ? item.row.id === address || item.row.key === address
         : "relayed" in item && item.relayed.id === address,
-    ) ?? (linked?.id === address ? { row: linked } : undefined);
+    ) ??
+    (linked?.id === address ? { row: linked } : undefined) ??
+    (linkedRelayed?.id === address ? { relayed: linkedRelayed } : undefined);
   if (source)
     return {
       source,
@@ -737,6 +741,7 @@ export function InboxClient({
   webBase,
   addressed,
   notMe,
+  linkedRelayed,
   linked,
   linkedClosed,
   actions,
@@ -760,6 +765,7 @@ export function InboxClient({
   addressed?: string;
   /** The relayed answer the address asks to take back, as its email's Not me does. */
   notMe?: string;
+  linkedRelayed?: RelayedDecisionItem;
   linked?: InboxRequest;
   linkedClosed?: "stale" | "withdrawn";
   inboxBanner?: ReactNode;
@@ -799,7 +805,13 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed ?? notMe, linked),
+    addressedRecord(
+      data,
+      filters.tab,
+      addressed ?? notMe,
+      linked,
+      linkedRelayed,
+    ),
   );
   const [leftClosedAddress, setLeftClosedAddress] = useState<string>();
   const [focus, setFocus] = useState<FocusState>();
@@ -977,13 +989,16 @@ export function InboxClient({
             linkedAnswer.not_me.mode === "hold",
         }
       : undefined;
-  const [heldQuestionClosed, setHeldQuestionClosed] = useState(false);
+  const [closedQuestion, setClosedQuestion] = useState<string>();
   const heldQuestion =
-    linkedTakeBack?.held && !heldQuestionClosed ? linkedTakeBack : undefined;
-  const previewed = useRef(false);
+    linkedTakeBack?.held && linkedTakeBack.subject.id !== closedQuestion
+      ? linkedTakeBack
+      : undefined;
+  const previewed = useRef<string>(undefined);
   const previewLinkedTakeBack = useEffectEvent(() => {
-    if (previewed.current || !linkedTakeBack || linkedTakeBack.held) return;
-    previewed.current = true;
+    if (!linkedTakeBack || linkedTakeBack.held) return;
+    if (previewed.current === linkedTakeBack.subject.id) return;
+    previewed.current = linkedTakeBack.subject.id;
     void takeBackFromLink(linkedTakeBack);
   });
   useEffect(() => {
@@ -2592,12 +2607,13 @@ export function InboxClient({
     binding,
   }: NonNullable<typeof linkedTakeBack>) {
     try {
-      await reversal(subject, binding, false);
+      return await reversal(subject, binding, false);
     } catch {
       recordError(subject.id, {
         kind: "key",
         key: "web.catchUp.inbox.saveFailedRetry",
       });
+      return false;
     }
   }
 
@@ -3265,12 +3281,30 @@ export function InboxClient({
               <TakeBackDialog
                 effects={[]}
                 phone={phone}
+                pending={sendingPreview}
+                confirmDisabled={
+                  errorRows[heldQuestion.subject.id]?.intent === "not-me"
+                }
+                outcome={
+                  heldNotes.outcome(heldQuestion.subject.id) ??
+                  (!sendingPreview && shownErrors[heldQuestion.subject.id]
+                    ? {
+                        kind: "refused",
+                        message: shownErrors[heldQuestion.subject.id],
+                      }
+                    : undefined)
+                }
                 onConfirm={() => {
-                  setHeldQuestionClosed(true);
-                  void takeBackFromLink(heldQuestion);
+                  setSendingPreview(true);
+                  void takeBackFromLink(heldQuestion).then((sent) => {
+                    setSendingPreview(false);
+                    if (sent !== false)
+                      setClosedQuestion(heldQuestion.subject.id);
+                  });
                 }}
                 onClose={() => {
-                  setHeldQuestionClosed(true);
+                  setClosedQuestion(heldQuestion.subject.id);
+                  clearRefusal(heldQuestion.subject.id);
                 }}
               />
             ),
