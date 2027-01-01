@@ -332,16 +332,16 @@ function matchesDecision(
   local: InboxDecisionResult,
 ) {
   const server = view.outcomes[id];
-  if (server && view.remoteOutcome === id && !view.heldPicks[id]) return true;
+  if (!server) return false;
+  const held = view.heldPicks[id];
+  if (!held && (!local.held || view.remoteOutcome === id)) return true;
   if (
-    !server ||
     server.verb !== local.outcome.verb ||
     server.answer !== local.outcome.answer ||
     server.actor !== local.outcome.actor ||
     server.channel !== local.outcome.channel
   )
     return false;
-  const held = view.heldPicks[id];
   if (!held) return true;
   const undo = view.decisions?.[id]?.undo;
   return (
@@ -1299,7 +1299,12 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
-        if (!willHold) forgetDraft(request.recordId ?? request.id);
+        if (
+          !willHold &&
+          action.operation !== "approve_request" &&
+          action.operation !== "decline_request"
+        )
+          forgetDraft(request.recordId ?? request.id);
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));

@@ -310,7 +310,10 @@ export function RequestDetail({
   );
   // A withdrawn or stale request keeps its draft hold until the unsent words are gone.
   const hasUnsentClosedWords = Boolean(
-    (closed || outcome?.byReader === false || outcome?.verb === "Withdrawn") &&
+    (closed ||
+      outcome?.byReader === false ||
+      outcome?.verb === "Withdrawn" ||
+      outcome?.verb === "Out of date") &&
     (draft.trim() || declineDraft.text.trim()),
   );
   useForgetOnLeave(
@@ -377,8 +380,6 @@ export function RequestDetail({
   );
   // Clear only once a send from this component was accepted.
   if (draft && answerSent) setDraft("");
-  if (declineDraft.text && outcome && !writesClosed)
-    setDeclineDraft(emptyReason);
   const keptAnswer = Boolean(
     draft.trim() &&
     !answerSent &&
@@ -1093,13 +1094,20 @@ export function RequestDetail({
             initialForm={initialDecisionForm}
             decide={(verb, answer, pointer, details) => {
               if (actionsSuspended) return;
+              const decline = approval && verb === "Declined";
               onDecision(
                 verb,
-                plainApproval && verb === "Declined"
-                  ? (details?.reason ?? "")
-                  : answer,
+                plainApproval && decline ? (details?.reason ?? "") : answer,
                 pointer,
-                details,
+                decline
+                  ? {
+                      ...details,
+                      onRecorded: () => {
+                        setDeclineDraft(emptyReason);
+                        details?.onRecorded?.();
+                      },
+                    }
+                  : details,
               );
             }}
             navigation={navigation}

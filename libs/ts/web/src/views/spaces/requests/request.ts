@@ -62,7 +62,7 @@ export interface DecisionDetails {
   version?: number;
   knowledge?: Settled;
   message?: string;
-  /** Called when the write or its outcome check confirms a Knowledge decline. */
+  /** Called when the write or its outcome check confirms the submitted decline. */
   onRecorded?: () => void;
 }
 export type Decide = (

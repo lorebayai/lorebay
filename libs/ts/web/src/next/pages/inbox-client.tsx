@@ -545,6 +545,16 @@ function isDecision(intent: InboxIntent) {
   );
 }
 
+function isRequestDecision(intent: InboxIntent) {
+  return (
+    intent.kind === "decision" &&
+    !intent.undo &&
+    (intent.operation === "answer_request" ||
+      intent.operation === "approve_request" ||
+      intent.operation === "decline_request")
+  );
+}
+
 function decisionTargets(intent: InboxIntent, row: string) {
   if (intent.kind === "not-me") {
     const target = intent.target;
@@ -1137,11 +1147,7 @@ export function InboxClient({
               (entry) =>
                 entry.pending &&
                 entry.row === rowId &&
-                entry.intent.kind === "decision" &&
-                !entry.intent.undo &&
-                (entry.intent.operation === "answer_request" ||
-                  entry.intent.operation === "approve_request" ||
-                  entry.intent.operation === "decline_request"),
+                isRequestDecision(entry.intent),
             );
             if (
               result.value.row.state === "withdrawn" ||
@@ -2020,12 +2026,24 @@ export function InboxClient({
           void refresh(latest.current.filters);
         return false;
       }
+      const receipt = response === "accepted" ? undefined : response?.value;
+      if (
+        isRequestDecision(intent) &&
+        (response === "accepted" ||
+          (receipt?.kind === "write" && receipt.value.outcome === "done"))
+      ) {
+        answeredHere.current.add(row);
+        setClosedCard((before) =>
+          before?.id === row && before.reason === "decided"
+            ? undefined
+            : before,
+        );
+      }
       acceptedWrites.current.delete(accepted);
       setFailedWrites((previous) =>
         previous.filter((item) => item.accepted !== accepted),
       );
       finishApprovalResume(key);
-      const receipt = response === "accepted" ? undefined : response?.value;
       if (response) accepted.respond(receipt);
       if (!response || (decision && (!receipt || receipt.kind === "write"))) {
         const focused = selectedRef.current;
@@ -2430,8 +2448,6 @@ export function InboxClient({
     await accept(intent, subject.id, (result) => {
       if (result && result.kind !== "write") return;
       if (
-        intent.operation === "answer_request" ||
-        intent.operation === "decline_request" ||
         intent.operation === "approve_knowledge" ||
         intent.operation === "decline_knowledge" ||
         intent.operation === "dismiss_knowledge"
@@ -2567,7 +2583,10 @@ export function InboxClient({
             refused: false,
           });
           details?.onRecorded?.();
-        } else applied = terminal;
+        } else {
+          if (intent.operation === "decline_request") details?.onRecorded?.();
+          applied = terminal;
+        }
       }
     });
     return applied;

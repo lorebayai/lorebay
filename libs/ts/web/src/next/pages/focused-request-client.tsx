@@ -211,7 +211,7 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
-  const [recoveredDecision, setRecoveredDecision] = useState<string>();
+  const [recordedDecision, setRecordedDecision] = useState<string>();
   const [closedCard, setClosedCard] = useState<
     (ClosedQuestion & { id: string }) | undefined
   >(() =>
@@ -271,7 +271,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setErrorIntent(undefined);
       setAcceptedSend(undefined);
-      setRecoveredDecision(undefined);
+      setRecordedDecision(undefined);
       setClosedCard(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
@@ -289,7 +289,7 @@ export function FocusedRequestClient({
             !optimisticOutcome &&
             !hold &&
             !heldNotes.locked(model.id) &&
-            recoveredDecision !== model.id))
+            recordedDecision !== model.id))
       ) {
         setClosedCard(
           closedCardFor(
@@ -420,14 +420,20 @@ export function FocusedRequestClient({
     setError(undefined);
     setErrorCode(undefined);
     setErrorIntent(undefined);
-    setRecoveredDecision(undefined);
+    setRecordedDecision(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
       const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
       if (!result || result === "accepted") {
         if (result === "accepted") {
-          if (intent.kind !== "undo") setRecoveredDecision(currentModel.id);
+          if (intent.kind !== "undo") setRecordedDecision(currentModel.id);
+          if (intent.kind === "decline") intent.onRecorded?.();
+          setClosedCard((before) =>
+            before?.id === currentModel.id && before.reason === "decided"
+              ? undefined
+              : before,
+          );
           if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           if (intent.kind === "text") setAcceptedSend(currentModel.id);
           else if (intent.kind === "undo" || intent.kind === "option")
@@ -436,7 +442,7 @@ export function FocusedRequestClient({
             setHold(undefined);
             setOptimisticOutcome(undefined);
           }
-          if (intent.kind === "text" || intent.kind === "decline")
+          if (intent.kind === "text")
             forgetDraft(
               currentModel.request.recordId ?? currentModel.request.id,
             );
@@ -479,13 +485,10 @@ export function FocusedRequestClient({
       setClosedCard((before) =>
         before?.id === currentModel.id ? undefined : before,
       );
-      // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
-      if (
-        intent.kind === "text" ||
-        intent.kind === "approve" ||
-        intent.kind === "decline"
-      )
+      if (intent.kind === "text")
         forgetDraft(currentModel.request.recordId ?? currentModel.request.id);
+      if (intent.kind === "approve" || intent.kind === "decline")
+        setRecordedDecision(currentModel.id);
       switch (intent.kind) {
         case "undo":
           setHold(undefined);
@@ -530,6 +533,7 @@ export function FocusedRequestClient({
           router.refresh();
           return;
         case "decline": {
+          intent.onRecorded?.();
           const verb = intent.dismiss ? "Dismissed" : "Declined";
           setOptimisticOutcome({
             when: fmt.time(new Date()),

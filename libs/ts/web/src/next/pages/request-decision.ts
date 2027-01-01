@@ -124,6 +124,7 @@ export type WriteIntent =
       version: number;
       dismiss?: true;
       held?: string;
+      onRecorded?: () => void;
     }
   | { kind: "approve_knowledge"; proposal: string; hash: string }
   | {
@@ -241,6 +242,7 @@ export function decisionIntent(
       reason: declineReason || undefined,
       version,
       ...(verb === "Dismissed" ? { dismiss: true as const } : {}),
+      onRecorded: details?.onRecorded,
       ...(held !== undefined && { held }),
     };
   }
