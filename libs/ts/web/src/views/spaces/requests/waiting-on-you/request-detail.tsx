@@ -737,7 +737,9 @@ export function RequestDetail({
     const answer =
       outcome?.answer &&
       (endVerb === "answered" ||
-        endVerb === "declined" ||
+        (endVerb === "declined" &&
+          !outcome.message &&
+          outcome.answer !== request.question) ||
         outcome.byReader === false)
         ? outcome.answer
         : undefined;
@@ -1089,7 +1091,17 @@ export function RequestDetail({
             restLabel={restLabel}
             phone={phone}
             initialForm={initialDecisionForm}
-            decide={actionsSuspended ? () => undefined : onDecision}
+            decide={(verb, answer, pointer, details) => {
+              if (actionsSuspended) return;
+              onDecision(
+                verb,
+                plainApproval && verb === "Declined"
+                  ? (details?.reason ?? "")
+                  : answer,
+                pointer,
+                details,
+              );
+            }}
             navigation={navigation}
             isDecisionAllowed={isDecisionAllowed}
             editorKeys={editorKeys}
