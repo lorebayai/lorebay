@@ -128,8 +128,10 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
       />
     </div>
   );
+  // Keep Continue's active click from becoming a submit when this footer changes steps.
   const submit = (
     <Button
+      key="verify-code"
       type="submit"
       form={form}
       variant="primary"

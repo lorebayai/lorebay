@@ -45,6 +45,8 @@ test("web/account/accounts: Turn on two step sign in, replace its codes and turn
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Continue" }).click();
   const input = dialog.getByLabel(codeLabel, { exact: true });
+  await expect(input).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Turn on" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Type all 6 digits");
   expect(hostRun.backend.counts.finishSetup).toBe(0);
@@ -348,10 +350,11 @@ test("web/account/accounts: Unlock recovery setup without submitting the old cod
   await useBackupCode(page);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const input = page.getByLabel(codeLabel);
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(input).toBeFocused();
+  await expect(alert).toHaveCount(0);
   await page.getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-    "Type all 6 digits",
-  );
+  await expect(alert).toHaveText("Type all 6 digits");
   expect(hostRun.backend.counts.finishSetup).toBe(0);
   hostRun.backend.set({ secondStepLock: { retryAt } });
   await input.fill("000000");
