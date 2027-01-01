@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::time::Duration;
 
@@ -7,12 +7,12 @@ use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateE
 use lorebay_server::{MigrationRefusal, OssMigrator, Server, ServerError};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use sea_orm::sea_query::{
-    Alias, ColumnDef, Expr, ExprTrait, ForeignKey as ForeignKeyBuilder, Func, IntoIden, Query,
-    Table,
+    Alias, ColumnDef, Expr, ExprTrait, ForeignKey as ForeignKeyBuilder, Func, IntoIden, Order,
+    Query, Table,
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, DynIden,
-    TransactionTrait,
+    Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 use tokio::time::{sleep, timeout};
@@ -83,6 +83,225 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
         }
     }
     fixture.close().await;
+}
+
+struct ForeignKeyColumns {
+    child_table: String,
+    constraint_name: String,
+    pairs: Vec<(Option<String>, Option<String>)>,
+    parent_table: String,
+}
+
+#[tokio::test]
+async fn tenant_foreign_keys_carry_tenant_id() {
+    for backend in selected_backends() {
+        let fixture = Fixture::open(backend).await;
+        migrate(&fixture.database, OssMigrator, HostMigrations::default())
+            .await
+            .unwrap();
+        let tenant_tables = tables_with_tenant_id(&fixture.database).await;
+        let foreign_keys = foreign_key_columns(&fixture.database).await;
+        let mut checked = 0_usize;
+        let mut violations = Vec::new();
+        for fk in foreign_keys {
+            let pairs = resolve_foreign_key_pairs(&fk);
+            if !tenant_tables.contains(&fk.child_table) || !tenant_tables.contains(&fk.parent_table)
+            {
+                continue;
+            }
+            // Account-scoped rows in account_person are not tenant rows (data-model.md).
+            if fk.parent_table == "account_person" {
+                continue;
+            }
+            checked += 1;
+            if !pairs
+                .iter()
+                .any(|(from, to)| from == "tenant_id" && to == "tenant_id")
+            {
+                violations.push(format!(
+                    "{} ({}) {:?} -> {}",
+                    fk.child_table, fk.constraint_name, pairs, fk.parent_table
+                ));
+            }
+        }
+        assert!(checked > 0, "expected at least one tenant foreign key");
+        assert!(
+            violations.is_empty(),
+            "tenant foreign keys missing tenant_id -> tenant_id: {}",
+            violations.join("; ")
+        );
+        fixture.close().await;
+    }
+}
+
+fn resolve_foreign_key_pairs(fk: &ForeignKeyColumns) -> Vec<(String, String)> {
+    assert!(
+        !fk.pairs.is_empty(),
+        "unresolved foreign key {} on {} -> {}",
+        fk.constraint_name,
+        fk.child_table,
+        fk.parent_table
+    );
+    fk.pairs
+        .iter()
+        .map(|(from, to)| {
+            let from = from.as_deref().unwrap_or_else(|| {
+                panic!(
+                    "unresolved child column on {} ({}) -> {}",
+                    fk.child_table, fk.constraint_name, fk.parent_table
+                )
+            });
+            let to = to.as_deref().unwrap_or_else(|| {
+                panic!(
+                    "unresolved parent column on {} ({}) -> {}",
+                    fk.child_table, fk.constraint_name, fk.parent_table
+                )
+            });
+            (from.to_owned(), to.to_owned())
+        })
+        .collect()
+}
+
+async fn tables_with_tenant_id(database: &DatabaseConnection) -> BTreeSet<String> {
+    if database.get_database_backend() == DbBackend::Postgres {
+        return database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("table_name"))
+                    .from((Alias::new("information_schema"), Alias::new("columns")))
+                    .and_where(Expr::col(Alias::new("table_schema")).eq("public"))
+                    .and_where(Expr::col(Alias::new("column_name")).eq("tenant_id")),
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.try_get_by_index(0).unwrap())
+            .collect();
+    }
+    let mut out = BTreeSet::new();
+    for table in tables(database).await {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("name"))
+                    .from_function(
+                        Func::cust(Alias::new("pragma_table_info")).arg(table.as_str()),
+                        Alias::new("cols"),
+                    )
+                    .and_where(Expr::col(Alias::new("name")).eq("tenant_id")),
+            )
+            .await
+            .unwrap();
+        if !rows.is_empty() {
+            out.insert(table);
+        }
+    }
+    out
+}
+
+async fn foreign_key_columns(database: &DatabaseConnection) -> Vec<ForeignKeyColumns> {
+    if database.get_database_backend() == DbBackend::Postgres {
+        postgres_foreign_keys(database).await
+    } else {
+        sqlite_foreign_keys(database).await
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery cannot express pg_constraint array unnest with ordinality or name casts"
+)]
+async fn postgres_foreign_keys(database: &DatabaseConnection) -> Vec<ForeignKeyColumns> {
+    let sql = "\
+        SELECT \
+            c.conname::text AS constraint_name, \
+            child.relname::text AS child_table, \
+            parent.relname::text AS parent_table, \
+            child_attr.attname::text AS child_column, \
+            parent_attr.attname::text AS parent_column \
+        FROM pg_constraint c \
+        JOIN pg_class child ON child.oid = c.conrelid \
+        JOIN pg_namespace child_ns ON child_ns.oid = child.relnamespace \
+        JOIN pg_class parent ON parent.oid = c.confrelid \
+        JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace \
+        LEFT JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY \
+            AS cols(child_attnum, parent_attnum, ord) ON TRUE \
+        LEFT JOIN pg_attribute child_attr \
+            ON child_attr.attrelid = c.conrelid \
+           AND child_attr.attnum = cols.child_attnum \
+           AND NOT child_attr.attisdropped \
+        LEFT JOIN pg_attribute parent_attr \
+            ON parent_attr.attrelid = c.confrelid \
+           AND parent_attr.attnum = cols.parent_attnum \
+           AND NOT parent_attr.attisdropped \
+        WHERE c.contype = 'f' \
+          AND child_ns.nspname = 'public' \
+          AND parent_ns.nspname = 'public' \
+        ORDER BY child.relname, c.conname, cols.ord";
+    let rows = database
+        .query_all_raw(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .unwrap();
+    group_foreign_keys(rows.into_iter().map(|row| {
+        (
+            (
+                row.try_get("", "child_table").unwrap(),
+                row.try_get("", "constraint_name").unwrap(),
+            ),
+            row.try_get("", "parent_table").unwrap(),
+            row.try_get("", "child_column").unwrap(),
+            row.try_get("", "parent_column").unwrap(),
+        )
+    }))
+}
+
+async fn sqlite_foreign_keys(database: &DatabaseConnection) -> Vec<ForeignKeyColumns> {
+    let mut entries = Vec::new();
+    for table in tables(database).await {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .columns(["id", "table", "from", "to"].map(Alias::new))
+                    .from_function(
+                        Func::cust(Alias::new("pragma_foreign_key_list")).arg(table.as_str()),
+                        Alias::new("fks"),
+                    )
+                    .order_by(Alias::new("id"), Order::Asc)
+                    .order_by(Alias::new("seq"), Order::Asc),
+            )
+            .await
+            .unwrap();
+        for row in rows {
+            let id: i64 = row.try_get("", "id").unwrap();
+            entries.push((
+                (table.clone(), format!("fk#{id}")),
+                row.try_get("", "table").unwrap(),
+                row.try_get("", "from").unwrap(),
+                row.try_get("", "to").unwrap(),
+            ));
+        }
+    }
+    group_foreign_keys(entries)
+}
+
+fn group_foreign_keys(
+    rows: impl IntoIterator<Item = ((String, String), String, Option<String>, Option<String>)>,
+) -> Vec<ForeignKeyColumns> {
+    let mut grouped: BTreeMap<(String, String), ForeignKeyColumns> = BTreeMap::new();
+    for ((child_table, constraint_name), parent_table, from, to) in rows {
+        let entry = grouped
+            .entry((child_table.clone(), constraint_name.clone()))
+            .or_insert_with(|| ForeignKeyColumns {
+                child_table,
+                constraint_name,
+                pairs: Vec::new(),
+                parent_table,
+            });
+        if from.is_some() || to.is_some() {
+            entry.pairs.push((from, to));
+        }
+    }
+    grouped.into_values().collect()
 }
 
 #[tokio::test]

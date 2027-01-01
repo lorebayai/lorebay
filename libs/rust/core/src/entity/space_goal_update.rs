@@ -47,8 +47,8 @@ pub enum Relation {
     SpaceGoal,
     #[sea_orm(
         belongs_to = "super::space_goal_period::Entity",
-        from = "Column::PeriodId",
-        to = "super::space_goal_period::Column::Id",
+        from = "(Column::TenantId, Column::PeriodId)",
+        to = "(super::space_goal_period::Column::TenantId, super::space_goal_period::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
