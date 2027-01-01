@@ -997,7 +997,11 @@ export const RemovalPrivateWithdrawal: Story = {
     const consequence = await page.findByText("1 request withdrawn", {
       exact: true,
     });
-    await expect(consequence).toBeVisible();
+    await waitFor(() => {
+      if (!consequence.checkVisibility({ opacityProperty: true })) {
+        throw new Error("The private withdrawal row is still opening.");
+      }
+    });
     await expect(consequence.closest("li")).toHaveTextContent(
       "In private spaces",
     );
