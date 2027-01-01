@@ -18,9 +18,8 @@ Catch up on what happened across your spaces from **Home** and the **Inbox**'s
    ![Home page showing the summary sentence, Waiting on you, and catch-up
    widgets](../../images/use/catch-up-home.png)
 
-2. Scan your widgets—such as **Waiting on you**, **My goals**, **At work now**,
-   and **Latest results**—or choose **Edit layout** (on a phone, open **Home
-   menu** first) to add **Since you looked** or **Feed**.
+2. Scan your widgets, such as **Waiting on you**, **My goals**, **At work
+   now**, and **Latest results**.
 3. Open **Inbox** in the sidebar and choose the **All** tab to see recent
    results, goal updates, space changes, and answered requests in one list.
 
