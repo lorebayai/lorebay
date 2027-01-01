@@ -76,14 +76,16 @@ export function RemovalDialog({
     ];
   });
   const stoppedWork = format.list(agentWork, "and");
+  const singleWork =
+    impact.agents.length === 1 ? impact.agents[0]?.stops.trim() : undefined;
   const facts: ConfirmDialogRow[] = [];
   if (stoppedWork) {
-    facts.push([t("ui.people.memberDialogs.stops"), stoppedWork, "stops"]);
+    facts.push([stoppedWork, t("ui.people.memberDialogs.stops"), "stops"]);
   }
   if (impact.passes) {
     facts.push([
-      t("ui.people.memberDialogs.passesOn"),
       impact.passes,
+      t("ui.people.memberDialogs.passesOn"),
       "passes",
     ]);
   }
@@ -148,7 +150,7 @@ export function RemovalDialog({
                 harness,
                 tone,
               })),
-              agentWork: impact.agents.length === 1 ? agentWork : undefined,
+              agentWork: singleWork ? [singleWork] : undefined,
               counts,
             }}
             stays={stays}

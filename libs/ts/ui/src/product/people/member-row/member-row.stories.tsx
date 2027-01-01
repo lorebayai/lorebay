@@ -117,6 +117,12 @@ const impactFor = (role: string) =>
     : undefined;
 
 const { long, short, nonLatin, agent: worstAgent } = world.worstCase;
+const harbor = agent("harbor", "no open work");
+const withAdditionalAgents = rosterMember(nonLatin, nonLatin.agents, {
+  agents: [harbor],
+  moreAgents: nonLatin.agents - 1,
+  passes: "",
+});
 const worst: Member[] = [
   jordan,
   rosterMember(long, long.agents, {
@@ -133,11 +139,7 @@ const worst: Member[] = [
     agents: [],
     passes: "",
   }),
-  rosterMember(nonLatin, nonLatin.agents, {
-    agents: [agent("harbor", "no open work")],
-    moreAgents: nonLatin.agents - 1,
-    passes: "",
-  }),
+  withAdditionalAgents,
   miles,
 ];
 
@@ -403,6 +405,17 @@ export const RemoveAMemberOpened: Story = {
     await expect(
       await page.findByRole("heading", { name: "Passes on" }),
     ).toBeVisible();
+  },
+};
+export const RemoveWithAdditionalAgentsOpened: Story = {
+  args: { worstCase: true },
+  play: async (context) => {
+    await openMemberRemoval(withAdditionalAgents)(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await context.userEvent.click(
+      await page.findByRole("button", { name: "See what changes" }),
+    );
+    await expect(await page.findByText(harbor.stops)).toBeVisible();
   },
 };
 export const RemoveWithNoWork: Story = {
