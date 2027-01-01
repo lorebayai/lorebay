@@ -972,6 +972,7 @@ impl AuthHarness {
                 policy: Some(policy),
                 request_kinds: Some(request_kinds),
                 released: Some(state.library.settings().released.clone()),
+                step_up: state.library.settings().decision_pages.step_up,
                 ..Default::default()
             },
         )
