@@ -42,6 +42,9 @@ export type ExportRowData = {
   readonly value: ReactNode;
   readonly hint?: ReactNode;
   readonly action?: ReactNode;
+  readonly sheetTitle?: string;
+  readonly sheetValue?: ReactNode;
+  readonly sheetAction?: ReactNode;
 };
 
 export type ExportDialogData = {
@@ -195,6 +198,54 @@ function hintWithAlert(
   );
 }
 
+function sheetTitleFor(
+  t: Translate,
+  scope: ExportScope,
+  phase: "idle" | "running" | "ready",
+): string {
+  switch (phase) {
+    case "running":
+      switch (scope.kind) {
+        case "space":
+          return t("web.dataExport.export.sheetTitleRunningSpace", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+        case "personal":
+          return t("web.dataExport.export.sheetTitleRunningPersonal");
+        case "org":
+          return t("web.dataExport.export.sheetTitleRunningOrg", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+      }
+    case "ready":
+      switch (scope.kind) {
+        case "space":
+          return t("web.dataExport.export.sheetTitleReadySpace", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+        case "personal":
+          return t("web.dataExport.export.sheetTitleReadyPersonal");
+        case "org":
+          return t("web.dataExport.export.sheetTitleReadyOrg", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+      }
+    case "idle":
+      switch (scope.kind) {
+        case "space":
+          return t("web.dataExport.export.sheetTitleIdleSpace", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+        case "personal":
+          return t("web.dataExport.export.sheetTitleIdlePersonal");
+        case "org":
+          return t("web.dataExport.export.sheetTitleIdleOrg", {
+            name: `\u2068${scope.name}\u2069`,
+          });
+      }
+  }
+}
+
 export function exportRow({
   t,
   fmt,
@@ -233,6 +284,15 @@ export function exportRow({
     </Button>
   );
   const startAction = startActionFor("secondary");
+  const sheetStartAction = (
+    <Button variant="primary" size="page-action" onClick={onStart}>
+      {t(
+        retrying
+          ? "web.dataExport.export.retryAction"
+          : "web.dataExport.export.sheetStart",
+      )}
+    </Button>
+  );
   const expired = isExportExpired(record, now);
   const ready = record !== null && isExportReady(record, now);
 
@@ -256,9 +316,20 @@ export function exportRow({
           : date && time
             ? t.rich("web.dataExport.export.readyUntil", { date, time, ltr })
             : t("web.dataExport.export.ready");
+    const downloadButton = (
+      <Button
+        variant={editing ? "secondary" : "primary"}
+        size="page-action"
+        leadingIcon={Download}
+        render={<a href={downloadHref} />}
+      >
+        {t("web.dataExport.export.download")}
+      </Button>
+    );
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "ready"),
       value,
       hint: hintWithAlert(
         t,
@@ -276,14 +347,23 @@ export function exportRow({
       action: (
         <>
           {startActionFor(editing ? "ghost" : "secondary")}
+          {downloadButton}
+        </>
+      ),
+      sheetAction: (
+        <>
           <Button
-            variant={editing ? "secondary" : "primary"}
+            variant={editing ? "ghost" : "secondary"}
             size="page-action"
-            leadingIcon={Download}
-            render={<a href={downloadHref} />}
+            onClick={onStart}
           >
-            {t("web.dataExport.export.download")}
+            {t(
+              retrying
+                ? "web.dataExport.export.retryAction"
+                : "web.dataExport.export.sheetNewCopy",
+            )}
           </Button>
+          {downloadButton}
         </>
       ),
     };
@@ -309,8 +389,18 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "running"),
       value: (
         <ExportProgressMeter
+          done={progress?.done}
+          total={progress?.total}
+          label={progressText}
+          meterLabel={t("web.dataExport.export.progressLabel")}
+        />
+      ),
+      sheetValue: (
+        <ExportProgressMeter
+          variant="sheet"
           done={progress?.done}
           total={progress?.total}
           label={progressText}
@@ -331,6 +421,7 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "idle"),
       value: t("web.dataExport.export.expired"),
       hint: hintWithAlert(
         t,
@@ -339,6 +430,7 @@ export function exportRow({
         conflict,
       ),
       action: startAction,
+      sheetAction: sheetStartAction,
     };
   }
 
@@ -346,6 +438,7 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "idle"),
       value: t("web.dataExport.export.failed"),
       hint: hintWithAlert(
         t,
@@ -354,6 +447,7 @@ export function exportRow({
         conflict,
       ),
       action: startAction,
+      sheetAction: sheetStartAction,
     };
   }
 
@@ -361,6 +455,7 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "idle"),
       value: t("web.dataExport.export.voided"),
       hint: hintWithAlert(
         t,
@@ -369,6 +464,7 @@ export function exportRow({
         conflict,
       ),
       action: startAction,
+      sheetAction: sheetStartAction,
     };
   }
 
@@ -376,8 +472,10 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "idle"),
       value: <bdi>{error}</bdi>,
       action: startAction,
+      sheetAction: sheetStartAction,
     };
   }
 
@@ -385,9 +483,11 @@ export function exportRow({
     return {
       id: "export",
       label,
+      sheetTitle: sheetTitleFor(t, scope, "idle"),
       value: <bdi>{conflict}</bdi>,
       hint: t("web.dataExport.export.conflictHint"),
       action: startAction,
+      sheetAction: sheetStartAction,
     };
   }
 
@@ -400,8 +500,10 @@ export function exportRow({
   return {
     id: "export",
     label,
+    sheetTitle: sheetTitleFor(t, scope, "idle"),
     value: idleValue,
     action: startAction,
+    sheetAction: sheetStartAction,
   };
 }
 

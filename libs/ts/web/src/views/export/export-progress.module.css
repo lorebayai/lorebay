@@ -76,6 +76,71 @@
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
+.exportProgress[data-variant="sheet"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.exportProgress[data-variant="sheet"] .exportMeter {
+  inline-size: 100%;
+}
+
+.sheet.sheet {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: min(var(--confirm-dialog-width), 100%);
+  margin-inline: auto;
+  padding: var(--space-lg);
+}
+
+@media (width <= 640px) {
+  .sheet.sheet {
+    padding: var(--confirm-dialog-sheet-padding);
+  }
+}
+
+.sheetTitle {
+  margin: 0;
+  font-variation-settings: var(--type-headline-md-variation);
+  overflow-wrap: anywhere;
+}
+
+.sheetBody {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.sheetValue,
+.sheetHint {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.sheetHint p {
+  margin: 0;
+}
+
+.sheetActions.sheetActions {
+  margin-block-start: var(--space-2xs);
+}
+
+.sheetActions.sheetActions[data-row]:not([data-measuring]) > * {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.sheetActions.sheetActions[data-compact]:not([data-measuring]) {
+  flex-direction: column;
+}
+
+.sheetActions.sheetActions[data-compact]:not([data-measuring]) > * {
+  --button-height: var(--space-2xl);
+
+  inline-size: 100%;
+}
+
 .rows.rows {
   gap: 0;
   padding-block: 0;

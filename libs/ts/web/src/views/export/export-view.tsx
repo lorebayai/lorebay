@@ -2,17 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { Card, CardTitle } from "@lorebay/ui/card";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import { Notice } from "@lorebay/ui/notice";
-import { SettingsRows } from "@lorebay/ui/settings-row";
-import { SettingsTray } from "@lorebay/ui/tray";
 
 import { ActionDialog } from "../../shell/dialog-parts";
 import { SettingsSection } from "../../shell/settings-section";
-import {
-  ExportRowFrame,
-  type ExportDialogData,
-  type ExportRowData,
-} from "./export-row";
+import { type ExportDialogData, type ExportRowData } from "./export-row";
 import css from "./export-progress.module.css";
 
 export type ExportViewDialog = ExportDialogData & {
@@ -31,13 +27,27 @@ export function ExportPanel({
   dialog?: ExportViewDialog;
   compact?: boolean;
 }) {
+  const sheetAction = row.sheetAction ?? row.action;
   return (
     <>
-      <SettingsTray cardClassName={css.rows} cardSize="tight">
-        <SettingsRows>
-          <ExportRowFrame row={row} compact={compact} />
-        </SettingsRows>
-      </SettingsTray>
+      <Card className={css.sheet}>
+        <CardTitle variant="record" className={css.sheetTitle}>
+          {row.sheetTitle ?? row.label}
+        </CardTitle>
+        <div className={css.sheetBody}>
+          <div className={css.sheetValue}>{row.sheetValue ?? row.value}</div>
+          {row.hint && <div className={css.sheetHint}>{row.hint}</div>}
+        </div>
+        {sheetAction && (
+          <DialogFooter
+            className={css.sheetActions}
+            data-compact={compact ? "" : undefined}
+            data-ends-as-dialog=""
+          >
+            {sheetAction}
+          </DialogFooter>
+        )}
+      </Card>
       {dialog && (
         <ActionDialog
           title={dialog.title}
