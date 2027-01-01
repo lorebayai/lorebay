@@ -177,6 +177,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(live_version_condition())
+            .filter(super::agent_file::non_capture_file_condition())
             .filter(Column::TextStorageKey.is_not_null())
             .filter(searchable_text())
             .filter(Column::TaskId.is_not_null())
@@ -202,6 +203,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
     pub(crate) async fn lock_for_text_index(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id)
             .filter(live_version_condition())
+            .filter(super::agent_file::non_capture_file_condition())
             .filter(searchable_text())
             .filter(Column::TextStorageKey.is_not_null());
         if self.connection.get_database_backend() == DbBackend::Postgres {

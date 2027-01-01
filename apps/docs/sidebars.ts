@@ -58,6 +58,21 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "use/work/spaces",
+          label: "Make a space",
+        },
+        {
+          type: "doc",
+          id: "use/work/goals",
+          label: "Set a goal",
+        },
+        {
+          type: "doc",
+          id: "use/work/tasks",
+          label: "Follow and check tasks",
+        },
+        {
+          type: "doc",
           id: "use/work/knowledge",
           label: "Keep what your team learns",
         },

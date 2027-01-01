@@ -1,0 +1,88 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  box-sizing: border-box;
+  align-content: center;
+  justify-items: center;
+  min-inline-size: 0;
+  min-block-size: 100%;
+  padding: var(--space-xl);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.content {
+  display: grid;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  inline-size: min(100%, var(--gone-page-width));
+  gap: var(--space-sm);
+}
+
+.title {
+  inline-size: 100%;
+  margin: 0;
+  margin-block-end: var(--space-2xs);
+  font: var(--gone-page-title-typography);
+  font-size: clamp(1.75rem, 10cqi, var(--gone-page-title-size));
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  text-wrap: balance;
+}
+
+.line {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
+}
+
+.note {
+  color: var(--color-on-surface-muted);
+  font: var(--gone-page-note-typography);
+}
+
+.action {
+  display: grid;
+  inline-size: fit-content;
+  min-inline-size: min(100%, var(--gone-page-action-width));
+  max-inline-size: 100%;
+  margin-block-start: var(--space-lg);
+}
+
+.action > * {
+  inline-size: 100%;
+  min-block-size: var(--button-answer-height);
+}
+
+.detailsTrigger[data-variant="detail"] {
+  inline-size: auto;
+  gap: var(--space-2xs);
+  margin-inline: auto;
+  font: var(--type-label-button-touch);
+}
+
+.detailsTrigger[data-variant="detail"] > span {
+  flex: 0 1 auto;
+}
+
+@media (width <= 640px) {
+  .page {
+    min-block-size: min(100%, 100dvh);
+    padding-block: max(var(--space-xl), env(safe-area-inset-top))
+      max(var(--space-xl), env(safe-area-inset-bottom));
+    padding-left: max(var(--space-xl), env(safe-area-inset-left));
+    padding-right: max(var(--space-xl), env(safe-area-inset-right));
+  }
+
+  .title {
+    font: var(--gone-page-phone-title-typography);
+    font-size: clamp(1.5rem, 12cqi, var(--gone-page-phone-title-size));
+    font-variation-settings: var(--type-headline-lg-variation);
+  }
+
+  .action {
+    inline-size: 100%;
+  }
+}

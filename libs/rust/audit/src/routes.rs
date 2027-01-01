@@ -14,11 +14,10 @@ use lorebay_core::{
     ActorKind, AuditContext, SpaceAccessError, TenantError, active_member_space_subquery,
     check_audit_read,
 };
-use lorebay_database::{begin_read, cursor_timestamp, is_database_timeout};
+use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{
-    ApiQuery, ApiTime, NOT_FOUND_GENERIC, PageQuery, ProblemResponse, invalid_cursor,
-    method_not_allowed, server_internal, server_timeout, set_openapi_bearer_auth,
-    validation_failed,
+    ApiQuery, ApiTime, NOT_FOUND_GENERIC, PageQuery, ProblemResponse, internal_problem,
+    invalid_cursor, method_not_allowed, set_openapi_bearer_auth, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument, ProblemMembers};
@@ -636,11 +635,5 @@ pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
 }
 
 pub(crate) fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout().into()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal().into()
-    }
+    internal_problem(error, operation).into()
 }

@@ -9,6 +9,8 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
+import { useFormats } from "@lorebay/ui/format";
+import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
@@ -253,20 +255,40 @@ const agentTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 export function SheetAgentMark({
   actor,
   name = actor.name,
+  labelled = false,
 }: {
   actor: FileActor;
   name?: string;
+  labelled?: boolean;
 }) {
+  const format = useFormats();
+  const bareName = actor.bareName ?? actor.name;
+  const tool =
+    labelled && actor.harness && !harnessNamedBy(bareName, actor.harness)
+      ? resolveHarness(actor.harness).name
+      : undefined;
   return (
     <AgentMark
-      className={actor.harness !== undefined ? css.agentMark : undefined}
+      className={
+        !labelled && actor.harness !== undefined ? css.agentMark : undefined
+      }
       name={name}
       bareName={actor.bareName}
       harness={actor.harness}
       tone={agentTones[actor.tint ?? 1]}
+      size="sm"
       badge="corner"
       hideName
       nested
+      role={labelled ? "img" : undefined}
+      title={labelled ? name : undefined}
+      aria-label={
+        tool
+          ? format.list([`\u2068${name}\u2069`, `\u2068${tool}\u2069`], "comma")
+          : labelled
+            ? name
+            : undefined
+      }
     />
   );
 }

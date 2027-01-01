@@ -3,7 +3,11 @@
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
-import { ActionDialog } from "../../../shell/dialog-parts";
+import {
+  ActionDialog,
+  DialogCancel,
+  DialogDone,
+} from "../../../shell/dialog-parts";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -534,6 +538,21 @@ export function AgentView({
           onClose={() => {
             waiting.onOpenChange(false);
           }}
+          actions={
+            phone ? (
+              waiting.outcome ? (
+                <DialogDone />
+              ) : (
+                <DialogCancel
+                  phone
+                  variant="secondary"
+                  onClick={() => {
+                    waiting.onOpenChange(false);
+                  }}
+                />
+              )
+            ) : undefined
+          }
         >
           <p dir="auto">{inline.question}</p>
           <InlineDecision

@@ -9,7 +9,8 @@ use lorebay_core::{
     SpaceRoleCaps, read_namespace,
 };
 use lorebay_http::{
-    ApiQuery, ApiTime, PageQuery, ProblemResponse, server_internal, validation_failed,
+    ApiQuery, ApiTime, PageQuery, ProblemResponse, record_server_error, server_internal,
+    validation_failed,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
@@ -385,7 +386,7 @@ fn person_list_item(
             OrgRole::parse(value)
                 .map(NamespaceListRole::from)
                 .ok_or_else(|| {
-                    tracing::error!(role = value, "stored account_person role is invalid");
+                    record_server_error("stored account_person role is invalid", value);
                     ProblemResponse::from(server_internal())
                 })
         })

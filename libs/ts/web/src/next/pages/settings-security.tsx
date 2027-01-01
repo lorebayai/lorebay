@@ -215,6 +215,7 @@ async function readTwoStep() {
   const supported = discovery.capabilities.account.includes("second_step");
   return {
     supported,
+    profileReleased: isReleased("profile", released),
     state:
       supported && isReleased("second_step", released)
         ? await host.auth.readSecondStep()
@@ -266,7 +267,7 @@ async function SettingsSecurityPage() {
 
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
-  const { supported, state } = result.value.twoStep;
+  const { supported, profileReleased, state } = result.value.twoStep;
   const [t, cookieStore] = await Promise.all([getTranslations(), cookies()]);
   const sessionMode = discovery.capabilities.flow_modes.session_token;
   const passwordChangeEnabled =
@@ -332,6 +333,7 @@ async function SettingsSecurityPage() {
         requiredBy={state?.requiredBy[0]}
         codeRule={host.secondStepCodeRules?.(locale).authenticator}
         codeFormat={host.secondStepCodeRules?.(locale).authenticatorFormat}
+        timeZone={profileReleased ? timeZone : undefined}
       />
     </>
   );

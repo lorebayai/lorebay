@@ -3,7 +3,7 @@ use axum::extract::{FromRequest, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::ClientIp;
+use lorebay_http::{ClientIp, record_server_error};
 use lorebay_types::LimiterKey;
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -52,7 +52,7 @@ impl TryFrom<&RegistrationRequest> for NewOAuthClient {
 
     fn try_from(request: &RegistrationRequest) -> Result<Self, Self::Error> {
         let metadata = serde_json::to_string(request).map_err(|error| {
-            tracing::error!(%error, "could not encode OAuth client metadata");
+            record_server_error("OAuth client metadata encoding", error);
             OAuthError::Internal
         })?;
         Ok(Self::builder()

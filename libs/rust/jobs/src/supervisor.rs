@@ -10,7 +10,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
-use crate::runner::{RestartBackoff, RunOutcome, run_job_once};
+use crate::runner::{RestartBackoff, RunOutcome, join_failure_reason, run_job_once};
 use crate::{Job, JobLimits, LeaseKey, LeaseSession, RunnerSettings};
 
 pub(crate) struct Supervisor {
@@ -182,7 +182,11 @@ impl Supervisor {
             }
             result if !self.stop.is_cancelled() => {
                 if let Err(error) = result {
-                    error!(job = leased.job.key(), %error, "leased job task failed");
+                    error!(
+                        job = leased.job.key(),
+                        reason = join_failure_reason(&error),
+                        "leased job task failed"
+                    );
                 }
                 Some(leased.backoff.next_delay(started.elapsed()))
             }

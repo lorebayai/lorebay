@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Coins, Eye, HardDrive } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { expect, within } from "storybook/test";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { expect, waitFor, within } from "storybook/test";
 import { Figure, type FigureProps, type FigureTableData } from "./figure";
 import { FigureMark, FigureMarks } from "./figure-marks";
 import styles from "./figure-stories.module.css";
@@ -224,7 +231,64 @@ export const CommaInName: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(
-      canvas.getByText(/Couldn't load 季度收入, 2026\./u),
+      canvas.getByRole("figure", { name: "季度收入, 2026." }),
     ).toBeVisible();
+    await expect(canvas.getByText("This card didn't load.")).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Load again" }),
+    ).toHaveAccessibleDescription("季度收入, 2026.");
   },
+};
+
+export const Failed: Story = {
+  args: { state: { kind: "failed", onRetry: () => {} } },
+  globals: { viewport: { value: "laptop" } },
+  tags: ["rtl"],
+};
+
+export const FailedPhone: Story = {
+  ...Failed,
+  globals: { viewport: { value: "phone" } },
+};
+
+export const FailedWide: Story = {
+  ...Failed,
+  globals: { viewport: { value: "desktop" } },
+};
+
+export const FailedRetrying: Story = {
+  ...Failed,
+  args: { state: { kind: "failed", onRetry: () => {}, retrying: true } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole("button", { name: "Retrying" }),
+    ).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(canvas.getByText("Retrying", { exact: true })).toBeVisible(),
+    );
+  },
+};
+
+function LargerText({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => {
+    const { style } = document.documentElement;
+    const previous = style.fontSize;
+    style.fontSize = "200%";
+    return () => {
+      style.fontSize = previous;
+    };
+  }, []);
+  return children;
+}
+
+export const FailedEnlarged: Story = {
+  ...FailedPhone,
+  decorators: [
+    (Story) => (
+      <LargerText>
+        <Story />
+      </LargerText>
+    ),
+  ],
 };

@@ -24,11 +24,16 @@
 }
 
 .groupControl {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-inline-size: 0;
   gap: var(--space-xs);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.groupControl > span {
+  flex: none;
+  white-space: nowrap;
 }
 
 .groupControl .groupSelect {

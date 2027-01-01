@@ -21,10 +21,15 @@ at the [manual start page](index.md) or browse by part and group below.
       sorted by what you see on screen, and links to server error pages.
 - **[Use Lorebay](use/index.md)**
   - **Do the work:**
-    - [Keep what your team learns](use/work/knowledge.md): search a space's
-      published Knowledge entries by keyword.
-    - [Share files](use/work/files.md): search a space's task files and links
-      and filter results.
+    - [Make a space](use/work/spaces.md): create a space and choose who gets
+      in.
+    - [Set a goal](use/work/goals.md): say what done means and add checks.
+    - [Follow and check tasks](use/work/tasks.md): follow task progress and
+      review delivered results.
+    - [Keep what your team learns](use/work/knowledge.md): add shared Knowledge
+      entries and keep private Personal context.
+    - [Share files and choose who sees them](use/work/files.md): add a file to
+      a task, preview and share it, and see who can open it.
   - **Your team:**
     - [What each role may do](use/team/roles.md): namespace and space roles,
       caps and permissions.

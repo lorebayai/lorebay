@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::slice::from_ref;
 
 use chrono::DateTime;
+use lorebay_storage::{PurgeClass, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
@@ -10,10 +12,10 @@ use url::Url;
 use uuid::Uuid;
 
 use super::agent_file_reports::{LinkReport, LinkReports};
-use super::agent_file_stores::unknown_file;
+use super::agent_file_stores::{cleanup_file_versions, unknown_file, version_scopes};
 use super::agent_files::{agent_file_refs, file_person_names, record_file_work};
 use super::agent_names::agent_names_for_caller;
-use super::key::{KeyKind, format_key};
+use super::key::{ItemRef, KeyKind, format_key};
 use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
@@ -23,10 +25,13 @@ use super::{
     AGENT_FILE_NAME_MAX_BYTES, AgentFile, AgentFileError, AgentFileSummary, AgentFileTextError,
     LinkRole, TaskTarget,
 };
-use crate::entity::{space, space_agent_file as agent_file, space_task};
+use crate::entity::{
+    space, space_agent_file as agent_file, space_agent_file_version as version, space_task,
+};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository, SpaceRepository,
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository,
+    AgentFileVersionRepository, GoalFindingRepository, SpaceRepository,
 };
 use crate::text_safety::strip_hidden_text;
 use crate::{
@@ -58,6 +63,30 @@ pub enum LinkAudience {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct NewLinkCapture {
+    pub file_id: String,
+    pub taken_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LinkCapture {
+    pub file_id: String,
+    pub key: String,
+    pub name: String,
+    pub kind: String,
+    pub version: u64,
+    pub taken_at: i64,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_cut: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct NewAgentFileLink {
     pub address: LinkAddress,
     #[builder(default = None)]
@@ -78,6 +107,8 @@ pub struct NewAgentFileLink {
     pub status_at: Option<i64>,
     #[builder(default = None)]
     pub audience: Option<LinkAudience>,
+    #[builder(default = None)]
+    pub capture: Option<NewLinkCapture>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -109,6 +140,9 @@ pub struct AgentFileLink {
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reports: Vec<LinkReport>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<LinkCapture>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -268,18 +302,20 @@ async fn save_link(
     write: &mut Write<'_>,
     task: &space_task::Model,
     (agent_id, sponsor_id): (Uuid, Uuid),
-    input: NewAgentFileLink,
+    mut input: NewAgentFileLink,
     now: i64,
 ) -> Result<(agent_file::Model, bool, Vec<String>), AgentFileError> {
-    let existing = AgentFileRepository::builder()
+    let repo = AgentFileRepository::builder()
         .connection(write.transaction())
-        .build()
+        .build();
+    let existing = repo
         .by_task_and_link_address(task.id, input.address.as_str())
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
     let link_token = reserve_if_new(write, existing.is_none()).await?;
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
+    let capture_input = input.capture.take();
     let most = write.state().settings().core.files.link_people;
     let texts = write.state().settings().core.texts.clone();
     let cleaned = clean_link_input(
@@ -289,13 +325,18 @@ async fn save_link(
         existing.as_ref(),
         &texts,
     )?;
-    let previous_agent_id = existing.as_ref().and_then(|row| row.agent_id);
-    let repo = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build();
+    let locked =
+        prepare_and_lock_capture(write.transaction(), task, existing.as_ref(), capture_input)
+            .await?;
+    let prev = locked
+        .existing
+        .as_ref()
+        .map(|row| (row.agent_id, row.link_capture_version_id));
+    let (new_capture, old_version) = (locked.new_capture, locked.old_version);
+    let now_time = stored_time(now)?;
     let (row, created) = persist_link(
-        &repo,
-        existing,
+        write.transaction(),
+        locked.existing,
         LinkPersist {
             tenant_id: task.tenant_id,
             space_id: task.space_id,
@@ -304,16 +345,292 @@ async fn save_link(
             sponsor_id,
             number,
             link_token,
-            now: stored_time(now)?,
+            now: now_time,
+            capture: new_capture,
             fields: cleaned.fields,
         },
     )
     .await?;
+    let (prev_agent_id, prev_capture_id) = prev.unwrap_or((None, None));
+    let capture_changed =
+        new_capture.is_some_and(|(new_ver_id, _)| prev_capture_id != Some(new_ver_id));
+    settle_replaced_link_copy(
+        write,
+        (task.tenant_id, row.id, now_time),
+        (created, capture_changed, prev_agent_id),
+        old_version,
+    )
+    .await?;
+    Ok((row, created, cleaned.removed))
+}
+
+async fn settle_replaced_link_copy(
+    write: &mut Write<'_>,
+    (tenant_id, file_id, now_time): (Uuid, Uuid, DateTimeWithTimeZone),
+    (created, capture_changed, previous_agent_id): (bool, bool, Option<Uuid>),
+    old_version: Option<version::Model>,
+) -> Result<(), AgentFileError> {
+    if !capture_changed {
+        return Ok(());
+    }
     // Clear after persist_link locks `space_agent_file` so lock order matches report/withdraw.
     if !created {
-        clear_reports_for_link(write, task.tenant_id, previous_agent_id, row.id).await?;
+        clear_reports_for_link(write, tenant_id, previous_agent_id, file_id).await?;
     }
-    Ok((row, created, cleaned.removed))
+    if let Some(old_ver) = old_version {
+        free_replaced_copy(write, tenant_id, old_ver, now_time).await?;
+    }
+    Ok(())
+}
+
+enum PreparedCapture {
+    None {
+        existing_id: Option<Uuid>,
+    },
+    Replace {
+        existing_id: Option<Uuid>,
+        candidate_id: Uuid,
+        old_file_id: Option<Uuid>,
+        taken_at: DateTimeWithTimeZone,
+        file_ids: Vec<Uuid>,
+    },
+}
+
+struct LockedCapture {
+    existing: Option<agent_file::Model>,
+    new_capture: Option<(Uuid, DateTimeWithTimeZone)>,
+    old_version: Option<version::Model>,
+}
+
+async fn prepare_and_lock_capture(
+    tx: &DatabaseTransaction,
+    task: &space_task::Model,
+    existing: Option<&agent_file::Model>,
+    capture: Option<NewLinkCapture>,
+) -> Result<LockedCapture, AgentFileError> {
+    let prepared = prepare_capture(tx, task, existing, capture).await?;
+    lock_capture_rows(tx, task, prepared).await
+}
+
+async fn prepare_capture(
+    tx: &DatabaseTransaction,
+    task: &space_task::Model,
+    existing: Option<&agent_file::Model>,
+    capture: Option<NewLinkCapture>,
+) -> Result<PreparedCapture, AgentFileError> {
+    let existing_id = existing.map(|row| row.id);
+    let Some(capture) = capture else {
+        return Ok(PreparedCapture::None { existing_id });
+    };
+    let taken_at = stored_time(capture.taken_at).map_err(|_| AgentFileError::Text {
+        field: "capture.taken_at",
+        error: AgentFileTextError::InvalidTimestamp,
+    })?;
+    let task_key = format_key(KeyKind::Task, task.number);
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let candidate = repo
+        .in_space(
+            &task.space_id.to_string(),
+            ItemRef::parse(KeyKind::File, &capture.file_id),
+        )
+        .await?
+        .filter(|row| row.tenant_id == task.tenant_id && row.space_id == task.space_id)
+        .ok_or_else(|| AgentFileError::InvalidCapture {
+            file: None,
+            task: task_key,
+        })?;
+    let old_file_id = if let Some(old_ver_id) = existing.and_then(|row| row.link_capture_version_id)
+    {
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(old_ver_id, false)
+            .await?
+            .map(|row| row.file_id)
+    } else {
+        None
+    };
+    let mut file_ids = vec![candidate.id];
+    file_ids.extend(existing_id);
+    file_ids.extend(old_file_id);
+    file_ids.sort_unstable();
+    file_ids.dedup();
+    Ok(PreparedCapture::Replace {
+        existing_id,
+        candidate_id: candidate.id,
+        old_file_id,
+        taken_at,
+        file_ids,
+    })
+}
+
+async fn lock_capture_rows(
+    tx: &DatabaseTransaction,
+    task: &space_task::Model,
+    prepared: PreparedCapture,
+) -> Result<LockedCapture, AgentFileError> {
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let (existing_id, candidate_id, old_file_id, taken_at, file_ids) = match prepared {
+        PreparedCapture::None { existing_id } => {
+            let locked = match existing_id {
+                Some(id) => repo.lock_by_ids_asc(&[id]).await?.into_iter().next(),
+                None => None,
+            };
+            return Ok(LockedCapture {
+                existing: locked,
+                new_capture: None,
+                old_version: None,
+            });
+        }
+        PreparedCapture::Replace {
+            existing_id,
+            candidate_id,
+            old_file_id,
+            taken_at,
+            file_ids,
+        } => (existing_id, candidate_id, old_file_id, taken_at, file_ids),
+    };
+    let files_map: HashMap<Uuid, agent_file::Model> = repo
+        .lock_by_ids_asc(&file_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let locked_existing = existing_id.and_then(|id| files_map.get(&id)).cloned();
+    let task_key = format_key(KeyKind::Task, task.number);
+    let new_copy = files_map
+        .get(&candidate_id)
+        .filter(|row| row.tenant_id == task.tenant_id && row.space_id == task.space_id)
+        .ok_or_else(|| AgentFileError::InvalidCapture {
+            file: None,
+            task: task_key,
+        })?;
+    let old_ver_id = locked_existing
+        .as_ref()
+        .and_then(|row| row.link_capture_version_id);
+    let (validated_ver_id, old_version) = lock_capture_versions(
+        tx,
+        &repo,
+        task,
+        (existing_id, old_file_id),
+        (new_copy, old_ver_id),
+    )
+    .await?;
+    Ok(LockedCapture {
+        existing: locked_existing,
+        new_capture: Some((validated_ver_id, taken_at)),
+        old_version,
+    })
+}
+
+async fn lock_capture_versions(
+    tx: &DatabaseTransaction,
+    repo: &AgentFileRepository<'_, DatabaseTransaction>,
+    task: &space_task::Model,
+    (existing_id, old_file_id): (Option<Uuid>, Option<Uuid>),
+    (new_copy, old_ver_id): (&agent_file::Model, Option<Uuid>),
+) -> Result<(Uuid, Option<version::Model>), AgentFileError> {
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let new_ver_id = versions
+        .latest_live_version((task.tenant_id, new_copy.id))
+        .await?
+        .map(|(id, _)| id);
+    let mut ver_ids: Vec<Uuid> = new_ver_id.into_iter().chain(old_ver_id).collect();
+    ver_ids.sort_unstable();
+    ver_ids.dedup();
+    let locked_versions: HashMap<Uuid, version::Model> = if ver_ids.is_empty() {
+        HashMap::new()
+    } else {
+        versions
+            .lock_ids(ver_ids)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect()
+    };
+    let new_ver = new_ver_id.and_then(|id| locked_versions.get(&id));
+    let validated_ver_id =
+        validate_locked_capture(tx, repo, (task, existing_id), new_copy, new_ver).await?;
+    let old_version = old_ver_id
+        .and_then(|id| locked_versions.get(&id))
+        .filter(|row| old_file_id == Some(row.file_id))
+        .cloned();
+    Ok((validated_ver_id, old_version))
+}
+
+async fn validate_locked_capture(
+    tx: &DatabaseTransaction,
+    repo: &AgentFileRepository<'_, DatabaseTransaction>,
+    (task, existing_id): (&space_task::Model, Option<Uuid>),
+    new_copy: &agent_file::Model,
+    new_ver: Option<&version::Model>,
+) -> Result<Uuid, AgentFileError> {
+    let task_key = format_key(KeyKind::Task, task.number);
+    let file_key = format_key(KeyKind::File, new_copy.number);
+    let invalid = || AgentFileError::InvalidCapture {
+        file: Some(file_key.clone()),
+        task: task_key.clone(),
+    };
+    if !new_copy.capture || new_copy.task_id != Some(task.id) {
+        return Err(invalid());
+    }
+    let Some(ver) = new_ver else {
+        return Err(invalid());
+    };
+    if ver.completed_at.is_none()
+        || ver.refused_at.is_some()
+        || ver.erased_at.is_some()
+        || !covering_tombstones(tx, &version_scopes(ver))
+            .await
+            .map_err(AgentFileError::from)?
+            .is_empty()
+    {
+        return Err(invalid());
+    }
+    if repo
+        .find_by_capture_version(task.tenant_id, ver.id, existing_id)
+        .await?
+        .is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(ver.id)
+}
+
+async fn free_replaced_copy(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+    old_ver: version::Model,
+    now: DateTimeWithTimeZone,
+) -> Result<(), AgentFileError> {
+    let tx = write.transaction();
+    if GoalFindingRepository::builder()
+        .connection(tx)
+        .build()
+        .has_evidence_version(tenant_id, old_ver.id)
+        .await?
+    {
+        return Ok(());
+    }
+    cleanup_file_versions(
+        tx,
+        write.entitlements(),
+        from_ref(&old_ver),
+        PurgeClass::Hour,
+        now.into(),
+    )
+    .await?;
+    AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_ids_in_tenant(tenant_id, vec![old_ver.id])
+        .await?;
+    AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .delete_ids_in_tenant(tenant_id, vec![old_ver.file_id])
+        .await?;
+    Ok(())
 }
 
 async fn reserve_if_new(
@@ -388,7 +705,6 @@ pub async fn read_linked_agent_file(
                 super::agent_file_stores::resolve_file_version(handle.transaction(), &row, None)
                     .await?;
                 let turned_down = TurnedDown::load(handle.transaction(), from_ref(&row)).await?;
-                let reports = LinkReports::load(handle.transaction(), from_ref(&row)).await?;
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
@@ -403,7 +719,6 @@ pub async fn read_linked_agent_file(
                 )
                 .await?;
                 turned_down.mark(id, &mut outcome.file);
-                reports.mark(id, &mut outcome.file);
                 Ok(outcome)
             },
         )
@@ -457,6 +772,7 @@ struct LinkPersist {
     number: i64,
     link_token: Option<String>,
     now: DateTimeWithTimeZone,
+    capture: Option<(Uuid, DateTimeWithTimeZone)>,
     fields: CleanedLinkFields,
 }
 
@@ -653,32 +969,22 @@ fn encode_audience(
 }
 
 async fn persist_link(
-    repo: &AgentFileRepository<'_, DatabaseTransaction>,
+    tx: &DatabaseTransaction,
     existing: Option<agent_file::Model>,
-    persist: LinkPersist,
+    mut persist: LinkPersist,
 ) -> Result<(agent_file::Model, bool), DbErr> {
-    let fields = persist.fields;
+    let repo = AgentFileRepository::builder().connection(tx).build();
+    let capture = persist.capture.take();
     if let Some(row) = existing {
         let mut active = row.into_active_model();
-        active.agent_id = Set(Some(persist.agent_id));
-        active.recorded_for_person_id = Set(Some(persist.sponsor_id));
-        active.completed_at = Set(Some(persist.now));
-        active.summary = Set(fields.summary);
-        active.role = Set(fields.role);
-        active.link_source = Set(fields.source);
-        active.link_source_kind = Set(fields.source_kind);
-        active.link_title = Set(fields.title);
-        active.link_version = Set(fields.version);
-        active.link_status = Set(fields.status);
-        active.link_status_at = Set(fields.status_at);
-        active.link_audience = Set(fields.audience);
-        active.link_audience_people = Set(fields.audience_people);
+        apply_link_fields(&mut active, persist, capture);
         return Ok((repo.update(active).await?, false));
     }
     let link_token = persist
         .link_token
+        .take()
         .ok_or_else(|| DbErr::Custom("Missing link token for new file link".into()))?;
-    let active = agent_file::ActiveModel {
+    let mut active = agent_file::ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(persist.tenant_id),
         space_id: Set(persist.space_id),
@@ -686,28 +992,43 @@ async fn persist_link(
         goal_id: Set(None),
         check_id: Set(None),
         check_name: Set(None),
-        agent_id: Set(Some(persist.agent_id)),
-        recorded_for_person_id: Set(Some(persist.sponsor_id)),
         number: Set(persist.number),
         link_token: Set(link_token),
         file_name: Set(None),
-        summary: Set(fields.summary),
-        role: Set(fields.role),
         created_at: Set(persist.now),
-        completed_at: Set(Some(persist.now)),
         latest_version: Set(None),
-        link_address: Set(Some(fields.address)),
-        link_source: Set(fields.source),
-        link_source_kind: Set(fields.source_kind),
-        link_title: Set(fields.title),
-        link_version: Set(fields.version),
-        link_status: Set(fields.status),
-        link_status_at: Set(fields.status_at),
-        link_audience: Set(fields.audience),
-        link_audience_people: Set(fields.audience_people),
+        link_address: Set(Some(persist.fields.address.clone())),
+        link_capture_version_id: Set(None),
+        link_capture_at: Set(None),
         ..Default::default()
     };
+    apply_link_fields(&mut active, persist, capture);
     Ok((repo.insert(active).await?, true))
+}
+
+fn apply_link_fields(
+    active: &mut agent_file::ActiveModel,
+    persist: LinkPersist,
+    capture: Option<(Uuid, DateTimeWithTimeZone)>,
+) {
+    let fields = persist.fields;
+    active.agent_id = Set(Some(persist.agent_id));
+    active.recorded_for_person_id = Set(Some(persist.sponsor_id));
+    active.completed_at = Set(Some(persist.now));
+    active.summary = Set(fields.summary);
+    active.role = Set(fields.role);
+    active.link_source = Set(fields.source);
+    active.link_source_kind = Set(fields.source_kind);
+    active.link_title = Set(fields.title);
+    active.link_version = Set(fields.version);
+    active.link_status = Set(fields.status);
+    active.link_status_at = Set(fields.status_at);
+    active.link_audience = Set(fields.audience);
+    active.link_audience_people = Set(fields.audience_people);
+    if let Some((version_id, taken_at)) = capture {
+        active.link_capture_version_id = Set(Some(version_id));
+        active.link_capture_at = Set(Some(taken_at));
+    }
 }
 
 struct LinkOutcomeContext {
@@ -740,9 +1061,12 @@ async fn build_link_outcome(
 ) -> Result<AgentFileLinkOutcome, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[row.space_id], caller).await?;
     let people = file_person_names(transaction, &caller.tenant_id, from_ref(&row), []).await?;
+    let reports = LinkReports::load(transaction, from_ref(&row)).await?;
+    let id = row.id;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, None, &names, &people, settings)?;
+    let mut file = AgentFile::from_row(row, None, &names, &people, settings)?;
+    reports.mark(id, &mut file);
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

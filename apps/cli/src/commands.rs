@@ -84,7 +84,7 @@ pub(crate) async fn run(
         Command::Export { space, to, .. } => {
             exports::run(&store, space.as_deref(), &to, mode).await
         }
-        Command::Feed { command } => feed::run(command, &store).await,
+        Command::Feed { command } => feed::run(command, &store, mode).await,
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
         Command::Inbox { command } => inbox::run(command, &store).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,

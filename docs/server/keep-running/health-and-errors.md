@@ -55,22 +55,25 @@ Process lifecycle and panic logs:
   `database` (`sqlite` or `postgres`), `blob_store` (`local` or `s3`),
   `live_bus`, `leases`, `otlp` and `renderer` (adapter kinds and booleans only,
   never URLs or keys).
-- Shutdown emits a `stopped` line with `drain_ms` (measured from shutdown
-  start) and `deadline_reached` (`true` if connections or jobs hit the shutdown
-  deadline).
+- Startup database migrations emit a `migrations finished` line with
+  `duration_ms` and `backend` (`sqlite` or `postgres`).
+- Shutdown emits a `stopped` line with `drain_ms` (whole milliseconds from
+  shutdown start) and `deadline_reached` (`true` if connections or jobs hit the
+  shutdown deadline).
 - Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
   only, never the panic payload.
 
 HTTP requests, except `/healthz` and `/readyz`, emit a `request finished`
 summary with `http_request_id`, `method`, `http.route`, `status`, `duration_ms`,
-`listener`, `error_code` for problem responses, and `trace_id`/`span_id` when
-the request span has a sampled OpenTelemetry context. `request finished` logs
-at `WARN` on `503` or when `duration_ms` exceeds half the request's deadline,
-`ERROR` on other `5xx` statuses except `501`, and `INFO` otherwise; problem
-refusals log at `DEBUG` (`request refused`), and `WebProxy` upstream failures
-log at `ERROR` with `http_request_id`. MCP tool failures and slow calls
-exceeding half the request's deadline log `WARN` with `http_request_id`, `tool`,
-`duration_ms`, and `outcome` (never tool arguments).
+`listener`, `error_code` for problem responses, `error` (the failed operation
+and its cause) on `ERROR` lines, and `trace_id`/`span_id` when the request span
+has a sampled OpenTelemetry context. `request finished` logs at `WARN` on `503`
+or when `duration_ms` exceeds half the request's deadline, `ERROR` on other
+`5xx` statuses except `501` (with no separate `ERROR` line for that request),
+and `INFO` otherwise; problem refusals log at `DEBUG` (`request refused`). MCP
+tool failures and slow calls exceeding half the request's deadline log `WARN`
+with `http_request_id`, `tool`, `duration_ms`, and `outcome` (never tool
+arguments).
 
 Request correlation uses `X-Request-Id`:
 
@@ -125,7 +128,11 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.live.mailbox.resyncs` | Counter | `lorebay-live`, `reason` | Stream mailbox resync causes: `overflow` (100-hint queue cap), `lag` (broadcast lag), or `gap` (Postgres reconnect, unreadable notification, opening past the replay window, or display-revision recovery). |
 | `lorebay.live.bus.disconnects` | Counter | `lorebay-live` | PostgreSQL `LISTEN` connection drops before reconnect. |
 | `lorebay.live.outbox.drain.duration` | Histogram (`s`) | `lorebay-live` | Time per outbox drain batch that hands off hints, with explicit long-running second-based buckets. |
-| `database.write_transactions.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
+| `lorebay.db.write.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
+| `lorebay.db.write.duration` | Histogram (`s`) | `lorebay-database`, `backend`, `pool` | Time an opened write transaction stayed open, with explicit database second-based buckets. |
+| `lorebay.db.write.begin_wait` | Histogram (`s`) | `lorebay-database`, `backend`, `pool` | Wait for a database connection and SQLite write lock before a write starts, with explicit database second-based buckets. |
+| `lorebay.db.write.errors` | Counter | `lorebay-database`, `backend`, `pool`, `kind` | Write failures (`kind`: `timeout`, `busy`, `deadlock`, or `other`), excluding domain refusals. |
+| `lorebay.db.pool.connections` | ObservableGauge (`{connection}`) | `lorebay-database`, `backend`, `pool`, `state` | Active and idle pool connections (`state`: `active` or `idle`), including file-backed SQLite's `durable` pool. |
 | `lorebay.storage.purge.overdue` | Counter | `lorebay-storage`, `class` | Overdue purge target (also logs error `purge target overdue` with `class`, `purge_id`, `overdue_seconds`). |
 | `lorebay.storage.operation.duration` | Histogram (`s`) | `lorebay-storage`, `backend`, `operation` | Blob store call duration (`read` covers opening the stream), with explicit HTTP second-based buckets (`backend` is `local` or `s3`). |
 | `lorebay.storage.operation.errors` | Counter | `lorebay-storage`, `backend`, `operation`, `error_kind` | Blob store errors, excluding `NotFound`, `AlreadyExists`, and `Conflict`. |
@@ -141,8 +148,10 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.renderer.duration` | Histogram (`s`) | `lorebay-renderer`, `preview_kind`, `rendition_kind`, `outcome` | Sidecar render duration through stream end, with explicit long-running second-based buckets. |
 | `lorebay.renderer.sandboxes.active` | UpDownCounter | `lorebay-renderer` | Currently active sandbox containers until removal completes. |
 | `lorebay.renderer.orphans_removed` | Counter | `lorebay-renderer` | Orphaned sandbox containers removed by the sweeper. |
-| `notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, priority and standard queues | Age of oldest due pending notification delivery. |
-| `notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
+| `lorebay.notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Age of oldest due pending notification delivery. |
+| `lorebay.notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
+| `lorebay.notifications.provider.duration` | Histogram (`s`) | `lorebay-notifications`, `class`, `outcome` | Outbound email provider send duration (`outcome`: `sent`, `retry`, or `failed`), with explicit HTTP second-based buckets. |
+| `lorebay.notifications.pending` | Gauge (`{delivery}`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Due pending notification deliveries per lane. |
 
 ## Background jobs
 
@@ -212,7 +221,7 @@ inside the Compose container from the extracted bundle directory):
 | Preview grants return `500`, preview images return `403` | `previews.grant_key` is unset while `previews` is on. | Set `previews.grant_key` to 64 lowercase hex characters and restart. |
 | Office uploads fail with `file.scan_unfinished` or `file.store_ended` | Renderer sidecar unreachable/down, or `files.advanced.unfinished_upload` shorter than the retry window. | Check `previews.renderer_url`, `previews.render_source_url`, `render_listen_address`, and renderer logs. |
 | `503 render.busy` or `503 render.unavailable` | All renderer slots busy, or sandbox container failed to start. | Check `sandbox.max_concurrent`, `sandbox.docker_host`, `sandbox.image`, and `sandbox.runtime`. |
-| Agent ask for approval is refused | `web_process_url` unset, `release.web` disabled, or required page surface missing (`inbox` for org-level approvals such as `change_person`; `inbox` or `space_pages` for space-scoped approvals). | Set `web_process_url`, enable `release.web`, and enable `inbox` (or `space_pages` for space-scoped approvals only). An unreachable web upstream instead logs `web process request failed` on page requests. |
+| Agent ask for approval is refused | `web_process_url` unset, `release.web` disabled, or required page surface missing (`inbox` for org-level approvals such as `change_person`; `inbox` or `space_pages` for space-scoped approvals). | Set `web_process_url`, enable `release.web`, and enable `inbox` (or `space_pages` for space-scoped approvals only). An unreachable web upstream instead logs a `request finished` `ERROR` line whose `error` starts with `web process request:` on page requests. |
 | Password recovery or sign-up confirmation fails | Either using `users_file` (offers no recovery or confirmation flows), or database accounts lack Security email. | Check account mode first; on database accounts, configure `notifier.security_from` and delivery credentials. |
 | Occasional failed proxied requests to web process | `capacity.advanced.proxy.idle` set above `5s` (Node may close the idle socket). | Keep `capacity.advanced.proxy.idle` at `4s` (default) or at most `5s`. |
 | All Docker clients share one rate limit | Userland proxy, address-specific publishes, or IPv6 without Docker IPv6 hides real client IPs. | Check nginx access logs for client addresses and fix Docker networking. |

@@ -229,13 +229,14 @@ async fn open_reversing(
     let input =
         serde_json::from_value(json!({"version":locked.goal.terms_version,"rationale":note}))
             .map_err(anyhow::Error::from)?;
-    change_proposal::open(
+    let _ = change_proposal::open(
         write,
         caller,
         (space, &locked.goal),
         (&input, reversing, Some(locked.relay.id)),
     )
-    .await
+    .await?;
+    Ok(())
 }
 
 async fn reopen_version(

@@ -13,16 +13,21 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
         let _ = events.send(HashMap::from([(PRINTED_LINE.to_owned(), line.to_owned())]));
         return true;
     };
-    if entry["target"].as_str().is_some_and(|target| {
-        target.starts_with("lorebay_daemon::worker::")
-            || target == "lorebay_core::domain::previews::dispatch"
-            || target == "lorebay_auth::jobs"
-            || target == "lorebay_jobs::retention"
-            || target == "lorebay_server::preview_grants::retention"
-            || target == "lorebay_server::org_directory"
-            || target == "lorebay_server::builder"
-            || target == "lorebay_server::listeners" && entry["fields"]["message"] == "listening"
-    }) && let Some(fields) = entry["fields"].as_object()
+    let is_error = entry["level"] == "ERROR";
+    if (is_error
+        || entry["target"].as_str().is_some_and(|target| {
+            target.starts_with("lorebay_daemon::worker::")
+                || target == "lorebay_core::domain::previews::dispatch"
+                || target == "lorebay_auth::jobs"
+                || target == "lorebay_jobs::retention"
+                || target == "lorebay_server::preview_grants::retention"
+                || target == "lorebay_server::org_directory"
+                || target == "lorebay_server::builder"
+                || target == "lorebay_http::observe"
+                || target == "lorebay_server::listeners"
+                    && entry["fields"]["message"] == "listening"
+        }))
+        && let Some(fields) = entry["fields"].as_object()
     {
         let mut collected: HashMap<String, String> = fields
             .iter()
@@ -37,6 +42,18 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
             && let Some(level) = entry["level"].as_str()
         {
             collected.insert("level".to_owned(), level.to_owned());
+        }
+        if !collected.contains_key("http_request_id")
+            && let Some(request_id) = entry["span"]["http_request_id"].as_str().or_else(|| {
+                entry["spans"].as_array().and_then(|spans| {
+                    spans
+                        .iter()
+                        .rev()
+                        .find_map(|span| span["http_request_id"].as_str())
+                })
+            })
+        {
+            collected.insert("http_request_id".to_owned(), request_id.to_owned());
         }
         let _ = events.send(collected);
         return true;

@@ -36,6 +36,7 @@ mod device;
     reason = "The scenarios require the server's records and CLI output fields."
 )]
 mod exports;
+mod feed;
 mod goals;
 mod login;
 mod namespaces;

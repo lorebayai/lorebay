@@ -7,6 +7,7 @@ import {
   SessionEndedError,
 } from "../../shell/action-result";
 import { useWebSettings } from "../../shell/web-settings";
+import { previewsAsImage } from "../../views/spaces/tasks/task-page/files-model";
 import type { TaskUploadRowData } from "../../views/spaces/tasks/task-page/add-file";
 import {
   reportTaskUploadAction,
@@ -84,6 +85,10 @@ export function useTaskUploads({
   const rowsRef = useRef<TaskUploadRowData[]>([]);
   const metaRef = useRef(new Map<string, UploadMeta>());
   const [rows, setRows] = useState<readonly TaskUploadRowData[]>([]);
+  const [justAddedIds, setJustAddedIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const previews = useRef(new Map<string, string>());
   const runningRef = useRef(false);
   const canAddRef = useRef(canAdd);
   const accountIdRef = useRef(accountId);
@@ -97,6 +102,20 @@ export function useTaskUploads({
     onRefreshRef.current = onRefresh;
     webBaseRef.current = webBase;
   }, [canAdd, accountId, onRefresh, webBase]);
+
+  useEffect(() => {
+    const urls = previews.current;
+    return () => {
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      urls.clear();
+    };
+  }, []);
+
+  const releasePreview = useCallback((key: string) => {
+    const url = previews.current.get(key);
+    if (url) URL.revokeObjectURL(url);
+    previews.current.delete(key);
+  }, []);
 
   function commit(next: TaskUploadRowData[]) {
     rowsRef.current = next;
@@ -146,6 +165,9 @@ export function useTaskUploads({
   function finish(key: string, fileId: string, name: string, size: number) {
     const meta = metaRef.current.get(key);
     if (meta) meta.file = undefined;
+    setJustAddedIds((ids) =>
+      ids.has(fileId) ? ids : new Set([...ids, fileId]),
+    );
     patch(key, {
       phase: "sent",
       fileId,
@@ -370,8 +392,13 @@ export function useTaskUploads({
         reportKey: newIdempotencyKey(),
         file,
       });
+      const previewUrl = previewsAsImage(file.name)
+        ? URL.createObjectURL(file)
+        : undefined;
+      if (previewUrl) previews.current.set(key, previewUrl);
       return {
         key,
+        previewUrl,
         name: file.name,
         size: file.size,
         phase: "queued",
@@ -398,6 +425,7 @@ export function useTaskUploads({
 
   function dismiss(key: string) {
     metaRef.current.delete(key);
+    releasePreview(key);
     commit(rowsRef.current.filter((row) => row.key !== key));
   }
 
@@ -405,6 +433,7 @@ export function useTaskUploads({
     (files: readonly { id: string; file_name?: string }[]) => {
       const names = new Map(files.map((file) => [file.id, file.file_name]));
       const ids = new Set(names.keys());
+      const newlyListed: string[] = [];
       const next = rowsRef.current.flatMap((row): TaskUploadRowData[] => {
         const name = names.get(row.fileId ?? "");
         // A file whose report stayed unanswered can appear later.
@@ -412,12 +441,16 @@ export function useTaskUploads({
           row.code === "report.unknown" && name !== undefined
             ? { ...row, phase: "sent", assignedName: name, code: undefined }
             : row;
+        if (settled !== row && settled.fileId) newlyListed.push(settled.fileId);
         if (listedUpload(settled, ids)) {
           metaRef.current.delete(row.key);
+          releasePreview(row.key);
           return [];
         }
         return [settled];
       });
+      if (newlyListed.length)
+        setJustAddedIds((current) => new Set([...current, ...newlyListed]));
       if (
         next.length !== rowsRef.current.length ||
         next.some((row, index) => row !== rowsRef.current[index])
@@ -426,8 +459,8 @@ export function useTaskUploads({
         setRows(next);
       }
     },
-    [],
+    [releasePreview],
   );
 
-  return { rows, add, retry, dismiss, retire };
+  return { rows, justAddedIds, add, retry, dismiss, retire };
 }
