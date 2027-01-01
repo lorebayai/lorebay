@@ -4,6 +4,7 @@
   "inPrivateSpaces": "In private spaces",
   "privateSpace": "{count, plural, one {A private space} other {# private spaces}}",
   "otherOwners": "Other owners",
+  "you": "You",
   "openRequests": "Open requests",
   "privateHandoff": "{kind, select, yours {Private spaces you take over} spaces {Private spaces that pass on} goals {Goals in private spaces} other {Open requests in private spaces}}",
   "effects": "{work}.",

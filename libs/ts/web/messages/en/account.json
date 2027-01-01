@@ -699,6 +699,7 @@
       "typeUsernameFirst": "Type your username first",
       "chooseOwner": "Choose an owner",
       "deleteOrganization": "Delete organization",
+      "openRequests": "Open requests",
       "ownerFirst": "First, give {organization} a new owner",
       "ownerFirstDetail": "You are its only owner. After that you can delete your account.",
       "organizationFirst": "First, delete {organization}",

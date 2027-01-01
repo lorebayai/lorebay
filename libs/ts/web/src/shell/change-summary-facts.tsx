@@ -107,7 +107,7 @@ function takeoverImpact(
         return {
           id: `${person.id}:${item.id}`,
           label: person.isYou
-            ? t("ui.shared.impactSummary.you")
+            ? t("web.changeSummary.you")
             : firstNames.filter((name) => name === firstName).length > 1
               ? person.name
               : firstName,

@@ -231,7 +231,7 @@ export function MemberEffects({
               id: `private-access:${who}`,
               label:
                 who === "you"
-                  ? t("ui.shared.impactSummary.you")
+                  ? t("web.changeSummary.you")
                   : t("web.changeSummary.otherOwners"),
               detail: t("web.changeSummary.privateSpace", { count }),
             },

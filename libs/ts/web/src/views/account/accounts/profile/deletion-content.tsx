@@ -168,7 +168,7 @@ function* deletionRecipients(
           kind: "requests",
           count: group.count,
           spaceId: group.spaceId ?? undefined,
-          label: t("web.changeSummary.openRequests"),
+          label: t("web.account.profile.delete.openRequests"),
           spaceName: group.spaceName ?? undefined,
           href: departureHref(webBase, org.slug, group.spaceSlug),
         },
@@ -223,7 +223,7 @@ export function deletionImpact(
     unassigned: unassigned.reduce((sum, group) => sum + group.count, 0),
     unassignedRows: unassigned.map((group) => ({
       id: `${group.orgId}:${group.spaceId ?? "outside"}`,
-      label: group.spaceName ?? t("web.changeSummary.openRequests"),
+      label: group.spaceName ?? t("web.account.profile.delete.openRequests"),
       count: group.count,
       href: departureHref(webBase, group.namespace, group.spaceSlug),
     })),
