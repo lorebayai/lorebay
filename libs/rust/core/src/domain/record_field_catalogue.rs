@@ -105,6 +105,7 @@ pub(super) enum FieldColumn {
     GoalId,
     GoalMode,
     Headline,
+    HealthReason,
     Id,
     IfHappens,
     IfNoAnswerText,
@@ -365,6 +366,15 @@ pub(super) async fn apply_rows(
     }
     if rows.ids.is_empty() {
         return Ok(());
+    }
+    if matches!(
+        (rows.table, rows.column),
+        (FieldTable::GoalPeriod, FieldColumn::HealthReason)
+    ) {
+        return super::record_field_goal_copies::rewrite_period_health_reasons(
+            tx, tenant, &rows.ids, text,
+        )
+        .await;
     }
     if let Some(target) = &rows.target {
         apply_json_id_rows(tx, tenant, rows, target, text).await?;

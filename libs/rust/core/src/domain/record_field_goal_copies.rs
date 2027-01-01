@@ -26,6 +26,7 @@ use crate::entity::{
     space_goal_pursuit as pursuit, space_goal_terms as terms, space_goal_update as goal_update,
     space_person_request as request,
 };
+use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalProposalVersionRepository, PersonRequestRepository,
     SearchNameRepository, folded_request_text,
@@ -52,9 +53,104 @@ pub(super) async fn collect_goal_extra_rows(
                 f @ ("evidence_note" | "evidence_link"),
             ],
         ) => collect_finding_evidence_requests(tx, record, n, m, f).await,
+        ("update", ["headline"]) => collect_update_headline_periods(tx, record).await,
         ("update", ["stopped"]) => collect_update_stopped_pursuit(tx, record).await,
         _ => Ok(Vec::new()),
     }
+}
+
+async fn collect_update_headline_periods(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<Vec<FieldRows>> {
+    let Some(update_row) = goal_update::Entity::find_by_id(record.db_id)
+        .filter(goal_update::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    if update_row.headline.is_empty() {
+        return Ok(Vec::new());
+    }
+    let suffix = format!(
+        "{}{}",
+        stated_health_marker(&update_row.health),
+        update_row.headline
+    );
+    let ids: Vec<Uuid> = period::Entity::find()
+        .filter(period::Column::TenantId.eq(record.tenant_id))
+        .filter(period::Column::GoalId.eq(update_row.goal_id))
+        .filter(period::Column::HealthReason.is_not_null())
+        .all(tx)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.health_reason
+                .as_deref()
+                .and_then(|reason| reason.strip_suffix(&suffix))
+                .is_some_and(|agent| !agent.is_empty())
+        })
+        .map(|row| row.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::GoalPeriod)
+            .column(FieldColumn::HealthReason)
+            .ids(ids)
+            .build(),
+    ])
+}
+
+fn stated_health_marker(health: &str) -> String {
+    lorebay_messages::message!(
+        messages,
+        "goal-health-stated",
+        agent = lorebay_messages::Value::Text(String::new()),
+        health = lorebay_messages::Value::Text(health.to_owned()),
+        headline = lorebay_messages::Value::Text(String::new())
+    )
+    .english()
+}
+
+fn rewrite_stated_health_reason(reason: &str, text: &str) -> Option<String> {
+    for health in ["on_track", "at_risk", "off_track"] {
+        let marker = stated_health_marker(health);
+        if let Some((agent, _)) = reason.split_once(&marker)
+            && !agent.is_empty()
+        {
+            return Some(format!("{agent}{marker}{text}"));
+        }
+    }
+    None
+}
+
+pub(super) async fn rewrite_period_health_reasons(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    ids: &[Uuid],
+    text: &str,
+) -> Result<()> {
+    let rows = period::Entity::find()
+        .filter(period::Column::TenantId.eq(tenant))
+        .filter(period::Column::Id.is_in(ids.iter().copied()))
+        .all(tx)
+        .await?;
+    for row in rows {
+        let Some(reason) = row.health_reason.as_deref() else {
+            continue;
+        };
+        let Some(next) = rewrite_stated_health_reason(reason, text) else {
+            continue;
+        };
+        let mut active = row.into_active_model();
+        active.health_reason = Set(Some(next));
+        active.update(tx).await?;
+    }
+    Ok(())
 }
 
 async fn collect_update_stopped_pursuit(

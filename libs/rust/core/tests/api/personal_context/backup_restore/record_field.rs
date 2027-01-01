@@ -1,25 +1,31 @@
 use std::env;
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+use std::time::SystemTime;
 
+use chrono::DateTime;
 use lorebay_core::{
     AskApproval, CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalHealthValue,
     HistoryPageInput, LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, PursuitTarget,
     RequestWords, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
     TaskResultDraft, TaskResultInput, TaskTitle, add_checkpoint, add_goal_update, ask_approval,
-    change_task, erase_record_field, finish_task, get_goal, pursue_goal, read_export_content,
-    read_person_request, read_task_by_id, read_task_history, read_task_outline,
-    resolve_operator_record, set_goal,
+    change_goal_health, change_task, erase_record_field, finish_task, get_goal, pursue_goal,
+    read_export_content, read_person_request, read_task_by_id, read_task_history,
+    read_task_outline, resolve_operator_record, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use uuid::Uuid;
+use zip::ZipArchive;
 
 use super::Snaps;
-use crate::agent_file_stores::support::StoreFixture;
+use crate::agent_file_stores::support::{StoreFixture, bytes};
 use crate::exports::{build_export, fresh_state};
 use crate::goals::input as goal_input;
 use crate::helpers::{
     Fixture, Gates, SPACE, admit, append, new_task, target, with_local_blob_stores,
 };
+use crate::task_claims::StepClock;
 
 #[tokio::test]
 async fn backup_restore_replays_record_field_without_overwriting_later_edits() {
@@ -69,6 +75,14 @@ async fn backup_restore_replays_gate_wording_into_approval_snapshot() {
     with_local_blob_stores(async |store| scenario_gate_approval_snapshot(store).await).await;
 }
 
+#[tokio::test]
+async fn backup_restore_replays_goal_update_headline_into_captured_period_health() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_goal_update_period_health(store).await).await;
+}
+
 async fn erase_field(state: &LibraryState, db: &DatabaseConnection, target: &str, field: &str) {
     let record = resolve_operator_record(db, target).await.unwrap();
     state
@@ -83,6 +97,131 @@ async fn erase_field(state: &LibraryState, db: &DatabaseConnection, target: &str
         })
         .await
         .unwrap();
+}
+
+async fn scenario_goal_update_period_health(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    let clock = Arc::new(StepClock::at(SystemTime::from(
+        DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
+    )));
+    let state = f.state_with(Gates {
+        caller: Some(h.resolver.clone()),
+        clock: Some(clock.clone()),
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
+        ..Gates::default()
+    });
+    admit(&state, &f.agent, SPACE).await;
+    let mut goal = goal_input();
+    goal.due.clear();
+    goal.period = Some("day".into());
+    state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    state
+        .run_write(async |w| pursue_goal(w, &f.agent, target).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Secret period headline".into()),
+        health: Some(GoalHealthValue::AtRisk),
+        ..NewGoalUpdate::default()
+    };
+    let recorded = state
+        .run_write(async |w| add_goal_update(w, &f.agent, target, update).await)
+        .await
+        .unwrap();
+    clock.advance(36 * 3600 + 1);
+    let mut after = None;
+    loop {
+        after = state
+            .run_write(async |w| change_goal_health(w, after).await)
+            .await
+            .unwrap();
+        if after.is_none() {
+            break;
+        }
+    }
+    let exports = fresh_state(store, Gates::default());
+    let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
+    let (between, restored) = snaps.take(&f.database).await;
+    erase_field(
+        &state,
+        &f.database,
+        &recorded.id.to_string(),
+        "headline",
+    )
+    .await;
+
+    let live = get_goal(&state, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    assert!(
+        live.goal.health.history[0]
+            .reason
+            .contains("says at risk · Erased by the server's operator"),
+        "{:?}",
+        live.goal.health.history
+    );
+    assert!(
+        !live.goal.health.history[0]
+            .reason
+            .contains("Secret period headline")
+    );
+
+    let refused = read_export_content(
+        &exports,
+        &store.streams,
+        &f.person,
+        &before_export.id.to_string(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        refused.err().unwrap().problem().unwrap().code.code,
+        "export.voided"
+    );
+    let fresh_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
+    let downloaded = read_export_content(
+        &exports,
+        &store.streams,
+        &f.person,
+        &fresh_export.id.to_string(),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(downloaded).await)).unwrap();
+    let mut archive_text = String::new();
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index).unwrap();
+        entry.read_to_string(&mut archive_text).unwrap();
+    }
+    assert!(archive_text.contains("says at risk · Erased by the server's operator"));
+    assert!(!archive_text.contains("Secret period headline"));
+
+    assert_eq!(snaps.replay(&between).await, 1);
+    let replayed = get_goal(&restored, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    assert!(
+        replayed.goal.health.history[0]
+            .reason
+            .contains("says at risk · Erased by the server's operator"),
+        "{:?}",
+        replayed.goal.health.history
+    );
+    assert!(
+        !replayed.goal.health.history[0]
+            .reason
+            .contains("Secret period headline")
+    );
 }
 
 async fn scenario_gate_approval_snapshot(store: &StoreFixture) {
