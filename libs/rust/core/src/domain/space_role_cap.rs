@@ -160,7 +160,7 @@ impl SpaceRoleCapError {
 
 /// Sets or lifts an org person's cap, with confirmation before any membership changes.
 /// `reader` is the person shown the preview: agents' work is titled only in spaces they may read.
-/// `None` or a reader of another tenant lists no work; confirmed calls ignore the reader.
+/// `None` or a reader of another tenant lists no work; confirmed calls must pass the same reader used for the preview.
 #[expect(
     clippy::too_many_arguments,
     reason = "a host supplies the namespace kind, person, preview reader and confirmation"
@@ -350,7 +350,7 @@ async fn verify_cap_confirmation(
             let host_preview = host_preview.unwrap_or_default();
             let preview =
                 preview_change(write, tenant, (person, reader), change, host_preview).await?;
-            let expected = space_role_cap_confirmation(tenant, person.id, &preview)?;
+            let expected = space_role_cap_confirmation(tenant, (person.id, reader), &preview)?;
             if !Confirmation::verify(token, &expected) {
                 return Err(SpaceRoleCapError::PreviewChanged(Box::new(preview)));
             }
@@ -587,21 +587,26 @@ async fn preview_change(
         refusal: host.refusal,
         confirmation: String::new(),
     };
-    preview.confirmation = space_role_cap_confirmation(tenant, person.id, &preview)?.encode()?;
+    preview.confirmation =
+        space_role_cap_confirmation(tenant, (person.id, reader), &preview)?.encode()?;
     Ok(preview)
 }
 
 fn space_role_cap_confirmation(
     tenant: &str,
-    person: Uuid,
+    (person, reader): (Uuid, Option<&crate::Caller>),
     preview: &SpaceRoleCapPreview,
 ) -> anyhow::Result<Confirmation> {
+    let reader = reader
+        .filter(|caller| caller.tenant_id == tenant)
+        .map(|caller| require_stored_id(&caller.person_id))
+        .transpose()?;
     Ok(Confirmation {
         operation: ConfirmationOperation::ChangeSpaceRoleCap,
         target: ConfirmationTarget::OrgPerson {
             tenant: require_stored_id(tenant)?,
             person,
-            reader: None,
+            reader,
         },
         facts: ConfirmationFacts::SpaceRoleCap(SpaceRoleCapFacts::capture(preview)?),
     })
