@@ -46,6 +46,7 @@ export type SecurityViewProps = AccountPageProps & {
   supportsSecondStep: boolean;
   authenticator?: Authenticator;
   setupStarting?: boolean;
+  setupLocked?: boolean;
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
@@ -163,6 +164,7 @@ export function SecurityView({
   supportsSecondStep,
   authenticator,
   setupStarting,
+  setupLocked,
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
@@ -271,6 +273,9 @@ export function SecurityView({
                     t("web.account.security.twoStep.off")
                   )
                 }
+                activateDisabled={
+                  !authenticator && (setupLocked || setupStarting)
+                }
                 onActivate={
                   phone
                     ? () => {
@@ -285,6 +290,7 @@ export function SecurityView({
                     <Button
                       size="page-action"
                       loading={setupStarting}
+                      disabled={!authenticator && setupLocked}
                       variant={
                         authenticator
                           ? "ghost"

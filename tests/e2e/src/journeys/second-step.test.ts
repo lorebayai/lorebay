@@ -12,8 +12,11 @@ import { loginOf, type Target } from "../target";
 async function turnOn(page: Page, target: Target): Promise<() => string> {
   await page.getByRole("button", { name: "Set up" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Can’t scan it?" }).click();
-  const secret = (await dialog.locator("code").innerText()).replace(/\s/gu, "");
+  const disclosure = dialog.getByRole("button", { name: "Can’t scan it?" });
+  const key = dialog.locator("code").filter({ visible: true });
+  await expect(disclosure.or(key).first()).toBeVisible();
+  if (await disclosure.isVisible()) await disclosure.click();
+  const secret = (await key.innerText()).replace(/\s/gu, "");
   const code = () => {
     if (!target.secondStepCode)
       throw new Error("The target offers two-step sign-in but gives no codes");

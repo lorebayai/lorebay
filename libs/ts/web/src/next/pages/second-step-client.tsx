@@ -146,6 +146,10 @@ export function SecondStepClient({
     return {
       action: formAction,
       onSubmit: (event: SubmitEvent<HTMLFormElement>) => {
+        if (locked && values.intent === "start") {
+          event.preventDefault();
+          return;
+        }
         onSubmit(event);
         if (event.defaultPrevented || values.intent !== "verify") return;
         const code = new FormData(event.currentTarget).get("code");
@@ -210,6 +214,7 @@ export function SecondStepClient({
       return (
         <SetUpAgainView
           busy={pending}
+          locked={locked}
           notice={
             locked
               ? { tone: "warning", message: lockedMessage }

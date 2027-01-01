@@ -67,6 +67,8 @@ export function useSecondStepSettings({
   // A refresh with the connection down replaces the page, so it waits for the dialog to close.
   const unread = useRef(false);
   const [starting, setStarting] = useState(false);
+  const [startLock, setStartLock] =
+    useState<Extract<SecurityFeedbackState, { kind: "refusal" }>>();
   const attempt = useRef(0);
   const issue = useRef(0);
   const emailed = showSecurityEmails
@@ -81,6 +83,9 @@ export function useSecondStepSettings({
         ? dialog.verification
         : undefined;
   const lock = verification?.status === "locked" ? verification : undefined;
+  useSecondStepLock(startLock?.retryAt, startLock, (expired) => {
+    setStartLock((current) => (current === expired ? undefined : current));
+  });
   useSecondStepLock(lock?.retryAt, lock, (expired) => {
     if (!expired || expired !== lock) return;
     setError((current) => (current?.locked ? undefined : current));
@@ -126,12 +131,12 @@ export function useSecondStepSettings({
   }
 
   function open(kind: "setup" | "remove" | "new") {
+    if (kind === "setup" && (startPending.current || startLock)) return;
     setError(undefined);
     if (kind !== "setup") {
       setDialog({ kind, codeRule });
       return;
     }
-    if (startPending.current) return;
     startPending.current = true;
     setStarting(true);
     void run({ change: "start" }).then((result) => {
@@ -139,7 +144,7 @@ export function useSecondStepSettings({
       setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
         const locked = !result.ok && result.reason === "too_many_codes";
-        setFeedback({
+        const refusal = {
           kind: "refusal",
           messageKey: !result.ok ? result.messageKey : undefined,
           detail: !result.ok ? result.detail : undefined,
@@ -147,7 +152,13 @@ export function useSecondStepSettings({
           ...(locked && { locked: true }),
           ...(!result.ok &&
             result.retryAt !== undefined && { retryAt: result.retryAt }),
-        });
+        } as const;
+        if (locked) {
+          setFeedback(undefined);
+          setStartLock(refusal);
+        } else {
+          setFeedback(refusal);
+        }
         if (result.ok || result.code !== "unavailable") router.refresh();
         return;
       }
@@ -281,6 +292,7 @@ export function useSecondStepSettings({
     submit,
     saved,
     starting,
+    startLock,
     busy: () => pending.current,
     done,
   };

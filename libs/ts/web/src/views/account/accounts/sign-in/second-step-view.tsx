@@ -184,6 +184,7 @@ export function SaveBackupCodesView({
 
 export type SetUpAgainViewProps = {
   busy?: boolean;
+  locked?: boolean;
   notice?: AccountNotice;
   controls: AccountFormControls;
   backHref?: string;
@@ -192,6 +193,7 @@ export type SetUpAgainViewProps = {
 
 export function SetUpAgainView({
   busy,
+  locked,
   notice,
   controls,
   backHref,
@@ -215,6 +217,7 @@ export function SetUpAgainView({
           variant="primary"
           form={formId}
           loading={busy}
+          disabled={locked}
         >
           {t("web.account.secondStep.setupSubmit")}
         </Button>

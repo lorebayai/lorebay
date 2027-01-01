@@ -58,6 +58,7 @@ test("web/account/accounts: Turn on two step sign in, replace its codes and turn
     );
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("");
+    await expect(input).toHaveAccessibleDescription(/That code didn't work/u);
     expect(hostRun.backend.counts.finishSetup).toBe(attempt);
   }
 
@@ -276,6 +277,68 @@ async function inPacificZone(
   return pacific;
 }
 
+test("web/account/accounts: Keep settings setup locked until its start deadline", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+  openContext,
+}) => {
+  const org = await target.makeOrg(1);
+  const page = await inPacificZone(
+    (await signIn(org, personAt(org, 0))).page,
+    openContext,
+  );
+  await page.goto(discovery.bases.web + settings);
+  hostRun.backend.set({ secondStepLock: { retryAt } });
+  const start = page.getByRole("button", { name: "Set up", exact: true });
+  await start.click();
+  await expect(start).toBeDisabled();
+  const notice = page.getByText(localRetry);
+  await expect(notice).toBeVisible();
+  expect(hostRun.backend.counts.startSetup).toBe(1);
+
+  hostRun.backend.set({ secondStepLock: undefined });
+  await page.clock.fastForward(301_000);
+  await expect(notice).toHaveCount(0);
+  await start.click();
+  await expect(page.getByRole("dialog").getByRole("img")).toBeVisible();
+  expect(hostRun.backend.counts.startSetup).toBe(2);
+});
+
+test("web/account/accounts: Keep recovery setup locked until its start deadline", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+  openContext,
+}) => {
+  const org = await target.makeOrg(1);
+  const page = await inPacificZone(
+    (await signIn(org, personAt(org, 0))).page,
+    openContext,
+  );
+  hostRun.backend.set({ secondStep: "backup", secondStepLock: { retryAt } });
+  await page.goto(secondStepAddress(discovery.bases.web));
+  const notice = page.getByText(localRetry);
+  await expect(notice).toBeVisible();
+  const start = page.getByRole("button", { name: "Set up authenticator" });
+  await expect(start).toBeDisabled();
+  await start.evaluate((button: HTMLButtonElement) =>
+    button.form?.requestSubmit(),
+  );
+  expect(hostRun.backend.counts.startSetup).toBe(1);
+
+  hostRun.backend.set({ secondStepLock: undefined });
+  await page.clock.fastForward(301_000);
+  await expect(notice).toHaveCount(0);
+  await start.click();
+  await expect(
+    page.getByRole("img", { name: "Authenticator setup QR code" }),
+  ).toBeVisible();
+  expect(hostRun.backend.counts.startSetup).toBe(2);
+});
+
 test("web/account/accounts: Unlock settings setup at the server deadline with the same key", async ({
   target,
   discovery,
@@ -453,6 +516,37 @@ test("web/account/accounts: Restore an authenticator without JavaScript", async 
   await page.waitForURL(web + arrived);
 });
 
+test("web/account/accounts: Keep a recovery code typed before hydration", async ({
+  target,
+  discovery,
+  hostRun,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  hostRun.backend.set({ secondStep: "backup" });
+  const chunks = "**/_next/static/chunks/**/*.js";
+  const scripts = Promise.withResolvers<void>();
+  await page.route(chunks, async (route) => {
+    await scripts.promise;
+    await route.continue();
+  });
+  try {
+    await page.goto(secondStepAddress(discovery.bases.web), {
+      waitUntil: "commit",
+    });
+    await page.getByRole("button", { name: "Set up authenticator" }).click();
+    await fillCode(page, codeLabel, secondStepFixture.code);
+  } finally {
+    scripts.resolve();
+  }
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page.getByLabel(codeLabel)).toHaveValue(secondStepFixture.code);
+  expect(hostRun.backend.counts.finishSetup).toBe(0);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByRole("link", { name: "I saved them" })).toBeVisible();
+});
+
 const plainTest = base.extend({ variant: "second-step-plain" });
 
 plainTest(
@@ -572,6 +666,7 @@ test("web/account/accounts: A failed authenticator launch leaves Scan open when 
     },
   );
   const page = await context.newPage();
+  await page.clock.install();
   await page.addInitScript(() => {
     window.addEventListener("click", (event) => {
       if (
@@ -584,20 +679,26 @@ test("web/account/accounts: A failed authenticator launch leaves Scan open when 
   await page.goto(discovery.bases.web + settings);
   await page.getByRole("button", { name: /Two-step sign-in/u }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("link", { name: "Open my app" }).tap();
+  const openApp = dialog.getByRole("link", { name: "Open my app" });
+  async function returnFromApp() {
+    await page.evaluate(() => {
+      for (const hidden of [true, false]) {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          value: hidden,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    });
+  }
+  await openApp.tap();
   await dialog.getByRole("button", { name: "Copy setup key" }).tap();
-  await page.evaluate(() => {
-    for (const hidden of [true, false]) {
-      Object.defineProperty(document, "hidden", {
-        configurable: true,
-        value: hidden,
-      });
-      document.dispatchEvent(new Event("visibilitychange"));
-    }
-  });
+  await returnFromApp();
   await expect(
     dialog.getByRole("heading", { name: "Connect an authenticator app" }),
   ).toBeVisible();
-  await dialog.getByRole("button", { name: "I've added it" }).tap();
+  await openApp.tap();
+  await page.clock.fastForward(2_000);
+  await returnFromApp();
   await expect(dialog.getByLabel(codeLabel)).toBeFocused();
 });

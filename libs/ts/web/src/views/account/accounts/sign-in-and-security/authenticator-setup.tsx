@@ -34,6 +34,7 @@ import {
   AccountTextField,
   type AccountFormControls,
 } from "../sign-up/account-parts";
+import { useEarlyCode } from "../use-early-code";
 import type { AuthenticatorSetup } from "./security-model";
 import styles from "./security-view.module.css";
 
@@ -54,6 +55,10 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   const { setup, phone, recovery, native, busy, onClose, backHref } = props;
   const [step, setStep] = useState(setup.initialStep ?? "scan");
   const [manual, setManual] = useState(setup.initialManual ?? false);
+  const [earlyCode, setEarlyCode] = useState<string>();
+  const earlyField = useEarlyCode((value) => {
+    if (setup.verification?.status !== "locked") setEarlyCode(value);
+  });
   const scan = step === "scan";
   const feedback = setup.verification;
   const locked = !scan && feedback?.status === "locked";
@@ -88,7 +93,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
       ? t(
           recovery
             ? "web.account.security.setup.recoveryTitle"
-            : phone
+            : phone || !qr
               ? "web.account.security.setup.phoneTitle"
               : "web.account.security.setup.scanTitle",
         )
@@ -181,6 +186,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           size="page-action"
           disabled={busy}
           onClick={() => {
+            setEarlyCode(undefined);
             setStep("scan");
           }}
         >
@@ -213,6 +219,9 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           <SetupCode
             form={form}
             progressId={native ? undefined : `${progressId} ${titleId}`}
+            preservedCode={earlyCode}
+            onNativeEdit={setEarlyCode}
+            onAccepted={() => setEarlyCode(undefined)}
             {...props}
           />
         )
@@ -236,7 +245,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
         titleSize="section"
         className={styles.setupRecovery}
       >
-        {body}
+        <div ref={earlyField}>{body}</div>
         <div
           className={styles.setupRecoveryActions}
           data-phone={phone || undefined}
@@ -278,12 +287,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
         <DialogBody scrollFade>{body}</DialogBody>
-        <DialogFooter
-          className={styles.setupActions}
-          keepOrder={showPhoneApp && scan}
-        >
-          {actions}
-        </DialogFooter>
+        <DialogFooter keepOrder={showPhoneApp && scan}>{actions}</DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -395,24 +399,16 @@ function OpenAuthenticator({
     stop.current?.();
     onOpenKey();
     let hidden = false;
-    // A canceled chooser can leave the tab visible, so only an immediate hide counts.
-    const launchWindowMs = 1000;
-    const deadline = Date.now() + launchWindowMs;
-    const timer = window.setTimeout(() => {
-      if (!hidden) cleanup();
-    }, launchWindowMs);
-
     function cleanup() {
-      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", visibility);
       document.removeEventListener("pointerdown", cleanup, true);
       document.removeEventListener("keydown", cleanup, true);
+      window.removeEventListener("pagehide", cleanup);
       stop.current = undefined;
     }
     function visibility() {
       if (document.hidden) {
-        if (!hidden && Date.now() > deadline) cleanup();
-        else hidden = true;
+        hidden = true;
       } else if (hidden) {
         cleanup();
         onReturn();
@@ -422,6 +418,7 @@ function OpenAuthenticator({
     document.addEventListener("visibilitychange", visibility);
     document.addEventListener("pointerdown", cleanup, true);
     document.addEventListener("keydown", cleanup, true);
+    window.addEventListener("pagehide", cleanup);
     stop.current = cleanup;
   }
 
@@ -455,15 +452,28 @@ function SetupCode({
   native,
   controls,
   onVerify,
-}: AuthenticatorSetupViewProps & { form: string; progressId?: string }) {
+  preservedCode,
+  onNativeEdit,
+  onAccepted,
+}: AuthenticatorSetupViewProps & {
+  form: string;
+  progressId?: string;
+  preservedCode?: string;
+  onNativeEdit: (code: string) => void;
+  onAccepted: () => void;
+}) {
   const t = useTranslations();
   const id = useId();
+  const errorId = useId();
   const node = useRef<HTMLFormElement>(null);
   const queued = useRef<string>(undefined);
   const feedback = setup.verification;
-  const [code, setCode] = useState(
-    feedback?.status === "wrong" ? "" : (feedback?.value ?? ""),
-  );
+  const six = !native && setup.codeFormat === "six-digits";
+  const [code, setCode] = useState(() => {
+    if (feedback?.status === "wrong") return "";
+    const value = preservedCode ?? feedback?.value ?? "";
+    return six ? value.replace(/\D/gu, "").slice(0, 6) : value;
+  });
   const [attempt, setAttempt] = useState(feedback?.attempt);
   const [reset, setReset] = useState(0);
   const [edited, setEdited] = useState(false);
@@ -476,7 +486,6 @@ function SetupCode({
       setReset(reset + 1);
     }
   }
-  const six = !native && setup.codeFormat === "six-digits";
   const wrong = feedback?.status === "wrong" && !edited && !busy;
   const error = early
     ? t(
@@ -506,11 +515,15 @@ function SetupCode({
 
   function edit(next: string) {
     setCode(next);
+    if (native) onNativeEdit(next);
     setEdited(true);
     setEarly(false);
   }
 
   const label = t("web.account.security.code.label");
+  const describedBy = [progressId, id, error ? errorId : undefined]
+    .filter(Boolean)
+    .join(" ");
   return (
     <form
       id={form}
@@ -525,11 +538,13 @@ function SetupCode({
         if (busy || !typed || (six && typed.length !== 6)) {
           event.preventDefault();
           if (!busy) setEarly(true);
-        } else if (controls) {
-          controls.onSubmit?.(event);
         } else {
-          event.preventDefault();
-          onVerify(typed);
+          onAccepted();
+          if (controls) controls.onSubmit?.(event);
+          else {
+            event.preventDefault();
+            onVerify(typed);
+          }
         }
       }}
     >
@@ -543,7 +558,7 @@ function SetupCode({
           variant="setup"
           autoComplete="one-time-code"
           aria-label={label}
-          aria-describedby={[progressId, id].filter(Boolean).join(" ")}
+          aria-describedby={describedBy}
           aria-invalid={early || wrong || undefined}
           value={code}
           readOnly={busy}
@@ -559,7 +574,8 @@ function SetupCode({
           name="code"
           label={label}
           autoComplete="one-time-code"
-          aria-describedby={progressId}
+          aria-describedby={describedBy}
+          invalid={early || wrong}
           hint={setup.codeRule}
           value={code}
           readOnly={busy}
@@ -567,7 +583,13 @@ function SetupCode({
         />
       )}
       {error && (
-        <p key={reset} className={styles.setupError} role="alert" dir="auto">
+        <p
+          id={errorId}
+          key={reset}
+          className={styles.setupError}
+          role="alert"
+          dir="auto"
+        >
           {error}
         </p>
       )}
