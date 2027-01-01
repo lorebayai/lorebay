@@ -1,6 +1,18 @@
 [
   {
     "book": "ui",
+    "id": "patterns-figures-periodgrid--table",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
+    "id": "patterns-figures-periodgrid--table-worst-case",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "ui",
     "id": "patterns-foldrow--inline",
     "state": "open",
     "check": "zero-row"
@@ -506,7 +518,19 @@
   {
     "book": "web",
     "id": "catch-up-catch-up-home-home-page--edit-refused",
+    "state": "menu:at work now options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--edit-refused",
     "state": "menu:my goals options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--editing",
+    "state": "menu:at work now options",
     "check": "scroll-slice"
   },
   {
@@ -518,7 +542,19 @@
   {
     "book": "web",
     "id": "catch-up-catch-up-home-home-page--gallery",
+    "state": "menu:at work now options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--gallery",
     "state": "menu:my goals options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--limit",
+    "state": "menu:at work now options",
     "check": "scroll-slice"
   },
   {
@@ -542,7 +578,19 @@
   {
     "book": "web",
     "id": "catch-up-catch-up-home-home-page--resize",
+    "state": "menu:at work now options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--resize",
     "state": "menu:my goals options",
+    "check": "scroll-slice"
+  },
+  {
+    "book": "web",
+    "id": "catch-up-catch-up-home-home-page--templates",
+    "state": "menu:at work now options",
     "check": "scroll-slice"
   },
   {
@@ -643,9 +691,21 @@
   },
   {
     "book": "web",
+    "id": "spaces-files-task-files--interview-draft-files",
+    "state": "open",
+    "check": "zero-row"
+  },
+  {
+    "book": "web",
     "id": "spaces-files-task-files--order-draft-files",
     "state": "open",
     "check": "corner-squeezed"
+  },
+  {
+    "book": "web",
+    "id": "spaces-files-task-files--order-draft-files",
+    "state": "open",
+    "check": "zero-row"
   },
   {
     "book": "web",
@@ -931,20 +991,8 @@
   },
   {
     "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--knowledge-batch-decline-stopped",
-    "state": "expanded:3 unchanged lines",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-requests-waiting-on-you-focused-request--knowledge-batch-decline-then-approved",
     "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-focused-request--knowledge-batch-revised-while-declining",
-    "state": "see:see details",
     "check": "scroll-slice"
   },
   {
@@ -1047,12 +1095,6 @@
     "book": "web",
     "id": "spaces-requests-waiting-on-you-full-review--little-stated",
     "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-requests-waiting-on-you-full-review--little-stated-phone",
-    "state": "menu:more request actions",
     "check": "scroll-slice"
   },
   {

@@ -13,7 +13,7 @@ type LayoutCheck =
 
 type Offender = { check: LayoutCheck; key: string; detail: string };
 
-export type LayoutFault = {
+type LayoutFault = {
   state: string;
   check: LayoutCheck;
   details: string[];
@@ -44,8 +44,9 @@ export async function checkStoryLayout(
   story: Story,
   overflow: number,
 ) {
-  // Up to eight opens, each measured, come on top of the sweep's other checks in one test.
-  test.setTimeout(test.info().timeout + 30_000);
+  // Up to eight opens, each measured, come on top of the sweep's other checks; 0 means no limit.
+  const { timeout } = test.info();
+  if (timeout > 0) test.setTimeout(timeout + 30_000);
   const faults = await findLayoutFaults(page, origin, story, overflow);
   const listed = new Set(
     known
@@ -70,20 +71,28 @@ export async function checkStoryLayout(
 }
 
 /** Measures the open story, then each disclosure and menu it opens; `overflow` is that of the first render. */
-export async function findLayoutFaults(
+async function findLayoutFaults(
   page: Page,
   origin: string,
   story: Story,
   overflow: number,
 ): Promise<LayoutFault[]> {
   const faults: LayoutFault[] = [];
-  // An opened state reports only what it revealed, so a new disclosure does not repeat a listed fault.
-  const seen = new Set<string>();
-  const record = (state: string, offenders: Offender[]) => {
-    const fresh = offenders.filter(
-      ({ check, key }) => !seen.has(`${check} ${key}`),
-    );
-    for (const { check, key } of fresh) seen.add(`${check} ${key}`);
+  // What the page shows as it opens, and each scroller once found, is listed only once.
+  const lasting = new Set<string>();
+  const record = (
+    state: string,
+    offenders: Offender[],
+    before: Offender[] = [],
+  ) => {
+    const old = new Set([...lasting, ...before.map(identity)]);
+    const fresh = offenders.filter((offender) => !old.has(identity(offender)));
+    for (const offender of fresh) {
+      // A scroller's key names one element, unlike a line of text another popup may repeat.
+      if (state === "open" || offender.check === "scroll-slice") {
+        lasting.add(identity(offender));
+      }
+    }
     for (const check of new Set(fresh.map((offender) => offender.check))) {
       const details = fresh
         .filter((offender) => offender.check === check)
@@ -104,8 +113,10 @@ export async function findLayoutFaults(
   await settle(page);
   const initial = await page.evaluate(measureLayout, scope);
   // The sweep's own assertion reports overflow on the first render.
-  if (overflow > 0) seen.add("overflow document");
+  if (overflow > 0) lasting.add("overflow document");
   record("open", initial);
+  // Opening can scroll the page, and an empty corner is a fault of the page as it opens.
+  const opened = { ...scope, corner: false };
 
   const url = page.url();
   const shell = /^(Blocks\/)?Shell\//i.test(story.title);
@@ -117,17 +128,23 @@ export async function findLayoutFaults(
     if ((await target.count()) === 0 || !(await target.evaluate(reachable))) {
       continue;
     }
+    // Scrolling to the trigger moves lines to new edges, so compare with what shows now.
+    await settle(page);
+    const before = await page.evaluate(measureLayout, opened);
     const popups = await page.evaluate(countPopups);
-    await target.click();
+    // An earlier open can leave a trigger that never takes a click.
+    const clicked = await target.click({ timeout: 5_000 }).then(
+      () => true,
+      () => false,
+    );
+    if (!clicked) continue;
     if (page.url() !== url) {
       await openStory(page, origin, story, "light", []);
       await page.evaluate(tagTriggers, discovery);
       continue;
     }
     await settle(page);
-    // Opening can scroll the page, and an empty corner is a fault of the page as it opens.
-    const opened = { ...scope, corner: false };
-    record(trigger.state, await page.evaluate(measureLayout, opened));
+    record(trigger.state, await page.evaluate(measureLayout, opened), before);
     if ((await page.evaluate(countPopups)) > popups) {
       await page.keyboard.press("Escape");
       await settle(page);
@@ -136,7 +153,12 @@ export async function findLayoutFaults(
   return faults;
 }
 
+function identity({ check, key }: Offender) {
+  return `${check} ${key}`;
+}
+
 function reachable(element: Element) {
+  if (element.matches(':disabled, [aria-disabled="true"]')) return false;
   element.scrollIntoView({ block: "nearest", inline: "nearest" });
   const rect = element.getBoundingClientRect();
   const hit = document.elementFromPoint(
@@ -173,7 +195,7 @@ function tagTriggers({
       .closest("details")
       ?.querySelector(":scope > summary")?.textContent;
     return (
-      !element.closest(harness.selector) &&
+      !element.closest(`${harness.selector}, [inert]`) &&
       !new RegExp(harness.summary, "i").test(panel?.trim() ?? "") &&
       rect.width > 1 &&
       rect.height > 1 &&
@@ -487,10 +509,12 @@ function measureLayout({
         );
       });
       if (cut) {
+        // Two menus share their classes, so each scroller carries a mark of its own.
+        element.dataset.layoutScroller ??= String(Math.random());
         offenders.push({
           check: "scroll-slice",
           // The line at the edge changes as content grows; the container is the fault.
-          key: `${element.tagName}.${element.className}`,
+          key: element.dataset.layoutScroller,
           detail: `${element.tagName.toLowerCase()} +${String(element.scrollHeight - element.clientHeight)}px cuts "${tidy(cut.text)}"`,
         });
       }
@@ -558,43 +582,69 @@ function measureLayout({
       const widths = buttons.map(({ rect }) => Math.round(rect.width));
       const widthDiff = Math.max(...widths) - Math.min(...widths);
       const fill = ((last.rect.right - first.rect.left) / inner) * 100;
-      const slack = ((innerRight - last.rect.right) / inner) * 100;
-      const hangs = fill < 75 && slack > 25 && first.rect.left - innerLeft < 20;
+      const gaps = [first.rect.left - innerLeft, innerRight - last.rect.right];
+      // Buttons hang when they sit at the start of the line, which is the right in RTL.
+      const [startGap = 0, endGap = 0] =
+        style.direction === "rtl" ? gaps.reverse() : gaps;
+      const slack = (endGap / inner) * 100;
+      const hangs = fill < 75 && slack > 25 && startGap < 20;
       if (widthDiff <= 6 && !hangs) return [];
       const labels = buttons.map(({ label }) => label).join(" | ");
       return [
         {
           check: "footer-buttons",
           key: labels,
-          detail: `"${labels}" widths=${widths.join(",")} widthDiff=${String(widthDiff)} groupFillPct=${String(Math.round(fill))} rightSlackPct=${String(Math.round(slack))}`,
+          detail: `"${labels}" widths=${widths.join(",")} widthDiff=${String(widthDiff)} groupFillPct=${String(Math.round(fill))} endSlackPct=${String(Math.round(slack))}`,
         },
       ];
     });
   }
 
   function zeroRows(): Offender[] {
-    // A line is the text of one block; inline elements and table cells continue it.
+    // A line ends at a break and at the edge of a box; only inline elements continue it.
     const lines = new Map<Element, string>();
-    for (const { parent, text } of textNodes(document.body)) {
-      if (parent.closest("pre, code, kbd")) continue;
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    );
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const parent = node.parentElement;
+      const broken = node.nodeName === "BR";
+      if (
+        !parent ||
+        (node.nodeType !== Node.TEXT_NODE && !broken) ||
+        parent.closest("pre, code, kbd") ||
+        !shown(parent)
+      ) {
+        continue;
+      }
       let block: Element = parent;
       while (
         block.parentElement &&
-        /^(inline|contents|table-cell)/.test(getComputedStyle(block).display)
+        /^(inline|contents)$/.test(getComputedStyle(block).display)
       ) {
         block = block.parentElement;
       }
-      const cell = parent.closest("td, th") ? " " : "";
-      lines.set(block, `${lines.get(block) ?? ""}${cell}${text}`);
+      let text = broken ? "\n" : (node.textContent ?? "");
+      // A newline in the source shows as a space unless the style keeps it.
+      if (
+        !broken &&
+        !/^(pre|break-spaces)/.test(getComputedStyle(parent).whiteSpace)
+      ) {
+        text = text.replace(/\n/g, " ");
+      }
+      lines.set(block, `${lines.get(block) ?? ""}${text}`);
     }
-    return [...lines.values()].map(tidy).flatMap((line): Offender[] =>
+    const rows = [...lines.values()].flatMap((text) => text.split("\n"));
+    return rows.map(tidy).flatMap((line): Offender[] =>
       // Zero of a total, a selection or a unit, and these two headlines, are answers, not empty rows.
       /^0\s+[A-Za-z]/.test(line) &&
       !/^0\s+of\s+\d/i.test(line) &&
       !/^0\s+selected\b/i.test(line) &&
       !/^0\s+(B|KB|MB|GB|TB|ms|s|min|h)\b/.test(line) &&
       !/^0\s+returned or failed in 30 days\b/i.test(line) &&
-      !/^0\s+to review\.\s*Nothing waits on you\./i.test(line)
+      !/^0\s+to review\.(\s*Nothing waits on you\.)?$/i.test(line)
         ? [{ check: "zero-row", key: line, detail: `"${line}"` }]
         : [],
     );
