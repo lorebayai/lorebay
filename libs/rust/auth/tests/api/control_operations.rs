@@ -6,11 +6,11 @@ use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
     ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
     DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestStatus, RemovalConfirmation,
-    RequestApproval, SpaceRole, SpaceVisibility, TaskState, TaskTitle, TenantKind,
-    WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
-    ask_control_operation, create_space_as_owner, create_task, list_waiting_requests,
-    read_person_request_by_id, read_task, remove_space_member, submit_person_request,
+    PersonRequestError, PersonRequestSource, PersonRequestStatus, RequestApproval, SpaceRole,
+    SpaceVisibility, TaskState, TaskTitle, TenantKind, WaitingRequestFilters, WriteOperation,
+    add_space_member, approve_request_in_namespace, ask_control_operation, create_space_as_owner,
+    create_task, list_waiting_requests, read_person_request_by_id, read_task,
+    submit_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_types::{Released, Surface};
@@ -232,8 +232,8 @@ async fn read_request_keeps_disconnect_work_lines_from_asking_agent() -> Result<
 async fn read_request_drops_disconnect_work_lines_when_approver_leaves_space() -> Result<()> {
     with_database(async |db| {
         let (auth, owner, [person, _], space, request) = disconnecting_worker(db).await?;
-        let confirmed = RemovalConfirmation::Confirmed;
-        remove_space_member(&auth.library, &owner, &space, "alice", confirmed).await?;
+        super::helpers::remove_space_member_confirmed(&auth.library, &owner, &space, "alice")
+            .await?;
         assert!(!names_work(&auth, &person, &request).await?);
         Ok(())
     })

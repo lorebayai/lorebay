@@ -123,6 +123,22 @@ class Clients:
         require(len(records) == 1, f"CLI {args[:2]} did not return one record")
         return records[0]
 
+    def confirm_cli(self, *args, person=0, home=None) -> Any:
+        command = [self.executable, *map(str, args), "--yes", "--json"]
+        child = subprocess.run(
+            command, env=self.environment(person, home), capture_output=True, text=True, timeout=60, check=False,
+            **self.process_options(person, home),
+        )
+        if child.returncode == 0:
+            records = [json.loads(line) for line in child.stdout.splitlines() if line.strip()]
+            require(len(records) == 1, f"CLI {args[:2]} did not return one record")
+            return records[0]
+        require(child.returncode == 2, f"CLI {args[:2]} failed: {self.redact(child.stderr)}")
+        error = json.loads(child.stderr.strip().splitlines()[-1])
+        confirmation = error.get("confirmation")
+        require(isinstance(confirmation, str) and confirmation, f"CLI {args[:2]} missing confirmation")
+        return self.cli(*args, "--yes", "--confirmation", confirmation, person=person, home=home)
+
     def browser_sign_in(self, page, person, wrong=False):
         page.get_by_label("Username or email", exact=True).fill(self.people[person]["username"])
         password = "wrong-password" if wrong else self.people[person]["password"]

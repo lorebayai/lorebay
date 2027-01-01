@@ -77,10 +77,10 @@ moon run root:entities-check-notifications
 
 ## Configuration
 
-See [Email](../../../docs/configuration.md#email) for `notifier.*` and
+See [Email](../../../docs/reference/server-owners/configuration.md#email) for `notifier.*` and
 `notifications.unsubscribe_keys`, and
-[Emails](../../../docs/configuration.md#emails) and
-[Everyday settings](../../../docs/configuration.md#everyday-settings) for
+[Emails](../../../docs/reference/server-owners/configuration.md#emails) and
+[Everyday settings](../../../docs/reference/server-owners/configuration.md#everyday-settings) for
 `emails.*`.
 
 Both adapters log missing or invalid key names and disable the affected class.

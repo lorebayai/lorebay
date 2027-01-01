@@ -1,11 +1,8 @@
-use std::collections::BTreeMap;
-
 use lorebay_core::{
     ActorChannel, Caller, FEED_SURFACE, FIGURES_SURFACE, LayoutSave, LayoutWidget, LibraryState,
     RETURNED_FAILED_SURFACE, SUGGESTIONS_SURFACE, SetupCard, SetupCardChange, SpaceLayout,
-    SpaceLayoutError, SpaceRole, add_space_member, change_space_layout,
-    change_space_member_role_in, change_space_template, get_space_layout, hide_setup_card,
-    read_space, restore_space_layout,
+    SpaceLayoutError, SpaceRole, add_space_member, change_space_layout, change_space_template,
+    get_space_layout, hide_setup_card, read_space, restore_space_layout,
 };
 use lorebay_types::Surface;
 
@@ -321,13 +318,7 @@ async fn viewer(fixture: &Fixture) -> Caller {
 }
 
 async fn set_role(fixture: &Fixture, person: &str, role: SpaceRole) {
-    fixture
-        .state
-        .run_write(async |write| {
-            let empty = BTreeMap::new();
-            let to = (role, false, &empty);
-            change_space_member_role_in(write, &fixture.person, SPACE, (person, None), to).await
-        })
+    super::helpers::change_space_member_role(&fixture.state, &fixture.person, SPACE, person, role)
         .await
         .unwrap();
 }

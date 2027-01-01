@@ -53,10 +53,8 @@ const columns = {
 function matchesRemovalImpact(
   previous: MemberRemovalImpact,
   current: MemberRemovalImpact,
-  kind: MemberRemoval,
 ) {
   return (
-    (kind === "leave" || current.possessive === previous.possessive) &&
     current.passes === previous.passes &&
     (current.moreAgents ?? 0) === (previous.moreAgents ?? 0) &&
     current.agents.length === previous.agents.length &&
@@ -202,7 +200,7 @@ function Roster(props: MemberRosterProps) {
       current.organization === organization &&
       (kind === "leave" || live.name === member.name) &&
       allows(current, live, { kind }) &&
-      matchesRemovalImpact(member.impact, live.impact, kind)
+      matchesRemovalImpact(member.impact, live.impact)
     )
       return current.onRemove;
     return undefined;

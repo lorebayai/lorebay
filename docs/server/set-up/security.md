@@ -2,34 +2,8 @@
 
 Keep TLS termination at nginx, restrict Internal and Render listeners to
 private networks or loopback, lock down key file modes, and rotate replaceable
-keys while preserving `identity.hash_key`.
-
-## Replace TLS certificates
-
-```bash
-# Native nginx
-python3 -B /opt/lorebay/deploy/common/replace-certificate.py \
-  --domain lorebay.example.com \
-  --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem
-
-# Docker Compose (from the extracted bundle directory)
-set -a; . /srv/lorebay.env; set +a
-python3 -B deploy/common/replace-certificate.py \
-  --domain "$DOMAIN" \
-  --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem \
-  --directory "$CERTIFICATE_DIRECTORY" \
-  --container "$(docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml ps -q nginx)"
-```
-
-The script validates the staged pair and `nginx -t`, reloads nginx, checks the
-served certificate, and deletes the old pair; failure restores the previous
-pair. It always checks port `443`, so when publishing a nonstandard `HTTPS_PORT`
-pass `--connect` with a reachable address that serves nginx on port `443`.
-
-Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
-(`444`), and configures a rejecting `default_server` with
-`ssl_reject_handshake on` (always on Compose; on native when no explicit 443
-`default_server` exists).
+keys while preserving `identity.hash_key`. For TLS certificate replacement and
+nginx TLS defaults, see [Web address and HTTPS](https.md).
 
 ## Listeners and network isolation
 
@@ -46,7 +20,7 @@ Shipped nginx uses `TLSv1.2` and `TLSv1.3`, drops mismatched SNI or `Host`
   process can reach loopback without nginx caller limits.
 - If running `lorebay-renderer`, keep its sandbox networkless with the default
   `sandbox.runtime = "runsc"`; `runc` requires `sandbox.compose_stack = true`.
-  See [Preview renderer configuration](configuration.md#preview-renderer).
+  See [Preview renderer configuration](../../reference/server-owners/configuration.md#preview-renderer).
 
 ## File and process permissions
 
@@ -120,7 +94,7 @@ it selects the previous account ID.
   `limit_conn lorebay_connections 640;` and
   `limit_req zone=lorebay_device burst=9 nodelay;` (10r/m on
   `POST /api/oauth/device`). Compose sets no nginx per-source `limit_conn`.
-- [nginx.conf.in](../deploy/common/nginx.conf.in) caps uploads at `9m` and
+- [nginx.conf.in](../../../deploy/common/nginx.conf.in) caps uploads at `9m` and
   general bodies at `11m`, redacts preview tokens under `/previews/` (custom
   `bases.previews` prefixes need matching rules), and sets
   `error_log /dev/null emerg;` on upload, `/previews/`, and auth/unsubscribe

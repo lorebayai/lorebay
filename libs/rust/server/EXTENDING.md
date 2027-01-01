@@ -5,8 +5,8 @@ Hosts compose a Lorebay server from the OSS crates with
 ports, registers its own routes, tools, jobs, migrations and request kinds, and
 keeps its product identity outside the OSS crates.
 
-See [libs/rust/server/README.md](../libs/rust/server/README.md) and
-[libs/rust/core/README.md](../libs/rust/core/README.md) for crate contracts.
+See [libs/rust/server/README.md](README.md) and
+[libs/rust/core/README.md](../core/README.md) for crate contracts.
 
 ## Ports and defaults
 
@@ -81,16 +81,16 @@ both Core and host surfaces. Closed unsigned gates answer `501
 server.feature_unsupported` (`exit_code: 7`) after bearer verification.
 Unknown `release.<surface>` names are logged and ignored.
 
-See [libs/rust/server/src/release_gates.rs](../libs/rust/server/src/release_gates.rs)
+See [libs/rust/server/src/release_gates.rs](src/release_gates.rs)
 for Core's default surface states and
-[libs/rust/server/src/capabilities.rs](../libs/rust/server/src/capabilities.rs)
+[libs/rust/server/src/capabilities.rs](src/capabilities.rs)
 for discovery fields.
 
 ## Worked example: reference host
 
-[libs/rust/server/examples/reference_host](../libs/rust/server/examples/reference_host/README.md)
+[libs/rust/server/examples/reference_host](examples/reference_host/README.md)
 is a runnable host built solely through the public OSS crate APIs. In
-[`main.rs`](../libs/rust/server/examples/reference_host/main.rs), it:
+[`main.rs`](examples/reference_host/main.rs), it:
 
 1. Calls `lorebay_core::run_image_child()` first in `main()`.
 2. Loads `ServerConfig` with `SectionSources` using the `LOREBAY_REF` prefix.
@@ -110,5 +110,5 @@ cargo test --locked -p lorebay-server --test api reference_host::
 ```
 
 For the web host contract, see
-[libs/ts/web/README.md](../libs/ts/web/README.md) and
-[apps/app/README.md](../apps/app/README.md).
+[libs/ts/web/README.md](../../ts/web/README.md) and
+[apps/app/README.md](../../../apps/app/README.md).

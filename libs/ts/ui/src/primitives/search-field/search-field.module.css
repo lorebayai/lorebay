@@ -57,8 +57,9 @@
   text-overflow: ellipsis;
 }
 
-.root .input:focus-visible {
+.root .input:focus {
   outline: none;
+  box-shadow: none;
 }
 
 .root .input::placeholder,

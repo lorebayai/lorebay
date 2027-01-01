@@ -3,8 +3,8 @@ use lorebay_core::{
     DisplayNameChange, FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, KnowledgeChanges, KnowledgeFilters,
     KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, PersonRequestError,
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PersonalContextError,
-    Position, ProposeKnowledgeFromPersonalContextInput, RemovalConfirmation, RemovedTextItem,
-    RemovedTextKind, SetPersonalContextInput, SpaceRole, VersionedKnowledgeTarget,
+    Position, ProposeKnowledgeFromPersonalContextInput, RemovedTextItem, RemovedTextKind,
+    SetPersonalContextInput, SpaceRole, VersionedKnowledgeTarget,
     authorize_personal_context_propose_repeat, change_knowledge_entry, delete_knowledge_entry,
     delete_personal_context, get_personal_context, list_knowledge,
     propose_knowledge_from_personal_context, read_events, read_knowledge_entry,
@@ -401,7 +401,7 @@ async fn independent_on_erasure_and_departure(fixture: &Fixture) {
     .unwrap();
     approve_req(&h, &h.person, &bob_sub).await;
     Pc(&h.state, SPACE)
-        .rm(&h.person, ("bob", None), RemovalConfirmation::Confirmed)
+        .rm_confirmed(&h.person, ("bob", None))
         .await
         .unwrap();
     rm_person(&h.state, &h.person.tenant_id, &carol_id)

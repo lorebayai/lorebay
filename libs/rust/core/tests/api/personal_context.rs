@@ -1228,10 +1228,9 @@ async fn assert_space_and_org_departure_erasures(fix: &Fixture, h: &Harness) {
     pc_k.set(&ben, &r2, "Ben space 2").await.unwrap();
 
     let nj = fix.state_with(Gates::default());
-    let cf = RemovalConfirmation::Confirmed;
-    assert!(Pc(&nj, SPACE).rm(p, ("ben", None), cf).await.is_err());
+    assert!(Pc(&nj, SPACE).rm_confirmed(p, ("ben", None)).await.is_err());
     let before = fix.personal_context_erasure.entries().len();
-    pc.rm(p, ("ben", None), cf).await.unwrap();
+    pc.rm_confirmed(p, ("ben", None)).await.unwrap();
     assert_eq!(fix.personal_context_erasure.entries().len(), before + 1);
     let add1 = add_space_member(s, p, SPACE, "ben", SpaceRole::Contributor);
     add1.await.unwrap();

@@ -34,10 +34,10 @@ use super::space_access::{
 use super::space_state::space_hold_at;
 use super::stored::require_stored_id;
 use crate::entity::{member, space_goal, space_person, space_person_request};
+use crate::members::{AgentCounts, MemberFacts, MemberWorkLock};
 use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    PersonalContextRepository,
 };
 use crate::{
     AgentDepartureInput, AgentMemberTarget, AgentMembershipEffect, AgentRemovalPreview, CallTarget,
@@ -45,46 +45,12 @@ use crate::{
     RemovalConfirmation, ResolvedRecipients, SpaceMemberError, TextSanitizer, Write,
     WriteOperation, active_sponsor_role, add_member, apply_leave_member, change_agent_role,
     change_member_role, check_adder, check_agent_role_cap, eligible_addition, find_agent_member,
-    keep_an_owner, leave_preview, lock_and_validate_leave, may_change_role, removal_preview,
-    remove_member, resolve_leave_recipients,
+    keep_an_owner, leave_preview, lock_and_validate_leave, lock_person_member_work,
+    may_change_role, removal_preview, remove_member, resolve_leave_recipients,
 };
 
 /// A person's own departure from a space, asked for by their agent.
 pub(super) struct LeaveSpace;
-
-/// The goal destinations, open-request counts and agent effects shown for a `leave_space` Approval.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-struct LeaveSnapshot {
-    #[builder(default = BTreeMap::new())]
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    goals: BTreeMap<Uuid, Uuid>,
-    #[builder(default = BTreeMap::new())]
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    requests: BTreeMap<Uuid, u64>,
-    #[builder(default = 0)]
-    #[serde(default, skip_serializing_if = "is_zero")]
-    requests_withdrawn: u64,
-    #[builder(default = BTreeMap::new())]
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    agents: BTreeMap<Uuid, StoredAgentCounts>,
-}
-
-fn is_zero(count: &u64) -> bool {
-    *count == 0
-}
-
-/// Destructive effect counts captured per sponsored agent, keyed by agent ID.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-#[serde(deny_unknown_fields)]
-struct StoredAgentCounts {
-    goals_released: u64,
-    tasks_canceled: u64,
-    planned_tasks_returned: u64,
-    requests_withdrawn: u64,
-}
 
 /// What a `leave_space` request stores: resolved IDs and the exact previewed effects.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -94,7 +60,7 @@ struct StoredLeave {
     #[builder(default = ResolvedRecipients::default())]
     #[serde(default)]
     recipients: ResolvedRecipients,
-    snapshot: LeaveSnapshot,
+    snapshot: MemberFacts,
 }
 
 /// Batched non-locking records needed to render pending `leave_space` Approvals with live names.
@@ -315,7 +281,7 @@ async fn resolve_leave(
         resolve_leave_recipients(transaction, ask.approver, &member, &recipients).await?;
     let names = (person.name.clone(), ask.space_name.to_owned());
     let preview = leave_preview(write, ask.approver, &member, names, &resolved).await?;
-    let snapshot = capture_leave_snapshot(&preview)?;
+    let snapshot = MemberFacts::capture(&preview)?;
     let named_requests = match resolved.requests {
         Some(id) if !snapshot.requests.contains_key(&id) => {
             Some(read_person(transaction, tenant, id).await?)
@@ -348,7 +314,7 @@ async fn approve_leave(
         lock_and_validate_leave(write, approver, &space, &stored.recipients).await?;
     let names = (account.name.clone(), space_name.clone());
     let preview = leave_preview(write, approver, &target, names, &stored.recipients).await?;
-    let actual = capture_leave_snapshot(&preview)?;
+    let actual = MemberFacts::capture(&preview)?;
     if stored.snapshot != actual {
         let detail = message!(
             messages,
@@ -451,42 +417,6 @@ fn render_leave_values(
     Ok(values)
 }
 
-fn capture_leave_snapshot(
-    preview: &MemberRemovalPreview,
-) -> Result<LeaveSnapshot, PersonRequestError> {
-    let mut goals = BTreeMap::new();
-    for goal in &preview.goals {
-        goals.insert(
-            require_stored_id(&goal.goal_id)?,
-            require_stored_id(&goal.recipient.id)?,
-        );
-    }
-    let mut requests = BTreeMap::new();
-    for group in &preview.requests {
-        *requests
-            .entry(require_stored_id(&group.recipient.id)?)
-            .or_default() += group.count;
-    }
-    let mut agents = BTreeMap::new();
-    for agent in &preview.agents {
-        agents.insert(
-            require_stored_id(&agent.agent_id)?,
-            StoredAgentCounts {
-                goals_released: agent.goals_released,
-                tasks_canceled: agent.tasks_canceled,
-                planned_tasks_returned: agent.planned_tasks_returned,
-                requests_withdrawn: agent.requests_withdrawn,
-            },
-        );
-    }
-    Ok(LeaveSnapshot {
-        goals,
-        requests,
-        requests_withdrawn: preview.requests_withdrawn,
-        agents,
-    })
-}
-
 fn leave_prompt(space: &str) -> String {
     message!(
         messages,
@@ -537,11 +467,12 @@ fn leave_approval_values(
         ));
     }
     for agent in &preview.agents {
-        let counts = StoredAgentCounts {
+        let counts = AgentCounts {
             goals_released: agent.goals_released,
             tasks_canceled: agent.tasks_canceled,
             planned_tasks_returned: agent.planned_tasks_returned,
             requests_withdrawn: agent.requests_withdrawn,
+            ..AgentCounts::default()
         };
         values.push(leave_agent_value(&agent.agent_name, &counts));
     }
@@ -625,7 +556,7 @@ fn leave_goal_value(key: &str, title: &str, name: &str, username: &str) -> Appro
     value(label.english(), text.english())
 }
 
-fn leave_agent_value(name: &str, counts: &StoredAgentCounts) -> ApprovalValue {
+fn leave_agent_value(name: &str, counts: &AgentCounts) -> ApprovalValue {
     let label = message!(
         messages,
         "request-leave-label-agent",
@@ -1035,11 +966,25 @@ async fn approve_role_change(
             .sponsor(person.as_str())
             .resolved(Some((stored.person, agent)))
             .build();
-        change_agent_role(write, approver, &space, target, (role, true)).await?;
+        change_agent_role(
+            write,
+            approver,
+            &space,
+            target,
+            (role, RemovalConfirmation::Approved),
+        )
+        .await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
         let empty = BTreeMap::new();
-        change_member_role(write, approver, &space, target, (role, true, &empty)).await?;
+        change_member_role(
+            write,
+            approver,
+            &space,
+            target,
+            (role, RemovalConfirmation::Approved, &empty),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1052,9 +997,15 @@ async fn approve_removal(
     let person = stored_row(row)?.person;
     let (space, id) = (row_space(row)?.to_string(), person.to_string());
     let target = (id.as_str(), Some(person));
-    let confirmed = RemovalConfirmation::Confirmed;
     let recipients = LeaveRecipients::default();
-    remove_member(write, approver, &space, target, (confirmed, &recipients)).await?;
+    remove_member(
+        write,
+        approver,
+        &space,
+        target,
+        (RemovalConfirmation::Approved, &recipients),
+    )
+    .await?;
     Ok(())
 }
 
@@ -1411,18 +1362,6 @@ async fn lock_member_with(
         .build()
         .lock_space(&space.to_string())
         .await?;
-    if matches!(change, MemberChange::Remove) {
-        let context = PersonalContextRepository::builder()
-            .connection(transaction)
-            .build();
-        let tenant = observed.tenant_id;
-        context
-            .lock_doc_by_person(tenant, space, stored.person)
-            .await?;
-        context
-            .lock_proposals_for_person(tenant, space, stored.person)
-            .await?;
-    }
     // An addition ends no one's work.
     if !matches!(change, MemberChange::Add) {
         lock_member_work(write, observed, (&stored, change)).await?;
@@ -1436,40 +1375,30 @@ async fn lock_member_work(
     observed: &ControlRequest,
     (stored, change): (&StoredMember, MemberChange),
 ) -> Result<(), PersonRequestError> {
-    let transaction = write.transaction();
-    let spaces = [row_space(observed)?];
+    let space = row_space(observed)?;
     let removes = matches!(change, MemberChange::Remove);
     let ends_agents = removes || stored.role == Some(SpaceRole::Viewer);
-    let (agents, ended): (Vec<Uuid>, Vec<Uuid>) = match stored.agent {
-        Some(agent) => (
-            ends_agents.then_some(agent).into_iter().collect(),
-            Vec::new(),
-        ),
-        None if ends_agents => {
-            let members = MemberRepository::builder()
-                .connection(transaction)
-                .build()
-                .current_agents_in_spaces(&spaces, None, Some(stored.person))
-                .await?;
-            let agents = members.iter().filter_map(|row| row.agent_id).collect();
-            let ended = members.iter().filter(|_| removes).map(|row| row.id);
-            (agents, ended.collect())
-        }
-        None => (Vec::new(), Vec::new()),
+    if let Some(agent) = stored.agent {
+        let spaces = [space];
+        let agents: Vec<Uuid> = ends_agents.then_some(agent).into_iter().collect();
+        let person = (stored.person, &[observed.id][..], &[][..]);
+        lock_sponsor_work(write, (&spaces, &agents), &[], person, |_, _| true).await?;
+        return Ok(());
+    }
+    let scope = if removes {
+        MemberWorkLock::All
+    } else if ends_agents {
+        MemberWorkLock::LowerToViewer
+    } else {
+        MemberWorkLock::GoalAndRequestOnly
     };
-    // The person's own goals pass on too, so they lock in the same pass as the work's goals.
-    let owned = match stored.agent {
-        Some(_) => Vec::new(),
-        None => {
-            GoalRepository::builder()
-                .connection(transaction)
-                .build()
-                .owned_ids_in_spaces(&spaces, &[stored.person])
-                .await?
-        }
-    };
-    let person = (stored.person, &[observed.id][..], owned.as_slice());
-    lock_sponsor_work(write, (&spaces, &agents), &ended, person, |_, _| true).await?;
+    lock_person_member_work(
+        write,
+        (observed.tenant_id, space, stored.person),
+        scope,
+        &[observed.id],
+    )
+    .await?;
     Ok(())
 }
 

@@ -521,21 +521,22 @@ async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
     assert_eq!(added["person_id"], bob_id);
     let path = format!("{members}/{bob_id}");
     for keyed in [false, true] {
-        let patch_headers = member_headers(alice, keyed);
-        let delete_headers = member_headers(alice, keyed);
-        let body = json!({"role":"viewer","confirm":true}).to_string();
-        let patched = request_headers(internal, "PATCH", &path, &body, &patch_headers).await;
-        assert!(patched.starts_with("HTTP/1.1 200"), "{patched}");
-        assert_eq!(self::body(&patched)["person_id"], bob_id);
-        let removed = request_headers(
+        let preview_headers = member_headers(alice, false);
+        let patched = confirm_member_write(
             internal,
-            "DELETE",
-            &path,
-            r#"{"confirm":true}"#,
-            &delete_headers,
+            ("PATCH", &path),
+            (&preview_headers, &member_headers(alice, keyed)),
+            json!({"role":"viewer"}),
         )
         .await;
-        assert!(removed.starts_with("HTTP/1.1 200"), "{removed}");
+        assert_eq!(self::body(&patched)["person_id"], bob_id);
+        confirm_member_write(
+            internal,
+            ("DELETE", &path),
+            (&preview_headers, &member_headers(alice, keyed)),
+            json!({}),
+        )
+        .await;
         if !keyed {
             let readded = json_call(
                 internal,
@@ -548,6 +549,22 @@ async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
             assert_eq!(readded["person_id"], bob_id);
         }
     }
+}
+
+async fn confirm_member_write(
+    internal: SocketAddr,
+    (method, path): (&str, &str),
+    (preview_headers, headers): (&str, &str),
+    mut body: Value,
+) -> String {
+    body["confirm"] = json!(false);
+    let preview = request_headers(internal, method, path, &body.to_string(), preview_headers).await;
+    assert!(preview.starts_with("HTTP/1.1 422 "), "{preview}");
+    body["confirm"] = json!(true);
+    body["confirmation"] = self::body(&preview)["confirmation"].clone();
+    let response = request_headers(internal, method, path, &body.to_string(), headers).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    response
 }
 
 fn member_headers(alice: &str, keyed: bool) -> String {

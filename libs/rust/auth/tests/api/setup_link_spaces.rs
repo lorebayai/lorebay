@@ -10,10 +10,9 @@ use lorebay_auth::{
     create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, LeaveRecipients, NewSpace, OrgRole, PageOptions, RemovalConfirmation,
-    SetupLinkSpace, SetupLinkSpaceOffer, SpaceChanges, SpaceMemberFilters, SpaceRole,
-    SpaceVisibility, add_space_member, archive_space, change_space, create_space_as_owner,
-    delete_space, join_space_in, leave_space, list_space_members,
+    ActorChannel, Caller, NewSpace, OrgRole, PageOptions, SetupLinkSpace, SetupLinkSpaceOffer,
+    SpaceChanges, SpaceMemberFilters, SpaceRole, SpaceVisibility, add_space_member, change_space,
+    create_space_as_owner, delete_space, join_space_in, list_space_members,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -45,7 +44,8 @@ async fn setup_link_adds_only_its_spaces_for_existing_org_member() -> Result<()>
             viewer_ceiling(launch),
         ];
         let link = team.give(&offers).await?;
-        archive_space(&team.state.library, &team.alice, "retired", true).await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "retired")
+            .await?;
         let mut request = team.request("bob", &link).await?;
         request.spaces = vec![further];
         let accepted = team.accept_request(request).await?;
@@ -69,8 +69,8 @@ async fn setup_link_joins_only_eligible_further_spaces() -> Result<()> {
         let deleted = team.space("discarded", &[]).await?;
         let (private, foreign) = private_and_foreign_spaces(&team).await?;
         let (library, alice) = (&team.state.library, &team.alice);
-        archive_space(library, alice, "retired", true).await?;
-        archive_space(library, alice, "discarded", true).await?;
+        super::helpers::archive_space_confirmed(library, alice, "retired").await?;
+        super::helpers::archive_space_confirmed(library, alice, "discarded").await?;
         delete_space(library, alice, "discarded", true, Some("discarded")).await?;
         let link = team
             .give(&[offer(
@@ -104,7 +104,7 @@ async fn setup_link_skips_further_spaces_when_sole_offer_archived() -> Result<()
         let link = team
             .give(&[offer(design, SpaceRole::Contributor, None)])
             .await?;
-        archive_space(&team.state.library, &team.alice, "design", true).await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "design").await?;
         let mut request = team.request("dana", &link).await?;
         request.spaces = vec![launch];
         let accepted = team.accept_request(request).await?;
@@ -133,7 +133,8 @@ async fn setup_link_caps_further_spaces_at_acceptance_role_ceiling() -> Result<(
                 ),
             ])
             .await?;
-        archive_space(&team.state.library, &team.alice, "retired", true).await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "retired")
+            .await?;
         let mut request = team.request("dana", &link).await?;
         request.spaces = vec![launch];
         request.space_role_ceiling = Some(SpaceRole::Viewer);
@@ -599,14 +600,7 @@ async fn setup_link_gives_lowered_role_until_a_lead_offers_after_lowering() -> R
         let library = &team.state.library;
         for slug in ["design", "launch"] {
             change_space_member_role(library, &team.alice, slug, "bob", SpaceRole::Viewer).await?;
-            leave_space(
-                library,
-                &bob,
-                slug,
-                &LeaveRecipients::default(),
-                RemovalConfirmation::Confirmed,
-            )
-            .await?;
+            super::helpers::leave_space_confirmed(library, &bob, slug).await?;
         }
         let alice = team.person("alice").await?;
         let older = offer(design, SpaceRole::Contributor, Some(alice));
@@ -621,14 +615,7 @@ async fn setup_link_gives_lowered_role_until_a_lead_offers_after_lowering() -> R
                 ("launch", SpaceRole::Contributor)
             ]
         );
-        leave_space(
-            library,
-            &bob,
-            "launch",
-            &LeaveRecipients::default(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await?;
+        super::helpers::leave_space_confirmed(library, &bob, "launch").await?;
         let joined = library
             .run_retrying_write(async |write| join_space_in(write, &bob, "launch").await)
             .await?;

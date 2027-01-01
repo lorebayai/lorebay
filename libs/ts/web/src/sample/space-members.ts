@@ -1,3 +1,4 @@
+import { manyAgents } from "./org-members-states";
 import {
   memberAnswerForTask,
   memberAnswerForRequest,
@@ -18,7 +19,7 @@ import { roles } from "../views/spaces/spaces/members/members-model";
 import { agent, member, world } from "@lorebay/ui/story-data";
 import { spaceMemberFaces } from "./spaces";
 import { crewAgentMembers, spaceAgentMembers } from "./people";
-import { goalAddress } from "./space-goals";
+import { goalAddress, listGoalFixtures } from "./space-goals";
 import { taskAddress } from "./task-address";
 import {
   seniorCrewOwner,
@@ -539,6 +540,66 @@ export function taskRequestsWaitingOn(
   );
 }
 
+export function removalStoryFixture(large: boolean) {
+  const person = requiredFixture(
+    rosterFixtures("default").find(({ id }) => id === "miles"),
+    "the departing contributor",
+  );
+  const space = requiredFixture(
+    world.spaces.find(({ id }) => id === "crew"),
+    "the space for member removal",
+  ).name;
+  const recipients = world.people.filter(({ id }) =>
+    ["elena", "priya", "alex", "jordan"].includes(id),
+  );
+  const lead = requiredFixture(recipients[0], "the lead receiving goals");
+  const agents = large
+    ? manyAgents.slice(0, 9).map(({ id, name, harness }, index) => ({
+        agent: {
+          id,
+          name,
+          harness,
+          role: "Contributor" as const,
+          status: "Active",
+          reason: "",
+        },
+        tasksCanceled: index < 3 ? 4 : 3,
+        requestsWithdrawn: index % 2,
+        plannedTasksReturned: index % 2,
+      }))
+    : [
+        {
+          agent: requiredFixture(person.agents[0], "the departing agent"),
+          tasksCanceled: 1,
+        },
+      ];
+  const goals = large
+    ? listGoalFixtures("worst-case", true)
+        .slice(0, 8)
+        .map(({ id, title }) => ({
+          id,
+          label: title,
+          defaultId: lead.id,
+          defaultName: lead.name,
+        }))
+    : [];
+  const requestGroups = large
+    ? recipients.map(({ id, name }, index) => ({
+        id: `requests:${id}`,
+        label: `${String(index + 2)} open requests`,
+        count: index + 2,
+        defaultId: id,
+        defaultName: name,
+      }))
+    : [];
+  return {
+    person,
+    space,
+    readerId: lead.id,
+    data: { agents, goals, requestGroups } satisfies RemovalData,
+  };
+}
+
 export function memberRemoval(
   person: RosterPerson,
   people: readonly RosterPerson[],
@@ -587,7 +648,7 @@ export function memberRemoval(
   const withdrawnRequests = new Set<string>();
   const pendingGoalRequests = localGoalRequests(goalRequests);
   const agents = person.agents.map((agent) => {
-    if (agent.join) return { agent, effects: [] };
+    if (agent.join) return { agent };
     const { canceled, returned, pursuits, requestTasks } = workOfAgent(
       agent,
       person.name,
@@ -612,31 +673,8 @@ export function memberRemoval(
         .filter(({ request }) => request.asker === agent.name)
         .map(({ id, request }) => work(id, request.question)),
     ];
-    const effects = [
-      {
-        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal it worked on" : "goals it worked on"}`,
-        outcome: "Free for others",
-        records: pursuits.map(({ key, name }) => work(key, name)),
-      },
-      {
-        label: `${String(canceled.length)} ${canceled.length === 1 ? "open task" : "open tasks"}`,
-        outcome: "Canceled",
-        records: canceled.map(({ key, title }) => work(key, title)),
-      },
-      {
-        label: `${String(returned.length)} ${returned.length === 1 ? "planned task" : "planned tasks"}`,
-        outcome: "Free for others",
-        records: returned.map(({ key, title }) => work(key, title)),
-      },
-      {
-        label: `${String(withdrawn.length)} ${withdrawn.length === 1 ? "request" : "requests"}`,
-        outcome: "Withdrawn",
-        records: withdrawn,
-      },
-    ].filter(({ records }) => records.length > 0);
     return {
       agent,
-      effects,
       tasksCanceled: canceled.length,
       plannedTasksReturned: returned.length,
       requestsWithdrawn: withdrawn.length,
@@ -690,7 +728,7 @@ export function memberRemoval(
     requests: passing.length
       ? {
           id: "requests",
-          label: `${String(passing.length)} open ${passing.length === 1 ? "request" : "requests"} passing on`,
+          label: `${String(passing.length)} open ${passing.length === 1 ? "request" : "requests"}`,
           count: passing.length,
           defaultId: kind === "viewer" ? undefined : recipient?.id,
           defaultName: kind === "viewer" ? undefined : recipient?.name,
@@ -706,7 +744,6 @@ export function memberRemoval(
                     ),
                   )
                 : recipients,
-          records: passing,
         }
       : undefined,
   } satisfies RemovalData;

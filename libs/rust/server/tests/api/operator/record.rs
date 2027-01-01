@@ -81,6 +81,23 @@ impl Test {
         json_call(self.internal, call, &self.alice, body, status).await
     }
 
+    async fn archive(&self) -> Result<()> {
+        let path = "/v1/namespaces/team/spaces/team/archive";
+        let preview = self
+            .api(("POST", path), json!({"confirm": false}), 422)
+            .await;
+        let confirmation = preview["confirmation"]
+            .as_str()
+            .context("archive confirmation")?;
+        self.api(
+            ("POST", path),
+            json!({"confirm": true, "confirmation": confirmation}),
+            200,
+        )
+        .await;
+        Ok(())
+    }
+
     async fn cli(&self, target: &str, field: &str, confirm: Option<&str>) -> Result<String> {
         let mut args = vec![
             "record", "erase", target, "--field", field, "--by", "ops", "--reason", REASON,
@@ -156,12 +173,7 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
     let path = format!("/v1/namespaces/team/spaces/team/tasks/{id}");
     let before = t.api(("GET", &path), Value::Null, 200).await;
     let export = start_export(&t).await?;
-    t.api(
-        ("POST", "/v1/namespaces/team/spaces/team/archive"),
-        json!({"confirm":true}),
-        200,
-    )
-    .await;
+    t.archive().await?;
     let preview = t.cli(&id, "title", None).await?;
     assert!(
         preview.contains(&format!("record={id}")) && preview.contains("older backup"),
@@ -511,12 +523,7 @@ async fn resume_deleted_space(t: &Test, agent: &str, space: &str) -> Result<()> 
     .await?;
     let id = task["task_id"].as_str().context("task2")?;
     seed_pending_erase(t, id, "title").await?;
-    t.api(
-        ("POST", "/v1/namespaces/team/spaces/team/archive"),
-        json!({"confirm":true}),
-        200,
-    )
-    .await;
+    t.archive().await?;
     t.api(
         ("DELETE", "/v1/namespaces/team/spaces/team"),
         json!({"confirm":true,"name":"Team"}),

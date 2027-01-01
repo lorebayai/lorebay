@@ -139,6 +139,11 @@ def assets():
     directory.mkdir(parents=True, exist_ok=True)
     with tarfile.open(directory / "lorebay-deploy.tar.gz", "w:gz") as archive:
         archive.add(ROOT / "deploy", arcname="deploy", filter=deployment_metadata)
+        archive.add(
+            ROOT / "docs/server/keep-running/back-up-and-restore.md",
+            arcname="docs/server/keep-running/back-up-and-restore.md",
+            filter=deployment_metadata,
+        )
     downloads = sorted(directory.glob("*.tar.gz"))
     if len(downloads) != 6:
         raise SystemExit("Expected four executable archives, the web archive and the deployment bundle")
