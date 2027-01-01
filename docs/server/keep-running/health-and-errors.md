@@ -55,6 +55,8 @@ Process lifecycle and panic logs:
   `database` (`sqlite` or `postgres`), `blob_store` (`local` or `s3`),
   `live_bus`, `leases`, `otlp` and `renderer` (adapter kinds and booleans only,
   never URLs or keys).
+- Startup database migrations emit a `migrations finished` line with
+  `duration_ms` and `backend` (`sqlite` or `postgres`).
 - Shutdown emits a `stopped` line with `drain_ms` (measured from shutdown
   start) and `deadline_reached` (`true` if connections or jobs hit the shutdown
   deadline).
@@ -125,7 +127,11 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.live.mailbox.resyncs` | Counter | `lorebay-live`, `reason` | Stream mailbox resync causes: `overflow` (100-hint queue cap), `lag` (broadcast lag), or `gap` (Postgres reconnect, unreadable notification, opening past the replay window, or display-revision recovery). |
 | `lorebay.live.bus.disconnects` | Counter | `lorebay-live` | PostgreSQL `LISTEN` connection drops before reconnect. |
 | `lorebay.live.outbox.drain.duration` | Histogram (`s`) | `lorebay-live` | Time per outbox drain batch that hands off hints, with explicit long-running second-based buckets. |
-| `database.write_transactions.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
+| `lorebay.db.write.slow` | Counter | `lorebay-database` | Write open past half of `database.write_time` (also logs warning with `open_ms`, `begin_ms`). |
+| `lorebay.db.write.duration` | Histogram (`s`) | `lorebay-database`, `backend`, `pool` | Time an opened write transaction stayed open, with explicit database second-based buckets. |
+| `lorebay.db.write.begin_wait` | Histogram (`s`) | `lorebay-database`, `backend`, `pool` | Wait for a database connection and SQLite write lock before a write starts, with explicit database second-based buckets. |
+| `lorebay.db.write.errors` | Counter | `lorebay-database`, `backend`, `pool`, `kind` | Write failures (`kind`: `timeout`, `busy`, `deadlock`, or `other`), excluding domain refusals. |
+| `lorebay.db.pool.connections` | ObservableGauge (`{connection}`) | `lorebay-database`, `backend`, `pool`, `state` | Active and idle pool connections (`state`: `active` or `idle`), including file-backed SQLite's `durable` pool. |
 | `lorebay.storage.purge.overdue` | Counter | `lorebay-storage`, `class` | Overdue purge target (also logs error `purge target overdue` with `class`, `purge_id`, `overdue_seconds`). |
 | `lorebay.storage.operation.duration` | Histogram (`s`) | `lorebay-storage`, `backend`, `operation` | Blob store call duration (`read` covers opening the stream), with explicit HTTP second-based buckets (`backend` is `local` or `s3`). |
 | `lorebay.storage.operation.errors` | Counter | `lorebay-storage`, `backend`, `operation`, `error_kind` | Blob store errors, excluding `NotFound`, `AlreadyExists`, and `Conflict`. |
@@ -141,8 +147,10 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.renderer.duration` | Histogram (`s`) | `lorebay-renderer`, `preview_kind`, `rendition_kind`, `outcome` | Sidecar render duration through stream end, with explicit long-running second-based buckets. |
 | `lorebay.renderer.sandboxes.active` | UpDownCounter | `lorebay-renderer` | Currently active sandbox containers until removal completes. |
 | `lorebay.renderer.orphans_removed` | Counter | `lorebay-renderer` | Orphaned sandbox containers removed by the sweeper. |
-| `notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, priority and standard queues | Age of oldest due pending notification delivery. |
-| `notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
+| `lorebay.notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Age of oldest due pending notification delivery. |
+| `lorebay.notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
+| `lorebay.notifications.provider.duration` | Histogram (`s`) | `lorebay-notifications`, `class`, `outcome` | Outbound email provider send duration (`outcome`: `sent`, `retry`, or `failed`), with explicit HTTP second-based buckets. |
+| `lorebay.notifications.pending` | Gauge (`{delivery}`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Due pending notification deliveries per lane. |
 
 ## Background jobs
 
