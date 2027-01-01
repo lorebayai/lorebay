@@ -1,5 +1,6 @@
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, within } from "storybook/test";
 import { useRef, useState } from "react";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import {
@@ -66,10 +67,9 @@ function castMember(id: string, impact: Member["impact"]) {
 
 const jordan = castMember("jordan", {
   agents: [],
-  passes: "Nothing waits on Jordan",
+  passes: "",
 });
 const miles = castMember("miles", {
-  possessive: "His",
   agents: [
     agent(
       "harbor",
@@ -81,7 +81,6 @@ const miles = castMember("miles", {
 });
 
 const priya = castMember("priya", {
-  possessive: "Her",
   agents: [agent("quill", "off Crew pricing page · 2 requests withdrawn")],
   passes: "2 goals and 1 request, to each space's owner",
 });
@@ -89,7 +88,6 @@ const priya = castMember("priya", {
 const demo: Member[] = [
   jordan,
   castMember("alex", {
-    possessive: "His",
     agents: [
       agent(
         "scout",
@@ -100,7 +98,6 @@ const demo: Member[] = [
   }),
   castMember("dana", { agents: [], passes: "" }),
   castMember("elena", {
-    possessive: "Her",
     agents: [agent("lark", "1 request withdrawn")],
     passes: "2 goals and 1 request, to each space's owner",
   }),
@@ -123,7 +120,6 @@ const { long, short, nonLatin, agent: worstAgent } = world.worstCase;
 const worst: Member[] = [
   jordan,
   rosterMember(long, long.agents, {
-    possessive: "Her",
     agents: [
       {
         name: worstAgent.name,
@@ -131,16 +127,16 @@ const worst: Member[] = [
         stops: "no open work",
       },
     ],
-    passes: "Nothing waits on Aleksandra",
+    passes: "",
   }),
   rosterMember(short, short.agents, {
     agents: [],
-    passes: "Nothing waits on Al",
+    passes: "",
   }),
   rosterMember(nonLatin, nonLatin.agents, {
     agents: [agent("harbor", "no open work")],
     moreAgents: nonLatin.agents - 1,
-    passes: "Nothing waits on 王小明",
+    passes: "",
   }),
   miles,
 ];
@@ -382,6 +378,18 @@ export const RemoveAMember: Story = {
         name: /Remove from \u2068Rowanfield\u2069/u,
       }),
     );
+  },
+};
+export const RemoveAMemberOpened: Story = {
+  play: async (context) => {
+    await RemoveAMember.play?.(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await context.userEvent.click(
+      await page.findByRole("button", { name: "See what changes" }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Passes on" }),
+    ).toBeVisible();
   },
 };
 export const RemoveWithNoWork: Story = {

@@ -177,12 +177,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.open(org.slug, space.slug);
     await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
-    await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal it worked on",
-      "Free for others",
-      `${goal.key} ${goal.title}`,
-      ownerMember.name,
-    ]);
+    await members.expectViewerDialog(targetMember.name, "Planner", goal.title);
     await owner.page
       .getByRole("alertdialog")
       .getByRole("button", {
@@ -205,12 +200,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.expectViewerDialog(
       targetMember.name,
       "Planner",
-      [
-        "1 goal it worked on",
-        "Free for others",
-        `${goal.key} ${goal.title}`,
-        ownerMember.name,
-      ],
+      goal.title,
       true,
     );
     await members.confirmViewer(targetMember.name);

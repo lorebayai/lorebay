@@ -1,6 +1,9 @@
+import { usePhonePreference } from "@lorebay/ui/popover";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { MembersStory } from "../../../../sample/members-story";
+import { removalStoryFixture } from "../../../../sample/space-members";
+import { RemoveSomeoneView } from "./remove-someone-view";
 
 const meta = {
   title: "Spaces/Spaces/Remove someone",
@@ -99,3 +102,132 @@ export const MemberDetails: Story = {
 };
 
 export const Roster: Story = { name: "Members", args: { state: "default" } };
+
+const openChanges: NonNullable<Story["play"]> = async ({
+  canvasElement,
+  userEvent,
+}) => {
+  const dialog = within(canvasElement.ownerDocument.body).getByRole(
+    "alertdialog",
+  );
+  await userEvent.click(
+    await dialog.findByRole("button", { name: "See what changes" }),
+  );
+  await expect(
+    await dialog.findByRole("heading", { name: "Stops" }),
+  ).toBeVisible();
+};
+
+function RemovalExample({
+  state,
+}: {
+  state: "small" | "large" | "pending" | "error" | "refusal";
+}) {
+  const phone = usePhonePreference() === true;
+  const fixture = removalStoryFixture(state === "large");
+  const { person, data } = fixture;
+  return (
+    <RemoveSomeoneView
+      {...fixture}
+      phone={phone}
+      change={{
+        kind:
+          state === "pending" || state === "error" || state === "refusal"
+            ? "leave"
+            : "remove",
+        id: person.id,
+      }}
+      data={{
+        ...data,
+        refusal:
+          state === "refusal" ? "Make someone else Owner first." : undefined,
+      }}
+      presence={{ open: true, onOpenChangeComplete: () => {} }}
+      onClose={() => {}}
+      onConfirm={() => {}}
+      previewPending={state === "pending"}
+      previewError={
+        state === "error" ? "Couldn’t check where work goes." : undefined
+      }
+      onRetryPreview={() => {}}
+      onRestorePreview={() => {}}
+    />
+  );
+}
+
+export const Closed: Story = {
+  ...RemoveWork,
+  name: "Closed",
+};
+
+export const Opened: Story = {
+  ...RemoveWork,
+  name: "Opened",
+  play: openChanges,
+};
+
+export const Small: Story = {
+  render: () => <RemovalExample state="small" />,
+  play: openChanges,
+};
+
+async function expectInViewport(button: HTMLElement) {
+  await waitFor(async () => {
+    const { top, bottom } = button.getBoundingClientRect();
+    await expect(top).toBeGreaterThanOrEqual(0);
+    await expect(bottom).toBeLessThanOrEqual(
+      button.ownerDocument.documentElement.clientHeight,
+    );
+  });
+}
+
+export const Large: Story = {
+  tags: ["rtl"],
+  render: () => <RemovalExample state="large" />,
+  play: async (context) => {
+    await openChanges(context);
+    const dialog = within(context.canvasElement.ownerDocument.body).getByRole(
+      "alertdialog",
+    );
+    await expect(dialog.getByRole("button", { name: "6 more" })).toBeVisible();
+    await expectInViewport(dialog.getByRole("button", { name: "Cancel" }));
+    await expectInViewport(
+      dialog.getByRole("button", { name: "Remove", exact: true }),
+    );
+  },
+};
+
+export const LargePhone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <RemovalExample state="large" />,
+  play: async (context) => {
+    const dialog = within(context.canvasElement.ownerDocument.body).getByRole(
+      "alertdialog",
+    );
+    await expectInViewport(
+      await dialog.findByRole("button", { name: "Cancel" }),
+    );
+    await expectInViewport(
+      dialog.getByRole("button", { name: "Remove", exact: true }),
+    );
+    await openChanges(context);
+    await expectInViewport(dialog.getByRole("button", { name: "Back" }));
+  },
+};
+
+export const ViewerOpened: Story = {
+  args: { state: "viewer" },
+  play: openChanges,
+};
+
+export const LastOwner: Story = {
+  render: () => <RemovalExample state="refusal" />,
+};
+
+export const PreviewPending: Story = {
+  render: () => <RemovalExample state="pending" />,
+};
+
+export const PreviewError: Story = {
+  render: () => <RemovalExample state="error" />,
+};

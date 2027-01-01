@@ -1,21 +1,14 @@
-.agentFact {
+.agentFact,
+.recipientValue {
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
   min-inline-size: 0;
-}
-
-.recipientTrigger {
   max-inline-size: 100%;
+  vertical-align: middle;
 }
 
-.serverLines {
-  display: grid;
-  gap: var(--space-2xs);
-  color: var(--color-on-surface);
-  font: var(--confirm-dialog-summary-typography);
-}
-
-.serverLines p {
-  margin: 0;
+.recipientValue > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

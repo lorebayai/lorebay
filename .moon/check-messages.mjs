@@ -23,6 +23,10 @@ const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
   [/^shell\/change-summary-facts\./, "changeSummary"],
+  [
+    /^views\/spaces\/spaces\/remove-someone\/remove-someone-view\./,
+    ["spaceManage", "changeSummary"],
+  ],
   [/^views\/people\/members\/member-effects\./, ["people", "changeSummary"]],
   [
     /^views\/account\/accounts\/profile\/profile-delete-dialog\./,

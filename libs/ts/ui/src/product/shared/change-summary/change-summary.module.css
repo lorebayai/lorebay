@@ -88,6 +88,11 @@
   justify-self: end;
 }
 
+.handoffNote {
+  margin-block-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+}
+
 .mark {
   display: grid;
   place-items: center;

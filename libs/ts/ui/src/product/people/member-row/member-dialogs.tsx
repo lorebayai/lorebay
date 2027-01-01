@@ -8,7 +8,7 @@ import {
   PhoneSheetAction,
   PhoneSheetContent,
 } from "../../../patterns/phone-sheet";
-import { AgentMark } from "../../shared/agent-mark";
+import { ChangeSummary } from "../../shared/change-summary";
 import {
   RolePickerRadios,
   roleLabel,
@@ -44,23 +44,35 @@ export function RemovalDialog({
   const organization = `\u2068${person.organization}\u2069`;
   const { impact } = member;
   const leaving = kind === "leave";
+  const [single] = impact.agents;
+  const moreAgents = impact.moreAgents ?? 0;
+  const hasEffects = Boolean(
+    impact.agents.length || moreAgents > 0 || impact.passes,
+  );
+  const stays = leaving
+    ? t("ui.people.memberDialogs.leaveStays")
+    : t("ui.people.memberDialogs.removeStays");
   const access = leaving
     ? t("ui.people.memberDialogs.leaveAccess")
-    : t("ui.people.memberDialogs.removeAccess", {
-        name: first,
-        possessive: impact.possessive ?? t("ui.people.memberDialogs.their"),
-      });
-  const moreAgents = impact.moreAgents ?? 0;
-  const hasEffects = !!(
-    impact.agents.length ||
-    moreAgents > 0 ||
-    impact.passes
-  );
+    : t("ui.people.memberDialogs.removeAccess", { name: first });
+  const counts =
+    impact.agents.length > 1
+      ? impact.agents.map(({ name, stops }) =>
+          t("ui.people.memberDialogs.agentStop", { name: `⁨${name}⁩`, stops }),
+        )
+      : [];
+  if (moreAgents > 0) {
+    counts.push(
+      impact.agents.length
+        ? t("ui.people.memberDialogs.moreAgents", { count: moreAgents })
+        : t("ui.people.memberDialogs.agentsCount", { count: moreAgents }),
+    );
+  }
 
   return (
     <ConfirmDialog
       open={open}
-      presentation="dialog"
+      presentation="auto"
       tone="danger"
       title={
         leaving
@@ -85,53 +97,35 @@ export function RemovalDialog({
         if (!next) onClosed();
       }}
       onConfirm={onConfirm}
-      description={hasEffects ? undefined : access}
-      consequences={
-        hasEffects && (
-          <dl className={styles.consequences}>
-            <div>
-              <dt>{t("ui.people.memberDialogs.now")}</dt>
-              <dd>{access}</dd>
-            </div>
-            <div>
-              <dt>{t("ui.people.memberDialogs.stops")}</dt>
-              <dd>
-                {impact.agents.length ? (
-                  <ul className={styles.stops}>
-                    {impact.agents.map(({ name, harness, tone, stops }) => (
-                      <li key={name}>
-                        <AgentMark
-                          name={name}
-                          harness={harness}
-                          tone={tone}
-                          nested
-                        />{" "}
-                        <span className={styles.stopSummary}>{stops}</span>
-                      </li>
-                    ))}
-                    {moreAgents > 0 && (
-                      <li>
-                        {t("ui.people.memberDialogs.moreAgents", {
-                          count: moreAgents,
-                        })}
-                      </li>
-                    )}
-                  </ul>
-                ) : moreAgents > 0 ? (
-                  t("ui.people.memberDialogs.agentsCount", {
-                    count: moreAgents,
-                  })
-                ) : (
-                  t("ui.people.memberDialogs.noAgents")
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("ui.people.memberDialogs.passes")}</dt>
-              <dd>{impact.passes}</dd>
-            </div>
-          </dl>
+      description={
+        hasEffects ? (
+          access
+        ) : (
+          <>
+            {access} {stays}
+          </>
         )
+      }
+      changes={
+        hasEffects ? (
+          <ChangeSummary
+            passesOn={impact.passes ? { summary: impact.passes } : undefined}
+            stops={{
+              agents: impact.agents.map(({ name, harness, tone }, index) => ({
+                id: `${String(index)}:${name}`,
+                name,
+                harness,
+                tone,
+              })),
+              agentWork:
+                impact.agents.length === 1 && single?.stops
+                  ? [single.stops]
+                  : undefined,
+              counts,
+            }}
+            stays={stays}
+          />
+        ) : undefined
       }
     />
   );
