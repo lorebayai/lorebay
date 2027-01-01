@@ -412,20 +412,30 @@ async fn apply_goal_not_yet_copies(
     record: &OperatorRecord,
     text: &str,
 ) -> Result<()> {
-    let pursuit_ids: Vec<Uuid> = pursuit::Entity::find()
+    let pursuits: Vec<(Uuid, Uuid)> = pursuit::Entity::find()
         .select_only()
         .column(pursuit::Column::Id)
+        .column(pursuit::Column::AgentId)
         .filter(pursuit::Column::TenantId.eq(record.tenant_id))
         .filter(pursuit::Column::GoalId.eq(record.db_id))
         .into_tuple()
         .all(tx)
         .await?;
-    if pursuit_ids.is_empty() {
+    if pursuits.is_empty() {
         return Ok(());
     }
+    let mut pursuit_ids = Vec::with_capacity(pursuits.len());
+    let mut agent_ids = Vec::with_capacity(pursuits.len());
+    for (id, agent_id) in pursuits {
+        pursuit_ids.push(id);
+        agent_ids.push(agent_id);
+    }
+    agent_ids.sort_unstable();
+    agent_ids.dedup();
     agent_arrival::Entity::update_many()
         .col_expr(agent_arrival::Column::NotYetReason, Expr::value(text))
         .filter(agent_arrival::Column::TenantId.eq(record.tenant_id))
+        .filter(agent_arrival::Column::AgentId.is_in(agent_ids))
         .filter(agent_arrival::Column::Kind.eq("goal_not_yet"))
         .filter(agent_arrival::Column::SourceId.is_in(pursuit_ids))
         .filter(agent_arrival::Column::NotYetReason.is_not_null())
