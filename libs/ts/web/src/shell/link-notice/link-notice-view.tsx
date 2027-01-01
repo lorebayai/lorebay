@@ -118,6 +118,11 @@ function AgentSentence({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [refusals, setRefusals] = useState(0);
   const recordNotice = kind === "space" || kind === "task";
+  const actionSize = recordNotice
+    ? "md"
+    : frame === "standalone"
+      ? "lg"
+      : "page-action";
   const selectedRefusal = useRef(0);
   const prompt = t("web.shell.linkNotice.show", {
     address: address.replace(/^https?:\/\//u, ""),
@@ -146,13 +151,7 @@ function AgentSentence({
     <>
       <Button
         variant="primary"
-        size={
-          recordNotice
-            ? undefined
-            : frame === "standalone"
-              ? "lg"
-              : "page-action"
-        }
+        size={actionSize}
         leadingIcon={state === "copied" ? Check : Copy}
         data-copy-state={state}
         onClick={() => {
@@ -167,13 +166,7 @@ function AgentSentence({
         <Button
           className={recordNotice ? undefined : styles.action}
           variant={recordNotice ? "secondary" : "ghost"}
-          size={
-            recordNotice
-              ? undefined
-              : frame === "standalone"
-                ? "lg"
-                : "page-action"
-          }
+          size={actionSize}
           render={<a href={back.href} />}
         >
           {back.label ?? t("web.shell.linkNotice.goBack")}
@@ -322,7 +315,7 @@ export function LinkNoticeView({
       back={back}
       frame={frame}
       recordKey={recordKey}
-      metadata={attached || recordNotice ? undefined : metadata}
+      metadata={attached ? undefined : metadata}
       kindIcon={kindIcon}
     />
   ) : (
@@ -380,11 +373,7 @@ export function LinkNoticeView({
           )
         }
         title={<h1>{title}</h1>}
-        description={
-          attached || !showsAgentPrompt || recordNotice
-            ? metadataLine
-            : undefined
-        }
+        description={attached || !showsAgentPrompt ? metadataLine : undefined}
         primaryAction={recordNotice ? undefined : action}
         actionLayout="stack"
       >
@@ -409,7 +398,7 @@ export function LinkNoticeView({
           placement="inline"
           headingLevel={2}
           title={title}
-          description={metadataLine}
+          description={attached || !showsAgentPrompt ? metadataLine : status}
         >
           {body}
         </EmptyState>
