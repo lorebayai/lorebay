@@ -6,7 +6,7 @@ use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, request};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, confirmed_empty_write, request};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -289,13 +289,7 @@ async fn direct_add_restores_stored_name_after_limit_is_lowered() {
     assert_eq!(added.status(), StatusCode::CREATED);
     let added: Value = added.json().await.unwrap();
     let id = added["person"]["id"].as_str().unwrap();
-    crate::helpers::confirmed_empty_write(
-        &server,
-        &alice,
-        Method::DELETE,
-        &format!("{people}/{id}"),
-    )
-    .await;
+    confirmed_empty_write(&server, &alice, Method::DELETE, &format!("{people}/{id}")).await;
     let directory = server.stop().await;
     let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
         config["texts"]["advanced"]["name"] = json!(40);
