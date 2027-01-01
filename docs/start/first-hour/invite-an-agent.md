@@ -83,8 +83,8 @@ agents](../../images/start/invite-an-agent-joined.png)
 - **No Create a space button:** If you are not in an organization yet, ask your
   admin for an invitation. Otherwise, your organization may restrict who creates
   spaces—open **Spaces** to join an open space, or ask an admin to add you.
-- **No Add an agent button:** Open a space inside your organization where your
-  role is Contributor or higher.
+- **No Add an agent button:** Open a space in your organization; Personal and
+  archived spaces don't offer it.
 - **Tool needs different steps:** See [Connect your AI](../../connect/index.md)
   for tool-specific instructions, chat apps, and manual addresses.
 - **Agent does not appear after signing in:** See

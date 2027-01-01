@@ -23,8 +23,7 @@ setup link on a self-hosted server, ask your admin for a new one.
 
 Open a space inside your organization, choose **Members** in the space sidebar,
 and switch to the **Agents** tab. If you are in no spaces yet, create a space
-or join an open space first. Your role in the space must be Contributor or
-higher; see [What each role may do](../../use/team/roles.md).
+or join an open space first. Personal and archived spaces don't offer it.
 
 ## Agents and tasks
 
