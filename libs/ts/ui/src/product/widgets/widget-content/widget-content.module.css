@@ -249,12 +249,8 @@ button.nextDeadline:focus-visible {
 }
 
 .resultCover {
-  --paper: var(--color-surface-raised);
-  --drawing: color-mix(
-    in oklab,
-    var(--color-on-surface-muted) 34%,
-    var(--paper)
-  );
+  --paper: var(--color-paper);
+  --drawing: color-mix(in oklab, var(--color-on-paper-muted) 34%, var(--paper));
   --warm: var(--color-surface-tray);
   --accent: var(--color-primary);
   --wash: var(--color-primary-subtle);
@@ -272,16 +268,13 @@ button.nextDeadline:focus-visible {
   background: var(--warm);
 }
 
-.resultCover[data-has-preview] > * {
+.resultPreview {
+  display: block;
   inline-size: 100%;
-  block-size: 100%;
-}
-
-.resultCover[data-has-preview]:has(
-    > [data-variant]:not([data-variant="cover"])
-  ) {
-  border: 0;
-  background: transparent;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  --thumbnail-radius: var(--radius-md);
 }
 
 .coverPage {

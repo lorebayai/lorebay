@@ -11,6 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
 use http_body::{Body as HttpBody, Frame, SizeHint};
 use ipnet::IpNet;
+use opentelemetry::metrics::Counter;
+use opentelemetry::{KeyValue, global};
 use tokio::time::Instant;
 use typed_builder::TypedBuilder;
 
@@ -72,12 +74,7 @@ pub fn admit_requests(
     ipv6: u8,
 ) -> Router {
     router.layer(from_fn_with_state(
-        Admission::builder()
-            .count(count)
-            .kind(kind)
-            .trusted(trusted)
-            .ipv6(ipv6)
-            .build(),
+        Admission::new(count, kind, trusted, ipv6),
         admit,
     ))
 }
@@ -91,12 +88,7 @@ pub fn count_open_answers(
     ipv6: u8,
 ) -> Router {
     router.layer(from_fn_with_state(
-        Admission::builder()
-            .count(count)
-            .kind(kind)
-            .trusted(trusted)
-            .ipv6(ipv6)
-            .build(),
+        Admission::new(count, kind, trusted, ipv6),
         count_answer,
     ))
 }
@@ -114,9 +106,24 @@ struct Admission {
     kind: ListenerKind,
     trusted: Arc<[IpNet]>,
     ipv6: u8,
+    rejected: Counter<u64>,
 }
 
 impl Admission {
+    fn new(count: AdmissionCount, kind: ListenerKind, trusted: Arc<[IpNet]>, ipv6: u8) -> Self {
+        let rejected = global::meter("lorebay-http")
+            .u64_counter("lorebay.http.admission.rejected")
+            .with_unit("{request}")
+            .build();
+        Self::builder()
+            .count(count)
+            .kind(kind)
+            .trusted(trusted)
+            .ipv6(ipv6)
+            .rejected(rejected)
+            .build()
+    }
+
     fn take(&self, request: &Request) -> Option<Place> {
         let client = resolve_client(request, self.kind, &self.trusted)
             .filter(|(_, shared)| !shared)
@@ -151,7 +158,7 @@ impl Drop for Place {
 
 async fn admit(State(state): State<Admission>, request: Request, next: Next) -> Response {
     let Some(_place) = state.take(&request) else {
-        return busy(&request);
+        return busy(&request, &state);
     };
     next.run(request).await
 }
@@ -162,10 +169,10 @@ async fn count_answer(State(state): State<Admission>, request: Request, next: Ne
         .get::<ConnectionMode>()
         .is_some_and(|mode| *mode == ConnectionMode::HealthOnly)
     {
-        return busy(&request);
+        return busy(&request, &state);
     }
     let Some(place) = state.take(&request) else {
-        return busy(&request);
+        return busy(&request, &state);
     };
     let response = next.run(request).await;
     let (parts, inner) = response.into_parts();
@@ -178,7 +185,14 @@ async fn count_answer(State(state): State<Admission>, request: Request, next: Ne
     )
 }
 
-fn busy(request: &Request) -> Response {
+fn busy(request: &Request, state: &Admission) -> Response {
+    state.rejected.add(
+        1,
+        &[
+            KeyValue::new("listener", state.kind.label()),
+            KeyValue::new("key", state.count.key),
+        ],
+    );
     let response = ProblemResponse::from(server_timeout()).into_response();
     if request.body().is_end_stream() {
         response

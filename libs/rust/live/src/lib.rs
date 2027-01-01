@@ -26,6 +26,7 @@ mod hints;
 mod hub;
 mod in_process;
 mod messages;
+mod metrics;
 mod migration;
 mod outbox;
 #[cfg(any(feature = "postgres", test))]

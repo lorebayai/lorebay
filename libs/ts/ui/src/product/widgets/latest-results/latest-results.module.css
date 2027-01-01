@@ -96,6 +96,14 @@
   grid-column: -2 / -1;
 }
 
+.frame[data-pair] .shelf {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row;
+  overflow: visible;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
 .shelf > li {
   scroll-snap-align: start;
 }
@@ -144,6 +152,54 @@
 .previewWell > .preview {
   block-size: 100%;
   --thumbnail-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.shelf[data-plain] {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-columns: auto;
+  overflow: visible;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.result[data-compact] .previewWell {
+  block-size: auto;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.result[data-compact] .previewWell > .preview {
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 16 / 10;
+  --thumbnail-radius: var(--radius-md);
+}
+
+.plainReview {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.plainReview::before {
+  content: "";
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-muted);
+}
+
+.plainReview[data-review="to-review"]::before {
+  background: var(--color-primary);
+}
+
+.plainReview[data-review="returned"]::before {
+  background: var(--color-dot-warning);
 }
 
 @media (hover: hover) and (pointer: fine) {

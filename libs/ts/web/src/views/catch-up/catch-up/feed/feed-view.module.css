@@ -56,16 +56,12 @@
   gap: var(--space-xs);
 }
 
-.caughtWithEarlier {
-  margin-block-end: var(--space-md);
-  border-block-end: var(--space-border) solid var(--color-outline);
-}
-
-.stream[data-earlier-adjacent] {
-  --empty-state-padding-block-end: 0px;
-  --load-more-padding-block-start: 0px;
-
-  gap: calc(var(--empty-state-gap-size) + var(--space-xs));
+.caughtUp {
+  margin: 0;
+  padding-block: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
 .retryRow {

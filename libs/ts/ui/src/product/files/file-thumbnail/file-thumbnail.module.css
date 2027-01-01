@@ -30,7 +30,14 @@
 .thumbnail[data-variant="code"],
 .thumbnail[data-variant="sheet"],
 .thumbnail[data-variant="svg"] {
-  --thumbnail-fill: var(--color-surface-raised);
+  --thumbnail-fill: var(--color-paper);
+  --color-surface-raised: var(--color-paper);
+  --color-surface-sunken: var(--color-paper-sunken);
+  --color-outline: var(--color-paper-outline);
+  --color-outline-subtle: var(--color-paper-outline-subtle);
+  --color-on-surface: var(--color-on-paper);
+  --color-on-surface-muted: var(--color-on-paper-muted);
+  color: var(--color-on-paper);
 }
 .thumbnail[data-variant="video"] {
   --thumbnail-fill: light-dark(
@@ -94,6 +101,11 @@
 }
 
 .page {
+  --color-surface-raised: var(--color-paper);
+  --color-outline: var(--color-paper-outline);
+  --color-outline-subtle: var(--color-paper-outline-subtle);
+  --color-on-surface: var(--color-on-paper);
+  --color-on-surface-muted: var(--color-on-paper-muted);
   position: absolute;
   z-index: 1;
   left: 19cqw;
@@ -105,7 +117,8 @@
   gap: 1.9cqw;
   padding: 5.5cqw 6cqw;
   border-radius: 1.2cqw;
-  background: var(--color-surface-raised);
+  background: var(--color-paper);
+  color: var(--color-on-paper);
   box-shadow: var(--shadow-sheet);
   font-size: 3.2cqw;
   line-height: 1.25;
@@ -187,11 +200,6 @@
   font-weight: 600;
   font-size: 5.6cqw;
   line-height: 1.2;
-}
-.hash {
-  color: var(--color-on-surface-muted);
-  font-family: var(--font-ibm-plex-mono);
-  font-weight: 500;
 }
 .paragraph {
   color: var(--color-on-surface-muted);
@@ -544,7 +552,6 @@
   .gridHeader > .text {
     background: var(--color-on-surface-subtle);
   }
-  .hash,
   .lineNumber,
   .highlight {
     color: transparent;

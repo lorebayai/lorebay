@@ -8,18 +8,18 @@ import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import {
-  Activity,
+  Bot,
   Coins,
   Flag,
-  Folder,
-  Hand,
   History,
   Hourglass,
+  Image,
   Newspaper,
   Pin,
   Tag,
   Target,
   Undo2,
+  Users,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -133,6 +133,7 @@ export type OverviewClientProps = {
   /** The reader's person in this namespace. */
   viewer: { id: string; name: string };
   layout: SpaceLayoutAnswer;
+  initialAddedToHome?: readonly string[];
   headline?: string;
   /** The reader's calendar day, as YYYY-MM-DD. */
   today: string;
@@ -331,7 +332,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const [panel, setPanel] = useState<Panel>();
   const [receipt, setReceipt] = useState<string>();
   const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
-    () => new Set(),
+    () => new Set(props.initialAddedToHome),
   );
   const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -643,14 +644,14 @@ export function OverviewClient(props: OverviewClientProps) {
     }),
     waiting: widget(["waiting"], {
       title: t("web.spaceOverview.client.waitingOnPeople"),
-      icon: Hand,
+      icon: Users,
       content: waitingBody(t, waiting, viewer),
       empty: !waiting.length,
       panel: "waiting",
     }),
     agents: widget(["tasks", "members"], {
       title: t("web.spaceOverview.client.atWorkNow"),
-      icon: Activity,
+      icon: Bot,
       content: {
         type: "agents",
         data: {
@@ -664,7 +665,7 @@ export function OverviewClient(props: OverviewClientProps) {
     results: {
       ...widget(["results"], {
         title: t("web.spaceOverview.client.latestResults"),
-        icon: Folder,
+        icon: Image,
         content: {
           type: "results",
           data: {
@@ -710,6 +711,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "latest_results",
         t("web.spaceOverview.client.latestResults"),
       ),
+      addedToHome: addedToHome.has("latest_results"),
+      addingToHome: addingToHome.has("latest_results"),
     },
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
@@ -767,6 +770,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "since_you_looked",
         t("web.spaceOverview.client.sinceYouLooked"),
       ),
+      addedToHome: addedToHome.has("since_you_looked"),
+      addingToHome: addingToHome.has("since_you_looked"),
     },
     feed: {
       ...widget(["feed"], {
@@ -782,6 +787,8 @@ export function OverviewClient(props: OverviewClientProps) {
         empty: !feed.length,
       }),
       addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
+      addedToHome: addedToHome.has("feed"),
+      addingToHome: addingToHome.has("feed"),
     },
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),
