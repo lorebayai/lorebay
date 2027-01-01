@@ -5,6 +5,7 @@ import { requiredFixture } from "../../../../sample/required-fixture";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
   sampleGoalStepUp,
+  sampleGoalLink,
   sampleRevisedGoalStepUp,
   goalStepUpReceipt,
 } from "../../../../sample/goal-step-up";
@@ -200,4 +201,85 @@ export const Withdrawn: Story = {
       canNotYet: false,
     },
   },
+};
+
+export const GoalLink: Story = {
+  name: "Goal link",
+  args: { model: sampleGoalLink() },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(
+      canvas.getByRole("button", { name: "Hide details" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getAllByText(/one planned task|1 planned task/u),
+    ).toHaveLength(1);
+  },
+};
+export const GoalLinkPhone: Story = {
+  name: "Goal link on a phone",
+  args: { model: sampleGoalLink(), phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    const checks = canvas.getByRole("button", { name: "6 of 6 checks passed" });
+    await expect(checks).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(checks);
+    await expect(
+      canvas.getByText("Print contract is signed", { exact: true }).first(),
+    ).toBeVisible();
+  },
+};
+export const GoalLinkManyChecks: Story = {
+  name: "Goal link with many checks",
+  args: { model: sampleGoalLink({ count: 11 }) },
+};
+export const GoalLinkOneCheck: Story = {
+  name: "Goal link with one check",
+  args: { model: sampleGoalLink({ count: 1 }) },
+};
+export const GoalLinkClaimed: Story = {
+  name: "Goal link claimed checks",
+  args: { model: sampleGoalLink({ claimed: 2 }) },
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Yes, ready" }));
+    await expect(
+      canvas.getByRole("heading", { name: "The launch page is ready" }),
+    ).toHaveFocus();
+    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
+    await expect(
+      canvas.getByRole("heading", { name: "Print contract is signed" }),
+    ).toHaveFocus();
+  },
+};
+export const GoalLinkPassword: Story = {
+  name: "Goal link password",
+  args: { model: sampleGoalLink(), ...password },
+};
+export const GoalLinkWrongPassword: Story = {
+  name: "Goal link wrong password",
+  args: { ...WrongPassword.args, model: sampleGoalLink() },
+};
+export const GoalLinkNotYet: Story = {
+  name: "Goal link Not yet",
+  args: {
+    model: sampleGoalLink(),
+    card: { ...initialCardState, mode: "declining" },
+  },
+};
+export const GoalLinkConfirmed: Story = {
+  name: "Goal link confirmed receipt",
+  args: { model: sampleGoalLink({ receipt: "confirmed" }) },
+};
+export const GoalLinkNotYetReceipt: Story = {
+  name: "Goal link Not yet receipt",
+  args: { model: sampleGoalLink({ receipt: "notYet" }) },
+};
+export const GoalLinkRevised: Story = {
+  name: "Goal link revised checks",
+  args: { ...RevisedChecks.args, model: sampleGoalLink({ claimed: 1 }) },
+};
+export const GoalLinkLongNames: Story = {
+  name: "Goal link long names",
+  args: { model: sampleGoalLink({ long: true }) },
 };

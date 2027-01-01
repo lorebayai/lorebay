@@ -1,6 +1,7 @@
 import { stepUpRecords } from "./people-step-up";
 import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
+import { quotedWords } from "./goal-words";
 import { requiredFixture } from "./required-fixture";
 import { world } from "@lorebay/ui/story-data";
 import {
@@ -405,5 +406,116 @@ export function goalDecisionReceipt(
       relay: null,
       not_me: null,
     },
+  };
+}
+
+const goalLinkChecks = [
+  "Print contract is signed",
+  "The launch page is ready",
+  "Launch mail is written",
+  "212 of 200 people signed up",
+  "FAQ is public",
+  "Press note is out",
+  "Support pages are linked",
+  "The help desk is open",
+  "The team reviewed translations",
+  "Refund cases are reconciled",
+  "The welcome guide is ready",
+];
+const goalLinkProof = requiredFixture(
+  world.files.find(({ id }) => id === "crew-launch-preview"),
+  "launch preview",
+);
+const goalLinkVerifier = requiredFixture(
+  world.people.find(({ id }) => id === "miles"),
+  "Miles",
+);
+const goalLinkReviewer = requiredFixture(
+  world.people.find(({ id }) => id === "jordan"),
+  "Jordan",
+);
+
+export function sampleGoalLink(
+  options: {
+    count?: number;
+    claimed?: number;
+    long?: boolean;
+    receipt?: "confirmed" | "notYet";
+  } = {},
+): GoalStepUpModel {
+  const checks = goalLinkChecks
+    .slice(0, options.count ?? 6)
+    .map((words, index) => ({
+      key: `C-${String(index + 1)}`,
+      wording: quotedWords(
+        options.long && index === 0 ? world.worstCase.spaceName : words,
+        world.me.name,
+      ),
+      state:
+        index < (options.claimed ?? 0)
+          ? ("claimed_pass" as const)
+          : ("passed" as const),
+      state_line:
+        index < (options.claimed ?? 0)
+          ? stepUpRecords.claimed.asker.name
+          : goalLinkVerifier.name,
+      source: stepUpRecords.claimed.asker.name,
+      evidence: [
+        {
+          label: goalLinkProof.name,
+          url: sampleGoalStepUp.target.href ?? null,
+          attached: null,
+        },
+      ],
+    }));
+  const credits = Object.fromEntries(
+    checks.map(({ key }, index) => [
+      key,
+      index < 5
+        ? { kind: "person" as const, ...goalLinkVerifier }
+        : index < 8
+          ? { kind: "person" as const, ...goalLinkReviewer }
+          : index < 10
+            ? { kind: "you" as const }
+            : {
+                kind: "proof" as const,
+                id: goalLinkProof.id,
+                name: goalLinkProof.name,
+              },
+    ]),
+  );
+  const receipt = options.receipt;
+  return {
+    ...sampleGoalStepUp,
+    requestId: undefined,
+    requestKey: null,
+    target: {
+      ...sampleGoalStepUp.target,
+      title: options.long ? world.worstCase.spaceName : "Launch Crew",
+    },
+    asker: options.long
+      ? { ...sampleGoalStepUp.asker, name: world.worstCase.longNonLatinName }
+      : sampleGoalStepUp.asker,
+    goalLink: {
+      credits,
+      fileEvidence: {},
+      receipt: receipt ? { kind: receipt } : undefined,
+    },
+    preview: receipt
+      ? undefined
+      : {
+          revision: 2,
+          checks,
+          effects: [
+            "If you confirm, 1 planned task is canceled.",
+            `${stepUpRecords.claimed.asker.name} stops leading this goal.`,
+          ],
+          effect_kinds: ["cancel", "other"],
+          spend: request.subject.preview.spend,
+        },
+    status: receipt ? "resolved" : "pending",
+    reason: receipt === "notYet" ? "The mail still says $39." : undefined,
+    decidedAt: receipt ? "2026-11-25T10:42:00.000Z" : null,
+    time: receipt ? "10:42 AM" : "",
   };
 }

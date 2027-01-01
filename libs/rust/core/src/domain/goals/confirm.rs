@@ -1425,6 +1425,18 @@ async fn preview(
         ("checks".to_owned(), json!(checks)),
         ("effects".to_owned(), json!(effect_words)),
         (
+            "effect_kinds".to_owned(),
+            json!(
+                effects
+                    .iter()
+                    .map(|effect| match effect.id() {
+                        Some("goal-drop-preview-cancel") => "cancel",
+                        _ => "other",
+                    })
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (
             "spend".to_owned(),
             json!(super::spend_words::preview(write, caller, goal).await?),
         ),

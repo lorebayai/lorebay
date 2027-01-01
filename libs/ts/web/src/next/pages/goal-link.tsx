@@ -1,64 +1,73 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import { call } from "../../server/caller";
+import { WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import {
+  goalLinkStepUpReleased,
+  readGoalLinkStepUp,
+  resolveGoalShortLink,
+} from "../../server/goal-link-step-up";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { requireViewer } from "../../server/session";
-import { readSpaceAddress } from "../../server/space";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
-import { withAreas } from "../messages";
+import { Messages } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+import {
+  RequestStepUpClient,
+  RequestStepUpLost,
+} from "./request-step-up-client";
+import { StandaloneNoticeClient } from "./standalone-notice-client";
 
-async function GoalLinkPage({
+export default async function GoalLinkPage({
   params,
 }: {
   params: Promise<{ token: string }>;
 }) {
   const address = await requestAddress();
   const parsed = new URL(address, host.bases.web);
+  const { token } = await params;
   const result = await guardedRead(address, async () => {
-    await requireViewer(address);
+    const viewer = await requireViewer(address);
     const [access, released] = await Promise.all([
       gate("goal_link"),
       readReleasedSurfaces(),
     ]);
-    if (access.kind === "notice" || !isReleased("goal_page", released))
+    const canDecide = goalLinkStepUpReleased(released);
+    if (
+      access.kind === "notice" ||
+      (!canDecide && !isReleased("goal_page", released))
+    )
       return { kind: "notice" } as const;
-    const { token } = await params;
-    const namespace = await pageNamespace();
-    const canJoin =
-      isReleased("namespace_page", released) ||
-      isReleased("space_pages", released);
-    const link = await call(getLink, {
-      namespace: namespace.id,
-      token,
-      expect: "g",
-      offer_join: canJoin ? true : undefined,
-    });
-    if (link.kind === "space" && link.join_offer)
-      return { kind: "notice" } as const;
-    if (link.kind !== "goal" || !link.space) notFound();
-    const space = await readSpaceAddress(
-      link.namespace.id,
-      link.space.id,
-      false,
-    );
-    const target = webAddress(
-      host.bases,
-      routePath("goal", {
-        namespace: link.namespace.slug,
-        space: space.slug,
-        key: link.key,
-      }),
-    );
-    return { kind: "goal", address: target.href } as const;
+
+    const resumed = canDecide && parsed.searchParams.has("resume");
+    const lost = { kind: "lost", viewerId: viewer.userId } as const;
+    try {
+      const link = await resolveGoalShortLink(token, released, true);
+      if (link?.kind === "join") return { kind: "notice" } as const;
+      if (!link) return resumed ? lost : notFound();
+      if (canDecide) {
+        const model = await readGoalLinkStepUp(token, link, released, resumed);
+        if (model)
+          return { kind: "stepUp", viewerId: viewer.userId, model } as const;
+        if (resumed) return lost;
+      }
+      return link.href
+        ? ({ kind: "goal", href: link.href } as const)
+        : ({ kind: "notice" } as const);
+    } catch (error) {
+      if (
+        resumed &&
+        error instanceof WebApiError &&
+        (error.status === 403 || error.status === 404)
+      )
+        return lost;
+      throw error;
+    }
   });
   if (result.kind === "failed") {
     return (
@@ -70,10 +79,51 @@ async function GoalLinkPage({
       />
     );
   }
-  if (result.value.kind === "notice") return <LinkNoticePage />;
-  redirectWithPageQuery(host.bases.web, result.value.address, address, [
-    "namespace",
-  ]);
-}
+  const page = result.value;
+  if (page.kind === "notice") return <LinkNoticePage />;
+  if (page.kind === "goal")
+    return redirectWithPageQuery(host.bases.web, page.href, address, [
+      "namespace",
+    ]);
 
-export default withAreas(["web.spaces"], GoalLinkPage);
+  parsed.searchParams.delete("resume");
+  const changeAccount = webAddress(host.bases, routePath("sign_in"));
+  changeAccount.searchParams.set("next", parsed.pathname + parsed.search);
+  return (
+    <StandaloneNoticeClient
+      webBase={host.bases.web}
+      reader={page.viewerId}
+      returnPath={address}
+      reloadOnRestore
+    >
+      <Messages
+        areas={[
+          "ui.diffView",
+          "ui.goals",
+          "web.goalStepUp",
+          "web.knowledge",
+          "web.stepUp",
+          "web.requests",
+          "web.requestStepUp",
+          "web.requestReview",
+        ]}
+      >
+        {page.kind === "lost" ? (
+          <RequestStepUpLost
+            token={token}
+            viewerId={page.viewerId}
+            targetKind="goal"
+            changeAccountHref={changeAccount.href}
+            webBase={host.bases.web}
+          />
+        ) : (
+          <RequestStepUpClient
+            initial={page.model}
+            webBase={host.bases.web}
+            viewerId={page.viewerId}
+          />
+        )}
+      </Messages>
+    </StandaloneNoticeClient>
+  );
+}

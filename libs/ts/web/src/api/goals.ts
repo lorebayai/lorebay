@@ -42,6 +42,7 @@ const goalFinding = z.object({
   sets_state: z.boolean(),
   source: z.object({
     by: person,
+    token: person.nullish(),
     vendor: z.string().nullable(),
     sponsor: person.nullable(),
   }),

@@ -22,6 +22,7 @@ import {
 import {
   initialCardState,
   isGoalStepUp,
+  stepUpCardId,
   type RuleStepUpCardState,
   type RequestStepUpModel,
   type RuleStepUpOpenChange,
@@ -57,6 +58,7 @@ import {
   attemptShown,
   inspectRuleStepUpResume,
   matchesRuleStepUpScope,
+  stepUpScopeId,
   takeRuleStepUpResumes,
   type RuleStepUpResumeEntry,
   type RuleStepUpScope,
@@ -68,7 +70,9 @@ function scopeOf(model: RequestStepUpModel): RuleStepUpScope {
     token: model.token,
     namespaceId: model.namespaceId,
     spaceId: model.spaceId,
-    requestId: model.requestId,
+    ...(model.kind === "goal" && model.requestId === undefined
+      ? { goalId: model.goal }
+      : { requestId: model.requestId }),
   };
 }
 
@@ -99,7 +103,8 @@ export function RequestStepUpClient({
   );
   const decisions = useDecisionOutcomes(model.namespaceId);
   const [decisionChange, setDecisionChange] = useState<string>();
-  const locked = decisions.locked(model.requestId);
+  const cardId = stepUpCardId(model);
+  const locked = decisions.locked(cardId);
   const modelRef = useRef<RequestStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
   const permissions = useMemo(
@@ -127,7 +132,13 @@ export function RequestStepUpClient({
     const current = modelRef.current;
     const shown =
       current.kind === "rule" ? current.changes.map((c) => c.id) : [];
-    void rereadRuleStepUpAction({ token: current.token, shown })
+    void rereadRuleStepUpAction({
+      token: current.token,
+      shown,
+      ...(current.kind === "goal" && current.goalLink
+        ? { goalLink: true }
+        : {}),
+    })
       .then((reread) => {
         if (!reread.ok) return;
         if (!reread.value) {
@@ -201,6 +212,15 @@ export function RequestStepUpClient({
           }
         : {};
     if (isGoalStepUp(next)) {
+      const previous = modelRef.current;
+      if (
+        next.kind === "goal" &&
+        next.goalLink?.receipt &&
+        next.asker.kind === "person" &&
+        previous.kind === "goal" &&
+        previous.goal === next.goal
+      )
+        next = { ...next, asker: previous.asker };
       if (
         (next.kind === "goal-change" || next.kind === "goal-proposal") &&
         next.status === "pending" &&
@@ -239,7 +259,7 @@ export function RequestStepUpClient({
       ) {
         setPasses(new Set());
       }
-      updateCard(next.requestId, () => ({
+      updateCard(stepUpCardId(next), () => ({
         ...initialCardState,
         ...pressedRefusal,
       }));
@@ -360,7 +380,7 @@ export function RequestStepUpClient({
         ? attempt.confirmKey
         : attempt.approveKey;
     const result = await decisions.run(
-      attempt.requestId,
+      stepUpScopeId(attempt),
       key,
       askOnly
         ? undefined
@@ -368,6 +388,7 @@ export function RequestStepUpClient({
             attempt.action === "confirmGoal"
               ? confirmGoalAction({
                   token: attempt.token,
+                  ...(attempt.goalId ? { goalLink: true } : {}),
                   viewerId: attempt.viewerId,
                   goal: attempt.goal,
                   revision: attempt.revision,
@@ -551,7 +572,7 @@ export function RequestStepUpClient({
     }));
 
     const idempotencyKey = newIdempotencyKey();
-    const result = await decisions.run(model.requestId, idempotencyKey, () =>
+    const result = await decisions.run(cardId, idempotencyKey, () =>
       declineRuleAction({
         token: model.token,
         proposal: change.id,
@@ -646,12 +667,12 @@ export function RequestStepUpClient({
 
   function handleGoalConfirm() {
     if (model.kind !== "goal" || !model.preview) return;
-    const card = cards[model.requestId] ?? initialCardState;
+    const card = cards[cardId] ?? initialCardState;
     if (card.pending || offline || locked) return;
     const key = newIdempotencyKey();
     takeRuleStepUpResumes(scopeOf(model));
     setSignInNotice(undefined);
-    updateCard(model.requestId, (state) => ({
+    updateCard(cardId, (state) => ({
       ...state,
       password: "",
       pending: true,
@@ -677,19 +698,20 @@ export function RequestStepUpClient({
     if (model.kind !== "goal") return;
     const revision = model.goalRevision;
     if (revision === undefined) return;
-    const current = cards[model.requestId] ?? initialCardState;
+    const current = cards[cardId] ?? initialCardState;
     if (current.pending || offline || locked) return;
     setSignInNotice(undefined);
-    updateCard(model.requestId, (state) => ({
+    updateCard(cardId, (state) => ({
       ...state,
       pending: true,
       refusal: undefined,
       declineError: undefined,
     }));
     const idempotencyKey = newIdempotencyKey();
-    const result = await decisions.run(model.requestId, idempotencyKey, () =>
+    const result = await decisions.run(cardId, idempotencyKey, () =>
       notYetGoalAction({
         token: model.token,
+        ...(model.goalLink ? { goalLink: true } : {}),
         goal: model.goal,
         revision,
         reason,
@@ -697,11 +719,11 @@ export function RequestStepUpClient({
       }),
     );
     if (!result || result === "accepted") {
-      updateCard(model.requestId, (state) => ({ ...state, pending: false }));
+      updateCard(cardId, (state) => ({ ...state, pending: false }));
       reread();
       return;
     }
-    finishDecline(model.requestId, result);
+    finishDecline(cardId, result);
   }
 
   function handleGoalDecisionApprove(override?: {
@@ -869,14 +891,13 @@ export function RequestStepUpClient({
         .filter((item) => item.kind === "open")
         .map((item) => item.id),
     );
-    if (openGoalStepUp) open.add(model.requestId);
+    if (openGoalStepUp) open.add(cardId);
     const decided = new Set(
       model.changes
         .filter((item) => item.kind === "decided")
         .map((item) => item.id),
     );
-    if (isGoalStepUp(model) && model.status !== "pending")
-      decided.add(model.requestId);
+    if (isGoalStepUp(model) && model.status !== "pending") decided.add(cardId);
     const key = params.get("resume");
     if (key === null) {
       const left = takeRuleStepUpResumes(scope).filter(
@@ -936,6 +957,30 @@ export function RequestStepUpClient({
         dropResume(entry.key);
         stripResumeParam();
         setSignInNotice(entry.sent ? "other_account_sent" : "other_account");
+      } else if (entry.goalId) {
+        dropResume(entry.key);
+        stripResumeParam();
+        if (
+          model.kind === "goal" &&
+          model.preview &&
+          entry.action === "confirmGoal"
+        ) {
+          if (model.preview.revision === entry.revision) {
+            setPasses(new Set(entry.passes));
+            updateCard(cardId, () => ({
+              ...initialCardState,
+              mode: "confirming",
+            }));
+          } else {
+            updateCard(cardId, () => ({
+              ...initialCardState,
+              refusal: {
+                code: "changed",
+                messageKey: "web.goalStepUp.goalChanged",
+              },
+            }));
+          }
+        }
       } else {
         // Persist `sent` before dispatch so any reload treats the outcome as unknown.
         const sentEntry: RuleStepUpResumeEntry = { ...entry, sent: true };
@@ -975,20 +1020,24 @@ export function RequestStepUpClient({
 
   return (
     <>
-      <Opening
-        namespace={model.namespaceId}
-        space={model.spaceId}
-        object={{ kind: "request", id: model.requestId }}
-        base={webBase}
-        released={released}
-      />
-      {model.waitsOnReader && (
-        <OpenedSignal
-          namespace={model.namespaceId}
-          request={model.requestId}
-          base={webBase}
-          released={released}
-        />
+      {model.requestId && (
+        <>
+          <Opening
+            namespace={model.namespaceId}
+            space={model.spaceId}
+            object={{ kind: "request", id: model.requestId }}
+            base={webBase}
+            released={released}
+          />
+          {model.waitsOnReader && (
+            <OpenedSignal
+              namespace={model.namespaceId}
+              request={model.requestId}
+              base={webBase}
+              released={released}
+            />
+          )}
+        </>
       )}
       {model.kind !== "rule" && model.kind !== "goal" ? (
         <GoalStepUpDecisionView
@@ -1059,11 +1108,11 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
-          decisionStatus={decisions.outcome(model.requestId)}
+          decisionStatus={decisions.outcome(cardId)}
           navigation={navigation}
           card={{
-            ...(cards[model.requestId] ?? initialCardState),
-            pending: locked || Boolean(cards[model.requestId]?.pending),
+            ...(cards[cardId] ?? initialCardState),
+            pending: locked || Boolean(cards[cardId]?.pending),
           }}
           passes={passes}
           onPasses={(key, checked) => {
@@ -1083,13 +1132,13 @@ export function RequestStepUpClient({
               takeRuleStepUpResumes(scopeOf(model));
               stripResumeParam();
             }
-            updateCard(model.requestId, () => ({ ...initialCardState, mode }));
+            updateCard(cardId, () => ({ ...initialCardState, mode }));
           }}
           onPassword={(password) => {
-            updateCard(model.requestId, (state) => ({ ...state, password }));
+            updateCard(cardId, (state) => ({ ...state, password }));
           }}
           onClearError={() => {
-            updateCard(model.requestId, (state) => ({
+            updateCard(cardId, (state) => ({
               ...state,
               declineError: undefined,
             }));
@@ -1170,6 +1219,7 @@ export function RequestStepUpClient({
 /** A held approval that came back to an account which can't open the request. */
 export function RequestStepUpLost({
   token,
+  targetKind = "rule",
   viewerId,
   viewerEmail: initialEmail,
   changeAccountHref,
@@ -1178,6 +1228,7 @@ export function RequestStepUpLost({
   webBase,
 }: {
   token: string;
+  targetKind?: "rule" | "goal";
   viewerId: string;
   viewerEmail?: string;
   changeAccountHref?: string;
@@ -1186,7 +1237,9 @@ export function RequestStepUpLost({
   webBase?: string;
 }) {
   const t = useTranslations();
-  const [kind, setKind] = useState<"rule" | "goal" | "goal-decision">("rule");
+  const [kind, setKind] = useState<"rule" | "goal" | "goal-decision">(
+    targetKind,
+  );
   const [note, setNote] = useState<"other_account" | "other_account_sent">();
   const [viewerEmail, setViewerEmail] = useState<string | undefined>(
     initialEmail,

@@ -1,0 +1,152 @@
+.page [data-slot="focused-page-card"] {
+  gap: var(--space-md);
+}
+
+.content {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.asker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.asker > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-xs);
+}
+
+.asker :is(span, bdi):not([data-slot]) {
+  color: var(--color-on-surface-muted);
+}
+
+.lead,
+.effect,
+.evidence p,
+.receipt {
+  margin: 0;
+}
+
+.lead,
+.effect,
+.evidence,
+.receipt {
+  font: var(--type-body-md);
+}
+
+.effect,
+.receipt {
+  padding-block: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.receipt {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.checkList,
+.creditList,
+.detailChecks {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.checkList {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-lg);
+}
+
+.checkList > li,
+.creditList > li,
+.detailChecks > li {
+  padding-block: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.checkList > li,
+.creditList > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.creditList > li {
+  gap: var(--space-md);
+}
+
+.creditList strong {
+  font: var(--type-headline-sm);
+  min-inline-size: var(--space-md);
+}
+
+.countTrigger {
+  margin-block-end: var(--space-xs);
+}
+
+.countNumber {
+  font: var(--large-number-typography);
+}
+
+.evidence {
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.filePreview {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-tray);
+}
+
+.filePreview img {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 48vh;
+  object-fit: contain;
+}
+
+.actions {
+  margin-block-start: var(--space-xs);
+}
+
+.actions:empty {
+  display: none;
+}
+
+@media (width > 640px) {
+  .actions [data-ends-as-dialog] > button[data-continue-action] {
+    order: 1;
+  }
+}
+
+@media (width <= 640px) {
+  .page [data-slot="focused-page-card"] > div:last-of-type,
+  .content {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .checkList {
+    grid-template-columns: 1fr;
+  }
+
+  .countNumber {
+    font-size: var(--large-number-phone-size);
+  }
+
+  .actions {
+    margin-block-start: auto;
+    padding-block-start: var(--space-md);
+  }
+}

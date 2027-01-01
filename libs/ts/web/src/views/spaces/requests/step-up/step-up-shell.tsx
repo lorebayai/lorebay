@@ -4,7 +4,14 @@ import { DialogFooter } from "@lorebay/ui/dialog";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -36,6 +43,7 @@ export function StepUpShell({
   decisionStatus,
   navigation,
   onRetryOnline,
+  frame,
   children,
 }: {
   model: StepUpShared;
@@ -52,6 +60,10 @@ export function StepUpShell({
   decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
+  frame?: Pick<
+    ComponentProps<typeof Frame>,
+    "back" | "className" | "heading" | "status" | "who"
+  >;
   children: ReactNode;
 }) {
   const t = useTranslations();
@@ -173,6 +185,7 @@ export function StepUpShell({
           navigation={navigation}
         />
       }
+      {...frame}
     >
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
