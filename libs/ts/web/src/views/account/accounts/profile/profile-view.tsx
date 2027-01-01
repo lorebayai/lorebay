@@ -432,9 +432,8 @@ function ProfileContent({
             zone: () => <bdi>{timeZoneLabel(offer)}</bdi>,
           })}
         </p>
-        {!compact && zoneActions}
       </Notice>
-      {compact && zoneActions}
+      {zoneActions}
       {save?.field === "zone" && save.state === "error" && (
         <Notice tone="danger" role="alert">
           {save.message}
