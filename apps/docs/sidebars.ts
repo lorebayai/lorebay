@@ -117,6 +117,28 @@ const sidebars: SidebarsConfig = {
         },
       ],
     },
+    {
+      type: "category",
+      label: "Your account",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/account/profile",
+          label: "Your profile and sign-in",
+        },
+        {
+          type: "doc",
+          id: "use/account/notifications",
+          label: "Choose your emails and alerts",
+        },
+        {
+          type: "doc",
+          id: "use/account/your-data",
+          label: "Download or delete your data",
+        },
+      ],
+    },
   ],
   connect: [
     { type: "doc", id: "connect/index", label: "Connect your AI" },

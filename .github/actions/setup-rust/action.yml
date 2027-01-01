@@ -24,18 +24,3 @@ runs:
           ~/.cache/lorebay/entity-tools-postgres
           ~/.cache/lorebay/entity-tools-postgres-build
         save-if: ${{ inputs.save-if }}
-    # Until main saves the new key, read-only jobs that restored nothing fall back to the previous one.
-    - name: Check Restored Cache
-      id: cargo-restored
-      if: inputs.save-if != 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
-      shell: bash
-      run: echo "restored=$([[ -d target ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-    - name: Restore Previous Cache
-      if: inputs.save-if != 'true' && steps.cargo-cache.outputs.cache-hit != 'true' && steps.cargo-restored.outputs.restored != 'true'
-      uses: Swatinem/rust-cache@v2.9.3
-      with:
-        shared-key: ci-linux-tests-lib-v12
-        cache-directories: |
-          ~/.cache/lorebay/entity-tools-postgres
-          ~/.cache/lorebay/entity-tools-postgres-build
-        save-if: "false"

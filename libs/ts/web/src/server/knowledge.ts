@@ -477,10 +477,12 @@ function draftFromEntry(entry: KnowledgeEntry, folderLabel: string): Draft {
   };
 }
 
-type VersionRead =
-  { status: "ok"; value: KnowledgeEntry } | { status: "erased" };
+export type VersionRead =
+  | { status: "ok"; value: KnowledgeEntry }
+  | { status: "erased" }
+  | { status: "not_found" };
 
-async function readVersionSafely(
+export async function readVersionSafely(
   scope: SpaceScope,
   entryPath: string,
   version: number,
@@ -496,7 +498,7 @@ async function readVersionSafely(
       : { status: "ok", value };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic") {
-      return { status: "erased" };
+      return { status: "not_found" };
     }
     throw error;
   }

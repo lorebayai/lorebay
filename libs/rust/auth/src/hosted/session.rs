@@ -63,6 +63,8 @@ pub(crate) struct HostedSession {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct HostedSessionInput<'a> {
     pub(crate) fresh_challenge: Option<Secret<&'a str>>,
+    #[builder(default = None)]
+    pub(crate) request_link: Option<&'a str>,
     pub(crate) provider: Option<&'a str>,
     pub(crate) recovery_expires_at: Option<DateTime<Utc>>,
     #[builder(default = SignInLanguages::default())]
@@ -180,6 +182,7 @@ async fn finish_first_use(
         .qualifying(token.qualifying)
         .auth_time(token.auth_time)
         .fresh_challenge(input.fresh_challenge.filter(|_| recovery.is_none()))
+        .request_link(input.request_link.filter(|_| recovery.is_none()))
         .recovery(recovery)
         .languages(input.languages)
         .now(now)
@@ -196,6 +199,7 @@ struct HostedSignIn<'a> {
     qualifying: Option<(String, DateTime<Utc>)>,
     auth_time: AuthTimeProof,
     fresh_challenge: Option<Secret<&'a str>>,
+    request_link: Option<&'a str>,
     recovery: Option<RecoveryProof>,
     languages: SignInLanguages,
     now: DateTime<Utc>,
@@ -448,18 +452,17 @@ async fn insert_session(
 ) -> Result<Uuid, DbErr> {
     let id = primary_key();
     let now = DateTime::<Utc>::from(state.clock.now());
-    let fresh_challenge =
-        bind_hosted_challenge(state, transaction, account_id, sign_in, now).await?;
-    let proof = sign_in
-        .qualifying
-        .as_ref()
-        .map(|(method, at)| (method, *at));
-    let reusable = proof.filter(|(_, at)| *at <= sign_in.now);
-    let qualifying = if fresh_challenge.is_some() {
-        proof.map(|(method, at)| (method, at.min(now)))
-    } else {
-        reusable
-    };
+    let fresh_proof = hosted_fresh_proof(state, sign_in, now);
+    let fresh_challenge = bind_challenge(
+        transaction,
+        &state.identity.hash_key,
+        account_id,
+        sign_in.fresh_challenge.as_ref(),
+        fresh_proof,
+    )
+    .await?;
+    let request_link = hosted_request_link(state, sign_in, fresh_proof, now);
+    let (qualifying, reusable) = hosted_qualifying(sign_in, fresh_challenge.is_some(), now);
     let last_used_at = stored_time(
         state
             .settings
@@ -493,30 +496,56 @@ async fn insert_session(
                 .as_ref()
                 .map(|proof| proof.expires_at.fixed_offset())),
             recovery_key: Set(None),
-            request_link: Set(None),
+            request_link: Set(request_link),
         })
         .await?;
     Ok(id)
 }
 
-async fn bind_hosted_challenge(
+fn hosted_request_link(
     state: &AuthState,
-    transaction: &DatabaseTransaction,
-    account_id: Uuid,
+    sign_in: &HostedSignIn<'_>,
+    fresh_proof: FreshProof,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let cutoff = now
+        .timestamp()
+        .saturating_sub_unsigned(state.settings.step.as_secs());
+    sign_in
+        .request_link
+        .filter(|_| sign_in.recovery.is_none() && fresh_proof.qualifies_after(cutoff))
+        .map(str::to_owned)
+}
+
+type QualifyingAt<'a> = (&'a String, DateTime<Utc>);
+
+fn hosted_qualifying<'a>(
+    sign_in: &'a HostedSignIn<'_>,
+    bound_challenge: bool,
+    now: DateTime<Utc>,
+) -> (Option<QualifyingAt<'a>>, Option<QualifyingAt<'a>>) {
+    let proof = sign_in
+        .qualifying
+        .as_ref()
+        .map(|(method, at)| (method, *at));
+    let reusable = proof.filter(|(_, at)| *at <= sign_in.now);
+    let qualifying = if bound_challenge {
+        proof.map(|(method, at)| (method, at.min(now)))
+    } else {
+        reusable
+    };
+    (qualifying, reusable)
+}
+
+fn hosted_fresh_proof(
+    state: &AuthState,
     sign_in: &HostedSignIn<'_>,
     now: DateTime<Utc>,
-) -> Result<Option<String>, DbErr> {
-    bind_challenge(
-        transaction,
-        &state.identity.hash_key,
-        account_id,
-        sign_in.fresh_challenge.as_ref(),
-        FreshProof::Hosted {
-            now: now.timestamp(),
-            qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
-            auth_time: sign_in.auth_time,
-            step_skew: state.settings.clock.step_skew,
-        },
-    )
-    .await
+) -> FreshProof {
+    FreshProof::Hosted {
+        now: now.timestamp(),
+        qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
+        auth_time: sign_in.auth_time,
+        step_skew: state.settings.clock.step_skew,
+    }
 }

@@ -76,3 +76,52 @@ export function approvalStepUpReceipt(declined: boolean): ApprovalStepUpModel {
     },
   };
 }
+
+export const sampleControlApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleApprovalStepUp,
+  token: "control-approval-token",
+  requestId: "01950000-0000-7000-8000-000000000038",
+  requestKey: "R-38",
+  action: "Make Ana a Viewer of Annual plans",
+  gate: "",
+  meanwhile: null,
+  serverActed: true,
+  approvePreview: "role-preview-digest",
+  preview: [
+    "Ana switches from Contributor to Viewer in Annual plans.",
+    "Lark stops its working task in Annual plans.",
+  ],
+  values: [
+    { name: "Goals", value: "G-2 loses its agent." },
+    {
+      name: "Tasks",
+      value:
+        "T-38, which Lark started, is canceled. One planned task returns to Planned.",
+    },
+    { name: "Requests", value: "One request is withdrawn." },
+  ],
+};
+
+export const sampleSpacelessControlApprovalStepUp: ApprovalStepUpModel = {
+  ...sampleControlApprovalStepUp,
+  token: "spaceless-control-approval-token",
+  requestId: "01950000-0000-7000-8000-000000000039",
+  requestKey: null,
+  spaceId: undefined,
+  action: "Disconnect Harbor from Rowanfield",
+  preview: undefined,
+  values: [
+    {
+      name: "Effects",
+      value: "1 space, 2 goals released, 1 working task canceled.",
+    },
+    { name: "Agent", value: "Harbor" },
+  ],
+  target: {
+    title: world.org.name,
+  },
+  navigation: {
+    ...sampleApprovalStepUp.navigation,
+    spaces: [],
+  },
+};

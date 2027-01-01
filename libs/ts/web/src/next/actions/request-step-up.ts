@@ -36,7 +36,10 @@ import {
 } from "../../server/request-step-up";
 import { sessionRefusalAddress, requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
-import type { ActionResult } from "../../shell/action-result";
+import {
+  newIdempotencyKey,
+  type ActionResult,
+} from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
 const approveSchema = z.strictObject({
@@ -70,7 +73,12 @@ const declineSchema = z.strictObject({
 
 export type RuleStepUpActionOutcome =
   | { kind: "password" }
-  | { kind: "sign_in"; viewerId: string; key: string }
+  | {
+      kind: "sign_in";
+      viewerId: string;
+      key: string;
+      stage: "step_up" | "decision";
+    }
   | { kind: "other_account" }
   | { kind: "not_recorded" }
   | { kind: "unknown_outcome" }
@@ -286,7 +294,7 @@ async function stepUpRefusal(
   if (error.code === "session.fresh_sign_in_required") {
     const challenge = freshChallengeCookie(error);
     if (challenge) (await cookies()).set(challenge);
-    return { kind: "sign_in", viewerId, key: stepUpKey };
+    return { kind: "sign_in", viewerId, key: stepUpKey, stage: "step_up" };
   }
   const passwordField = error.fieldErrors?.find(
     ({ field }) => field === "password",
@@ -346,7 +354,8 @@ export async function approveRuleAction(
         }
         throw error;
       }
-      if (!link) return { kind: "not_found" };
+      if (!link?.spaceId) return { kind: "not_found" };
+      const spaceId = link.spaceId;
 
       try {
         await call(
@@ -376,7 +385,7 @@ export async function approveRuleAction(
           approveKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
             hash,
           },
@@ -447,7 +456,8 @@ export async function declineRuleAction(
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
 
     try {
       if (dismiss) {
@@ -455,7 +465,7 @@ export async function declineRuleAction(
           dismissKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
           },
           { idempotencyKey },
@@ -463,7 +473,7 @@ export async function declineRuleAction(
       } else {
         const decline = await resolveKnowledgeDecline({
           namespace: link.namespaceId,
-          space: link.spaceId,
+          space: spaceId,
           selectedId,
           text,
         });
@@ -471,7 +481,7 @@ export async function declineRuleAction(
           declineKnowledge,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             proposal,
             hash,
             ...decline,
@@ -508,7 +518,7 @@ async function resolveGoalTarget(token: string, goal: string, goalLink?: true) {
   if (!goalLink) {
     const link = await resolveOrNotFound(token);
     return (
-      link && {
+      link?.spaceId && {
         namespace: link.namespaceId,
         space: link.spaceId,
         request: link.requestId,
@@ -714,11 +724,12 @@ export async function reviewGoalEditsAction(
     await requireViewer(await requestAddress());
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
     try {
       const review = await call(goalEditReview, {
         namespace: link.namespaceId,
-        space: link.spaceId,
+        space: spaceId,
         goal,
         request: link.requestId,
         version,
@@ -801,7 +812,8 @@ export async function approveGoalChangeAction(
         }
         throw error;
       }
-      if (!link) return { kind: "not_found" };
+      if (!link?.spaceId) return { kind: "not_found" };
+      const spaceId = link.spaceId;
       if (requiresStepUp) {
         try {
           await call(
@@ -831,7 +843,7 @@ export async function approveGoalChangeAction(
           targetWrites.approve_goal,
           {
             namespace: link.namespaceId,
-            space: link.spaceId,
+            space: spaceId,
             goal,
             request: link.requestId,
             version,
@@ -881,13 +893,14 @@ export async function declineGoalChangeAction(
   return runStepUpAction(async () => {
     await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+    if (!link?.spaceId) return { kind: "not_found" };
+    const spaceId = link.spaceId;
     try {
       await call(
         targetWrites.decline_goal,
         {
           namespace: link.namespaceId,
-          space: link.spaceId,
+          space: spaceId,
           goal,
           request: link.requestId,
           version,
@@ -917,6 +930,7 @@ const approveApprovalSchema = z.strictObject({
   token: z.string().min(1),
   viewerId: z.string().min(1),
   version: z.int().positive(),
+  preview: z.string().optional(),
   stepUpKey: z.uuidv7(),
   approveKey: z.uuidv7(),
   password: z.string().min(1).optional(),
@@ -928,7 +942,7 @@ export async function approveApprovalAction(
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const checked = approveApprovalSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { token, version, stepUpKey, approveKey, password, resumed } =
+  const { token, version, preview, stepUpKey, approveKey, password, resumed } =
     checked.data;
   return runStepUpAction(
     async (viewerId) => {
@@ -964,22 +978,41 @@ export async function approveApprovalAction(
         });
       }
       try {
-        const answer = await call(
-          requestWrites.approve_request.space,
-          {
-            namespace: link.namespaceId,
-            space: link.spaceId,
-            request: link.requestId,
-            version,
-          },
-          { idempotencyKey: approveKey, channel: "step-up" },
-        );
+        const payload = {
+          namespace: link.namespaceId,
+          request: link.requestId,
+          version,
+          ...(preview !== undefined ? { preview } : {}),
+        };
+        const answer = link.spaceId
+          ? await call(
+              requestWrites.approve_request.space,
+              { ...payload, space: link.spaceId },
+              { idempotencyKey: approveKey, channel: "step-up" },
+            )
+          : await call(requestWrites.approve_request.namespace, payload, {
+              idempotencyKey: approveKey,
+              channel: "step-up",
+            });
         if (answer.outcome === "waiting") {
           return { kind: resumed ? "not_recorded" : "password" };
         }
       } catch (error) {
         if (error instanceof WebApiError && error.kind === "unreachable")
           return { kind: "unknown_outcome" };
+        if (
+          error instanceof WebApiError &&
+          error.code === "session.fresh_sign_in_required"
+        ) {
+          const challenge = freshChallengeCookie(error);
+          if (challenge) (await cookies()).set(challenge);
+          return {
+            kind: "sign_in",
+            viewerId,
+            key: newIdempotencyKey(),
+            stage: "decision",
+          };
+        }
         if (error instanceof WebApiError && isChangedOrGone(error))
           return changedOutcome(token, [], error);
         const moved = await sessionRedirect(error);
@@ -1011,17 +1044,24 @@ export async function declineApprovalAction(
     const link = await resolveOrNotFound(token);
     if (!link) return { kind: "not_found" };
     try {
-      await call(
-        requestWrites.decline_request.space,
-        {
-          namespace: link.namespaceId,
-          space: link.spaceId,
-          request: link.requestId,
-          version,
-          ...(reason ? { reason } : {}),
-        },
-        { idempotencyKey, channel: "step-up" },
-      );
+      const payload = {
+        namespace: link.namespaceId,
+        request: link.requestId,
+        version,
+        ...(reason ? { reason } : {}),
+      };
+      if (link.spaceId) {
+        await call(
+          requestWrites.decline_request.space,
+          { ...payload, space: link.spaceId },
+          { idempotencyKey, channel: "step-up" },
+        );
+      } else {
+        await call(requestWrites.decline_request.namespace, payload, {
+          idempotencyKey,
+          channel: "step-up",
+        });
+      }
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error))
         return changedOutcome(token, [], error);

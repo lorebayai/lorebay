@@ -16,6 +16,7 @@
   --shell-inset-right: var(--space-gutter);
   --shell-rail-inset: env(safe-area-inset-left);
   --shell-workspace-inset: env(safe-area-inset-right);
+  --shell-resolved-height: var(--app-shell-height, 100dvh);
 
   display: grid;
   position: relative;
@@ -26,7 +27,7 @@
     var(--shell-sidebar-width)
     minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
-  min-height: var(--app-shell-height, 100dvh);
+  min-height: var(--shell-resolved-height);
   /* Query the safe width while the frame itself spans both insets. */
   margin-inline-end: calc(-1 * var(--shell-inline-safe-area));
   background: var(--color-surface-sunken);
@@ -233,6 +234,25 @@
   min-width: 0;
   padding: var(--shell-inset-top) var(--shell-inset-right)
     var(--shell-inset-bottom) var(--shell-inset-left);
+}
+
+.content:has([data-knowledge-view], [data-review-view], [data-health-view]) {
+  --shell-inset-bottom: var(--space-lg);
+}
+
+.frame:has(
+  [data-knowledge-view] [data-workflow="history"]:not([data-phone]),
+  [data-health-view]:not([data-phone])
+) {
+  height: var(--shell-resolved-height);
+}
+
+.frame:has(
+    [data-knowledge-view] [data-workflow="history"]:not([data-phone]),
+    [data-health-view]:not([data-phone])
+  )
+  .content {
+  min-block-size: 0;
 }
 
 .dock {

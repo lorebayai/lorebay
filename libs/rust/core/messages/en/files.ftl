@@ -107,6 +107,8 @@ file-restore-leads = Only an owner or admin of { $space } restores a version. Wh
 file-restore-task-not-done = { $task } isn't Done, so its files can't be restored.
 file-restore-task-file = Choose a stored file on a task.
 file-link-required = Choose a link record.
+file-missing-description = a description of { $name }
+file-missing-text = a text rendition of { $name }, if its words matter
 file-version-invalid = Choose a version of this file.
 
 file-trim-confirm = Confirm this count to trim older versions.

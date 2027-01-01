@@ -9,3 +9,5 @@ file-scan-unfinished =
        *[text_layer] [qaa] Lorebay couldn't read { $file }'s text layer to check it for secrets; record a link instead.
     }
     .title = [qaa] Scan unfinished
+file-missing-description = [qaa] a description of { $name }
+file-missing-text = [qaa] a text rendition of { $name }, if its words matter

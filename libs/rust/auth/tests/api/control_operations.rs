@@ -5,11 +5,12 @@ use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
     ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
-    PersonRequestError, PersonRequestSource, PersonRequestStatus, RequestApproval, SpaceRole,
-    SpaceVisibility, TaskState, TaskTitle, TenantKind, WaitingRequestFilters, WriteOperation,
-    add_space_member, approve_request_in_namespace, ask_control_operation, create_space_as_owner,
-    create_task, list_waiting_requests, person_by_id, read_person_request_by_id, read_task,
+    CreateStepUpInput, DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails,
+    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
+    RequestApproval, SpaceRole, SpaceVisibility, StepUpTarget, TaskState, TaskTitle, TenantKind,
+    WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
+    ask_control_operation, create_space_as_owner, create_step_up, create_task,
+    list_waiting_requests, person_by_id, read_person_request_by_id, read_task,
     submit_person_request,
 };
 use lorebay_http::PageSizes;
@@ -39,6 +40,8 @@ async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_delete
             json!({"agent":id,"sponsor":"bob"}),
         )
         .await?;
+        let person = browser(person);
+        step_up_approval(&auth, &person, &request).await?;
         delete_account(&auth, sponsor).await?;
         let result = approve(&auth, &person, &request).await?;
         assert!(matches!(result, ApproveRequestOutcome::Withdrawn(_)));
@@ -67,6 +70,7 @@ async fn sponsored_with(
     people: &[&str],
 ) -> Result<(AuthHarness, AuthState, Caller, Caller, Uuid, String)> {
     let (harness, auth, parts) = agent_org(db, people).await?;
+    let auth = harness.with_step_up(&auth)?;
     let alice = cli_sign_in(&auth, "alice").await?;
     let bob = cli_sign_in(&auth, "bob").await?;
     let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
@@ -99,6 +103,9 @@ async fn sponsored_with(
 
 fn browser(mut caller: Caller) -> Caller {
     caller.channel = Some(ActorChannel::Web);
+    if caller.person_sign_in_id.is_none() {
+        caller.person_sign_in_id = Some(Uuid::now_v7().to_string());
+    }
     caller
 }
 
@@ -125,18 +132,41 @@ async fn approve(auth: &AuthState, person: &Caller, id: &str) -> Result<ApproveR
 }
 
 /// Approves as a page that read `preview` earlier would.
+async fn step_up_approval(auth: &AuthState, person: &Caller, id: &str) -> Result<()> {
+    let request_id = Uuid::parse_str(id)?;
+    auth.library
+        .run_write(async |write| {
+            create_step_up(
+                write,
+                person,
+                CreateStepUpInput::builder()
+                    .request_id(request_id)
+                    .goal_id(None)
+                    .target(StepUpTarget::Approval)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
+}
+
 async fn approve_as_read(
     auth: &AuthState,
     person: &Caller,
     (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome> {
+    let person = browser(person.clone());
+    if auth.library.settings().decision_pages.step_up && Uuid::parse_str(id).is_ok() {
+        let _ = step_up_approval(auth, &person, id).await;
+    }
     let input = RequestApproval {
         preview,
         ..RequestApproval::default()
     };
     Ok(auth
         .library
-        .run_write(async |write| approve_request_in_namespace(write, person, id, input).await)
+        .run_write(async |write| approve_request_in_namespace(write, &person, id, input).await)
         .await?)
 }
 
@@ -245,7 +275,8 @@ async fn read_request_drops_disconnect_work_lines_when_approver_leaves_space() -
 async fn disconnecting_worker(
     db: &TestDatabase,
 ) -> Result<(AuthState, Caller, [Caller; 2], String, String)> {
-    let (_harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    let auth = harness.with_step_up(&auth)?;
     let alice = cli_sign_in(&auth, "alice").await?;
     let bob = cli_sign_in(&auth, "bob").await?;
     let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
@@ -319,6 +350,8 @@ async fn change_person_role_is_refused_while_account_is_deleted() -> Result<()> 
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let arguments = json!({"person":target.person_id, "role":"admin"});
         let request = ask(&auth, &agent, "change_person", arguments.clone()).await?;
+        let person = browser(person);
+        step_up_approval(&auth, &person, &request).await?;
         delete_account(&auth, account).await?;
         let error = ask(&auth, &agent, "change_person", arguments)
             .await
@@ -691,6 +724,8 @@ async fn approve_request_removes_person_and_ends_their_work() -> Result<()> {
             json!({"person": target.person_id, "name":"Robert"}),
         )
         .await?;
+        step_up_approval(&auth, &person, &repeated).await?;
+        step_up_approval(&auth, &person, &change).await?;
         assert!(matches!(
             approve(&auth, &person, &removal).await?,
             ApproveRequestOutcome::Done(_)

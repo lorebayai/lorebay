@@ -221,6 +221,7 @@ async fn approve_request_repeat_checks_access_after_its_change() {
         let session = create_password_session_ok(&server, DEVICE_A).await;
         let path = approve_path(&id);
         let key = Uuid::now_v7().to_string();
+        step_up_approval(&server, &session, &id).await;
         let body = approval(&server, &session, &by_key(&id)).await;
         let approve = || send(&server, &session, (Method::POST, &path, &key), body.clone());
         assert_eq!(approve().await.status(), StatusCode::OK);
@@ -354,7 +355,21 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
     server.stop().await;
 }
 
+pub(crate) async fn step_up_approval(server: &Server, browser: &Value, id: &str) {
+    let response = browser_request(server, browser, Method::POST, &namespace_path("/step-ups"))
+        .json(&json!({
+            "request": id,
+            "decision": "approve",
+            "password": TEST_PASSWORD,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
 async fn approve_after_reading(server: &Server, browser: &Value, id: &str) -> Response {
+    step_up_approval(server, browser, id).await;
     browser_request(server, browser, Method::POST, &approve_path(id))
         .json(&approval(server, browser, &by_key(id)).await)
         .send()
@@ -424,6 +439,7 @@ async fn refuse_after_comment(
     (owner, browser): (&Value, &Value),
     (id, child): (&str, &Value),
 ) {
+    step_up_approval(server, browser, id).await;
     let read_before_comment = approval(server, browser, &by_key(id)).await;
     let comments = format!(
         "{}/knowledge/proposals/{}/comments",
@@ -811,5 +827,99 @@ async fn agent_revoke_token_ask_revokes_only_after_step_up_approval() {
     )
     .await;
     assert_eq!(pending["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_space_control_approval_steps_up_and_same_key_applies() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let space = namespace_space_path("team");
+    let patch = json!({"name": "Crew"});
+    let asked = waiting(request(&server, &agent, Method::PATCH, &space, patch).await).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    let short_link = asked["request"]["short_link"].as_str().unwrap();
+    assert_eq!(asked["destination"], short_link);
+    assert!(asked["detail"].as_str().unwrap().contains(short_link));
+
+    let read = read_browser_request(&server, &browser, id).await;
+    let decisions = read["step_up"]["decisions"].as_array().unwrap();
+    assert!(
+        decisions
+            .iter()
+            .any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true)
+    );
+    assert!(
+        decisions
+            .iter()
+            .any(|d| d["operation"] == "decline_request")
+    );
+
+    let key = Uuid::now_v7().to_string();
+    let body = approval(&server, &browser, &by_key(id)).await;
+    assert_control_step_up_wait(&server, &browser, (id, &key, short_link), &body).await;
+    assert_eq!(
+        list_page(&server, &owner, &space, &[]).await["name"],
+        "Team"
+    );
+
+    step_up_approval(&server, &browser, id).await;
+    let path = approve_path(id);
+    let applied = send(&server, &browser, (Method::POST, &path, &key), body).await;
+    assert_eq!(applied.status(), StatusCode::OK);
+    let applied_body: Value = applied.json().await.unwrap();
+    assert_eq!(applied_body["status"], "resolved");
+    assert_eq!(
+        list_page(&server, &owner, &space, &[]).await["name"],
+        "Crew"
+    );
+    server.stop().await;
+}
+
+async fn assert_control_step_up_wait(
+    server: &Server,
+    browser: &Value,
+    (id, key, short_link): (&str, &str, &str),
+    body: &Value,
+) {
+    let path = approve_path(id);
+    let wait = send(server, browser, (Method::POST, &path, key), body.clone()).await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let wait_body: Value = wait.json().await.unwrap();
+    assert_eq!(wait_body["outcome"].as_str(), Some("waiting"));
+    assert_eq!(wait_body["destination"].as_str(), Some(short_link));
+    let detail = wait_body["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Scout asked for") && detail.contains(short_link),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn change_space_control_approval_declines_without_step_up() {
+    let (server, owner, agent) = setup_agent(two_people().await).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let space = namespace_space_path("team");
+    let id = raise(&server, &agent, json!({"name": "Crew"})).await;
+    let declined = super::web_post_with(
+        &server,
+        &browser,
+        &by_key(&format!("{id}/decline")),
+        (
+            "127.0.0.1",
+            Some(&Uuid::now_v7().to_string()),
+            Some("step-up"),
+        ),
+        json!({"version": 1, "reason": "Keep Team"}),
+    )
+    .await;
+    assert_eq!(declined.status(), StatusCode::OK);
+    let declined_body: Value = declined.json().await.unwrap();
+    assert_eq!(declined_body["status"], "resolved");
+    assert_eq!(declined_body["resolution"]["decision"], "decline_request");
+    assert_eq!(
+        list_page(&server, &owner, &space, &[]).await["name"],
+        "Team"
+    );
     server.stop().await;
 }

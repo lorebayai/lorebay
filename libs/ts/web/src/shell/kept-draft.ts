@@ -51,7 +51,7 @@ function hasWords(value: unknown) {
     : Boolean(value);
 }
 
-function writeField(key: string, field: string, value: unknown) {
+function writeField(key: string, field: string, value: unknown): boolean {
   const fields = Object.fromEntries(
     Object.entries(readFields(key)).filter(([name]) => name !== field),
   );
@@ -66,8 +66,10 @@ function writeField(key: string, field: string, value: unknown) {
           fields,
         }),
       );
+    return true;
   } catch {
     // Without storage the words last as long as the page.
+    return false;
   }
 }
 
@@ -101,9 +103,19 @@ export function endKeptDrafts() {
   forgetKeptDrafts();
 }
 
+export function readKeptDraft(
+  owner: string | undefined,
+  requestId: string | undefined,
+  field: string,
+): unknown {
+  if (!owner || !requestId) return undefined;
+  return readFields(`${prefix}${owner}:${requestId}`)[field];
+}
+
 /**
  * State that survives a reload, kept by request. `restored` turns true once a stored value
- * replaces `initial`, for parts that read their value only when they mount.
+ * replaces `initial`, for parts that read their value only when they mount. `saved` is true
+ * only when the current value is stored in sessionStorage.
  */
 export function useKeptDraft<T>(
   requestId: string | undefined,
@@ -117,7 +129,8 @@ export function useKeptDraft<T>(
     key?: string;
     value: T;
     restored: boolean;
-  }>({ requestId, value: initial, restored: false });
+    saved: boolean;
+  }>({ requestId, value: initial, restored: false, saved: false });
   if (requestId !== held.requestId || key !== held.key) {
     const stored = key ? (readFields(key)[field] as T | undefined) : undefined;
     setHeld({
@@ -126,6 +139,7 @@ export function useKeptDraft<T>(
       // Words held for one request must not move to another.
       value: stored ?? (requestId === held.requestId ? held.value : initial),
       restored: stored !== undefined,
+      saved: stored !== undefined,
     });
   }
   useEffect(() => {
@@ -134,19 +148,22 @@ export function useKeptDraft<T>(
   const set = useCallback(
     (next: SetStateAction<T>) => {
       // A form that closes on the same press never runs the effect above.
-      if (held.key && typeof next !== "function")
-        writeField(held.key, field, next);
+      const written =
+        held.key && typeof next !== "function"
+          ? writeField(held.key, field, next) && hasWords(next)
+          : undefined;
       setHeld((current) => ({
         ...current,
         value:
           typeof next === "function"
             ? (next as (value: T) => T)(current.value)
             : next,
+        ...(written !== undefined ? { saved: written } : {}),
       }));
     },
     [field, held.key],
   );
-  return [held.value, set, held.restored] as const;
+  return [held.value, set, held.restored, held.saved] as const;
 }
 
 /** Removes one request's kept words, once a send from outside their form succeeds. */

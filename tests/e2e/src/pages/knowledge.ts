@@ -123,6 +123,16 @@ export class KnowledgePage {
         .getByRole("menuitem", { name: "New entry", exact: true })
         .click();
     }
+    const folder = this.page.getByRole("combobox", { name: "Folder" });
+    if (
+      (await folder.isVisible()) &&
+      (await folder.textContent())?.includes("Choose a folder")
+    ) {
+      await folder.click();
+      await this.page
+        .getByRole("option", { name: "Knowledge", exact: true })
+        .click();
+    }
     await this.page.getByRole("textbox", { name: "Title" }).fill(title);
     await this.page
       .getByRole("textbox", { name: "In one sentence" })
@@ -135,8 +145,7 @@ export class KnowledgePage {
   /** Submits the open editor and returns its confirmation, which stays open when the write fails. */
   async submit(label: "Publish" | "Send for approval"): Promise<Locator> {
     await this.page.getByRole("button", { name: label, exact: true }).click();
-    const name =
-      label === "Publish" ? "Publish this change?" : "Ask for approval?";
+    const name = label === "Publish" ? "Publish?" : "Ask for approval?";
     const confirm = this.page
       .getByRole("region", { name, exact: true })
       .or(this.page.getByRole("alertdialog", { name, exact: true }))
@@ -179,7 +188,7 @@ export class KnowledgePage {
       versions.or(this.entryMoreButton(entryName)).first(),
     ).toBeVisible();
     if (await versions.isVisible()) await versions.click();
-    else await this.openEntryAction(entryName, "History");
+    else await this.openEntryAction(entryName, "Versions");
     await expect(this.page).toHaveURL(/\/history$/);
     await expect(
       this.page.getByText("Versions", { exact: true }).first(),
@@ -216,6 +225,9 @@ export class KnowledgePage {
     fromFolder?: string,
   ): Promise<void> {
     await this.editEntry(entryName);
+    await this.page
+      .getByRole("button", { name: "Editor options", exact: true })
+      .click();
     await this.page.getByRole("combobox", { name: /^Folder\b/ }).click();
     await this.page
       .getByRole("option", { name: "New folder…", exact: true })
@@ -230,10 +242,10 @@ export class KnowledgePage {
       .getByRole("button", { name: "Publish", exact: true })
       .click();
     const confirm = this.page
-      .getByRole("region", { name: "Publish this change?", exact: true })
+      .getByRole("dialog", { name: "Publish?", exact: true })
       .or(
         this.page.getByRole("alertdialog", {
-          name: "Publish this change?",
+          name: "Publish?",
           exact: true,
         }),
       );
@@ -256,7 +268,7 @@ export class KnowledgePage {
       .getByRole("button", { name: /^(Use this version again|Restore)$/ })
       .click();
     const confirm = this.page
-      .getByRole("region", { name: "Restore this version?", exact: true })
+      .getByRole("dialog", { name: "Restore this version?", exact: true })
       .or(
         this.page.getByRole("alertdialog", {
           name: "Restore this version?",

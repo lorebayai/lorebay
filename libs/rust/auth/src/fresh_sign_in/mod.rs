@@ -442,7 +442,7 @@ pub(crate) async fn bind_challenge(
 }
 
 impl FreshProof {
-    fn qualifies_after(self, refused_at: i64) -> bool {
+    pub(crate) fn qualifies_after(self, refused_at: i64) -> bool {
         let Self::Hosted {
             now,
             qualifying_at,

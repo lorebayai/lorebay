@@ -55,6 +55,22 @@ async fn approve_request_journals_erasure_before_repeat_answers() {
     let mut fixture = Fixture::new().await;
     let (library, database, alice, bob, streams, journal) = journal_library(&mut fixture).await;
     let (space, request) = removal_with_context(&library, &alice, &bob).await;
+    let request_id = Uuid::parse_str(&request).unwrap();
+    library
+        .run_write(async |write| {
+            lorebay_core::create_step_up(
+                write,
+                &alice,
+                lorebay_core::CreateStepUpInput::builder()
+                    .request_id(request_id)
+                    .goal_id(None)
+                    .target(lorebay_core::StepUpTarget::Approval)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
     let resolver = Arc::new(BrowserCaller(alice));
     let router = test_web_api_router(library, resolver, streams);
     let shown = format!("/namespaces/team/spaces/{space}/requests/{request}");
@@ -196,6 +212,7 @@ async fn journal_library(
         .tenant_kind(TenantKind::Org)
         .org_role(Some(OrgRole::Admin))
         .channel(ActorChannel::Web)
+        .person_sign_in_id(Some(Uuid::now_v7().to_string()))
         .build();
     let bob = Caller {
         person_id: ids["bob"].clone(),
@@ -275,11 +292,17 @@ async fn journal_state(
         .server_name("test")
         .server_version("0")
         .authorization_server("http://127.0.0.1:8080/api")
+        .decision_pages(lorebay_core::DecisionPages {
+            step_up: true,
+            ..Default::default()
+        })
         .released(
             Released::builder()
                 .surfaces([
                     lorebay_core::PERSONAL_SPACES_SURFACE,
                     lorebay_core::INBOX_SURFACE,
+                    lorebay_core::STEP_UP_SURFACE,
+                    lorebay_core::SHORT_LINKS_SURFACE,
                 ])
                 .build(),
         )

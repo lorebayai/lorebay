@@ -634,11 +634,7 @@ fn latest_version_check(table: &mut TableCreateStatement) {
             .clone()
             .eq(Expr::col(File::Role).is_not_null())
             .and(live.clone().or(Expr::col(File::Summary).is_null()))
-            .and(
-                Expr::col(File::AgentId)
-                    .is_null()
-                    .or(live.clone().and(Expr::col(File::Summary).is_not_null())),
-            )
+            .and(Expr::col(File::AgentId).is_null().or(live.clone()))
             .and(live.not().or(Expr::col(File::LatestVersion).is_not_null()))
             .and(
                 Expr::col(File::LatestVersion)
@@ -960,11 +956,6 @@ fn version_author_check() -> Expr {
     Expr::col(AgentId)
         .is_not_null()
         .eq(Expr::col(PersonSignInId).is_null())
-        .and(
-            Expr::col(AgentId)
-                .is_null()
-                .or(Expr::col(Summary).is_not_null()),
-        )
 }
 
 fn deleted_version_check() -> Condition {
