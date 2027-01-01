@@ -566,7 +566,14 @@ async fn approve_space_request(server: &Server, space: &str, request: &Value) {
     let id = request["id"].as_str().unwrap();
     let path = format!("{}/requests/{id}", namespace_space_path(space));
     let owner = create_password_session_ok(server, DEVICE_A).await;
-    if list_page(server, &owner, &path, &[]).await["step_up"]["decisions"]
+    let shown: Value = browser_request(server, &owner, Method::GET, &path)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    if shown["step_up"]["decisions"]
         .as_array()
         .is_some_and(|decisions| {
             decisions
