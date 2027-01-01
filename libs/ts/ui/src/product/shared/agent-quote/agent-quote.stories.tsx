@@ -2,6 +2,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Check } from "lucide-react";
 import { Card } from "../../../primitives/card";
 import { Tray, TrayHeader } from "../../../primitives/tray";
+import { storyDecision } from "../../story-data/decision-examples";
+import { EnlargedText } from "../../story-data/enlarged-text";
+import { rightToLeft } from "../../story-data/right-to-left";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { agent, world } from "../../story-data/world";
 import { AgentQuote, type AgentQuoteProps } from "./agent-quote";
@@ -122,5 +125,39 @@ export const OnPhone: Story = {
         </Card>
       </Tray>
     </PhoneStoryShell>
+  ),
+};
+
+export const Display: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <AgentQuote
+      variant="display"
+      text={storyDecision.recorded.quote}
+      attribution={storyDecision.recorded.attribution}
+    />
+  ),
+};
+export const DisplayEnlargedPhone: Story = {
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EnlargedText>
+      <AgentQuote
+        variant="display"
+        text={refundQuestion.why ?? ""}
+        agent={summary.agent}
+      />
+    </EnlargedText>
+  ),
+};
+export const DisplayArabicPhone: Story = {
+  globals: { direction: "rtl", viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <AgentQuote
+      variant="display"
+      lang="ar"
+      text={rightToLeft.quotes[0] ?? ""}
+    />
   ),
 };
