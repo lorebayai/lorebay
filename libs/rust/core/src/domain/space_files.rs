@@ -2336,6 +2336,7 @@ async fn build_evidence_entries(
     by_goal: &HashMap<Uuid, HashSet<Uuid>>,
 ) -> Result<Vec<EvidenceFor>, AgentFileError> {
     let mut entries = Vec::new();
+    // Board::load is single-goal; current_checks loads one goal at a time to match get_goal.
     for goal in goals {
         let Some(check_ids) = by_goal.get(&goal.id) else {
             continue;
