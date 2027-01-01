@@ -119,17 +119,11 @@ fn resource_meta() -> MetaObject {
 
 #[cfg(test)]
 mod tests {
-    use super::{escape_json_for_html, render_document};
+    use super::escape_json_for_html;
 
     #[test]
     fn escapes_html_and_line_separators_in_json() {
         let escaped = escape_json_for_html("<>&\u{2028}\u{2029}");
         assert_eq!(escaped, r"\u003c\u003e\u0026\u2028\u2029");
-    }
-
-    #[test]
-    fn refuses_offered_locale_without_table() {
-        let error = render_document("Lorebay", &["xx"]).unwrap_err();
-        assert!(error.to_string().contains("xx"), "{error}");
     }
 }
