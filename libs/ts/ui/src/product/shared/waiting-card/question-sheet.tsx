@@ -56,7 +56,7 @@ function AskerLine({ space, ...agent }: QuestionAsker) {
   const t = useTranslations();
   return (
     <div className={styles.asker}>
-      <AgentMark {...agent} badge="corner" hideName nested />
+      <AgentMark {...agent} badge="corner" size="compact" hideName nested />
       <div className={styles.askerText}>
         <span>
           {t.rich("ui.shared.questionSheet.asks", {

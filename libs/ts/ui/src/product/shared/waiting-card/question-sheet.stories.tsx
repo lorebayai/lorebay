@@ -179,7 +179,7 @@ export const PaymentWithFile: Story = {
             children: (
               <>
                 <AmountFigure value={payment.sum} purpose={payment.purpose} />
-                <p>{payment.effect}</p>
+                <p className={styles.paymentEffect}>{payment.effect}</p>
               </>
             ),
             actions: choices(),
@@ -206,7 +206,7 @@ export const Payment: Story = {
           actions={choices()}
         >
           <AmountFigure value={payment.sum} purpose={payment.purpose} />
-          <p>{payment.effect}</p>
+          <p className={styles.paymentEffect}>{payment.effect}</p>
         </QuestionSheet>
       </Stage>
     );

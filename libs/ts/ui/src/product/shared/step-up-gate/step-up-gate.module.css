@@ -302,6 +302,12 @@
   gap: var(--space-md);
 }
 
+@media (width > 640px) {
+  .passwordStep {
+    gap: var(--space-lg);
+  }
+}
+
 .passwordStep :global([data-slot="password-input"][data-readonly]) {
   border-style: solid;
 }

@@ -887,9 +887,10 @@
   }
 
   & :is(.page, .markdownPage, .markdownSource) {
-    --color-surface: var(--color-paper);
-    --color-surface-raised: var(--color-paper);
+    --color-surface: var(--color-embedded-paper);
+    --color-surface-raised: var(--color-embedded-paper);
     --color-surface-sunken: var(--color-paper-sunken);
+    --color-surface-hover: var(--color-paper-outline);
     --color-outline: var(--color-paper-outline);
     --color-outline-subtle: var(--color-paper-outline-subtle);
     --color-outline-strong: var(--color-on-paper-muted);
@@ -924,7 +925,7 @@
 .preview[data-embedded][data-kind="markdown"] .frame,
 .preview[data-embedded] .frame.embeddedPage {
   height: auto;
-  max-height: min(var(--file-preview-frame-height), 55dvh);
+  max-height: none;
   background: transparent;
   box-shadow: none;
 }
@@ -938,6 +939,27 @@
 .preview[data-embedded] .embeddedPage .page {
   inline-size: 100%;
   aspect-ratio: auto;
+  gap: clamp(var(--space-xs), 1.6cqi, var(--space-md));
+  padding: clamp(var(--space-lg), 8cqi, var(--space-3xl));
+  font-size: clamp(0.875rem, 3.25cqi, 1.75rem);
+  line-height: 1.45;
+
+  & h3 {
+    font-size: clamp(1.125rem, 6cqi, 3.5rem);
+    line-height: 1.15;
+  }
+
+  & p {
+    max-inline-size: 65ch;
+  }
+
+  & .organization {
+    font-size: clamp(0.75rem, 2.65cqi, 1.375rem);
+    font-weight: 400;
+    line-height: 1.35;
+    letter-spacing: normal;
+    text-transform: none;
+  }
 }
 
 .preview[data-embedded] :is(.markdownPage, .markdownSource) {

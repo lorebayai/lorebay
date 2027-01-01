@@ -55,6 +55,7 @@ colors:
   provider-button-outline: "#747775"
   on-provider-button: "#1f1f1f"
   paper: "#ffffff"
+  embedded-paper: "#ffffff"
   paper-sunken: "#f1eee9"
   paper-outline: "#d8d3cb"
   paper-outline-subtle: "#e6e2db"
@@ -112,6 +113,7 @@ colors:
   provider-button-outline-dark: "#8e918f"
   on-provider-button-dark: "#e3e3e3"
   paper-dark: "#ffffff"
+  embedded-paper-dark: "#e6e6e6"
   paper-sunken-dark: "#f1eee9"
   paper-outline-dark: "#d8d3cb"
   paper-outline-subtle-dark: "#e6e2db"
@@ -1947,18 +1949,21 @@ here.
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
   question is 40px with 1.08 line height, or 28px when a figure or quote leads.
-  Show the asking agent's mark with its tool badge, bold name, “asks,” and
+  Show the asking agent's 28px mark with its tool badge, bold name, “asks,” and
   the space in muted ink together. Leave 24–32px between content groups on
   desktop. A slim question on its own page is
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
-  its buttons at the bottom. The sheet stays centered from 1600px on.
+  its buttons at the bottom. Leave 32px between the heading and the body
+  when a full phone sheet leads with a figure or quote. The sheet stays
+  centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
-  the 372px question with a 32px gap. Use light paper for documents in both
-  themes. On a phone, give the preview a 16px top and side inset and a soft
-  shadow above a question sheet that hugs its content at the bottom. Short
-  previews keep their natural height and tall previews scroll within the card.
+  the 372px question with a 32px gap. Give the preview a soft shadow and
+  light paper, dimmed in dark mode. Markdown and single-page documents show
+  at their natural height. On a phone, give the preview a 16px top and side
+  inset above a question sheet that hugs its content at the bottom. The
+  decision screen keeps the question in view while reading a long file.
 - **Password step.** Keep the question and losses in place and add the
-  field to their card. “Forgot it?” goes above the field at its end.
+  56px field to their card. “Forgot it?” goes above the field at its end.
   “Use Google instead” goes underneath for a person who signs in that way.
   An applicable verification frequency sits at the end of the line below
   the field.
@@ -2221,6 +2226,7 @@ components:
   question-sheet-file: {width: 960px}
   question-sheet-aside: {width: 372px}
   question-sheet-file-gap: {size: "{spacing.xl}"}
+  password-input-answer: {height: 56px}
   large-number: {typography: "600 4rem/1 var(--font-fraunces)"}
   large-number-phone: {size: 3.75rem}
   changed-value: {typography: "600 4rem/1 var(--font-fraunces)"}

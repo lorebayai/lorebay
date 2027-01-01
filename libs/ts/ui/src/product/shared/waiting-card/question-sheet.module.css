@@ -138,6 +138,7 @@
 
 .thirdAnswer :is(a, button) {
   color: var(--link-place-text-color);
+  font: var(--button-answer-typography);
   text-decoration: underline;
   text-decoration-thickness: var(--space-border);
   text-underline-offset: var(--space-3xs);
@@ -168,6 +169,8 @@
 
 .file {
   min-inline-size: 0;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sheet);
 }
 
 .fileColumns .sheet {
@@ -186,9 +189,12 @@
 }
 
 @media (width <= 640px) {
-  .content,
   .body {
     gap: var(--space-md);
+  }
+
+  .sheet[data-emphasis="figure"] .content {
+    gap: var(--space-xl);
   }
 
   .sheet,
@@ -239,8 +245,6 @@
     align-self: start;
     margin: var(--space-md) var(--space-md) 0;
     overflow: clip;
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-sheet);
   }
 
   .fileColumns .sheet {
@@ -255,6 +259,10 @@
       var(--confirm-dialog-sheet-rounded) 0 0;
     box-shadow: var(--shadow-float);
     overscroll-behavior: contain;
+  }
+
+  .fileColumns .sheet .content {
+    gap: var(--space-md);
   }
 
   .actions:not([data-measuring]) {
