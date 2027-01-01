@@ -83,6 +83,7 @@ pub use join_prompt_connect::{JOIN_PROMPT_TOOLS, connect_tool_kind};
 pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
 pub use knowledge_diff::*;
+pub use standing_acceptances::*;
 mod knowledge_diff;
 pub use knowledge_batch_approve::*;
 pub use knowledge_erase::*;
@@ -654,6 +655,7 @@ mod agent_members;
 mod connect_tool;
 mod join_prompt_connect;
 mod plugin_suggestion;
+mod standing_acceptances;
 
 mod agent_departure;
 pub(crate) mod agent_departure_notice;

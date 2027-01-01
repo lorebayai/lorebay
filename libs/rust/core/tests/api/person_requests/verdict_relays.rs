@@ -1,17 +1,28 @@
-use crate::request_reads::RequestReadExt;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use chrono::{DateTime, Utc};
 use lorebay_core::{
     AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NotMeRead, NotMeRequestInput,
     PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole, TaskEnding,
     TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskTarget,
     TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task, not_me_request,
-    read_not_me_states, read_person_request, read_task, return_task,
+    read_not_me_states, read_person_request, read_standing_task_acceptances, read_task,
+    return_task,
 };
+use lorebay_database::begin_read;
 use lorebay_messages::Message;
 use uuid::Uuid;
 
-use super::super::helpers::{Fixture, SPACE, new_task, with_postgres, with_sqlite};
-use super::relays::setup;
+use super::super::helpers::{
+    Fixture, Gates, OTHER_TENANT_ID, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
+};
+use super::super::task_claims::StepClock;
+use super::relays::{relay_state, setup};
 use super::writes::{member, person};
+use crate::request_reads::RequestReadExt;
+use delivery::finish_next;
+use task_not_me::{accepted_event, verdict_task_id, void_task_verdict};
 
 const ACCEPT_WORDS: &str = "Accept the result, it covers everything.";
 const RETURN_WORDS: &str = "Please send this back for another pass.";
@@ -68,8 +79,18 @@ async fn relay_accept(
     task_id: &str,
     quote: Option<&str>,
 ) -> TaskVerdictOutcome {
+    relay_accept_version(state, caller, task_id, 1, quote).await
+}
+
+async fn relay_accept_version(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    task_id: &str,
+    version: i64,
+    quote: Option<&str>,
+) -> TaskVerdictOutcome {
     let input = AcceptTaskInput::builder()
-        .version(1)
+        .version(version)
         .quote(quote.map(str::to_owned))
         .build();
     state
@@ -324,6 +345,183 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
         .await
         .unwrap_err();
     assert_eq!(req_err.code(), "person_request.not_found");
+}
+
+#[tokio::test]
+async fn read_standing_task_acceptances_restores_acceptance_when_relayed_return_is_voided() {
+    with_sqlite(async |fixture, _| restores_acceptance(fixture).await).await;
+    with_postgres(restores_acceptance).await;
+}
+
+async fn restores_acceptance(fixture: &Fixture) {
+    fixture.space().await;
+    let t1 = DateTime::from_timestamp(Utc::now().timestamp() + 1, 0).unwrap();
+    let clock = Arc::new(StepClock::at(SystemTime::from(t1)));
+    let (state, maker) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    let relayer = moss(fixture, &maker).await;
+    let sam = person(fixture, "sam").await.unwrap();
+    member(fixture, "sam", SpaceRole::Owner).await.unwrap();
+    let delivered = finish_reviewed(&state, &maker, "Restored acceptance", false).await;
+    let id = delivered.read.task.task_id.expose();
+    let accepted = relay_accept(&state, &sam, id, None).await;
+    let task_uuid = verdict_task_id(fixture, &accepted.verdict.id).await;
+
+    clock.advance(60);
+    let returned = relay_return(
+        &state,
+        &relayer,
+        id,
+        accepted.review_revision,
+        Some(RETURN_WORDS),
+    )
+    .await;
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let during_return = read_standing_task_acceptances(&fixture.database, tenant, &[task_uuid])
+        .await
+        .unwrap();
+    assert!(during_return.is_empty(), "{during_return:?}");
+
+    clock.advance(60);
+    void_task_verdict(&state, &fixture.person, id, &returned.verdict.id).await;
+    let restored = read_standing_task_acceptances(&fixture.database, tenant, &[task_uuid])
+        .await
+        .unwrap();
+    assert_eq!(restored.len(), 1, "{restored:?}");
+    let items = &restored[&task_uuid];
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].verdict_id,
+        Uuid::parse_str(&accepted.verdict.id).unwrap()
+    );
+    assert_eq!(items[0].decided_at, t1);
+    assert!(!items[0].own_party);
+}
+
+#[tokio::test]
+async fn read_standing_task_acceptances_omits_voided_acceptance_across_versions() {
+    with_sqlite(async |fixture, _| omits_voided_across_versions(fixture).await).await;
+    with_postgres(omits_voided_across_versions).await;
+}
+
+async fn omits_voided_across_versions(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let delivered = finish_reviewed(&state, &maker, "Two versions", false).await;
+    let id = delivered.read.task.task_id.expose();
+    let v1_accepted = relay_accept(&state, &relayer, id, Some(ACCEPT_WORDS)).await;
+    let v1_returned = relay_return(
+        &state,
+        &relayer,
+        id,
+        v1_accepted.review_revision,
+        Some(RETURN_WORDS),
+    )
+    .await;
+    finish_next(&state, &maker, id, None).await;
+    let v2_accepted = relay_accept_version(&state, &fixture.person, id, 2, None).await;
+    let task_uuid = verdict_task_id(fixture, &v1_accepted.verdict.id).await;
+
+    void_task_verdict(&state, &fixture.person, id, &v1_returned.verdict.id).await;
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let both = read_standing_task_acceptances(&fixture.database, tenant, &[task_uuid])
+        .await
+        .unwrap();
+    assert_eq!(
+        both[&task_uuid]
+            .iter()
+            .map(|item| item.verdict_id)
+            .collect::<Vec<_>>(),
+        vec![
+            Uuid::parse_str(&v1_accepted.verdict.id).unwrap(),
+            Uuid::parse_str(&v2_accepted.verdict.id).unwrap(),
+        ]
+    );
+
+    void_task_verdict(&state, &fixture.person, id, &v1_accepted.verdict.id).await;
+    let only_v2 = read_standing_task_acceptances(&fixture.database, tenant, &[task_uuid])
+        .await
+        .unwrap();
+    let items = &only_v2[&task_uuid];
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].verdict_id,
+        Uuid::parse_str(&v2_accepted.verdict.id).unwrap()
+    );
+    let event = accepted_event(fixture, &v2_accepted.verdict.id).await;
+    assert_eq!(
+        items[0].version_id,
+        Uuid::parse_str(event.metadata["version_id"].as_str().unwrap()).unwrap()
+    );
+    assert!(items[0].own_party);
+}
+
+#[tokio::test]
+async fn read_standing_task_acceptances_reads_batch_within_tenant() {
+    with_sqlite(async |fixture, _| reads_batch_within_tenant(fixture).await).await;
+    with_postgres(reads_batch_within_tenant).await;
+}
+
+async fn reads_batch_within_tenant(fixture: &Fixture) {
+    let (state, maker) = setup(fixture).await;
+    let relayer = moss(fixture, &maker).await;
+    let task_a = finish_reviewed(&state, &maker, "Batch A", false).await;
+    let a_id = task_a.read.task.task_id.expose();
+    let a_accepted = relay_accept(&state, &fixture.person, a_id, None).await;
+    let a_uuid = verdict_task_id(fixture, &a_accepted.verdict.id).await;
+
+    let task_b = finish_reviewed(&state, &maker, "Batch B", false).await;
+    let b_id = task_b.read.task.task_id.expose();
+    let b_accepted = relay_accept(&state, &relayer, b_id, Some(ACCEPT_WORDS)).await;
+    let b_uuid = verdict_task_id(fixture, &b_accepted.verdict.id).await;
+    void_task_verdict(&state, &fixture.person, b_id, &b_accepted.verdict.id).await;
+
+    let task_c = finish_reviewed(&state, &maker, "Batch C", false).await;
+    let c_key = task_c.read.task.key.as_str();
+    let is_c_finished = |event: &lorebay_core::Event| {
+        event.kind == "task.finished"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_deref())
+                == Some(c_key)
+    };
+    let c_events = wait_for_events(&fixture.database, 1, is_c_finished)
+        .await
+        .unwrap();
+    let c_uuid = c_events
+        .iter()
+        .find(|event| is_c_finished(event))
+        .unwrap()
+        .refs
+        .record
+        .as_ref()
+        .unwrap()
+        .id;
+
+    let tx = begin_read(&fixture.database).await.unwrap();
+    let tenant = Uuid::parse_str(&fixture.person.tenant_id).unwrap();
+    let batch = read_standing_task_acceptances(&tx, tenant, &[a_uuid, b_uuid, c_uuid, a_uuid])
+        .await
+        .unwrap();
+    assert_eq!(batch.keys().copied().collect::<Vec<_>>(), vec![a_uuid]);
+    assert_eq!(batch[&a_uuid].len(), 1);
+    assert_eq!(
+        batch[&a_uuid][0].verdict_id,
+        Uuid::parse_str(&a_accepted.verdict.id).unwrap()
+    );
+
+    let other_tenant = Uuid::parse_str(OTHER_TENANT_ID).unwrap();
+    let cross = read_standing_task_acceptances(&tx, other_tenant, &[a_uuid, b_uuid])
+        .await
+        .unwrap();
+    assert!(cross.is_empty(), "{cross:?}");
 }
 
 mod delivery;
