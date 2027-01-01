@@ -808,6 +808,10 @@
   display: grid;
 }
 
+.page[data-phone] .closedAddress {
+  min-block-size: 0;
+}
+
 .closedAddress > section {
   min-block-size: 100%;
 }

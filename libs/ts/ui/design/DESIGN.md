@@ -2035,8 +2035,10 @@ here.
   attribution use separate lines. One button at least 260px
   by 48px leads on as the primary action and fills the width between 32px
   phone insets. Center the 15px “See details” or next-item note beneath
-  the button. A kept draft has a quiet Copy action in its heading. At enlarged text sizes,
-  cap the title by the available width on phones and computers. The page
+  the button. A kept draft has a quiet Copy action at the text’s inline end.
+  Fade the last visible line when a long landscape draft continues below.
+  At enlarged text sizes, cap the title by the available width on phones
+  and computers. The page
   uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
   use 18px type. The active step uses 28px serif text and gives its action

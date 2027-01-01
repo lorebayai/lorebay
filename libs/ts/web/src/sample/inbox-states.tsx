@@ -157,6 +157,7 @@ export function InboxStatesStory({
   const [filters, setFilters] = useState(initialFilters);
   const [order, setOrder] = useState<InboxOrder>("default");
   const [selected, setSelected] = useState<InboxSelection>();
+  const [leftClosedAddress, setLeftClosedAddress] = useState(false);
   const [unread, setUnread] = useState(
     () => new Set(updates.filter((item) => item.unread).map(({ id }) => id)),
   );
@@ -351,7 +352,10 @@ export function InboxStatesStory({
             : undefined)
         }
         initiallyOpen={Boolean(closeFirstQuestion)}
-        linkedClosed={staleAddress && !selected ? "stale" : undefined}
+        linkedClosed={
+          staleAddress && !leftClosedAddress && !selected ? "stale" : undefined
+        }
+        onLeaveLinkedClosed={() => setLeftClosedAddress(true)}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {

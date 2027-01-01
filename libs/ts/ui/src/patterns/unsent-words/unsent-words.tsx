@@ -65,6 +65,7 @@ export function UnsentWords({
             <CopyButton
               text={words}
               selectionRef={textRef}
+              className={css.headingCopy}
               variant="ghost"
               size="sm"
             />

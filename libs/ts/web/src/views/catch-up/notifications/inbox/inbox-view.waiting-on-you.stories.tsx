@@ -545,6 +545,26 @@ export const WrittenAnswerPhone = {
   name: "Written answer recorded · phone",
 };
 
+export const SpaceOnlyAnswerPhone: Story = {
+  ...scenario("written-answer", true),
+  name: "Answered question about a space · phone",
+  args: {
+    state: "written-answer",
+    phone: true,
+    request: { target: { ...requests[0].target, spaceOnly: true } },
+  },
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "More actions" }),
+    );
+    await expect(
+      await page.findByRole("menuitem", { name: "Crew launch" }),
+    ).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  },
+};
+
 export const DecliningApproval = {
   ...scenario("declining-approval"),
   name: "Decline approval form",

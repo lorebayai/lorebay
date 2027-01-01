@@ -28,6 +28,15 @@
   gap: var(--space-2xs) var(--space-xs);
 }
 
+.headingCopy {
+  margin-inline-start: auto;
+  padding-inline-end: 0;
+}
+
+.headingCopy :global([data-label]) {
+  justify-self: end;
+}
+
 .label {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -60,7 +69,7 @@
   }
 
   .root[data-phone] .text[data-fade-after] {
-    --fade-after: var(--space-md);
+    --fade-after: var(--space-xl);
     --fade-after-edge: var(--space-2xs);
   }
 }

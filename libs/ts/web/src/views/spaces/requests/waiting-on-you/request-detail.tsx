@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { ApprovalBlock } from "../approval-block";
 import { RequestAsker, RequestCardHead } from "./request-card-head";
-import { RequestEnd } from "./request-end";
+import { RequestEnd, RequestEndMenu } from "./request-end";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { useDraftMoveHold } from "../../../../shell/hold-move";
@@ -698,41 +698,37 @@ export function RequestDetail({
     const when = outcome?.when || receipt?.when || notice?.when;
     const target = shownTarget(request.target);
     const targetHref = target && requestTargetHref(base, navigation, target);
+    const spaceHref =
+      request.target.spaceOnly &&
+      allowedRouteHref(base, navigation, space?.href, "space", {
+        spaceId: request.target.spaceId,
+      });
+    const reference =
+      target && targetHref
+        ? { href: targetHref, label: target.title }
+        : space && spaceHref
+          ? { href: spaceHref, label: space.label }
+          : undefined;
     const referenceMenu =
       phoneMoreTarget &&
       !noAccess &&
-      target &&
-      targetHref &&
+      reference &&
       createPortal(
-        <Menu presentation="sheet">
-          <MenuTrigger
+        <RequestEndMenu>
+          <MenuItem
+            value={reference.href}
             render={
-              <IconButton
-                icon={Ellipsis}
-                size="touch"
-                label={t("web.requests.requestDetail.moreActions")}
+              <Link
+                href={reference.href}
+                onClick={(event) => {
+                  followRouteLink(event, reference.href, navigation.onNavigate);
+                }}
               />
             }
-          />
-          <MenuContent
-            align="end"
-            aria-label={t("web.requests.requestDetail.moreActions")}
           >
-            <MenuItem
-              value={targetHref}
-              render={
-                <Link
-                  href={targetHref}
-                  onClick={(event) => {
-                    followRouteLink(event, targetHref, navigation.onNavigate);
-                  }}
-                />
-              }
-            >
-              <bdi>{target.title}</bdi>
-            </MenuItem>
-          </MenuContent>
-        </Menu>,
+            <bdi>{reference.label}</bdi>
+          </MenuItem>
+        </RequestEndMenu>,
         phoneMoreTarget,
       );
     const answer =
@@ -1709,7 +1705,14 @@ export function RequestDetail({
           {file}
           {leadAmount && (
             <div className={css.leadAmount}>
-              <AmountFigure value={leadAmount.value} />
+              <AmountFigure
+                value={leadAmount.value}
+                purpose={
+                  leadAmount.name.trim().toLowerCase() !== "amount" ? (
+                    <bdi>{leadAmount.name}</bdi>
+                  ) : undefined
+                }
+              />
             </div>
           )}
           {usesApprovalBlock ? (

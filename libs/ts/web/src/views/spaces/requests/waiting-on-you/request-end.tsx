@@ -1,8 +1,27 @@
 "use client";
 
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuTrigger } from "@lorebay/ui/menu";
+import { Ellipsis } from "lucide-react";
+import { useTranslations } from "#translator";
 import { RequestPane } from "@lorebay/ui/request-pane";
 import { useEffect, useRef, type ReactNode } from "react";
 import css from "./request-detail.module.css";
+
+export function RequestEndMenu({ children }: { children: ReactNode }) {
+  const t = useTranslations();
+  const label = t("web.requests.requestDetail.moreActions");
+  return (
+    <Menu presentation="sheet">
+      <MenuTrigger
+        render={<IconButton icon={Ellipsis} size="touch" label={label} />}
+      />
+      <MenuContent align="end" aria-label={label}>
+        {children}
+      </MenuContent>
+    </Menu>
+  );
+}
 
 export function RequestEnd({
   title,

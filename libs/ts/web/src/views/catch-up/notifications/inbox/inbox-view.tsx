@@ -6,11 +6,15 @@ import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import { MenuItem } from "@lorebay/ui/menu";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { emptyReason } from "../../../spaces/requests/waiting-on-you/decision-reason";
-import { RequestEnd } from "../../../spaces/requests/waiting-on-you/request-end";
+import {
+  RequestEnd,
+  RequestEndMenu,
+} from "../../../spaces/requests/waiting-on-you/request-end";
 import { ArrowLeft } from "lucide-react";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -180,6 +184,31 @@ function InboxTabs({
       </div>
       {children}
     </Tabs>
+  );
+}
+
+function InboxEndBar({
+  phone,
+  back,
+  children,
+}: {
+  phone: boolean;
+  back: () => void;
+  children?: ReactNode;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={css.endBar} data-phone-header={phone || undefined}>
+      <Button
+        variant="ghost"
+        size={phone ? "touch" : undefined}
+        leadingIcon={ArrowLeft}
+        onClick={back}
+      >
+        {t("web.catchUp.inbox.title")}
+      </Button>
+      {children}
+    </div>
   );
 }
 
@@ -2064,6 +2093,31 @@ function InboxContent(projection: InboxViewProps) {
         (view.resolvedFilter === "relayed" &&
           ((view.relayedTotal ?? 0) > onePage ||
             Boolean(view.relayedOlder && view.relayedOlder !== "done"))));
+  function advanceLinkedEnd() {
+    if (linkedNext) pick(linkedNext.id, "queue", true);
+    else view.onLeaveLinkedClosed?.();
+  }
+
+  const linkedEnd = view.linkedClosed && (
+    <LinkedRequestEnd
+      id={view.linkedClosedId ?? ""}
+      phone={phone}
+      title={t(
+        view.linkedClosed === "stale"
+          ? "web.catchUp.inbox.linkedRequestStale"
+          : "web.catchUp.inbox.linkedRequestWithdrawn",
+      )}
+      action={
+        <Button variant="primary" size="touch" onClick={advanceLinkedEnd}>
+          {t(
+            linkedNext
+              ? "web.catchUp.inbox.nextRequest"
+              : "web.catchUp.inbox.backToInbox",
+          )}
+        </Button>
+      }
+    />
+  );
   return (
     <InboxFrame
       view={view}
@@ -2110,9 +2164,11 @@ function InboxContent(projection: InboxViewProps) {
         data-page-column="record"
         data-empty={emptyPage || undefined}
         data-only-resolved={onlyResolvedPage || undefined}
-        data-centered-end={centeredEnd || undefined}
+        data-centered-end={
+          centeredEnd || (phone && Boolean(linkedEnd)) || undefined
+        }
       >
-        {phone && showControls && !centeredEnd && (
+        {phone && showControls && !centeredEnd && !linkedEnd && (
           <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>
         )}
         {phone && <VisuallyHidden>{title}</VisuallyHidden>}
@@ -2152,35 +2208,25 @@ function InboxContent(projection: InboxViewProps) {
           </Notice>
         )}
         {view.inboxBanner}
-        {view.linkedClosed && (
-          <div className={css.closedAddress}>
-            <LinkedRequestEnd
-              id={view.linkedClosedId ?? ""}
-              phone={phone}
-              title={t(
-                view.linkedClosed === "stale"
-                  ? "web.catchUp.inbox.linkedRequestStale"
-                  : "web.catchUp.inbox.linkedRequestWithdrawn",
-              )}
-              action={
-                <Button
-                  variant="primary"
-                  size="touch"
-                  onClick={() => {
-                    if (linkedNext) pick(linkedNext.id, "queue", true);
-                    else view.onLeaveLinkedClosed?.();
-                  }}
-                >
-                  {t(
-                    linkedNext
-                      ? "web.catchUp.inbox.nextRequest"
-                      : "web.catchUp.inbox.backToInbox",
-                  )}
-                </Button>
-              }
-            />
-          </div>
-        )}
+        {linkedEnd &&
+          (phone ? (
+            <div className={css.centeredEnd}>
+              <InboxEndBar phone back={() => view.onLeaveLinkedClosed?.()}>
+                {linkedNext && (
+                  <RequestEndMenu>
+                    <MenuItem value="next" onSelect={advanceLinkedEnd}>
+                      {t("web.catchUp.inbox.nextRequest")}
+                    </MenuItem>
+                  </RequestEndMenu>
+                )}
+              </InboxEndBar>
+              <div className={css.endRecord}>
+                <div className={css.closedAddress}>{linkedEnd}</div>
+              </div>
+            </div>
+          ) : (
+            <div className={css.closedAddress}>{linkedEnd}</div>
+          ))}
         {leftList.length > 0 && (
           <div className={css.unsentBlock}>
             {leftList.map(({ id, text, title }) => (
@@ -2201,22 +2247,17 @@ function InboxContent(projection: InboxViewProps) {
         )}
         {centeredEnd && (
           <div className={css.centeredEnd}>
-            <div className={css.endBar} data-phone-header={phone || undefined}>
-              <Button
-                variant="ghost"
-                size={phone ? "touch" : undefined}
-                leadingIcon={ArrowLeft}
-                onClick={() => {
-                  if (currentId) {
-                    setDismissedPane(currentId);
-                    closePane(currentId);
-                  }
-                }}
-              >
-                {t("web.catchUp.inbox.title")}
-              </Button>
+            <InboxEndBar
+              phone={phone}
+              back={() => {
+                if (currentId) {
+                  setDismissedPane(currentId);
+                  closePane(currentId);
+                }
+              }}
+            >
               {phone && <span ref={setPhoneMoreEl} />}
-            </div>
+            </InboxEndBar>
             <div ref={phone ? detail : undefined} className={css.endRecord}>
               {content}
             </div>
