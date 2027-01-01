@@ -4,7 +4,7 @@ import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useCallback, useState } from "react";
 import { useDeletionPreview } from "../../../../shell/use-deletion-preview";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionRefusalSample,
@@ -692,17 +692,24 @@ const returnToDeletion = (element: HTMLElement) => {
   element.ownerDocument.dispatchEvent(new Event("visibilitychange"));
 };
 
+async function expectDeletionQuestion(
+  page: ReturnType<typeof within>,
+  name: string | RegExp,
+) {
+  const dialog = await page.findByRole("alertdialog", { name });
+  await waitFor(() => expect(within(dialog).getByText(name)).toBeVisible());
+}
+
 export const DeletionOneBlocker: Story = {
   ...OnlyOwner,
   name: "Account deletion, one blocker",
   render: () => <DeletionReturnStory start={1} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("alertdialog", {
-        name: /First, give .*Rowanfield.* a new owner/u,
-      }),
-    ).toBeVisible();
+    await expectDeletionQuestion(
+      page,
+      /First, give .*Rowanfield.* a new owner/u,
+    );
   },
 };
 
@@ -712,14 +719,10 @@ export const DeletionSoloBlocker: Story = {
   render: () => <DeletionReturnStory start={2} keepSolo />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await page.findByRole("alertdialog", { name: "First, settle these two" });
+    await expectDeletionQuestion(page, "First, settle these two");
     returnToDeletion(canvasElement);
     const studio = deletionRefusalSample.orgs[1];
-    await expect(
-      await page.findByRole("alertdialog", {
-        name: /First, delete .*Elena’s studio/u,
-      }),
-    ).toBeVisible();
+    await expectDeletionQuestion(page, /First, delete .*Elena’s studio/u);
     const organization = page.getByRole("link", {
       name: "Delete organization",
     });
@@ -737,19 +740,14 @@ export const DeletionBlockersSettled: Story = {
   render: () => <DeletionReturnStory start={2} />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("alertdialog", { name: "First, settle these two" }),
-    ).toBeVisible();
+    await expectDeletionQuestion(page, "First, settle these two");
     returnToDeletion(canvasElement);
-    await expect(
-      await page.findByRole("alertdialog", {
-        name: /First, give .*Rowanfield.* a new owner/u,
-      }),
-    ).toBeVisible();
+    await expectDeletionQuestion(
+      page,
+      /First, give .*Rowanfield.* a new owner/u,
+    );
     returnToDeletion(canvasElement);
-    await expect(
-      await page.findByRole("alertdialog", { name: "Delete your account?" }),
-    ).toBeVisible();
+    await expectDeletionQuestion(page, "Delete your account?");
     await expect(page.getByRole("textbox", { name: /^Type /u })).toHaveValue(
       "",
     );
@@ -762,9 +760,7 @@ export const DeletionBlockersRefreshFailed: Story = {
   render: () => <DeletionReturnStory start={2} fail />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("alertdialog", { name: "First, settle these two" }),
-    ).toBeVisible();
+    await expectDeletionQuestion(page, "First, settle these two");
     returnToDeletion(canvasElement);
     await expect(await page.findByRole("alert")).toHaveTextContent(
       "Couldn’t check whether these are settled.",
