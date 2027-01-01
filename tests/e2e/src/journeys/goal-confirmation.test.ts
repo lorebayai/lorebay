@@ -18,10 +18,13 @@ import {
 } from "../flows";
 import type { Agent } from "../mcp";
 import { InboxPage } from "../pages/inbox";
+import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
 import type { Org, Person, Target } from "../target";
 
 interface Goal {
   readonly title: string;
+  readonly short_link: string;
   readonly terms: { readonly checks: readonly { readonly id: string }[] };
   readonly id: string;
   readonly key: string;
@@ -33,33 +36,40 @@ interface Goal {
   readonly confirmation: { readonly not_yet?: { reason: string } } | null;
 }
 
-async function setupGoalSpace({
-  target,
-  discovery,
-  page,
-  signIn,
-  connect,
-}: {
-  target: Target;
-  discovery: Discovery;
-  page: Page;
-  signIn: (org: Org, person: Person) => Promise<Session>;
-  connect: (org: Org, person: Person, tool: string) => Promise<Agent>;
-}) {
-  const org = await target.makeOrg(1);
+async function setupGoalSpace(
+  {
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  }: {
+    target: Target;
+    discovery: Discovery;
+    page: Page;
+    signIn: (org: Org, person: Person) => Promise<Session>;
+    connect: (org: Org, person: Person, tool: string) => Promise<Agent>;
+  },
+  withReader = false,
+) {
+  const org = await target.makeOrg(withReader ? 2 : 1);
   const needs = [...signInNeeds, "surface.web_api", ...agentNeeds] as const;
   if (!(await needsWithRefusals({ discovery, page, org }, ...needs))) {
     return null;
   }
   const person = personAt(org, 0);
   const session = await signIn(org, person);
-  const space = await spaceWith(session, `Goals ${person.username}`);
+  const space = await spaceWith(
+    session,
+    `Goals ${person.username}`,
+    withReader ? [[personAt(org, 1), "viewer"]] : [],
+  );
   const agent = await connect(org, person, "Writer");
   await joinSpace(session, agent, space, "Writer");
   const inSpace = ["--space", space.slug] as const;
   const show = async (key: string) =>
     cliRecord<Goal>(await session.cli.run("goal", "show", key, ...inSpace));
-  const passed = async (outcome: string) => {
+  const pursue = async (outcome: string) => {
     const terms = ["--outcome", outcome, "--check", "It is live"];
     const goal = cliRecord<Goal>(
       await session.cli.run(
@@ -67,6 +77,10 @@ async function setupGoalSpace({
       ),
     );
     toolRecord(await toolWrite(agent, "pursue_goal", { goal_id: goal.id }));
+    return goal;
+  };
+  const passed = async (outcome: string) => {
+    const goal = await pursue(outcome);
     const evidence = ["--evidence", "https://ci.example.com/runs/1"];
     cliRecord(
       await session.cli.run(
@@ -76,7 +90,7 @@ async function setupGoalSpace({
     );
     return show(goal.key);
   };
-  return { org, person, session, agent, space, inSpace, show, passed };
+  return { org, person, session, agent, space, inSpace, show, passed, pursue };
 }
 
 test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inbox", async ({
@@ -588,4 +602,161 @@ test("core/spaces/goals: Approve a proposed goal directly on its step-up link", 
     session.page.getByText("on the web", { exact: false }),
   ).toBeVisible();
   expect((await show(proposed.key)).state).toBe("active");
+});
+
+test("web/spaces/goals: Owner answers at the goal short link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+  openContext,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { org, person, session, agent, passed, show } = ctx;
+  const web = org.web ?? discovery.bases.web;
+  const tab = session.page;
+  const goal = await passed("Open the support desk");
+  if (
+    test.needs("surface.achievement_requests") ||
+    !test.needs("surface.step_up")
+  ) {
+    await tab.goto(goal.short_link);
+    await expect(tab).toHaveURL(
+      (url) => url.pathname !== new URL(goal.short_link).pathname,
+    );
+    await expect(
+      tab.getByRole("heading", { name: /^Is .* reached\?$/u }),
+    ).toHaveCount(0);
+    return;
+  }
+  const arrivals = toolRecord<{ items: { words: string }[] }>(
+    await agent.call("list_arrivals"),
+  );
+  expect(arrivals.items.map(({ words }) => words).join("\n")).toContain(
+    `The check of ${goal.key} passes independently.`,
+  );
+  expect(
+    arrivals.items.some(({ words }) => words.includes(goal.short_link)),
+  ).toBe(true);
+  const confirm = (view: Page) =>
+    view.getByRole("button", { name: "Confirm", exact: true });
+  await tab.goto(goal.short_link);
+  await confirm(tab).click();
+  await expect(tab.getByText("You confirmed it")).toBeVisible();
+  await expect(tab).toHaveURL(goal.short_link);
+  expect((await show(goal.id)).state).toBe("achieved");
+
+  const later = await passed("Ship the revised price page");
+  await tab.goto(later.short_link);
+  await tab.getByRole("button", { name: "Not yet", exact: true }).click();
+  const reason = "The annual price still needs correction.";
+  await tab.getByRole("textbox", { name: "What is missing?" }).fill(reason);
+  await tab.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(
+    tab.getByRole("heading", { name: reason, exact: false }),
+  ).toBeVisible();
+  await expect(tab).toHaveURL(later.short_link);
+  expect(await show(later.id)).toMatchObject({
+    state: "active",
+    confirmation: { not_yet: { reason } },
+  });
+
+  const claimed = await claimedGoal(session, agent, ctx.inSpace);
+  const browser = await openContext();
+  const signedOut = await browser.newPage();
+  const signInPage = new SignInPage(signedOut, web);
+  await signInPage.expectRedirectFrom(new URL(claimed.short_link));
+  await signInPage.submit(loginOf(person), person.password);
+  await signedOut.getByRole("button", { name: "Yes, ready" }).click();
+  await confirm(signedOut).click();
+  await expect(signedOut.getByText("You confirmed it")).toBeVisible();
+  await expect(signedOut).toHaveURL(claimed.short_link);
+  expect((await show(claimed.id)).state).toBe("achieved");
+});
+
+test("web/spaces/goals: Goal short links leave decisions to the owner of a waiting goal", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace(
+    { target, discovery, page, signIn, connect },
+    true,
+  );
+  if (!ctx) return;
+  const waiting = await ctx.passed("Open the partner help desk");
+  const other = await signIn(ctx.org, personAt(ctx.org, 1));
+  await other.page.goto(waiting.short_link);
+  await expect(
+    other.page.getByRole("heading", { name: waiting.title, exact: true }),
+  ).toBeVisible();
+  await expect(
+    other.page.getByRole("heading", { name: /^Is .* reached\?$/u }),
+  ).toHaveCount(0);
+
+  const active = await ctx.pursue("Publish the integration guide");
+  await ctx.session.page.goto(active.short_link);
+  await expect(
+    ctx.session.page.getByRole("heading", { name: active.title, exact: true }),
+  ).toBeVisible();
+  await expect(
+    ctx.session.page.getByRole("heading", { name: /^Is .* reached\?$/u }),
+  ).toHaveCount(0);
+});
+
+test("web/spaces/goals: A changed check closes the decision on its short link", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (
+    test.needs("surface.achievement_requests") ||
+    !test.needs("surface.step_up")
+  )
+    return;
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const goal = await ctx.passed("Publish the revised support hours");
+  const tab = ctx.session.page;
+  await tab.goto(goal.short_link);
+  const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
+  await expect(confirm).toBeVisible();
+  cliRecord(
+    await ctx.session.cli.run(
+      "goal",
+      "check",
+      goal.key,
+      "C-1",
+      "--fail",
+      "--wording-version",
+      "1",
+      "--note",
+      "The published hours are out of date.",
+      ...ctx.inSpace,
+    ),
+  );
+  await confirm.click();
+  await expect(
+    tab.getByRole("heading", { name: "This goal is no longer waiting" }),
+  ).toBeVisible();
+  await expect(tab).toHaveURL(goal.short_link);
+  expect((await ctx.show(goal.id)).state).toBe("active");
 });

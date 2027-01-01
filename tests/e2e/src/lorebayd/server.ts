@@ -386,6 +386,9 @@ function serverConfig(
     ...(options.previewBase && {
       previews: { grant_key: grantKey },
     }),
+    ...(process.env.LOREBAY_E2E_ACHIEVEMENT_REQUESTS === "false" && {
+      release: { achievement_requests: false },
+    }),
     org,
     audit: true,
     telemetry: { log_format: "json" },
@@ -395,6 +398,9 @@ function serverConfig(
         ? { hash_key: hashKey, sign_up: "invite_only" }
         : { hash_key: hashKey },
     sign_in: {
+      ...(process.env.LOREBAY_E2E_ACHIEVEMENT_REQUESTS === "false" && {
+        fresh_for: "0s",
+      }),
       advanced: {
         // Every journey signs its people in from one address.
         registration: { per_hour: 1000 },
