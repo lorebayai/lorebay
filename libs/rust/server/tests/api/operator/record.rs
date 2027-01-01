@@ -1309,7 +1309,7 @@ async fn propose_gate_goal(t: &Test, agent: &str, space: &str) -> Result<(String
             "due": "2099-12-31",
             "gates": [
                 {"wording": {"parts": [{"inferred": "Privatefirstgate"}]}, "person": "alice"},
-                {"wording": {"parts": [{"inferred": "Privatesecondgate"}]}, "person": "bob"},
+                {"wording": {"parts": [{"inferred": "Privatesecondgate"}]}, "person": "alice"},
             ],
         }),
     )
