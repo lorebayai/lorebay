@@ -648,12 +648,10 @@ test("web/people/members: Review a changed removal preview before removing a per
   expect(response.ok).toBe(true);
   const db = discoverySchema.parse(await response.json());
   if (db.capabilities.flow_modes.session_token !== "run") {
-    test
-      .info()
-      .annotations.push({
-        type: "absent",
-        description: "flow_modes.session_token.run",
-      });
+    test.info().annotations.push({
+      type: "absent",
+      description: "flow_modes.session_token.run",
+    });
     return;
   }
   const admin = await signIn(org, personAt(org, 0));
@@ -664,7 +662,7 @@ test("web/people/members: Review a changed removal preview before removing a per
   ]);
   const agent = await connect(org, person, "Planner");
   const people = `v1/namespaces/${org.slug}/people`;
-  const roster = await asPerson(db, admin, `${people}?find=${person.username}`);
+  const roster = await asPerson(db, admin, people);
   const record = listPeople.answer
     .parse(await roster.json())
     .items.find(({ username }) => username === person.username);
@@ -685,9 +683,9 @@ test("web/people/members: Review a changed removal preview before removing a per
   );
   await admin.page.getByRole("button", { name: "Remove…" }).click();
   const sheet = admin.page.getByRole("alertdialog", {
-    name: "Remove Lee Park?",
+    name: `Remove \u2068Lee Park\u2069?`,
   });
-  const remove = sheet.getByRole("button", { name: /Remove Lee/u });
+  const remove = sheet.getByRole("button", { name: `Remove \u2068Lee\u2069` });
   await expect(remove).toBeEnabled();
   if (confirmation !== undefined) {
     await joinSpace(member, agent, space, "Planner");
@@ -698,12 +696,10 @@ test("web/people/members: Review a changed removal preview before removing a per
     await sheet.getByRole("button", { name: /Agent stops/u }).click();
     await expect(sheet.getByText("Planner", { exact: true })).toBeVisible();
   } else {
-    test
-      .info()
-      .annotations.push({
-        type: "compatibility",
-        description: "Tokenless removal preview",
-      });
+    test.info().annotations.push({
+      type: "compatibility",
+      description: "Tokenless removal preview",
+    });
   }
   await remove.click();
   await expect(

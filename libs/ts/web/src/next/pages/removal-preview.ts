@@ -144,10 +144,7 @@ function removalPreviewSignature(preview: PersonRemovalPreview): string {
   const items = [...preview.items]
     .sort((a, b) => compareStrings(itemOrderKey(a), itemOrderKey(b)))
     .map(projectedItem);
-  return JSON.stringify({
-    items,
-    hostLines: preview.hostLines,
-  });
+  return JSON.stringify(items);
 }
 
 export function matchesRemovalPreview(
@@ -158,13 +155,10 @@ export function matchesRemovalPreview(
     return false;
   const current = removalPreviewSignature(fresh);
   if (shown.signature === current) return true;
-  // Older tabs stored the access sentence, which can include a mutable username.
+  // Older tabs stored prose that can include a mutable username.
   try {
-    const { items, hostLines } = JSON.parse(shown.signature) as {
-      items: unknown;
-      hostLines: unknown;
-    };
-    return JSON.stringify({ items, hostLines }) === current;
+    const { items } = JSON.parse(shown.signature) as { items: unknown };
+    return JSON.stringify(items) === current;
   } catch {
     return false;
   }

@@ -248,11 +248,13 @@ const openRemoval = async ({
       name: "Remove…",
     }),
   );
-  const dialog = await page.findByRole("alertdialog", { name: /Remove/ });
-  await waitFor(async () => {
-    await expect(dialog).toBeVisible();
+  return waitFor(async () => {
+    const dialog = within(page.getByRole("alertdialog", { name: /Remove/u }));
+    await expect(
+      dialog.getByRole("button", { name: /^Remove \S/u }),
+    ).toBeEnabled();
+    return dialog;
   });
-  return within(dialog);
 };
 
 export const RemoveMember: Story = {
@@ -260,10 +262,10 @@ export const RemoveMember: Story = {
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
-    await expect(
-      dialog.getByText("Task canceled", { exact: true }),
-    ).toBeVisible();
-    await expect(dialog.getByText("Can now read")).toBeVisible();
+    await waitFor(() =>
+      expect(dialog.getByText("Task canceled", { exact: true })).toBeVisible(),
+    );
+    await waitFor(() => expect(dialog.getByText("Can now read")).toBeVisible());
     await expect(
       dialog.getByText("Past work stays. Sign-ins and tokens end."),
     ).toBeVisible();
@@ -285,12 +287,15 @@ export const LeaveOrganization: Story = {
         name: "Leave…",
       }),
     );
-    const sheet = within(
-      await page.findByRole("alertdialog", { name: /^Leave /u }),
-    );
-    await expect(
-      await sheet.findByRole("button", { name: "Leave", exact: true }),
-    ).toBeEnabled();
+    const sheet = await waitFor(async () => {
+      const dialog = within(
+        page.getByRole("alertdialog", { name: /^Leave /u }),
+      );
+      await expect(
+        dialog.getByRole("button", { name: "Leave", exact: true }),
+      ).toBeEnabled();
+      return dialog;
+    });
     if (args.phone)
       await expect(
         sheet.getByRole("button", { name: "Close", exact: true }),
