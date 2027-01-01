@@ -744,21 +744,22 @@ async fn remove_person_preview_includes_agent_vendor() -> Result<()> {
             .find(|item| item["kind"] == "agent" && item["agent_id"] == agent_id)
             .context("agent preview item")?;
         assert_eq!(agent["vendor"], serde_json::to_value(&expected)?);
-        assert_eq!(agent["canceled_tasks"][0]["title"], "Visible work");
-        assert_eq!(agent["canceled_tasks"][0]["space_slug"], "team");
-        assert_eq!(
-            agent["canceled_tasks"]
-                .as_array()
-                .context("canceled tasks")?
-                .len(),
-            1
-        );
-        let serialized = preview.to_string();
-        assert!(!serialized.contains("Private work"));
-        assert!(!serialized.contains(&private.slug));
-        Ok(())
+        assert_readable_task_names(&preview, agent, &private.slug)
     })
     .await
+}
+
+fn assert_readable_task_names(preview: &Value, agent: &Value, private_slug: &str) -> Result<()> {
+    let tasks = agent["canceled_tasks"]
+        .as_array()
+        .context("canceled tasks")?;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["title"], "Visible work");
+    assert_eq!(tasks[0]["space_slug"], "team");
+    let serialized = preview.to_string();
+    assert!(!serialized.contains("Private work"));
+    assert!(!serialized.contains(private_slug));
+    Ok(())
 }
 
 async fn space_agent_vendor(

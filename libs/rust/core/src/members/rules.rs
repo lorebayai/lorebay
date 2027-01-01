@@ -163,11 +163,11 @@ pub struct AgentRemovalPreview {
     /// Returned tasks the preview reader may read, ordered by space and key.
     pub returned_tasks: Vec<crate::AgentDepartureKey>,
     /// Released goals the preview reader may read, ordered by space and key.
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub released_goals: Vec<crate::AgentDepartureKey>,
     /// Withdrawn requests the preview reader may read, ordered by space and key.
     pub withdrawn_requests: Vec<crate::AgentDepartureKey>,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub outside_withdrawn_requests: Vec<crate::DepartureRequestName>,
 }
 

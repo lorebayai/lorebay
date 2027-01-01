@@ -566,48 +566,29 @@ async fn departure_preview(
     (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<PersonDeparturePreview> {
     let (tenant, person_id) = (&caller.tenant_id, require_stored_id(person)?);
-    let mut sponsored =
-        preview_org_sponsored_agent_departures(state, transaction, caller, person, (approval, now))
-            .await?;
-    let listed = collect_withdrawn_requests(
-        transaction,
-        tenant,
-        person_id,
-        &mut sponsored,
-        (approval, now),
-    )
-    .await?;
-    let (memberships, all_spaces) = departure_memberships(transaction, tenant, person).await?;
-    let goals = GoalRepository::builder().connection(transaction).build();
-    let owned_goals = goals
-        .owned_in_spaces_read(&all_spaces, &[person_id])
-        .await?;
-    let handoffs = preview_handoffs(
-        state,
-        transaction,
-        (tenant, person, &memberships, &all_spaces),
-        (&sponsored.withdrawn, now),
-    )
-    .await?;
-    let affected = affected_space_ids(&listed, &handoffs, &owned_goals);
+    let subject = (caller, person, person_id);
+    let at = (approval, now);
+    let work = collect_departure_work(state, transaction, subject, at).await?;
+    let mut sponsored = work.sponsored;
+    let affected = affected_space_ids(&work.listed, &work.handoffs, &work.owned_goals);
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
     let withdrawn_requests = named_withdrawals(
         (state, transaction, caller),
         &mut sponsored,
-        &listed,
-        &handoffs,
+        &work.listed,
+        &work.handoffs,
         &visible,
     )
     .await?;
     let (passing_requests, private_requests, private_request_handoffs) =
-        render_handoffs(transaction, tenant, handoffs, &visible).await?;
+        render_handoffs(transaction, tenant, work.handoffs, &visible).await?;
     let mut pairs = PrivatePairs::new();
     let (passing_goals, private_goals, space_owners, private_space_owners) =
         preview_goals_and_owners(
             state,
             transaction,
             (caller, person_id, now),
-            &owned_goals,
+            &work.owned_goals,
             (&visible, &mut pairs),
         )
         .await?;
@@ -633,6 +614,51 @@ async fn departure_preview(
         private_handoffs: pairs_digest(&pairs),
         private_request_handoffs,
         visible_space_slugs,
+    })
+}
+
+struct DepartureWork {
+    sponsored: SponsoredDeparturePreview,
+    listed: Vec<space_person_request::Model>,
+    owned_goals: Vec<space_goal::Model>,
+    handoffs: BTreeMap<Uuid, SpacePassingCounts>,
+}
+
+async fn collect_departure_work(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (caller, person, person_id): (&Caller, &str, Uuid),
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
+) -> anyhow::Result<DepartureWork> {
+    let tenant = &caller.tenant_id;
+    let mut sponsored =
+        preview_org_sponsored_agent_departures(state, transaction, caller, person, (approval, now))
+            .await?;
+    let listed = collect_withdrawn_requests(
+        transaction,
+        tenant,
+        person_id,
+        &mut sponsored,
+        (approval, now),
+    )
+    .await?;
+    let (memberships, all_spaces) = departure_memberships(transaction, tenant, person).await?;
+    let goals = GoalRepository::builder().connection(transaction).build();
+    let owned_goals = goals
+        .owned_in_spaces_read(&all_spaces, &[person_id])
+        .await?;
+    let handoffs = preview_handoffs(
+        state,
+        transaction,
+        (tenant, person, &memberships, &all_spaces),
+        (&sponsored.withdrawn, now),
+    )
+    .await?;
+    Ok(DepartureWork {
+        sponsored,
+        listed,
+        owned_goals,
+        handoffs,
     })
 }
 

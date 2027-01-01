@@ -2,7 +2,6 @@ use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
