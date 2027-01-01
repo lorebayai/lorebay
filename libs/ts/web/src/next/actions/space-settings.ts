@@ -16,6 +16,7 @@ import {
   type ChangedSpace,
   type JoinPromptAnswer,
 } from "../../api/space-settings";
+import type { ShownPreview } from "../../api/space-members";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import type { WebMessageKey } from "../../../messages";
@@ -26,6 +27,7 @@ import { announceDeleted } from "../../server/deleted-notice";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import { answerAction } from "./answer-action";
+import { isPreviewChangedError, previewConfirmation } from "./confirm-preview";
 
 const changeSpaceSchema = z
   .strictObject({
@@ -175,7 +177,7 @@ export async function archiveSpaceAction(
   input: z.input<typeof archiveSpaceSchema>,
 ): Promise<
   SpaceSettingsActionResult<
-    | { kind: "preview"; counts: SpaceArchivePreview }
+    | ({ kind: "preview"; counts: SpaceArchivePreview } & ShownPreview)
     | { kind: "archived"; space: ChangedSpace }
   >
 > {
@@ -188,12 +190,14 @@ export async function archiveSpaceAction(
       const space = await call(archiveSpace, payload, { idempotencyKey });
       return { kind: "archived", space };
     } catch (error) {
+      const changed = payload.confirm && isPreviewChangedError(error);
       if (
-        payload.confirm ||
-        !(error instanceof WebApiError) ||
-        error.kind !== "problem" ||
-        error.status !== 422 ||
-        error.code !== "validation.failed"
+        !changed &&
+        (payload.confirm ||
+          !(error instanceof WebApiError) ||
+          error.kind !== "problem" ||
+          error.status !== 422 ||
+          error.code !== "validation.failed")
       ) {
         throw error;
       }
@@ -201,7 +205,12 @@ export async function archiveSpaceAction(
       if (!preview.success) {
         throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
       }
-      return { kind: "preview", counts: preview.data[0] };
+      return {
+        kind: "preview",
+        counts: preview.data[0],
+        confirmation: previewConfirmation(error),
+        changed,
+      };
     }
   });
 }

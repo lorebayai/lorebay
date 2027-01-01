@@ -76,13 +76,14 @@ export interface HostRoleAdapter {
     namespace: string,
     personIds: string[],
   ): Promise<Record<string, string>>;
-  /** Previews the change until the caller confirms it, reusing `idempotencyKey` across retries and fresh sign-in. Receives the namespace ID. */
+  /** Previews the change until the caller confirms it, reusing `idempotencyKey` across retries and fresh sign-in. Receives the namespace ID. `confirmation` is the shown preview's, absent if it had none. A confirming call the facts have outgrown answers with `applied: false` and the new preview. */
   changeRole(
     namespace: string,
     personId: string,
     roleId: string,
     confirm: boolean,
     idempotencyKey?: string,
+    confirmation?: string,
   ): Promise<RoleChange>;
   /** Applies filters before paging by role rank, name and person ID. */
   listMembers?(
@@ -96,6 +97,8 @@ export interface RoleChange {
   readonly applied: boolean;
   readonly preview: readonly RoleChangeEffect[];
   readonly hostLines: readonly string[];
+  /** Opaque; the confirming call gets it back unchanged. */
+  readonly confirmation?: string;
   /** What the new role adds and takes away, a line each; shown where the dialog otherwise says the person keeps reading. */
   readonly access?: readonly string[];
 }
