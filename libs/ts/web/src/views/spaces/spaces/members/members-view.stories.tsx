@@ -152,9 +152,7 @@ export const AddMatchingPerson: Story = {
     await expect(
       dialog.queryByRole("combobox", { name: /Role in/u }),
     ).toBeNull();
-    await expect(
-      dialog.getByRole("button", { name: "Add", exact: true }),
-    ).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
   },
 };
 
