@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -20,8 +22,7 @@ use crate::entity::{
     space_goal_pursuit as pursuit, space_person_request as request,
 };
 use crate::repository::{
-    GoalCheckRepository, GoalProposalVersionRepository, GoalTermsRepository, SearchNameRepository,
-    folded_request_text,
+    GoalCheckRepository, GoalProposalVersionRepository, SearchNameRepository, folded_request_text,
 };
 
 pub(super) async fn collect_goal_extra_rows(
@@ -474,10 +475,6 @@ async fn apply_goal_terms_field_copies(
         ) => DraftTarget::GateById(gate_id.clone()),
         _ => return Ok(()),
     };
-    let gate_index = match &draft_target {
-        DraftTarget::GateById(gate_id) => current_gate_index(tx, record, gate_id).await?,
-        _ => None,
-    };
     let requests = request::Entity::find()
         .filter(request::Column::TenantId.eq(record.tenant_id))
         .filter(request::Column::GoalId.eq(record.db_id))
@@ -485,8 +482,9 @@ async fn apply_goal_terms_field_copies(
         .all(tx)
         .await?;
     let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
-    rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
-        .await?;
+    let latest_versions =
+        rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
+            .await?;
     for mut req in requests {
         match req.kind.as_str() {
             "goal_proposal" => match &draft_target {
@@ -497,8 +495,12 @@ async fn apply_goal_terms_field_copies(
                 DraftTarget::BudgetWords => {
                     rewrite_proposal_lines_prefix(&mut req, "Budget words: ", text)
                 }
-                DraftTarget::GateById(_) => {
-                    if let Some(idx) = gate_index {
+                DraftTarget::GateById(gate_id) => {
+                    if let Some(idx) = latest_versions
+                        .get(&req.id)
+                        .and_then(|v| v.draft.as_ref())
+                        .and_then(|raw| gate_index_in_draft(raw, gate_id))
+                    {
                         rewrite_proposal_gate_line(&mut req, idx, text);
                     }
                 }
@@ -510,32 +512,6 @@ async fn apply_goal_terms_field_copies(
         save_request_with_folded(tx, req).await?;
     }
     Ok(())
-}
-
-async fn current_gate_index(
-    tx: &DatabaseTransaction,
-    record: &OperatorRecord,
-    gate_id: &str,
-) -> Result<Option<usize>> {
-    let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
-        .filter(goal::Column::TenantId.eq(record.tenant_id))
-        .one(tx)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let Some(terms_row) = GoalTermsRepository::builder()
-        .connection(tx)
-        .build()
-        .at_version(goal_row.id, goal_row.terms_version)
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(terms_row
-        .gates
-        .as_array()
-        .and_then(|gates| gates.iter().position(|g| g["id"].as_str() == Some(gate_id))))
 }
 
 async fn apply_goal_check_copies(
@@ -774,12 +750,8 @@ async fn update_goal_proposal_lines_for_draft(
                 .one(tx)
                 .await?;
             if let Some(latest) = latest
-                && let Some(raw) = latest.draft
-                && let Ok(draft) = serde_json::from_value::<Draft>(raw)
-                && let Some(idx) = draft.terms.gates.as_array().and_then(|g| {
-                    g.iter()
-                        .position(|item| item["id"].as_str() == Some(gate_id))
-                })
+                && let Some(raw) = latest.draft.as_ref()
+                && let Some(idx) = gate_index_in_draft(raw, gate_id)
             {
                 rewrite_proposal_gate_line(req, idx, text);
             }
@@ -800,35 +772,53 @@ async fn update_goal_proposal_lines_for_draft(
     Ok(())
 }
 
+fn gate_index_in_draft(raw: &Value, gate_id: &str) -> Option<usize> {
+    let draft: Draft = serde_json::from_value(raw.clone()).ok()?;
+    draft
+        .terms
+        .gates
+        .as_array()?
+        .iter()
+        .position(|item| item["id"].as_str() == Some(gate_id))
+}
+
 async fn rewrite_proposal_drafts_for_requests(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     request_ids: &[Uuid],
     target: &DraftTarget,
     text: &str,
-) -> Result<()> {
+) -> Result<HashMap<Uuid, proposal_version::Model>> {
     if request_ids.is_empty() {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     let versions = GoalProposalVersionRepository::builder()
         .connection(tx)
         .build()
         .for_requests(tenant, request_ids)
         .await?;
-    for version in versions {
-        let Some(raw) = version.draft.clone() else {
-            continue;
-        };
-        let Some(next) =
-            rewrite_json_target(raw, &JsonTarget::ProposalDraft(target.clone()), text)?
-        else {
-            continue;
-        };
-        let mut active = version.into_active_model();
-        active.draft = Set(Some(next));
-        active.update(tx).await?;
+    let mut latest_by_request: HashMap<Uuid, proposal_version::Model> = HashMap::new();
+    for mut version in versions {
+        if let Some(raw) = version.draft.clone()
+            && let Some(next) =
+                rewrite_json_target(raw, &JsonTarget::ProposalDraft(target.clone()), text)?
+        {
+            // Each proposal version stores its own Draft JSON; update changed rows individually.
+            let mut active = version.clone().into_active_model();
+            active.draft = Set(Some(next.clone()));
+            active.update(tx).await?;
+            version.draft = Some(next);
+        }
+        latest_by_request
+            .entry(version.request_id)
+            .and_modify(|existing| {
+                if version.version > existing.version {
+                    *existing = version.clone();
+                }
+            })
+            .or_insert(version);
     }
-    Ok(())
+    Ok(latest_by_request)
 }
 
 fn rewrite_proposal_lines_prefix(req: &mut request::Model, prefix: &str, text: &str) {

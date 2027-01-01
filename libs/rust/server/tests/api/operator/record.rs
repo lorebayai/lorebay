@@ -241,6 +241,12 @@ async fn run_goal_erase_test() -> Result<()> {
         &seeded.space,
     ))
     .await?;
+    Box::pin(assert_historical_proposal_gate_erase(
+        &t,
+        &seeded.agent,
+        &seeded.space,
+    ))
+    .await?;
     let export = Box::pin(start_export(&t)).await?;
     Box::pin(t.archive()).await?;
     let refused = Box::pin(run_cmd(
@@ -1256,5 +1262,81 @@ async fn decline_and_erase_control(t: &Test, space_req_id: &str, token_req_id: &
         )
         .await;
     assert_eq!(search["items"], json!([]), "{search}");
+    Ok(())
+}
+
+async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &str) -> Result<()> {
+    let proposed = tool(
+        t.public,
+        agent,
+        "propose_goal",
+        json!({
+            "space_id": space,
+            "title": "Gate shift goal",
+            "outcome": {"parts": [{"inferred": "Outcome for gates"}]},
+            "checks": [{"wording": {"parts": [{"inferred": "Gate goal check"}]}}],
+            "due": "2099-12-31",
+            "gates": [
+                {"wording": {"parts": [{"inferred": "Privatefirstgate"}]}, "person": "alice"},
+                {"wording": {"parts": [{"inferred": "Privatesecondgate"}]}, "person": "bob"},
+            ],
+        }),
+    )
+    .await?;
+    let goal_id = proposed["id"]
+        .as_str()
+        .context("proposed goal id")?
+        .to_owned();
+    let list = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/requests"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let proposal_req_id = list["items"]
+        .as_array()
+        .context("request items")?
+        .iter()
+        .find(|r| r["kind"] == "proposal" && r["goal"]["id"] == goal_id)
+        .and_then(|r| r["id"].as_str())
+        .context("goal proposal request")?
+        .to_owned();
+    t.api(
+        (
+            "POST",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
+        ),
+        json!({"version": 1}),
+        200,
+    )
+    .await;
+    t.api(
+        (
+            "PATCH",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/gates"),
+        ),
+        json!({"remove": "1"}),
+        200,
+    )
+    .await;
+    Box::pin(t.cli(&goal_id, "gates.1.wording", Some(&goal_id))).await?;
+    let req = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/requests/{proposal_req_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let text = serde_json::to_string(&req)?;
+    assert!(
+        text.contains("Privatefirstgate")
+            && !text.contains("Privatesecondgate")
+            && text.contains("Erased by the server's operator"),
+        "{text}"
+    );
     Ok(())
 }
