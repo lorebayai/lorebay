@@ -1,6 +1,10 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { test } from "../fixtures";
+import {
+  approvalQuestion,
+  setupApprovalOutcome,
+} from "./approval-outcome-setup";
 import { FocusedRequestPage } from "../pages/request";
 import { setupHeldAnswerInbox } from "./held-answer-setup";
 
@@ -207,6 +211,43 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     await expect(
       record.getByRole("button", { name: "Send", exact: true }),
     ).toHaveCount(0);
+    expect(wire.sends()).toBe(1);
+  } finally {
+    await wire.stop();
+  }
+});
+
+test("web/catch-up/inbox: keep the approval outcome after recovering its reply", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (!test.needs("surface.inbox")) return;
+  const setup = await setupApprovalOutcome({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!setup) return;
+  const { org, tab, inbox } = setup;
+  await inbox.open(org.slug);
+  await inbox.select(approvalQuestion);
+
+  const wire = await loseInboxReply(tab, '"operation":"approve_request"', true);
+  try {
+    await inbox.decide("Approve");
+    await expect.poll(wire.checks).toBe(1);
+    await expect(
+      tab
+        .getByRole("region", { name: "Selected record" })
+        .getByRole("heading", {
+          name: "You approved this",
+        }),
+    ).toBeVisible();
     expect(wire.sends()).toBe(1);
   } finally {
     await wire.stop();
