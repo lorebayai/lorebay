@@ -72,8 +72,9 @@ use super::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, valid_wire_time, wire_time};
 use crate::entity::{
-    member, space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
-    space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
+    member, space_agent_approval, space_agent_file_version, space_goal, space_goal_pursuit,
+    space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
 };
@@ -1130,38 +1131,8 @@ async fn load_approval_files(
         return Ok(HashMap::new());
     }
     let version_ids: Vec<Uuid> = refs.iter().map(|(_, _, version_id)| *version_id).collect();
-    let fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(readable_versions(
-        (tx, state),
-        reader,
-        "list_requests",
-        (tenant_id, &version_ids),
-    ));
-    let readable = fut
-        .await
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let pairs: Vec<(String, String)> = readable
-        .iter()
-        .map(|(version, _)| (version.space_id.to_string(), version.file_id.to_string()))
-        .collect();
-    let allowed_fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(allowed_space_files(
-        state,
-        tx,
-        reader,
-        pairs
-            .iter()
-            .map(|(space, file)| (space.as_str(), file.as_str())),
-    ));
-    let (allowed_spaces, allowed_files) = allowed_fut
-        .await
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let by_version: HashMap<_, _> = readable
-        .into_iter()
-        .filter(|(version, _)| {
-            allowed_spaces.contains(&version.space_id.to_string())
-                && allowed_files.contains(&version.file_id.to_string())
-        })
-        .map(|(version, name)| (version.id, (version, name)))
-        .collect();
+    let by_version =
+        readable_approval_versions((tx, state), reader, (tenant_id, &version_ids)).await?;
     Ok(refs
         .into_iter()
         .filter_map(|(request_id, file_id, version_id)| {
@@ -1181,6 +1152,45 @@ async fn load_approval_files(
                 },
             ))
         })
+        .collect())
+}
+
+async fn readable_approval_versions(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    reader: &Caller,
+    (tenant_id, version_ids): (Uuid, &[Uuid]),
+) -> Result<HashMap<Uuid, (space_agent_file_version::Model, String)>, PersonRequestError> {
+    let fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(readable_versions(
+        (tx, state),
+        reader,
+        "list_requests",
+        (tenant_id, version_ids),
+    ));
+    let readable = fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let pairs: Vec<(String, String)> = readable
+        .iter()
+        .map(|(version, _)| (version.space_id.to_string(), version.file_id.to_string()))
+        .collect();
+    let allowed_fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(allowed_space_files(
+        state,
+        tx,
+        reader,
+        pairs
+            .iter()
+            .map(|(space, file)| (space.as_str(), file.as_str())),
+    ));
+    let (allowed_spaces, allowed_files) = allowed_fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(readable
+        .into_iter()
+        .filter(|(version, _)| {
+            allowed_spaces.contains(&version.space_id.to_string())
+                && allowed_files.contains(&version.file_id.to_string())
+        })
+        .map(|(version, name)| (version.id, (version, name)))
         .collect())
 }
 

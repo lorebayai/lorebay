@@ -8,16 +8,16 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest, Caller,
-    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, PageOptions, PersonRequest,
-    PersonRequestError, PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position,
-    RequestAnswer, RequestApproval, RequestDecline, RequestNotificationFacts,
-    RequestNotificationRead, RequestWords, SettleHeldDecisionsJob, SpaceRole, TargetKind,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
-    ask_approval, ask_question, cancel_task, change_task, decline_request, delete_task,
-    finish_task, list_agent_waiting_requests, list_person_requests, list_waiting_requests,
-    plan_task, read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
-    record_request_pickup, remove_agent, withdraw_person_request,
+    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, LibraryState, PageOptions,
+    PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
+    RequestNotificationFacts, RequestNotificationRead, RequestWords, SettleHeldDecisionsJob,
+    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters,
+    answer_request, approve_request, ask_approval, ask_question, cancel_task, change_task,
+    decline_request, delete_task, finish_task, list_agent_waiting_requests, list_person_requests,
+    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{
@@ -2251,6 +2251,31 @@ async fn ask_approval_rejects_file_from_other_org() {
     .await;
 }
 
+async fn assert_listed_approval_omits_file(
+    denied: &LibraryState,
+    reader: &Caller,
+    request_id: &str,
+) {
+    let listed = list_person_requests(
+        denied,
+        reader,
+        SPACE,
+        page(),
+        PersonRequestFilters::new(None, None).unwrap(),
+    )
+    .await
+    .unwrap();
+    let item = listed
+        .items
+        .iter()
+        .find(|item| item.id == request_id)
+        .expect("reader can still list the request");
+    match item.words.as_ref().unwrap() {
+        RequestWords::Approval(words) => assert!(words.file.is_none()),
+        other => panic!("expected approval words, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn ask_approval_hides_file_when_get_file_is_denied() {
     with_local_blob_stores(async |store| {
@@ -2269,13 +2294,12 @@ async fn ask_approval_hides_file_when_get_file_is_denied() {
             b"# Gated\nRestricted file.\n",
         )
         .await;
-        let deny_file = Arc::new(RefuseReadTarget {
-            operation: "get_file",
-            target: file.file_id.clone(),
-            agent_only: false,
-        });
         let denied = fixture.state_with(Gates {
-            caller_policy: Some(deny_file),
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_file",
+                target: file.file_id.clone(),
+                agent_only: false,
+            })),
             ..Gates::default()
         });
         let input: AskApproval = serde_json::from_value(json!({
@@ -2291,30 +2315,12 @@ async fn ask_approval_hides_file_when_get_file_is_denied() {
             .await
             .unwrap_err();
         assert!(matches!(err, PersonRequestError::NotFound));
-
         let asked = fixture
             .state
             .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
             .await
             .unwrap();
-        let listed = list_person_requests(
-            &denied,
-            &bob,
-            SPACE,
-            page(),
-            PersonRequestFilters::new(None, None).unwrap(),
-        )
-        .await
-        .unwrap();
-        let item = listed
-            .items
-            .iter()
-            .find(|item| item.id == asked.request.details.id)
-            .expect("reader can still list the request");
-        match item.words.as_ref().unwrap() {
-            RequestWords::Approval(words) => assert!(words.file.is_none()),
-            other => panic!("expected approval words, got {other:?}"),
-        }
+        assert_listed_approval_omits_file(&denied, &bob, &asked.request.details.id).await;
     })
     .await;
 }
