@@ -73,6 +73,7 @@ use crate::entity::{
     space_request_hold as request_hold, space_request_relay as request_relay, space_task as task,
 };
 use crate::operation::object_refs;
+use crate::repository::non_capture_file_condition;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, ExportContent, ExportRepository,
     GoalRepository, KnowledgeProposalRepository, KnowledgeVersionRepository,
@@ -1917,6 +1918,7 @@ async fn read_files(
 fn export_file_versions(tenant: Uuid) -> Select<version::Entity> {
     live_versions()
         .filter(version::Column::TenantId.eq(tenant))
+        .filter(non_capture_file_condition())
         .filter(
             Condition::any()
                 .add(version::Column::TaskId.is_not_null())

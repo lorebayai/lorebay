@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use lorebay_messages::{Value, message};
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    Alias, CommonTableExpression, Condition, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType,
-    Order, Query, SelectStatement, WithClause,
+    Alias, CaseStatement, CommonTableExpression, Condition, DynIden, Expr, ExprTrait, Func,
+    IntoIden, JoinType, Order, Query, SelectStatement, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult};
 use typed_builder::TypedBuilder;
@@ -90,8 +90,7 @@ pub async fn get_file_storage(
             if !lead && !limits.iter().flatten().any(near_storage_limit) {
                 return Err(leads_only(access.space.name)?);
             }
-            let [current, older] = read_split(tx, &access.space).await?;
-            let evidence = 0;
+            let [current, older, evidence] = read_split(tx, &access.space).await?;
             let mut total = current;
             add_bytes(&mut total, older)?;
             add_bytes(&mut total, evidence)?;
@@ -145,7 +144,7 @@ const TOTAL: &str = "held_bytes";
 const MINIMUM: &str = "minimum_size";
 const OBJECTS: &str = "object_count";
 const SIZES: &str = "size_count";
-const IS_CURRENT: &str = "is_current";
+const STORAGE_BUCKET: &str = "bucket";
 
 #[derive(Clone, Copy)]
 struct ScopeIds {
@@ -175,15 +174,24 @@ fn leads_only(space: String) -> Result<SpaceAccessError, SpaceAccessError> {
     .into())
 }
 
-/// The space's current and older held bytes.
+/// The space's current, older and evidence held bytes.
 async fn read_split(
     tx: &DatabaseTransaction,
     space: &space::Model,
-) -> Result<[u64; 2], SpaceAccessError> {
+) -> Result<[u64; 3], SpaceAccessError> {
     let backend = tx.get_database_backend();
-    let mut split = [0; 2];
+    let mut split = [0; 3];
     for row in tx.query_all(&split_query(space, backend)).await? {
-        let part = usize::from(row.try_get::<i32>("", IS_CURRENT)? == 0);
+        let part = match row.try_get::<i32>("", STORAGE_BUCKET)? {
+            1 => 0,
+            0 => 1,
+            2 => 2,
+            _ => {
+                return Err(SpaceAccessError::Internal(anyhow::anyhow!(
+                    "Unexpected storage split bucket"
+                )));
+            }
+        };
         split[part] = decode_size(&row, backend)?;
     }
     Ok(split)
@@ -208,8 +216,12 @@ fn split_query(space: &space::Model, backend: DbBackend) -> SelectStatement {
             .to_owned(),
     )
     .not();
+    let bucket = CaseStatement::new()
+        .case(Expr::col((file::Entity, F::Capture)).eq(true), 2)
+        .case(latest, 1)
+        .finally(0);
     Query::select()
-        .expr_as(Expr::case(latest, 1).finally(0), Alias::new(IS_CURRENT))
+        .expr_as(bucket, Alias::new(STORAGE_BUCKET))
         .expr_as(held_bytes(backend), Alias::new(TOTAL))
         .from(file::Entity)
         .join(
@@ -220,7 +232,7 @@ fn split_query(space: &space::Model, backend: DbBackend) -> SelectStatement {
         .and_where(Expr::col((file::Entity, F::TenantId)).eq(space.tenant_id))
         .and_where(Expr::col((file::Entity, F::SpaceId)).eq(space.id))
         .cond_where(held())
-        .group_by_col(Alias::new(IS_CURRENT))
+        .group_by_col(Alias::new(STORAGE_BUCKET))
         .to_owned()
 }
 

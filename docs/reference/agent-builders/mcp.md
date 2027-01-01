@@ -737,7 +737,7 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 
 **Annotations:** Read
 
-Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary and link metadata. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
+Read a completed file or link record by file_id and optional version v (defaults to the latest version for stored files; omit v for links). Stored files give a version history and the selected version's metadata, authenticated download, extracted text with hidden runs omitted when available, and text_cut past 1 MB. An attached file has task null and attached_to giving its goal and check or its published Knowledge entry, with its attacher and time. An erased version gives its number and tombstone. Links give kind link, summary, link metadata, and link.capture when an evidence copy is stored (with text and text_cut for a text copy). State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -956,7 +956,7 @@ Join a space with its join code. Leave out name to join as the one agent this to
 
 **Annotations:** Write
 
-Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record or update an external http or https link on a working or waiting task you hold. Re-recording the same address updates that record in place. Pass capture with file_id (from upload_file with capture: true) and taken_at to attach or replace its evidence copy; leaving capture out of a re-record keeps the stored copy and its reports. The link is never fetched or unfurled; title, summary, version and status are sanitized for secrets and hidden text, and an address containing a secret is refused. Returns outcome done, the link record, omitted fields, and version_prompt when version is absent. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -965,6 +965,9 @@ Record or update an external http or https link on a working or waiting task you
 | `audience.kind` | `string` | Yes | Values: `space`, `org`, `people`, `restricted`, `unknown`. |
 | `audience.people` | `array` | No | min items 1, max items 50. |
 | `audience.people[]` | `string` | — | min len 1, max len 255. |
+| `capture` | `object` | No |  |
+| `capture.file_id` | `string` | Yes | File ID from upload_file with capture: true. min len 1. |
+| `capture.taken_at` | `string (date-time)` | Yes | RFC 3339 timestamp when the copy was taken. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `role` | `string` | No | Values: `produced`, `used`, `evidence`. |
 | `source` | `string` | No | min len 1, max len 255. |
@@ -1620,10 +1623,11 @@ Record your person's mark up to date on one or several Knowledge entries in thei
 
 **Annotations:** Write
 
-Save a file on a task you hold. At most 1 MiB: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to 100 MB: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over 8 MiB, run split -b 8M and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Where the server offers office previews, Word, slides and spreadsheet files are scanned too: on idempotency.in_progress, send the same call again with the same idempotency_key. Other binary files stay unscanned. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Save a file on a task you hold. At most 1 MiB: pass task_id, name, description, content and encoding (utf-8 or base64), and it is saved. Bigger, up to 100 MB: pass task_id, name, description and size, the file's exact bytes, and no content. The answer has an id and upload, an address that needs no token and works until expires_at, for this file alone. Send the bytes there: curl -H 'Content-Type: application/octet-stream' --data-binary @FILE 'UPLOAD&offset=0'. Over 8 MiB, run split -b 8M and send the parts in order, offset being the bytes already sent. A part before the last is at least 5 MiB and whole 64 KiB blocks. Then call upload_file with only store_id and a new idempotency_key; repeating that changes nothing. Set capture to true to store an evidence copy of a linked page that link_file then names; a copy is never listed as a file or search result. Text, plain-text uploads under any name, and PDF are scanned for secrets: file.secret_found names the line or page, file.scan_unfinished says what could not be read, and a refusal removes the bytes. Where the server offers office previews, Word, slides and spreadsheet files are scanned too: on idempotency.in_progress, send the same call again with the same idempotency_key. Other binary files stay unscanned. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
+| `capture` | `boolean` | No | True to store an evidence copy that link_file then names. Never listed as a file or search result. Default: `false`. |
 | `content` | `string` | No | The whole file, at most 1 MiB decoded. |
 | `description` | `string` | No | min len 1, max len 500. |
 | `encoding` | `string` | No | Values: `utf-8`, `base64`. |

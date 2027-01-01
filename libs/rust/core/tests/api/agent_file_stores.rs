@@ -63,6 +63,7 @@ use support::{
 };
 
 mod deletion;
+mod link_copies;
 mod link_reports;
 mod office_extract;
 mod previews;
@@ -72,7 +73,7 @@ mod trim;
 
 const MIB: usize = 1024 * 1024;
 
-async fn indexed_search_state(store: &StoreFixture, versions: usize) -> LibraryState {
+pub(super) async fn indexed_search_state(store: &StoreFixture, versions: usize) -> LibraryState {
     let state = store.fixture.state_with(Gates {
         surfaces: vec![FILE_SEARCH_SURFACE],
         ..Default::default()
@@ -91,7 +92,7 @@ async fn indexed_search_state(store: &StoreFixture, versions: usize) -> LibraryS
     state
 }
 
-async fn search(state: &LibraryState, caller: &Caller, q: &str) -> FileSearchPage {
+pub(super) async fn search(state: &LibraryState, caller: &Caller, q: &str) -> FileSearchPage {
     search_space_files(
         state,
         caller,
@@ -589,7 +590,7 @@ async fn uploaded(store: &StoreFixture, task: &CreatedTask, input: &[u8]) -> Age
     uploaded_named(store, task, "report.bin", input).await
 }
 
-async fn uploaded_named(
+pub(super) async fn uploaded_named(
     store: &StoreFixture,
     task: &CreatedTask,
     name: &str,
@@ -3718,12 +3719,16 @@ async fn get_file_storage_splits_current_and_older_bytes_for_leads_only() {
             .unwrap();
 
         assert_eq!(read.space_id, latest.space_id);
-        assert_eq!((read.current, read.older, read.total), (15, 5, 20));
+        assert_eq!(
+            (read.current, read.older, read.evidence, read.total),
+            (15, 5, 0, 20)
+        );
         assert_eq!(read.limits, None);
         let tx = fixture.database.begin().await.unwrap();
         let recount = space_storage_in(&tx, TENANT_ID, &read.space_id).await;
         assert_eq!(recount.unwrap().held_bytes, read.total);
         tx.rollback().await.unwrap();
+        assert_evidence_storage_cycle(store, &task).await;
         let (contributor, _) = member(fixture, "writer", &[SPACE]).await;
         let (outsider, _) = member(fixture, "visitor", &[]).await;
         for (caller, code) in [
@@ -3738,7 +3743,55 @@ async fn get_file_storage_splits_current_and_older_bytes_for_leads_only() {
     .await;
 }
 
-async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
+async fn assert_evidence_storage_cycle(store: &StoreFixture, task: &CreatedTask) {
+    let fixture = &store.fixture;
+    let copy = NewAgentFile::builder()
+        .file_name(AgentFileName::try_from("copy.txt".to_owned()).unwrap())
+        .summary(Some("Copy".to_owned().try_into().unwrap()))
+        .capture(true)
+        .build();
+    let started = fixture
+        .state
+        .run_write(async |w| {
+            let file = NewAgentFileStore {
+                file: copy,
+                size: 10,
+            };
+            start_agent_file_store(w, &store.streams, &fixture.agent, target(task), file).await
+        })
+        .await
+        .unwrap();
+    put(store, task, &started, 0, b"0123456789".to_vec())
+        .await
+        .unwrap();
+    report(store, &fixture.state, task, &started, 10)
+        .await
+        .unwrap();
+    let with_copy = get_file_storage(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    let check = (
+        with_copy.current,
+        with_copy.older,
+        with_copy.evidence,
+        with_copy.total,
+    );
+    assert_eq!(check, (15, 5, 10, 30));
+    fixture
+        .state
+        .run_write(async |w| {
+            delete_file_version(w, &fixture.person, target(task), &started.key).await
+        })
+        .await
+        .unwrap();
+    let after = get_file_storage(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    let check_after = (after.current, after.older, after.evidence, after.total);
+    assert_eq!(check_after, (15, 5, 0, 20));
+}
+
+pub(super) async fn member(fixture: &Fixture, name: &str, spaces: &[&str]) -> (Caller, String) {
     let resolver = Default::default();
     super::helpers::org_member(&fixture.state, &resolver, &fixture.person, name, spaces).await
 }

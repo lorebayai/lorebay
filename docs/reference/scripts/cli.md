@@ -2711,8 +2711,7 @@ Erase one free-text field and its stored copies
 
 Preview or irreversibly erase a task, checkpoint or result field
 
-Usage: `lorebayd record erase [OPTIONS] --field <FIELD> --by <BY> --reason
-<REASON> <RECORD>`
+Usage: `lorebayd record erase [OPTIONS] --field <FIELD> --by <BY> --reason <REASON> <RECORD>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |

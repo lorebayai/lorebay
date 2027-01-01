@@ -65,6 +65,7 @@ pub(super) enum SpacePerson {
 #[derive(DeriveIden)]
 pub(super) enum SpaceAgentFile {
     AgentId,
+    Capture,
     CheckId,
     CheckName,
     CompletedAt,
@@ -79,6 +80,8 @@ pub(super) enum SpaceAgentFile {
     LinkAddress,
     LinkAudience,
     LinkAudiencePeople,
+    LinkCaptureAt,
+    LinkCaptureVersionId,
     LinkSource,
     LinkSourceKind,
     LinkStatus,

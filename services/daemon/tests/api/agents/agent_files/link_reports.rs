@@ -105,3 +105,62 @@ async fn link_report_refuses_agent_and_stored_file() {
     .await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn web_api_uploads_and_reads_link_capture() {
+    let (server, _owner, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Web link copy").await;
+    let task_id = task["task_id"].as_str().unwrap();
+    let upload_resp = registration(
+        &server,
+        &agent,
+        SPACE,
+        task_id,
+        json!({
+            "name": "snapshot.txt",
+            "description": "Web snapshot",
+            "capture": true,
+            "content": "Captured web text",
+            "encoding": "utf-8"
+        }),
+    )
+    .await;
+    assert_eq!(upload_resp.status(), StatusCode::CREATED);
+    let copy: Value = upload_resp.json().await.unwrap();
+
+    let link_path = format!("{}/tasks/{task_id}/link", namespace_space_path(SPACE));
+    let link_resp = request(
+        &server,
+        &agent,
+        Method::POST,
+        &link_path,
+        json!({
+            "address": DOC_URL,
+            "capture": {
+                "file_id": copy["id"],
+                "taken_at": "2026-11-18T10:30:00Z"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(link_resp.status(), StatusCode::CREATED);
+    let linked: Value = link_resp.json().await.unwrap();
+    assert_eq!(linked["link"]["capture"]["file_id"], copy["id"]);
+
+    let file_path = format!(
+        "{}/files/{}",
+        namespace_space_path(SPACE),
+        linked["key"].as_str().unwrap()
+    );
+    let read_resp = server
+        .internal(Method::GET, &file_path, "127.0.0.1")
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read_resp.status(), StatusCode::OK);
+    let detail: Value = read_resp.json().await.unwrap();
+    assert_eq!(detail["link"]["capture"]["file_id"], copy["id"]);
+    assert_eq!(detail["link"]["capture"]["text"], "Captured web text");
+    server.stop().await;
+}
