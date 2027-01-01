@@ -37,14 +37,9 @@
   }
 }
 
-@container card-grid (inline-size >= 1000px) {
-  .root:not([data-phone])[data-count="3"] .grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (width >= 1600px) {
-  .root:not([data-phone]) .grid {
+  .root:not([data-phone], [data-count="1"], [data-count="2"], [data-count="4"])
+    .grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

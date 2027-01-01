@@ -12,6 +12,10 @@
   align-items: center;
 }
 
+.body > [data-size="compact"] {
+  flex: 0 0 var(--check-pips-compact-width);
+}
+
 .summary bdi {
   color: var(--color-on-surface-muted);
 }

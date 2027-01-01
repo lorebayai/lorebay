@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -8,7 +8,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src https://assets.claude.ai"
     />
-    <title>Request card</title>
+    <title></title>
     <style>
       :root {
         color-scheme: light dark;
@@ -272,7 +272,7 @@
   <body data-product-name="">
     <main id="card">
       <h1 class="sr-only" id="request-state">
-        <span id="loading-status" role="status">Loading request</span>
+        <span id="loading-status" role="status"></span>
       </h1>
       <div class="skeleton" id="skeleton" aria-hidden="true">
         <div class="skeleton-bar skeleton-byline"></div>
@@ -302,7 +302,7 @@
                 aria-hidden="true"
               ></span>
               <bdi id="actor-name"></bdi> </span
-            ><span> · </span><span id="kind-label">Proposal</span
+            ><span> · </span><span id="kind-label"></span
             ><span class="wait" id="wait"></span
             ><span class="request-key" id="request-key"></span>
           </p>
@@ -327,6 +327,9 @@
         role="status"
       ></p>
     </main>
+    <script type="application/json" id="messages">
+      {}
+    </script>
     <script type="module">
       const styleVariables = [
         "--color-text-primary",
@@ -345,16 +348,32 @@
       ];
       const rpcTimeoutMs = 10000;
       const protocolVersion = "2026-01-26";
-      const actions = new Map([
-        ["create", { verb: "Create", row: "New entry" }],
-        ["change", { verb: "Change", row: "1 change" }],
-        ["delete", { verb: "Remove", row: "Removal" }],
+      const rtlLanguages = new Set([
+        "ar",
+        "arc",
+        "dv",
+        "fa",
+        "ha",
+        "he",
+        "khw",
+        "ks",
+        "ku",
+        "ps",
+        "sd",
+        "ur",
+        "yi",
+      ]);
+      const actionSummaryKeys = new Map([
+        ["create", "actionSummaryCreate"],
+        ["change", "actionSummaryChange"],
+        ["delete", "actionSummaryDelete"],
       ]);
       const decisions = new Map([
         ["approved", "approved"],
         ["rejected", "declined"],
       ]);
 
+      /** @typedef {"create" | "change" | "delete"} ProposalAction */
       /** @typedef {{ request_id: string }} RequestLookup */
       /** @typedef {NonNullable<ReturnType<typeof proposalSnapshot>>} ProposalSnapshot */
       /** @typedef {NonNullable<ReturnType<typeof requestSnapshot>>} RequestSnapshot */
@@ -362,15 +381,7 @@
 
       const root = document.documentElement;
       const productName = document.body.dataset.productName;
-      const proposalLabel = document.body.dataset.proposalLabel ?? "Proposal";
-      const offerLabel = document.body.dataset.offerLabel ?? "Offer";
-      const offerWaitingLabel = document.body.dataset.offerWaiting ?? "";
-      const offerOpenLabel = document.body.dataset.offerOpen ?? "";
-      const offerAnsweredLabel = document.body.dataset.offerAnswered ?? "";
-      const offerWithdrawnLabel = document.body.dataset.offerWithdrawn ?? "";
-      const unreachableMessage = productName
-        ? `Can’t reach ${productName}.`
-        : "Can’t reach the server.";
+      const messages = loadMessages();
       const host = window.parent;
       const card = element("card");
       const request = element("request");
@@ -388,9 +399,12 @@
       /** @type {Record<string, unknown> | undefined} */
       let hostCapabilities;
       /** @type {string | undefined} */
-      let locale;
+      let hostLocale;
+      let activeLocale = "en";
       /** @type {string | undefined} */
       let timeZone;
+      let settled = false;
+      let unreachableShown = false;
       let nextId = 0;
       let initialized = false;
       let originalToolFinished = false;
@@ -409,6 +423,7 @@
         visible = entry?.isIntersecting === true;
         if (visible && wasHidden) showAgain();
       }).observe(card);
+      renderChrome();
       void initialize();
 
       /** @param {string} id */
@@ -428,6 +443,144 @@
       /** @param {unknown} value */
       function text(value) {
         return typeof value === "string" && value.length ? value : undefined;
+      }
+
+      function loadMessages() {
+        /** @type {unknown} */
+        const parsed = JSON.parse(element("messages").textContent);
+        const record = object(parsed);
+        if (!record || !object(record.en)) {
+          throw new Error("Missing English request card messages");
+        }
+        /** @type {Map<string, Record<string, unknown>>} */
+        const tables = new Map();
+        for (const [tag, table] of Object.entries(record)) {
+          const value = object(table);
+          if (value) tables.set(tag, value);
+        }
+        return tables;
+      }
+
+      /** @param {string} tag */
+      function parseLocale(tag) {
+        if (!tag || tag.includes("_")) return undefined;
+        try {
+          return new Intl.Locale(tag);
+        } catch {
+          return undefined;
+        }
+      }
+
+      /** @param {Intl.Locale} first @param {Intl.Locale} second */
+      function sameLanguageAndScript(first, second) {
+        const a = first.maximize();
+        const b = second.maximize();
+        return a.language === b.language && a.script === b.script;
+      }
+
+      /** @param {string | undefined} requested */
+      function resolveLocale(requested) {
+        if (!requested) return "en";
+        const parsed = parseLocale(requested);
+        if (!parsed) return "en";
+        const lower = requested.toLowerCase();
+        const offered = [...messages.keys()];
+        return (
+          offered.find((tag) => tag.toLowerCase() === lower) ??
+          offered.find((tag) => {
+            const candidate = parseLocale(tag);
+            return candidate ? sameLanguageAndScript(candidate, parsed) : false;
+          }) ??
+          "en"
+        );
+      }
+
+      /** @param {string} tag */
+      function directionOf(tag) {
+        try {
+          const info =
+            /** @type {Intl.Locale & { getTextInfo?: () => { direction?: string }; textInfo?: { direction?: string } }} */ (
+              new Intl.Locale(tag)
+            );
+          const dir =
+            typeof info.getTextInfo === "function"
+              ? info.getTextInfo().direction
+              : info.textInfo?.direction;
+          if (dir === "rtl" || dir === "ltr") return dir;
+          return rtlLanguages.has(info.language) ? "rtl" : "ltr";
+        } catch {
+          const base = tag.toLowerCase().split("-")[0] ?? "";
+          return rtlLanguages.has(base) ? "rtl" : "ltr";
+        }
+      }
+
+      function dateLocale() {
+        if (hostLocale) {
+          const hostTag = parseLocale(hostLocale);
+          const activeTag = parseLocale(activeLocale);
+          if (hostTag && activeTag && sameLanguageAndScript(hostTag, activeTag))
+            return hostLocale;
+        }
+        return activeLocale;
+      }
+
+      /** @param {number} count */
+      function formatCount(count) {
+        try {
+          return new Intl.NumberFormat([activeLocale, "en"]).format(count);
+        } catch {
+          return String(count);
+        }
+      }
+
+      /** @param {string} template @param {Record<string, string>} [values] */
+      function interpolate(template, values) {
+        if (!values) return template;
+        return template.replace(
+          /\{([a-zA-Z][a-zA-Z0-9_]*)\}/gu,
+          (match, /** @type {string} */ name) =>
+            Object.hasOwn(values, name) ? (values[name] ?? match) : match,
+        );
+      }
+
+      /** @param {string} key */
+      function lookupMessage(key) {
+        return messages.get(activeLocale)?.[key] ?? messages.get("en")?.[key];
+      }
+
+      /** @param {string} key @param {Record<string, string>} [values] */
+      function t(key, values) {
+        const value = lookupMessage(key);
+        return typeof value === "string" ? interpolate(value, values) : "";
+      }
+
+      /** @param {string} key @param {number} count @param {Record<string, string>} [values] */
+      function tPlural(key, count, values) {
+        const entry = object(lookupMessage(key));
+        if (!entry) return "";
+        let category = "other";
+        try {
+          category = new Intl.PluralRules([activeLocale, "en"]).select(count);
+        } catch {
+          category = "other";
+        }
+        const template = text(entry[category]) ?? text(entry.other);
+        if (!template) return "";
+        return interpolate(template, { ...values, count: formatCount(count) });
+      }
+
+      function renderChrome() {
+        activeLocale = resolveLocale(hostLocale);
+        root.lang = activeLocale;
+        root.dir = directionOf(activeLocale);
+        const title = t("title");
+        document.title = title;
+        element("loading-status").textContent = settled ? title : t("loading");
+        unreachable.textContent = unreachableShown
+          ? productName
+            ? t("unreachableNamed", { product: productName })
+            : t("unreachable")
+          : "";
       }
 
       /** @param {unknown} value */
@@ -503,24 +656,30 @@
         const [first] = subjects;
         if (!first) return;
         const entries = new Set(subjects.map(({ entryId }) => entryId)).size;
-        const several = subjects.length > 1;
         return {
+          kind: /** @type {const} */ ("proposal"),
           lookup: { request_id: requestId },
           key,
-          kindLabel: proposalLabel,
           spaceName,
           requester,
           pending,
           entry: first.entry,
-          more: entries > 1 ? `and ${String(entries - 1)} more` : "",
-          summary: several
-            ? `${String(subjects.length)} Knowledge changes`
-            : first.summary,
-          changes: several ? `${String(subjects.length)} changes` : first.row,
+          extraEntries: Math.max(0, entries - 1),
+          subjectCount: subjects.length,
+          firstAction: first.action,
+          rawSummary: first.rawSummary,
           held: text(data.held_space_detail) ?? "",
-          openLink: /** @type {string | undefined} */ (undefined),
           createdAt: timestamp(data.created_at),
-          outcome: outcome(proposals, decided, text(data.decided_by)),
+          singleDecision: proposals.length === 1,
+          hasDecision: decided.some(({ decision }) => Boolean(decision)),
+          outcomeEntries: buildOutcomeEntries(
+            proposals,
+            decided,
+            text(data.decided_by),
+          ),
+          withdrawnCount: proposals.filter(
+            ({ status }) => status === "withdrawn",
+          ).length,
           decidedAt:
             timestamp(data.decided_at) ??
             decided
@@ -573,29 +732,23 @@
         const resolution = object(data.resolution);
         const heldText = text(data.held_space_detail) ?? "";
         const withdrawn = base.status === "withdrawn";
-        const optionLine = options.map(({ label }) => label).join(" · ");
         return {
+          kind: /** @type {const} */ ("offer"),
           lookup: { request_id: base.requestId },
           key: base.key,
-          kindLabel: offerLabel,
           spaceName: base.spaceName,
           requester: base.requester,
           pending: base.pending,
           entry,
-          more: "",
-          summary: question,
-          changes: canAnswer
-            ? optionLine
-            : offerWaitingLabel
-              ? `${optionLine} · ${offerWaitingLabel}`
-              : optionLine,
+          question,
+          optionLabels: options.map(({ label }) => label),
+          canAnswer,
           held: heldText,
           openLink:
             base.pending && !canAnswer ? safeLink(data.short_link) : undefined,
           createdAt: timestamp(data.created_at),
-          outcome: withdrawn
-            ? offerWithdrawnLabel
-            : (text(resolution?.outcome) ?? offerAnsweredLabel),
+          withdrawn,
+          resolutionOutcome: text(resolution?.outcome),
           decidedAt: timestamp(
             resolution?.resolved_at ?? data.decided_at ?? undefined,
           ),
@@ -603,48 +756,90 @@
         };
       }
 
-      /** @param {ProposalSnapshot[]} proposals @param {ProposalSnapshot[]} decided @param {string} [lastDecider] */
-      function outcome(proposals, decided, lastDecider) {
+      /**
+       * @param {ProposalSnapshot[]} proposals
+       * @param {ProposalSnapshot[]} decided
+       * @param {string} [lastDecider]
+       */
+      function buildOutcomeEntries(proposals, decided, lastDecider) {
         const [first] = decided;
-        if (!first?.decision) return "Decided";
+        if (!first?.decision) return [];
         if (proposals.length === 1) {
-          const name = first.decidedBy ?? lastDecider;
-          return name
-            ? `${firstWord(name)} ${first.decision}`
-            : first.decision.replace(/^./u, (letter) => letter.toUpperCase());
+          return [
+            {
+              decidedBy: first.decidedBy ?? lastDecider,
+              approved: first.decision === "approved" ? 1 : 0,
+              declined: first.decision === "declined" ? 1 : 0,
+            },
+          ];
         }
         const names = [...new Set(decided.map(({ decidedBy }) => decidedBy))];
-        const parts = names.flatMap((name) => {
-          const counts = [...decisions.values()]
-            .map((decision) => ({
-              decision,
-              count: decided.filter(
-                (item) => item.decidedBy === name && item.decision === decision,
-              ).length,
-            }))
-            .filter(({ count }) => count);
-          if (!name)
-            return counts.map(
-              ({ decision, count }) => `${String(count)} ${decision}`,
+        return names.map((decidedBy) => ({
+          decidedBy,
+          approved: decided.filter(
+            (item) =>
+              item.decidedBy === decidedBy && item.decision === "approved",
+          ).length,
+          declined: decided.filter(
+            (item) =>
+              item.decidedBy === decidedBy && item.decision === "declined",
+          ).length,
+        }));
+      }
+
+      /** @param {Extract<RequestSnapshot, { kind: "proposal" }>} data */
+      function renderOutcome(data) {
+        const [first] = data.outcomeEntries;
+        if (!data.hasDecision || !first) return t("outcomeDecided");
+        if (data.singleDecision) {
+          const approved = first.approved > 0;
+          if (first.decidedBy) {
+            return t(approved ? "outcomeApprovedBy" : "outcomeDeclinedBy", {
+              name: first.decidedBy,
+            });
+          }
+          return t(approved ? "outcomeApproved" : "outcomeDeclined");
+        }
+        /** @type {string[]} */
+        const parts = [];
+        for (const entry of data.outcomeEntries) {
+          if (entry.approved > 0) {
+            parts.push(
+              entry.decidedBy
+                ? tPlural("outcomeApprovedByCount", entry.approved, {
+                    name: entry.decidedBy,
+                  })
+                : tPlural("outcomeApprovedCount", entry.approved),
             );
-          const shared = names.filter(
-            (other) => other && firstWord(other) === firstWord(name),
-          );
-          const acts = counts.map(
-            ({ decision, count }) => `${decision} ${String(count)}`,
-          );
-          return `${shared.length > 1 ? name : firstWord(name)} ${acts.join(" and ")}`;
-        });
-        const withdrawn = proposals.filter(
-          ({ status }) => status === "withdrawn",
-        ).length;
-        if (withdrawn) parts.push(`${String(withdrawn)} withdrawn`);
+          }
+          if (entry.declined > 0) {
+            parts.push(
+              entry.decidedBy
+                ? tPlural("outcomeDeclinedByCount", entry.declined, {
+                    name: entry.decidedBy,
+                  })
+                : tPlural("outcomeDeclinedCount", entry.declined),
+            );
+          }
+        }
+        if (data.withdrawnCount > 0) {
+          parts.push(tPlural("outcomeWithdrawnCount", data.withdrawnCount));
+        }
         return parts.join(" · ");
       }
 
-      /** @param {string} name */
-      function firstWord(name) {
-        return name.trim().split(/\s+/u)[0] ?? name;
+      /** @param {unknown} value @returns {ProposalAction | undefined} */
+      function proposalAction(value) {
+        return value === "create" || value === "change" || value === "delete"
+          ? value
+          : undefined;
+      }
+
+      /** @param {ProposalAction} action */
+      function actionRowLabel(action) {
+        if (action === "create") return t("actionRowCreate");
+        if (action === "delete") return t("actionRowDelete");
+        return tPlural("changes", 1);
       }
 
       /** @param {unknown} value */
@@ -655,17 +850,16 @@
         const entry = erased
           ? text(target?.key)
           : (text(target?.title) ?? text(target?.path));
-        const action = actions.get(text(proposal?.action) ?? "");
+        const action = proposalAction(proposal?.action);
         const status = text(proposal?.status);
         if (!proposal || !entry || !action || !status) return;
         return {
           entryId: text(target?.id) ?? text(target?.key) ?? entry,
           entry,
-          row: action.row,
+          action,
           status,
           decision: decisions.get(status),
-          summary:
-            erased ?? text(proposal.new_summary) ?? `${action.verb} ${entry}`,
+          rawSummary: erased ?? text(proposal.new_summary),
           decidedBy: text(proposal.decided_by),
           decidedAt: timestamp(proposal.decided_at),
           reason: text(proposal.reject_reason),
@@ -675,31 +869,34 @@
       /** @param {number} since */
       function wait(since) {
         const minutes = Math.floor((Date.now() - since) / 60000);
-        if (minutes < 1) return "<1 min";
-        if (minutes < 60) return `${String(minutes)} min`;
-        if (minutes < 1440) return `${String(Math.floor(minutes / 60))} h`;
-        return `${String(Math.floor(minutes / 1440))} d`;
+        if (minutes < 1) return t("waitUnderMinute");
+        if (minutes < 60) return tPlural("waitMinutes", minutes);
+        if (minutes < 1440)
+          return tPlural("waitHours", Math.floor(minutes / 60));
+        return tPlural("waitDays", Math.floor(minutes / 1440));
       }
 
       /** @param {number} when */
       function decisionTime(when) {
+        const languages = [dateLocale(), "en"];
         try {
-          return formatDecision(when, locale, timeZone);
+          return formatDecision(when, languages, timeZone);
         } catch {
-          return formatDecision(when);
+          try {
+            return formatDecision(when, languages);
+          } catch {
+            return formatDecision(when, ["en"]);
+          }
         }
       }
 
-      /** @param {number} when @param {string} [language] @param {string} [zone] */
-      function formatDecision(when, language, zone) {
-        const effective = language ?? navigator.language;
-        const timeLocale =
-          effective && /^en(?:-|$)/i.test(effective) ? "en-US" : language;
-        const time = new Intl.DateTimeFormat(timeLocale, {
+      /** @param {number} when @param {string[]} languages @param {string} [zone] */
+      function formatDecision(when, languages, zone) {
+        const time = new Intl.DateTimeFormat(languages, {
           timeStyle: "short",
           timeZone: zone,
         }).format(when);
-        const dayInZone = new Intl.DateTimeFormat(language, {
+        const dayInZone = new Intl.DateTimeFormat(languages, {
           year: "numeric",
           month: "short",
           day: "numeric",
@@ -712,22 +909,47 @@
       /** @param {RequestSnapshot} data */
       function render(data) {
         const { pending } = data;
+        const isOffer = data.kind === "offer";
+        const optionLine = isOffer ? data.optionLabels.join(" · ") : "";
+        const waiting = isOffer ? t("offerWaiting") : "";
+        const summary = isOffer
+          ? data.question
+          : data.subjectCount > 1
+            ? tPlural("knowledgeChanges", data.subjectCount)
+            : (data.rawSummary ??
+              t(actionSummaryKeys.get(data.firstAction) ?? "", {
+                entry: data.entry,
+              }));
+        const changesText = isOffer
+          ? data.canAnswer
+            ? optionLine
+            : waiting
+              ? `${optionLine} · ${waiting}`
+              : optionLine
+          : data.subjectCount > 1
+            ? tPlural("changes", data.subjectCount)
+            : actionRowLabel(data.firstAction);
+        const openHref = isOffer ? data.openLink : undefined;
+        const openLabel = t("offerOpen");
+
         element("buoy").hidden = !pending;
         element("space").textContent = productName
           ? `${productName} · ${data.spaceName}`
           : data.spaceName;
         element("entry").textContent = `· ${data.entry}`;
-        element("more").textContent = data.more;
+        element("more").textContent =
+          !isOffer && data.extraEntries > 0
+            ? tPlural("moreEntries", data.extraEntries)
+            : "";
         const headline = element("headline");
-        headline.textContent = data.summary;
-        headline.toggleAttribute(
-          "data-long-summary",
-          data.summary.length > 300,
-        );
+        headline.textContent = summary;
+        headline.toggleAttribute("data-long-summary", summary.length > 300);
         const [initial] = new Intl.Segmenter().segment(data.requester);
         element("actor-tile").textContent = initial?.segment ?? "";
         element("actor-name").textContent = data.requester;
-        element("kind-label").textContent = data.kindLabel;
+        element("kind-label").textContent = t(
+          isOffer ? "kindOffer" : "kindProposal",
+        );
         element("wait").textContent =
           pending && data.createdAt !== undefined
             ? ` · ${wait(data.createdAt)}`
@@ -735,7 +957,7 @@
         element("request-key").textContent = ` · ${data.key}`;
         const changes = element("changes");
         changes.hidden = !pending || Boolean(data.held);
-        changes.textContent = data.changes;
+        changes.textContent = changesText;
         const held = element("held");
         held.hidden = !pending || !data.held;
         held.textContent = data.held;
@@ -743,11 +965,10 @@
         const openLink = /** @type {HTMLAnchorElement} */ (
           element("open-link")
         );
-        openRow.hidden =
-          Boolean(data.held) || !data.openLink || !offerOpenLabel;
-        if (data.openLink && offerOpenLabel) {
-          openLink.href = data.openLink;
-          openLink.textContent = offerOpenLabel;
+        openRow.hidden = Boolean(data.held) || !openHref || !openLabel;
+        if (openHref && openLabel) {
+          openLink.href = openHref;
+          openLink.textContent = openLabel;
         } else {
           openLink.removeAttribute("href");
         }
@@ -759,7 +980,12 @@
 
       /** @param {RequestSnapshot} data */
       function renderReceipt(data) {
-        element("outcome").textContent = data.outcome;
+        element("outcome").textContent =
+          data.kind === "offer"
+            ? data.withdrawn
+              ? t("offerWithdrawn")
+              : (data.resolutionOutcome ?? t("offerAnswered"))
+            : renderOutcome(data);
         const when = element("decided-at");
         when.textContent =
           data.decidedAt === undefined
@@ -773,15 +999,16 @@
         element("reason").textContent = data.reason ? ` · ${data.reason}` : "";
       }
 
-      /** @param {string} notice */
-      function settle(notice = "") {
-        card.hidden = !snapshot && !notice;
+      /** @param {boolean} [showUnreachable] */
+      function settle(showUnreachable = false) {
+        settled = true;
+        unreachableShown = showUnreachable;
+        card.hidden = !snapshot && !showUnreachable;
         element("skeleton").hidden = true;
         element("request-state").hidden = snapshot !== undefined;
-        element("loading-status").textContent = "Request card";
+        renderChrome();
         if (snapshot) render(snapshot);
         else request.hidden = true;
-        unreachable.textContent = notice;
         unreachable.classList.toggle("with-request", snapshot !== undefined);
       }
 
@@ -814,8 +1041,12 @@
             }
           }
         }
-        locale = text(context?.locale) ?? locale;
+        const requestedLocale = text(context?.locale);
+        if (requestedLocale && parseLocale(requestedLocale)) {
+          hostLocale = requestedLocale;
+        }
         timeZone = text(context?.timeZone) ?? timeZone;
+        renderChrome();
         if (snapshot && !request.hidden) render(snapshot);
       }
 
@@ -967,7 +1198,7 @@
           );
         } catch {
           if (generation !== refreshGeneration) return;
-          settle(unreachableMessage);
+          settle(true);
           return;
         }
         if (generation !== refreshGeneration) return;
@@ -975,7 +1206,7 @@
           snapshot = refreshed;
           settle();
         } else {
-          settle(snapshot ? unreachableMessage : "");
+          settle(snapshot !== undefined);
         }
       }
 

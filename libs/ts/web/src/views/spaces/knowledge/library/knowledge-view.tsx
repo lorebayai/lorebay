@@ -150,6 +150,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   personalContext?: PersonalContextProps;
   onBackToSpaces?: () => void;
   entryEditor?: React.ReactNode;
+  /** The edited entry's name, where the address is not that entry's. */
+  entryEditorName?: string;
   entryHistory?: React.ReactNode;
   spacePageLayout?: boolean;
   provenanceOpen?: boolean;
@@ -682,13 +684,16 @@ function KnowledgeLibrary(
           asOf,
           baseHref,
           destination: { base: webBase, navigation },
-          attachmentHref: allowedRouteHref(
-            webBase,
-            navigation,
-            entry.attachment?.href,
-            ["file", "file_link", "goal_check_file"],
-            { spaceId },
-          ),
+          attachments: entry.attachments?.flatMap((file) => {
+            const href = allowedRouteHref(
+              webBase,
+              navigation,
+              file.href,
+              ["file", "file_link"],
+              { spaceId },
+            );
+            return href ? [{ ...file, href }] : [];
+          }),
           spaceName,
           canFix: canFix && canWrite,
           canEdit: canEdit && canWrite,
@@ -1117,7 +1122,9 @@ function KnowledgeLibrary(
           )}
           <div className={styles.pane} data-knowledge-pane="">
             <VisuallyHidden render={<h2 />}>
-              {entry?.name ?? t("web.library.view.newEntry")}
+              {props.entryEditorName ??
+                entry?.name ??
+                t("web.library.view.newEntry")}
             </VisuallyHidden>
             {props.entryEditor}
           </div>

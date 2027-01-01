@@ -194,6 +194,7 @@ export function OfferDialog({
         data-phone={phone || undefined}
       >
         <form
+          noValidate
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();

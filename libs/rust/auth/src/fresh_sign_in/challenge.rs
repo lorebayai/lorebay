@@ -4,7 +4,7 @@ use std::time::Duration;
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{FreshAsk, FreshNeed};
+use lorebay_core::{FreshAsk, FreshNeed, grapheme_prefix};
 use lorebay_http::RequestDigest;
 use lorebay_messages::{Catalogs, Message, message_id};
 use lorebay_types::{HashKey, Secret};
@@ -177,10 +177,8 @@ fn request_binding(need: FreshNeed<'_>) -> Result<(Option<Uuid>, String), serde_
 }
 
 fn short_target(target: &str, limit: usize) -> String {
-    let mut chars = target.chars();
-    let mut short: String = chars.by_ref().take(limit.saturating_sub(1)).collect();
-    if let Some(last) = chars.next() {
-        short.push(if chars.next().is_some() { '…' } else { last });
+    if target.chars().count() <= limit {
+        return target.to_owned();
     }
-    short
+    format!("{}…", grapheme_prefix(target, limit.saturating_sub(1)))
 }

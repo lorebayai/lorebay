@@ -455,6 +455,8 @@ type FieldProps = {
   onChange: (value: string) => void;
   error?: string;
   hint?: string;
+  invalid?: boolean;
+  "aria-describedby"?: string;
   readOnly?: boolean;
   required?: boolean;
 };
@@ -466,6 +468,8 @@ export function AccountTextField({
   onChange,
   error,
   hint,
+  invalid,
+  "aria-describedby": describedBy,
   readOnly,
   autoFocus,
   autoComplete,
@@ -479,10 +483,12 @@ export function AccountTextField({
   code?: boolean;
 }) {
   return (
-    <Field name={name} invalid={Boolean(error)}>
+    <Field name={name} invalid={invalid ?? Boolean(error)}>
       <FieldLabel>{label}</FieldLabel>
       <Input
+        dir={!code && autoComplete === "name" ? "auto" : "ltr"}
         aria-required
+        aria-describedby={describedBy}
         required={required}
         autoFocus={autoFocus}
         type={type}
@@ -531,6 +537,7 @@ export function AccountPasswordField({
   error,
   hint,
   hintHidden = false,
+  "aria-describedby": describedBy,
   autoComplete,
   aside,
   readOnly,
@@ -556,7 +563,7 @@ export function AccountPasswordField({
         readOnly={readOnly}
         required={required}
       >
-        <PasswordInputControl aria-required />
+        <PasswordInputControl aria-required aria-describedby={describedBy} />
         <PasswordInputToggle />
       </PasswordInput>
       {hint && !hintHidden && <FieldDescription>{hint}</FieldDescription>}

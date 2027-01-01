@@ -214,7 +214,8 @@ function HarnessTooltip({
     };
     // ui-sdk handles Escape after opening; remember it during the hover delay too.
     const dismissPendingOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") hoverDismissed.current = true;
+      if (event.key === "Escape" && !event.isComposing)
+        hoverDismissed.current = true;
     };
     window.addEventListener("scroll", dismissOnScroll, {
       capture: true,

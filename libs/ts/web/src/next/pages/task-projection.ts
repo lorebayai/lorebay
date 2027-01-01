@@ -1,6 +1,8 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
+import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
@@ -158,7 +160,7 @@ function waitingLabel(
 ) {
   const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
-  const firstName = person?.split(" ")[0] ?? person;
+  const firstName = personFirstName(person ?? "") || undefined;
   return {
     waitsOnYou,
     recipient: waitsOnYou
@@ -421,6 +423,15 @@ export interface TaskFileOptions {
     file_name: string;
     version?: number;
   }) => string | undefined;
+  fileThumbnailPreview?: (file: {
+    id: string;
+    key: string;
+    name: string;
+    kind?: string;
+    size?: number;
+    version?: number;
+    version_id?: string;
+  }) => FileThumbnailPreview | undefined;
   downloadUrl?: (fileId: string, version?: number) => FileRecord["download"];
   hiddenRuns?: ReadonlyMap<string, number>;
   unavailableHidden?: ReadonlySet<string>;
@@ -435,7 +446,14 @@ function isPersonFile(file: TaskFile) {
 export function taskFile(
   file: TaskFile,
   task: TaskDetail,
-  { fileHref, fileThumbnail, downloadUrl, t, clock }: TaskFileOptions = {},
+  {
+    fileHref,
+    fileThumbnail,
+    fileThumbnailPreview,
+    downloadUrl,
+    t,
+    clock,
+  }: TaskFileOptions = {},
 ): FileRecord {
   const record = {
     id: file.id,
@@ -468,6 +486,14 @@ export function taskFile(
     thumbnail: previewsAsImage(file.file_name)
       ? fileThumbnail?.(file)
       : undefined,
+    thumbnailPreview: fileThumbnailPreview?.({
+      id: file.id,
+      key: file.key,
+      name: file.file_name,
+      size: file.size,
+      version: file.version,
+      version_id: file.version_id,
+    }),
     kind,
     group: file.role === "requested" ? "review" : "support",
     size: file.size,
@@ -951,14 +977,24 @@ function taskContent(
             .filter((file) => !isPersonFile(file))
             .map((file) => {
               const record = taskFile(file, task, fileOptions);
-              const { id, title, kind, size, host, url, href, cantOpenNotice } =
-                record;
+              const {
+                id,
+                title,
+                kind,
+                thumbnailPreview,
+                size,
+                host,
+                url,
+                href,
+                cantOpenNotice,
+              } = record;
               const unscanned =
                 record.kind !== "link" && Boolean(fileWarning(t, record));
               return {
                 id,
                 label: title,
                 kind,
+                thumbnailPreview,
                 size,
                 unscanned,
                 cantOpenNotice,
@@ -1272,6 +1308,7 @@ export function projectTask(
     verdicts = resolveTaskVerdicts(record),
     fileHref,
     fileThumbnail,
+    fileThumbnailPreview,
     waitingRequest,
     reviewRequest,
     offerFact,
@@ -1321,6 +1358,7 @@ export function projectTask(
   const fileOptions: TaskFileOptions = {
     fileHref,
     fileThumbnail,
+    fileThumbnailPreview,
     downloadUrl,
     hiddenRuns,
     unavailableHidden,
@@ -1719,7 +1757,7 @@ export function deliverableFiles(
         cantOpenNotice,
       };
     }
-    const kind = fileNameKind(item.title);
+    const kind = fileNameKind(item.name || item.title);
     return {
       id: item.id,
       spaceId: task.space.id,
@@ -1731,14 +1769,23 @@ export function deliverableFiles(
           ? undefined
           : options.fileHref?.(item.id, item.version),
       thumbnail:
-        previewsAsImage(item.title) && item.version !== undefined
+        previewsAsImage(item.name || item.title) && item.version !== undefined
           ? options.fileThumbnail?.({
               id: item.id,
               key: item.key,
-              file_name: item.title,
+              file_name: item.name || item.title,
               version: item.version,
             })
           : undefined,
+      thumbnailPreview: options.fileThumbnailPreview?.({
+        id: item.id,
+        key: item.key,
+        name: item.name || item.title,
+        kind: item.kind,
+        size: item.size ?? undefined,
+        version: item.version,
+        version_id: item.version_id,
+      }),
       kind,
       group: item.role === "requested" ? "review" : "support",
       size: item.size ?? undefined,

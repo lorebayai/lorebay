@@ -25,6 +25,7 @@ lorebay-http.workspace = true
 lorebay-messages.workspace = true
 lorebay-problem.workspace = true
 lorebay-types.workspace = true
+opentelemetry.workspace = true
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

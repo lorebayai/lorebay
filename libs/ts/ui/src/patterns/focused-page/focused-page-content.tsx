@@ -12,18 +12,20 @@ import { FocusedPage } from "./focused-page";
 import styles from "./focused-page.module.css";
 
 export function FocusedPageLead({
+  id,
   className,
   children,
   lines,
   variant = "lead",
 }: {
+  id?: string;
   className?: string;
   children?: ReactNode;
   lines?: readonly ReactNode[];
   variant?: "lead" | "aside";
 }) {
   return (
-    <p className={cx(styles.lead, className)} data-variant={variant}>
+    <p id={id} className={cx(styles.lead, className)} data-variant={variant}>
       {lines
         ? lines.map((line, index) => (
             <span key={index} className={styles.sentence}>

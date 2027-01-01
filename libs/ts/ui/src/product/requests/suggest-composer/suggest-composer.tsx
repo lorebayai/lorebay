@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Lock, MessageSquare, Send, X } from "lucide-react";
@@ -245,7 +246,7 @@ function Composer({
   const trigger = useRef<HTMLButtonElement>(null);
   const [openedByMember, setOpenedByMember] = useState(false);
   const nextCall = labels.nextCall(agent.name);
-  const ownerFirstName = goal.owner.split(/\s+/u)[0] ?? goal.owner;
+  const ownerFirstName = personFirstName(goal.owner);
 
   useLayoutEffect(() => {
     active.current = true;

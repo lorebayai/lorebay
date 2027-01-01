@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import { useId, type CSSProperties, type ReactNode } from "react";
@@ -30,21 +31,31 @@ export function AgentFace({
 }: {
   agent: AgentIdentity;
   size?:
-    "roster" | "home" | "feed" | "feed-phone" | "compact" | "quiet" | "large";
+    | "roster"
+    | "work"
+    | "home"
+    | "feed"
+    | "feed-phone"
+    | "compact"
+    | "quiet"
+    | "large";
 }) {
   return (
     <span className={styles.face} data-size={size} aria-hidden="true">
       <Tile
         className={styles.tile}
         size={
-          size === "roster" || size === "quiet" || size === "feed-phone"
+          size === "roster" ||
+          size === "work" ||
+          size === "quiet" ||
+          size === "feed-phone"
             ? "md"
             : size === "home" || size === "feed" || size === "large"
               ? "lg"
               : "sm"
         }
         tone={agent.tone}
-        letter={Array.from(agent.name)[0] ?? "?"}
+        letter={personInitials(agent.name, 1) || "?"}
       />
       {agent.harness && size !== "compact" && (
         <span className={styles.harness}>
@@ -146,7 +157,7 @@ export function AgentRow(props: AgentRowProps) {
   const face = (
     <AgentFace
       agent={agent}
-      size={variant === "work-summary" ? "roster" : faceSize}
+      size={variant === "work-summary" ? "work" : faceSize}
     />
   );
 
@@ -154,7 +165,7 @@ export function AgentRow(props: AgentRowProps) {
     const body = (
       <span className={home.workContent}>
         <span className={home.workIdentity}>
-          <span className={styles.workFace}>{face}</span>
+          {face}
           {name}
         </span>
         <span className={home.workCaption}>{props.work}</span>

@@ -54,7 +54,7 @@ use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, RecoveryCaller, opening_id};
 use crate::idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space};
-use crate::knowledge::{ApiUpToDateOutcome, method_refusal};
+use crate::knowledge::{ApiUpToDateOutcome, KnowledgeProposalEntryFileResponse, method_refusal};
 use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
@@ -500,6 +500,10 @@ pub(crate) struct KnowledgeProposalResponse {
     decline_duplicate_of: Option<DuplicateEntryRef>,
     decisions: Vec<RequestDecision>,
     created_at: ApiTime,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attached: Vec<KnowledgeProposalEntryFileResponse>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<KnowledgeProposalEntryFileResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1126,6 +1130,8 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             decline_duplicate_of: proposal.decline_duplicate_of,
             decisions: proposal.decisions,
             created_at: api_time(proposal.created_at)?,
+            attached: proposal.attached.into_iter().map(Into::into).collect(),
+            removed: proposal.removed.into_iter().map(Into::into).collect(),
         })
     }
 }

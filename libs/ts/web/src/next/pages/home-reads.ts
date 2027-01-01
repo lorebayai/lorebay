@@ -4,7 +4,10 @@ import type {
   HomeChange,
   HomeContributor,
 } from "../../views/home/home-page/model";
-import type { HomeSecondaryData } from "../../views/home/home-page/secondary";
+import type {
+  HomeSecondaryData,
+  ResultCard,
+} from "../../views/home/home-page/secondary";
 import { homeWidgets, type HomeSource } from "../../widgets";
 import type { HomeAnswers } from "./home-data";
 
@@ -50,7 +53,16 @@ export function neededSources(
 /** Puts the answers that are here onto Home's data. */
 export function joinHome(
   empty: HomeSecondaryData,
-  { waiting, seen, feed, agents, results, done }: Partial<HomeAnswers>,
+  {
+    waiting,
+    seen,
+    feed,
+    agents,
+    results,
+    done,
+  }: Omit<Partial<HomeAnswers>, "results"> & {
+    results?: readonly ResultCard[];
+  },
 ): HomeReads {
   const queue = waiting?.queue ?? [];
   return {

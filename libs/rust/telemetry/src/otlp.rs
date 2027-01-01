@@ -1,7 +1,10 @@
 use std::io::stdout;
+use std::panic;
+use std::sync::{Arc, OnceLock};
+use std::thread;
 use std::time::Duration;
 
-use lorebay_config::Checks;
+use lorebay_config::{Checks, SectionsError};
 use opentelemetry::metrics::noop::NoopMeterProvider;
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry::trace::TracerProvider;
@@ -14,9 +17,11 @@ use opentelemetry_sdk::error::OTelSdkError;
 use opentelemetry_sdk::metrics::{
     Aggregation, Instrument, PeriodicReader, SdkMeterProvider, Stream,
 };
-use opentelemetry_sdk::trace::{BatchConfigBuilder, BatchSpanProcessor, SdkTracerProvider};
+use opentelemetry_sdk::trace::{
+    BatchConfigBuilder, BatchSpanProcessor, Sampler, SdkTracerProvider,
+};
 use thiserror::Error;
-use tracing::{Metadata, Subscriber, warn};
+use tracing::{Metadata, Subscriber, error, warn};
 use tracing_opentelemetry::OpenTelemetryLayer;
 use tracing_subscriber::filter::{ParseError, filter_fn};
 use tracing_subscriber::layer::{Layer, SubscriberExt};
@@ -25,6 +30,7 @@ use tracing_subscriber::{EnvFilter, fmt, registry};
 use url::Url;
 use uuid::Uuid;
 
+use crate::trace_ids::{DispatchCapture, TraceIdJsonFormat};
 use crate::{Config, LogFormat, ServiceInfo};
 
 /// Failures while starting, installing or shutting down telemetry.
@@ -39,9 +45,15 @@ pub enum TelemetryError {
     /// The process already has a subscriber or a `log` logger.
     #[error("a global tracing subscriber or log logger is already installed")]
     Installed,
+    /// `telemetry.environment` is empty or whitespace.
+    #[error("telemetry.environment must be a nonempty environment name")]
+    InvalidEnvironment,
     /// `telemetry.export_every` isn't a duration it allows.
     #[error("telemetry.export_every must be a duration from 1s to 3650d")]
     InvalidExportInterval,
+    /// `telemetry.trace_sample_ratio` isn't a finite number from 0 to 1.
+    #[error("telemetry.trace_sample_ratio must be a finite number from 0 to 1")]
+    InvalidTraceSampleRatio,
     /// A provider failed to shut down.
     #[error(transparent)]
     Shutdown(#[from] OTelSdkError),
@@ -67,15 +79,38 @@ impl Telemetry {
     /// Builds the log and export pipelines without installing anything process-wide.
     pub fn start(service: &ServiceInfo, config: &Config) -> Result<Self, TelemetryError> {
         EnvFilter::try_new(&config.log_filter)?;
+        if config.environment.trim().is_empty() {
+            return Err(TelemetryError::InvalidEnvironment);
+        }
         let mut checks = Checks::new(Vec::new());
-        let interval = config.export_every(&mut checks.root().group("telemetry"));
-        checks
-            .finish()
-            .map_err(|_| TelemetryError::InvalidExportInterval)?;
+        let mut root = checks.root();
+        let mut group = root.group("telemetry");
+        let interval = config.export_every(&mut group);
+        let sample_ratio = config.trace_sample_ratio(&mut group);
+        if let Err(error) = checks.finish() {
+            return Err(match error {
+                SectionsError::Problems(problems)
+                    if problems
+                        .iter()
+                        .any(|problem| problem.key() == "telemetry.trace_sample_ratio") =>
+                {
+                    TelemetryError::InvalidTraceSampleRatio
+                }
+                _ => TelemetryError::InvalidExportInterval,
+            });
+        }
         let (tracer_provider, meter_provider) = config
             .otlp_endpoint
             .as_ref()
-            .map(|endpoint| providers(service, endpoint, interval))
+            .map(|endpoint| {
+                providers(
+                    service,
+                    &config.environment,
+                    endpoint,
+                    interval,
+                    sample_ratio,
+                )
+            })
             .transpose()?
             .unzip();
         Ok(Self {
@@ -89,9 +124,13 @@ impl Telemetry {
     /// Returns a subscriber with the configured log filter, format and optional span export.
     pub fn subscriber(&self) -> impl Subscriber + Send + Sync + 'static + use<> {
         let filter = EnvFilter::builder().parse_lossy(&self.log_filter);
+        let dispatch = Arc::new(OnceLock::new());
         let logs = fmt::layer().with_writer(stdout);
         let logs = match self.log_format {
-            LogFormat::Json => logs.json().boxed(),
+            LogFormat::Json => logs
+                .json()
+                .event_format(TraceIdJsonFormat::new(dispatch.clone()))
+                .boxed(),
             LogFormat::Text => logs.boxed(),
         }
         .with_filter(filter_fn(allow_telemetry_metadata));
@@ -99,7 +138,11 @@ impl Telemetry {
             OpenTelemetryLayer::new(provider.tracer(TRACER_SCOPE))
                 .with_filter(filter_fn(allow_telemetry_metadata))
         });
-        registry().with(filter).with(logs).with(spans)
+        registry()
+            .with(filter)
+            .with(DispatchCapture(dispatch))
+            .with(logs)
+            .with(spans)
     }
 
     /// Returns a meter whose instruments record only when export is enabled.
@@ -134,7 +177,7 @@ impl Drop for TelemetryGuard {
     }
 }
 
-/// Installs the subscriber and `log` bridge once per process, plus the meter provider when export is enabled.
+/// Installs the subscriber, panic hook and `log` bridge once per process, plus the meter provider when export is enabled.
 pub fn init(service: &ServiceInfo, config: &Config) -> Result<TelemetryGuard, TelemetryError> {
     let telemetry = Telemetry::start(service, config)?;
     if telemetry.subscriber().try_init().is_err() {
@@ -144,17 +187,46 @@ pub fn init(service: &ServiceInfo, config: &Config) -> Result<TelemetryGuard, Te
     if let Some(provider) = &telemetry.meter_provider {
         global::set_meter_provider(provider.clone());
     }
+    install_panic_hook();
     Ok(TelemetryGuard {
         telemetry: Some(telemetry),
     })
 }
 
+fn install_panic_hook() {
+    panic::set_hook(Box::new(|info| {
+        let location = info.location().map(|location| {
+            format!(
+                "{}:{}:{}",
+                location.file(),
+                location.line(),
+                location.column()
+            )
+        });
+        let current = thread::current();
+        let thread = current
+            .name()
+            .map_or_else(|| format!("{:?}", current.id()), str::to_owned);
+        error!(location = location.as_deref(), thread, "panic");
+    }));
+}
+
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
+const HTTP_DURATION_INSTRUMENTS: &[&str] =
+    &["http.server.request.duration", "lorebay.web_proxy.duration"];
 // OpenTelemetry HTTP semantic conventions define duration buckets in seconds.
 const HTTP_DURATION_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+];
+const LONG_RUNNING_DURATION_INSTRUMENTS: &[&str] = &[
+    "lorebay.mcp.tool.duration",
+    "lorebay.live.outbox.drain.duration",
+];
+// Long-running operation buckets in seconds follow the MCP and outbox latency profile.
+const LONG_RUNNING_DURATION_BUCKETS: &[f64] = &[
+    0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
 ];
 
 // rmcp 3.12.1 logs full RPC payloads (including `?result` and `?message`) at trace/debug/info.
@@ -171,8 +243,10 @@ fn allow_telemetry_metadata(metadata: &Metadata<'_>) -> bool {
 
 fn providers(
     service: &ServiceInfo,
+    environment: &str,
     endpoint: &Url,
     interval: Duration,
+    sample_ratio: f64,
 ) -> Result<(SdkTracerProvider, SdkMeterProvider), ExporterBuildError> {
     let spans = SpanExporter::builder()
         .with_http()
@@ -191,7 +265,7 @@ fn providers(
         .with_attributes([
             KeyValue::new("service.version", service.version.clone()),
             KeyValue::new("service.instance.id", Uuid::now_v7().to_string()),
-            KeyValue::new("deployment.environment.name", service.environment.clone()),
+            KeyValue::new("deployment.environment.name", environment.to_owned()),
         ])
         .build();
     let batch = BatchConfigBuilder::default()
@@ -204,28 +278,42 @@ fn providers(
         .with_interval(interval)
         .build();
     let tracer_provider = SdkTracerProvider::builder()
+        .with_sampler(Sampler::TraceIdRatioBased(sample_ratio))
         .with_span_processor(processor)
         .with_resource(resource.clone())
         .build();
     let meter_provider = SdkMeterProvider::builder()
         .with_view(http_duration_view)
+        .with_view(long_running_duration_view)
         .with_reader(reader)
         .with_resource(resource)
         .build();
     Ok((tracer_provider, meter_provider))
 }
 
-fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
-    if instrument.name() != "http.server.request.duration" {
+fn bucket_view(instrument: &Instrument, names: &[&str], buckets: &[f64]) -> Option<Stream> {
+    if !names.contains(&instrument.name()) {
         return None;
     }
     Stream::builder()
         .with_aggregation(Aggregation::ExplicitBucketHistogram {
-            boundaries: HTTP_DURATION_BUCKETS.to_vec(),
+            boundaries: buckets.to_vec(),
             record_min_max: true,
         })
         .build()
         .ok()
+}
+
+fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
+    bucket_view(instrument, HTTP_DURATION_INSTRUMENTS, HTTP_DURATION_BUCKETS)
+}
+
+fn long_running_duration_view(instrument: &Instrument) -> Option<Stream> {
+    bucket_view(
+        instrument,
+        LONG_RUNNING_DURATION_INSTRUMENTS,
+        LONG_RUNNING_DURATION_BUCKETS,
+    )
 }
 
 fn signal_endpoint(base: &Url, signal_path: &str) -> String {

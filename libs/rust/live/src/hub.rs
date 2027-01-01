@@ -15,6 +15,7 @@ use self::presence::{Announcements, Viewers};
 use self::registry::{Registered, Registry};
 use self::worker::{Worker, wait_until};
 use crate::DisplayRevisions;
+use crate::metrics::LiveMetrics;
 use crate::revisions::poll;
 use crate::stream::Mailbox;
 use crate::{EndReason, LiveStream, PageScope, ScopeCheck, Settings, StreamPresence, StreamScopes};
@@ -61,6 +62,7 @@ impl Hub {
             )),
             settings,
             stop: stop.child_token(),
+            metrics: LiveMetrics::new(),
         });
         tokio::spawn(listen(
             messages,
@@ -105,6 +107,7 @@ impl Hub {
             held.clone(),
             scopes.initial_display_revision,
             settings,
+            self.state.metrics.clone(),
         ));
         self.state.edit(|registry| {
             registry.register(
@@ -152,7 +155,7 @@ impl Hub {
             mailbox,
             state: self.state.clone(),
         };
-        LiveStream::new(link, &settings)
+        LiveStream::new(link, &settings, &self.state.metrics)
     }
 
     pub(crate) fn spaces_followed(&self) -> usize {
@@ -223,6 +226,7 @@ pub(crate) struct State {
     registry: Mutex<Registry>,
     settings: Settings,
     stop: CancellationToken,
+    metrics: LiveMetrics,
 }
 
 impl State {

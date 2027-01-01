@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::{ACCESS_KIND, EndReason, Frame, PageScope};
 use crate::Settings;
+use crate::metrics::LiveMetrics;
 
 pub(crate) struct Mailbox {
     queue: Mutex<Queue>,
@@ -24,9 +25,10 @@ impl Mailbox {
         scopes: BTreeMap<PageScope, Scope>,
         display_revision: i64,
         settings: Settings,
+        metrics: LiveMetrics,
     ) -> Self {
         Self {
-            queue: Mutex::new(Queue::new(scopes, display_revision, settings)),
+            queue: Mutex::new(Queue::new(scopes, display_revision, settings, metrics)),
             changed: Notify::new(),
             reader: AtomicWaker::new(),
         }
@@ -104,6 +106,7 @@ pub(crate) struct Queue {
     retry: BTreeSet<PageScope>,
     retry_at: Option<Instant>,
     settings: Settings,
+    metrics: LiveMetrics,
 }
 
 impl Queue {
@@ -227,6 +230,7 @@ impl Queue {
             return false;
         };
         self.recovery_revision = revision;
+        self.metrics.resync("gap");
         self.resync(&Resync::Scopes(vec![person.scope]));
         true
     }
@@ -269,6 +273,11 @@ impl Queue {
         if self.next_resync.is_none_or(|at| at <= now) {
             self.next_resync = Some(now + random_below(self.settings.reload_at_most_every));
         }
+    }
+
+    pub(crate) fn resync_past_replay(&mut self) {
+        self.metrics.resync("gap");
+        self.resync(&Resync::All);
     }
 
     pub(crate) fn resync(&mut self, resync: &Resync) {
@@ -356,7 +365,12 @@ impl Queue {
         }
     }
 
-    fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64, settings: Settings) -> Self {
+    fn new(
+        scopes: BTreeMap<PageScope, Scope>,
+        display_revision: i64,
+        settings: Settings,
+        metrics: LiveMetrics,
+    ) -> Self {
         Self {
             access: BTreeSet::new(),
             denied: BTreeSet::new(),
@@ -387,6 +401,7 @@ impl Queue {
             resync_ready: BTreeSet::new(),
             retry_at: None,
             settings,
+            metrics,
         }
     }
 
@@ -442,6 +457,7 @@ impl Queue {
                 .max();
             self.cover_with_resync(revision.max(queued));
             self.overflowed = true;
+            self.metrics.resync("overflow");
             self.resync(&Resync::All);
             return;
         }

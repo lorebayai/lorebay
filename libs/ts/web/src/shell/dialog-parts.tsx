@@ -117,9 +117,11 @@ export function ActionDialog({
   title,
   backLabel,
   children,
+  beforeFooter,
   actions,
   phone,
   full,
+  scrollFade,
   onClose,
   finalFocus,
   appearance,
@@ -131,9 +133,11 @@ export function ActionDialog({
   title: ReactNode;
   backLabel: string;
   children: ReactNode;
+  beforeFooter?: ReactNode;
   actions?: ReactNode;
   phone: boolean;
   full?: boolean;
+  scrollFade?: boolean;
   onClose: () => void;
   finalFocus?: () => HTMLElement | null;
   appearance?: "form";
@@ -179,13 +183,14 @@ export function ActionDialog({
           {!fullPanel && <DialogClose />}
         </DialogHeader>
         {(description || children) && (
-          <DialogBody>
+          <DialogBody scrollFade={scrollFade}>
             {description && (
               <DialogDescription>{description}</DialogDescription>
             )}
             {children}
           </DialogBody>
         )}
+        {beforeFooter}
         {actions && <DialogFooter>{actions}</DialogFooter>}
       </DialogContent>
     </Dialog>

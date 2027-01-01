@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { CircleCheck, FileText, Link } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -134,7 +135,7 @@ function indexByCheck<T extends CheckRef>(records: readonly T[]) {
 }
 
 function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] ?? name;
+  return personFirstName(name);
 }
 
 function evidenceWords(

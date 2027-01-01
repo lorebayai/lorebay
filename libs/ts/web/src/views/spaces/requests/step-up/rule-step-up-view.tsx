@@ -10,6 +10,7 @@ import {
   showRest,
   TextEnd,
 } from "@lorebay/ui/read-first";
+import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -41,7 +42,7 @@ import {
   SheetActions,
   StepUpShell,
   StepUpRefusal,
-  StepUpPassword,
+  StepUpConfirmationForm,
   useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -394,9 +395,16 @@ export function RuleStepUpView({
                       </figure>
                     ),
                     detailRows: requestFacts,
-                    notice: change.edited
-                      ? t("web.requestStepUp.dialog.heldEditNotice")
-                      : undefined,
+                    notice: change.edited ? (
+                      <>
+                        {t("web.requestStepUp.dialog.heldEditNotice")}{" "}
+                        {change.editHref && (
+                          <Link variant="prose" href={change.editHref}>
+                            {t("web.requestStepUp.dialog.changeMyEdits")}
+                          </Link>
+                        )}
+                      </>
+                    ) : undefined,
                   }}
                   navigation={navigation}
                   spaceId={model.spaceId}
@@ -455,15 +463,28 @@ export function RuleStepUpView({
                 />
               </div>
             ) : card.mode === "confirming" && canConfirm ? (
-              <form
+              <StepUpConfirmationForm
                 className={ruleCss.confirmForm}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (disabled) return;
+                password={
+                  card.needsPassword
+                    ? {
+                        value: card.password,
+                        label: t("web.requestStepUp.dialog.yourPassword"),
+                        onChange: (value) => {
+                          onPasswordChange(change.id, value);
+                        },
+                      }
+                    : undefined
+                }
+                canConfirm={() => {
+                  if (disabled) return false;
                   if (!isTextRead(readKey)) {
                     showRest(readKey);
-                    return;
+                    return false;
                   }
+                  return true;
+                }}
+                onConfirm={() => {
                   pendingFocusRef.current = {
                     changeId: change.id,
                     target: "settled",
@@ -471,15 +492,6 @@ export function RuleStepUpView({
                   onApprove(change);
                 }}
               >
-                {card.needsPassword && (
-                  <StepUpPassword
-                    label={t("web.requestStepUp.dialog.yourPassword")}
-                    value={card.password}
-                    onChange={(value) => {
-                      onPasswordChange(change.id, value);
-                    }}
-                  />
-                )}
                 <SheetActions>
                   <ReadFirstButton
                     textKey={readKey}
@@ -510,7 +522,7 @@ export function RuleStepUpView({
                     {t("web.stepUp.back")}
                   </Button>
                 </SheetActions>
-              </form>
+              </StepUpConfirmationForm>
             ) : (
               <SheetActions>
                 {canConfirm && (

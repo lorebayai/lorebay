@@ -225,6 +225,12 @@ const verdictLowerKeys = {
   declined: "web.files.fileView.verdictLowerDeclined",
 } as const;
 
+const parentLabelKeys = {
+  check: "web.files.fileView.factGoal",
+  entry: "web.files.fileView.factEntry",
+  proposal: "web.files.fileView.factProposal",
+} as const;
+
 function backingChecks(file: FileViewRecord, copy?: FileCopy) {
   if (!copy || copy.restoredFrom !== undefined) return undefined;
   const ids = copy.checkIds;
@@ -426,6 +432,7 @@ function Confirmation({
       >
         {correcting && (
           <form
+            noValidate
             id={input + "-form"}
             onSubmit={(event) => {
               event.preventDefault();
@@ -487,6 +494,7 @@ function Confirmation({
         confirmDisabled={pending}
         reason={
           <form
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               if (!pending && words.trim()) onSubmit(words.trim());
@@ -497,7 +505,7 @@ function Confirmation({
               <Textarea
                 id={input}
                 rows={1}
-                required
+                aria-required
                 onKeyDown={(event) => {
                   if (
                     event.key !== "Enter" ||
@@ -567,9 +575,11 @@ function Confirmation({
       }
       description={
         removing
-          ? t("web.files.fileView.removeDescription", {
-              title: `\u2068${file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck")}\u2069`,
-            })
+          ? file.checks?.[0]
+            ? t("web.files.fileView.removeDescription", {
+                title: `\u2068${file.checks[0].title}\u2069`,
+              })
+            : t("web.files.fileView.removeAttachedDescription")
           : restoring
             ? outcome && (outcome.kind !== "pending" || outcome.message)
               ? undefined
@@ -1186,6 +1196,7 @@ function FileRecordView({
   const taskHref = routeHref(task?.href, ["task", "task_link"]);
   const goalHref = routeHref(goal?.href, ["goal", "goal_link"]);
   const relatedHref = routeHref(related?.href);
+  const parentHref = routeHref(file.attachedTo?.href);
   const subject = {
     namespace,
     namespaceId,
@@ -1329,6 +1340,15 @@ function FileRecordView({
           {
             label: t("web.files.fileView.factGoal"),
             value: asLink(goalHref, goal.title),
+          },
+        ]
+      : []),
+    ...(file.attachedTo
+      ? [
+          {
+            label: t(parentLabelKeys[file.attachedTo.kind]),
+            value: asLink(parentHref, file.attachedTo.title),
+            detail: file.attachedTo.detail,
           },
         ]
       : []),

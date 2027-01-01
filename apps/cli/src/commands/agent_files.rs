@@ -839,7 +839,7 @@ async fn list(
         command.push_str(&format!(" --task {}", output::shell_word(&task)));
         query.push(("task", task));
     }
-    let listing = Listing::builder()
+    let mut listing = Listing::builder()
         .path(space.path(&[FILES])?)
         .command(command)
         .columns(vec![
@@ -864,24 +864,53 @@ async fn list(
         .query(query)
         .build();
     let mut body = read_page(&space.session, &page, &listing).await?;
-    // The server pages tasks, each with its files; a list line is one file.
+    // The server pages groups, each with its files; a list line is one file.
     let groups = body["items"].as_array().ok_or_else(invalid_response)?;
-    let files: Vec<_> = groups.iter().flat_map(files_with_task).collect();
+    let files: Vec<_> = groups.iter().flat_map(files_with_heading).collect();
+    if files.iter().any(|file| attached_owner(file).is_some()) {
+        listing.columns.push("Attached to");
+        listing.fields.push("attached_to");
+    }
     body["items"] = Value::Array(files);
     page_outcome(&listing, &body)
 }
 
-fn files_with_task(group: &Value) -> impl Iterator<Item = Value> {
+fn files_with_heading(group: &Value) -> impl Iterator<Item = Value> {
     group["files"].as_array().into_iter().flatten().map(|file| {
         let mut file = file.clone();
-        file["task"] = group["task"].clone();
+        for heading in ["task", "goal", "check", "entry"] {
+            if !group[heading].is_null() {
+                file[heading] = group[heading].clone();
+            }
+        }
         file
+    })
+}
+
+/// The check, entry or waiting change a person attached a file to, as one line.
+fn attached_owner(item: &Value) -> Option<String> {
+    let under = |first: &Value, second: &Value| {
+        format!("{} · {}", display_value(first), display_value(second))
+    };
+    if item["check"].is_object() {
+        return Some(under(&item["goal"]["key"], &item["check"]["key"]));
+    }
+    if !item["entry"].is_object() {
+        return None;
+    }
+    let line = under(&item["entry"]["key"], &item["entry"]["path"]);
+    Some(match item["proposal"]["request_key"].as_str() {
+        Some(request) => format!("{line} (proposal {})", output::safe(request)),
+        None => line,
     })
 }
 
 fn listed_field(item: &Value, field: &str) -> String {
     if field == "task" {
         return display_value(&item["task"]["key"]);
+    }
+    if field == "attached_to" {
+        return attached_owner(item).unwrap_or_default();
     }
     if field == "name"
         && item["link"].is_object()
@@ -1090,9 +1119,8 @@ fn file_output(body: Value) -> Outcome {
     if body["attached_to"].is_object() {
         let attached = &body["attached_to"];
         let line = format!(
-            "{} · {} by {} · {}",
-            display_value(&attached["goal"]["key"]),
-            display_value(&attached["check"]["key"]),
+            "{} by {} · {}",
+            attached_owner(attached).unwrap_or_default(),
             person_name(
                 &attached["attached_by"]["name"],
                 attached["attached_by"]["former"] == true

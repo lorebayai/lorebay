@@ -2,11 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  isRetryableUploadStatus,
-  UPLOAD_PART_BYTES,
-  uploadProgressSchema,
-} from "../../api/files";
-import {
   draftSignedOutKey,
   newIdempotencyKey,
   SessionEndedError,
@@ -19,11 +14,11 @@ import {
   type TaskUploadActionResult,
 } from "../actions/task";
 import type { TaskFilesRead } from "../handlers/task-results";
+import { postUploadPart, type StagedStore } from "./upload-part";
 
 // `Retry-After` counts whole seconds, so no server asks for a shorter wait.
 const REPORT_RETRY_DELAY_MS = 1_000;
 
-type TaskUploadStore = NonNullable<TaskUploadRowData["store"]>;
 type TaskUploadFailure = Extract<
   TaskUploadActionResult<unknown>,
   { ok: false }
@@ -54,22 +49,6 @@ interface UploadMeta {
   startKey: string;
   reportKey: string;
   file?: File;
-}
-
-async function readPartProblem(
-  response: Response,
-): Promise<{ code?: string; detail?: string }> {
-  try {
-    const raw: unknown = await response.json();
-    if (typeof raw !== "object" || raw === null) return {};
-    const record = raw as Record<string, unknown>;
-    return {
-      code: typeof record.code === "string" ? record.code : undefined,
-      detail: typeof record.detail === "string" ? record.detail : undefined,
-    };
-  } catch {
-    return {};
-  }
 }
 
 // A renamed file's row stays until dismissed, because the file list doesn't say it was renamed.
@@ -183,7 +162,7 @@ export function useTaskUploads({
   async function settleFromTaskFiles(
     key: string,
     size: number,
-    store: TaskUploadStore,
+    store: StagedStore,
     meta: UploadMeta,
   ) {
     const query = new URLSearchParams({
@@ -212,7 +191,7 @@ export function useTaskUploads({
   // The same idempotency key makes every repeat settle the same report.
   async function reportUntilSettled(
     { key, size }: TaskUploadRowData,
-    store: TaskUploadStore,
+    store: StagedStore,
     meta: UploadMeta,
   ) {
     let deadline: number | undefined;
@@ -337,66 +316,28 @@ export function useTaskUploads({
         patch(row.key, { phase: "failed", code: "missing_file" });
         return;
       }
-      const offset = row.received;
-      const query = new URLSearchParams({
-        namespace: store.namespaceId,
-        space: store.spaceId,
-        file: store.fileId,
-        store: store.storeId,
-        offset: String(offset),
-      });
-      const url = `${webBaseRef.current.replace(/\/+$/u, "")}/web/uploads/file?${query.toString()}`;
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method: "POST",
-          headers: {
-            "X-Lorebay-Request": "1",
-            "X-Lorebay-Account": meta.accountId,
-            "Content-Type": "application/octet-stream",
-          },
-          body: file.slice(offset, offset + UPLOAD_PART_BYTES),
-          cache: "no-store",
-        });
-      } catch {
-        patch(row.key, { phase: "failed", code: "network" });
-        return;
-      }
-      if (!response.ok) {
-        const problem = await readPartProblem(response);
+      const sent = await postUploadPart(
+        webBaseRef.current,
+        meta.accountId,
+        store,
+        file,
+        row.received,
+      );
+      if (!sent.ok) {
+        if (sent.status === undefined) {
+          patch(row.key, { phase: "failed", code: sent.code });
+          return;
+        }
         applyFailure(row.key, {
           ok: false,
-          kind:
-            response.status === 401 ||
-            isRetryableUploadStatus(response.status, problem.code)
-              ? "failed"
-              : "refused",
-          status: response.status,
-          code: problem.code ?? `http_${String(response.status)}`,
-          detail: problem.detail,
+          kind: sent.retryable ? "failed" : "refused",
+          status: sent.status,
+          code: sent.code,
+          detail: sent.detail,
         });
         return;
       }
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        patch(row.key, { phase: "failed", code: "server.invalid_answer" });
-        return;
-      }
-      const parsed = uploadProgressSchema.safeParse(body);
-      if (
-        !parsed.success ||
-        parsed.data.namespace_id !== store.namespaceId ||
-        parsed.data.space_id !== store.spaceId ||
-        parsed.data.file_id !== store.fileId ||
-        parsed.data.store_id !== store.storeId ||
-        parsed.data.received <= offset
-      ) {
-        patch(row.key, { phase: "failed", code: "server.invalid_answer" });
-        return;
-      }
-      row = { ...row, received: parsed.data.received };
+      row = { ...row, received: sent.received };
       patch(row.key, { received: row.received });
     }
 

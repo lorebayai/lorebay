@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import { getSpaceFile } from "../../api/files";
-import { readTask, type TaskResult } from "../../api/tasks";
+import { readTask, type TaskDetail, type TaskResult } from "../../api/tasks";
 import { call } from "../../server/caller";
 import { getConfig } from "../../server/config";
+import { loadTilePreviewMap } from "../../server/preview-grants";
 import { browserRead } from "./browser-read";
 import { taskQuery } from "./task-query";
 
@@ -58,6 +59,24 @@ async function readHiddenRuns(
   return { hiddenRuns, hiddenRunsUnavailable };
 }
 
+function taskPreviewTargets(
+  task: TaskDetail,
+  result: TaskResult | null | undefined,
+) {
+  const spaceId = task.space.id;
+  const taskTargets = task.files.flatMap((file) =>
+    !("link" in file) && file.version_id
+      ? [{ spaceId, fileId: file.id, versionId: file.version_id }]
+      : [],
+  );
+  const deliverableTargets = (result?.deliverables ?? []).flatMap((item) =>
+    "id" in item && !("link" in item && item.link) && item.version_id
+      ? [{ spaceId, fileId: item.id, versionId: item.version_id }]
+      : [],
+  );
+  return [...taskTargets, ...deliverableTargets];
+}
+
 async function readTaskFiles(
   query: Omit<z.output<typeof taskQuery>, "cursor">,
   version: number | undefined,
@@ -69,9 +88,14 @@ async function readTaskFiles(
     limit,
   });
   if (version === undefined) {
-    const { hiddenRuns, hiddenRunsUnavailable } = await readHiddenRuns(
-      query,
-      task.result,
+    const [{ hiddenRuns, hiddenRunsUnavailable }, previews] = await Promise.all(
+      [
+        readHiddenRuns(query, task.result),
+        loadTilePreviewMap({
+          namespaceId: query.namespace,
+          items: taskPreviewTargets(task, task.result),
+        }),
+      ],
     );
     return {
       task_id: task.task_id,
@@ -79,22 +103,30 @@ async function readTaskFiles(
       result: fileSections(task.result),
       hidden_runs: hiddenRuns,
       hidden_runs_unavailable: hiddenRunsUnavailable,
+      previews_released: previews.previewsReleased,
+      tile_previews: previews.entries,
     };
   }
   let page = task.results;
   while (page) {
     const saved = page.items.find((row) => row.version === version);
     if (saved) {
-      const { hiddenRuns, hiddenRunsUnavailable } = await readHiddenRuns(
-        query,
-        saved.result,
-      );
+      const [{ hiddenRuns, hiddenRunsUnavailable }, previews] =
+        await Promise.all([
+          readHiddenRuns(query, saved.result),
+          loadTilePreviewMap({
+            namespaceId: query.namespace,
+            items: taskPreviewTargets(task, saved.result),
+          }),
+        ]);
       return {
         task_id: task.task_id,
         files: task.files,
         result: fileSections(saved.result),
         hidden_runs: hiddenRuns,
         hidden_runs_unavailable: hiddenRunsUnavailable,
+        previews_released: previews.previewsReleased,
+        tile_previews: previews.entries,
       };
     }
     if (!page.next_cursor || page.items.some((row) => row.version < version))
@@ -106,12 +138,18 @@ async function readTaskFiles(
       cursor: page.next_cursor,
     }));
   }
+  const previews = await loadTilePreviewMap({
+    namespaceId: query.namespace,
+    items: taskPreviewTargets(task, null),
+  });
   return {
     task_id: task.task_id,
     files: task.files,
     result: null,
     hidden_runs: {} as Record<string, number>,
     hidden_runs_unavailable: [] as string[],
+    previews_released: previews.previewsReleased,
+    tile_previews: previews.entries,
   };
 }
 

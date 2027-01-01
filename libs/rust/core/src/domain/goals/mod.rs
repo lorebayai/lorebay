@@ -24,6 +24,7 @@ pub use bearings::{
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
 pub(in crate::domain) use change::Draft;
 pub(crate) use change::authorize_owner_repeat;
+pub(in crate::domain) use change::named_check;
 pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -99,6 +100,7 @@ pub(in crate::domain) use revise::revise as revise_goal_request;
 mod ack;
 mod bearings;
 mod block;
+mod cache;
 mod change;
 pub(in crate::domain) use change::{draft_at, require_state as require_goal_state};
 mod outline;

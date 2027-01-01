@@ -62,6 +62,35 @@ pub(super) async fn reads(
         .build()
         .period_reports(first.tenant_id, &ids, None)
         .await?;
+    assemble_standing(clocks, spends, &reports, now)
+}
+
+pub(super) fn read_cached(
+    cache: &super::cache::GoalCache,
+    row: &space_goal::Model,
+    spend: &GoalSpend,
+) -> Result<Option<GoalStanding>, GoalError> {
+    let now = cache.read_time;
+    let Some(clock) = cache.standing_clock_at(now) else {
+        return Ok(None);
+    };
+    let clocks = HashMap::from([(row.id, clock)]);
+    let spends = HashMap::from([(row.id, spend.clone())]);
+    let reports: Vec<_> = cache
+        .spend_reports
+        .iter()
+        .filter(|r| r.period_number.is_some())
+        .cloned()
+        .collect();
+    Ok(assemble_standing(clocks, &spends, &reports, now)?.remove(&row.id))
+}
+
+fn assemble_standing(
+    clocks: HashMap<Uuid, StandingClock>,
+    spends: &HashMap<Uuid, GoalSpend>,
+    reports: &[space_goal_spend_report::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, GoalStanding>, GoalError> {
     clocks
         .into_iter()
         .map(|(id, clock)| {
@@ -74,11 +103,11 @@ pub(super) async fn reads(
                 .iter()
                 .rev()
                 .take(PERIODS_SHOWN)
-                .map(|p| period(&clock, p, &reports))
+                .map(|p| period(&clock, p, reports))
                 .collect::<Result<_, _>>()?;
             let burn_rate = spends
                 .get(&id)
-                .and_then(|s| burn_rate(&clock, s, now, &reports));
+                .and_then(|s| burn_rate(&clock, s, now, reports));
             Ok((
                 id,
                 GoalStanding {

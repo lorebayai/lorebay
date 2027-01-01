@@ -53,11 +53,14 @@ lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-notifications.workspace = true
 lorebay-storage.workspace = true
 lorebay-testkit.workspace = true
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics", "trace"] }
+prost.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "process"] }
 uuid.workspace = true
+wiremock.workspace = true
 zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }
 
 [[test]]

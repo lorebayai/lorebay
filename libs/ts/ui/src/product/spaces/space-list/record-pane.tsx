@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "../../../primitives/button";
+import { cx } from "../../../styles/cx";
 import {
   FormSheet,
   PointerSheet,
@@ -179,7 +180,12 @@ export function RecordPane({
       data-title-reflow={reflowTitle || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented
+        )
+          return;
         if (
           (event.target as HTMLElement).closest(
             '[role="dialog"],[role="menu"],[role="listbox"]',
@@ -250,6 +256,7 @@ export function Modal({
   onClose,
   phone,
   scrollBody,
+  question,
 }: {
   title: string;
   description?: ReactNode;
@@ -258,6 +265,8 @@ export function Modal({
   onClose?: () => void;
   phone: boolean;
   scrollBody?: boolean;
+  /** A question: a serif title, and no close button on the phone's sheet. */
+  question?: boolean;
 }) {
   const t = useTranslations();
   const body = children && (
@@ -293,8 +302,9 @@ export function Modal({
         description={description}
         onClose={onClose}
         className={css.modal}
-        titleClassName={css.dialogTitle}
+        titleClassName={cx(css.dialogTitle, question && css.questionTitle)}
         closeClassName={css.plainClose}
+        hideClose={question}
         style={insets}
       >
         {body}
@@ -319,12 +329,18 @@ export function Modal({
         style={insets}
       >
         <DialogHeader>
-          <DialogTitle className={css.dialogTitle}>{title}</DialogTitle>
-          <DialogClose
-            className={css.plainClose}
-            aria-label={t("ui.spaceParts.recordPane.close")}
-            disabled={!onClose}
-          />
+          <DialogTitle
+            className={cx(css.dialogTitle, question && css.questionTitle)}
+          >
+            {title}
+          </DialogTitle>
+          {!(question && phone) && (
+            <DialogClose
+              className={css.plainClose}
+              aria-label={t("ui.spaceParts.recordPane.close")}
+              disabled={!onClose}
+            />
+          )}
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         {body}

@@ -213,6 +213,7 @@ export function GoalsClient({
               today,
               members,
               allowRepeating: false,
+              allowCheckKinds: false,
               showBudgetUnit: true,
               pending,
               serverErrors,

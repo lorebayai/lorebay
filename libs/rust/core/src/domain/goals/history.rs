@@ -16,7 +16,7 @@ use super::{GoalAmount, GoalError, PursuitTarget, bearings, update_reads};
 use crate::domain::agent_names::stored_agent_names;
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::people::people_names;
-use crate::entity::{space_goal, space_goal_terms};
+use crate::entity::{space_goal, space_goal_period, space_goal_terms};
 use crate::repository::{GoalPeriodRepository, GoalTermsRepository};
 use crate::{Caller, LibraryState, PageArgument, PageOptions, messages};
 
@@ -220,14 +220,25 @@ pub(super) async fn load_chapters(
         .build()
         .history_through(goal.tenant_id, goal.id, None)
         .await?;
+    let zone = state
+        .person_time_zone(tx, goal.tenant_id, goal.owner_person_id)
+        .await?;
+    let chapters = chapters_from_parts(goal, &periods, &terms, zone.as_deref(), state.read_time())?;
+    Ok((chapters, terms))
+}
+
+pub(super) fn chapters_from_parts(
+    goal: &space_goal::Model,
+    periods: &[space_goal_period::Model],
+    terms: &[space_goal_terms::Model],
+    zone: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<Chapter>, GoalError> {
     let current = terms
         .iter()
         .find(|t| t.version == goal.terms_version)
         .ok_or(GoalError::NotFound)?;
-    let zone = state
-        .person_time_zone(tx, goal.tenant_id, goal.owner_person_id)
-        .await?
-        .unwrap_or_else(|| "UTC".into());
+    let zone = zone.unwrap_or("UTC");
     let standing_first = terms
         .iter()
         .filter(|t| t.period.is_some())
@@ -242,14 +253,7 @@ pub(super) async fn load_chapters(
             })
         })
         .map(|p| p.number);
-    let chapters = chapters(
-        goal,
-        &periods,
-        current,
-        &zone,
-        (state.read_time(), standing_first),
-    )?;
-    Ok((chapters, terms))
+    chapters(goal, periods, current, zone, (now, standing_first))
 }
 
 pub(super) fn heading(
@@ -309,7 +313,30 @@ impl Names {
         goal: &space_goal::Model,
         (records, chapters): (&Records, &[Chapter]),
     ) -> Result<Self, GoalError> {
-        let people = records
+        let people = Self::person_ids(records, chapters);
+        let tenant = goal.tenant_id.to_string();
+        Ok(Self {
+            people: people_names(tx, &tenant, &people).await?,
+            agents: stored_agent_names(tx, &tenant, &[goal.space_id]).await?,
+        })
+    }
+
+    pub(super) async fn load_with_cache(
+        tx: &DatabaseTransaction,
+        goal: &space_goal::Model,
+        (records, chapters): (&Records, &[Chapter]),
+        cache: &super::cache::GoalCache,
+    ) -> Result<Self, GoalError> {
+        let people = Self::person_ids(records, chapters);
+        let tenant = goal.tenant_id.to_string();
+        Ok(Self {
+            people: cache.people_names(tx, &tenant, &people).await?,
+            agents: cache.agent_names_for(""),
+        })
+    }
+
+    fn person_ids(records: &Records, chapters: &[Chapter]) -> Vec<String> {
+        records
             .people()
             .into_iter()
             .chain(chapters.iter().flat_map(|c| {
@@ -318,12 +345,7 @@ impl Names {
                     .filter_map(|p| p.finished_by_person_id)
                     .map(|id| id.to_string())
             }))
-            .collect::<Vec<_>>();
-        let tenant = goal.tenant_id.to_string();
-        Ok(Self {
-            people: people_names(tx, &tenant, &people).await?,
-            agents: stored_agent_names(tx, &tenant, &[goal.space_id]).await?,
-        })
+            .collect()
     }
 
     fn person(&self, person: Uuid) -> String {

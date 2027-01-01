@@ -7,7 +7,7 @@ use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
 use axum::http::header::{CONTENT_LENGTH, TRANSFER_ENCODING};
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
 use futures_util::{StreamExt, stream};
 use hyper_util::client::legacy::Client;
@@ -29,6 +29,7 @@ use crate::listeners::{self, configure, request};
 
 const CHUNKS: usize = 4;
 const CHUNK_SIZE: usize = 1024;
+const CLIENT_REQUEST_ID: &str = "0193a5a5-0000-7000-8000-000000000001";
 
 #[tokio::test]
 async fn web_fallback_streams_browser_requests_and_responses() {
@@ -59,8 +60,8 @@ async fn web_fallback_streams_browser_requests_and_responses() {
     check_transfer_length(&fixture, &client).await;
     let outgoing = stream_request(&public, gated_body("first", "last", uploaded));
     let response = bounded(client.request(outgoing)).await.unwrap();
-    assert_browser_request(bounded(records.recv()).await.unwrap());
-    assert_streamed_response(response.map(Body::new), release).await;
+    let request_id = assert_browser_request(bounded(records.recv()).await.unwrap());
+    assert_streamed_response(response.map(Body::new), release, &request_id).await;
     assert!(records.try_recv().is_err(), "redirect must not be followed");
     serving.abort();
     upstream.abort();
@@ -203,7 +204,7 @@ fn gated_body(first: &'static str, last: &'static str, gate: Arc<Notify>) -> Bod
     )
 }
 
-fn assert_browser_request((method, uri, headers): (Method, Uri, HeaderMap)) {
+fn assert_browser_request((method, uri, headers): (Method, Uri, HeaderMap)) -> HeaderValue {
     assert_eq!(method, "PATCH");
     assert_eq!(
         uri.to_string(),
@@ -214,17 +215,28 @@ fn assert_browser_request((method, uri, headers): (Method, Uri, HeaderMap)) {
     assert_eq!(headers["authorization"], "Bearer browser");
     assert_eq!(headers.get_all("x-forwarded-for").iter().count(), 1);
     assert_eq!(headers["x-forwarded-for"], "127.0.0.1");
+    assert_eq!(headers.get_all("x-request-id").iter().count(), 1);
+    let request_id = headers["x-request-id"].clone();
+    assert_ne!(request_id, CLIENT_REQUEST_ID);
+    assert!(uuid::Uuid::parse_str(request_id.to_str().unwrap()).is_ok());
     assert_absent(
         &headers,
         "connection x-client-hop x-other-hop forwarded x-forwarded-host x-real-ip lorebay-client-address",
     );
+    request_id
 }
 
-async fn assert_streamed_response(response: Response, release: Arc<Notify>) {
+async fn assert_streamed_response(
+    response: Response,
+    release: Arc<Notify>,
+    expected_request_id: &HeaderValue,
+) {
     assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
     assert_eq!(response.headers()["location"], "/sign-in?next=%2Fhome");
     let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
     assert_eq!(cookies, ["session=one; HttpOnly", "csrf=two; Secure"]);
+    assert_eq!(response.headers().get_all("x-request-id").iter().count(), 1);
+    assert_eq!(response.headers()["x-request-id"], *expected_request_id);
     assert_absent(
         response.headers(),
         "connection x-upstream-hop x-other-hop proxy-authenticate",
@@ -264,6 +276,7 @@ fn stream_request(public: &str, body: Body) -> Request {
         .header("x-forwarded-host", "attacker.invalid")
         .header("x-forwarded-for", "192.0.2.1")
         .header("x-real-ip", "192.0.2.1")
+        .header("x-request-id", CLIENT_REQUEST_ID)
         .header("lorebay-client-address", "192.0.2.2")
         .body(body)
         .unwrap()

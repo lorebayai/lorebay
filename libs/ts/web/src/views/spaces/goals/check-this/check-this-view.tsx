@@ -51,6 +51,9 @@ export interface CheckThisViewProps extends SceneNavigation {
   phone: boolean;
   initialNote?: string;
   error?: string;
+  errorKind?: "refused" | "failed";
+  busy?: boolean;
+  canAttach?: boolean;
   readOnly?: boolean;
   onClose: () => void;
   onSave: (finding: CheckFinding) => void;
@@ -101,6 +104,9 @@ function ScopedCheckThis({
   phone,
   initialNote = "",
   error,
+  errorKind = "refused",
+  busy = false,
+  canAttach = true,
   readOnly = false,
   onClose,
   onSave,
@@ -111,6 +117,7 @@ function ScopedCheckThis({
   const formats = useFormats();
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
   const [note, setNote] = useState(initialNote);
   const [reading, setReading] = useState("");
   const [file, setFile] = useState<File>();
@@ -143,7 +150,7 @@ function ScopedCheckThis({
   const target = check.target;
   const evidenceOnly = Boolean(decider && !canDecide);
   function submit() {
-    if (readOnly || lifecycle?.open === false) return;
+    if (readOnly || busy || lifecycle?.open === false) return;
     if (!note.trim() && !file) {
       setFormError(t("web.goals.checkThis.addEvidenceError"));
       return;
@@ -198,6 +205,7 @@ function ScopedCheckThis({
       title={check.title}
       context={goal}
       phone={phone}
+      answer
       onClose={onClose}
       actions={
         <>
@@ -207,6 +215,7 @@ function ScopedCheckThis({
             type="submit"
             form={id}
             disabled={readOnly}
+            loading={busy}
           >
             {evidenceOnly
               ? t("web.goals.checkThis.addEvidence")
@@ -338,34 +347,59 @@ function ScopedCheckThis({
             }}
             placeholder={t("web.goals.checkThis.notePlaceholder")}
           />
-          <input
-            key={wordingKey}
-            type="file"
-            hidden
-            ref={fileInput}
-            onChange={(event) => {
-              setFile(event.currentTarget.files?.[0]);
-              setFormError(undefined);
-              setDismissedError(error);
-            }}
-          />
-          <div>
-            <Button
-              variant="ghost"
-              type="button"
-              size={phone ? "touch" : "lg"}
-              leadingIcon={Paperclip}
-              disabled={readOnly}
-              onClick={() => {
-                fileInput.current?.click();
-              }}
-            >
-              {file
-                ? t("web.goals.checkThis.replaceFile")
-                : t("web.goals.checkThis.attachFile")}
-            </Button>
-          </div>
-          {file && <p>{file.name}</p>}
+          {canAttach && (
+            <>
+              <input
+                key={wordingKey}
+                type="file"
+                hidden
+                ref={fileInput}
+                onChange={(event) => {
+                  setFile(event.currentTarget.files?.[0]);
+                  event.currentTarget.value = "";
+                  setFormError(undefined);
+                  setDismissedError(error);
+                }}
+              />
+              <div>
+                <Button
+                  ref={attachButton}
+                  variant="ghost"
+                  className={css.fileAction}
+                  type="button"
+                  size={phone ? "touch" : "lg"}
+                  leadingIcon={Paperclip}
+                  disabled={readOnly || busy}
+                  onClick={() => {
+                    fileInput.current?.click();
+                  }}
+                >
+                  {file
+                    ? t("web.goals.checkThis.replaceFile")
+                    : t("web.goals.checkThis.attachFile")}
+                </Button>
+              </div>
+              {file && (
+                <div className={css.pickedFile}>
+                  <bdi dir="ltr">{file.name}</bdi>
+                  <Button
+                    variant="ghost"
+                    className={css.fileAction}
+                    type="button"
+                    size={phone ? "touch" : "lg"}
+                    disabled={readOnly || busy}
+                    onClick={() => {
+                      attachButton.current?.focus();
+                      setFile(undefined);
+                      setDismissedError(error);
+                    }}
+                  >
+                    {t("web.goals.checkThis.removeFile")}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
         </div>
         {formError ? (
           <Notice tone="danger" role="alert">
@@ -374,7 +408,7 @@ function ScopedCheckThis({
         ) : (
           <OutcomeLine
             outcome={
-              refusal ? { kind: "refused", message: refusal } : undefined
+              refusal ? { kind: errorKind, message: refusal } : undefined
             }
           />
         )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import {
@@ -70,7 +71,7 @@ export function checkPipWords(
 ): string {
   switch (state) {
     case "passed": {
-      const name = by?.trim().split(/\s+/u)[0];
+      const name = personFirstName(by ?? "") || undefined;
       return name
         ? t("ui.goals.checkPipWords.passedBy", { name })
         : t("ui.shared.checkPip.passed");

@@ -12,6 +12,7 @@ pub use agent_file_links::*;
 pub use agent_file_reports::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+mod attached_addresses;
 mod file_deletion;
 pub use file_compare::*;
 pub use file_restore::*;

@@ -7,12 +7,15 @@ import {
 } from "../../api/goal-confirmation";
 import {
   getGoalPage,
+  recordFinding,
+  reportFindingUpload,
   setGoal,
   setGoalInput,
   type GoalRead,
   type SetGoalAnswer,
 } from "../../api/goals";
 import { targetWrites } from "../../api/inbox-decisions";
+import type { Surface } from "../../api/discovery";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import {
@@ -21,6 +24,7 @@ import {
   WebApiError,
   type WebApiFieldError,
 } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -284,5 +288,60 @@ export async function setGoalAction(
       return call(setGoal, body, { idempotencyKey });
     },
     { messageKey: "web.goalPages.list.createUnavailable" },
+  );
+}
+
+const findingKeys = { reader: z.string().min(1), idempotencyKey: id };
+const findingSchema = recordFinding.input.extend(findingKeys);
+const findingReportSchema = reportFindingUpload.input.extend(findingKeys);
+
+function runFindingAction<T>(
+  reader: string,
+  surfaces: Surface[],
+  fn: () => Promise<T>,
+) {
+  return answerAction(
+    async () => {
+      const viewer = await requireViewer(await requestAddress());
+      if (viewer.userId !== reader)
+        throw problem(
+          409,
+          "viewer.changed",
+          "web.goals.checkThis.viewerChanged",
+        );
+      const released = await readReleasedSurfaces();
+      const needed: Surface[] = ["goal_page", "goal_check_forms", ...surfaces];
+      if (!needed.every((surface) => isReleased(surface, released)))
+        throw problem(403, "access.denied", "web.goals.checkThis.saveFailed");
+      return fn();
+    },
+    { messageKey: "web.goals.checkThis.saveFailed" },
+  );
+}
+
+export async function recordFindingAction(
+  input: z.input<typeof findingSchema>,
+) {
+  const checked = findingSchema.safeParse(input);
+  if (!checked.success) return { ok: false as const, code: "rejected" };
+  const { reader, idempotencyKey, ...body } = checked.data;
+  return runFindingAction(
+    reader,
+    body.file ? ["web_uploads", "uploads"] : [],
+    () => call(recordFinding, body, { idempotencyKey }),
+  );
+}
+
+export async function reportFindingUploadAction(
+  input: z.input<typeof findingReportSchema>,
+) {
+  const checked = findingReportSchema.safeParse(input);
+  if (!checked.success) return { ok: false as const, code: "rejected" };
+  const { reader, idempotencyKey, ...body } = checked.data;
+  return runFindingAction(reader, ["web_uploads", "uploads"], () =>
+    call(reportFindingUpload, body, {
+      idempotencyKey,
+      timeoutMs: getConfig().api.uploadReportTimeoutMs,
+    }),
   );
 }

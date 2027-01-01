@@ -110,6 +110,55 @@ impl Records {
         })
     }
 
+    pub async fn load_with_cache(
+        tx: &DatabaseTransaction,
+        goal: &space_goal::Model,
+        chapters: &[Chapter],
+        cache: &super::super::cache::GoalCache,
+    ) -> Result<Self, GoalError> {
+        let through = chapters.first().and_then(|c| c.end);
+        let after = chapters.last().and_then(|c| c.after);
+        let rounds = GoalRoundRepository::builder()
+            .connection(tx)
+            .build()
+            .history_between((goal.tenant_id, goal.id), (after, through))
+            .await?;
+        let plans = cached_until(&cache.plans, through, |p| p.created_at);
+        let items = GoalPlanItemRepository::builder()
+            .connection(tx)
+            .build()
+            .for_plans(goal.tenant_id, &history_plan_ids(&plans, chapters))
+            .await?;
+        let period_ids: HashSet<_> = chapters
+            .iter()
+            .flat_map(|c| c.periods.iter().map(|p| p.id))
+            .collect();
+        let spend_through = (goal.kind != "standing").then_some(through).flatten();
+        let mut spend = cached_until(&cache.spend_reports, spend_through, |r| r.created_at);
+        spend.sort_by_key(|a| (a.created_at, a.id));
+        let (task_failures, result_failures) = load_failures(tx, goal).await?;
+        Ok(Self {
+            standing: cache.standing_clock_at(goal.updated_at.to_utc()),
+            plans,
+            items,
+            terms: cache.terms.clone(),
+            findings: cached_until(&cache.findings, through, |f| f.created_at),
+            pursuits: cached_until(&cache.pursuits, through, |p| p.started_at),
+            updates: cache
+                .updates
+                .iter()
+                .filter(|u| period_ids.contains(&u.period_id))
+                .cloned()
+                .collect(),
+            spend,
+            rounds,
+            checks: cache.identities.iter().map(|c| (c.id, c.number)).collect(),
+            requests: cached_history_requests(cache, through),
+            task_failures,
+            result_failures,
+        })
+    }
+
     pub fn people(&self) -> Vec<String> {
         self.terms
             .iter()
@@ -908,4 +957,39 @@ async fn load_spend(
         .await?
         .remove(&goal.id);
     Ok((spend, standing))
+}
+
+fn cached_until<T: Clone>(
+    rows: &[T],
+    through: Option<DateTime<FixedOffset>>,
+    at: impl Fn(&T) -> DateTime<FixedOffset>,
+) -> Vec<T> {
+    rows.iter()
+        .filter(|row| through.is_none_or(|limit| at(row) <= limit))
+        .cloned()
+        .collect()
+}
+
+fn cached_history_requests(
+    cache: &super::super::cache::GoalCache,
+    through: Option<DateTime<FixedOffset>>,
+) -> Vec<space_person_request::Model> {
+    let raw: Vec<_> = cache
+        .raw_requests
+        .iter()
+        .filter(|r| {
+            r.goal_id == Some(cache.goal_id)
+                && matches!(r.kind.as_str(), "blocked_goal" | "ownership")
+                && through.is_none_or(|at| r.created_at <= at)
+        })
+        .cloned()
+        .collect();
+    let effective = cache.effective_matching(&raw);
+    raw.into_iter()
+        .zip(effective)
+        .map(|(mut raw, eff)| {
+            raw.status = eff.status;
+            raw
+        })
+        .collect()
 }

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -69,7 +71,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
-        command => run_entry_command(command, store).await,
+        command => run_entry_command(command, store, mode).await,
     }
 }
 
@@ -139,8 +141,11 @@ async fn run_read_command(command: Command, store: &Store, mode: OutputMode) -> 
     }
 }
 
-async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
+async fn run_entry_command(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
+        Command::Attach { space, entry, file } => {
+            attach(store, space.as_deref(), &entry, (&file, mode)).await
+        }
         Command::Edit {
             space,
             entry,
@@ -227,6 +232,11 @@ async fn change(
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"version":version});
+    if !changes.remove_file.is_empty() {
+        // That version's files, so a repeat of this command sends the same list.
+        let shown = read(&space, &entry, Some(version)).await?;
+        body["files"] = json!(kept_files(&shown.body, &changes.remove_file)?);
+    }
     for (name, value) in [
         ("name", changes.name),
         ("summary", changes.summary),
@@ -243,6 +253,60 @@ async fn change(
         digest.as_deref(),
     )
     .await
+}
+
+/// The IDs of the entry's files that `removed` doesn't name.
+fn kept_files<'a>(entry: &'a Value, removed: &[String]) -> Result<Vec<&'a str>> {
+    let files = entry["files"].as_array().ok_or_else(invalid_response)?;
+    let mut kept = files
+        .iter()
+        .map(|file| file["id"].as_str().ok_or_else(invalid_response))
+        .collect::<Result<Vec<_>>>()?;
+    for token in removed {
+        let is_id = Uuid::parse_str(token).is_ok();
+        // An ID is never tried as a name, and a token naming two files removes neither.
+        let mut named = files.iter().filter(|file| {
+            if is_id {
+                file["id"] == token.as_str()
+            } else {
+                file["name"] == token.as_str() || file["key"] == token.as_str()
+            }
+        });
+        let found = match (named.next(), named.next()) {
+            (Some(file), None) => &file["id"],
+            (None, _) => {
+                return Err(Failure::local(
+                    CLI_USAGE,
+                    format!("This version of the entry has no file '{token}'."),
+                ));
+            }
+            (Some(_), Some(_)) => {
+                return Err(Failure::local(
+                    CLI_USAGE,
+                    format!("'{token}' names more than one file; give the file's ID."),
+                ));
+            }
+        };
+        kept.retain(|id| found != id);
+    }
+    Ok(kept)
+}
+
+async fn attach(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    (file, mode): (&Path, OutputMode),
+) -> Result<Outcome> {
+    let upload = super::uploads::read_inline_upload(file)?;
+    versioned_request(
+        store,
+        supplied,
+        entry,
+        ("attach", upload.body, Some(&upload.digest)),
+    )
+    .await
+    .map_err(|error| super::uploads::inline_refusal(error, mode))
 }
 
 async fn create(
@@ -295,18 +359,24 @@ async fn restore(
     entry: &str,
     version: i64,
 ) -> Result<Outcome> {
-    versioned_request(store, supplied, entry, ("restore", json!({"from":version}))).await
+    versioned_request(
+        store,
+        supplied,
+        entry,
+        ("restore", json!({"from":version}), None),
+    )
+    .await
 }
 
 async fn versioned_request(
     store: &Store,
     supplied: Option<&str>,
     entry: &str,
-    (operation, mut body): (&str, Value),
+    (operation, mut body, digest): (&str, Value, Option<&str>),
 ) -> Result<Outcome> {
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let http = Http::for_session(&space.session)?;
-    let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
+    let write = WriteKey::begin(store, &space.session.sign_in, digest).await?;
     let result = async {
         let target = match write.target(store).await? {
             Some(target) => target,
@@ -493,9 +563,22 @@ async fn request(
     Ok(entry_outcome(body))
 }
 
+fn file_label(file: &Value) -> String {
+    format!(
+        "{} ({})",
+        display_value(&file["name"]),
+        display_value(&file["id"])
+    )
+}
+
 fn entry_outcome(body: Value) -> Outcome {
     if body.get("requests").is_some() {
-        return super::person_requests::request_outcome(body);
+        let attached = body.get("file").map(file_label);
+        let outcome = super::person_requests::request_outcome(body);
+        return match attached {
+            Some(label) => outcome.with_human_footer(format!("File: {label}")),
+            None => outcome,
+        };
     }
     let removed = body["removed"].is_object();
     let removal_only = body["kind"] == "deletion" && removed;
@@ -534,6 +617,13 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
+    values.extend(
+        body["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|file| Field::SingleLine("File", file_label(file))),
+    );
     push_outcome_extras(&body, removed, &mut values);
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
     for field in ["effect", "rule_notice", "moved_notice"] {
@@ -705,5 +795,11 @@ async fn move_entry(
     entry: String,
     to: String,
 ) -> Result<Outcome> {
-    versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
+    versioned_request(
+        store,
+        space.as_deref(),
+        &entry,
+        ("move", json!({"to":to}), None),
+    )
+    .await
 }

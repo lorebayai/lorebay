@@ -13,7 +13,6 @@ use tokio::runtime::Builder;
 use typed_builder::TypedBuilder;
 
 const CONFIG_ENV_PREFIX: &str = "LOREBAY";
-const DEPLOYMENT_ENVIRONMENT: &str = "production";
 // Debug builds' deepest writes nearly fill Tokio's 2 MiB default; the extra is only reserved.
 const WORKER_STACK_BYTES: usize = 4 * 1024 * 1024;
 
@@ -84,7 +83,6 @@ async fn serve_host() -> Result<()> {
             &ServiceInfo::builder()
                 .name("lorebayd")
                 .version(env!("CARGO_PKG_VERSION"))
-                .environment(DEPLOYMENT_ENVIRONMENT)
                 .build(),
             &config.telemetry,
         )?)

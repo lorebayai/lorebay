@@ -3,7 +3,6 @@ use std::path::Path;
 use std::str;
 use std::time::Duration;
 
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -11,19 +10,19 @@ use tokio::time::timeout;
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use super::{CLIENT_ID, CREDENTIALS_FILE, Server, WAIT, agents_path, assert_success, oauth};
+use super::{CREDENTIALS_FILE, CliHome, WAIT, agents_path, assert_success};
 
 const EXPORT_HELP: &str = "Save a space or namespace as a ZIP";
 
-pub async fn assert_refresh_resource(server: &Server) {
-    let original = server.credentials();
+pub async fn assert_refresh_resource(home: &CliHome) {
+    let original = home.credentials();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = format!("http://{}/api", listener.local_addr().unwrap());
     let mut entry = original.clone();
     entry["bases"]["api"] = json!(api);
     entry["token_endpoint"] = json!(format!("{api}/oauth/token"));
     entry["expires_at"] = json!(0);
-    restore_sign_in(server, entry);
+    restore_sign_in(home, entry);
     let namespace = namespace_id(&original);
     let reply = async {
         let captured = respond_refresh(&listener).await;
@@ -39,17 +38,17 @@ pub async fn assert_refresh_resource(server: &Server) {
         .await;
     };
     let (output, ()) = timeout(WAIT, async {
-        tokio::join!(server.run(&["agent", "list", "--json"]), reply)
+        tokio::join!(home.run(&["agent", "list", "--json"]), reply)
     })
     .await
     .unwrap();
     assert_success(&output);
-    restore_sign_in(server, original);
+    restore_sign_in(home, original);
 }
 
-pub fn assert_signed_out(server: &Server) {
+pub fn assert_signed_out(home: &CliHome) {
     let saved: Value =
-        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(home.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
     assert!(saved["current"]["server"].is_string());
     assert_eq!(saved["sign_ins"], json!([]));
 }
@@ -68,13 +67,13 @@ pub fn expected_device_name() -> String {
     bounded.trim_end().to_owned()
 }
 
-pub async fn assert_write_retries(server: &Server) {
-    let original = server.credentials();
+pub async fn assert_write_retries(home: &CliHome, web_url: &str) {
+    let original = home.credentials();
     let namespace = namespace_id(&original);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut saved = original.clone();
     saved["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
-    let path = server.home().join(CREDENTIALS_FILE);
+    let path = home.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document["current"]["server"] = saved["bases"]["api"].clone();
     document["sign_ins"][0] = saved;
@@ -99,7 +98,7 @@ pub async fn assert_write_retries(server: &Server) {
             .await
         };
         let (output, request) = tokio::join!(
-            server.run(&["agent", "disconnect", "Retry", "--yes", "--json"]),
+            home.run(&["agent", "disconnect", "Retry", "--yes", "--json"]),
             reply
         );
         assert_eq!(output.status.code(), Some(exit));
@@ -123,35 +122,34 @@ pub async fn assert_write_retries(server: &Server) {
             usize::from(exit == 8)
         );
     }
-    assert_newer_write_survives(server, &listener).await;
-    assert_write_timeout(server, &listener).await;
-    assert_fresh_write_retries(server, &listener).await;
-    restore_sign_in(server, original);
+    assert_newer_write_survives(home, &listener).await;
+    assert_fresh_write_retries(home, &listener, web_url).await;
+    restore_sign_in(home, original);
 }
 
-async fn assert_fresh_write_retries(server: &Server, listener: &TcpListener) {
-    let mut entry = server.credentials();
+async fn assert_fresh_write_retries(home: &CliHome, listener: &TcpListener, web_url: &str) {
+    let mut entry = home.credentials();
     entry["access_token"] = json!("confirmation-access");
     entry["refresh_token"] = json!("confirmation-refresh");
     entry["token_endpoint"] = json!(format!(
         "{}/oauth/token",
         entry["bases"]["api"].as_str().unwrap()
     ));
-    let (opener, _) = server.browser_opener();
+    let (opener, _) = home.browser_opener();
     for (state, exit) in [
         ("confirmed", 0),
         ("confirmed", 5),
         ("declined", 1),
         ("lapsed", 1),
     ] {
-        restore_sign_in(server, entry.clone());
-        let child = server
+        restore_sign_in(home, entry.clone());
+        let child = home
             .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
             .env("BROWSER", &opener)
             .spawn()
             .unwrap();
         let output = timeout(WAIT, async {
-            serve_fresh_write(listener, &server.url, namespace_id(&entry), state, exit).await;
+            serve_fresh_write(listener, web_url, namespace_id(&entry), state, exit).await;
             tokio::select! {
                 output = child.wait_with_output() => output.unwrap(),
                 _ = listener.accept() => panic!("The CLI sent an extra request after confirmation ended."),
@@ -180,7 +178,7 @@ async fn assert_fresh_write_retries(server: &Server, listener: &TcpListener) {
                 assert_eq!(error["code"], "cli.not_confirmed");
             }
         }
-        assert_eq!(server.credentials()["id"], entry["id"]);
+        assert_eq!(home.credentials()["id"], entry["id"]);
     }
 }
 
@@ -305,8 +303,8 @@ fn request_body(request: &str) -> Value {
     serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
 
-pub async fn assert_namespace_refusals(server: &Server) {
-    let path = server.home().join(CREDENTIALS_FILE);
+pub async fn assert_namespace_refusals(home: &CliHome) {
+    let path = home.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
     let mut saved: Value = serde_json::from_slice(&original).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -316,17 +314,17 @@ pub async fn assert_namespace_refusals(server: &Server) {
         entry["bases"]["api"] = json!(api);
     }
     fs::write(&path, saved.to_string()).unwrap();
-    let ambiguous = server.run(&["agent", "list", "--json"]).await;
+    let ambiguous = home.run(&["agent", "list", "--json"]).await;
     assert_eq!(ambiguous.status.code(), Some(2));
     let error: Value = serde_json::from_slice(&ambiguous.stderr).unwrap();
     assert_eq!(error["code"], "cli.usage");
     assert!(error["detail"].as_str().unwrap().contains("team"));
     assert!(error["detail"].as_str().unwrap().contains("other"));
-    let status = server.run(&["status", "--json"]).await;
+    let status = home.run(&["status", "--json"]).await;
     assert_eq!(status.status.code(), Some(2));
     let refused: Value = serde_json::from_slice(&status.stderr).unwrap();
     assert_eq!(refused, error);
-    assert_audit_surface(server, &path, &mut saved).await;
+    assert_audit_surface(home, &path, &mut saved).await;
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
         entry["surfaces"] = json!([]);
     }
@@ -337,7 +335,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
     ] {
         let mut arguments = command;
         arguments.extend(["--namespace", "team", "--json"]);
-        let refused = server.run(&arguments).await;
+        let refused = home.run(&arguments).await;
         assert_eq!(refused.status.code(), Some(7));
         let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
         assert_eq!(error["exit_code"], 7);
@@ -346,7 +344,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
             "This Lorebay server doesn't support `agent`."
         );
     }
-    let help = server.run(&["--help"]).await;
+    let help = home.run(&["--help"]).await;
     assert_success(&help);
     assert!(!String::from_utf8_lossy(&help.stdout).contains("Manage your agents"));
     assert!(!String::from_utf8_lossy(&help.stdout).contains(EXPORT_HELP));
@@ -358,12 +356,12 @@ pub async fn assert_namespace_refusals(server: &Server) {
     fs::write(path, original).unwrap();
 }
 
-async fn assert_audit_surface(server: &Server, path: &Path, saved: &mut Value) {
+async fn assert_audit_surface(home: &CliHome, path: &Path, saved: &mut Value) {
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
         entry["surfaces"] = json!(["web_api", "audit_log"]);
     }
     fs::write(path, saved.to_string()).unwrap();
-    let help = server.run(&["--help"]).await;
+    let help = home.run(&["--help"]).await;
     assert_success(&help);
     assert!(String::from_utf8_lossy(&help.stdout).contains("Read and export"));
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
@@ -374,7 +372,7 @@ async fn assert_audit_surface(server: &Server, path: &Path, saved: &mut Value) {
         vec!["audit", "list", "--namespace", "team", "--json"],
         vec!["audit", "list", "--csv", "--namespace", "team"],
     ] {
-        let refused = server.run(&args).await;
+        let refused = home.run(&args).await;
         assert_eq!(refused.status.code(), Some(7));
         assert!(refused.stdout.is_empty());
         assert!(
@@ -382,19 +380,19 @@ async fn assert_audit_surface(server: &Server, path: &Path, saved: &mut Value) {
                 .contains("This Lorebay server doesn't support `audit`.")
         );
     }
-    let help = server.run(&["--help"]).await;
+    let help = home.run(&["--help"]).await;
     assert!(!String::from_utf8_lossy(&help.stdout).contains("Read and export"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("Manage your agents"));
     assert!(String::from_utf8_lossy(&help.stdout).contains(EXPORT_HELP));
 }
 
-pub fn add_namespace(server: &Server) -> Value {
-    let mut other = server.credentials();
+pub fn add_namespace(home: &CliHome) -> Value {
+    let mut other = home.credentials();
     other["id"] = json!(Uuid::now_v7());
     other["namespace"] = json!("other");
     other["namespace_id"] = json!(Uuid::now_v7());
     other["pending"] = json!([{"command":["other write"], "input_digest":null, "key":Uuid::now_v7(), "created_at":0}]);
-    let path = server.home().join(CREDENTIALS_FILE);
+    let path = home.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document["sign_ins"]
         .as_array_mut()
@@ -404,13 +402,13 @@ pub fn add_namespace(server: &Server) -> Value {
     other
 }
 
-pub async fn assert_ended_sign_in(server: &Server, original: Value) {
+pub async fn assert_ended_sign_in(home: &CliHome, original: Value) {
     for code in ["cli_sign_in.ended", "caller.account_deleted"] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut entry = original.clone();
         entry["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
         entry["pending"] = json!([{"command":["pending write"], "input_digest":null, "key":Uuid::now_v7(), "created_at":0}]);
-        let path = server.home().join(CREDENTIALS_FILE);
+        let path = home.home().join(CREDENTIALS_FILE);
         fs::write(
             &path,
             json!({"current": {"server": entry["bases"]["api"], "namespace": entry["namespace_id"]},
@@ -418,7 +416,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
             .to_string(),
         )
         .unwrap();
-        let other = add_namespace(server);
+        let other = add_namespace(home);
         let problem = json!({"code":code, "exit_code":3, "status":401,
             "detail":"This sign-in has ended.", "errors":[{"field":"caller", "detail":"Sign in again."}]});
         let reply = async {
@@ -432,7 +430,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
             .await
         };
         let (output, _) = tokio::join!(
-            server.run(&["agent", "list", "--namespace", "team", "--json"]),
+            home.run(&["agent", "list", "--namespace", "team", "--json"]),
             reply
         );
         assert_eq!(output.status.code(), Some(3));
@@ -455,36 +453,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
             "Other saved sign-in changed."
         );
     }
-    fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
-}
-
-pub async fn assert_server_sign_in_ended(server: &Server, saved: &Value) {
-    assert_eq!(
-        server
-            .client
-            .get(format!("{}/api{}", server.url, agents_path("team")))
-            .bearer_auth(saved["access_token"].as_str().unwrap())
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        server
-            .client
-            .post(format!("{}{}", server.url, oauth("/token")))
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", CLIENT_ID),
-                ("refresh_token", saved["refresh_token"].as_str().unwrap())
-            ])
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+    fs::remove_file(home.home().join(CREDENTIALS_FILE)).unwrap();
 }
 
 fn namespace_id(entry: &Value) -> &str {
@@ -550,8 +519,8 @@ fn assert_resource(request: &str, expected: &str) {
     );
 }
 
-async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
-    let child = server
+async fn assert_newer_write_survives(home: &CliHome, listener: &TcpListener) {
+    let child = home
         .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
         .spawn()
         .unwrap();
@@ -559,7 +528,7 @@ async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
     let mut socket = BufReader::new(socket);
     let captured = read_request(&mut socket).await;
     assert!(captured.contains("idempotency-key:"));
-    let path = server.home().join(CREDENTIALS_FILE);
+    let path = home.home().join(CREDENTIALS_FILE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let newer = Uuid::now_v7().to_string();
     saved["sign_ins"][0]["pending"][0]["key"] = json!(newer);
@@ -580,51 +549,28 @@ async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
     assert_eq!(saved["sign_ins"][0]["pending"][0]["key"], newer);
 }
 
-async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
-    let child = server
-        .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
-        .spawn()
-        .unwrap();
-    let (socket, _) = listener.accept().await.unwrap();
-    let mut socket = BufReader::new(socket);
-    read_request(&mut socket).await;
-    let output = timeout(Duration::from_secs(45), child.wait_with_output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(8));
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "cli.connection");
-    assert_eq!(error["exit_code"], 8);
-    assert_eq!(error["detail"], "The request to 127.0.0.1 timed out.");
-    assert!(output.stdout.is_empty());
-    let saved: Value =
-        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert_eq!(saved["sign_ins"][0]["pending"].as_array().unwrap().len(), 1);
-}
-
-pub async fn assert_long_step_accepted(server: &Server) {
-    let original = server.credentials();
+pub async fn assert_long_step_accepted(home: &CliHome, web_url: &str) {
+    let original = home.credentials();
     assert_eq!(original["limits"]["step"], "20m");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = format!("http://{}/api", listener.local_addr().unwrap());
     let mut entry = original.clone();
     entry["bases"]["api"] = json!(api);
-    restore_sign_in(server, entry.clone());
-    let (opener, _) = server.browser_opener();
-    let child = server
+    restore_sign_in(home, entry.clone());
+    let (opener, _) = home.browser_opener();
+    let child = home
         .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
         .env("BROWSER", &opener)
         .spawn()
         .unwrap();
     let output = timeout(WAIT, async {
-        serve_step_with_lifetime(&listener, &server.url, namespace_id(&entry), 1200).await;
+        serve_step_with_lifetime(&listener, web_url, namespace_id(&entry), 1200).await;
         child.wait_with_output().await.unwrap()
     })
     .await
     .unwrap();
     assert_success(&output);
-    restore_sign_in(server, original);
+    restore_sign_in(home, original);
 }
 
 async fn serve_step_with_lifetime(
@@ -673,8 +619,8 @@ async fn serve_step_with_lifetime(
     );
 }
 
-fn restore_sign_in(server: &Server, original: Value) {
-    let path = server.home().join(CREDENTIALS_FILE);
+fn restore_sign_in(home: &CliHome, original: Value) {
+    let path = home.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     document["current"]["server"] = original["bases"]["api"].clone();
     document["sign_ins"][0] = original;

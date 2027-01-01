@@ -178,6 +178,60 @@ export const EditingNamePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ComposingAtNameLimit: Story = {
+  args: { state: "editing-name" },
+  async play({ canvas }) {
+    const name = canvas.getByRole("textbox", { name: "Space name" });
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.bind(name);
+    if (!setValue) throw new Error("Expected the native input value setter.");
+    // Dispatch the composition and input events in the same browser task.
+    const input = (value: string) => {
+      setValue(value);
+      name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    };
+    function composition(type: "compositionstart" | "compositionend") {
+      name.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+    }
+    async function expectName(value: string) {
+      await waitFor(async () => {
+        await expect(name).toHaveValue(value);
+      });
+    }
+    const prefix = "𠀀".repeat(99);
+    input(prefix + "望");
+    await expectName(prefix + "望");
+
+    composition("compositionstart");
+    input(prefix + "望\u{E0100}");
+    composition("compositionend");
+    await expectName(prefix + "望");
+
+    composition("compositionstart");
+    input(prefix + "望字");
+    setValue(prefix + "望");
+    composition("compositionend");
+    await expectName(prefix + "望");
+
+    input(prefix);
+    await expectName(prefix);
+    composition("compositionstart");
+    input(prefix + "yanjiusuo");
+    await expectName(prefix + "yanjiusuo");
+    composition("compositionend");
+    input(prefix + "研究");
+    await expectName(prefix + "研");
+
+    const shorter = "𠀀".repeat(98);
+    input(shorter + "👩👨");
+    await expectName(shorter + "👩👨");
+    input(shorter + "👩‍👨");
+    await expectName(shorter + "👩👨");
+  },
+};
+
 async function checkExportDialog(
   canvas: HTMLElement,
   target: { button: string } | { text: string },
@@ -235,7 +289,7 @@ export const ExportReady: Story = {
   args: { state: "export-ready" },
   play: ({ canvasElement }) =>
     checkExportDialog(canvasElement, {
-      text: "The new export takes the place of the one that’s ready on this page.",
+      text: "Replaces the ready export.",
     }),
 };
 

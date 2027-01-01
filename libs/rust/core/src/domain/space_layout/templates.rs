@@ -14,11 +14,9 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
         BALANCED,
         &[
             ("goals", "m"),
-            ("deadlines", "s"),
             ("waiting_on_people", "m"),
-            ("since_you_looked", "s"),
             ("at_work_now", "m"),
-            ("feed", "s"),
+            ("latest_results", "s"),
         ],
     ),
     (

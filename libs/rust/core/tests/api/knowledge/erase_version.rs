@@ -1,15 +1,15 @@
 use lorebay_core::{
     ApproveRequestOutcome, AskControlOperation, Caller, CommentRecordRef, CommentTarget,
     DisplayNameChange, EraseKnowledgeInput, EraseKnowledgeResult, KnowledgeChanges, KnowledgeError,
-    KnowledgeInputError, KnowledgeTarget, LibraryState, NewKnowledgeEntry, NotMeKnowledgeInput,
-    PersonRequestContent, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    ProposalRevisionsTarget, REQUEST_WITHDRAWN, RequestWords, VersionedKnowledgeTarget,
-    approve_person_request, ask_control_operation, delete_knowledge_entry,
-    deliver_ordinary_arrivals, erase_knowledge, knowledge_version_kept, list_arrivals,
-    list_comments, list_knowledge_rules, list_knowledge_versions, list_request_revisions,
-    not_me_knowledge, read_knowledge_entry, read_knowledge_version, read_person_request,
-    revise_person_request, roll_back_knowledge_entry, rule_knowledge, submit_person_request,
-    submit_person_requests,
+    KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, NotMeKnowledgeInput, PersonRequestContent, PersonRequestRevision,
+    PersonRequestSource, PersonRequestStatus, ProposalRevisionsTarget, REQUEST_WITHDRAWN,
+    RequestWords, SpaceRole, VersionedKnowledgeTarget, approve_person_request,
+    ask_control_operation, delete_knowledge_entry, deliver_ordinary_arrivals, erase_knowledge,
+    knowledge_version_kept, list_arrivals, list_comments, list_knowledge_proposals,
+    list_knowledge_rules, list_knowledge_versions, list_request_revisions, not_me_knowledge,
+    read_knowledge_entry, read_knowledge_version, read_person_request, revise_person_request,
+    roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
 };
 
 use super::files::attach;
@@ -19,6 +19,7 @@ use crate::helpers::{
 };
 use crate::person_requests::control_changes::approve;
 use crate::person_requests::relays::relay_state;
+use crate::person_requests::writes::{member, person};
 
 #[tokio::test]
 async fn erase_version_keeps_history_and_opens_current_text() {
@@ -477,6 +478,47 @@ async fn keeps_attached_file(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(next.files.len(), 1);
+}
+
+#[tokio::test]
+async fn restore_proposal_lists_file_kept_after_attaching_version_is_erased() {
+    with_sqlite(async |f, _| lists_kept_file(f).await).await;
+    with_postgres(lists_kept_file).await;
+}
+
+async fn lists_kept_file(f: &Fixture) {
+    f.space().await;
+    let entry = create(&f.state, &f.person, "Guide", "Summary", "Original")
+        .await
+        .unwrap();
+    attach(f, f.person.clone(), (&entry.id, 1)).await;
+    f.state
+        .run_write(async |w| {
+            let at = VersionedKnowledgeTarget::new(target().unwrap(), 2).unwrap();
+            delete_knowledge_entry(w, &f.person, SPACE, at).await
+        })
+        .await
+        .unwrap();
+    erase(f, 2).await.unwrap();
+    let editor = person(f, "editor").await.unwrap();
+    member(f, "editor", SpaceRole::Contributor).await.unwrap();
+    f.state
+        .run_write(async |w| {
+            let at = VersionedKnowledgeTarget::new(target().unwrap(), 3).unwrap();
+            roll_back_knowledge_entry(w, &editor, SPACE, at, 1).await
+        })
+        .await
+        .unwrap();
+    let filters = KnowledgeProposalFilters::default();
+    let waiting = list_knowledge_proposals(&f.state, &f.person, SPACE, page(), filters)
+        .await
+        .unwrap();
+    let after = waiting.page.items[0].proposals[0]
+        .change
+        .entry
+        .as_ref()
+        .unwrap();
+    assert_eq!(after.files[0].name, "evidence.txt");
 }
 
 async fn seed(f: &Fixture) {

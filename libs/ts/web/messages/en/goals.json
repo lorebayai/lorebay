@@ -22,7 +22,10 @@
     "notePlaceholder": "Paste a link or write what you saw",
     "replaceFile": "Replace file",
     "attachFile": "Attach a file",
-    "readOnly": "This space is read-only."
+    "readOnly": "This space is read-only.",
+    "removeFile": "Remove file",
+    "saveFailed": "{brand} couldn’t finish saving this. Save it again.",
+    "viewerChanged": "Your signed-in account changed. Reload the page to continue."
   },
   "confirmAchieved": {
     "notYetTitle": "Not yet",

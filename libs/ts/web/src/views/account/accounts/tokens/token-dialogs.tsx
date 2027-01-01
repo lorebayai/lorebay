@@ -108,6 +108,7 @@ export function TokenForm({
         <Field invalid={nameMissing}>
           <FieldLabel>{t("web.account.tokens.facts.name")}</FieldLabel>
           <Input
+            dir="auto"
             required
             placeholder={t("web.account.tokens.form.namePlaceholder")}
             autoComplete="off"

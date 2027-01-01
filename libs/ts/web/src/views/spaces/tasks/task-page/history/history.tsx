@@ -13,6 +13,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { revealItem, showScrollEdges } from "@lorebay/ui/scroll-edges";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
@@ -22,7 +23,7 @@ import {
   ChevronRight,
   Ellipsis,
 } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { Mark, Name, StepsLine, useTaskActor } from "../frame";
 import { blockChanged, Paper } from "@lorebay/ui/result-reader";
 import { PriorVerdict } from "../prior-verdict";
@@ -203,41 +204,53 @@ function Snapshot({
   chapters: readonly HistoryChapter[];
 }) {
   const t = useTranslations();
-  const reader = useRef<HTMLElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const reader = useRef<HTMLDivElement>(null);
+  const fadeRef = useBlockScrollFade();
+  const setReader = useCallback(
+    (node: HTMLDivElement | null) => {
+      reader.current = node;
+      fadeRef(node);
+    },
+    [fadeRef],
+  );
   const entry = useRef(
     chapter.records?.find(({ blockIds }) => blockIds?.length)?.blockIds?.[0],
   );
   useLayoutEffect(() => {
+    const outer = card.current;
     const element = reader.current;
-    if (!element) return;
+    if (!outer) return;
     const fit = () => {
-      const top = element.getBoundingClientRect().top + window.scrollY;
-      const tail = view.canAct ? 88 : 40;
-      element.style.maxBlockSize = `${String(Math.max(240, window.innerHeight - top - tail))}px`;
+      const top = outer.getBoundingClientRect().top + window.scrollY;
+      const dock = view.phone
+        ? outer.ownerDocument.querySelector('[data-shell-nav="sections"]')
+        : null;
+      const dockHeight = dock ? dock.getBoundingClientRect().height : 0;
+      const tail = (view.canAct ? 88 : 40) + dockHeight;
+      outer.style.maxBlockSize = `${String(Math.max(240, window.innerHeight - top - tail))}px`;
     };
     fit();
     const start =
+      element &&
       entry.current &&
       element.querySelector<HTMLElement>(
         `[data-block="${CSS.escape(entry.current)}"]`,
       );
-    if (start) {
-      const bar =
-        element.firstElementChild?.getBoundingClientRect().height ?? 0;
+    if (element && start) {
       const target =
         start.querySelector<HTMLElement>("[data-block-passage]") ?? start;
       element.scrollTop =
         target.getBoundingClientRect().top -
         element.getBoundingClientRect().top +
         element.scrollTop -
-        bar -
         8;
     }
     window.addEventListener("resize", fit);
     return () => {
       window.removeEventListener("resize", fit);
     };
-  }, [view.canAct]);
+  }, [view.canAct, view.phone]);
 
   const voidedId = view.voidedVerdict?.id;
   const slots = snapshotAt(chapters, chapter.number).filter(
@@ -270,65 +283,72 @@ function Snapshot({
       .map(({ id }) => id),
   );
   return (
-    <section
-      ref={reader}
-      className={css.document}
-      aria-label={document.title}
-      tabIndex={0}
-    >
+    <section ref={card} className={css.document} aria-label={document.title}>
       <div className={css.documentBar}>
         <strong>{document.title}</strong>
         <span>{t("web.tasks.taskPage.versionLabel", { version })}</span>
       </div>
-      {!documentSlot?.current && documentSlot ? (
-        <div className={css.snapshot}>
-          <Slot slot={documentSlot} active={chapter.number} />
-        </div>
-      ) : (
-        <Paper
-          doc={document}
-          version={version}
-          aside={({ id }) => {
-            const anchored = slots.filter(
-              (slot) => slot !== documentSlot && slot.blockIds.has(id),
-            );
-            const credit = documentSlot?.current;
-            const edited =
-              credit?.number === chapter.number &&
-              (credit.record.blockIds?.includes(id) ??
-                (version > 1 && changed.has(id)));
-            if (!anchored.length && !edited) return null;
-            return (
-              <div className={css.annotations}>
-                {edited && (
-                  <Author
-                    name={credit.record.author}
-                    harness={credit.record.harness}
-                    words={t(
-                      firstAppearance === chapter.number
-                        ? "web.tasks.taskPage.historyAddedThis"
-                        : "web.tasks.taskPage.historyUpdatedThis",
-                    )}
-                  />
-                )}
-                {anchored.map((slot) => (
-                  <Slot
-                    key={slot.latest.id}
-                    slot={slot}
-                    active={chapter.number}
-                  />
-                ))}
-              </div>
-            );
-          }}
-          after={
-            loose.length > 0 &&
-            loose.map((slot) => (
-              <Slot key={slot.latest.id} slot={slot} active={chapter.number} />
-            ))
-          }
-        />
-      )}
+      <div
+        ref={setReader}
+        className={[css.documentBody, scrollFadeClass]
+          .filter(Boolean)
+          .join(" ")}
+        tabIndex={0}
+      >
+        {!documentSlot?.current && documentSlot ? (
+          <div className={css.snapshot}>
+            <Slot slot={documentSlot} active={chapter.number} />
+          </div>
+        ) : (
+          <Paper
+            doc={document}
+            version={version}
+            aside={({ id }) => {
+              const anchored = slots.filter(
+                (slot) => slot !== documentSlot && slot.blockIds.has(id),
+              );
+              const credit = documentSlot?.current;
+              const edited =
+                credit?.number === chapter.number &&
+                (credit.record.blockIds?.includes(id) ??
+                  (version > 1 && changed.has(id)));
+              if (!anchored.length && !edited) return null;
+              return (
+                <div className={css.annotations}>
+                  {edited && (
+                    <Author
+                      name={credit.record.author}
+                      harness={credit.record.harness}
+                      words={t(
+                        firstAppearance === chapter.number
+                          ? "web.tasks.taskPage.historyAddedThis"
+                          : "web.tasks.taskPage.historyUpdatedThis",
+                      )}
+                    />
+                  )}
+                  {anchored.map((slot) => (
+                    <Slot
+                      key={slot.latest.id}
+                      slot={slot}
+                      active={chapter.number}
+                    />
+                  ))}
+                </div>
+              );
+            }}
+            after={
+              loose.length > 0 &&
+              loose.map((slot) => (
+                <Slot
+                  key={slot.latest.id}
+                  slot={slot}
+                  active={chapter.number}
+                />
+              ))
+            }
+          />
+        )}
+      </div>
     </section>
   );
 }
@@ -686,6 +706,7 @@ export function History({
             text={followUpPrompt}
             label={t("web.tasks.taskPage.startFollowUpFromHere")}
             copiedLabel={t("web.tasks.taskPage.copiedPrompt")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")
@@ -700,6 +721,7 @@ export function History({
               key={manualFollowUpAttempt}
               label={t("web.tasks.taskPage.checkpointFollowUpCopyFallback")}
               value={manualFollowUp}
+              hideFailurePrefix
             />
           )}
         </>
