@@ -23,7 +23,7 @@
   background: color-mix(in oklab, var(--color-primary) 6%, transparent);
 }
 
-.error {
+.error[role="alert"] {
   color: var(--color-danger);
 }
 
