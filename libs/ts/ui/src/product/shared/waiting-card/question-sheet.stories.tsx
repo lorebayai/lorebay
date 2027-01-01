@@ -8,6 +8,7 @@ import {
   DisclosureTrigger,
 } from "../../../primitives/disclosure";
 import { Link } from "../../../primitives/link";
+import { isolateValues } from "../../../primitives/ltr-value";
 import { FilePreview } from "../../files/file-preview";
 import {
   storyDecision,
@@ -245,19 +246,22 @@ export const ArabicPhone: Story = {
   render: () => (
     <Stage>
       <QuestionSheet
-        title={rightToLeft.request.question}
+        title={isolateValues(rightToLeft.request.question)}
         actions={
           <>
             <Button size="answer" variant="secondary">
-              {rightToLeft.request.options[2]}
+              {isolateValues(rightToLeft.request.options[2])}
             </Button>
             <Button size="answer" variant="primary">
-              {rightToLeft.request.options[0]}
+              {isolateValues(rightToLeft.request.options[0])}
             </Button>
           </>
         }
       >
-        <AmountFigure value="$640" purpose={rightToLeft.request.why} />
+        <AmountFigure
+          value="$640"
+          purpose={isolateValues(rightToLeft.request.why)}
+        />
         <AgentQuote
           variant="display"
           lang="ar"
