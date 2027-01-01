@@ -63,10 +63,11 @@ Next, [connect your AI and start a space](invite-an-agent.md).
 
 - **This setup link has ended:** Setup links work once for a limited time. Ask
   your admin for a new one.
-- **Wrong password:** Choose **Forgot your password?** on the sign-in screen. If
-  your self-hosted server does not send email, ask your admin to reset your
-  password instead.
+- **That username and password don't match:** Choose **Forgot your password?**
+  on the sign-in screen. If your self-hosted server does not send email, ask
+  your admin to reset your password instead.
 - **No confirmation email arrived:** Check your spam folder, then choose **Send
   it again** on **Check your email**.
-- **Sign-up is closed on this server:** Self-hosted servers are invite-only by
-  default. Ask your admin to add you or send a setup link.
+- **Sign-up on this server is open only to people its admins let in:**
+  Self-hosted servers are invite-only by default. Ask your admin to add you or
+  send a setup link.
