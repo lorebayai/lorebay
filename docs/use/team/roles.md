@@ -23,7 +23,7 @@ address is a company or self-hosted server.
 
 | Organization role | What they can do |
 | --- | --- |
-| **Admin** | Manages people and the organization's settings, reads the audit log, exports the organization, and can join spaces as Owner where reach is enabled |
+| **Admin** | Manages people and the organization's settings, reads the audit log, exports the organization, and can join any space as Owner where the server allows it |
 | **Member** | Works in the spaces they belong to |
 
 ## Space roles
