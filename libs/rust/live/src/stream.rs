@@ -17,6 +17,7 @@ use uuid::Uuid;
 pub(crate) use self::mailbox::{Mailbox, PresencePermission, Queue};
 use crate::Settings;
 use crate::hub::Link;
+use crate::metrics::{LiveMetrics, StreamGuard};
 
 mod mailbox;
 mod wire;
@@ -95,6 +96,7 @@ pub enum EndReason {
 /// A page's live stream, bounded and rechecked.
 pub struct LiveStream {
     link: Option<Link>,
+    guard: Option<StreamGuard>,
     keep_alive: Duration,
     queued_changes: usize,
 }
@@ -113,9 +115,10 @@ impl LiveStream {
         Sse::new(events).keep_alive(keep_alive)
     }
 
-    pub(crate) fn new(link: Link, settings: &Settings) -> Self {
+    pub(crate) fn new(link: Link, settings: &Settings, metrics: &LiveMetrics) -> Self {
         Self {
             link: Some(link),
+            guard: Some(StreamGuard::new(metrics.clone())),
             keep_alive: settings.keep_alive,
             queued_changes: settings.queued_changes,
         }
@@ -126,8 +129,11 @@ impl LiveStream {
             return Poll::Ready(None);
         };
         let next = link.mailbox.poll_frame(cx, limit, link.end_reason());
-        if matches!(next, Poll::Ready(Some(Frame::End { .. }))) {
+        if let Poll::Ready(Some(Frame::End { reason })) = &next {
             self.link.take();
+            if let Some(guard) = self.guard.take() {
+                guard.close(*reason);
+            }
         }
         next
     }

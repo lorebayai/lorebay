@@ -249,12 +249,8 @@ button.nextDeadline:focus-visible {
 }
 
 .resultCover {
-  --paper: var(--color-surface-raised);
-  --drawing: color-mix(
-    in oklab,
-    var(--color-on-surface-muted) 34%,
-    var(--paper)
-  );
+  --paper: var(--color-paper);
+  --drawing: color-mix(in oklab, var(--color-on-paper-muted) 34%, var(--paper));
   --warm: var(--color-surface-tray);
   --accent: var(--color-primary);
   --wash: var(--color-primary-subtle);
@@ -270,6 +266,15 @@ button.nextDeadline:focus-visible {
   border: 1px solid var(--color-outline-subtle);
   border-radius: var(--radius-sm);
   background: var(--warm);
+}
+
+.resultPreview {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  --thumbnail-radius: var(--radius-md);
 }
 
 .coverPage {

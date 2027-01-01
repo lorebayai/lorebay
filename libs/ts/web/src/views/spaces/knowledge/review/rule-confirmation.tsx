@@ -27,7 +27,7 @@ function formatExactPercent(format: Formats, count: number, max: number) {
 export function ruleImpact(
   t: Translate,
   format: Formats,
-  context: ReviewContext,
+  context: Pick<ReviewContext, "entries" | "ruleLimit">,
   rule: ReviewChange,
   after: string,
 ) {

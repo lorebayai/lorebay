@@ -138,7 +138,7 @@ async function readMyAgents(
     returnedAndFailed,
     unjoinedTools,
   ] = await Promise.all([
-    call(listAgents, apiInput(namespace.slug, query)),
+    call(listAgents, apiInput(namespace.id, query)),
     Promise.all(
       siblings.map(async (entry) => {
         try {
@@ -186,10 +186,25 @@ async function readMyAgents(
     (await readSpaceDirectory(namespace.slug)).some(
       (space) => "counts" in space,
     );
-  const connect =
-    initialPage.items.length === 0
-      ? await readConnect(address, namespace)
-      : undefined;
+  let connect: Awaited<ReturnType<typeof readConnect>> | undefined;
+  if (!initialPage.items.length && !initialPage.total) {
+    const filtered =
+      query.status.length ||
+      query.connection.length ||
+      query.vendor.length ||
+      query.space.length ||
+      query.q.trim();
+    // The total excludes disconnected agents, which still appear in an unfiltered list.
+    const unfiltered = filtered
+      ? await call(listAgents, {
+          namespace: namespace.id,
+          all: false,
+          limit: 1,
+        })
+      : initialPage;
+    if (!unfiltered.items.length && !unfiltered.total)
+      connect = await readConnect(address, namespace);
+  }
   const viewerId = namespace.person_id ?? viewer.userId;
   const initialFacts = await readAgentPageFacts(
     namespace.slug,

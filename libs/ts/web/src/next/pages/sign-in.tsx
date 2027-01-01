@@ -97,7 +97,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
   const notice = singleQuery(url.searchParams, "notice");
   if (
     !fresh &&
-    (!notice || notice === "session.ended") &&
+    (!notice || notice === "session.ended" || notice.startsWith("password.")) &&
     access.viewer &&
     (await getAcceptedViewer())
   ) {

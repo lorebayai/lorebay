@@ -18,8 +18,8 @@ use uuid::Uuid;
 use crate::agent_shell::AgentShell;
 use crate::cli_env::{CliEnv, DEFAULT_WRITE_REPLAY_MS, DiscoveryLimits, ResolvedLimits};
 use crate::constants::{
-    AGENTS_DIR, AGENTS_FILE, AGENTS_LOCK, CLI_CREDENTIALS, CLI_TIMEOUT, CLI_USAGE,
-    CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
+    AGENTS_DIR, AGENTS_FILE, AGENTS_LOCK, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_TIMEOUT,
+    CLI_USAGE, CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
 };
 use crate::http::{DiscoveredCommand, Http};
 use crate::personal_token::PersonalToken;
@@ -401,6 +401,20 @@ pub(crate) struct CachedSpace {
 }
 
 impl Saved {
+    pub fn login_required(&self) -> Failure {
+        self.current
+            .as_ref()
+            .map_or_else(Failure::login_required, |current| {
+                Failure::local(
+                    CLI_LOGIN_REQUIRED,
+                    format!(
+                        "No active sign-in. Run lorebay login --server {} again.",
+                        current.server
+                    ),
+                )
+            })
+    }
+
     /// The current server's sign-ins: the current one first, then from the newest.
     pub fn on_current_server(&self) -> Vec<&CliSignIn> {
         let Some(current) = &self.current else {
@@ -651,6 +665,14 @@ impl Store {
         }
     }
 
+    pub fn require_sign_in(&self) -> Result<CliSignIn> {
+        let saved = self.read()?;
+        match self.select(&saved, None)? {
+            Selection::Picked(sign_in) => Ok(*sign_in),
+            Selection::Ask(_) | Selection::SignedOut => Err(saved.login_required()),
+        }
+    }
+
     /// The one place that picks a sign-in. `typed` is the namespace a reference, an address or
     /// `namespace show` names; `--namespace` picks ahead of it.
     pub fn select(&self, saved: &Saved, typed: Option<&str>) -> Result<Selection> {
@@ -703,7 +725,7 @@ impl Store {
                 .sign_in(agent.sign_in(namespace))
                 .build());
         }
-        let sign_in = self.load()?.ok_or_else(Failure::login_required)?;
+        let sign_in = self.require_sign_in()?;
         Ok(Session::builder()
             .store(self.clone())
             .sign_in(SignIn::from(sign_in))

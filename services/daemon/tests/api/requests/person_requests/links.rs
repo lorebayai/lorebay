@@ -1,3 +1,4 @@
+use lorebay_http::REQUEST_ID_HEADER;
 use reqwest::header::HeaderMap;
 use reqwest::{Method, Response, StatusCode, header};
 use serde_json::{Value, json};
@@ -152,11 +153,12 @@ async fn browser_link_answer(
     .await
 }
 
-/// The status, the headers but `date`, and the body of a response.
+/// The status, the headers except `date` and `x-request-id`, and the body of a response.
 async fn answer(response: Response) -> (StatusCode, HeaderMap, String) {
     let status = response.status();
     let mut headers = response.headers().clone();
     headers.remove(header::DATE);
+    headers.remove(REQUEST_ID_HEADER);
     (status, headers, response.text().await.unwrap())
 }
 

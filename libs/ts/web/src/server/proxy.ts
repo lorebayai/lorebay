@@ -15,7 +15,11 @@ import {
 } from "../live/session-headers";
 import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate, takesNamespaceQuery } from "../routes/namespace";
-import { samePath, withPageQuery } from "../routes/web-address";
+import {
+  relativeWebPath,
+  samePath,
+  withPageQuery,
+} from "../routes/web-address";
 import {
   accountDocumentHeaders,
   accountDocumentRoute,
@@ -642,9 +646,14 @@ export function createProxy(
     ]) {
       headers.delete(name);
     }
-    // Next intercepts on `Next-Url` alone, so a page asking for its own address would open beside itself.
+    // Next intercepts on `Next-Url` alone: after a page's own address, or a short link it reads
+    // as an org and a space, the target would open beside it.
     const from = headers.get("next-url");
-    if (from !== null && samePath(from, path)) headers.delete("next-url");
+    const previous =
+      from && matchRoute(relativeWebPath(host.bases.web, from), pages);
+    const shortLink = previous && pages[previous.id]?.surface === "short_links";
+    if (from !== null && (shortLink || samePath(from, path)))
+      headers.delete("next-url");
     if (appearance && (request.method === "GET" || request.method === "HEAD")) {
       headers.set(
         appearanceHeader,

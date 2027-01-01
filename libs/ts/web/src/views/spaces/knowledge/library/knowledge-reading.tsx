@@ -9,6 +9,7 @@ import {
   type ReadingDetailRow,
   type ReadingFixAction,
 } from "@lorebay/ui/reading";
+import { fileKindIcon } from "../../../../file-kind";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { type RouteNavigation } from "../../../../shell/route-navigation";
 import {
@@ -62,7 +63,7 @@ export function KnowledgeReading({
   waitingActor: entryWaitingActor,
   baseHref,
   destination,
-  attachmentHref,
+  attachments,
   asOf,
   spaceName,
   provenanceOpen,
@@ -92,7 +93,7 @@ export function KnowledgeReading({
   waitingActor?: WaitingEntryActor;
   baseHref: string;
   destination: { base: string; navigation: RouteNavigation };
-  attachmentHref?: string;
+  attachments?: Entry["attachments"];
   asOf?: string;
   spaceName?: string;
   provenanceOpen?: boolean;
@@ -265,7 +266,6 @@ export function KnowledgeReading({
 
   const summary =
     entry.proposed && entry.summary === entry.body ? undefined : entry.summary;
-  const attachment = attachmentHref ? entry.attachment : undefined;
   const putBack = entry.putBack
     ? entry.putBack.change === "taken_back"
       ? t("web.library.reading.versionInForceAgain", {
@@ -341,20 +341,15 @@ export function KnowledgeReading({
       hue={hue}
       summary={summary}
       body={entry.body}
-      attachments={
-        attachment && attachmentHref
-          ? [
-              {
-                name: attachment.name,
-                by: attachment.by,
-                date: attachment.date,
-                onOpen: () => {
-                  onAction(attachmentHref);
-                },
-              },
-            ]
-          : undefined
-      }
+      attachments={attachments?.map(({ name, href, by, date }) => ({
+        name,
+        icon: fileKindIcon(name),
+        by,
+        date,
+        onOpen: () => {
+          onAction(href);
+        },
+      }))}
       phone={phone}
       byline={{
         author: entry.writtenBy && {

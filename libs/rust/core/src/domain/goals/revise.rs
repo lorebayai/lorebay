@@ -123,7 +123,7 @@ pub(super) async fn refresh(
     draft: Option<&Draft>,
 ) -> Result<(), GoalError> {
     let saved = super::change_proposal::version(write.transaction(), request).await?;
-    request.values = Some(if request.kind == "goal_proposal" {
+    let mut values = if request.kind == "goal_proposal" {
         let preview = Box::pin(super::read::render(
             (write.transaction(), write.state(), caller),
             goal.clone(),
@@ -145,7 +145,11 @@ pub(super) async fn refresh(
         json!({"lines":lines,
             "requires_step_up":saved.drop_reason.is_none() && draft.is_some_and(|d| super::difference::reworded(&base, d)),
             "base_version":saved.base_terms_version,"rationale":saved.rationale,"drop_reason":saved.drop_reason})
-    });
+    };
+    if draft.is_some_and(|d| d.terms.edited) {
+        values["edited"] = json!(true);
+    }
+    request.values = Some(values);
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

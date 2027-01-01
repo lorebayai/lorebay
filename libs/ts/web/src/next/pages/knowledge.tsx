@@ -38,6 +38,7 @@ import { MovedAddress } from "../layouts/moved-address";
 import { withAreas } from "../messages";
 import { KnowledgeClient } from "./knowledge-client";
 import LinkNoticePage from "./link-notice";
+import { isKnowledgeFile } from "./attached-file";
 import { guardedRead } from "./read-guard";
 import {
   readSpacePage,
@@ -157,7 +158,8 @@ async function readKnowledgePage(params: Params, search: Search) {
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;
-  const startEditing = singleQuery(search.edit) === "1";
+  const editQuery = singleQuery(search.edit);
+  const startEditing = editQuery === "1";
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -167,6 +169,16 @@ async function readKnowledgePage(params: Params, search: Search) {
   });
   if (resolvedBase?.mode === "redirect") {
     return { kind: "redirect", ...page, redirect: resolvedBase } as const;
+  }
+  const segments = params.path ?? [];
+  if (!resolvedBase && isKnowledgeFile(segments)) {
+    // The file page reads this address and leads on to the file's ID.
+    const path = ["knowledge", ...segments].join("/");
+    redirectWithPageQuery(
+      host.bases.web,
+      webAddress(host.bases, routePath("file", { ...scope, path })).href,
+      await requestAddress(),
+    );
   }
   if (!resolvedBase && requestKey) {
     await redirectFromEntryAddress(scope, requestKey, params.space, page.space);
@@ -295,6 +307,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     healthSummary,
     startEditing,
     reviewMode: reviewView && resolved?.mode === "landing",
+    openEdit: reviewView && !startEditing ? editQuery : undefined,
     focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
       name: frame.viewer.name,
@@ -383,6 +396,7 @@ async function KnowledgePage({
     healthSummary,
     startEditing,
     reviewMode,
+    openEdit,
     focusedRequestKey,
     viewer,
     webBase,
@@ -480,6 +494,7 @@ async function KnowledgePage({
           healthSummary={healthSummary}
           startEditing={startEditing}
           reviewMode={reviewMode}
+          openEdit={openEdit}
           focusedRequestKey={focusedRequestKey}
           today={today}
           needsTool={needsTool}

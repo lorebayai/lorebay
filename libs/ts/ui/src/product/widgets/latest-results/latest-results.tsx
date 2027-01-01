@@ -198,17 +198,28 @@ function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
   );
 }
 
-function ResultCard({ result }: { result: LatestResult }) {
+function ResultCard({
+  result,
+  compact = false,
+}: {
+  result: LatestResult;
+  compact?: boolean;
+}) {
   const t = useTranslations();
   const { title, file, agent, age, review, goal, href, cantOpenNotice } =
     result;
 
   return (
-    <a className={styles.result} href={href}>
+    <a
+      className={styles.result}
+      data-compact={compact || undefined}
+      href={href}
+    >
       <span className={styles.previewWell}>
         <FileThumbnail
           className={styles.preview}
           preview={fallbackPreview(file)}
+          fit="wide"
         />
       </span>
       <VisuallyHidden>
@@ -217,27 +228,46 @@ function ResultCard({ result }: { result: LatestResult }) {
       <b className={styles.resultTitle} dir="auto" aria-hidden="true">
         {title}
       </b>
-      <span className={styles.facts}>
-        {file.kind} · {file.facts}
-      </span>
-      <span className={styles.byline}>
-        <AgentMark className={styles.agent} {...agent} nested />
-        <span className={styles.resultAge}>
-          {" "}
-          · <bdi>{age}</bdi>
-        </span>
-      </span>
-      <span className={styles.tags}>
-        <StatusLabel className={styles.review} object="review" state={review} />
-        {cantOpenNotice && (
-          <StatusLabel object="file" state="cant-open" title={cantOpenNotice} />
-        )}
-        {goal && (
-          <Tag variant="plain" className={styles.goal} title={goal}>
-            {goal}
-          </Tag>
-        )}
-      </span>
+      {!compact ? (
+        <>
+          <span className={styles.facts}>
+            {file.kind} · {file.facts}
+          </span>
+          <span className={styles.byline}>
+            <AgentMark className={styles.agent} {...agent} nested />
+            <span className={styles.resultAge}>
+              {" "}
+              · <bdi>{age}</bdi>
+            </span>
+          </span>
+          <span className={styles.tags}>
+            <StatusLabel
+              className={styles.review}
+              object="review"
+              state={review}
+            />
+            {cantOpenNotice && (
+              <StatusLabel
+                object="file"
+                state="cant-open"
+                title={cantOpenNotice}
+              />
+            )}
+            {goal && (
+              <Tag variant="plain" className={styles.goal} title={goal}>
+                {goal}
+              </Tag>
+            )}
+          </span>
+        </>
+      ) : (
+        (review === "to-review" || review === "returned") && (
+          <span className={styles.plainReview} data-review={review}>
+            {resolveStatusLabel(t, { object: "review", state: review })
+              ?.label ?? review}
+          </span>
+        )
+      )}
       {cantOpenNotice && (
         <span className={styles.cantOpenNotice}>
           <Icon icon={Link2Off} />
@@ -429,6 +459,7 @@ export function LatestResults({
     <WidgetFrame
       {...frameProps}
       data-variant={variant}
+      data-pair={frameProps.plainHeading || undefined}
       className={cx(styles.frame, className)}
       cardClassName={cx(
         styles.card,
@@ -463,7 +494,7 @@ export function LatestResults({
           : undefined
       }
       headerActions={
-        variant === "cover-shelf" && seeAll ? (
+        variant === "cover-shelf" && seeAll && !frameProps.plainHeading ? (
           <Button
             variant="ghost"
             size="sm"
@@ -478,7 +509,10 @@ export function LatestResults({
         )
       }
       seeAll={
-        variant !== "cover-shelf" && seeAll && hasCards
+        variant !== "cover-shelf" &&
+        !frameProps.plainHeading &&
+        seeAll &&
+        hasCards
           ? {
               ...seeAll,
               label:
@@ -539,7 +573,7 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          {!(atLeast && reviewCount === 0) && (
+          {!frameProps.plainHeading && !(atLeast && reviewCount === 0) && (
             <p className={styles.lead} dir="auto">
               {t(
                 atLeast
@@ -561,11 +595,15 @@ export function LatestResults({
                 key={activeOrder}
                 role="list"
                 aria-label={t("ui.widgets.latestResults.deliveredResults")}
+                data-plain={frameProps.plainHeading || undefined}
                 className={isLarge ? styles.mosaic : styles.shelf}
               >
                 {displayed.map((result) => (
                   <li key={result.id}>
-                    <ResultCard result={result} />
+                    <ResultCard
+                      result={result}
+                      compact={Boolean(frameProps.plainHeading)}
+                    />
                   </li>
                 ))}
               </ul>

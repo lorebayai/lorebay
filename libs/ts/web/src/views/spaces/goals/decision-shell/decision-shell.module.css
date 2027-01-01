@@ -97,6 +97,15 @@
 .focused .previewToggle {
   padding-inline: 0;
 }
+
+.dialog:not([data-phone]) .fileAction {
+  margin-inline: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.dialog[data-phone] .fileAction,
+.focused .fileAction {
+  padding-inline: 0;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -151,6 +160,13 @@
   align-items: center;
   gap: var(--space-xs);
 }
+.pickedFile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
 .terms {
   margin: 0;
 }
@@ -165,7 +181,7 @@
   overflow: visible;
   padding: 0;
 }
-.dialog[data-phone][data-presentation="dialog"] {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) {
   --edge-top: max(var(--space-md), env(safe-area-inset-top));
   --edge-end: max(var(--space-md), env(safe-area-inset-right));
 
@@ -179,25 +195,81 @@
   translate: none;
   border-radius: 0;
 }
-.dialog[data-phone] .header,
-.dialog[data-phone] .body,
-.dialog[data-phone] .footer {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header,
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .body,
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
   padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
   padding-inline-end: var(--edge-end);
 }
-.dialog[data-phone] .header {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header {
   padding-block: calc(var(--edge-top) + var(--space-lg) - var(--space-md))
     var(--space-sm);
   padding-inline-end: calc(
     var(--edge-end) + var(--space-3xl) - var(--space-md)
   );
 }
-.dialog[data-phone] .footer {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
   padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
 }
 .dialog[data-phone] .close {
   inset-block-start: var(--edge-top);
   inset-inline-end: var(--edge-end);
+}
+/* A dialog keeps its presentation while open, so it can turn phone-sized. */
+.dialog[data-answer][data-phone][data-presentation="dialog"] {
+  inline-size: 100%;
+  max-inline-size: none;
+  border-inline: 0;
+  border-block-end: 0;
+  inset: auto 0 0;
+  margin: 0;
+  translate: none;
+  border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
+}
+/* The library draws a handle on a sheet only. */
+.dialog[data-answer][data-phone][data-presentation="dialog"]::before {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  width: var(--phone-sheet-grip-width);
+  height: var(--phone-sheet-grip-height);
+  margin-inline: auto;
+  border-radius: var(--sheet-handle-rounded);
+  background: var(--sheet-handle-background-color);
+}
+.dialog[data-answer]:not([data-phone])[data-presentation="dialog"] {
+  inline-size: min(var(--confirm-dialog-width), calc(100vw - var(--space-2xl)));
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) -
+      max(var(--space-xl), env(safe-area-inset-top))
+  );
+  gap: 0;
+  padding: var(--space-xs) 0 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .header,
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .body,
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .footer {
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .close {
+  display: none;
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .header {
+  padding-block: var(--space-md) var(--space-sm);
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .body {
+  flex: 0 1 auto;
+  min-block-size: 0;
+}
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .footer {
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 .fields {
   display: grid;

@@ -109,12 +109,26 @@ in when signed out). An expired or used link leaves the address out. Send a
 new link opens Sign up or Forgot password; an expired email change link opens
 Profile (through Sign in when signed out).
 
+Where the account store can inspect a recovery link without using it, both
+the Confirm page and Set a new password name the account ("For <email>.")
+above the button or password field, and link that description to the password
+field so screen readers announce it on focus. When the browser is signed in to
+another account, a second line adds "Confirming switches this browser to this
+account." on Confirm and "Saving switches this browser to this account." on Set
+a new password. A link that has ended, was used, or was replaced shows "This
+link has ended" before anything is typed, with a centered underlined "Back to
+sign in" link. If the account store cannot inspect the link without using it,
+the page names no account and behaves as before.
+
 Where the account store runs recovery, its link opens Set a new password
 itself. Opening it uses nothing: Save password checks both fields, then uses
 the link. A password the account store refuses empties both fields, and the
-same form takes another. A link that expired or was used says so on saving
-and adds “If a newer email from us arrived, use its link.” Until the password
-is saved, the link leaves nobody signed in.
+same form takes another. A link that expired or was used says so on saving,
+adds “If a newer email from us arrived, use its link.” and says the password
+wasn’t saved. When an earlier save’s outcome is unknown, the page reads only
+“We don’t know whether your password was saved.” and “This link works once. If
+a newer email arrived, use its link.” Until the password is saved, the link
+leaves nobody signed in.
 
 Your password is saved reads “Your other devices are signed out. Your
 connected tools still work.” An account with no username chooses it after
@@ -124,6 +138,14 @@ Stories in Storybook
 
 - Confirm the link
 - Confirm the link on a phone
+- Confirm the recovery link for an account
+- Confirm the recovery link for an account on a phone
+- Confirm the recovery link switching account
+- Confirm the recovery link switching account on a phone
+- Set a new password for an account
+- Set a new password for an account on a phone
+- Set a new password switching account
+- Set a new password switching account on a phone
 - Confirm an email change
 - Confirm the other address
 - Expired link

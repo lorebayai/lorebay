@@ -3,6 +3,8 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
+import type { ChangedFile } from "./changed-files";
+import type { EntryParts } from "../editor/entry-draft";
 
 export type ReviewEntryIntent = {
   kind: "edit-reversal";
@@ -61,6 +63,8 @@ export interface ReviewChange {
   context?: string;
   placement: string;
   effects: readonly string[];
+  attached?: readonly ChangedFile[];
+  removed?: readonly ChangedFile[];
   /** Other entries whose links stop working once this is approved. */
   breaks?: readonly { entry: string; links: number }[];
   similar?: readonly string[];
@@ -84,6 +88,13 @@ export interface ReviewChange {
   hash?: string;
   /** The entry as it stood when `hash` was taken. */
   base?: { name: string; body: string; summary: string };
+  /** Set when the reader may edit the proposed text and approve it. */
+  editable?: {
+    read: EntryParts;
+    inForce: EntryParts;
+  };
+  /** The text under `hash` is already the reader's own edit of the proposal. */
+  edited?: boolean;
   revisedAt?: string;
   rationale?: string;
   stepUp?: { href?: string };
@@ -209,6 +220,7 @@ export interface ReviewEdits {
 }
 
 export interface Decision extends ReviewEdits {
+  edited?: boolean;
   kind: "approved" | "declined";
   recordedBy?: { reviewer: ReviewContext["reviewer"]; at: string };
   reason?: string;
@@ -245,7 +257,10 @@ export interface ReviewOpening {
   confirmation?: boolean;
 }
 
-export function existingRule(change: ReviewChange, context: ReviewContext) {
+export function existingRule(
+  change: ReviewChange,
+  context: Pick<ReviewContext, "entries">,
+) {
   return context.entries.find(
     (entry) =>
       entry.id === change.entryId &&
@@ -418,6 +433,7 @@ export type DecisionStatusCode = "declined" | "editedAndApproved" | "approved";
 export function decisionStatusCode(decision: Decision): DecisionStatusCode {
   if (decision.kind === "declined") return "declined";
   if (
+    decision.edited ||
     decision.after !== undefined ||
     decision.name !== undefined ||
     decision.destinationPath
@@ -464,4 +480,24 @@ export function redoLine(
     declinable: declinable ? "yes" : "no",
     mayTakeBack: mayTakeBack ? "yes" : "no",
   });
+}
+
+/** A change longer than this is shown whole, so the band can't stand for the rest of it. */
+const wholeTextWords = 200;
+
+function changedWords(before: string, after: string) {
+  const words = (value: string) => value.split(/\s+/u).filter(Boolean);
+  const left = new Map<string, number>();
+  for (const word of words(before)) left.set(word, (left.get(word) ?? 0) + 1);
+  let added = 0;
+  for (const word of words(after)) {
+    const count = left.get(word);
+    if (count) left.set(word, count - 1);
+    else added += 1;
+  }
+  return [...left.values()].reduce((sum, count) => sum + count, added);
+}
+
+export function shownWhole(before: string, after: string) {
+  return changedWords(before, after) > wholeTextWords;
 }

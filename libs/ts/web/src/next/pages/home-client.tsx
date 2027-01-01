@@ -29,6 +29,7 @@ import {
   SaveRefused,
 } from "../../views/home/home-page/home-page-view";
 import type { HomeSecondaryData } from "../../views/home/home-page/secondary";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import {
   homeWidgetLimit,
   type HomeEdit,
@@ -62,6 +63,7 @@ import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
 import { useDecisionOutcomes } from "./request-held";
+import { buildTilePreview } from "./tile-preview-view";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
 
@@ -399,7 +401,27 @@ export function HomeClient({
   ) {
     setRefreshingRequest(undefined);
   }
-  const reads = joinHome(data, answers);
+  const latestResults = answers.results?.rows.map((row) => ({
+    ...row,
+    preview: buildTilePreview({
+      entry: row.tilePreview,
+      previewsReleased: answers.results?.previewsReleased ?? false,
+      kind: row.fileKindRaw,
+      name: row.fileName,
+      size: row.fileSize,
+      webBase,
+      namespaceId: namespace.id,
+      renderedPx: 220,
+      sizes: "220px",
+      legacyCover: {
+        kind:
+          row.fileKindRaw === "link"
+            ? ("link" as const)
+            : fileNameKind(row.fileName),
+      },
+    }),
+  }));
+  const reads = joinHome(data, { ...answers, results: latestResults });
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>

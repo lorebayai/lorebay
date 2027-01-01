@@ -1,10 +1,12 @@
+use std::fs;
 use std::io::Write;
+use std::process::Output;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -217,9 +219,151 @@ async fn knowledge_erase_returns_not_found_when_previewed_entry_is_replaced() {
     );
 }
 
+#[tokio::test]
+async fn knowledge_attach_sends_file_to_shown_version() {
+    let fake = FakeServer::start().await;
+    let entry_id = Uuid::now_v7();
+    let route = mount_entry_with_files(&fake, entry_id, json!([])).await;
+    Mock::given(method("POST"))
+        .and(path(format!("{route}/{entry_id}/attach")))
+        .and(body_partial_json(
+            json!({"name": "evidence.txt", "content": "aGVsbG8=", "version": 2}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": 3})))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+    let file = fake.home.directory.path().join("evidence.txt");
+    fs::write(&file, b"hello").unwrap();
+    let file = file.to_str().unwrap();
+
+    let output = fake
+        .run(&["knowledge", "attach", "Guide", file, "--space", "team"])
+        .await;
+
+    assert_success(&output);
+}
+
+#[tokio::test]
+async fn knowledge_show_prints_file_name_and_id() {
+    let fake = FakeServer::start().await;
+    let file_id = Uuid::now_v7();
+    let files = json!([{"id": file_id, "name": "evidence.txt"}]);
+    mount_entry_with_files(&fake, Uuid::now_v7(), files).await;
+
+    let output = fake
+        .run(&["knowledge", "show", "Guide", "--space", "team"])
+        .await;
+
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains(&format!("evidence.txt ({file_id})")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn file_show_prints_entry_file_is_attached_to() {
+    let fake = FakeServer::start().await;
+    let file_id = Uuid::now_v7().to_string();
+    let route = format!(
+        "/api{}",
+        api(&format!(
+            "/namespaces/{}/spaces/team/files/{file_id}",
+            fake.namespace_id
+        ))
+    );
+    let attached =
+        json!({"entry": {"key": "K-1", "path": "Guide"}, "attached_by": {"name": "Ada"}});
+    let body = json!({"id": file_id, "name": "evidence.txt", "attached_to": attached});
+    fake.mount_json("GET", &route, 200, body).await;
+
+    let output = fake
+        .run(&["file", "show", &file_id, "--space", "team"])
+        .await;
+
+    assert_success(&output);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Attached to: K-1 · Guide"), "{text}");
+}
+
+#[tokio::test]
+async fn knowledge_edit_removes_file_by_name() {
+    let fake = FakeServer::start().await;
+    let (removed, kept) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let files = json!([{"id": removed, "name": "evidence.txt"}, {"id": kept, "name": "notes.txt"}]);
+    mount_file_removal(&fake, files, &kept).await;
+
+    let output = remove_file(&fake, "evidence.txt").await;
+
+    assert_success(&output);
+}
+
+#[tokio::test]
+async fn knowledge_edit_removes_file_by_id_when_another_file_is_named_like_it() {
+    let fake = FakeServer::start().await;
+    let (removed, kept) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let files = json!([{"id": removed, "name": "evidence.txt"}, {"id": kept, "name": removed}]);
+    mount_file_removal(&fake, files, &kept).await;
+
+    let output = remove_file(&fake, &removed).await;
+
+    assert_success(&output);
+}
+
+#[tokio::test]
+async fn knowledge_edit_refuses_removal_of_file_entry_does_not_have() {
+    let fake = FakeServer::start().await;
+    mount_entry_with_files(&fake, Uuid::now_v7(), json!([])).await;
+
+    let output = remove_file(&fake, "evidence.txt").await;
+
+    assert_eq!(output.status.code(), Some(2));
+}
+
+async fn mount_entry_with_files(fake: &FakeServer, entry_id: Uuid, files: Value) -> String {
+    let route = format!(
+        "/api{}",
+        api(&format!(
+            "/namespaces/{}/spaces/team/knowledge",
+            fake.namespace_id
+        ))
+    );
+    let body = json!({"id": entry_id, "key": "K-1", "path": "Guide", "version": 2, "files": files});
+    fake.mount_json("GET", &format!("{route}/Guide"), 200, body)
+        .await;
+    route
+}
+
+/// Expects one edit that keeps only the file `kept`.
+async fn mount_file_removal(fake: &FakeServer, files: Value, kept: &str) {
+    let route = mount_entry_with_files(fake, Uuid::now_v7(), files).await;
+    Mock::given(method("PATCH"))
+        .and(path(format!("{route}/Guide")))
+        .and(body_json(json!({"version": 2, "files": [kept]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": 3})))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+}
+
+async fn remove_file(fake: &FakeServer, file: &str) -> Output {
+    let arguments = [
+        "knowledge",
+        "edit",
+        "Guide",
+        "--space",
+        "team",
+        "--version",
+        "2",
+        "--remove-file",
+        file,
+    ];
+    fake.run(&arguments).await
+}
+
 async fn mount_replaced_knowledge_erase(fake: &FakeServer, space: &str) -> String {
-    use wiremock::ResponseTemplate;
-    use wiremock::matchers::body_json;
     let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
     let space_id = Uuid::now_v7().to_string();
     let old_id = Uuid::now_v7().to_string();

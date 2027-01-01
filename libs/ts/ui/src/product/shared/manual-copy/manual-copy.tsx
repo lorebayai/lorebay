@@ -15,10 +15,18 @@ export type ManualCopyProps = Omit<
   value: string;
   /** Names the selectable block for assistive tech. */
   label: string;
+  /** Omits the leading failure phrase when the adjacent button already shows it. */
+  hideFailurePrefix?: boolean;
 };
 
 /** Says how to copy text that's already selected, where the page shows that text. */
-export function ManualCopyHint({ id }: { id?: string }) {
+export function ManualCopyHint({
+  id,
+  hideFailurePrefix = false,
+}: {
+  id?: string;
+  hideFailurePrefix?: boolean;
+}) {
   const t = useTranslations();
   const keys = useShortcutHint("mod+c");
   const keyLabel = t(
@@ -28,7 +36,7 @@ export function ManualCopyHint({ id }: { id?: string }) {
   );
   return (
     <p id={id} className={styles.hint}>
-      {t("ui.shared.manualCopy.couldntCopy")}{" "}
+      {!hideFailurePrefix && <>{t("ui.shared.manualCopy.couldntCopy")} </>}
       <span className={styles.keys}>
         {t.rich("ui.shared.manualCopy.pressKeys", {
           keys: keys.text,
@@ -46,6 +54,7 @@ export function ManualCopyHint({ id }: { id?: string }) {
 export function ManualCopy({
   value,
   label,
+  hideFailurePrefix,
   className,
   hidden,
   ...props
@@ -75,7 +84,7 @@ export function ManualCopy({
   if (hidden) return null;
   return (
     <div {...props} ref={root} className={cx(styles.manualCopy, className)}>
-      <ManualCopyHint id={hint} />
+      <ManualCopyHint id={hint} hideFailurePrefix={hideFailurePrefix} />
       <pre
         ref={block}
         className={styles.value}

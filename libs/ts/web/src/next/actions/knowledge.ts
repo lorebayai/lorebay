@@ -19,18 +19,22 @@ import {
   proposeKnowledge,
   readKnowledge,
   removeKnowledge,
+  reportKnowledgeUpload,
   restoreKnowledge,
   reviewDateKnowledge,
   upToDateKnowledge,
   writeKnowledge,
   type KnowledgeWriteResult,
 } from "../../api/knowledge";
+import type { Surface } from "../../api/discovery";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { entryFiles } from "../../server/knowledge";
 import {
   InvalidDuplicateError,
   resolveKnowledgeDecline,
@@ -38,6 +42,8 @@ import {
 import { requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
+import type { Entry } from "../../views/spaces/knowledge/library/model";
+import type { StagedStore } from "../pages/upload-part";
 import { answerAction } from "./answer-action";
 
 const positive = z.number().int().positive();
@@ -56,6 +62,13 @@ const proposalTarget = {
 };
 const entryVersionTarget = { ...entryTarget, version: positive };
 
+// A new file is its name and size, its bytes sent afterwards; a kept one is its ID.
+const newFile = z.strictObject({
+  name: z.string().min(1),
+  size: z.number().int().nonnegative(),
+});
+const files = z.array(z.union([z.uuidv7(), newFile]));
+
 const writeSchema = z.strictObject({
   ...scopeFields,
   reader,
@@ -63,6 +76,7 @@ const writeSchema = z.strictObject({
   name: z.string().optional(),
   summary: z.string(),
   content: z.string(),
+  files: z.array(newFile).optional(),
 });
 const editSchema = z
   .strictObject({
@@ -71,25 +85,40 @@ const editSchema = z
     name: z.string().nullable().optional(),
     summary: z.string().optional(),
     content: z.string().optional(),
+    files: files.optional(),
   })
   .refine(
-    ({ name, summary, content }) =>
-      name !== undefined || summary !== undefined || content !== undefined,
+    ({ name, summary, content, files }) =>
+      [name, summary, content, files].some((field) => field !== undefined),
     {
       error: "Change at least one field before saving.",
     },
   );
-const moveSchema = z.strictObject({
-  ...entryVersionTarget,
+const moveSchema = z
+  .strictObject({
+    ...entryVersionTarget,
+    reader,
+    to: z.string().min(1),
+    contributor: z.boolean(),
+    targetKey: z.string().min(1).optional(),
+    targetPath: z.string().min(1).optional(),
+    name: z.string().nullable().optional(),
+    summary: z.string().optional(),
+    content: z.string().optional(),
+    files: files.optional(),
+    editIdempotencyKey: z.uuidv7().optional(),
+  })
+  // A proposal can't move an entry and change its files at once.
+  .refine(({ contributor, files }) => !contributor || files === undefined);
+const reportFileSchema = z.strictObject({
+  ...scopeFields,
   reader,
-  to: z.string().min(1),
-  contributor: z.boolean(),
-  targetKey: z.string().min(1).optional(),
-  targetPath: z.string().min(1).optional(),
-  name: z.string().nullable().optional(),
-  summary: z.string().optional(),
-  content: z.string().optional(),
-  editIdempotencyKey: z.uuidv7().optional(),
+  /** Absent with the version for a new entry. */
+  entry: z.string().min(1).optional(),
+  version: positive.optional(),
+  file: z.uuidv7(),
+  store: z.uuidv7(),
+  sent: z.number().int().positive(),
 });
 const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
@@ -113,7 +142,13 @@ const eraseProposalSchema = z.strictObject({
   ...eraseBase,
   proposal: z.uuidv7(),
 });
-const approveSchema = z.strictObject(proposalTarget);
+const approveSchema = z
+  .strictObject({
+    ...proposalTarget,
+    reader: reader.optional(),
+    edit: approveKnowledge.input.shape.edit,
+  })
+  .refine((input) => !input.edit || Boolean(input.reader));
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
 const notMeTarget = z.discriminatedUnion("kind", [
@@ -176,10 +211,16 @@ export type KnowledgeConflict = {
     summary: string;
     body: string;
     rule: boolean;
+    attachments?: Entry["attachments"];
     /** Unset when no one is known to have written the latest version. */
     who?: string;
     date: string;
   };
+};
+export type LandedEntry = {
+  path: string;
+  version: number;
+  removed: readonly string[];
 };
 export type KnowledgeActionAnswer =
   | {
@@ -188,6 +229,8 @@ export type KnowledgeActionAnswer =
       path: string;
       version: number;
       removed: readonly string[];
+      /** The files the saved entry holds. */
+      attachments?: Entry["attachments"];
     }
   | {
       kind: "proposed";
@@ -197,21 +240,27 @@ export type KnowledgeActionAnswer =
     }
   | ({ kind: "conflict" } & KnowledgeConflict)
   | {
+      /** The write lands once the new file's bytes are sent and reported. */
+      kind: "upload";
+      store: StagedStore;
+      /** The folder move that already landed. */
+      landed?: LandedEntry;
+    }
+  | {
       kind: "removed";
       who?: string;
       date?: string;
     }
-  | {
+  | (LandedEntry & {
+      /** The move landed and the rest did not. */
       kind: "moved-partial";
-      path: string;
-      version: number;
-      removed: readonly string[];
       error?: string;
       errorKey?: WebMessageKey;
       conflict?: KnowledgeConflict;
-    };
+    });
+type SettledAnswer = Exclude<KnowledgeActionAnswer, { kind: "upload" }>;
 export type KnowledgeProposalOutcome =
-  | { kind: "done" }
+  | { kind: "done"; removed?: string[] }
   | {
       kind: "waiting";
       waitingOn: string;
@@ -220,7 +269,9 @@ export type KnowledgeProposalOutcome =
       messageKey?: WebMessageKey;
     };
 
-function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
+function summarizeWrite(
+  written: KnowledgeWriteResult,
+): Extract<KnowledgeActionAnswer, { kind: "proposed" | "entry" }> {
   if ("requests" in written) {
     return {
       kind: "proposed",
@@ -237,6 +288,35 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   };
 }
 
+async function summarizeSaved(
+  written: KnowledgeWriteResult,
+  scope: { namespace: string; space: string },
+): Promise<Extract<KnowledgeActionAnswer, { kind: "proposed" | "entry" }>> {
+  const answer = summarizeWrite(written);
+  if (answer.kind !== "entry" || "requests" in written) return answer;
+  return { ...answer, attachments: await savedFiles(written.files, scope) };
+}
+
+async function savedFiles(
+  files: Parameters<typeof entryFiles>[1],
+  scope: { namespace: string; space: string },
+) {
+  const [timeZone, locale] = await Promise.all([
+    readFrameTimeZone(),
+    getLocale(),
+  ]);
+  return entryFiles(locale, files, timeZone, scope);
+}
+
+/** Whether the change attaches a new file or reports the bytes of one. */
+function sendsFile(data: { files?: unknown; store?: unknown }) {
+  return (
+    data.store !== undefined ||
+    (Array.isArray(data.files) &&
+      data.files.some((file) => typeof file !== "string"))
+  );
+}
+
 async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   schema: Schema,
   input: z.input<Schema>,
@@ -247,7 +327,11 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   if (!checked.success) return { ok: false, code: "rejected" };
   let localKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
-    const { reader: sentBy, ...data } = checked.data as { reader?: string };
+    const { reader: sentBy, ...data } = checked.data as {
+      reader?: string;
+      files?: unknown;
+      store?: unknown;
+    };
     const viewer = await requireViewer(await requestAddress());
     if (sentBy !== undefined && sentBy !== viewer.userId) {
       localKey = "web.knowledge.refusal.viewerChanged";
@@ -258,7 +342,11 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
         "Your signed-in account changed. Reload the page to continue.",
       );
     }
-    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+    const released = await readReleasedSurfaces();
+    const needed: Surface[] = sendsFile(data)
+      ? ["space_pages", "web_uploads", "uploads"]
+      : ["space_pages"];
+    if (!needed.every((surface) => isReleased(surface, released))) {
       localKey = "web.knowledge.refusal.unavailable";
       throw new WebApiError(
         403,
@@ -327,6 +415,10 @@ async function readConflict(
       summary: latest.summary ?? "",
       body: latest.content ?? "",
       rule: latest.rule,
+      attachments: entryFiles(locale, latest.files, timeZone, {
+        namespace,
+        space,
+      }),
       who: putBack?.by.name ?? writer?.agent?.name ?? writer?.person.name,
       date: provenance
         ? formats(locale, timeZone).date(
@@ -358,6 +450,26 @@ async function readRemovedEntry(
   }
 }
 
+/** A proposal for a new entry, with the path the entry will take. */
+async function withProposedEntry<Result extends SettledAnswer>(
+  result: Result,
+  { namespace, space }: { namespace: string; space: string },
+) {
+  if (result.kind !== "proposed" || !result.requestKey) return result;
+  // A receipt can use the entry ID even when the proposal is approved before navigation.
+  const request = await call(getKnowledgeRequest, {
+    namespace,
+    space,
+    request: result.requestKey,
+  }).catch(() => undefined);
+  const target = request?.proposals.find(
+    ({ action }) => action === "create",
+  )?.target;
+  return target?.path
+    ? { ...result, entry: { id: target.id, path: target.path } }
+    : result;
+}
+
 export async function writeEntryAction(input: z.input<typeof writeSchema>) {
   return runWritableAction(
     writeSchema,
@@ -366,25 +478,46 @@ export async function writeEntryAction(input: z.input<typeof writeSchema>) {
       detail: "Lorebay couldn’t get the result of this change. Try again.",
       messageKey: "web.knowledge.refusal.write",
     },
-    async ({ idempotencyKey, ...body }): Promise<KnowledgeActionAnswer> => {
-      const result = summarizeWrite(
-        await call(writeKnowledge, body, { idempotencyKey }),
+    async ({
+      idempotencyKey,
+      files,
+      ...body
+    }): Promise<KnowledgeActionAnswer> => {
+      const written = await call(
+        writeKnowledge,
+        { ...body, files: sentFiles(files) },
+        { idempotencyKey },
       );
-      if (result.kind !== "proposed" || !result.requestKey) return result;
-      // A receipt can use the entry ID even when the proposal is approved before navigation.
-      const request = await call(getKnowledgeRequest, {
-        namespace: body.namespace,
-        space: body.space,
-        request: result.requestKey,
-      }).catch(() => undefined);
-      const target = request?.proposals.find(
-        ({ action }) => action === "create",
-      )?.target;
-      return target?.path
-        ? { ...result, entry: { id: target.id, path: target.path } }
-        : result;
+      return "stores" in written
+        ? stagedUpload(written)
+        : withProposedEntry(await summarizeSaved(written, body), body);
     },
   );
+}
+
+type EditAnswer = z.output<typeof editKnowledge.answer>;
+
+function sentFiles<Item extends z.output<typeof files>[number]>(
+  list: Item[] | undefined,
+) {
+  return list?.map((item) =>
+    typeof item === "string" || item.size > 0
+      ? item
+      : { name: item.name, content: "" as const, encoding: "utf-8" as const },
+  );
+}
+
+function stagedUpload(answer: Extract<EditAnswer, { stores: unknown }>) {
+  const [store] = answer.stores;
+  return {
+    kind: "upload" as const,
+    store: {
+      namespaceId: store.namespace_id,
+      spaceId: store.space_id,
+      fileId: store.file.id,
+      storeId: store.id,
+    },
+  };
 }
 
 export async function editEntryAction(input: z.input<typeof editSchema>) {
@@ -395,11 +528,20 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
       detail: "Lorebay couldn’t get the result of this change. Try again.",
       messageKey: "web.knowledge.refusal.write",
     },
-    async ({ idempotencyKey, ...body }): Promise<KnowledgeActionAnswer> => {
+    async ({
+      idempotencyKey,
+      files,
+      ...body
+    }): Promise<KnowledgeActionAnswer> => {
       try {
-        return summarizeWrite(
-          await call(editKnowledge, body, { idempotencyKey }),
+        const edited = await call(
+          editKnowledge,
+          { ...body, files: sentFiles(files) },
+          { idempotencyKey },
         );
+        return "stores" in edited
+          ? stagedUpload(edited)
+          : await summarizeSaved(edited, body);
       } catch (error) {
         if (isEntryUnavailable(error)) {
           const removed = await readRemovedEntry(
@@ -443,6 +585,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         name,
         summary,
         content,
+        files,
         idempotencyKey,
         editIdempotencyKey,
       } = data;
@@ -450,6 +593,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         ...(name !== undefined ? { name } : {}),
         ...(summary !== undefined ? { summary } : {}),
         ...(content !== undefined ? { content } : {}),
+        ...(files !== undefined ? { files: sentFiles(files) } : {}),
       };
       if (contributor) {
         try {
@@ -506,7 +650,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         );
       }
       if ("requests" in moved || Object.keys(edits).length === 0)
-        return summarizeWrite(moved);
+        return summarizeSaved(moved, { namespace, space });
       const movedVersion = positive.parse(moved.version);
       try {
         const edited = await call(
@@ -520,6 +664,12 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           },
           { idempotencyKey: editIdempotencyKey ?? idempotencyKey },
         );
+        const landed = {
+          path: moved.path,
+          version: movedVersion,
+          removed: moved.removed_text,
+        };
+        if ("stores" in edited) return { ...stagedUpload(edited), landed };
         if ("requests" in edited) return summarizeWrite(edited);
         return {
           kind: "entry",
@@ -527,6 +677,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           path: edited.path,
           version: edited.version ?? movedVersion,
           removed: [...moved.removed_text, ...edited.removed_text],
+          attachments: await savedFiles(edited.files, { namespace, space }),
         };
       } catch (error) {
         if (isEntryUnavailable(error)) {
@@ -561,11 +712,66 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           removed: moved.removed_text,
           error:
             serverDetail ??
-            "Lorebay moved the entry, then couldn’t save your text edits.",
+            "Lorebay moved the entry, then couldn’t save your other changes.",
           ...(serverDetail
             ? {}
-            : { errorKey: "web.knowledge.refusal.movedPartial" as const }),
+            : {
+                errorKey:
+                  files === undefined
+                    ? ("web.knowledge.refusal.movedPartial" as const)
+                    : ("web.knowledge.refusal.movedPartialChanges" as const),
+              }),
         };
+      }
+    },
+  );
+}
+
+export async function reportEntryFileAction(
+  input: z.input<typeof reportFileSchema>,
+) {
+  return runWritableAction(
+    reportFileSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.knowledge.refusal.write",
+    },
+    async ({
+      idempotencyKey,
+      entry,
+      version,
+      ...target
+    }): Promise<SettledAnswer> => {
+      try {
+        const result = await summarizeSaved(
+          await call(reportKnowledgeUpload, target, {
+            idempotencyKey,
+            timeoutMs: getConfig().api.uploadReportTimeoutMs,
+          }),
+          target,
+        );
+        return entry === undefined
+          ? await withProposedEntry(result, target)
+          : result;
+      } catch (error) {
+        if (entry === undefined || version === undefined) throw error;
+        if (isEntryUnavailable(error)) {
+          const removed = await readRemovedEntry(
+            target.namespace,
+            target.space,
+            entry,
+          );
+          if (removed) return removed;
+        }
+        if (!isVersionConflict(error)) throw error;
+        return readConflict(
+          target.namespace,
+          target.space,
+          entry,
+          version,
+          error,
+        );
       }
     },
   );
@@ -620,7 +826,10 @@ export async function approveProposalAction(
               ? {}
               : { messageKey: "web.knowledge.refusal.waiting" as const }),
           }
-        : { kind: "done" };
+        : {
+            kind: "done",
+            removed: answer.removed,
+          };
     },
   );
 }

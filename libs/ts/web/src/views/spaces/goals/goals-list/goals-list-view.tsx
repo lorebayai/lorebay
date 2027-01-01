@@ -111,6 +111,7 @@ export interface GoalsListViewProps extends SceneNavigation {
     | "initialKind"
     | "repeats"
     | "allowRepeating"
+    | "allowCheckKinds"
     | "showBudgetUnit"
     | "showSettings"
     | "pending"

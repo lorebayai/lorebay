@@ -214,9 +214,19 @@ fn install_panic_hook() {
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
+const HTTP_DURATION_INSTRUMENTS: &[&str] =
+    &["http.server.request.duration", "lorebay.web_proxy.duration"];
 // OpenTelemetry HTTP semantic conventions define duration buckets in seconds.
 const HTTP_DURATION_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+];
+const LONG_RUNNING_DURATION_INSTRUMENTS: &[&str] = &[
+    "lorebay.mcp.tool.duration",
+    "lorebay.live.outbox.drain.duration",
+];
+// Long-running operation buckets in seconds follow the MCP and outbox latency profile.
+const LONG_RUNNING_DURATION_BUCKETS: &[f64] = &[
+    0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
 ];
 
 // rmcp 3.12.1 logs full RPC payloads (including `?result` and `?message`) at trace/debug/info.
@@ -274,23 +284,36 @@ fn providers(
         .build();
     let meter_provider = SdkMeterProvider::builder()
         .with_view(http_duration_view)
+        .with_view(long_running_duration_view)
         .with_reader(reader)
         .with_resource(resource)
         .build();
     Ok((tracer_provider, meter_provider))
 }
 
-fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
-    if instrument.name() != "http.server.request.duration" {
+fn bucket_view(instrument: &Instrument, names: &[&str], buckets: &[f64]) -> Option<Stream> {
+    if !names.contains(&instrument.name()) {
         return None;
     }
     Stream::builder()
         .with_aggregation(Aggregation::ExplicitBucketHistogram {
-            boundaries: HTTP_DURATION_BUCKETS.to_vec(),
+            boundaries: buckets.to_vec(),
             record_min_max: true,
         })
         .build()
         .ok()
+}
+
+fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
+    bucket_view(instrument, HTTP_DURATION_INSTRUMENTS, HTTP_DURATION_BUCKETS)
+}
+
+fn long_running_duration_view(instrument: &Instrument) -> Option<Stream> {
+    bucket_view(
+        instrument,
+        LONG_RUNNING_DURATION_INSTRUMENTS,
+        LONG_RUNNING_DURATION_BUCKETS,
+    )
 }
 
 fn signal_endpoint(base: &Url, signal_path: &str) -> String {

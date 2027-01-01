@@ -34,6 +34,8 @@ const initial = (extraProblem?: string) => ({
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
   recoveryMode: "hosted" as "hosted" | "run",
+  linkUsed: false,
+  usedRecoveryCodes: [] as string[],
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
@@ -48,6 +50,7 @@ async function answerSignIn(
   response: ServerResponse,
   login: string,
   password: string | undefined,
+  linkUsed: boolean,
 ): Promise<void> {
   const body = (await readBody(request)) as {
     method?: string;
@@ -56,6 +59,11 @@ async function answerSignIn(
     recovery_expires_at?: string;
   };
   const recovery = body.method === "hosted";
+  if (recovery && linkUsed) {
+    response.writeHead(401, { "Content-Type": "application/problem+json" });
+    response.end(JSON.stringify({ code: "sign_in.failed" }));
+    return;
+  }
   const wrong =
     body.login !== login ||
     (password !== undefined && body.password !== password);
@@ -206,18 +214,38 @@ export async function startBackend(
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: state.refusal }));
     }
-    if (path === "/v1/me/profile" && request.method === "GET")
+    if (path === "/v1/me/profile" && request.method === "GET") {
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
+      const payload = token?.split(".")[1];
+      let sub = "viewer";
+      if (payload) {
+        try {
+          const decoded = JSON.parse(
+            Buffer.from(payload, "base64url").toString("utf8"),
+          ) as { sub?: unknown };
+          if (typeof decoded.sub === "string") sub = decoded.sub;
+        } catch {
+          sub = "viewer";
+        }
+      }
+      const profileEmail =
+        sub === "another"
+          ? "jordan@rowanfield.example"
+          : sub === "long"
+            ? "aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example"
+            : "elena@rowanfield.example";
       return json({
-        id: "viewer",
+        id: sub,
         name: "Elena Ortiz",
         username: "elena",
         username_confirmed: state.usernameConfirmed,
-        email: "elena@rowanfield.example",
+        email: profileEmail,
         email_change: null,
         time_zone: "Europe/Lisbon",
         photo: null,
         updated_at: "2026-12-16T00:00:00Z",
       });
+    }
     if (path === "/v1/me/sessions/refresh") {
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: "session.ended" }));
@@ -235,7 +263,13 @@ export async function startBackend(
         ...(request.method === "PATCH" ? { outcome: "done" } : {}),
       });
     if (path === "/v1/me/sessions" && request.method === "POST") {
-      void answerSignIn(request, response, login, state.password);
+      void answerSignIn(
+        request,
+        response,
+        login,
+        state.password,
+        state.linkUsed,
+      );
       return;
     }
     if (path === "/v1/me/sessions")
@@ -286,14 +320,16 @@ export async function startBackend(
                 code: "password.unchanged",
                 detail: "Choose a password you don't use here already.",
               }
-            : next === "held-at-second-step"
-              ? { status: 403, code: "session.second_step_required" }
-              : next === "answer-lost" && !repeated
-                ? // The lost save went through, so a new key finds the proof spent.
-                  lost
-                  ? { status: 403, code: "session.fresh_sign_in_required" }
-                  : { status: 500, code: "server.internal" }
-                : undefined;
+            : next === "ended-at-save"
+              ? { status: 401, code: "session.ended" }
+              : next === "held-at-second-step"
+                ? { status: 403, code: "session.second_step_required" }
+                : next === "answer-lost" && !repeated
+                  ? // The lost save went through, so a new key finds the proof spent.
+                    lost
+                    ? { status: 403, code: "session.fresh_sign_in_required" }
+                    : { status: 500, code: "server.internal" }
+                  : undefined;
         if (!refusal) {
           state.password = next;
           return json({
@@ -308,15 +344,33 @@ export async function startBackend(
       });
       return;
     }
+    if (path === "/v1/fixture/recovery-state" && request.method === "GET") {
+      const code =
+        new URL(request.url ?? "/", "http://localhost").searchParams.get(
+          "code",
+        ) ?? "";
+      return json({ used: state.usedRecoveryCodes.includes(code) });
+    }
     if (path === "/v1/fixture/account") {
       void readBody(request).then((call) => {
         calls.push(call);
         // The account store keeps the password a confirmed sign-up chose.
         const { form } = call as {
-          form?: { step?: string; password?: string };
+          form?: {
+            step?: string;
+            kind?: string;
+            code?: string;
+            password?: string;
+          };
         };
         if (form?.step === "confirm_link" && form.password)
           state.password = form.password;
+        if (
+          form?.step === "confirm_link" &&
+          form.kind === "recovery" &&
+          form.code
+        )
+          state.usedRecoveryCodes.push(form.code);
         json({});
       });
       return;

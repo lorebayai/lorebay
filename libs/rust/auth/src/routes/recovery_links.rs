@@ -1,22 +1,24 @@
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_database::DatabaseTimeout;
+use chrono::{DateTime, Utc};
+use lorebay_database::{DatabaseTimeout, begin_read};
 use lorebay_http::{ClientIp, OutcomeResponse, check_idempotency_headers, feature_unsupported};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep_until, timeout_at};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::bot_check::verify_bot_check;
 use crate::database_accounts::recovery_window;
+use crate::domain::account_link::read_recovery_in;
 use crate::domain::recovery_proof::recovery_flow;
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, read_json};
+use crate::problem::{AuthProblem, empty_field_message, field_problem, read_json};
 use crate::rate_limit::{RECOVERY_PREFIX, RateLimitError, check_rate_limit};
 use crate::{AuthState, FlowMode, messages, normalized_address};
 
@@ -28,6 +30,72 @@ pub(crate) struct RecoveryLinkRequest {
     #[builder(default = None)]
     #[schema(value_type = Option<String>)]
     bot_check: Option<Secret<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecoveryLinkStateRequest {
+    #[schema(value_type = String)]
+    code: Secret<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub(crate) enum RecoveryLinkStateResponse {
+    Ended,
+    Live { email: String, account_id: String },
+}
+
+#[utoipa::path(
+    post, path = "/v1/me/recovery-links/state", operation_id = "read_recovery_link_state", security(()),
+    request_body = RecoveryLinkStateRequest,
+    responses(
+        (status = 200, description = "Whether the recovery link can still be used, without consuming it.", body = RecoveryLinkStateResponse, headers(("Cache-Control" = String, description = "no-store"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    ), extensions(("x-internal" = json!(true))),
+)]
+pub(crate) async fn state(
+    State(state): State<AuthState>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    if !state
+        .library
+        .settings()
+        .released
+        .contains(Surface("recovery"))
+        || recovery_flow(&state) != Some(FlowMode::Run)
+    {
+        return Err(feature_unsupported("recovery").into());
+    }
+    let request: RecoveryLinkStateRequest = read_json(request, &state).await?;
+    if request.code.expose().trim().is_empty() {
+        return Err(field_problem("code", "required", empty_field_message()).into());
+    }
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let tx = begin_read(state.database.connection())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let link = read_recovery_in(&tx, &state.identity.hash_key, &request.code, now).await;
+    if link.is_err() {
+        let _ = tx.rollback().await;
+    } else {
+        tx.rollback().await.map_err(anyhow::Error::from)?;
+    }
+    let response = match link? {
+        Some(live) => RecoveryLinkStateResponse::Live {
+            email: live.email,
+            account_id: live.account_id.to_string(),
+        },
+        None => RecoveryLinkStateResponse::Ended,
+    };
+    Ok((no_store_headers(), Json(response)).into_response())
 }
 
 #[utoipa::path(

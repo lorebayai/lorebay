@@ -13,7 +13,13 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { TextEnd } from "@lorebay/ui/read-first";
-import { ArrowRight, FileText, History, TriangleAlert } from "lucide-react";
+import {
+  ArrowRight,
+  FileText,
+  History,
+  Paperclip,
+  TriangleAlert,
+} from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import {
@@ -31,6 +37,7 @@ import {
   previewApprovals,
   reviewAfter,
   reviewChangeKey,
+  shownWhole,
   summaryRevision,
   type Decisions,
   type ReviewContext,
@@ -38,27 +45,12 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
+import { FileChange } from "./changed-files";
 import type { ruleImpact } from "./rule-confirmation";
 import { coverColors } from "@lorebay/ui/cover";
 import css from "./focused-review.module.css";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
-
-/** A change longer than this is shown whole, so the band can't stand for the rest of it. */
-const wholeTextWords = 200;
-
-function changedWords(before: string, after: string) {
-  const words = (value: string) => value.split(/\s+/u).filter(Boolean);
-  const left = new Map<string, number>();
-  for (const word of words(before)) left.set(word, (left.get(word) ?? 0) + 1);
-  let added = 0;
-  for (const word of words(after)) {
-    const count = left.get(word);
-    if (count) left.set(word, count - 1);
-    else added += 1;
-  }
-  return [...left.values()].reduce((sum, count) => sum + count, added);
-}
 
 interface EvidenceProps {
   context: ReviewContext;
@@ -111,7 +103,7 @@ function ChangeText({
       />
     ) : null;
   }
-  const whole = rule || changedWords(change.before, after) > wholeTextWords;
+  const whole = rule || shownWhole(change.before, after);
   return (
     <DiffView
       path=""
@@ -320,6 +312,20 @@ export function ChangeEffects({
         )
       : undefined;
 
+  const files = (
+    [
+      ["attaches", change.attached ?? []],
+      ["removes", change.removed ?? []],
+    ] as const
+  ).flatMap(([kind, list]) =>
+    list.map((file) => (
+      <li key={file.id} className={css.effect} dir="auto">
+        <Paperclip aria-hidden="true" />
+        <FileChange navigation={context.navigation} change={kind} file={file} />
+      </li>
+    )),
+  );
+
   const rest = [
     part !== "sight" && pending && rule && !change.withdrawn && (
       <Effect key="rule" icon={arrow}>
@@ -398,8 +404,11 @@ export function ChangeEffects({
   ].filter(Boolean);
   const warned = part === "behind" ? [] : [...breaks, ...named];
 
-  return warned.length + rest.length ? (
+  const shownFiles = part === "behind" ? [] : files;
+
+  return warned.length + shownFiles.length + rest.length ? (
     <ul className={css.effects}>
+      {shownFiles}
       {part !== "behind" && breaks}
       {rest}
       {part !== "behind" && named}

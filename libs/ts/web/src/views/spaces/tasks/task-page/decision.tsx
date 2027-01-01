@@ -254,6 +254,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           text={prompt.text}
           label={prompt.button}
           copiedLabel={t("web.tasks.taskPage.copied")}
+          persistFailure
           failureAnnouncement=""
           onResult={(result) => {
             setManual(result === "failed" ? prompt.text : undefined);
@@ -283,6 +284,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           hidden={!shown}
           label={t("web.tasks.taskPage.taskPromptCopyFallback")}
           value={prompt.text}
+          hideFailurePrefix
         />
       ) : (
         shown && <p className={css.prompt}>{prompt.text}</p>

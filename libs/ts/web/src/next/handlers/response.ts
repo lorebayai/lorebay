@@ -1,5 +1,9 @@
-import { AccountStoreUnreachable } from "../../server/session";
+import { headers } from "next/headers";
+
 import { WebApiError } from "../../server/caller";
+import { logServer } from "../../server/log";
+import { currentRequest } from "../../server/request-scope";
+import { AccountStoreUnreachable } from "../../server/session";
 
 export const privateHeaders = { "Cache-Control": "private, no-store" };
 
@@ -16,14 +20,37 @@ export function busyResponse(error: unknown): Response | undefined {
   return new Response(null, { status: error.status, headers });
 }
 
-export function readFailure(
+async function requestId(): Promise<string | undefined> {
+  const scoped = currentRequest()?.headers.get("x-request-id");
+  if (scoped) return scoped;
+  try {
+    return (await headers()).get("x-request-id") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function readFailure(
   error: unknown,
   validationFields?: readonly string[],
-): Response {
-  if (error instanceof AccountStoreUnreachable) return emptyResponse(503);
+): Promise<Response> {
+  if (error instanceof AccountStoreUnreachable) {
+    logServer("error", {
+      message: "account store unreachable",
+      http_request_id: await requestId(),
+      status: 503,
+      cause: error,
+    });
+    return emptyResponse(503);
+  }
   if (!(error instanceof WebApiError)) {
     // The browser gets a bare 500, so this is the only record of why.
-    console.error("500:", error);
+    logServer("error", {
+      message: "unexpected server failure",
+      http_request_id: await requestId(),
+      status: 500,
+      cause: error,
+    });
     return emptyResponse(500);
   }
 
@@ -36,10 +63,23 @@ export function readFailure(
     if (field)
       return Response.json({ field }, { status: 422, headers: privateHeaders });
   }
-  if (error.kind === "unreachable") return emptyResponse(503);
+  if (error.kind === "unreachable") {
+    logServer("error", {
+      message: "web api unreachable",
+      http_request_id: await requestId(),
+      status: 503,
+      code: error.code,
+      cause: error.cause ?? error,
+    });
+    return emptyResponse(503);
+  }
   // The browser gets a bare 502, so this is the only record of why.
-  console.warn(
-    `502: the Web API answered ${String(error.status)} ${error.code}`,
-  );
+  logServer("warn", {
+    message: `Web API answered ${String(error.status)}`,
+    http_request_id: await requestId(),
+    status: 502,
+    code: error.code,
+    cause: error.cause,
+  });
   return emptyResponse(502);
 }

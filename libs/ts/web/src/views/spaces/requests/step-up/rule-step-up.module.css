@@ -90,6 +90,11 @@
   gap: var(--space-sm);
 }
 
+.editLinkRow {
+  display: flex;
+  justify-content: center;
+}
+
 .refusalBody {
   display: grid;
   gap: var(--space-2xs);

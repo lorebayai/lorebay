@@ -1,12 +1,8 @@
 .cover {
   --tray: var(--color-surface-tray);
-  --paper: var(--color-surface-raised);
-  --drawing: color-mix(
-    in oklab,
-    var(--color-on-surface-muted) 32%,
-    var(--paper)
-  );
-  --edge: var(--color-outline);
+  --paper: var(--color-paper);
+  --drawing: color-mix(in oklab, var(--color-on-paper-muted) 32%, var(--paper));
+  --edge: var(--color-paper-outline);
   --blue: var(--color-primary);
   --wash: var(--color-primary-subtle);
 
@@ -42,7 +38,7 @@
   max-inline-size: 188px;
   block-size: 110%;
   padding: 9px 7px;
-  color: var(--color-on-surface);
+  color: var(--color-on-paper);
   background: var(--paper);
   border: 1px solid var(--edge);
   border-radius: 2px 2px 0 0;
@@ -83,7 +79,7 @@
   padding: var(--space-2xs);
   border-radius: var(--radius-xs);
   background: var(--paper);
-  color: var(--color-on-surface);
+  color: var(--color-on-paper);
   font: var(--type-label-sm);
   font-size: min(0.8125rem, 7cqi);
   line-height: 1.2;
@@ -112,7 +108,7 @@
   display: grid;
   gap: var(--space-3xs);
   min-inline-size: 0;
-  color: var(--color-on-surface);
+  color: var(--color-on-paper);
   font: var(--type-label-sm);
   font-size: min(0.8125rem, 7cqi);
   line-height: 1.2;
@@ -175,7 +171,7 @@
   max-inline-size: 290px;
   min-block-size: 31px;
   padding: 6px;
-  color: var(--color-on-surface);
+  color: var(--color-on-paper);
   background: var(--paper);
   border: 1px solid var(--edge);
   border-radius: 4px;

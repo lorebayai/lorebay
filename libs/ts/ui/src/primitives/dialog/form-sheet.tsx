@@ -122,6 +122,7 @@ export function FormSheet({
   className,
   titleClassName,
   closeClassName,
+  hideClose,
   style,
   children,
   onClose,
@@ -131,6 +132,7 @@ export function FormSheet({
   className?: string;
   titleClassName?: string;
   closeClassName?: string;
+  hideClose?: boolean;
   style?: CSSProperties;
   children: ReactNode;
   onClose?: () => void;
@@ -146,7 +148,9 @@ export function FormSheet({
         <PointerSheetTitle className={titleClassName}>
           {title}
         </PointerSheetTitle>
-        <PointerSheetClose className={closeClassName} disabled={!onClose} />
+        {!hideClose && (
+          <PointerSheetClose className={closeClassName} disabled={!onClose} />
+        )}
         {description && (
           <DrawerDescription className={styles.description}>
             {description}

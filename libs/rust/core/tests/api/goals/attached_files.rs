@@ -2,18 +2,18 @@ use crate::helpers;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileError, AgentFileName, AttachFindingInput, AttachedFindingFile, Caller,
-    CompletedUpload, FileAt, FileDetailBody, FileStreams, FindingFileCheck, GoalChanges,
-    GoalCheckChange, GoalVerdict, LibraryState, NewFinding, PursuitTarget, SpaceRole, StorePart,
-    StoreReport, change_goal, complete_upload, get_goal, prepare_agent_file_report,
-    put_agent_file_part, read_agent_file_content, read_space_file_detail, remove_file,
-    space_storage_in, start_finding_file, tenant_storage_in,
+    CompletedUpload, FileAt, FileDetailBody, FileGroupHeading, FileStreams, FindingFileCheck,
+    GoalChanges, GoalCheckChange, GoalVerdict, LibraryState, NewFinding, PursuitTarget,
+    SpaceFileFilters, SpaceRole, StorePart, StoreReport, change_goal, complete_upload, get_goal,
+    list_space_files, prepare_agent_file_report, put_agent_file_part, read_agent_file_content,
+    read_space_file_detail, remove_file, space_storage_in, start_finding_file, tenant_storage_in,
 };
 
 use super::findings::{pass_fail, start, team};
 use super::pursuit::assert_refused;
 use super::{Fixture, SPACE, databases, member};
 use crate::agent_file_stores::support::blob_streams;
-use crate::helpers::{TestCallerResolver, org_member, wait_for_events};
+use crate::helpers::{TestCallerResolver, org_member, page, wait_for_events};
 use sea_orm::TransactionTrait;
 
 async fn storage_totals(
@@ -214,6 +214,47 @@ async fn check_file_attach_sets_attached_to_and_numbers_after_removal() {
             )
             .await;
             assert_eq!(evidence_file(&second_finding).name, "sign-off-2.txt");
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn list_space_files_groups_check_file_under_its_check() {
+    databases(async |f| {
+        let t = team(f).await;
+        let dana = signed_in(&t.dana);
+        start(f, &t, vec![pass_fail("Sign-off attached")]).await;
+        with_streams(f, async |streams| {
+            let file = ("C-1", "sign-off.txt", b"hello".to_vec());
+            attach_and_commit(&t.state, streams, &dana, file, 1).await;
+            let filters = SpaceFileFilters::default();
+            let listed = list_space_files(&t.state, &t.ana, SPACE, page(), filters)
+                .await
+                .unwrap();
+            let FileGroupHeading::Check { check, .. } = &listed.items[0].heading else {
+                panic!("expected a check's group");
+            };
+            assert_eq!(check.key, "C-1");
+            assert_eq!(listed.items[0].files[0].name, "sign-off.txt");
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_space_file_detail_follows_check_address() {
+    databases(async |f| {
+        let t = team(f).await;
+        let dana = signed_in(&t.dana);
+        start(f, &t, vec![pass_fail("Sign-off attached")]).await;
+        with_streams(f, async |streams| {
+            let file = ("C-1", "sign-off.txt", b"hello".to_vec());
+            attach_and_commit(&t.state, streams, &dana, file, 1).await;
+            let address = "goals/G-1/checks/C-1/files/sign-off.txt";
+            assert_attached_to_check(&t.state, &t.ana, address).await;
         })
         .await;
     })

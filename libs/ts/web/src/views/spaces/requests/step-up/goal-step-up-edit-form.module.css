@@ -1,0 +1,87 @@
+.form {
+  --field-row-gap: var(--space-2xs);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.sectionBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding-block-start: var(--space-xs);
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}
+
+.heading {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  align-items: start;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.fieldStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.fieldStack button[data-slot="select-trigger"] {
+  inline-size: 100%;
+  max-inline-size: none;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.itemRemoved {
+  opacity: 0.72;
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+}
+
+.itemKey {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.form input,
+.form textarea,
+.form button[data-slot="select-trigger"] {
+  font: var(--type-body-lg);
+}
+
+@container (width <= 640px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

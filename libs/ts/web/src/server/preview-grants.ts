@@ -6,7 +6,8 @@ import {
   getFilePreview,
   issuePreviewGrants,
   type FilePreview,
-  type PreviewGrant,
+  type TilePreviewEntry,
+  type TilePreviewMap,
 } from "../api/previews";
 import { isReleased } from "../capabilities";
 import { MAX_LIST_PAGE } from "../web-settings";
@@ -21,13 +22,18 @@ export type PreviewTarget = {
   versionId: string;
 };
 
-type GrantResult = { kind: "grant"; grant: PreviewGrant };
-type PurposeFallback = { kind: "purpose_not_offered"; preview: FilePreview };
-type PreviewUnavailable = { kind: "missing" } | { kind: "fault" };
-type TilePreview = GrantResult | PurposeFallback | PreviewUnavailable;
+type GrantResult = Extract<TilePreviewEntry, { kind: "grant" }>;
+type PurposeFallback = Extract<
+  TilePreviewEntry,
+  { kind: "purpose_not_offered" }
+>;
+type PreviewUnavailable = Extract<
+  TilePreviewEntry,
+  { kind: "missing" | "fault" }
+>;
 type TilePreviews = {
   ok: boolean;
-  previews: ReadonlyMap<string, TilePreview>;
+  previews: ReadonlyMap<string, TilePreviewEntry>;
 };
 type PreviewRead = { kind: "read"; preview: FilePreview } | PreviewUnavailable;
 type SinglePreview =
@@ -94,7 +100,7 @@ export async function loadTilePreviews({
   namespaceId: string;
   items: readonly PreviewTarget[];
 }): Promise<TilePreviews> {
-  const previews = new Map<string, TilePreview>();
+  const previews = new Map<string, TilePreviewEntry>();
   if (!items.length || !isReleased("previews", await readReleasedSurfaces()))
     return { ok: true, previews };
   const unique = [
@@ -165,5 +171,25 @@ export async function loadSinglePreview({
         ? "purpose_not_offered"
         : "fault",
     preview: read.preview,
+  };
+}
+
+/** Issues tile previews and explicitly reports whether previews are released, even for empty lists. */
+export async function loadTilePreviewMap({
+  namespaceId,
+  items,
+}: {
+  namespaceId: string;
+  items: readonly PreviewTarget[];
+}): Promise<TilePreviewMap> {
+  const previewsReleased = isReleased("previews", await readReleasedSurfaces());
+  if (!previewsReleased) {
+    return { previewsReleased: false, ok: true, entries: {} };
+  }
+  const { ok, previews } = await loadTilePreviews({ namespaceId, items });
+  return {
+    previewsReleased: true,
+    ok,
+    entries: Object.fromEntries(previews),
   };
 }

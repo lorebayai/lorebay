@@ -514,7 +514,28 @@ export function overviewResults(
         name: file.title,
         kind: file.technicalKind ?? file.kind,
         facts: copy.facts ?? copy.size,
-        preview: fileVersionPreview(file, copy),
+        preview:
+          file.filename === "crew-faq.md"
+            ? {
+                kind: "md",
+                head: "Crew FAQ",
+                lines: [
+                  "Does Crew include phone support?",
+                  "Plans with 25 users stay on Crew; 26 or more move to Fleet.",
+                  "Replies go out from support@rowanfield.example.",
+                ],
+              }
+            : file.task === "T-75"
+              ? {
+                  kind: "md",
+                  head: "Crew launch links",
+                  lines: [
+                    "Press page — rowanfield.example/crew",
+                    "Launch workbook — launch plan and schedule",
+                    "Status check: all links verified.",
+                  ],
+                }
+              : fileVersionPreview(file, copy),
       },
       review,
       waitsOnId: waiting?.assigned,

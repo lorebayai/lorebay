@@ -957,33 +957,60 @@ export const ThrowingEditRetry: Story = {
   },
 };
 
-export const StorageByGoal: Story = {
-  ...story("lead", false, "Storage split by goal"),
-  render: () => (
+function StorageLayoutStory() {
+  const [editing, setEditing] = useState(false);
+  const layout = {
+    ...homeData.layout,
+    items: [
+      { ...widget("storage", "L"), subjectSpaceId: "crew", scope: ["crew"] },
+    ],
+  };
+  return (
     <HomePageView
       {...homeProps()}
       canSeeStorage
-      layout={{
-        ...homeData.layout,
-        items: [
-          {
-            ...widget("storage", "L"),
-            subjectSpaceId: "crew",
-            scope: ["crew"],
-          },
-        ],
-      }}
+      canEdit
+      layout={layout}
       queue={{ requests: [] }}
+      onStartEdit={() => {
+        setEditing(true);
+      }}
+      edit={
+        editing
+          ? {
+              layout,
+              panel: null,
+              onCancel: () => {
+                setEditing(false);
+              },
+              onItemsChange: () => false,
+              onSave: () => false,
+              onReset: () => undefined,
+              onPanelChange: () => undefined,
+              onAdd: () => false,
+            }
+          : undefined
+      }
     />
-  ),
+  );
+}
+
+export const StorageByGoal: Story = {
+  ...story("lead", false, "Storage split by goal"),
+  render: () => <StorageLayoutStory />,
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "Edit layout" }));
+    const editor = within(
+      await page.findByRole("dialog", { name: "Edit layout" }),
+    );
     await userEvent.click(
-      canvas.getByRole("button", { name: "Storage options" }),
+      await editor.findByRole("button", { name: /Storage.*options/u }),
     );
     await userEvent.click(
       await page.findByRole("menuitemradio", { name: "Split by goal" }),
     );
+    await userEvent.keyboard("{Escape}");
     const goal = requiredFixture(
       homeData.goals.find(({ key }) => key === "G-1"),
       "Crew launch goal",

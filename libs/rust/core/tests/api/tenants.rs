@@ -34,9 +34,9 @@ use lorebay_core::{
     create_space_as_owner, create_tenant, default_entitlements, delete_space, delete_tenant,
     get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
     list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    pursue_goal, read_namespace, read_notifications_in, read_role, read_space, release_tenant_slug,
-    remove_person, resolve_space, restore_space, set_goal, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    private_space_ids_in, pursue_goal, read_namespace, read_notifications_in, read_role,
+    read_space, release_tenant_slug, remove_person, resolve_space, restore_space, set_goal,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -521,6 +521,38 @@ async fn active_open_space_ids_keep_held_spaces_in_input_order() {
             active_open_space_ids(&tx, uid(&owner.tenant_id), &ids).await?,
             [uid(&held), uid(&open)]
         );
+        tx.commit().await?;
+        Ok(())
+    }
+    with_postgres(async |fixture| scenario(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn private_space_ids_in_match_count_and_sort_by_id() {
+    async fn scenario(fixture: &Fixture) -> anyhow::Result<()> {
+        let (state, owner) = (&fixture.state, &fixture.person);
+        let other = other_tenant(fixture).await;
+        let create = async |c: &Caller, name: &str, v| -> anyhow::Result<Uuid> {
+            let input = NewSpace::new(name.to_owned(), None)?.with_visibility(v);
+            Ok(uid(&create_space_as_owner(state, c, input).await?.id))
+        };
+        create(owner, "Open", SpaceVisibility::Open).await?;
+        let active = create(owner, "Private", SpaceVisibility::Private).await?;
+        let archived = create(owner, "Archived", SpaceVisibility::Private).await?;
+        let deleted = create(owner, "Deleted", SpaceVisibility::Private).await?;
+        create(&other, "Other", SpaceVisibility::Private).await?;
+        super::helpers::archive_space_confirmed(state, owner, &archived.to_string()).await?;
+        super::helpers::archive_space_confirmed(state, owner, &deleted.to_string()).await?;
+        delete_space(state, owner, &deleted.to_string(), true, Some("Deleted")).await?;
+        let mut expected = vec![active, archived];
+        expected.sort();
+        let tx = fixture.database.begin().await?;
+        let tenant = uid(&owner.tenant_id);
+        let ids = private_space_ids_in(&tx, tenant).await?;
+        let count = count_private_spaces(&tx, tenant).await?;
+        assert_eq!(ids, expected);
+        assert_eq!(ids.len(), usize::try_from(count)?);
         tx.commit().await?;
         Ok(())
     }

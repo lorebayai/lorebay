@@ -1,0 +1,67 @@
+{
+  "title": "Request card",
+  "loading": "Loading request",
+  "unreachable": "Can’t reach the server.",
+  "unreachableNamed": "Can’t reach {product}.",
+  "kindProposal": "Proposal",
+  "kindOffer": "Offer",
+  "offerWaiting": "Waiting on recipient",
+  "offerOpen": "Open in Lorebay",
+  "offerAnswered": "Answered",
+  "offerWithdrawn": "Withdrawn",
+  "actionRowCreate": "New entry",
+  "actionRowDelete": "Removal",
+  "actionSummaryCreate": "Create {entry}",
+  "actionSummaryChange": "Change {entry}",
+  "actionSummaryDelete": "Remove {entry}",
+  "moreEntries": {
+    "one": "and {count} more",
+    "other": "and {count} more"
+  },
+  "knowledgeChanges": {
+    "one": "{count} Knowledge change",
+    "other": "{count} Knowledge changes"
+  },
+  "changes": {
+    "one": "{count} change",
+    "other": "{count} changes"
+  },
+  "waitUnderMinute": "<1 min",
+  "waitMinutes": {
+    "one": "{count} min",
+    "other": "{count} min"
+  },
+  "waitHours": {
+    "one": "{count} h",
+    "other": "{count} h"
+  },
+  "waitDays": {
+    "one": "{count} d",
+    "other": "{count} d"
+  },
+  "outcomeDecided": "Decided",
+  "outcomeApproved": "Approved",
+  "outcomeDeclined": "Declined",
+  "outcomeApprovedBy": "{name} approved",
+  "outcomeDeclinedBy": "{name} declined",
+  "outcomeApprovedCount": {
+    "one": "{count} approved",
+    "other": "{count} approved"
+  },
+  "outcomeDeclinedCount": {
+    "one": "{count} declined",
+    "other": "{count} declined"
+  },
+  "outcomeApprovedByCount": {
+    "one": "{name} approved {count}",
+    "other": "{name} approved {count}"
+  },
+  "outcomeDeclinedByCount": {
+    "one": "{name} declined {count}",
+    "other": "{name} declined {count}"
+  },
+  "outcomeWithdrawnCount": {
+    "one": "{count} withdrawn",
+    "other": "{count} withdrawn"
+  }
+}

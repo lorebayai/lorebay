@@ -23,11 +23,14 @@ function OfferCopy({ text, label }: { text: string; label: string }) {
       <CopyButton
         text={text}
         label={label}
+        persistFailure
         onResult={(result) => {
           setManual((previous) => (result === "copied" ? 0 : previous + 1));
         }}
       />
-      {manual > 0 && <ManualCopy key={manual} value={text} label={label} />}
+      {manual > 0 && (
+        <ManualCopy key={manual} value={text} label={label} hideFailurePrefix />
+      )}
     </>
   );
 }

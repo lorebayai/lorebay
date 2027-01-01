@@ -18,7 +18,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, X } from "lucide-react";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -42,15 +42,20 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
+import { EntryAttachments, type EntryAttachment } from "@lorebay/ui/reading";
 import {
   useId,
   useLayoutEffect,
   useRef,
+  type MouseEvent,
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
+import { fileKindIcon } from "../../../../file-kind";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
+  attachmentKey,
   cleanPaste,
   customFolderPathSegments,
   draftChanges,
@@ -166,15 +171,24 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
   return rows;
 }
 
+export type EntryConflict = {
+  latest: EntryParts;
+  who?: string;
+  date: string;
+  /** Words for a change that isn't a new version of the entry. */
+  heading?: string;
+  unchanged?: string;
+};
+
 function ConflictSection({
-  conflict: { latest, who, date },
+  conflict: { latest, who, date, ...words },
   initial,
   draft,
   phone,
   entryLinks,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who?: string; date: string };
+  conflict: EntryConflict;
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -208,7 +222,7 @@ function ConflictSection({
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = t("web.library.editor.conflictHeading");
+  const heading = words.heading ?? t("web.library.editor.conflictHeading");
   return (
     <section className={css.conflict} aria-label={heading}>
       <h2>{heading}</h2>
@@ -242,7 +256,7 @@ function ConflictSection({
           ]}
         />
       ) : (
-        <p>{t("web.library.editor.conflictUnchanged")}</p>
+        <p>{words.unchanged ?? t("web.library.editor.conflictUnchanged")}</p>
       )}
       {lost.length > 0 ? (
         <>
@@ -379,6 +393,7 @@ export function EntryEditor({
   canMarkRule = true,
   namesFolder = false,
   skipDuplicateCheck = false,
+  allowUnchanged = false,
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -390,7 +405,7 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -411,6 +426,7 @@ export function EntryEditor({
   namesFolder?: boolean;
   /** Lets a retry whose first try got no answer reach the server. */
   skipDuplicateCheck?: boolean;
+  allowUnchanged?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -467,6 +483,7 @@ export function EntryEditor({
       : (folderOptions.find((option) => option.label === draft.folder)?.key ??
         draft.folder);
   const attachmentInput = useRef<HTMLInputElement>(null);
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
   const similarId = useId();
   const placementId = useId();
   const size = phone ? "touch" : "lg";
@@ -477,7 +494,7 @@ export function EntryEditor({
         .filter(({ id, proposed, canonicalPath }) => {
           if (proposed) return false;
           if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPaths(canonicalPath, draft.folderPath);
+            return sameFolderPaths(canonicalPath, draft.folderPath, true);
           }
           return folderOf(id) === draft.folder;
         })
@@ -662,7 +679,39 @@ export function EntryEditor({
       </Select>
     </div>
   );
-  const extraControls = (canSetReviewDate || draft.attachment || canAttach) && (
+  const removeFile = (
+    event: MouseEvent<HTMLElement>,
+    index: number,
+    remove: Partial<Draft>,
+  ) => {
+    const list = event.currentTarget.closest("section")?.parentElement;
+    flushSync(() => {
+      update({ ...draft, ...remove });
+    });
+    // The pressed button is gone; keep the keyboard among the files.
+    // A list that emptied is detached, with its old buttons still inside.
+    const left = list?.isConnected ? list.querySelectorAll("button") : [];
+    const next = left[Math.min(index, left.length - 1)];
+    (next ?? optionsTrigger.current)?.focus();
+  };
+  const savedFiles = draft.attachments ?? [];
+  const files: (Omit<EntryAttachment, "control"> & {
+    remove: Partial<Draft>;
+  })[] = savedFiles.map((file) => ({
+    id: attachmentKey(file),
+    name: file.name,
+    by: file.by,
+    date: file.date,
+    remove: { attachments: savedFiles.filter((kept) => kept !== file) },
+  }));
+  if (draft.attachmentFile)
+    files.push({
+      id: "new",
+      name: draft.attachmentFile.name,
+      remove: { attachmentFile: undefined },
+    });
+  const attachesFile = canAttach && !draft.attachmentFile;
+  const extraControls = (canSetReviewDate || attachesFile) && (
     <div className={css.editorExtras}>
       {canSetReviewDate && (
         <DatePicker
@@ -692,28 +741,7 @@ export function EntryEditor({
           }}
         />
       )}
-      {draft.attachment ? (
-        <Button
-          type="button"
-          size={size}
-          className={css.flushGhost}
-          variant="ghost"
-          onClick={() => {
-            update({
-              ...draft,
-              attachment: undefined,
-              attachmentHref: undefined,
-              attachmentFile: undefined,
-              attachedBy: undefined,
-            });
-          }}
-        >
-          {t.rich("web.library.editor.removeAttachment", {
-            name: draft.attachment,
-            file: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </Button>
-      ) : canAttach ? (
+      {attachesFile && (
         <>
           <input
             ref={attachmentInput}
@@ -722,13 +750,8 @@ export function EntryEditor({
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              update({
-                ...draft,
-                attachment: file.name,
-                attachmentHref: undefined,
-                attachmentFile: file,
-                attachedBy: undefined,
-              });
+              setOptionsOpen(false);
+              update({ ...draft, attachmentFile: file });
             }}
           />
           <Button
@@ -741,7 +764,7 @@ export function EntryEditor({
             {t("web.library.editor.attachFile")}
           </Button>
         </>
-      ) : null}
+      )}
     </div>
   );
   const editorOptions = (
@@ -759,6 +782,7 @@ export function EntryEditor({
       <PopoverTrigger
         render={
           <IconButton
+            ref={optionsTrigger}
             className={css.editorMore}
             icon={Ellipsis}
             label={t("web.library.editor.more")}
@@ -767,7 +791,13 @@ export function EntryEditor({
         }
       />
       <PopoverContent align="end" className={css.optionsPanel}>
-        <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+        {phone ? (
+          <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+        ) : (
+          <VisuallyHidden>
+            <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+          </VisuallyHidden>
+        )}
         {!folderInBody && folderChoice}
         {kindChoice}
         <PopoverClose
@@ -887,7 +917,8 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial) || blocked) return;
+        if (!(allowUnchanged || hasDraftChanges(draft, initial)) || blocked)
+          return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;
@@ -904,10 +935,13 @@ export function EntryEditor({
           refuse(t("web.library.editor.chooseFolder"));
           return;
         }
-        const intendedSlug = slugifyKnowledgeSegment(draft.name);
+        // A proposed entry keeps the path it was proposed at, whatever its title.
+        const intendedSlug =
+          initial.path?.split("/").at(-1)?.toLowerCase() ??
+          slugifyKnowledgeSegment(draft.name);
         if (
           !skipDuplicateCheck &&
-          (creating || !sameEntryPath(draft, initial)) &&
+          ((creating && !initial.path) || !sameEntryPath(draft, initial)) &&
           entries.some(({ id, name, slug, canonicalPath }) => {
             if (
               sameEntryPath(
@@ -1161,6 +1195,29 @@ export function EntryEditor({
         className={css.editorBody}
         required
       />
+      {files.length > 0 && (
+        <div>
+          <EntryAttachments
+            attachments={files.map(({ remove, ...file }, index) => ({
+              ...file,
+              icon: fileKindIcon(file.name),
+              control: (
+                <IconButton
+                  type="button"
+                  icon={X}
+                  size={phone ? "touch" : "md"}
+                  label={t("web.library.editor.removeAttachment", {
+                    name: file.name,
+                  })}
+                  onClick={(event) => {
+                    removeFile(event, index, remove);
+                  }}
+                />
+              ),
+            }))}
+          />
+        </div>
+      )}
       {/* Notes that come and go as a person types sit below every field. */}
       <div className={css.notes}>
         {creating &&

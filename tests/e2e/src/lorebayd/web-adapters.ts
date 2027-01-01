@@ -166,6 +166,12 @@ export async function webAdapters(
       recover: (form) => inRequest(() => ossAuth.recover(form)),
       readRecoveryReference: (cookies) =>
         inRequest(() => ossAuth.readRecoveryReference(cookies), cookies),
+      readRecoveryLink: (code) =>
+        inRequest(
+          () =>
+            ossAuth.readRecoveryLink?.(code) ??
+            Promise.resolve({ kind: "not_known" }),
+        ),
       resumeSecondStep: () => inRequest(() => ossAuth.resumeSecondStep()),
       verifySecondStep: (code) =>
         inRequest(() => ossAuth.verifySecondStep(code)),

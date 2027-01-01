@@ -35,6 +35,7 @@ use super::{
     NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed, missing_content_type,
     payload_too_large, request_timeout, server_internal, server_timeout, unsupported_media_type,
 };
+use crate::observe::SlowAfter;
 use crate::{HttpLimits, messages};
 
 /// Media type accepted by default for requests with bodies.
@@ -402,6 +403,11 @@ impl ResponseDeadline {
         };
         Some(self.budget.saturating_sub(at.elapsed()))
     }
+
+    /// Duration past which an answer is logged as slow.
+    pub fn slow_after(&self) -> Duration {
+        self.budget / 2
+    }
 }
 
 /// `allowed` is the most bytes the body may hold, `None` where the route reads under its own limit.
@@ -413,15 +419,19 @@ async fn within(
     handle: impl AsyncFnOnce(Request) -> Response,
 ) -> Response {
     if request.body().is_end_stream() {
-        request.extensions_mut().insert(ResponseDeadline {
+        let deadline = ResponseDeadline {
             budget: limits.timeout,
             start: ResponseStart::Started(started),
-        });
+        };
+        let slow_after = deadline.slow_after();
+        request.extensions_mut().insert(deadline);
         let remaining = limits.timeout.saturating_sub(started.elapsed());
-        return match timeout(remaining, handle(request)).await {
+        let mut response = match timeout(remaining, handle(request)).await {
             Ok(response) => response,
             Err(_) => refusal_response(server_timeout()),
         };
+        response.extensions_mut().insert(SlowAfter(slow_after));
+        return response;
     }
 
     let version = request.version();
@@ -433,10 +443,12 @@ async fn within(
         .checked_add(limits.body_idle)
         .map_or_else(|| sleep(limits.body_idle), sleep_until);
     let (mut parts, inner) = request.into_parts();
-    parts.extensions.insert(ResponseDeadline {
+    let deadline = ResponseDeadline {
         budget: limits.timeout,
         start: ResponseStart::AfterBody(observer.clone()),
-    });
+    };
+    let slow_after = deadline.slow_after();
+    parts.extensions.insert(deadline);
     let body = Body::new(LimitedBody {
         inner,
         progress: BodyProgress {
@@ -457,7 +469,8 @@ async fn within(
     };
     let end = *observer.borrow();
     let refusal = end.and_then(|end| end.refusal);
-    let response = refusal.map_or(response, |refusal| refusal_response(refusal.problem()));
+    let mut response = refusal.map_or(response, |refusal| refusal_response(refusal.problem()));
+    response.extensions_mut().insert(SlowAfter(slow_after));
     if end.is_some_and(|end| end.completed) {
         response
     } else {

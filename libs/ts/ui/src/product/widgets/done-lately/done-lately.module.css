@@ -12,6 +12,12 @@
   gap: 14px;
 }
 
+.pair [data-figure-value],
+.countPair strong,
+.stackedCount strong {
+  font-family: var(--font-fraunces);
+}
+
 .pair [data-variant="pair"] > div {
   grid-template-columns: repeat(
     auto-fit,
@@ -183,6 +189,28 @@
     minmax(min(100%, var(--stat-figure-pair-width)), 1fr)
   );
   gap: 14px 20px;
+}
+
+.stackedCounts {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.stackedCount {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.stackedCount strong {
+  color: var(--color-on-surface);
+  font: var(--type-number-xl);
+  font-family: var(--font-fraunces);
+  letter-spacing: var(--type-number-xl-tracking);
+  font-variant-numeric: proportional-nums;
 }
 
 .outcomes[data-trend] {

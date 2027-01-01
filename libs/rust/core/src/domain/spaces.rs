@@ -334,6 +334,22 @@ pub async fn count_private_spaces<C: ConnectionTrait>(
         .await
 }
 
+/// Returns the IDs of all Private spaces in a tenant in ID order, including archived ones
+/// and excluding deleted and erased ones.
+///
+/// This is for the host's own rules, takes no lock and checks no caller; do not show its
+/// answer to a person who can't find those spaces.
+pub async fn private_space_ids_in<C: ConnectionTrait>(
+    connection: &C,
+    tenant_id: Uuid,
+) -> Result<Vec<Uuid>, DbErr> {
+    SpaceRepository::builder()
+        .connection(connection)
+        .build()
+        .private_ids_in(tenant_id)
+        .await
+}
+
 /// Counts active spaces, including held spaces, on the supplied connection.
 /// Archived spaces still count toward the separate Private space count.
 /// A missing, deleted, or erased tenant returns `SpaceAccessError::NotFound`.
@@ -987,6 +1003,21 @@ pub async fn live_space_exists(tx: &DatabaseTransaction, space_id: Uuid) -> Resu
         .live_by_id(&space_id.to_string())
         .await?
         .is_some())
+}
+
+/// Reads whether an agent holds an active membership sponsored by `person_id` in a space.
+pub async fn agent_active_in_space(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    person_id: Uuid,
+    agent_id: Uuid,
+) -> Result<bool, DbErr> {
+    Ok(MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_agent(space_id, agent_id)
+        .await?
+        .is_some_and(|row| row.account_id == person_id && row.state == "active"))
 }
 
 /// Reads a live space's current display name without taking locks.

@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{self, Duration};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -15,6 +15,7 @@ use tokio::time::sleep;
 
 use lorebay_types::Secret;
 
+use crate::metrics::LiveMetrics;
 use crate::outbox::{drain_cutoff, has_rows, take_rows, write_hints};
 use crate::{Config, LiveBusBackend, Settings};
 
@@ -24,6 +25,7 @@ pub struct InProcessLiveBus {
     sender: broadcast::Sender<LiveMessage>,
     draining: Arc<Mutex<()>>,
     drain_retry: Duration,
+    metrics: LiveMetrics,
 }
 
 impl InProcessLiveBus {
@@ -39,6 +41,7 @@ impl InProcessLiveBus {
             sender: broadcast::channel(bus_capacity(queued_changes)).0,
             draining: Arc::default(),
             drain_retry: Settings::default().local_drain,
+            metrics: LiveMetrics::new(),
         }
     }
 }
@@ -71,10 +74,11 @@ impl LiveBus for InProcessLiveBus {
                 }
                 let database = database.clone();
                 let sender = self.sender.clone();
+                let metrics = self.metrics.clone();
                 // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
                 let progress = tokio::spawn(async move {
                     let _draining = draining;
-                    handoff_batch(&database, &sender, cutoff).await
+                    handoff_timed(&database, &sender, cutoff, &metrics).await
                 })
                 .await??;
 
@@ -102,7 +106,11 @@ impl LiveBus for InProcessLiveBus {
     }
 
     fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
-        Box::pin(ready(Ok(message_stream(self.sender.subscribe(), ()))))
+        Box::pin(ready(Ok(message_stream(
+            self.sender.subscribe(),
+            (),
+            self.metrics.clone(),
+        ))))
     }
 }
 
@@ -153,15 +161,22 @@ const BUS_PAGES: usize = 10;
 pub(crate) fn message_stream(
     receiver: broadcast::Receiver<LiveMessage>,
     owner: impl Send + 'static,
+    metrics: LiveMetrics,
 ) -> BoxStream<'static, LiveMessage> {
-    stream::unfold((receiver, owner), async |(mut receiver, owner)| {
-        let message = match receiver.recv().await {
-            Ok(message) => message,
-            Err(RecvError::Lagged(_)) => LiveMessage::Resync(Resync::All),
-            Err(RecvError::Closed) => return None,
-        };
-        Some((message, (receiver, owner)))
-    })
+    stream::unfold(
+        (receiver, owner, metrics),
+        async |(mut receiver, owner, metrics)| {
+            let message = match receiver.recv().await {
+                Ok(message) => message,
+                Err(RecvError::Lagged(_)) => {
+                    metrics.resync("lag");
+                    LiveMessage::Resync(Resync::All)
+                }
+                Err(RecvError::Closed) => return None,
+            };
+            Some((message, (receiver, owner, metrics)))
+        },
+    )
     .boxed()
 }
 
@@ -175,6 +190,20 @@ enum DrainProgress {
     Complete,
     Locked,
     More,
+}
+
+async fn handoff_timed(
+    database: &Database,
+    sender: &broadcast::Sender<LiveMessage>,
+    cutoff: DateTime<Utc>,
+    metrics: &LiveMetrics,
+) -> Result<DrainProgress> {
+    let started = time::Instant::now();
+    let progress = handoff_batch(database, sender, cutoff).await?;
+    if matches!(progress, DrainProgress::More) {
+        metrics.outbox_drain_duration(started.elapsed());
+    }
+    Ok(progress)
 }
 
 async fn handoff_batch(

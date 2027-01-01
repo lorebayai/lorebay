@@ -510,7 +510,10 @@ async fn agent_create_token_ask_approves_on_step_up_page_and_shows_secret_once()
     let owner = server.tokens().await;
     create_space(&server, &owner, "Ops").await;
     let agent = authorize_for(&server, &owner, "Harbor").await;
-    let asked = ask_create_token(&server, &agent).await;
+    assert_unjoined_spaces_refused(&server, &owner, &agent).await;
+    let ops = json!({"name":"release-script","space":"ops","can":"read","expires":"30d"});
+    let path = namespace_path("/tokens");
+    let asked = waiting(request(&server, &agent, Method::POST, &path, ops).await).await;
     assert_token_absent(&server, &owner, "release-script").await;
     let id = asked["request"]["id"].as_str().unwrap();
     assert_create_token_approval_read(&server, &browser, id).await;
@@ -536,7 +539,45 @@ async fn agent_create_token_ask_approves_on_step_up_page_and_shows_secret_once()
     assert!(replay.get("secret").is_none_or(Value::is_null));
     assert!(replay.get("token").is_none_or(Value::is_null));
     assert_no_token_secret_leaked(&server, &agent, &owner, id).await;
+    assert_approval_refused_after_leave(&server, (&browser, &owner, &agent)).await;
     server.stop().await;
+}
+
+async fn assert_unjoined_spaces_refused(server: &Server, owner: &Value, agent: &Value) {
+    create_space(server, owner, "Secret").await;
+    let p = namespace_space_path("secret");
+    let ok = request(server, owner, Method::PATCH, &p, json!({"slug":"s-now"})).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let tokens = namespace_path("/tokens");
+    for can in ["read", "read-write"] {
+        let mut replies = Vec::new();
+        for space in ["missing", "s-now", "secret"] {
+            let body = json!({"name":"scout-tok","space":space,"can":can});
+            let r = request(server, agent, Method::POST, &tokens, body).await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND);
+            replies.push(r.json::<Value>().await.unwrap());
+        }
+        assert_eq!(replies[0]["code"], "not_found.generic");
+        assert!(replies[1] == replies[0] && replies[2] == replies[0]);
+    }
+}
+
+async fn assert_approval_refused_after_leave(
+    server: &Server,
+    (browser, owner, agent): (&Value, &Value, &Value),
+) {
+    let body = json!({"name":"later-script","space":"ops"});
+    let path = namespace_path("/tokens");
+    let later = waiting(request(server, agent, Method::POST, &path, body).await).await;
+    let id = later["request"]["id"].as_str().unwrap();
+    let aid = named_agent_id(server, agent).await;
+    let out = format!("{}/agents/{aid}", namespace_space_path("ops"));
+    let del = request(server, owner, Method::DELETE, &out, json!({"confirm":true})).await;
+    assert_eq!(del.status(), StatusCode::OK);
+    let key = Uuid::now_v7().to_string();
+    let denied = step_up_approve(server, browser, id, &key).await;
+    assert_problem(denied, StatusCode::NOT_FOUND, "not_found.generic").await;
+    assert_token_absent(server, owner, "later-script").await;
 }
 
 async fn ask_create_token(server: &Server, agent: &Value) -> Value {
@@ -755,5 +796,20 @@ async fn agent_revoke_token_ask_revokes_only_after_step_up_approval() {
         "token.revoked",
     )
     .await;
+    let expired = personal_tokens::token(&server, &browser, json!({"name":"old-tok"})).await;
+    personal_tokens::backdate_token(&server, &expired).await;
+    for name in ["release-script", "old-tok"] {
+        let path = namespace_path(&format!("/tokens/{name}/revoke"));
+        let refused = request(&server, &agent, Method::POST, &path, json!({})).await;
+        assert_problem(refused, StatusCode::CONFLICT, "token.ended").await;
+    }
+    let pending = list_page(
+        &server,
+        &owner,
+        &namespace_path("/requests"),
+        &[("status", "pending")],
+    )
+    .await;
+    assert_eq!(pending["items"], json!([]));
     server.stop().await;
 }
