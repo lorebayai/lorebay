@@ -262,13 +262,20 @@ export const RemoveMember: Story = {
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
-    await waitFor(() =>
-      expect(dialog.getByText("Task canceled", { exact: true })).toBeVisible(),
-    );
-    await waitFor(() => expect(dialog.getByText("Can now read")).toBeVisible());
-    await expect(
-      dialog.getByText("Past work stays. Sign-ins and tokens end."),
-    ).toBeVisible();
+    for (const effect of [
+      "Task canceled",
+      "Can now read",
+      "Past work stays. Sign-ins and tokens end.",
+    ]) {
+      await waitFor(() =>
+        expect(
+          dialog.getByText(effect, { exact: true }).checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }),
+        ).toBe(true),
+      );
+    }
   },
 };
 
