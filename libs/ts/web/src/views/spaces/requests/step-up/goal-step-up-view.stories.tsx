@@ -260,13 +260,26 @@ export const GoalLinkClaimedWithFile: Story = {
   name: "Goal link claimed check with a file",
   args: { model: sampleGoalLink({ claimed: 1, file: true }) },
 };
+const goalLinkPasswordModel = sampleGoalLink({ claimed: 1 });
+const goalLinkPassword = {
+  ...password,
+  model: goalLinkPasswordModel,
+  passes: new Set(
+    claimedChecks(
+      requiredFixture(
+        goalLinkPasswordModel.preview,
+        "goal link password preview",
+      ),
+    ),
+  ),
+};
 export const GoalLinkPassword: Story = {
   name: "Goal link password",
-  args: { model: sampleGoalLink(), ...password },
+  args: goalLinkPassword,
 };
 export const GoalLinkWrongPassword: Story = {
   name: "Goal link wrong password",
-  args: { ...WrongPassword.args, model: sampleGoalLink() },
+  args: { ...goalLinkPassword, card: WrongPassword.args?.card },
 };
 export const GoalLinkNotYet: Story = {
   name: "Goal link Not yet",

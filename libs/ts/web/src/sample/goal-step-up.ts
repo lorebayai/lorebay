@@ -2,6 +2,7 @@ import { stepUpRecords } from "./people-step-up";
 import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
 import { quotedWords } from "./goal-words";
+import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { taskFileMedia, world } from "@lorebay/ui/story-data";
 import {
@@ -434,6 +435,11 @@ const goalLinkReviewer = requiredFixture(
   world.people.find(({ id }) => id === "jordan"),
   "Jordan",
 );
+const goalLinkFileHref = routePath("file", {
+  namespace: world.org.slug,
+  space: goalLinkProof.space,
+  path: `${goalLinkProof.directory.replace(/^files\//u, "")}/${goalLinkProof.name}`,
+});
 
 export function sampleGoalLink(
   options: {
@@ -464,7 +470,7 @@ export function sampleGoalLink(
       evidence: [
         {
           label: goalLinkProof.name,
-          url: sampleGoalStepUp.target.href ?? null,
+          url: goalLinkFileHref,
           attached: null,
         },
       ],
@@ -499,16 +505,15 @@ export function sampleGoalLink(
       : sampleGoalStepUp.asker,
     goalLink: {
       credits,
-      fileEvidence:
-        options.file && sampleGoalStepUp.target.href
-          ? {
-              "C-1": {
-                name: goalLinkProof.name,
-                href: sampleGoalStepUp.target.href,
-                previewHref: taskFileMedia.poster,
-              },
-            }
-          : {},
+      fileEvidence: options.file
+        ? {
+            "C-1": {
+              name: goalLinkProof.name,
+              href: goalLinkFileHref,
+              previewHref: taskFileMedia.poster,
+            },
+          }
+        : {},
       receipt: receipt ? { kind: receipt } : undefined,
     },
     preview: receipt
