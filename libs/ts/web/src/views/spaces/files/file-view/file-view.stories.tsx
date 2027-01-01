@@ -24,6 +24,14 @@ import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileViewStory } from "../../../../sample/file-view-story";
+import {
+  faultedFile,
+  faultedPreview,
+  plainMarkdownFile,
+  plainMarkdownPreview,
+  plainMarkdownSource,
+} from "../../../../sample/plain-file-preview";
+
 const meta = {
   title: "Spaces/Files/File view/File record",
   component: FileViewStory,
@@ -871,4 +879,35 @@ export const OneVersionOnly: Story = {
 export const LongName: Story = {
   ...story("long-name"),
   name: "Long file name",
+};
+
+export const RenderedMarkdown: Story = {
+  name: "Rendered Markdown",
+  args: {
+    records: [plainMarkdownFile],
+    plainPreview: plainMarkdownPreview,
+    plainPreviewActions: { source: () => Promise.resolve(plainMarkdownSource) },
+  },
+  tags: ["rtl"],
+  play: async ({ canvas, userEvent }) => {
+    const source = canvas.getByRole("button", { name: "Source" });
+    await userEvent.click(source);
+    await expect(source).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByText(/<!--/u)).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: /Show hidden text/u }),
+    ).toBeNull();
+  },
+};
+
+export const RenderedMarkdownPhone: Story = {
+  ...RenderedMarkdown,
+  name: "Rendered Markdown on a phone",
+  args: { ...RenderedMarkdown.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PreviewLoadFailure: Story = {
+  name: "Preview load failure",
+  args: { records: [faultedFile], plainPreview: faultedPreview },
 };

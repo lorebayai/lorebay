@@ -725,3 +725,57 @@ section > .sheetVersions > :is(:first-child, :last-child) {
   border-radius: var(--radius-md);
   padding: var(--space-sm);
 }
+
+.plainViewer {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.plainPaper {
+  composes: paper;
+  inline-size: 100%;
+}
+
+.previewTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.previewTools:not(:empty) {
+  margin-block-end: var(--space-sm);
+}
+
+.viewerFact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.mediaPoster img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin-inline: auto;
+}
+
+@container file-view (width <= 720px) {
+  .plainPaper {
+    padding: var(--space-sm);
+  }
+}
+
+@media (pointer: coarse) {
+  .previewTools button {
+    min-block-size: var(--space-target-touch);
+  }
+}

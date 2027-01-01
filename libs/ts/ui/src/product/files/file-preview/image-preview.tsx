@@ -1,3 +1,5 @@
+"use client";
+
 import { useTranslations } from "#translator";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -19,16 +21,19 @@ export type ImagePreviewLabels = {
 
 export function ImagePreview({
   image,
-  labels: { zoom: zoomLabel, zoomIn, zoomOut, imagePreview },
+  labels: { zoom: zoomLabel, zoomIn, zoomOut, imagePreview } = {},
+  naturalAspect,
 }: {
   image: ReactNode;
-  labels: ImagePreviewLabels;
+  labels?: ImagePreviewLabels;
+  naturalAspect?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
   const [zoom, setZoom] = useState(100);
+  const [naturalWidth, setNaturalWidth] = useState(0);
   return (
-    <div className={styles.frame}>
+    <div className={cx(styles.frame, naturalAspect && styles.naturalFrame)}>
       <div
         className={styles.zoomControls}
         role="group"
@@ -61,9 +66,20 @@ export function ImagePreview({
         aria-label={imagePreview ?? t("ui.files.imagePreview.imagePreview")}
       >
         <div
-          className={styles.image}
+          className={naturalAspect ? styles.naturalImage : styles.image}
+          onLoadCapture={
+            naturalAspect
+              ? (event) => {
+                  if (event.target instanceof HTMLImageElement) {
+                    setNaturalWidth(event.target.naturalWidth);
+                  }
+                }
+              : undefined
+          }
           style={{
-            width: `calc(var(--file-preview-image-width) * ${String(zoom / 100)})`,
+            width: naturalAspect
+              ? `calc(min(100cqi, ${String(naturalWidth)}px) * ${String(zoom / 100)})`
+              : `calc(var(--file-preview-image-width) * ${String(zoom / 100)})`,
           }}
         >
           {image}

@@ -118,6 +118,13 @@ import type {
 } from "./file-record";
 import { SheetAgentMark, SheetFacts, StagedSheet } from "../staged-sheet";
 import sheetCss from "../staged-sheet.module.css";
+import type { PlainFilePreview } from "../../../../api/previews";
+import { fileExtension, previewKindIcon } from "../../../../file-kind";
+import {
+  PlainPreviewViewer,
+  plainPreviewState,
+  type PlainPreviewActions,
+} from "./plain-file-preview";
 import css from "./file-view.module.css";
 import {
   DeletedFileComparison,
@@ -191,6 +198,8 @@ export interface FileViewProps extends SceneNavigation {
   reportRead?: number;
   onCheckReportLink?: () => void;
   onPreviewReady?: (file: FileViewRecord) => void;
+  plainPreview?: PlainFilePreview;
+  plainPreviewActions?: PlainPreviewActions;
 }
 
 export type FileActionSubject = Readonly<{
@@ -833,6 +842,8 @@ function FileRecordView({
   reportRead,
   onCheckReportLink,
   onPreviewReady,
+  plainPreview: selectedPreview,
+  plainPreviewActions,
 }: Omit<FileViewProps, "dialog"> & {
   webBase: string;
   dialog?: FileDialog;
@@ -1464,17 +1475,21 @@ function FileRecordView({
       </Button>
     );
   }
+  const plainPreview = opening && !comparing ? selectedPreview : undefined;
+  const plainState = plainPreview && plainPreviewState(plainPreview);
   const staged =
     opening &&
     previews &&
     !comparing &&
-    (file.preview === "unsupported" ||
-      (!file.preview &&
-        !source &&
-        !copy.picture &&
-        !copy.preview &&
-        !doc &&
-        file.text === undefined));
+    (plainState
+      ? plainState === "fallback"
+      : file.preview === "unsupported" ||
+        (!file.preview &&
+          !source &&
+          !copy.picture &&
+          !copy.preview &&
+          !doc &&
+          file.text === undefined));
   const hasWaitingVersion = file.versions.some(
     (version) =>
       !version.deleted && !version.tombstone && version.verdict === "to review",
@@ -2003,6 +2018,21 @@ function FileRecordView({
         </CapabilityLine>,
       );
     }
+  } else if (plainPreview && plainState === "viewer") {
+    mediaTray = !plainPreview.text && !plainPreview.listing;
+    preview = (
+      <PlainPreviewViewer
+        key={copy.number}
+        data={plainPreview}
+        actions={plainPreviewActions}
+        file={{ ...file, description }}
+      />
+    );
+  } else if (plainState === "preparing") {
+    isNoPreview = true;
+    preview = noPreviewLine(
+      <span role="status">{t("web.files.fileView.preparingTitle")}</span>,
+    );
   } else if (file.preview === "preparing") {
     isNoPreview = true;
     preview = noPreviewLine(
@@ -2134,7 +2164,14 @@ function FileRecordView({
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
   const transferInMenu = phone && opening && reviewing && onDownload;
-  if (previews && opening && !comparing && !file.preview && doc) {
+  if (
+    previews &&
+    opening &&
+    !comparing &&
+    !plainPreview &&
+    !file.preview &&
+    doc
+  ) {
     const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
       label: source ? label : t("web.files.fileView.source"),
@@ -2143,7 +2180,14 @@ function FileRecordView({
       },
     });
   }
-  if (previews && opening && !file.preview && file.hiddenText && !source) {
+  if (
+    previews &&
+    opening &&
+    !plainPreview &&
+    !file.preview &&
+    file.hiddenText &&
+    !source
+  ) {
     previewActions.push({
       label: hidden
         ? t("web.files.fileView.hideHiddenText")
@@ -2575,6 +2619,16 @@ function FileRecordView({
   const storedBy = storedFor
     ? (copy.author.bareName ?? copy.author.name)
     : copy.author.name;
+  const previewExtension = plainPreview && fileExtension(file.filename);
+  const stagedReason =
+    plainPreview?.preview?.reason === "password_protected"
+      ? plainPreview.kind === "archive"
+        ? t("web.files.plainPreview.lockedArchive")
+        : t("web.files.plainPreview.lockedFile")
+      : plainPreview?.fault && plainPreview.preview?.state !== "failed"
+        ? t("web.files.plainPreview.loadFailed")
+        : (plainPreview?.preview?.detail ??
+          t("web.files.stagedSheet.noPreview"));
   const page = staged ? (
     <StagedSheet
       title={file.filename || file.title}
@@ -2596,9 +2650,25 @@ function FileRecordView({
         </>
       }
       glyph={
-        <Icon icon={file.kindCode === "slides" ? Presentation : FileIcon} />
+        <Icon
+          icon={
+            plainPreview
+              ? previewKindIcon(plainPreview.kind)
+              : file.kindCode === "slides"
+                ? Presentation
+                : FileIcon
+          }
+        />
       }
-      meta={file.kind}
+      meta={
+        previewExtension ? (
+          <>
+            {file.kind} <bdi>{previewExtension}</bdi>
+          </>
+        ) : (
+          file.kind
+        )
+      }
       end={copy.size}
       facts={[
         {
@@ -2670,7 +2740,7 @@ function FileRecordView({
     >
       {selectedWorkWarning && <Notice>{selectedWorkWarning}</Notice>}
       <p className={[sheetCss.well, sheetCss.emptyWell].join(" ")}>
-        {t("web.files.stagedSheet.noPreview")}
+        {stagedReason}
       </p>
       {descriptionBlock}
       {earlierNote}
@@ -2753,6 +2823,7 @@ function FileRecordView({
             )}
             {opening &&
               !comparing &&
+              !plainPreview &&
               file.text !== undefined &&
               (Boolean(file.hiddenRuns) || file.textCut) && (
                 <Notice>

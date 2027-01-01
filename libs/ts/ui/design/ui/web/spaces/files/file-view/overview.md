@@ -12,3 +12,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Compare two versions](wireframes.md#compare-two-versions)
 - [Phone, a file](wireframes.md#phone-a-file)
 - [A file people attached](wireframes.md#a-file-people-attached)
+- [Rendered Markdown](wireframes.md#rendered-markdown)
+- [Preview load failure](wireframes.md#preview-load-failure)

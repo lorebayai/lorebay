@@ -415,6 +415,8 @@ function FileRecordStory({
   commentStory,
   routed,
   panel,
+  plainPreview,
+  plainPreviewActions,
   onBack,
 }: {
   state: string;
@@ -447,6 +449,8 @@ function FileRecordStory({
   };
   /** Draws the file alone, for a side panel whose page the caller owns. */
   panel?: { navigate: (href: string) => void };
+  plainPreview?: FileViewProps["plainPreview"];
+  plainPreviewActions?: FileViewProps["plainPreviewActions"];
   onBack?: () => void;
   commentStory?: {
     comments: FileViewProps["fileComments"];
@@ -1219,6 +1223,8 @@ function FileRecordStory({
 
       phone={phone}
       panel={Boolean(panel)}
+      plainPreview={plainPreview}
+      plainPreviewActions={plainPreviewActions}
       headingLevel={panel ? 2 : 1}
       hideBack={Boolean(panel)}
       state={status}

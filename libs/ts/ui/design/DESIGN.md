@@ -2738,6 +2738,7 @@ components:
   file-preview-toolbar: {height: 56px}
   file-preview-frame: {height: 620px}
   file-preview-rail: {width: 152px}
+  plain-page-strip-item: {width: 76px}
   file-preview-page: {width: 440px, padding: 46px}
   file-preview-paper: {width: 8.5, height: 11}
   file-preview-page-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}

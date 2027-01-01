@@ -54,7 +54,11 @@ import type {
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
-import { isSameSpacePanelHref, spaceFileHref } from "./files-data";
+import {
+  fileContentUrl,
+  isSameSpacePanelHref,
+  spaceFileHref,
+} from "./files-data";
 import { FocusedRequestClient } from "./focused-request-client";
 import type { FocusedRequestModel } from "./request-projection";
 import {
@@ -80,7 +84,7 @@ import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { buildTilePreview } from "./tile-preview-view";
-import { taskFileContentUrl, useTaskFiles } from "./task-texts";
+import { useTaskFiles } from "./task-texts";
 import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
 import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
 import { listedUpload, useTaskUploads } from "./use-task-uploads";
@@ -453,7 +457,7 @@ export function TaskClient({
   const downloadUrl = (fileId: string, version?: number) => {
     return version === undefined
       ? undefined
-      : { url: taskFileContentUrl(source, fileId, version).href };
+      : { url: fileContentUrl(source, fileId, version).href };
   };
   const requestHref =
     isReleased("focused_view", navigation.released) && fullTaskHref

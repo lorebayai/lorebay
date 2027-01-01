@@ -86,5 +86,24 @@
     "cantOpenNotice": "{reporters} can't open this · {when}",
     "cantOpenNoticeMultiple": "{reporters} can't open this · reported {when}",
     "notice": "<who></who> can't open this · reported {when}"
+  },
+  "plainPreview": {
+    "pages": "Preview pages",
+    "page": "Page {page}",
+    "position": "Page {page} of {count}",
+    "cutBytes": "Showing {shown} of {total} bytes.",
+    "cutLines": "Showing {shown} of {total} lines.",
+    "cutRows": "Showing {shown} of {total} rows.",
+    "tableSize": "{rows, plural, one {# row} other {# rows}} · {columns, plural, one {# column} other {# columns}}",
+    "grid": "Table preview",
+    "row": "Row",
+    "sheets": "Sheets",
+    "sheet": "Sheet {number, number}",
+    "entries": "{count, plural, one {# entry} other {# entries}}",
+    "archive": "Archive contents",
+    "path": "Path",
+    "size": "Size",
+    "file": "File",
+    "folder": "Folder"
   }
 }

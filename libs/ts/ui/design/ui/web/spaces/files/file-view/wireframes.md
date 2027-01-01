@@ -118,3 +118,25 @@ Stories in Storybook
 
 - A file in an open proposal
 - A file in an open proposal on a phone
+
+## Rendered Markdown
+
+The preview sheet has a Source toggle and, when hidden runs are present, a
+control for revealing them in place. Source shows numbered lines and keeps
+the run count in the header. The preview limit appears below both views.
+An image in Markdown shows its alt text and address. Opening the address
+is a separate choice.
+
+Stories in Storybook
+
+- Rendered Markdown
+- Rendered Markdown on a phone
+
+## Preview load failure
+
+The raised sheet shows the kind, extension, size and why the preview could
+not load. Download is available from the sheet or the phone dock.
+
+Stories in Storybook
+
+- Preview load failure

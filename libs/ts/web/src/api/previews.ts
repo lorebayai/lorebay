@@ -115,6 +115,28 @@ export type PreviewGrant = z.output<typeof grant>;
 export type FilePreviewText = z.output<typeof text>;
 export type FilePreviewListing = z.output<typeof listing>;
 
+export type PlainFilePreview = {
+  kind: string;
+  grant?: PreviewGrant;
+  preview?: FilePreview;
+  text?: FilePreviewText;
+  listing?: FilePreviewListing;
+  fault: boolean;
+};
+
+export function plainViewerRendition(data?: PlainFilePreview) {
+  if (!data?.grant) return;
+  const ready = (kind: string) =>
+    data.preview?.renditions.some(
+      (part) => part.kind === kind && part.state === "ready",
+    );
+  if ((data.kind === "image" || data.kind === "svg") && ready("display"))
+    return "display";
+  if (ready("pages") && data.preview?.facts.pages) return "pages";
+  if ((data.kind === "video" || data.kind === "page") && ready("still"))
+    return "still";
+}
+
 export type TilePreviewEntry =
   | { kind: "grant"; grant: PreviewGrant }
   | { kind: "purpose_not_offered"; preview: FilePreview }
