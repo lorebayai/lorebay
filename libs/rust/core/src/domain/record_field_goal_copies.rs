@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 use anyhow::Result;
 use sea_orm::sea_query::Expr;
@@ -398,7 +398,7 @@ async fn apply_goal_title_copies(
             }
             "goal_change" => {
                 req.prompt = Some(format!("Proposed change: {text}"));
-                rebuilder.rebuild(tx, &mut req).await?;
+                rebuilder.rebuild_values(tx, &mut req).await?;
             }
             _ => continue,
         }
@@ -490,7 +490,7 @@ async fn apply_goal_drop_reason_copies(
         {
             obj.insert("drop_reason".into(), json!(text));
         }
-        rebuilder.rebuild(tx, &mut req).await?;
+        rebuilder.rebuild_values(tx, &mut req).await?;
         save_request_with_folded(tx, req).await?;
     }
     Ok(())
@@ -550,7 +550,7 @@ async fn apply_goal_terms_field_copies(
                 }
                 _ => {}
             },
-            "goal_change" => rebuilder.rebuild(tx, &mut req).await?,
+            "goal_change" => rebuilder.rebuild_values(tx, &mut req).await?,
             _ => continue,
         }
         save_request_with_folded(tx, req).await?;
@@ -615,7 +615,7 @@ async fn apply_goal_check_copies(
                 _ => rewrite_proposal_check_target_line(&mut req, &check_key, text),
             }
         } else {
-            rebuilder.rebuild(tx, &mut req).await?;
+            rebuilder.rebuild_values(tx, &mut req).await?;
         }
         save_request_with_folded(tx, req).await?;
     }
@@ -762,7 +762,7 @@ async fn apply_proposal_version_copies(
                 let latest = latest_proposal_versions(tx, req.tenant_id, &[req.id]).await?;
                 let mut rebuilder =
                     GoalChangeRebuilder::load(tx, req.tenant_id, goal_id, latest).await?;
-                rebuilder.rebuild(tx, &mut req).await?;
+                rebuilder.rebuild_values(tx, &mut req).await?;
             }
             save_request_with_folded(tx, req).await?;
         }
@@ -987,7 +987,11 @@ impl GoalChangeRebuilder {
         }
     }
 
-    async fn rebuild(&mut self, tx: &DatabaseTransaction, req: &mut request::Model) -> Result<()> {
+    async fn rebuild_values(
+        &mut self,
+        tx: &DatabaseTransaction,
+        req: &mut request::Model,
+    ) -> Result<()> {
         let Some(goal_row) = self.goal.as_ref() else {
             return Ok(());
         };
@@ -1005,11 +1009,10 @@ impl GoalChangeRebuilder {
             vec![drop_line(goal_row, reason)]
         } else if let Some(raw_draft) = latest.draft.as_ref() {
             let mut proposed: Draft = serde_json::from_value(raw_draft.clone())?;
-            if !self.base_drafts.contains_key(&base_version) {
-                let loaded = draft_at(tx, goal_row, base_version).await?;
-                self.base_drafts.insert(base_version, loaded);
-            }
-            let base = &self.base_drafts[&base_version];
+            let base = match self.base_drafts.entry(base_version) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(draft_at(tx, goal_row, base_version).await?),
+            };
             for id in &base.identities {
                 if !proposed
                     .identities
