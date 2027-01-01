@@ -19,6 +19,7 @@ import {
 } from "../file-thumbnail";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import css from "./file-list-row.module.css";
+import grid from "../file-upload/file-upload-grid.module.css";
 
 export type FileStatusTone = "checked" | "accepted" | "returned" | "to-review";
 
@@ -45,6 +46,7 @@ export function FileStatus({
 
 export interface FileListRowProps {
   id: string;
+  variant?: "default" | "upload";
   title: string;
   description: ReactNode;
   reviewAge?: string;
@@ -62,6 +64,7 @@ export interface FileListRowProps {
 
 export function FileListRow({
   id,
+  variant = "default",
   title,
   description,
   reviewAge,
@@ -80,6 +83,51 @@ export function FileListRow({
   const words = useId();
   const facts = useId();
   const menu = useRef<HTMLButtonElement>(null);
+  if (variant === "upload") {
+    return (
+      <li
+        className={grid.row}
+        data-file-row=""
+        data-file={id}
+        data-phone={phone || undefined}
+        tabIndex={-1}
+      >
+        {onOpen && (
+          <button
+            type="button"
+            className={grid.open}
+            data-open-file={id}
+            aria-labelledby={words}
+            onClick={onOpen}
+          />
+        )}
+        <span className={grid.thumbnail}>
+          <FileThumbnail
+            preview={thumbnail ?? { kind: "cover", file: cover }}
+            draft={cover.draft}
+            fit="wide"
+          />
+        </span>
+        <span className={grid.copy}>
+          <bdi className={grid.name} id={words}>
+            {title}
+          </bdi>
+          {description && (
+            <span className={grid.description}>{description}</span>
+          )}
+        </span>
+        {action && (
+          <IconButton
+            className={grid.end}
+            icon={action.icon}
+            size={phone ? "touch" : "md"}
+            label={action.label}
+            onClick={action.onSelect}
+          />
+        )}
+      </li>
+    );
+  }
   const hasMeta = Boolean(reviewAge || mark);
   const more = action && (
     <Menu presentation={phone ? "sheet" : "popover"}>

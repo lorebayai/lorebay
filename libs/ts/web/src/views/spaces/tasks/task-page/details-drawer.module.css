@@ -85,3 +85,51 @@
   padding-inline: 0;
   text-align: start;
 }
+
+.phoneFiles[data-side="bottom"] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: 100dvh;
+  max-block-size: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0;
+  border-radius: 0;
+}
+
+.filesHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  padding-inline: var(--space-2xs) var(--space-md);
+}
+
+.filesHead h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.filesScroll {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.filesFoot {
+  display: grid;
+  padding: var(--space-md);
+}
+
+.filesHead button > svg {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+}
+
+.filesFoot button {
+  --button-touch-typography: var(--type-lead);
+}

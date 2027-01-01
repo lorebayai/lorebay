@@ -341,8 +341,11 @@ page's question, never a row of numbers.
   it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
-  a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
-  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  a dialog); goal pages and task pages without a Files section can use two columns from 1000px
+  (740px main, 64px gap, 304px side column; 1108px total, outer path aligned to both edges).
+  A task with a Files section uses one centered column up to 912px, with Activity and Details
+  below. A result waiting for a check keeps Files folded in that same column.
+  List widths: 880px for people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
   desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
@@ -1279,9 +1282,10 @@ here.
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
   When "Review" fills the bottom button, that file action is in the menu.
-- **Task file list.** Use one row form in For review or Requested,
-  Supporting, and Links. Each row starts with its cover; a draft uses a dashed
-  cover.
+- **Task file list.** Use one list with a thumbnail at the start of each
+  row and a dashed cover for drafts. Put uploads first in the order chosen,
+  then requested files, other files and links. Show more reveals the other
+  files past the first five.
 - **Link cards.** The linked document page and the stored file page without a
   preview share a 560px raised sheet centered on the sunken tray. A slim bar
   holds Back and More. Use the same edges for the source or kind, title,
@@ -1849,10 +1853,13 @@ here.
   filters immediately and shows Clear when non-empty. On a phone, filters open
   in a bottom sheet and apply immediately. Breakdown counts sit inside the
   filter menu beside each choice.
-- **DetailPage.** One centered 640px column for goals and tasks below 1000px
-  (from 1000px, task pages pair a 740px main column with a 304px side column
-  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
-  workspace). Put title, state and what waits first, then closed sections with
+- **DetailPage.** One centered 640px column below 1000px for goals and tasks
+  without a Files section.
+  A task with a Files section uses one centered column up to 912px, including
+  when Files is folded while a result waits for a check. From 1000px, a task
+  without a Files section can pair a 740px main column with a 304px side column
+  separated by a 64px gap and 1px hairline. Knowledge keeps its full-width
+  workspace. Put title, state and what waits first, then closed sections with
   counts ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
   1000px of page width via container query; 1280px viewports keep 640px). A
@@ -2744,8 +2751,11 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
-  file-upload-row: {height: 56px}
-  file-upload-glyph: {size: 36px}
+  task-files-column: {width: 912px}
+  file-upload-row: {height: 68px}
+  file-upload-glyph: {size: 40px}
+  file-upload-gap: {size: 14px}
+  file-upload-end: {size: 36px}
   file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
