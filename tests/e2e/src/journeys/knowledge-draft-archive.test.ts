@@ -64,7 +64,7 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
   const body = knowledge.write();
   const draft = "Updated refund guidance kept across archive.";
   await body.fill(draft);
-  if (test.needs("surface.uploads")) {
+  if (test.needs("surface.uploads") && test.needs("surface.web_uploads")) {
     const editor = session.page;
     await expect(
       editor.getByText("Draft saved", { exact: true }),

@@ -172,7 +172,6 @@ import {
   ReviewView,
   type ReviewSelection,
 } from "../../views/spaces/knowledge/review/review-view";
-import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
   KeptDraftOwner,
   readKeptDraft,
@@ -1917,7 +1916,6 @@ function KnowledgeWorkspace({
       );
       return;
     }
-    // A client push would open the file in a side panel that leaves Knowledge no width.
     const file = allowedRouteHref(
       webBase,
       scene.navigation,
@@ -1925,25 +1923,12 @@ function KnowledgeWorkspace({
       ["file", "file_link"],
       { spaceId: scene.spaceId },
     );
-    if (file && (offline || isBrowserOffline())) {
+    if (!file) return;
+    if (offline || isBrowserOffline()) {
       setAttachmentOfflineFor(currentEntry?.id);
       return;
     }
-    if (
-      file &&
-      entryComments &&
-      hasCommentEditDraft(
-        scene.namespaceId,
-        entryComments.recordId,
-        viewerPersonId,
-      )
-    ) {
-      const proceed = () => {
-        window.location.assign(file);
-      };
-      setPendingLeave({ href: file, proceed });
-      setDialog("discard");
-    } else if (file) window.location.assign(file);
+    window.open(file, "_blank", "noopener");
   }
 
   function closeEditor(dirty: boolean) {

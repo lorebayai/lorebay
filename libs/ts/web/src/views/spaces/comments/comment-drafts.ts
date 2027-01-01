@@ -152,16 +152,6 @@ function editDraftKey(
     .join(":");
 }
 
-/** Whether this tab holds an unsaved comment edit on this record, which a full page load drops. */
-export function hasCommentEditDraft(
-  namespace: string,
-  record: string,
-  viewer: string,
-): boolean {
-  const state = editDraftStore.get(editDraftKey(namespace, record, viewer));
-  return Boolean(state && state.drafts.size > 0);
-}
-
 /** Keeps open comment edit drafts across view refreshes within the same tab. */
 export function useCommentEditDrafts(
   namespace: string,
