@@ -1298,10 +1298,6 @@ impl AuthHarness {
         Ok(id)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "existing account erasure privacy check includes retained org and purged Personal agent scope"
-    )]
     pub async fn count_account_rows(
         &self,
         account_id: Uuid,
@@ -1311,94 +1307,40 @@ impl AuthHarness {
     ) -> Result<i64> {
         let conn = self.state.database.connection();
         let mut total = 0_i64;
-        for (table, column) in [
-            ("account", "id"),
-            ("account_identity", "account_id"),
-            ("account_person", "account_id"),
-            ("account_change", "account_id"),
-            ("session", "account_id"),
-            ("device", "account_id"),
-            ("person_sign_in", "account_id"),
-            ("oauth_code", "account_id"),
-            ("device_sign_in_request", "account_id"),
-            ("hand_off", "account_id"),
-        ] {
-            total += count_where(
-                conn,
-                table,
-                Cond::all().add(Expr::col(Alias::new(column)).eq(account_id)),
-            )
-            .await?;
+        let eq = |col: &str, val: Uuid| Cond::all().add(Expr::col(Alias::new(col)).eq(val));
+        for &(table, column) in ACCOUNT_ID_TABLES {
+            total += count_where(conn, table, eq(column, account_id)).await?;
         }
-        total += count_where(
-            conn,
-            "agent_sign_in",
-            Cond::all()
-                .add(Expr::col(Alias::new("account_id")).eq(account_id))
-                .add(
-                    Cond::any()
-                        .add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id))
-                        .add(Expr::col(Alias::new("ended_at")).is_null()),
-                ),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "agent",
-            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "agent_departure_notice",
-            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-        )
-        .await?;
-        for table in [
-            "agent_arrival_ack",
-            "agent_arrival",
-            "agent_arrival_counter",
-        ] {
-            total += count_where(
-                conn,
-                table,
-                Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
-            )
-            .await?;
+        for &table in PERSONAL_TENANT_TABLES {
+            total += count_where(conn, table, eq("tenant_id", personal_tenant_id)).await?;
         }
-        total += count_where(
-            conn,
-            "account_deletion",
-            Cond::all()
-                .add(Expr::col(Alias::new("issuer")).eq(issuer))
-                .add(Expr::col(Alias::new("subject")).eq(subject)),
-        )
-        .await?;
-        total += count_where(
-            conn,
-            "refresh_token_history",
+        let agent_sign_in = eq("account_id", account_id).add(
             Cond::any()
-                .add(Expr::col(Alias::new("session_id")).eq(session_id))
-                .add(
-                    Expr::col(Alias::new("person_sign_in_id")).in_subquery(
-                        Query::select()
-                            .column(Alias::new("id"))
-                            .from(Alias::new("person_sign_in"))
-                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
-                            .to_owned(),
-                    ),
-                )
-                .add(
-                    Expr::col(Alias::new("agent_sign_in_id")).in_subquery(
-                        Query::select()
-                            .column(Alias::new("id"))
-                            .from(Alias::new("agent_sign_in"))
-                            .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
-                            .to_owned(),
-                    ),
-                ),
-        )
-        .await?;
+                .add(eq("tenant_id", personal_tenant_id))
+                .add(Expr::col(Alias::new("ended_at")).is_null()),
+        );
+        total += count_where(conn, "agent_sign_in", agent_sign_in).await?;
+        let deletion = Cond::all()
+            .add(Expr::col(Alias::new("issuer")).eq(issuer))
+            .add(Expr::col(Alias::new("subject")).eq(subject));
+        total += count_where(conn, "account_deletion", deletion).await?;
+        let sign_in_ids = |table: &str| {
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new("account_id")).eq(account_id))
+                .to_owned()
+        };
+        let history = Cond::any()
+            .add(Expr::col(Alias::new("session_id")).eq(session_id))
+            .add(
+                Expr::col(Alias::new("person_sign_in_id"))
+                    .in_subquery(sign_in_ids("person_sign_in")),
+            )
+            .add(
+                Expr::col(Alias::new("agent_sign_in_id")).in_subquery(sign_in_ids("agent_sign_in")),
+            );
+        total += count_where(conn, "refresh_token_history", history).await?;
         Ok(total)
     }
 }
@@ -3043,3 +2985,24 @@ fn released_tokens() -> Released {
         .surfaces(HashSet::from([Surface("tokens")]))
         .build()
 }
+
+const ACCOUNT_ID_TABLES: &[(&str, &str)] = &[
+    ("account", "id"),
+    ("account_identity", "account_id"),
+    ("account_person", "account_id"),
+    ("account_change", "account_id"),
+    ("session", "account_id"),
+    ("device", "account_id"),
+    ("person_sign_in", "account_id"),
+    ("oauth_code", "account_id"),
+    ("device_sign_in_request", "account_id"),
+    ("hand_off", "account_id"),
+];
+
+const PERSONAL_TENANT_TABLES: &[&str] = &[
+    "agent",
+    "agent_departure_notice",
+    "agent_arrival_ack",
+    "agent_arrival",
+    "agent_arrival_counter",
+];
