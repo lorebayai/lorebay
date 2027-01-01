@@ -123,30 +123,10 @@ fn single(row: Recorded, org: MessageValue, context: &RenderContext) -> Card {
         .line(Some(line))
         .square(row.square)
         .build();
-    let under = under(row.not_me.is_some());
     if let Some(offer) = row.offer {
-        let subject = message!(
-            messages,
-            "notifications-card-offered-subject",
-            name = offer.name.clone(),
-            goal = MessageValue::Message(offer.goal.name.clone())
-        );
-        let note = message!(
-            messages,
-            "notifications-card-offer-note",
-            name = offer.name.clone()
-        );
-        let heading = message!(messages, "notifications-card-offered", name = offer.name);
-        return Card::builder()
-            .subject(Some(subject))
-            .who(who)
-            .heading(Heading::Words(heading))
-            .lines(vec![note])
-            .goal(Some(offer.goal))
-            .button(row.not_me)
-            .under(under)
-            .build();
+        return offered(offer, who, row.not_me);
     }
+    let under = under(row.not_me.is_some());
     let subject = message!(
         messages,
         "notifications-card-recorded-subject",
@@ -169,6 +149,32 @@ fn single(row: Recorded, org: MessageValue, context: &RenderContext) -> Card {
         .lines(vec![on])
         .quote(row.quote)
         .button(row.not_me)
+        .under(under)
+        .build()
+}
+
+/// The card of one goal offer that still waits on the person it asks.
+fn offered(offer: Offer, who: Who, not_me: Option<Button>) -> Card {
+    let subject = message!(
+        messages,
+        "notifications-card-offered-subject",
+        name = offer.name.clone(),
+        goal = MessageValue::Message(offer.goal.name.clone())
+    );
+    let note = message!(
+        messages,
+        "notifications-card-offer-note",
+        name = offer.name.clone()
+    );
+    let heading = message!(messages, "notifications-card-offered", name = offer.name);
+    let under = under(not_me.is_some());
+    Card::builder()
+        .subject(Some(subject))
+        .who(who)
+        .heading(Heading::Words(heading))
+        .lines(vec![note])
+        .goal(Some(offer.goal))
+        .button(not_me)
         .under(under)
         .build()
 }
@@ -196,34 +202,7 @@ fn several(
         .build();
     let count = i64::try_from(rows.len()).map_err(|_| unrenderable())?;
     let answered = rows.iter().all(|row| row.answered);
-    let words = if answered {
-        message!(
-            messages,
-            "notifications-card-answers",
-            count = MessageValue::Count(count)
-        )
-    } else {
-        message!(
-            messages,
-            "notifications-card-decisions",
-            count = MessageValue::Count(count)
-        )
-    };
-    let subject = if answered {
-        message!(
-            messages,
-            "notifications-card-answers-subject",
-            agent = agents,
-            count = MessageValue::Count(count)
-        )
-    } else {
-        message!(
-            messages,
-            "notifications-card-decisions-subject",
-            agent = agents,
-            count = MessageValue::Count(count)
-        )
-    };
+    let (subject, words) = counted(answered, count, agents);
     let under = under(rows.iter().any(|row| row.not_me.is_some()));
     let answers = rows
         .into_iter()
@@ -249,6 +228,37 @@ fn several(
         .answers(answers)
         .under(under)
         .build())
+}
+
+/// The subject and the words beside the number.
+fn counted(answered: bool, count: i64, agents: MessageValue) -> (Message, Message) {
+    let count = MessageValue::Count(count);
+    if answered {
+        let words = message!(
+            messages,
+            "notifications-card-answers",
+            count = count.clone()
+        );
+        let subject = message!(
+            messages,
+            "notifications-card-answers-subject",
+            agent = agents,
+            count = count
+        );
+        return (subject, words);
+    }
+    let words = message!(
+        messages,
+        "notifications-card-decisions",
+        count = count.clone()
+    );
+    let subject = message!(
+        messages,
+        "notifications-card-decisions-subject",
+        agent = agents,
+        count = count
+    );
+    (subject, words)
 }
 
 fn under(can_undo: bool) -> Vec<Message> {

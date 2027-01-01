@@ -302,7 +302,7 @@ pub struct NotificationFacts {
     /// Display names by ID, including proposal entry titles.
     pub names: BTreeMap<Uuid, Value>,
     /// The AI tool's vendor code of each agent or agent sign-in the email marks, by its ID.
-    #[builder(default)]
+    #[builder(default = BTreeMap::new())]
     pub vendor_codes: BTreeMap<Uuid, String>,
     /// The approved entry path or decline reason visible to this reader.
     #[builder(default = None)]
@@ -431,9 +431,9 @@ pub struct DecisionFacts {
     #[builder(default = false)]
     pub can_not_me: bool,
     /// The recorded answer, where an agent recorded it.
-    #[builder(default)]
+    #[builder(default = None)]
     pub decision_id: Option<Uuid>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub offered_goal: Option<OfferedGoal>,
 }
 

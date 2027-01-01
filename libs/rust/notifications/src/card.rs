@@ -10,21 +10,21 @@ use crate::{InlineImage, messages};
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Card {
     /// The mailbox's subject where it differs from the Inbox line.
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) subject: Option<Message>,
     pub(crate) who: Who,
     pub(crate) heading: Heading,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub(crate) lines: Vec<Message>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) quote: Option<Quote>,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub(crate) answers: Vec<Answer>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) goal: Option<Goal>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) button: Option<Button>,
-    #[builder(default)]
+    #[builder(default = Vec::new())]
     pub(crate) under: Vec<Message>,
 }
 
@@ -51,9 +51,9 @@ impl Card {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Who {
     pub(crate) name: Message,
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) line: Option<Message>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub(crate) square: Option<Square>,
 }
 
@@ -174,7 +174,7 @@ pub(crate) struct Button {
     pub(crate) label: Message,
     pub(crate) url: Url,
     /// A white button, for one that takes something back.
-    #[builder(default)]
+    #[builder(default = false)]
     pub(crate) quiet: bool,
 }
 
