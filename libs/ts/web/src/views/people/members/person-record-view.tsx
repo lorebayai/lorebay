@@ -435,6 +435,12 @@ function Record({
   const removed = Boolean(member.removed_at || done === "removal");
   const canEdit = Boolean(canManage && !removed);
   const canStart = canEdit && availability === "ready";
+  const canDepart = (canManage || self) && !removed && availability === "ready";
+  const departureAction = t(
+    self
+      ? "web.people.personRecordView.leaveAction"
+      : "web.people.personRecordView.removeAction",
+  );
   const viaCore = (to: string): to is CoreOrgRole =>
     coreRole(currentRole) && coreRole(to);
   const person = {
@@ -444,6 +450,13 @@ function Record({
     current: currentRole,
     self,
   };
+  const departureTitle = self
+    ? t("web.people.memberEffects.leaveOrganization", {
+        organization: `\u2068${person.organization}\u2069`,
+      })
+    : t("web.people.memberEffects.removeFrom", {
+        name: `\u2068${person.name}\u2069`,
+      });
   const roleOptions = releasedRoles(roles, navigation.released)
     .map((option) => displayRoleOption(t, option))
     .filter(
@@ -629,7 +642,7 @@ function Record({
 
   async function previewRemoval() {
     if (
-      !canStart ||
+      !canDepart ||
       !removal ||
       locked ||
       roleRunning ||
@@ -706,7 +719,7 @@ function Record({
     active?.kind === "removal" &&
     (active.outcome?.kind === "pending" ||
       active.outcome?.kind === "unknown" ||
-      (canStart && removal))
+      (canDepart && removal))
       ? active
       : undefined;
   const roleOutcome = outcome?.intent.kind === "role" ? outcome : undefined;
@@ -1093,7 +1106,7 @@ function Record({
             </span>
           </Title>
         )}
-        {showRecord && phone && canStart && removal && (
+        {showRecord && phone && canDepart && removal && (
           <Menu presentation="sheet">
             <MenuTrigger
               ref={remove}
@@ -1109,7 +1122,7 @@ function Record({
                 disabled={locked || roleRunning || removalPending}
                 onSelect={() => void previewRemoval()}
               >
-                {t("web.people.personRecordView.removeAction")}
+                {departureAction}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -1172,12 +1185,12 @@ function Record({
                 {detailsRow}
               </div>
             )}
-            {((canStart && removal) || removalOutcome) && (
+            {((canDepart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine
                   outcome={memberOutcome(t, removalOutcome)}
                   onRetry={
-                    canStart && removal
+                    canDepart && removal
                       ? () => {
                           remove.current?.focus();
                           if (outcome?.retry) outcome.retry();
@@ -1186,7 +1199,7 @@ function Record({
                       : undefined
                   }
                 />
-                {!phone && canStart && removal && (
+                {!phone && canDepart && removal && (
                   <SidePanelActions
                     inlineWithoutPanel
                     other={
@@ -1199,7 +1212,7 @@ function Record({
                         loading={removalChecking}
                         onClick={() => void previewRemoval()}
                       >
-                        {t("web.people.personRecordView.removeAction")}
+                        {departureAction}
                       </Button>
                     }
                   />
@@ -1293,10 +1306,10 @@ function Record({
         <ConfirmDialog
           open
           presentation={questionPhone ? "sheet" : "dialog"}
+          layout={self ? "membership-departure" : undefined}
+          closeInHeader={self}
           tone="danger"
-          title={t("web.people.memberEffects.removeFrom", {
-            name: `\u2068${person.name}\u2069`,
-          })}
+          title={departureTitle}
           consequences={
             <div
               role="status"
@@ -1309,8 +1322,16 @@ function Record({
               <Skeleton />
             </div>
           }
-          cancelLabel={t("web.people.memberEffects.keepName")}
-          confirmLabel={t("web.people.memberEffects.removeName")}
+          cancelLabel={t(
+            self && questionPhone
+              ? "web.people.memberEffects.close"
+              : "web.people.memberEffects.keepName",
+          )}
+          confirmLabel={t(
+            self
+              ? "web.people.memberEffects.leave"
+              : "web.people.memberEffects.removeName",
+          )}
           confirmDisabled
           confirmLoading={active.resumed || undefined}
           dismissible={!active.resumed}
@@ -1329,11 +1350,15 @@ function Record({
           <ConfirmDialog
             open
             presentation={questionPhone ? "sheet" : "dialog"}
-            title={t("web.people.memberEffects.removeFrom", {
-              name: `\u2068${person.name}\u2069`,
-            })}
+            layout={self ? "membership-departure" : undefined}
+            closeInHeader={self}
+            title={departureTitle}
             description={t("web.people.memberEffects.previewFailedSentence")}
-            cancelLabel={t("web.people.memberEffects.keepName")}
+            cancelLabel={t(
+              self && questionPhone
+                ? "web.people.memberEffects.close"
+                : "web.people.memberEffects.keepName",
+            )}
             confirmLabel={t("web.people.memberEffects.tryAgain")}
             finalFocus={() => remove.current ?? title.current}
             onConfirm={() => {
@@ -1355,6 +1380,7 @@ function Record({
           viewerId={viewerId}
           viewer={viewer}
           name={person.name}
+          leavingOrganization={self ? person.organization : undefined}
           photo={member.photo}
           namespaceSlug={namespace.slug}
           webBase={navigation.webBase}

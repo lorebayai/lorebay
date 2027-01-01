@@ -1,3 +1,4 @@
+import { discoverySchema, listPeople } from "@lorebay/web/api";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -6,14 +7,19 @@ import type { Page } from "@playwright/test";
 import { expectGenericPage, expectLinkNotice } from "../pages/notices";
 import { at, sameAddress } from "../address";
 import {
+  addDatabasePerson,
+  agentNeeds,
   asPerson,
   browserSignInNeeds,
   cliSignInNeeds,
   httpRefusal,
+  joinSpace,
   needsWithRefusals,
   openInbox,
   personAt,
   readNamespacePermissions,
+  signInNeeds,
+  spaceWith,
 } from "../flows";
 import { newIdempotencyKey } from "../idempotency";
 import { expect, test } from "../fixtures";
@@ -616,3 +622,91 @@ async function expectAppearanceSettings(
     await second.context().close();
   }
 }
+
+test("web/people/members: Review a changed removal preview before removing a person", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (!test.needs("surface.server_settings")) return;
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org: await target.makeOrg(1) },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+    ))
+  )
+    return;
+  if (!test.needs("surface.members")) return;
+  const org = await target.makeOrg(1, { own: true, databaseAccounts: true });
+  const response = await fetch(
+    new URL("/v1/discovery", org.web ?? discovery.bases.web),
+  );
+  expect(response.ok).toBe(true);
+  const db = discoverySchema.parse(await response.json());
+  if (db.capabilities.flow_modes.session_token !== "run") {
+    test
+      .info()
+      .annotations.push({
+        type: "absent",
+        description: "flow_modes.session_token.run",
+      });
+    return;
+  }
+  const admin = await signIn(org, personAt(org, 0));
+  const person = await addDatabasePerson(admin, page, org);
+  const member = await signIn(org, person);
+  const space = await spaceWith(admin, `Removal review ${person.username}`, [
+    [person, "contributor"],
+  ]);
+  const agent = await connect(org, person, "Planner");
+  const people = `v1/namespaces/${org.slug}/people`;
+  const roster = await asPerson(db, admin, `${people}?find=${person.username}`);
+  const record = listPeople.answer
+    .parse(await roster.json())
+    .items.find(({ username }) => username === person.username);
+  if (!record) throw new Error("The added person is missing from Members");
+  const preview = await asPerson(db, admin, `${people}/${record.id}`, {
+    method: "DELETE",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": newIdempotencyKey(),
+    },
+    body: JSON.stringify({ confirm: false }),
+  });
+  expect(preview.status).toBe(422);
+  const { confirmation } = (await preview.json()) as { confirmation?: string };
+
+  await admin.page.goto(
+    at(db.bases.web, `${org.slug}/settings/members/${person.username}`).href,
+  );
+  await admin.page.getByRole("button", { name: "Remove…" }).click();
+  const sheet = admin.page.getByRole("alertdialog", {
+    name: "Remove Lee Park?",
+  });
+  const remove = sheet.getByRole("button", { name: /Remove Lee/u });
+  await expect(remove).toBeEnabled();
+  if (confirmation !== undefined) {
+    await joinSpace(member, agent, space, "Planner");
+    await remove.click();
+    await expect(
+      sheet.getByText("This changed since you opened it."),
+    ).toBeVisible();
+    await sheet.getByRole("button", { name: /Agent stops/u }).click();
+    await expect(sheet.getByText("Planner", { exact: true })).toBeVisible();
+  } else {
+    test
+      .info()
+      .annotations.push({
+        type: "compatibility",
+        description: "Tokenless removal preview",
+      });
+  }
+  await remove.click();
+  await expect(
+    admin.page.getByText("Former member", { exact: true }),
+  ).toBeVisible();
+});

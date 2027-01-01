@@ -270,6 +270,41 @@ export const RemoveMember: Story = {
   },
 };
 
+export const LeaveOrganization: Story = {
+  name: "Leave your organization",
+  args: { actorId: "dana", addressedUsername: "dana" },
+  play: async ({ args, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    if (args.phone) {
+      await userEvent.click(
+        await page.findByRole("button", { name: "Member actions" }),
+      );
+    }
+    await userEvent.click(
+      await page.findByRole(args.phone ? "menuitem" : "button", {
+        name: "Leave…",
+      }),
+    );
+    const sheet = within(
+      await page.findByRole("alertdialog", { name: /^Leave /u }),
+    );
+    await expect(
+      await sheet.findByRole("button", { name: "Leave", exact: true }),
+    ).toBeEnabled();
+    if (args.phone)
+      await expect(
+        sheet.getByRole("button", { name: "Close", exact: true }),
+      ).toBeVisible();
+  },
+};
+
+export const LeaveOrganizationOnAPhone: Story = {
+  ...LeaveOrganization,
+  name: "Leave your organization on a phone",
+  args: { ...LeaveOrganization.args, phone: true },
+  globals: phone,
+};
+
 export const RemoveMemberClosed: Story = {
   name: "Remove a member, closed",
   args: RemoveMember.args,

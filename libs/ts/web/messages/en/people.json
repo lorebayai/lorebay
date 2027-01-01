@@ -43,11 +43,14 @@
     "usersFileTitle": "First, take {name} out of the Users file",
     "usersFileDetail": "The file is on your server. {name} leaves when the server starts again.",
     "removeFrom": "Remove {name}?",
+    "leaveOrganization": "Leave {organization}?",
+    "leave": "Leave",
     "keepName": "Cancel",
     "removeName": "Remove",
     "checkingLabel": "Checking what this changes",
     "previewFailedSentence": "We couldn’t check what this changes.",
     "tryAgain": "Try again",
+    "signInsEnd": "Sign-ins and tokens end.",
     "stays": "Past work stays. Sign-ins and tokens end."
   },
   "memberRoster": {
@@ -99,6 +102,7 @@
     "couldntLoadThisPersonsRecord": "Couldn’t load this person’s record.",
     "seeAgentsInTheRegistry": "See agents in the registry",
     "actions": "Member actions",
+    "leaveAction": "Leave…",
     "removeAction": "Remove…",
     "details": "Details",
     "username": "Username",

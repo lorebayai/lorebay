@@ -132,6 +132,8 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   cancelLabel: ReactNode;
   tone?: "default" | "danger";
   layout?: "sectioned" | "membership-departure" | "impact";
+  /** Moves the cancel button into the header of a membership-departure sheet. */
+  closeInHeader?: boolean;
   /** Keeps the sheet open on outside press while children hold typed text. */
   keepOnOutsidePress?: boolean;
   onConfirm?: DialogCloseProps["action"];
@@ -603,6 +605,10 @@ function ConfirmDialogBody(
       .filter(Boolean)
       .join(" ") || undefined;
 
+  const headerClose =
+    props.sheet &&
+    props.layout === "membership-departure" &&
+    props.closeInHeader;
   const answerDisabled = blocked || confirmDisabled || confirmLoading === true;
   const answerDescription =
     answerDisabled &&
@@ -793,8 +799,12 @@ function ConfirmDialogBody(
   return (
     <>
       {props.layout === "membership-departure" && props.sheet ? (
-        <DialogHeader className={styles.departureHeader}>
+        <DialogHeader
+          className={styles.departureHeader}
+          data-close={headerClose || undefined}
+        >
           {question}
+          {headerClose && cancelAction}
         </DialogHeader>
       ) : (
         question
@@ -925,11 +935,11 @@ function ConfirmDialogBody(
         {impact && props.sheet ? (
           <>
             {primaryAction ?? confirmAction}
-            {cancelAction}
+            {!headerClose && cancelAction}
           </>
         ) : (
           <>
-            {cancelAction}
+            {!headerClose && cancelAction}
             {primaryAction ?? confirmAction}
           </>
         )}
