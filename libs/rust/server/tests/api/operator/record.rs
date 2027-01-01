@@ -1274,7 +1274,20 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
             "space_id": space,
             "title": "Gate shift goal",
             "outcome": {"parts": [{"inferred": "Outcome for gates"}]},
-            "checks": [{"wording": {"parts": [{"inferred": "Gate goal check"}]}}],
+            "checks": [
+                {"wording": {"parts": [{"inferred": "Gate goal check"}]}},
+                {
+                    "wording": {"parts": [{"inferred": "Target latency"}]},
+                    "kind": "target",
+                    "target": {
+                        "name": "API: p99 latency",
+                        "unit": "ms",
+                        "direction": "at_most",
+                        "baseline": 100,
+                        "target": 50,
+                    },
+                },
+            ],
             "due": "2099-12-31",
             "gates": [
                 {"wording": {"parts": [{"inferred": "Privatefirstgate"}]}, "person": "alice"},
@@ -1321,6 +1334,7 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
     )
     .await;
     Box::pin(t.cli(&goal_id, "gates.1.wording", Some(&goal_id))).await?;
+    Box::pin(t.cli(&goal_id, "checks.2.target_name", Some(&goal_id))).await?;
     let req = t
         .api(
             (
@@ -1335,6 +1349,7 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
     assert!(
         text.contains("Privatefirstgate")
             && !text.contains("Privatesecondgate")
+            && !text.contains("p99 latency")
             && text.contains("Erased by the server's operator"),
         "{text}"
     );

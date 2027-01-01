@@ -937,8 +937,10 @@ fn rewrite_proposal_check_target_line(req: &mut request::Model, check_key: &str,
     for line in lines {
         if let Some(s) = line.as_str()
             && let Some(rest) = s.strip_prefix(&prefix)
-            && let Some((_, tail)) = rest.split_once(": ")
+            && let Some(arrow) = rest.find(" → ")
+            && let Some((name, _)) = rest[..arrow].rsplit_once(": ")
         {
+            let tail = &rest[name.len() + ": ".len()..];
             *line = json!(format!("{prefix}{text}: {tail}"));
         }
     }
