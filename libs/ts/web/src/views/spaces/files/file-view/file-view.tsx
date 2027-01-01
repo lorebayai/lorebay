@@ -802,6 +802,12 @@ export function FileView(props: FileViewProps) {
   );
 }
 
+function roundPreviewSize(bytes: number, round: (value: number) => number) {
+  // The server's smallest preview limit is 1 MB.
+  const step = bytes >= 1_000_000_000 ? 100_000_000 : 100_000;
+  return round(bytes / step) * step;
+}
+
 function FileRecordView({
   namespace,
   spaceId,
@@ -2619,14 +2625,17 @@ function FileRecordView({
     ? (copy.author.bareName ?? copy.author.name)
     : copy.author.name;
   const stagedExtension = fileExtension(file.filename);
-  const stagedKind =
-    stagedExtension === ".key" ? (
-      t("web.files.stagedSheet.kindKeynote")
-    ) : (plainPreview?.kind ?? file.kindCode) === "other" && stagedExtension ? (
-      <bdi>{stagedExtension}</bdi>
-    ) : (
-      file.kind
-    );
+  const isKeynote = stagedExtension === ".key";
+  const stagedKindCode = isKeynote
+    ? "slides"
+    : (plainPreview?.kind ?? file.kindCode);
+  const stagedKind = isKeynote ? (
+    t("web.files.stagedSheet.kindKeynote")
+  ) : stagedKindCode === "other" && stagedExtension ? (
+    <bdi>{stagedExtension}</bdi>
+  ) : (
+    file.kind
+  );
   const audioDuration =
     plainState === "audio"
       ? plainPreview?.preview?.facts.duration_ms
@@ -2646,8 +2655,14 @@ function FileRecordView({
         const sizes = plainPreview?.overLimit;
         return sizes
           ? t("web.files.plainPreview.overLimit", {
-              size: format.decimalSize(sizes.size, "exact"),
-              limit: format.decimalSize(sizes.limit, "exact"),
+              size: format.decimalSize(
+                roundPreviewSize(sizes.size, Math.ceil),
+                "exact",
+              ),
+              limit: format.decimalSize(
+                roundPreviewSize(sizes.limit, Math.floor),
+                "exact",
+              ),
             })
           : t("web.files.plainPreview.tooLarge");
       }
@@ -2688,10 +2703,10 @@ function FileRecordView({
       glyph={
         <Icon
           icon={
-            plainPreview
-              ? previewKindIcon(plainPreview.kind)
-              : file.kindCode === "slides"
-                ? Presentation
+            stagedKindCode === "slides"
+              ? Presentation
+              : plainPreview
+                ? previewKindIcon(plainPreview.kind)
                 : FileIcon
           }
         />
