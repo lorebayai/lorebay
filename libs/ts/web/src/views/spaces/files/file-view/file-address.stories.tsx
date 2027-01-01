@@ -134,7 +134,7 @@ export const ReadOnlyAction: Story = {
       canvas.getByRole("button", { name: "More file actions" }),
     );
     await expect(
-      canvas.queryByText(/^Use this version again|^Delete v/),
+      canvas.queryByText(/^Use version|^Delete version/),
     ).not.toBeInTheDocument();
   },
 };
@@ -360,7 +360,7 @@ export const CatalogueFileOnly: Story = {
   async play({ canvas, userEvent }) {
     const file = await canvas.findByRole("article", { name: "Crew FAQ" });
     await expect(await shownVersion(file, userEvent)).toHaveTextContent(
-      "File v2 ·",
+      "Version 2 ·",
     );
     await expect(
       within(file).queryByRole("link", { name: "Crew FAQ and emails" }),
@@ -412,7 +412,7 @@ export const CatalogueTaskRetires: Story = {
     );
     const current = await canvas.findByRole("article", { name: "Crew FAQ" });
     await expect(await shownVersion(current, userEvent)).toHaveTextContent(
-      "File v2 ·",
+      "Version 2 ·",
     );
     await expect(
       within(current).queryByRole("link", { name: "Crew FAQ and emails" }),
@@ -427,7 +427,7 @@ export const CataloguePhysicalVersions: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /^Version 1$/u }));
     const historical = await canvas.findByRole("article", { name: "Crew FAQ" });
     await expect(await shownVersion(historical, userEvent)).toHaveTextContent(
-      "File v1 ·",
+      "Version 1 ·",
     );
     const returns = canvas.getByLabelText("Catalogue origin returns");
     await userEvent.click(
@@ -444,7 +444,7 @@ export const CataloguePhysicalVersions: Story = {
     );
     await expect(
       await canvas.findByRole("combobox", { name: "To version" }),
-    ).toHaveTextContent("File v2");
+    ).toHaveTextContent("Version 2");
     await userEvent.click(
       canvas.getByRole("button", { name: "Malformed comparison" }),
     );

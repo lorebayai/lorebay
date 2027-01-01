@@ -156,13 +156,13 @@
 .layout[data-compare] .tray {
   border-radius: var(--radius-md);
 }
-.root[data-media]:not([data-panel]) .inner,
-.root[data-media]:not([data-panel]) .previewColumn {
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .inner,
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .previewColumn {
   display: flex;
   flex: 1;
   flex-direction: column;
 }
-.root[data-media]:not([data-panel]) .layout {
+.root:is([data-media], [data-fill-tray]):not([data-panel]) .layout {
   flex: 1;
   align-items: stretch;
 }
@@ -173,6 +173,15 @@
   display: grid;
   flex: 1;
   align-content: center;
+}
+.root[data-fill-tray]:not([data-panel]) {
+  padding-block-end: 0;
+}
+.root[data-fill-tray]:not([data-panel]) .tray {
+  flex: 1;
+}
+.root[data-fill-tray]:not([data-panel]) .tray:last-child {
+  margin-block-end: calc(-1 * var(--shell-inset-bottom, 0px));
 }
 .folds {
   display: grid;
@@ -663,6 +672,11 @@ section > .sheetVersions > :is(:first-child, :last-child) {
 
 .root[data-phone] .versionAction {
   --link-target-size: var(--space-target-touch);
+}
+
+.versionLine[data-phone-inset] {
+  margin-left: max(var(--space-md), env(safe-area-inset-left));
+  margin-right: max(var(--space-md), env(safe-area-inset-right));
 }
 
 .description {

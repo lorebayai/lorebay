@@ -350,7 +350,7 @@ async function openFileDetails(page: Page) {
 async function restoreAfterLosingReply(page: Page, address: URL) {
   const versions = await openVersions(page);
   const restore = versions.getByRole("button", {
-    name: "Use this version again, v1",
+    name: "Use version 1 again",
   });
   await restore.click();
   const dialog = page.getByRole("alertdialog", {
@@ -393,12 +393,12 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
   }
   await page.getByRole("button", { name: "Try again" }).click();
   const details = await openFileDetails(page);
-  await expect(details).toContainText(/Restored by .+ from v1/u);
+  await expect(details).toContainText(/Restored by .+ from version 1/u);
   await page.keyboard.press("Escape");
   await expect(details).toBeHidden();
   const reloaded = await openVersions(page);
-  await expect(reloaded.getByRole("link", { name: /^File v3/u })).toBeVisible();
-  await expect(reloaded.getByRole("link", { name: /^File v4/u })).toHaveCount(
+  await expect(reloaded.getByRole("link", { name: /^Version 3/u })).toBeVisible();
+  await expect(reloaded.getByRole("link", { name: /^Version 4/u })).toHaveCount(
     0,
   );
 }
@@ -419,7 +419,7 @@ async function readPublishedComparison(reader: Page, address: URL) {
   await expect(preview.getByText(/^- .*Draft.*count:.*12/u)).toBeVisible();
   await expect(preview.getByText(/^\+ .*Published.*count:.*9/u)).toBeVisible();
   await expect(
-    reader.getByRole("button", { name: /^Use this version again/u }),
+    reader.getByRole("button", { name: /^Use version/u }),
   ).toHaveCount(0);
   await reader.reload();
   await expect(reader).toHaveURL(
@@ -433,11 +433,11 @@ async function readPublishedComparison(reader: Page, address: URL) {
   await expect(picker.or(toVersion)).toBeVisible();
   if (await picker.isVisible()) {
     await expect(
-      secondTab.getByRole("button", { name: /^File v2\b.*To version/u }),
+      secondTab.getByRole("button", { name: /^Version 2\b.*To version/u }),
     ).toBeVisible();
     await picker.click();
   }
-  await expect(toVersion).toContainText("File v2");
+  await expect(toVersion).toContainText("Version 2");
   await secondTab.close();
   await reader.goto(`${address.href}?compare=1..3`);
   await expect(
@@ -493,7 +493,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
     reader.getByRole("button", { name: "Versions 3", exact: true }),
   ).toBeVisible();
   const details = await openFileDetails(reader);
-  await expect(details).toContainText(/Restored by .+ from v1/u);
+  await expect(details).toContainText(/Restored by .+ from version 1/u);
   await reader.keyboard.press("Escape");
   await expect(details).toBeHidden();
   await expect(
@@ -505,7 +505,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
     await expect(reader).toHaveURL(address.href);
     const readerVersions = await openVersions(reader);
     await expect(
-      readerVersions.getByRole("link", { name: /^File v3/u }),
+      readerVersions.getByRole("link", { name: /^Version 3/u }),
     ).toBeVisible();
     await expect(
       reader.getByRole("button", { name: "Compare", exact: true }),

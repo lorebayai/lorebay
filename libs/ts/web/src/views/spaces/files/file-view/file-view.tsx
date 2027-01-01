@@ -1807,16 +1807,6 @@ function FileRecordView({
     setAnnouncement(file.filename);
   };
   const actionSize = phone || staged ? "page-action" : "sm";
-  const downloadButton = opening && onDownload && (
-    <Button
-      size={actionSize}
-      variant={reviewing ? "secondary" : phone ? "primary" : "secondary"}
-      leadingIcon={Download}
-      onClick={download}
-    >
-      {t("web.files.fileView.download")}
-    </Button>
-  );
   const transferLabel = canShare
     ? t("web.files.fileView.shareOrSave")
     : t("web.files.fileView.download");
@@ -1840,26 +1830,6 @@ function FileRecordView({
       if (sharing.current === controller) sharing.current = null;
     }
   }
-  const primary = opening && (reviewing || onDownload) && (
-    <Button
-      size={actionSize}
-      variant="primary"
-      leadingIcon={reviewing || canShare ? undefined : Download}
-      render={
-        reviewing && reviewAddress ? (
-          <a
-            href={reviewAddress}
-            onClick={(event) => {
-              followRouteLink(event, reviewAddress, onNavigate);
-            }}
-          />
-        ) : undefined
-      }
-      onClick={reviewing ? undefined : transfer}
-    >
-      {reviewing ? t("web.files.fileView.openReview") : transferLabel}
-    </Button>
-  );
   const sourceText = (revision: FileCopy) => revision.source ?? "";
   const imageLabel = description ?? file.title;
   function comparisonLayer(
@@ -1882,6 +1852,7 @@ function FileRecordView({
   let preview: ReactNode;
   let isNoPreview = false;
   let mediaTray = false;
+  let comparisonDownloadsCopy = false;
   const previewMoment = (
     title: string,
     description: ReactNode,
@@ -1982,6 +1953,11 @@ function FileRecordView({
       );
     }
   } else if (comparison && comparing) {
+    comparisonDownloadsCopy =
+      Boolean(comparison.unavailable || !texts) &&
+      comparison.sides.some(
+        ({ number, download }) => number === copy.number && download,
+      );
     preview = (
       <FileComparisonContent
         file={{ ...file, comparison }}
@@ -2076,6 +2052,38 @@ function FileRecordView({
     preview = noPreview;
   }
 
+  const canDownload = opening && onDownload && !comparisonDownloadsCopy;
+  const downloadButton = canDownload && (
+    <Button
+      size={actionSize}
+      variant={reviewing || !phone ? "secondary" : "primary"}
+      leadingIcon={Download}
+      onClick={download}
+    >
+      {t("web.files.fileView.download")}
+    </Button>
+  );
+  const primary = opening && (reviewing || canDownload) && (
+    <Button
+      size={actionSize}
+      variant={phone && comparing ? "ghost" : "primary"}
+      leadingIcon={reviewing || canShare ? undefined : Download}
+      render={
+        reviewing && reviewAddress ? (
+          <a
+            href={reviewAddress}
+            onClick={(event) => {
+              followRouteLink(event, reviewAddress, onNavigate);
+            }}
+          />
+        ) : undefined
+      }
+      onClick={reviewing ? undefined : transfer}
+    >
+      {reviewing ? t("web.files.fileView.openReview") : transferLabel}
+    </Button>
+  );
+
   const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
   const backHref =
     !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
@@ -2133,7 +2141,7 @@ function FileRecordView({
   }
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
-  const transferInMenu = phone && opening && reviewing && onDownload;
+  const transferInMenu = phone && reviewing && canDownload;
   if (previews && opening && !comparing && !file.preview && doc) {
     const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
@@ -2414,7 +2422,7 @@ function FileRecordView({
             </Button>
           )}
           {more}
-          {opening && onDownload && downloadButton}
+          {downloadButton}
           {reviewing && primary}
         </div>
       </div>
@@ -2545,7 +2553,10 @@ function FileRecordView({
     opening &&
     newest &&
     newest.number > copy.number && (
-      <div className={css.versionLine}>
+      <div
+        className={css.versionLine}
+        data-phone-inset={(phone && staged) || undefined}
+      >
         <p role="status">
           {staged
             ? t("web.files.stagedSheet.newerVersion")
@@ -2683,6 +2694,7 @@ function FileRecordView({
       data-panel={panel || undefined}
       data-wide={wide || undefined}
       data-media={mediaTray || undefined}
+      data-fill-tray={(opening && !isNoPreview && !comparing) || undefined}
       aria-labelledby={fileId}
     >
       <div className={css.inner}>
@@ -2737,18 +2749,21 @@ function FileRecordView({
             </aside>
           )}
           <div className={css.previewColumn}>
-            {comparing && renderedComparison && (
+            {comparing && (renderedComparison || (phone && primary)) && (
               <div className={css.compareTools}>
-                <Button
-                  size={size}
-                  variant="secondary"
-                  aria-pressed={source}
-                  onClick={() => {
-                    setSource((shown) => !shown);
-                  }}
-                >
-                  {t("web.files.fileView.source")}
-                </Button>
+                {renderedComparison && (
+                  <Button
+                    size={size}
+                    variant="secondary"
+                    aria-pressed={source}
+                    onClick={() => {
+                      setSource((shown) => !shown);
+                    }}
+                  >
+                    {t("web.files.fileView.source")}
+                  </Button>
+                )}
+                {phone && primary}
               </div>
             )}
             {opening &&
@@ -2791,6 +2806,7 @@ function FileRecordView({
         </div>
       </div>
       {phone &&
+        !comparing &&
         primary &&
         (panel ? (
           <Dock>{primary}</Dock>
