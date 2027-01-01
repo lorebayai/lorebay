@@ -1119,11 +1119,7 @@ export function FocusedReview({
     title: ReactNode,
     body: ReactNode,
     foot?: ReactNode,
-    {
-      aside,
-      below,
-      compact,
-    }: { aside?: ReactNode; below?: ReactNode; compact?: boolean } = {},
+    { aside, below }: { aside?: ReactNode; below?: ReactNode } = {},
   ) {
     const completed =
       !proposal.erasure &&
@@ -1194,7 +1190,6 @@ export function FocusedReview({
                 : undefined
             }
             data-pinned={atFoot ? "" : undefined}
-            data-compact={compact || undefined}
           >
             <div className={css.column}>
               <div className={css.main}>{body}</div>
@@ -1961,7 +1956,6 @@ export function FocusedReview({
           </Button>
         </div>
       ) : undefined,
-      { compact: true },
     );
   }
 

@@ -479,10 +479,6 @@
   padding-block: var(--space-md);
 }
 
-.review[data-phone] .paneBody[data-compact] {
-  flex: 0 1 auto;
-}
-
 .review[data-phone] .cardFoot {
   flex: none;
   padding: var(--space-md) var(--pane-gutter)

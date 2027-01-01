@@ -346,7 +346,6 @@ function GoalStepUpDecisionInner({
               kind: "goal",
               change: {
                 ...goalReview.change,
-                fields: undefined,
                 difference: reviewedEdit.difference,
                 effects: reviewedEdit.effects,
                 preview: reviewedEdit.preview

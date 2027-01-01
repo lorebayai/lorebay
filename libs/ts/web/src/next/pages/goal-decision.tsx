@@ -191,28 +191,14 @@ export function useGoalDecision(
         refresh();
         return;
       }
-      const heldStatus = decisions.status(outcomeId ?? lockId);
-      const outcome: GoalDecisionOutcome =
-        heldStatus === "unverifiable"
-          ? {
-              kind: "unknown",
-              reload: true,
-              message:
-                decisions.message(outcomeId ?? lockId) ??
-                t("web.goalPages.page.decisionUnavailable", {
-                  brand: t("brand"),
-                }),
-            }
-          : {
-              kind: "refused",
-              message:
-                (answer
-                  ? refusalText(t, answer)
-                  : decisions.message(outcomeId ?? lockId)) ??
-                t("web.goalPages.page.decisionUnavailable", {
-                  brand: t("brand"),
-                }),
-            };
+      const outcome: GoalDecisionOutcome = {
+        kind: "refused",
+        message:
+          (answer
+            ? refusalText(t, answer)
+            : decisions.message(outcomeId ?? lockId)) ??
+          t("web.goalPages.page.decisionUnavailable", { brand: t("brand") }),
+      };
       setDialogOutcome({ dialogId, outcome });
       refresh();
       return outcome;
