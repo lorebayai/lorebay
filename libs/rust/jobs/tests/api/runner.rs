@@ -1,12 +1,18 @@
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, OnceLock};
+use std::fmt::{Debug, Write as _};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode};
+use tokio::runtime::Builder;
 use tokio::sync::Notify;
 use tokio::time::{Instant, timeout};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id, Record};
+use tracing::subscriber::with_default;
+use tracing::{Event, Level, Metadata, Subscriber};
 
 use crate::helpers::{CountingJob, eventually, test_database};
 
@@ -111,6 +117,150 @@ async fn start_runs_only_jobs_for_its_roles() -> Result<()> {
         "serve jobs require the serve role"
     );
     Ok(())
+}
+
+#[test]
+fn panicking_claims_rows_job_logs_panic_without_message() -> Result<()> {
+    assert_panicking_job_logs(
+        "panicking-claims",
+        RunMode::ClaimsRows,
+        "sensitive-claims-panic-payload",
+    )
+}
+
+#[test]
+fn panicking_leased_job_logs_panic_without_message() -> Result<()> {
+    assert_panicking_job_logs(
+        "panicking-leased",
+        RunMode::Leased(LeaseKey::new(901)),
+        "sensitive-leased-panic-payload",
+    )
+}
+
+fn assert_panicking_job_logs(key: &'static str, mode: RunMode, secret: &'static str) -> Result<()> {
+    let logs = capture_panicking_job_logs(key, mode, secret)?;
+    assert!(logs.contains("ERROR"), "missing ERROR level:\n{logs}");
+    assert!(logs.contains(key), "missing job key:\n{logs}");
+    assert!(logs.contains("panicked"), "missing panic reason:\n{logs}");
+    assert!(!logs.contains(secret), "panic payload leaked:\n{logs}");
+    Ok(())
+}
+
+fn capture_panicking_job_logs(
+    key: &'static str,
+    mode: RunMode,
+    message: &'static str,
+) -> Result<String> {
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = ErrorLogs(output.clone());
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    with_default(subscriber, || {
+        runtime.block_on(async {
+            let database = test_database().await?;
+            let job = Arc::new(PanickingJob {
+                key,
+                mode,
+                message,
+                panicked: AtomicBool::new(false),
+            });
+            let runner = JobRunner::start(
+                database.settings(database.leases_for_two_processes().0),
+                vec![job.clone()],
+            )
+            .await?;
+            eventually(Duration::from_secs(60), || {
+                job.panicked.load(Ordering::SeqCst)
+                    && output
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .iter()
+                        .any(|line| line.contains("job task failed"))
+            })
+            .await
+            .context("the panicking job did not emit an error log")?;
+            runner.stop().await;
+            Ok::<_, anyhow::Error>(())
+        })
+    })?;
+    Ok(output
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .join("\n"))
+}
+
+struct ErrorLogs(Arc<Mutex<Vec<String>>>);
+
+impl Subscriber for ErrorLogs {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        *metadata.level() <= Level::ERROR
+    }
+
+    fn new_span(&self, _: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        if !self.enabled(event.metadata()) {
+            return;
+        }
+        let mut line = event.metadata().level().to_string();
+        event.record(&mut FieldVisitor(&mut line));
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(line);
+    }
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+struct FieldVisitor<'a>(&'a mut String);
+
+impl Visit for FieldVisitor<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        let _ = write!(self.0, " {}={value:?}", field.name());
+    }
+}
+
+struct PanickingJob {
+    key: &'static str,
+    mode: RunMode,
+    message: &'static str,
+    panicked: AtomicBool,
+}
+
+impl Job for PanickingJob {
+    fn key(&self) -> &str {
+        self.key
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        self.mode
+    }
+
+    #[expect(
+        clippy::panic,
+        reason = "the test job panics to verify runner log redaction"
+    )]
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.panicked.swap(true, Ordering::SeqCst) {
+                panic!("{}", self.message);
+            }
+            context.stopped().await;
+            Ok(())
+        })
+    }
 }
 
 struct FailingJob {
