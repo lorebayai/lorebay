@@ -197,7 +197,7 @@ async fn step_up_approval(
     (orgs, state): (&TwoOrgs, &AuthState),
     bearer: &str,
     id: &str,
-) -> Result<()> {
+) -> Result<StatusCode> {
     let body = json!({
         "request": id,
         "decision": "approve",
@@ -211,8 +211,7 @@ async fn step_up_approval(
         Some(bearer),
     )
     .await?;
-    response_json(response, StatusCode::CREATED).await?;
-    Ok(())
+    Ok(response.status())
 }
 
 async fn approve(
@@ -221,7 +220,7 @@ async fn approve(
     id: &str,
     status: StatusCode,
 ) -> Result<Value> {
-    let _ = step_up_approval(server, bearer, id).await;
+    step_up_approval(server, bearer, id).await?;
     let path = format!("/namespaces/studio/requests/{id}/approve");
     let response = web(server, (Method::POST, &path), bearer).await?;
     response_json(response, status).await
@@ -341,7 +340,10 @@ async fn concurrent_approvals_make_one_account_one_person_one_decision() -> Resu
         let state = orgs.state();
         let bob = Asker::setup(state).await?;
         let id = bob.asked(state, lee()).await?;
-        step_up_approval((&orgs, state), bob.bearer()?, &id).await?;
+        assert_eq!(
+            step_up_approval((&orgs, state), bob.bearer()?, &id).await?,
+            StatusCode::CREATED
+        );
         let studio = Uuid::parse_str(state.org_tenant.get().context("studio")?)?;
         let held = hold_row(observer, "space_tenant", ("id", studio), LockType::Update).await?;
         let click = || web_status((&orgs, state), bob.bearer(), &id);
