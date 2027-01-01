@@ -618,9 +618,11 @@ export function RemoveSomeoneView({
         {t("web.spaceManage.removeSomeone.previewChecking")}
       </Notice>
     ) : leaving && previewError ? (
-      <Notice role="alert" tone="warning" variant="tinted">
-        <span>{previewError}</span>{" "}
-        <span className={css.previewActions}>
+      <>
+        <Notice role="alert" tone="warning" variant="tinted">
+          {previewError}
+        </Notice>
+        <div className={css.previewActions}>
           {onRetryPreview && (
             <Button
               size="sm"
@@ -641,8 +643,8 @@ export function RemoveSomeoneView({
               {t("web.spaceManage.removeSomeone.previewKeepPrevious")}
             </Button>
           )}
-        </span>
-      </Notice>
+        </div>
+      </>
     ) : undefined;
   const changedNotice =
     data.changed && !confirmPending && !previewBlocked && !confirmError ? (
