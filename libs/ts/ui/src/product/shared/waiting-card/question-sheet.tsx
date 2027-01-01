@@ -120,7 +120,9 @@ export function QuestionSheet({
             </h2>
           </div>
         </header>
-        {children != null && <div className={styles.body}>{children}</div>}
+        {children != null && children !== false && (
+          <div className={styles.body}>{children}</div>
+        )}
         {(footer != null || actions != null || thirdAnswer != null) && (
           <div className={styles.footer}>
             {footer}

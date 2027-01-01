@@ -94,6 +94,18 @@
   background: var(--meter-goal-background-color);
 }
 
+@media (forced-colors: active) {
+  .track {
+    outline: var(--space-border) solid CanvasText;
+    outline-offset: calc(-1 * var(--space-border));
+  }
+
+  .meter[data-variant] .indicator {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   :global(:root:not([data-motion="reduce"]))
     .meter[data-presentation="goal"][data-animate]

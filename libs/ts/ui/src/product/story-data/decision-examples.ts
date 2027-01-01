@@ -58,7 +58,7 @@ export const storyDecision = {
     title: payment.q,
     asker: asker(payment.agent, space(payment.space)?.name),
     sum: dollars.format(payment.payment.amount),
-    purpose: "2,000 printed leaflets",
+    purpose: "once, for 2,000 leaflets",
     effect: `After you approve, ${payment.agent} can pay. Lorebay itself pays nothing.`,
   },
   agentQuestion: {

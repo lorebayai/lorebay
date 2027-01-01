@@ -41,6 +41,15 @@
   display: none;
 }
 
+@media (width > 640px) {
+  .goalQuote blockquote p {
+    max-inline-size: 9em;
+    font: 600 2.75rem/3.125rem var(--font-fraunces);
+    font-variation-settings: var(--type-headline-lg-variation);
+    text-wrap: balance;
+  }
+}
+
 @media (width <= 640px) {
   .evidence:not([data-answering]) .answerTeaser {
     display: block;
@@ -48,6 +57,17 @@
 
   .evidence:not([data-answering]) :is(.preview, .answer) {
     display: none;
+  }
+
+  .quotedTeaser .goalQuote blockquote p {
+    font: 600 1.6875rem/1.875rem var(--font-fraunces);
+    font-variation-settings: var(--type-headline-lg-variation);
+    text-wrap: balance;
+  }
+
+  .answerTeaser .quotedTeaser [data-waiting-title] {
+    font: 600 1.0625rem/1.25 var(--font-instrument-sans);
+    letter-spacing: normal;
   }
 }
 

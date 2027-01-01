@@ -58,7 +58,11 @@ function GoalChecks({
   const status = <StatusLabel object="goal" state={fold ? "risk" : "on"} />;
   const question = "question" in opened ? opened.question : opened.label;
   const quote = fold ? (
-    <AgentQuote variant="display" text={checkHelpDesk.quote} />
+    <AgentQuote
+      variant="display"
+      className={styles.goalQuote}
+      text={checkHelpDesk.quote}
+    />
   ) : undefined;
 
   return (
@@ -121,6 +125,7 @@ function GoalChecks({
             )}
             <div className={styles.answerTeaser}>
               <QuestionSheet
+                className={fold ? styles.quotedTeaser : undefined}
                 title={question}
                 lead={quote}
                 actions={
@@ -157,7 +162,7 @@ function GoalChecks({
                   </>
                 }
               >
-                {refused && <p role="status">{checkGoal.refusal}</p>}
+                {refused ? <p role="status">{checkGoal.refusal}</p> : undefined}
               </QuestionSheet>
             </div>
           </div>

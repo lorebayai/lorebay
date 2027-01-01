@@ -160,35 +160,37 @@ export const WithFile: Story = {
 };
 export const WithFilePhone: Story = { ...WithFile, globals: phone };
 
+function PaymentFileDecision({ pdf = false }: { pdf?: boolean }) {
+  const { payment } = storyDecision;
+  const file = pdf ? storyLongDecisionFiles.pdf : storyDecisionFiles.invoice;
+  return (
+    <Stage>
+      <QuestionWithFile
+        file={<FilePreview {...file} copy={filePreviewCopy} embedded />}
+        question={{
+          asker: payment.asker,
+          emphasis: "figure",
+          title: payment.title,
+          children: (
+            <>
+              <AmountFigure value={payment.sum} purpose={payment.purpose} />
+              <p className={styles.paymentEffect}>{payment.effect}</p>
+              {pdf && (
+                <Details>
+                  <p>{storyDecision.file.name}</p>
+                </Details>
+              )}
+            </>
+          ),
+          actions: choices(),
+        }}
+      />
+    </Stage>
+  );
+}
+
 export const PaymentWithFile: Story = {
-  render: () => {
-    const { payment } = storyDecision;
-    return (
-      <Stage>
-        <QuestionWithFile
-          file={
-            <FilePreview
-              {...storyDecisionFiles.invoice}
-              copy={filePreviewCopy}
-              embedded
-            />
-          }
-          question={{
-            asker: payment.asker,
-            emphasis: "figure",
-            title: payment.title,
-            children: (
-              <>
-                <AmountFigure value={payment.sum} purpose={payment.purpose} />
-                <p className={styles.paymentEffect}>{payment.effect}</p>
-              </>
-            ),
-            actions: choices(),
-          }}
-        />
-      </Stage>
-    );
-  },
+  render: () => <PaymentFileDecision />,
 };
 export const PaymentWithFilePhone: Story = {
   ...PaymentWithFile,
@@ -286,22 +288,20 @@ export const ArabicPhone: Story = {
   ),
 };
 
-function FileDecision({
-  kind,
+function MarkdownFileDecision({
   tall = false,
   working = false,
 }: {
-  kind: keyof typeof storyLongDecisionFiles;
   tall?: boolean;
   working?: boolean;
 }) {
-  const decision = kind === "pdf" ? storyDecision.payment : storyDecision.file;
+  const { file: decision } = storyDecision;
   return (
     <Stage>
       <QuestionWithFile
         file={
           <FilePreview
-            {...storyLongDecisionFiles[kind]}
+            {...storyLongDecisionFiles.markdown}
             copy={filePreviewCopy}
             embedded
           />
@@ -321,11 +321,7 @@ function FileDecision({
           ),
           children: (
             <>
-              <p>
-                {kind === "pdf"
-                  ? storyDecision.payment.effect
-                  : storyDecision.file.detail}
-              </p>
+              <p>{decision.detail}</p>
               <Details open={tall}>
                 {tall ? (
                   <>
@@ -335,7 +331,7 @@ function FileDecision({
                     <p role="status">{storyDecision.removal.refused}</p>
                   </>
                 ) : (
-                  <p>{storyDecision.file.name}</p>
+                  <p>{decision.name}</p>
                 )}
               </Details>
             </>
@@ -348,7 +344,7 @@ function FileDecision({
 
 export const LongMarkdownFile: Story = {
   globals: laptop,
-  render: () => <FileDecision kind="markdown" />,
+  render: () => <MarkdownFileDecision />,
 };
 export const LongMarkdownFilePhone: Story = {
   ...LongMarkdownFile,
@@ -361,7 +357,7 @@ export const LongMarkdownFileWide: Story = {
 
 export const MultiPagePdf: Story = {
   globals: laptop,
-  render: () => <FileDecision kind="pdf" />,
+  render: () => <PaymentFileDecision pdf />,
 };
 export const MultiPagePdfPhone: Story = { ...MultiPagePdf, globals: phone };
 export const MultiPagePdfWide: Story = { ...MultiPagePdf, globals: desktop };
@@ -370,13 +366,13 @@ export const TallSheetPhone: Story = {
   globals: phone,
   render: () => (
     <EnlargedText>
-      <FileDecision kind="markdown" tall />
+      <MarkdownFileDecision tall />
     </EnlargedText>
   ),
 };
 export const WorkingWithFile: Story = {
   ...LongMarkdownFile,
-  render: () => <FileDecision kind="markdown" working />,
+  render: () => <MarkdownFileDecision working />,
 };
 export const AgentQuestionEnlarged: Story = {
   ...AgentQuestion,

@@ -1986,7 +1986,10 @@ here.
   value in gray, an arrow, the new value in ink and a supporting line below
   each. Use 64px figures (48px on phones) and stack when space runs out. An
   amount is 56px, or 40px from ten digits, and says what it is for. A quote
-  includes quotation marks, uses 34px type and has 1.16 line height.
+  includes quotation marks, uses 34px type and has 1.16 line height. In a
+  goal's check card, set the quote at 44px on 50px lines with a measure
+  no wider than 13em. In the closed phone preview, use 27px type on 30px
+  lines for the quote and a semibold 17px sans-serif question beneath it.
 - **Checks.** Put a 6px bar with a quiet neutral track below the 40px serif
   count and its muted 16px noun. The bar fills once in 300ms and appears
   immediately with reduced motion. A plain row has a 12–16px mark on the
