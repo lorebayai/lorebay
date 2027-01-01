@@ -330,7 +330,11 @@ export function ProfileEditor({
                   <ComboboxValue />
                 </span>
               </ComboboxTrigger>
-              <ComboboxContent anchor={zoneButton} aria-label={label}>
+              <ComboboxContent
+                anchor={zoneButton}
+                aria-label={label}
+                className={styles.zoneOptions}
+              >
                 <ComboboxInput
                   autoFocus
                   aria-label={t("web.account.profile.editor.findZone")}

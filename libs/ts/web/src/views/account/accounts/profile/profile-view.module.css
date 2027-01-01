@@ -86,6 +86,10 @@
   max-inline-size: 100%;
 }
 
+.zoneOptions[data-presentation="popover"] {
+  --combobox-width: var(--anchor-width);
+}
+
 .zoneValue {
   min-inline-size: 0;
   overflow: hidden;
