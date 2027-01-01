@@ -479,16 +479,12 @@ async fn assert_host_target_kind_constraint(fixture: &Fixture) -> anyhow::Result
 }
 
 #[tokio::test]
-async fn host_kind_decision_runs_check_and_effect_once() {
-    with_postgres(async |fixture| decides(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| decides(fixture).await.unwrap()).await;
+async fn host_kind_decision_refuses_missing_reason_and_agent_relay() {
+    with_postgres(async |fixture| refuses_decision_inputs(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_decision_inputs(fixture).await.unwrap()).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one decision lifecycle verifies required parts, first resolution, replay and conflicting decisions"
-)]
-async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
+async fn refuses_decision_inputs(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let (state, counts) = registered(fixture, RequestForm::Approval);
     let opened = ask(
@@ -522,36 +518,35 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap_err();
     assert_eq!(kept.code(), "request.relay_not_allowed");
     assert_eq!(counts.check.load(Ordering::SeqCst), 0);
-    let ApproveRequestOutcome::Done(first) = state
-        .run_write(async |write| {
-            approve_request(
-                write,
-                &browser(&fixture.person),
-                SPACE,
-                id,
-                RequestApproval::default(),
-            )
-            .await
-        })
-        .await?
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_kind_decision_runs_check_and_effect_once() {
+    with_postgres(async |fixture| decides(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| decides(fixture).await.unwrap()).await;
+}
+
+async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Approval);
+    let opened = ask(
+        &state,
+        &fixture.agent,
+        input(&fixture.person, RequestForm::Approval),
+    )
+    .await?;
+    let id = &opened.request.details.id;
+    let ApproveRequestOutcome::Done(first) =
+        approve_as(&state, &browser(&fixture.person), id).await?
     else {
         anyhow::bail!("expected Done outcome");
     };
     assert_eq!(first.request.details.status, PersonRequestStatus::Resolved);
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
-    let ApproveRequestOutcome::Done(repeated) = state
-        .run_write(async |write| {
-            approve_request(
-                write,
-                &browser(&fixture.person),
-                SPACE,
-                id,
-                RequestApproval::default(),
-            )
-            .await
-        })
-        .await?
+    let ApproveRequestOutcome::Done(repeated) =
+        approve_as(&state, &browser(&fixture.person), id).await?
     else {
         anyhow::bail!("expected Done outcome");
     };
@@ -559,6 +554,37 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
         serde_json::to_value(first.request.details.resolution)?,
         serde_json::to_value(repeated.request.details.resolution)?
     );
+    assert_eq!(counts.check.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        wait_for_events(&fixture.database, 1, |event| event.kind
+            == "request.resolved")
+        .await?
+        .iter()
+        .filter(|event| event.kind == "request.resolved")
+        .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_kind_decision_refuses_late_decline_after_approval() {
+    with_postgres(async |fixture| refuses_late_decline(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_late_decline(fixture).await.unwrap()).await;
+}
+
+async fn refuses_late_decline(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, counts) = registered(fixture, RequestForm::Approval);
+    let opened = ask(
+        &state,
+        &fixture.agent,
+        input(&fixture.person, RequestForm::Approval),
+    )
+    .await?;
+    let id = &opened.request.details.id;
+    approve_as(&state, &browser(&fixture.person), id).await?;
     let late = state
         .run_write(async |write| {
             decline_request(
@@ -581,18 +607,47 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(late.to_string().contains("already approved"));
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        wait_for_events(&fixture.database, 1, |event| event.kind
-            == "request.resolved")
-        .await?
-        .iter()
-        .filter(|event| event.kind == "request.resolved")
-        .count(),
-        1
-    );
-    decides_task_linked_at_result_v2(fixture, &state, &counts).await?;
-    assert_resolved_agent_target_filtering(fixture, &state).await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn host_kind_decision_binds_task_result_version() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let (state, counts) = registered(fixture, RequestForm::Approval);
+        decides_task_linked_at_result_v2(fixture, &state, &counts)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (state, counts) = registered(fixture, RequestForm::Approval);
+        decides_task_linked_at_result_v2(fixture, &state, &counts)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn host_kind_decision_filters_resolved_agent_target_facts() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let (state, _) = registered(fixture, RequestForm::Approval);
+        assert_resolved_agent_target_filtering(fixture, &state)
+            .await
+            .unwrap();
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (state, _) = registered(fixture, RequestForm::Approval);
+        assert_resolved_agent_target_filtering(fixture, &state)
+            .await
+            .unwrap();
+    })
+    .await;
 }
 
 async fn assert_resolved_agent_target_filtering(
@@ -702,8 +757,8 @@ async fn decides_task_linked_at_result_v2(
     let resolution = serde_json::to_value(approved.request.details.resolution)?;
     assert_eq!(resolution["version"], advertised);
     assert_eq!(resolution["bound"], json!({"version": advertised}));
-    assert_eq!(counts.check.load(Ordering::SeqCst), 2);
-    assert_eq!(counts.effect.load(Ordering::SeqCst), 2);
+    assert_eq!(counts.check.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     Ok(())
 }
@@ -714,10 +769,6 @@ async fn refusing_check_records_nothing_and_keeps_the_request_open() {
     with_sqlite(async |fixture, _| refuses_decision(fixture).await.unwrap()).await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one refusal scenario verifies host refusal, pending readback and absent registration recovery"
-)]
 async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let (state, counts) = registered(fixture, RequestForm::Approval);
@@ -766,6 +817,25 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
         .count(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refuses_unregistered_host_kind_and_keeps_request_open() {
+    with_postgres(async |fixture| unregistered_kind_decision(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unregistered_kind_decision(fixture).await.unwrap()).await;
+}
+
+async fn unregistered_kind_decision(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered(fixture, RequestForm::Approval);
+    let opened = ask(
+        &state,
+        &fixture.agent,
+        input(&fixture.person, RequestForm::Approval),
+    )
+    .await?;
+    let id = &opened.request.details.id;
     let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
     assert_eq!(read.details.decisions[0].label, "Approve");
     let error = fixture

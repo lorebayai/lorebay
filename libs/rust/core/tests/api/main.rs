@@ -20,8 +20,8 @@ use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
 use helpers::{
-    Gates, POSTGRES_CONNECTIONS, Pause, RefuseRead, SPACE, append, filters, new_task, next_pid,
-    page, register, target, with_postgres, with_sqlite,
+    Fixture, Gates, POSTGRES_CONNECTIONS, Pause, RefuseRead, SPACE, append, filters, new_task,
+    next_pid, page, register, target, with_postgres, with_sqlite,
 };
 
 #[expect(
@@ -350,19 +350,28 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         );
         let error = append.await.unwrap().unwrap_err();
         assert_eq!(error.code(), "task.state_invalid");
-        let read = read_task(
-            &fixture.state,
-            &fixture.person,
-            SPACE,
-            &task.key,
-            Some(TaskInclude::Outline(page())),
-        )
-        .await
-        .unwrap();
-        assert_eq!(read.task.state, TaskState::Done);
-        assert!(read.outline.unwrap().items.is_empty());
+        assert_task_ended_without_checkpoint(fixture, &task)
+            .await
+            .unwrap();
     })
     .await;
+}
+
+async fn assert_task_ended_without_checkpoint(
+    fixture: &Fixture,
+    task: &CreatedTask,
+) -> Result<(), TaskError> {
+    let read = read_task(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &task.key,
+        Some(TaskInclude::Outline(page())),
+    )
+    .await?;
+    assert_eq!(read.task.state, TaskState::Done);
+    assert!(read.outline.is_some_and(|outline| outline.items.is_empty()));
+    Ok(())
 }
 
 #[tokio::test]
