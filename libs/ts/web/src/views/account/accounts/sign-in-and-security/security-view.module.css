@@ -417,6 +417,12 @@
   padding-block-end: var(--space-xs);
 }
 
+/* Keep the body height steady while the already stacked footer is measured. */
+.setupDialog[data-presentation="sheet"][data-setup-step="scan"]
+  > [data-slot="dialog-footer"][data-measuring] {
+  flex-direction: column;
+}
+
 .setupDialog[data-presentation="sheet"][data-setup-step="scan"] .setupManual {
   padding-block-start: var(--space-2xs);
 }

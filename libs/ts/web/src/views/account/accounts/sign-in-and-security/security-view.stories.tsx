@@ -439,7 +439,13 @@ export const LongKey: Story = {
     );
     const copy = await page.findByRole("button", { name: "Copy setup key" });
     const body = copy.closest('[data-slot="dialog-body"]');
-    await waitFor(() => expect(body).not.toHaveAttribute("data-fade-after"));
+    if (!body) throw new Error("Missing scan dialog body");
+    await waitFor(async () => {
+      await expect(body).not.toHaveAttribute("data-fade-after");
+      await expect(copy.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        body.getBoundingClientRect().bottom,
+      );
+    });
   },
 };
 
