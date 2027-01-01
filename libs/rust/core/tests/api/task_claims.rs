@@ -9,11 +9,12 @@ use std::time::{Duration, SystemTime};
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
     RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput,
-    TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState, TenantKind,
-    add_checkpoint, add_person, add_space_member, answer_request, ask_question, cancel_task,
-    change_space_role_cap, change_task, claim_task, create_space_as_owner, delete_task,
-    finish_task, plan_task, read_task_results, renew_task_claim, return_task,
+    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure, TaskFailureInput,
+    TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person, add_space_member,
+    answer_request, ask_question, cancel_task, change_space_role_cap, change_task, claim_task,
+    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
+    renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -640,11 +641,16 @@ async fn lapse_fails_task(fixture: &Fixture) {
     );
     assert!(withdrawn.decided_by.is_none());
     assert_eq!(
-        failed
-            .failure
-            .as_ref()
-            .and_then(|f| f.reason_code.as_deref()),
-        Some("work_end.nothing_recorded")
+        failed.failure,
+        Some(TaskFailure {
+            reason: "Ended without a result: nothing recorded for 30 s".to_owned(),
+            reason_code: Some("work_end.nothing_recorded".into()),
+            reason_values: Some(serde_json::json!({"count":30,"unit":"s"})),
+            source: TaskFailureSource::Rule,
+            tried: None,
+            needs: None,
+            next: None,
+        })
     );
     assert_eq!(
         failed.state_reason.as_deref(),
