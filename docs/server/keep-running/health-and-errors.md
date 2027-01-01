@@ -60,10 +60,10 @@ Process lifecycle and panic logs:
 - Shutdown emits a `stopped` line with `drain_ms` (whole milliseconds from
   shutdown start) and `deadline_reached` (`true` if connections or jobs hit the
   shutdown deadline).
-- Refused credentials or `429` rate limits in sign-in, OAuth token,
-  device-code, and step-up flows emit a `WARN` `auth refused` line with
-  `http_request_id` (when present), `flow`, and `outcome` (never logins,
-  passwords, tokens, codes, or email addresses).
+- Refused credentials or rate limits (`429` responses and device-flow
+  `slow_down`) in sign-in, OAuth token, device-code, and step-up flows emit a
+  `WARN` `auth refused` line with `http_request_id` (when present), `flow`, and
+  `outcome` (never logins, passwords, tokens, codes, or email addresses).
 - Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
   only, never the panic payload.
 
