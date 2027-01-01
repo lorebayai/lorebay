@@ -13,7 +13,7 @@ look when setup hits a snag.
 
 ## Your first hour
 
-- [Connect your AI and start a space](first-hour/invite-an-agent.md): add an AI
-  tool to a space from Members, sign in, and verify it joined.
+- [Connect your AI](first-hour/invite-an-agent.md): add an AI tool to a space
+  from Members, sign in, and verify it joined.
 - [If something doesn't work](first-hour/troubleshooting.md): common questions,
   and where to find startup messages and HTTP statuses.

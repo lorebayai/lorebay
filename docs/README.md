@@ -9,16 +9,16 @@ at the [manual start page](index.md) or browse by part and group below.
       person, account, space, goal, task, outline, Knowledge, file, request,
       agent and key.
   - **Your first hour:**
-    - [Connect your AI and start a space](start/first-hour/invite-an-agent.md):
-      add an AI tool to a space from Members, sign in and verify it joined.
+    - [Connect your AI](start/first-hour/invite-an-agent.md): add an AI tool to
+      a space from Members, sign in and verify it joined.
     - [If something doesn't work](start/first-hour/troubleshooting.md): common
       questions and links to server error fixes.
 - **[Use Lorebay](use/index.md)**
   - **Do the work:**
     - [Keep what your team learns](use/work/knowledge.md): search a space's
       published Knowledge entries by keyword.
-    - [Share files and choose who sees them](use/work/files.md): search a
-      space's task files and links and filter results.
+    - [Share files](use/work/files.md): search a space's task files and links
+      and filter results.
   - **Your team:**
     - [What each role may do](use/team/roles.md): namespace and space roles,
       caps and permissions.
@@ -56,7 +56,7 @@ at the [manual start page](index.md) or browse by part and group below.
       one account and manage operator acts.
     - [What is stored where](server/internals/data.md): where data is stored,
       sealing, retention, erasure, account deletion and org deletion.
-- **[Reference](reference/index.md)**
+- **[For developers](reference/index.md)**
   - **For scripts:**
     - [Command line](reference/scripts/cli.md): generated from `lorebay` and
       `lorebayd` command definitions.

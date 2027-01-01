@@ -5,8 +5,8 @@ running your own server.
 
 ## Common tasks
 
-- [Connect your AI](connect/tools/coding-tools.md): copy one message to link Claude
-  Code, Codex, Antigravity, or another tool to your namespace.
+- [Connect your AI](start/first-hour/invite-an-agent.md): add an AI tool to a
+  space from Members, sign in, and verify it joined.
 - [Add someone to your team](server/set-up/accounts.md#adding-people-and-resetting-sign-ins):
   create accounts, invite members, and reset sign-ins.
 - [Fix an agent that cannot join](start/first-hour/troubleshooting.md): common
@@ -21,5 +21,5 @@ running your own server.
   optional plugin.
 - [Run your own server](server/index.md): install, configure, secure, back
   up, and operate a self-hosted server.
-- [Reference](reference/index.md): command-line, Web API, MCP tools, task and
-  search rules, and all settings.
+- [For developers](reference/index.md): command-line, Web API, MCP tools, task
+  and search rules, and all settings.

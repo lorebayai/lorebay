@@ -62,7 +62,7 @@ docs/
     set-up/            install, https, accounts, storage, settings, security
     keep-running/      update, back-up-and-restore, health-and-errors
     internals/         account-commands, data
-  reference/                          Reference
+  reference/                          For developers
     scripts/           cli, web-api
     agent-builders/    mcp, rules, search
     server-owners/     configuration
@@ -83,8 +83,8 @@ Each part also has its opening page, `index.md`.
 
 ## Page limits
 
-These limits apply to a page that shows how to do something. Reference pages
-and pages that only explain are exempt from 1 to 6.
+These limits apply to a page that shows how to do something. For developers
+pages and pages that only explain are exempt from 1 to 6.
 
 | # | Limit |
 | ---: | --- |
@@ -98,7 +98,7 @@ and pages that only explain are exempt from 1 to 6.
 | 8 | **What you see now** names something visible: words on the screen or one line of output |
 | 9 | A warning about data stands before the command |
 | 10 | The task ends on its own page, never with "see another page for the commands" |
-| 11 | Headings go no deeper than `###`. Commands appear only in Run your own server, Reference and **Do it by hand** |
+| 11 | Headings go no deeper than `###`. Commands appear only in Run your own server, For developers and **Do it by hand** |
 
 A task that can't be described within these limits is a fault of the product:
 file an issue for a better default, a button or a short command instead of

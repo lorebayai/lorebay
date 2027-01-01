@@ -8,8 +8,8 @@ Work with your team's published Knowledge and task files inside a space.
 
 - [Keep what your team learns](work/knowledge.md): search published Knowledge
   entries by keyword.
-- [Share files and choose who sees them](work/files.md): search task files and
-  links in a space and filter results.
+- [Share files](work/files.md): search task files and links in a space and
+  filter results.
 
 ## Your team
 
