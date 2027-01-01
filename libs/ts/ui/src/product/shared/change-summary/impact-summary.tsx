@@ -48,7 +48,7 @@ export type ImpactSummaryProps = {
   takeovers?: readonly ImpactTakeover[];
   takeoverNotes?: readonly ImpactRow[];
   access?: readonly ImpactRow[];
-  sectionHeading?: "h2" | "h3";
+  sectionHeadingLevel?: 2 | 3;
   figureAside?: (openFigure: string | undefined) => ReactNode;
 };
 
@@ -329,12 +329,13 @@ export function ImpactSummary({
   takeovers = [],
   takeoverNotes = [],
   access = [],
-  sectionHeading: Heading = "h3",
+  sectionHeadingLevel = 3,
   figureAside,
 }: ImpactSummaryProps) {
   const t = useTranslations();
   const id = useId();
   const [open, setOpen] = useState<string>();
+  const Heading = sectionHeadingLevel === 2 ? "h2" : "h3";
   const toggle = (next: string) => {
     setOpen(open === next ? undefined : next);
   };

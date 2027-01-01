@@ -185,7 +185,7 @@ export function DeletionStepUpView({
         {action && (
           <>
             <ImpactSummary
-              sectionHeading="h2"
+              sectionHeadingLevel={2}
               {...deletionImpact(t, format, action, {
                 webBase,
                 exportHref,
