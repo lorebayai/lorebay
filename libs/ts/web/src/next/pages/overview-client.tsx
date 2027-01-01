@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useLocale, useTimeZone, useTranslations } from "#translator";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
@@ -7,18 +8,18 @@ import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import {
-  Activity,
+  Bot,
   Coins,
   Flag,
-  Folder,
-  Hand,
   History,
   Hourglass,
+  Image,
   Newspaper,
   Pin,
   Tag,
   Target,
   Undo2,
+  Users,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -35,8 +36,10 @@ import type { SpaceLayoutAnswer } from "../../api/layouts";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath, type HintKind, type RouteId } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { CurrentPageHints, type PageHint } from "../layouts/current-namespace";
 import { HoldMove } from "../layouts/moved-address";
+import { buildTilePreview } from "./tile-preview-view";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -130,6 +133,7 @@ export type OverviewClientProps = {
   /** The reader's person in this namespace. */
   viewer: { id: string; name: string };
   layout: SpaceLayoutAnswer;
+  initialAddedToHome?: readonly string[];
   headline?: string;
   /** The reader's calendar day, as YYYY-MM-DD. */
   today: string;
@@ -239,7 +243,7 @@ function deadlinesBody(
           kind: "person" as const,
           person: {
             name: request.asker,
-            initial: Array.from(request.asker)[0] ?? "",
+            initial: personInitials(request.asker, 1),
           },
         };
   return {
@@ -328,7 +332,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const [panel, setPanel] = useState<Panel>();
   const [receipt, setReceipt] = useState<string>();
   const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
-    () => new Set(),
+    () => new Set(props.initialAddedToHome),
   );
   const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -640,14 +644,14 @@ export function OverviewClient(props: OverviewClientProps) {
     }),
     waiting: widget(["waiting"], {
       title: t("web.spaceOverview.client.waitingOnPeople"),
-      icon: Hand,
+      icon: Users,
       content: waitingBody(t, waiting, viewer),
       empty: !waiting.length,
       panel: "waiting",
     }),
     agents: widget(["tasks", "members"], {
       title: t("web.spaceOverview.client.atWorkNow"),
-      icon: Activity,
+      icon: Bot,
       content: {
         type: "agents",
         data: {
@@ -661,11 +665,37 @@ export function OverviewClient(props: OverviewClientProps) {
     results: {
       ...widget(["results"], {
         title: t("web.spaceOverview.client.latestResults"),
-        icon: Folder,
+        icon: Image,
         content: {
           type: "results",
           data: {
-            results: answers.results?.rows ?? [],
+            results: (answers.results?.rows ?? []).map((row) => {
+              const previewsReleased =
+                answers.results?.previewsReleased ?? false;
+              const isLink = row.fileKindRaw === "link";
+              const legacyCover = {
+                kind: isLink ? ("link" as const) : fileNameKind(row.fileName),
+              };
+              const preview = buildTilePreview({
+                entry: row.tilePreview,
+                previewsReleased,
+                kind: row.fileKindRaw,
+                name: row.fileName,
+                size: row.file.facts,
+                webBase,
+                namespaceId: props.namespaceId,
+                renderedPx: 240,
+                sizes: "(min-width: 1024px) 240px, 50vw",
+                legacyCover,
+              });
+              return {
+                ...row,
+                file: {
+                  ...row.file,
+                  preview,
+                },
+              };
+            }),
             atLeast: answers.results && !answers.results.complete,
             today,
             arrivals: false,
@@ -681,6 +711,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "latest_results",
         t("web.spaceOverview.client.latestResults"),
       ),
+      addedToHome: addedToHome.has("latest_results"),
+      addingToHome: addingToHome.has("latest_results"),
     },
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
@@ -738,6 +770,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "since_you_looked",
         t("web.spaceOverview.client.sinceYouLooked"),
       ),
+      addedToHome: addedToHome.has("since_you_looked"),
+      addingToHome: addingToHome.has("since_you_looked"),
     },
     feed: {
       ...widget(["feed"], {
@@ -753,6 +787,8 @@ export function OverviewClient(props: OverviewClientProps) {
         empty: !feed.length,
       }),
       addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
+      addedToHome: addedToHome.has("feed"),
+      addingToHome: addingToHome.has("feed"),
     },
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),

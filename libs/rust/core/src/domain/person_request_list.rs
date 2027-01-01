@@ -33,7 +33,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{policy_readable_entries, readable_entries, readable_entries_by_policy};
 use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
-use super::knowledge_proposals::review_entry_links;
+use super::knowledge_proposals::{KnowledgeProposalEntryFile, review_entry_links};
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
@@ -314,6 +314,11 @@ pub struct RequestResolution {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub drops_goal: Option<bool>,
+    /// The owner edited the goal proposal or change before approving it.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub edited: Option<bool>,
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
@@ -655,6 +660,13 @@ pub struct KnowledgeProposal {
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
     pub decisions: Vec<RequestDecision>,
     pub created_at: i64,
+    /// The files the change attaches and removes, as this reader may see them.
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<KnowledgeProposalEntryFile>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -3020,6 +3032,7 @@ impl RequestProjection<'_> {
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
             drops_goal: drops_goal(row, decision),
+            edited: goal_edited(row, decision),
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
@@ -3569,6 +3582,10 @@ impl RequestProjection<'_> {
             short_link: self.entry_short_link(entry),
             path: entry.path.clone(),
         });
+        if let Some(difference) = self.differences.get(&child.id) {
+            result.attached.clone_from(&difference.attached);
+            result.removed.clone_from(&difference.removed);
+        }
         result.relayed = self.relayed_proposal(child, row)?;
         if let Some(channel) = direct_proposal_channel(child) {
             result.channel = Some(channel.message().english());
@@ -3721,6 +3738,8 @@ impl RequestProjection<'_> {
             decline_duplicate_of: None,
             decisions: self.decisions(child, entry, hash, reverses),
             created_at: wire_time(child.created_at),
+            attached: Vec::new(),
+            removed: Vec::new(),
         })
     }
 
@@ -4204,6 +4223,16 @@ fn drops_goal(row: &space_person_request::Model, decision: &str) -> Option<bool>
             .as_ref()
             .is_some_and(|values| values["drop_reason"].is_string());
     drops.then_some(true)
+}
+
+fn goal_edited(row: &space_person_request::Model, decision: &str) -> Option<bool> {
+    let edited = matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+        && decision == "approve_goal"
+        && row
+            .values
+            .as_ref()
+            .is_some_and(|values| values["edited"].as_bool() == Some(true));
+    edited.then_some(true)
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {

@@ -126,6 +126,12 @@ export interface FileViewRecord {
   verified?: readonly Tested[];
   earlierNote?: string;
   attached?: boolean;
+  attachedTo?: {
+    kind: "check" | "entry" | "proposal";
+    title: string;
+    href?: string;
+    detail?: string;
+  };
   removed?: boolean;
 }
 

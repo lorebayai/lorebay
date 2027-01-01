@@ -190,3 +190,63 @@
   grid-template-columns: repeat(auto-fill, minmax(0, 88px));
   gap: var(--space-sm);
 }
+
+.wideMatrix {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.wideGroup {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.wideHeading {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+}
+
+.wideRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: start;
+}
+
+.wideSlot {
+  flex: none;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  --thumbnail-radius: inherit;
+}
+
+.wideSlot[data-size="hit"] {
+  inline-size: 80px;
+  block-size: 48px;
+}
+
+.wideSlot[data-size="home-phone"] {
+  inline-size: 220px;
+  block-size: 68px;
+}
+
+.wideSlot[data-size="home-desktop"] {
+  inline-size: 220px;
+  block-size: 80px;
+}
+
+.wideSlot[data-size="overview"] {
+  inline-size: 240px;
+  block-size: 94px;
+}
+
+.wideSlot[data-size="grid"] {
+  inline-size: 222px;
+  block-size: 133px;
+  border-radius: var(--radius-md);
+}

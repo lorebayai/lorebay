@@ -222,6 +222,15 @@ const ruleChange: Proposal = {
     ],
     text_changed: true,
     entry: planEntry,
+    attached: planEntry.files,
+    removed: [
+      {
+        id: "old-plan-sheet",
+        key: "F-4",
+        short_link: file("crew-plan-2025.csv"),
+        name: "crew-plan-2025.csv",
+      },
+    ],
   },
 };
 
@@ -248,6 +257,8 @@ function ordinaryChange(
       ...ruleChange.change,
       hash: id,
       entry: { ...planEntry, rule: false },
+      attached: undefined,
+      removed: undefined,
       ...change,
     },
   };
@@ -589,6 +600,8 @@ export const reviewRequests = {
           rule_change: false,
           change: {
             ...ruleChange.change,
+            attached: undefined,
+            removed: undefined,
             hash: "long-second-hash",
             difference: [
               plan.before,

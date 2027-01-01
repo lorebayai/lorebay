@@ -143,7 +143,9 @@ function Trend({ name, points, latestLabel }: StatFigureTrend) {
 function Stat({ value, label }: StatFigureItem) {
   return (
     <div className={styles.stat}>
-      <span className={styles.value}>{value}</span>
+      <span className={styles.value} data-figure-value="">
+        {value}
+      </span>
       <span className={styles.label}>{label}</span>
     </div>
   );

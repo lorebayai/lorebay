@@ -100,6 +100,29 @@ export const Task: Story = {
   },
 };
 
+export const AttachedFile: Story = {
+  name: "Link notice for a file on a check",
+  args: {
+    ...Task.args,
+    object: {
+      kind: "file",
+      key: "F-12",
+      title: "sign-off.pdf",
+      space: ops.name,
+      attachedTo: { title: "Cut vendor payment errors", proposed: false },
+    },
+    address:
+      origin +
+      routePath("file", { namespace, space: task.space, path: "F-12" }),
+  },
+};
+
+export const AttachedFilePhone: Story = {
+  ...AttachedFile,
+  name: "Link notice for a file on a check on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Request: Story = {
   name: "Link notice for a request",
   args: oneKnowledgeChange,

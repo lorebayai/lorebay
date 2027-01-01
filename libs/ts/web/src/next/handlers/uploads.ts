@@ -94,6 +94,6 @@ export async function POST(
         error.retryAfter,
       );
     }
-    return busyResponse(error) ?? readFailure(error);
+    return busyResponse(error) ?? (await readFailure(error));
   }
 }

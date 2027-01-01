@@ -27,6 +27,7 @@ import {
   PopoverTrigger,
 } from "../../primitives/popover";
 import { Switch, SwitchThumb } from "../../primitives/switch";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
 import { SortableList, type SortableListEntry } from "../sortable-list";
 import css from "./layout-list.module.css";
@@ -43,6 +44,7 @@ export interface LayoutListEntry {
   on: boolean;
   /** True when the card cannot be switched off (e.g. Waiting on you while something waits). */
   lockedOn?: boolean;
+  options?: ReactNode;
   /** Shown after the name when space scoping is available. */
   scopeLabel?: string;
   /** When provided, an arrow lets the reader limit this card to one space or all spaces. */
@@ -239,7 +241,14 @@ export function LayoutList({
     label: entry.label,
     trailing: (
       <span className={css.rowActions}>
-        <ScopePicker entry={entry} disabled={controlsDisabled} phone={phone} />
+        {!entry.options && (
+          <ScopePicker
+            entry={entry}
+            disabled={controlsDisabled}
+            phone={phone}
+          />
+        )}
+        {entry.options}
         <Switch
           checked
           disabled={controlsDisabled || entry.lockedOn}
@@ -512,38 +521,37 @@ export function LayoutList({
               ? t("ui.widgetPatterns.widgetGrid.readyMadeSets")
               : heading
           }
+          titleAction={
+            mode === "instant" && view === "list" ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={css.sheetTitleDone}
+                onClick={() => {
+                  setOpen(false);
+                }}
+              >
+                {t("ui.widgetPatterns.widgetGrid.done")}
+              </Button>
+            ) : undefined
+          }
           finalFocus={() => buttonRef.current}
         >
           <div className={css.sheetBody}>
-            {(view === "sets" || mode === "instant") && (
+            {view === "sets" && (
               <div className={css.sheetTopActions}>
-                {view === "sets" ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={ChevronLeft}
-                    onClick={() => {
-                      setView("list");
-                      setPreviewSetId(null);
-                      setPreviewingReset(false);
-                    }}
-                  >
-                    {heading}
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                {mode === "instant" && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setOpen(false);
-                    }}
-                  >
-                    {t("ui.widgetPatterns.widgetGrid.done")}
-                  </Button>
-                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={ChevronLeft}
+                  onClick={() => {
+                    setView("list");
+                    setPreviewSetId(null);
+                    setPreviewingReset(false);
+                  }}
+                >
+                  {heading}
+                </Button>
               </div>
             )}
             {error && <div className={css.error}>{error}</div>}
@@ -618,7 +626,12 @@ export function LayoutList({
           />
         </div>
         {error && <div className={css.error}>{error}</div>}
-        <div className={css.scroll}>{body}</div>
+        <div
+          className={css.scroll}
+          ref={(node) => (node ? observeBlockScrollEdges(node) : undefined)}
+        >
+          {body}
+        </div>
         {footer}
       </PopoverContent>
     </Popover>

@@ -76,6 +76,7 @@ export function ReasonDecision({
       }
     >
       <form
+        noValidate
         className={css.form}
         id={id}
         ref={form}

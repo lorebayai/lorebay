@@ -332,6 +332,15 @@ where
     post(recovery_links::create)
 }
 
+/// Internal read-only check of whether a recovery link is live, gated like `recovery_link_route`.
+pub fn recovery_link_state_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(recovery_links::state)
+}
+
 /// Confirms a local email change signed out on the Internal listener, behind Profile.
 pub fn confirm_email_change_route<S>() -> MethodRouter<S>
 where

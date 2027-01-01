@@ -210,8 +210,10 @@ const stressGoals: readonly HomeGoal[] = [
   })),
 ];
 
+const quill = agent("Quill");
+const harbor = agent("Harbor");
 const lark = agent("Lark");
-if (!lark) throw new Error("Missing Rowanfield agents");
+if (!lark || !quill || !harbor) throw new Error("Missing Rowanfield agents");
 const larkWork = {
   title: "Check launch assets",
   update: "Checking the launch checklist",
@@ -220,9 +222,32 @@ const larkWork = {
 };
 const myAgents: readonly HomeAgent[] = [
   {
+    ...quill,
+    state: "Waiting",
+    requestId: crewQuestion.id,
+    task: {
+      title: "Launch FAQ",
+      update: "Waiting on your answer",
+      step: 2,
+      total: 4,
+    },
+    spendLabel: "No spend reported today",
+  },
+  {
     ...lark,
     state: "Working",
     task: larkWork,
+    spendLabel: "No spend reported today",
+  },
+  {
+    ...harbor,
+    state: "Working",
+    task: {
+      title: "Update the support answers",
+      update: "Drafting support answers",
+      step: 3,
+      total: 5,
+    },
     spendLabel: "No spend reported today",
   },
 ];
@@ -313,11 +338,11 @@ export function startLayout(state: string) {
       ),
     ];
   } else if (state === "resize") {
-    items = items.map((item) =>
+    items = [...items, widget("week", "S")].map((item) =>
       item.kind === "week" ? { ...item, space: "crew", scope: ["crew"] } : item,
     );
   } else if (state === "limited") {
-    items = items.map((item) =>
+    items = [...items, widget("changes", "S")].map((item) =>
       item.kind === "goals"
         ? { ...item, scope: ["ops"] }
         : item.kind === "changes"
@@ -362,7 +387,7 @@ export function sampleHomeData(state: keyof typeof states) {
     state === "knowledge-batches" || state === "knowledge-batches-resolved";
   const layout = startLayout(state);
   if (state === "changes-by-goal") {
-    layout.items = layout.items.flatMap((item) =>
+    layout.items = [...layout.items, widget("changes", "S")].flatMap((item) =>
       item.kind === "changes"
         ? [
             item,
@@ -413,7 +438,13 @@ export function sampleHomeData(state: keyof typeof states) {
         ? [larkQuestion]
         : state === "lead"
           ? requests.filter(({ id }) => id !== "R-35")
-          : requests;
+          : state === "default"
+            ? requests.map((req, idx) =>
+                idx === 0
+                  ? { ...req, answerVersion: req.answerVersion ?? 1 }
+                  : req,
+              )
+            : requests;
   const goals: readonly HomeGoal[] =
     state === "goal-prompt"
       ? [
@@ -451,7 +482,9 @@ export function sampleHomeData(state: keyof typeof states) {
                     ? ownedGoals.map((goal) => ({ ...goal, state: "on" }))
                     : state === "sentence-many"
                       ? ownedGoals.map((goal) => ({ ...goal, state: "off" }))
-                      : ownedGoals;
+                      : state === "default"
+                        ? currentGoals
+                        : ownedGoals;
   const recentChanges = (
     firstVisit ? [] : viewer || state === "left-space" ? viewerChanges : changes
   ).map((change) => ({ ...change, people: readersFor(change.space) }));
@@ -579,6 +612,15 @@ const recentResults: readonly ResultCard[] = [
     spaceId: "crew",
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
+    preview: {
+      kind: "md",
+      head: "Crew FAQ",
+      lines: [
+        "Does Crew include phone support?",
+        "Plans with 25 users stay on Crew; 26 or more move to Fleet.",
+        "Replies go out from support@rowanfield.example.",
+      ],
+    },
     state: "to-review",
     age: formats("en").age(delivery.minutes),
     ageMinutes: 0,
@@ -601,6 +643,7 @@ const recentResults: readonly ResultCard[] = [
       age: record.age,
       ageMinutes: record.ageMinutes,
       cover: coverFor(record.file.kind),
+      preview: record.file.preview,
       goal: record.goal,
       file: record.file.name,
     })),

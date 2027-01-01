@@ -1,3 +1,4 @@
+import { personFirstName } from "../../shared/person-initials";
 import { useLocale, useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
 import type { Translate } from "../../../../messages";
@@ -95,7 +96,7 @@ function isoCalendarDay(date: string) {
 }
 
 function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] ?? "";
+  return personFirstName(name);
 }
 
 function requestRecipient(

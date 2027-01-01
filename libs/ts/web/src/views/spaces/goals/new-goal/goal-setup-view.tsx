@@ -255,6 +255,7 @@ export function GoalGateFields({
             : t("web.goals.setup.actionAgentsMustAsk")}
         </label>
         <Input
+          dir="auto"
           id={id}
           value={value.action}
           onValueChange={(action) => {
@@ -340,6 +341,7 @@ export function GoalSetupView({
   initialKind = "pass-fail",
   repeats,
   allowRepeating = true,
+  allowCheckKinds = true,
   showBudgetUnit = false,
   showSettings,
   initial,
@@ -363,6 +365,7 @@ export function GoalSetupView({
   initialKind?: CheckKind;
   repeats?: boolean;
   allowRepeating?: boolean;
+  allowCheckKinds?: boolean;
   showBudgetUnit?: boolean;
   showSettings?: boolean;
   initial?: InitialGoalTerms;
@@ -400,7 +403,9 @@ export function GoalSetupView({
         ...members.map(({ name }) => name).filter((name) => name !== owner),
       ]);
   const checkKinds =
-    !requireFutureDue && isReleased("goal_check_forms", released);
+    allowCheckKinds &&
+    !requireFutureDue &&
+    isReleased("goal_check_forms", released);
   const errorsRef = useRef<HTMLDivElement>(null);
   const checkCounter = useRef(Math.max(2, (initial?.checks.length ?? 0) + 1));
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -709,6 +714,7 @@ export function GoalSetupView({
   const nameEditor = (
     <div className={[css.field, layout.nameEditor].filter(Boolean).join(" ")}>
       <Input
+        dir="auto"
         ref={nameRef}
         aria-label={t("web.goals.setup.titleLabel")}
         value={name}
@@ -776,6 +782,7 @@ export function GoalSetupView({
                   })}
                 </label>
                 <Input
+                  dir="auto"
                   id={`${id}-proof-${String(check.key)}`}
                   value={check.proof}
                   onValueChange={(value) => {
@@ -860,6 +867,7 @@ export function GoalSetupView({
                               {t(labelKey)}
                             </label>
                             <Input
+                              dir={field === "unit" ? "auto" : undefined}
                               id={`${id}-${field}-${String(check.key)}`}
                               value={check[field]}
                               onValueChange={(value) => {
@@ -984,6 +992,7 @@ export function GoalSetupView({
                 {t("web.goals.setup.budgetUnitLabel")}
               </label>
               <Input
+                dir="auto"
                 id={`${id}-budget-unit`}
                 value={budgetUnit}
                 placeholder={t("web.goals.setup.budgetUnitPlaceholder")}
@@ -1162,6 +1171,7 @@ export function GoalSetupView({
                   {draft.map((check, index) => (
                     <div className={css.field} key={check.key}>
                       <Input
+                        dir="auto"
                         id={`${id}-check-${String(check.key)}`}
                         aria-label={t("web.goals.setup.checkNumber", {
                           number: format.number(index + 1, {

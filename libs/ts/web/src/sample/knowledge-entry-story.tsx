@@ -295,7 +295,7 @@ function entryFixture(
     proposed: true,
     waitingChanges: 1,
     changeWaiting: true,
-    attachment: partnerAttachment,
+    attachments: [partnerAttachment],
     dailyReads: [],
   };
   const root =
@@ -581,22 +581,25 @@ function versionsFor(
   return versions;
 }
 
-function entryAttachment(
-  draft: Draft,
+type Attachment = NonNullable<Entry["attachments"]>[number];
+
+function entryAttachments(
+  { attachments = [], attachmentFile }: Draft,
   href: string,
   attachedBy: string,
-): Entry["attachment"] {
-  if (!draft.attachment) return undefined;
-  return {
-    name: draft.attachment,
-    href: draft.attachmentHref ?? href,
-    by: draft.attachedBy?.name ?? attachedBy,
-    date: draft.attachedBy?.date ?? today,
+): Entry["attachments"] {
+  const added = attachmentFile && {
+    name: attachmentFile.name,
+    href,
+    by: attachedBy,
+    date: today,
   };
+  const files = added ? [...attachments, added] : attachments;
+  return files.length ? files : undefined;
 }
 
 function attachmentRecord(
-  { href, name, by, date }: NonNullable<Entry["attachment"]>,
+  { href, name, by, date }: Attachment,
   file?: File,
 ): FileViewRecord {
   return {
@@ -836,12 +839,14 @@ function KnowledgeRecordStory({
       },
     }),
     ...(state === "attachment" && {
-      attachment: {
-        name: "Rowanfield logo",
-        href: fileHref,
-        by: "Alex Novak",
-        date: "Nov 2",
-      },
+      attachments: [
+        {
+          name: "Rowanfield logo",
+          href: fileHref,
+          by: "Alex Novak",
+          date: "Nov 2",
+        },
+      ],
     }),
   }));
   const [root, setRoot] = useState<Folder>(() =>
@@ -1008,7 +1013,7 @@ function KnowledgeRecordStory({
         relay?: "reversal" | "reopened";
       }
     >([
-      ...(state === "proposal-file-pin" && fixture.entry.attachment
+      ...(state === "proposal-file-pin" && fixture.entry.attachments
         ? ([
             [
               "r48-new",
@@ -1043,8 +1048,7 @@ function KnowledgeRecordStory({
   const [attachmentFiles, setAttachmentFiles] = useState<
     Partial<Record<string, File>>
   >({});
-  const [openedAttachment, setOpenedAttachment] =
-    useState<NonNullable<Entry["attachment"]>>();
+  const [openedAttachment, setOpenedAttachment] = useState<Attachment>();
   const ownedFiles = useFileSession();
   const fileSession =
     routedFiles ?? (pinJourney ? pinSession.fileSession : ownedFiles);
@@ -1153,8 +1157,7 @@ function KnowledgeRecordStory({
         "rule",
         "reviewBy",
         "folder",
-        "attachment",
-        "attachmentHref",
+        "attachments",
       ] as const;
       if (
         fields.every(
@@ -1256,8 +1259,6 @@ function KnowledgeRecordStory({
         const original = saved.original;
         const changed = (field: keyof Draft) =>
           !saved.relay && (!original || original[field] !== value[field]);
-        const writesAttachment =
-          changed("attachment") || changed("attachmentHref");
         const next = {
           ...entry,
           ...(changed("name") && { name: value.name }),
@@ -1268,13 +1269,7 @@ function KnowledgeRecordStory({
             flag: entry.flag === "review-due" ? undefined : entry.flag,
           }),
           markedUpToDateBy: undefined,
-          ...(writesAttachment && {
-            attachment: entryAttachment(
-              value,
-              `${spaceHref}/files/${entry.id}-attachment-${change.id}`,
-              proposal.agent,
-            ),
-          }),
+          ...(changed("attachments") && { attachments: value.attachments }),
           removed: saved.restoring ? undefined : entry.removed,
         };
         const address = entryAddress(tree, entry.id);
@@ -1365,7 +1360,9 @@ function KnowledgeRecordStory({
       (linkedOwner &&
         !linkedOwner.removed &&
         !linkedOwner.proposed &&
-        linkedOwner.attachment?.href === openedAttachment.href &&
+        linkedOwner.attachments?.some(
+          ({ href }) => href === openedAttachment.href,
+        ) &&
         (!openedFile ||
           (!openedFile.removed &&
             openedFile.versions.some(({ deleted }) => !deleted)))))
@@ -1532,7 +1529,8 @@ function KnowledgeRecordStory({
     }
     const attachments: { id: string; name: string; open: boolean }[] = [];
     for (const [id, { draft }] of proposalDrafts) {
-      if (!draft.attachmentHref || !draft.attachment) continue;
+      const attached = draft.attachments?.at(-1);
+      if (!attached) continue;
       const open = queue.some(
         (proposal) =>
           proposal.condition !== "decided" &&
@@ -1545,8 +1543,8 @@ function KnowledgeRecordStory({
           ),
       );
       attachments.push({
-        id: attachmentPinId(draft.attachmentHref),
-        name: draft.attachment,
+        id: attachmentPinId(attached.href),
+        name: attached.name,
         open,
       });
     }
@@ -1678,16 +1676,15 @@ function KnowledgeRecordStory({
     return id;
   }
 
-  function newAttachment(value: Draft, href: string) {
-    const freshUpload = value.attachmentFile && !value.attachmentHref;
-    const target = freshUpload ? href + "-" + crypto.randomUUID() : href;
-    return entryAttachment(value, target, actionActor);
+  function newAttachments(value: Draft, href: string) {
+    const target = href + "-" + crypto.randomUUID();
+    return entryAttachments(value, target, actionActor);
   }
 
   function draftEntry(
     id: string,
     value: Draft,
-    attachment: Entry["attachment"],
+    attachments: Entry["attachments"],
     previous?: Entry,
   ): Entry {
     return {
@@ -1699,14 +1696,16 @@ function KnowledgeRecordStory({
       rule: value.rule,
       reviewBy: value.reviewBy,
       flag: previous?.flag === "review-due" ? undefined : previous?.flag,
-      attachment,
+      attachments,
       changedAt: new Date().toISOString(),
       markedUpToDateBy: undefined,
       writtenBy: { name: actionActor, initials, date: today },
     };
   }
 
-  function storeAttachment(value: Draft, attachment: Entry["attachment"]) {
+  function storeAttachment(value: Draft, attachments: Entry["attachments"]) {
+    // The newly picked file is the last one.
+    const attachment = attachments?.at(-1);
     if (attachment && value.attachmentFile) {
       const file = value.attachmentFile;
       if (routedFiles)
@@ -1746,12 +1745,17 @@ function KnowledgeRecordStory({
   ) {
     const id = creating ? nextEntryId(value.name) : active.id;
     const n = creating ? 1 : (versions[0]?.n ?? 0) + 1;
-    const attachment = newAttachment(
+    const attachments = newAttachments(
       value,
       `${spaceHref}/files/${id}-attachment-${String(n)}`,
     );
     const next: Entry = {
-      ...draftEntry(id, value, attachment, creating ? undefined : currentEntry),
+      ...draftEntry(
+        id,
+        value,
+        attachments,
+        creating ? undefined : currentEntry,
+      ),
       ...(replay && {
         slug:
           value.name === replay.source.draft?.name
@@ -1782,16 +1786,13 @@ function KnowledgeRecordStory({
             ? replay.source.facts?.approver
             : currentEntry.approver,
     };
-    storeAttachment(value, attachment);
+    storeAttachment(value, attachments);
     const nextVersion: RecordedVersion = {
       n,
       draft: {
         ...value,
-        attachmentHref: attachment?.href,
+        attachments,
         attachmentFile: undefined,
-        attachedBy: attachment
-          ? { name: attachment.by, date: attachment.date }
-          : undefined,
       },
       facts: versionFacts(next),
       person: actionActor,
@@ -1836,7 +1837,19 @@ function KnowledgeRecordStory({
           before: creating ? "" : current.body,
           after: value.body,
           placement: value.folder,
-          effects: value.attachment ? [`Attaches ${value.attachment}`] : [],
+          effects: [],
+          ...(value.attachmentFile
+            ? {
+                attached: [
+                  {
+                    id: `${entryId}-attachment`,
+                    key: "F-30",
+                    short_link: null,
+                    name: value.attachmentFile.name,
+                  },
+                ],
+              }
+            : {}),
         },
       ],
     };
@@ -1845,13 +1858,13 @@ function KnowledgeRecordStory({
     const attachmentId = creating
       ? `${entryId}-attachment-1`
       : `${entryId}-attachment-${changeId}`;
-    const proposedAttachment = newAttachment(
+    const proposedAttachments = newAttachments(
       value,
       `${spaceHref}/files/${attachmentId}`,
     );
     const pending = {
       ...(creating
-        ? { ...draftEntry(entryId, value, proposedAttachment), proposed: true }
+        ? { ...draftEntry(entryId, value, proposedAttachments), proposed: true }
         : active),
       changeWaiting: true,
       waitingChanges: 1,
@@ -1867,12 +1880,12 @@ function KnowledgeRecordStory({
       creating,
     );
     setActive(pending);
-    storeAttachment(value, proposedAttachment);
+    storeAttachment(value, proposedAttachments);
     setProposalDrafts((prior) =>
       new Map(prior).set(changeId, {
         draft: {
           ...value,
-          attachmentHref: proposedAttachment?.href,
+          attachments: proposedAttachments,
           attachmentFile: undefined,
         },
         base: authorRevisions[entryId] ?? 0,
@@ -1992,18 +2005,24 @@ function KnowledgeRecordStory({
             ),
           }),
         );
+      const keptFiles = new Set(
+        erasingEntry
+          ? []
+          : remaining.flatMap(({ draft }) =>
+              (draft?.attachments ?? []).map(({ href }) => href),
+            ),
+      );
       const erasedAttachments = versions.flatMap(({ n, draft }) =>
-        draft?.attachmentHref &&
-        (erasingEntry || n === selected) &&
-        (erasingEntry ||
-          !remaining.some(
-            ({ draft: kept }) => kept?.attachmentHref === draft.attachmentHref,
-          ))
-          ? [draft.attachmentHref]
+        erasingEntry || n === selected
+          ? (draft?.attachments ?? []).flatMap(({ href }) =>
+              keptFiles.has(href) ? [] : [href],
+            )
           : [],
       );
-      if (currentEntry.attachment && erasingEntry)
-        erasedAttachments.push(currentEntry.attachment.href);
+      if (erasingEntry)
+        erasedAttachments.push(
+          ...(currentEntry.attachments ?? []).map(({ href }) => href),
+        );
       for (const href of erasedAttachments) {
         const erased = {
           space: spaceId,
@@ -2060,9 +2079,7 @@ function KnowledgeRecordStory({
               summary: kept.summary,
               rule: kept.rule,
               reviewBy: kept.reviewBy,
-              attachment: kept.attachmentHref
-                ? entryAttachment(kept, kept.attachmentHref, actionActor)
-                : undefined,
+              attachments: kept.attachments,
             }
           : currentEntry;
         setActive(latest);
@@ -2140,14 +2157,17 @@ function KnowledgeRecordStory({
       setReceipt("Only a space Owner can erase Knowledge for good.");
       return;
     }
-    if (currentEntry.attachment && action === currentEntry.attachment.href) {
+    const opened = currentEntry.attachments?.find(
+      ({ href }) => href === action,
+    );
+    if (opened) {
       if (
         routeSpace &&
         action.startsWith(home + "/") &&
         !(routedFiles?.attachments[action] ?? attachmentFiles[action])
       )
         navigateStory(action);
-      else setOpenedAttachment(currentEntry.attachment);
+      else setOpenedAttachment(opened);
       return;
     }
     if (action === "/copy-link") {

@@ -1,10 +1,11 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Activity, FileText } from "lucide-react";
+import { Activity, ChevronRight, FileText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
 import { useFormats, type Formats } from "../../../format";
+import { Icon } from "../../../icon";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
   WidgetFrame,
@@ -14,7 +15,8 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
-import { personInitials } from "../../shared/person-initials";
+import { AgentFace, AgentStatus, type AgentStatusTone } from "./agent-row";
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
@@ -152,7 +154,7 @@ function sponsorOf(agent: AtWorkNowAgent, t: Translate, viewer?: Person) {
   if (!agent.sponsor) return null;
   return agent.sponsor.id === viewer?.id
     ? t("ui.widgets.atWorkNow.you")
-    : agent.sponsor.name.split(/\s+/u)[0];
+    : personFirstName(agent.sponsor.name);
 }
 
 function WorkStatus({
@@ -196,12 +198,16 @@ function WorkStatus({
 function WorkRow({
   record,
   compact,
+  singleLine = false,
+  showStatus = !compact,
   namesGoal,
   viewer,
   onOpen,
 }: {
   record: AtWorkNowRecord;
   compact: boolean;
+  singleLine?: boolean;
+  showStatus?: boolean;
   namesGoal: boolean;
   viewer: AtWorkNowProps["viewer"];
   onOpen: AtWorkNowProps["onOpen"];
@@ -210,23 +216,78 @@ function WorkRow({
   const { agent } = record;
   const status = <WorkStatus record={record} viewer={viewer} />;
   const update =
-    record.state === "review" && record.file ? (
+    !singleLine && record.state === "review" && record.file ? (
       <Tag icon={FileText} className={styles.file} truncate={false}>
         {record.file}
       </Tag>
     ) : record.headline ? (
-      <span className={styles.quote} dir="auto">
-        {t.rich("ui.widgets.atWorkNow.quoted", {
-          text: record.headline,
-          v: (chunks) => <bdi>{chunks}</bdi>,
-        })}
-      </span>
+      singleLine ? (
+        <span className={styles.inlineTask} dir="auto">
+          {record.headline}
+        </span>
+      ) : (
+        <span className={styles.quote} dir="auto">
+          {t.rich("ui.widgets.atWorkNow.quoted", {
+            text: record.headline,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </span>
+      )
     ) : null;
-  const contents = (
+  const waiter = waitsOn(record);
+  const waitsOnMe =
+    record.state === "waiting" && waitingOnViewer(record, viewer);
+  const statusTone: AgentStatusTone =
+    record.state === "waiting"
+      ? waitsOnMe || !waiter
+        ? "waiting"
+        : "neutral"
+      : record.state === "working"
+        ? "working"
+        : record.state === "failed"
+          ? "failed"
+          : "neutral";
+  const statusWord =
+    record.state === "waiting"
+      ? waitsOnMe
+        ? t("ui.widgets.atWorkNow.stateWaitingOnYou")
+        : waiter
+          ? t("ui.widgets.atWorkNow.stateWaitingOn", {
+              name: isolate(waiter.name),
+            })
+          : t("ui.widgets.atWorkNow.stateWaiting")
+      : record.state === "working"
+        ? t("ui.widgets.atWorkNow.stateWorking")
+        : record.state === "review"
+          ? t("ui.widgets.atWorkNow.groupReview")
+          : record.state === "failed"
+            ? t("ui.widgets.atWorkNow.stateFailed")
+            : t("ui.widgets.atWorkNow.stateQuiet");
+  const contents = singleLine ? (
+    <>
+      <AgentFace
+        agent={{
+          name: agent.bareName ?? agent.name,
+          harness: agent.harness,
+          tone: agent.tone,
+        }}
+        size="work"
+      />
+      <span className={styles.singleLineBody}>
+        <span className={styles.agent}>
+          <strong>{agent.name}</strong>
+        </span>
+        {update && <span className={styles.singleLineTask}>{update}</span>}
+        <span className={styles.singleLineStatus}>
+          <AgentStatus label={statusWord} tone={statusTone} variant="home" />
+        </span>
+      </span>
+    </>
+  ) : (
     <>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
+        letter={personInitials(agent.bareName ?? agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />
@@ -266,12 +327,12 @@ function WorkRow({
           </span>
           {update ? (
             <span className={styles.update}>{update}</span>
-          ) : compact ? (
+          ) : !showStatus ? (
             status
           ) : null}
         </span>
         <span className={styles.rowMeta}>
-          {!compact && <span className={styles.status}>{status}</span>}
+          {showStatus && <span className={styles.status}>{status}</span>}
           <span className={styles.age}>{record.age.label}</span>
         </span>
       </span>
@@ -317,7 +378,7 @@ function JoinedRow({
     <li className={styles.row} data-compact>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
+        letter={personInitials(agent.bareName ?? agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />
@@ -439,15 +500,25 @@ export function AtWorkNow({
           compareAgents(a, b, format),
       ),
   }));
-  const compact = size === "S" || size === "phone";
+  const compact = frameProps.plainHeading || size === "S" || size === "phone";
+  const rowLimit = frameProps.plainHeading ? limits.S : limits[size];
   const allRows = grouped.flatMap(({ records: rows }) => rows);
   const failedRows = allRows.filter(({ state }) => state === "failed");
-  const reservedFailed = failedRows.slice(0, limits[size]);
-  const joinsBudget = Math.max(0, limits[size] - reservedFailed.length);
+  const showInlineFailed = Boolean(
+    frameProps.plainHeading &&
+    !headerNotice &&
+    !atLeast &&
+    failedRows.length > 0,
+  );
+  const hideFailedRows = Boolean(
+    frameProps.plainHeading && (headerNotice || showInlineFailed),
+  );
+  const reservedFailed = hideFailedRows ? [] : failedRows.slice(0, rowLimit);
+  const joinsBudget = Math.max(0, rowLimit - reservedFailed.length);
   const shownJoins = joins.slice(0, joinsBudget);
   const otherBudget = Math.max(
     0,
-    limits[size] - shownJoins.length - reservedFailed.length,
+    rowLimit - shownJoins.length - reservedFailed.length,
   );
   const otherRows = allRows
     .filter(({ state }) => state !== "failed")
@@ -457,6 +528,8 @@ export function AtWorkNow({
       key={record.id}
       record={record}
       compact={compact}
+      singleLine={Boolean(frameProps.plainHeading)}
+      showStatus={frameProps.plainHeading || !compact}
       namesGoal={namesGoal}
       viewer={viewer}
       onOpen={onOpen}
@@ -502,7 +575,26 @@ export function AtWorkNow({
     <div className={styles.content}>
       <div className={styles.main}>
         {headerNotice}
-        {scopedRecords.length > 0 && (
+        {showInlineFailed &&
+          (seeAll?.href ? (
+            <a className={styles.failedLink} href={seeAll.href}>
+              <span className={styles.failedLabel}>
+                <span className={styles.failedDot} aria-hidden="true" />
+                {t("ui.widgets.atWorkNow.tallyFailed", {
+                  count: failedRows.length,
+                })}
+              </span>
+              <Icon icon={ChevronRight} className={styles.failedChevron} />
+            </a>
+          ) : (
+            <p className={styles.failedCount}>
+              <span className={styles.failedDot} aria-hidden="true" />
+              {t("ui.widgets.atWorkNow.tallyFailed", {
+                count: failedRows.length,
+              })}
+            </p>
+          ))}
+        {scopedRecords.length > 0 && !frameProps.plainHeading && (
           <div className={styles.summary}>
             {(!atLeast || agentCount > 0) && (
               <p className={styles.lead} dir="auto">
@@ -622,10 +714,12 @@ export function AtWorkNow({
           : undefined
       }
       seeAll={
-        seeAll && {
-          ...seeAll,
-          label: seeAllLabel ?? t("ui.widgets.seeAllOnBoard"),
-        }
+        !frameProps.plainHeading && seeAll
+          ? {
+              ...seeAll,
+              label: seeAllLabel ?? t("ui.widgets.seeAllOnBoard"),
+            }
+          : undefined
       }
       loadingPlaceholder={
         state?.kind === "loading" && (scopedRecords.length || quiet.length)

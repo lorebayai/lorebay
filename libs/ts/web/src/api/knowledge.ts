@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { knowledgeProposalReview, vendor } from "./decision-review";
+import {
+  changedFiles,
+  knowledgeProposalReview,
+  vendor,
+} from "./decision-review";
+import { fileAdderSchema, uploadStoreAnswerSchema } from "./files";
 import { targetWrites } from "./inbox-decisions";
 import {
   asker,
@@ -103,8 +108,20 @@ export const knowledgeProvenance = z.object({
   removed_by: named.optional(),
 });
 
+const knowledgeEntryFile = z.object({
+  id: z.string(),
+  key: z.string(),
+  name: z.string(),
+  short_link: z.string().nullable(),
+  attached_by: fileAdderSchema,
+  attached_at: time,
+});
+
+export type KnowledgeEntryFile = z.output<typeof knowledgeEntryFile>;
+
 const knowledgeEntry = z.object({
   rule: z.boolean(),
+  files: z.array(knowledgeEntryFile).default([]),
   rule_notice: z.string().optional(),
   not_kept_notice: z.string().optional(),
   moved_notice: z.string().optional(),
@@ -247,6 +264,18 @@ export const readKnowledgeHistory = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+// A new file is named here; its bytes follow, and their report lands the write.
+const newFile = z.object({
+  name: z.string(),
+  size: z.number().int().positive().optional(),
+  content: z.literal("").optional(),
+  encoding: z.literal("utf-8").optional(),
+});
+const knowledgeStores = z.object({
+  outcome: z.literal("done"),
+  stores: z.tuple([uploadStoreAnswerSchema.omit({ task_id: true })]),
+});
+
 export const writeKnowledge = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
@@ -255,8 +284,9 @@ export const writeKnowledge = {
     name: z.string().optional(),
     summary: z.string(),
     content: z.string(),
+    files: z.array(newFile).optional(),
   }),
-  answer: knowledgeWrite,
+  answer: z.union([knowledgeStores, knowledgeWrite]),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -270,9 +300,25 @@ export const editKnowledge = {
     name: z.string().nullable().optional(),
     summary: z.string().optional(),
     content: z.string().optional(),
+    /** The attached files after this edit: kept ones by ID, new ones by name; absent keeps them all. */
+    files: z.array(z.union([z.string(), newFile])).optional(),
+  }),
+  answer: z.union([knowledgeStores, knowledgeWrite]),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const reportKnowledgeUpload = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+  queryInput: true,
+  input: scope.extend({
+    file: z.string(),
+    store: z.string(),
+    sent: z.number().int().nonnegative(),
   }),
   answer: knowledgeWrite,
-  surface: "web_api",
+  surface: "web_uploads",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
@@ -392,6 +438,8 @@ const knowledgeProposal = z.object({
     .optional(),
   decisions: opList,
   created_at: time,
+  attached: changedFiles,
+  removed: changedFiles,
 });
 
 const spaceRequest = z.object({
@@ -415,7 +463,13 @@ const spaceRequest = z.object({
   decisions: opList,
   created_at: time,
   words: z
-    .looseObject({ note: z.string().optional(), erased_at: time.optional() })
+    .looseObject({
+      note: z.string().optional(),
+      erased_at: time.optional(),
+      proposals: z
+        .array(z.object({ id: z.string(), difference: z.array(z.string()) }))
+        .optional(),
+    })
     .nullish(),
 });
 const spaceRequestDetail = spaceRequest.extend({

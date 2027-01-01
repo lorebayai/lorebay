@@ -10,6 +10,15 @@
   max-block-size: max(420px, calc(100dvh - 186px));
 }
 
+.desktopPane.desktopPane:is(
+    [data-pane-variant="join"],
+    [data-pane-variant="connect"]
+  ) {
+  flex: 0 1 auto;
+  inline-size: min(var(--sheet-read-width), 100%);
+  margin-inline: auto;
+}
+
 .head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

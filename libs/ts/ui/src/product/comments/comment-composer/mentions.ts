@@ -1,3 +1,5 @@
+import { personFirstName } from "../../shared/person-initials";
+
 export type CommentComposerMember = {
   id: string;
   name: string;
@@ -20,7 +22,7 @@ export type NativeEdit = {
   end: number;
 };
 
-export const firstName = (name: string) => name.trim().split(/\s+/u)[0] ?? "";
+export const firstName = (name: string) => personFirstName(name);
 
 const escapePattern = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

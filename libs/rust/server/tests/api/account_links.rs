@@ -80,6 +80,11 @@ impl RecoveryServer {
             .json(&json!({"method":"recovery", "code":code}))
     }
 
+    fn link_state(&self, code: &str) -> RequestBuilder {
+        self.request(Method::POST, "/v1/me/recovery-links/state")
+            .json(&json!({"code":code}))
+    }
+
     async fn sign_up(&self) -> Value {
         let link = create_setup_link(
             &self.auth,
@@ -348,6 +353,123 @@ fn code_in_mail(msg: &lorebay_testkit::RecordedMail, kind: &str) -> Option<Strin
     url.query_pairs()
         .find(|(k, _)| k == "code")
         .map(|(_, v)| v.into_owned())
+}
+
+#[tokio::test]
+async fn recovery_link_state_reports_live_without_consuming_link() {
+    let server = RecoveryServer::start(|_| {}).await;
+    let session = server.sign_up().await;
+    let profile = answer(
+        server
+            .request(Method::GET, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await;
+    done(server.recovery(EMAIL)).await;
+    let code = server.code(1).await;
+    let expected = json!({"state":"live", "email":EMAIL, "account_id":profile["id"]});
+    for _ in 0..2 {
+        let response = server.link_state(&code).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.json::<Value>().await.unwrap(), expected);
+    }
+    answer(server.confirm(&code), StatusCode::CREATED).await;
+    assert_eq!(
+        answer(server.link_state(&code), StatusCode::OK).await,
+        json!({"state":"ended"})
+    );
+    server.close().await;
+}
+
+#[tokio::test]
+async fn recovery_link_state_reports_ended_and_validates_blank_code() {
+    let server = RecoveryServer::start(|_| {}).await;
+    let session = server.sign_up().await;
+    let profile = answer(
+        server
+            .request(Method::GET, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await;
+    let account = profile["id"].as_str().unwrap().parse().unwrap();
+
+    assert_eq!(
+        answer(server.link_state("unknown-code"), StatusCode::OK).await,
+        json!({"state":"ended"})
+    );
+    assert_eq!(
+        answer(server.link_state("   "), StatusCode::UNPROCESSABLE_ENTITY).await["code"],
+        "validation.failed"
+    );
+    assert_eq!(
+        answer(
+            server
+                .request(Method::POST, "/v1/me/recovery-links/state")
+                .json(&json!({})),
+            StatusCode::BAD_REQUEST
+        )
+        .await["code"],
+        "validation.malformed"
+    );
+
+    done(server.recovery(EMAIL)).await;
+    let first = server.code(1).await;
+    done(server.recovery(EMAIL)).await;
+    let second = server.code(2).await;
+    assert_ended(&server, &first).await;
+    assert_ended_after_expiry_email_and_stop(&server, account, &second).await;
+    server.close().await;
+}
+
+async fn assert_ended(server: &RecoveryServer, code: &str) {
+    assert_eq!(
+        answer(server.link_state(code), StatusCode::OK).await,
+        json!({"state":"ended"})
+    );
+}
+
+async fn assert_ended_after_expiry_email_and_stop(
+    server: &RecoveryServer,
+    account: Uuid,
+    second: &str,
+) {
+    let tx = server.auth.database.begin_write().await.unwrap();
+    let expire = Query::update()
+        .table(Alias::new("account_link"))
+        .value(
+            Alias::new("expires_at"),
+            Utc::now().fixed_offset() - TimeDelta::days(1),
+        )
+        .and_where(Expr::col(Alias::new("purpose")).eq("recovery"))
+        .to_owned();
+    tx.execute(&expire).await.unwrap();
+    server.auth.database.commit_write(tx).await.unwrap();
+    assert_ended(server, second).await;
+
+    let before = server.mail.messages().len();
+    done(server.recovery(EMAIL)).await;
+    let after_email = mail_code(&server.mail, before, EMAIL, "recovery").await;
+    AccountInbound::new(server.auth.clone())
+        .change_account_email(account, "alice-new@example.com", Utc::now())
+        .await
+        .unwrap();
+    assert_ended(server, &after_email).await;
+
+    let before = server.mail.messages().len();
+    done(server.recovery("alice-new@example.com")).await;
+    let stopped_code = mail_code(&server.mail, before, "alice-new@example.com", "recovery").await;
+    let tx = server.auth.database.begin_write().await.unwrap();
+    let stop_account = Query::update()
+        .table(Alias::new("account"))
+        .value(Alias::new("stopped_at"), Utc::now().fixed_offset())
+        .and_where(Expr::col(Alias::new("id")).eq(account))
+        .to_owned();
+    tx.execute(&stop_account).await.unwrap();
+    server.auth.database.commit_write(tx).await.unwrap();
+    assert_ended(server, &stopped_code).await;
 }
 
 #[tokio::test]

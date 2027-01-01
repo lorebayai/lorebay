@@ -26,6 +26,7 @@ http-body.workspace = true
 jiff.workspace = true
 hyper-rustls = { workspace = true, features = ["aws-lc-rs", "http1", "rustls-platform-verifier", "tls12"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
+ipnet.workspace = true
 lorebay-audit.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
@@ -43,6 +44,7 @@ lorebay-storage.workspace = true
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
 lorebay-web-api.workspace = true
+opentelemetry.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs"] }
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }

@@ -38,7 +38,7 @@ impl fmt::Debug for McpState {
     }
 }
 
-/// Fails when Bases, Database, FileStreams, LibraryState, Released or RequestSizes is missing, the public URL has no host or port, or a host tool's name is a duplicate or has no prefix.
+/// Fails when Bases, Database, FileStreams, LibraryState, Released or RequestSizes is missing, the public URL has no host or port, a host tool's name is a duplicate or has no prefix, or a request-card locale table is missing or invalid.
 pub fn state(parts: &Parts) -> Result<McpState> {
     let library = parts
         .get::<LibraryState>()

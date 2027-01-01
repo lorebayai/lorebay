@@ -2885,6 +2885,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_segmenter"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
+dependencies = [
+ "icu_collections",
+ "icu_locale_fallback",
+ "icu_provider",
+ "icu_segmenter_data",
+ "potential_utf",
+ "smallvec",
+ "utf8_iter",
+ "zerotrie",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_segmenter_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
+
+[[package]]
 name = "icu_time"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3567,7 +3590,6 @@ dependencies = [
  "lorebay-types",
  "reqwest",
  "rustix",
- "sea-orm",
  "serde",
  "serde_json",
  "sha2",
@@ -3579,6 +3601,7 @@ dependencies = [
  "uuid",
  "webbrowser",
  "whoami",
+ "wiremock",
 ]
 
 [[package]]
@@ -3614,6 +3637,7 @@ dependencies = [
  "gif",
  "http",
  "icu_casemap",
+ "icu_segmenter",
  "image",
  "imara-diff",
  "jiff 1.1.1",
@@ -3684,6 +3708,8 @@ dependencies = [
  "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry-proto",
+ "prost",
  "reqwest",
  "sea-orm",
  "sea-orm-migration",
@@ -3694,6 +3720,7 @@ dependencies = [
  "typed-builder",
  "url",
  "uuid",
+ "wiremock",
  "zip",
 ]
 
@@ -3799,6 +3826,7 @@ dependencies = [
  "lorebay-problem",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry",
  "percent-encoding",
  "sea-orm",
  "sea-orm-migration",
@@ -3829,6 +3857,7 @@ dependencies = [
  "lorebay-messages",
  "lorebay-problem",
  "lorebay-types",
+ "opentelemetry",
  "rmcp",
  "serde",
  "serde_json",
@@ -3977,6 +4006,7 @@ dependencies = [
  "http-body",
  "hyper-rustls",
  "hyper-util",
+ "ipnet",
  "jiff 1.1.1",
  "jsonwebtoken",
  "lorebay-audit",
@@ -3998,6 +4028,7 @@ dependencies = [
  "lorebay-testkit",
  "lorebay-types",
  "lorebay-web-api",
+ "opentelemetry",
  "reqwest",
  "rustls",
  "sea-orm",

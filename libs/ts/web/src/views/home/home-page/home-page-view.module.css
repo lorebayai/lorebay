@@ -93,6 +93,25 @@
   text-align: center;
 }
 
+.phoneMoreLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  text-decoration: none;
+}
+
+.phoneMoreLink:hover {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+}
+
+.phoneMoreLink > svg {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
 .failedAgents {
   display: grid;
   gap: var(--space-xs);
@@ -489,9 +508,7 @@ button.requestLine:hover {
 
 .sentence a {
   color: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--color-outline);
-  text-decoration-thickness: 1px;
+  text-decoration: none;
   text-underline-offset: 0.17em;
 }
 
@@ -499,7 +516,9 @@ button.requestLine:hover {
   white-space: nowrap;
 }
 
-.sentence a:hover {
+.sentence a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
   text-decoration-color: currentcolor;
 }
 
@@ -541,7 +560,9 @@ button.requestLine:hover {
 }
 
 .widgetTitleAction {
-  display: inline-flex;
+  display: flex;
+  inline-size: 100%;
+  justify-content: space-between;
   align-items: center;
   gap: var(--space-2xs);
   min-block-size: 36px;
@@ -584,12 +605,51 @@ button.requestLine:hover {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-md);
+  font-weight: 600;
 }
 
 .raisedHead > .widgetTitle {
   flex: 1;
+}
+
+.raisedHead > .widgetTitle[data-has-note] {
+  flex: 0 1 auto;
+}
+
+.headFailedLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  a.headFailedLink:hover {
+    text-decoration: underline;
+  }
+}
+
+.headFailedDot {
+  flex: none;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-dot-danger);
+}
+
+.headArrowLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  margin-inline-start: auto;
+  color: inherit;
 }
 
 .raisedHead > svg {
@@ -613,7 +673,7 @@ button.requestLine:hover {
 }
 
 .activeDecision {
-  gap: var(--space-xs);
+  gap: var(--space-md);
 }
 
 .activeDecision :is(h2, h3) {
@@ -729,9 +789,66 @@ button.requestLine:hover {
 }
 
 .recommendsHint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.primaryRecommendButton {
+  justify-content: stretch;
+}
+
+.primaryRecommendRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-sm);
+  inline-size: 100%;
+  text-align: start;
+}
+
+.recommendsChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: var(--type-body-sm);
+  font-weight: 400;
+  opacity: 0.92;
+}
+
+.recommendsFace {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.recommendsTile.recommendsTile {
+  --tile-edge: 20px;
+  --tile-type: 600 0.625rem/1 var(--font-instrument-sans);
+  --tile-radius: var(--radius-sm);
+}
+
+.recommendsBadge {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -3px;
+  display: grid;
+  place-items: center;
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.recommendsBadge > * {
+  inline-size: 8px;
+  block-size: 8px;
 }
 
 .heldAnswer {
@@ -765,7 +882,7 @@ button.requestLine:hover {
   box-sizing: border-box;
   min-block-size: var(--space-target-touch);
   padding-block: var(--space-xs) 20px;
-  color: inherit;
+  color: var(--color-on-surface-muted);
   font: var(--type-label-md);
   text-decoration: var(--link-decoration, none);
 }
@@ -808,6 +925,10 @@ button.requestLine:hover {
   display: inline-block;
   max-inline-size: 100%;
   margin-inline-end: 0.18em;
+}
+
+.page[data-phone] :is(.sentenceGreeting, .sentenceClause) ~ .sentenceClause {
+  display: none;
 }
 
 .host {

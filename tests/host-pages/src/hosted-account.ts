@@ -39,6 +39,9 @@ const proof: AuthRefusal["changes"] = {
 
 const dead = { code: "sign_in.failed", sentence: "That link didn't work." };
 
+const longRecoveryEmail =
+  "aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example";
+
 const refusals: Partial<Record<string, typeof dead>> = {
   dead,
   unsaved: {
@@ -53,8 +56,8 @@ const refusals: Partial<Record<string, typeof dead>> = {
 };
 
 /** What the account store answers a confirmed link's code with. */
-function linkTokens() {
-  const subject = Buffer.from(JSON.stringify({ sub: "viewer" }));
+function linkTokens(sub = "viewer") {
+  const subject = Buffer.from(JSON.stringify({ sub }));
   return {
     accessToken: `e30.${subject.toString("base64url")}.signature`,
     refreshToken: "refresh",
@@ -63,8 +66,8 @@ function linkTokens() {
 }
 
 /** Opens a confirmed recovery link's session and keeps its reference. */
-async function confirmRecovery() {
-  const tokens = linkTokens();
+async function confirmRecovery(account?: string) {
+  const tokens = linkTokens(account);
   const linkEnd = new Date(Date.now() + 600_000).toISOString();
   // This is the token's first request, and nothing later extends the end it sends.
   const proof = await call(
@@ -154,6 +157,10 @@ export const hostedAccountAuth: WebAuth = {
       };
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
     if (form.code === "reset") return confirmRecovery();
+    if (form.code === "reset-other") return confirmRecovery("another");
+    if (form.code === "reset-long") return confirmRecovery("long");
+    if (form.code === "not-known") return confirmRecovery();
+    if (form.code === "mismatch") return confirmRecovery("another");
     if (form.code === "joined")
       return {
         kind: "signed_in",
@@ -185,6 +192,49 @@ export const hostedAccountAuth: WebAuth = {
       changes: { cookies: [], headers: {} },
       next: "/sign-in",
     };
+  },
+  // Skip record() so reading a link leaves existing call-count assertions unchanged.
+  async readRecoveryLink(code) {
+    switch (code) {
+      case "reset": {
+        const response = await fetch(
+          new URL(
+            `/v1/fixture/recovery-state?code=${encodeURIComponent(code)}`,
+            getConfig().api.url,
+          ),
+        );
+        const state = (await response.json()) as { used?: boolean };
+        return state.used
+          ? { kind: "ended" }
+          : {
+              kind: "live",
+              email: "elena@rowanfield.example",
+              accountId: "viewer",
+            };
+      }
+      case "mismatch":
+        return {
+          kind: "live",
+          email: "elena@rowanfield.example",
+          accountId: "viewer",
+        };
+      case "reset-other":
+        return {
+          kind: "live",
+          email: "jordan@rowanfield.example",
+          accountId: "another",
+        };
+      case "reset-long":
+        return {
+          kind: "live",
+          email: longRecoveryEmail,
+          accountId: "long",
+        };
+      case "dead":
+        return { kind: "ended" };
+      default:
+        return { kind: "not_known" };
+    }
   },
   async signIn(form) {
     await record("signIn", { form });

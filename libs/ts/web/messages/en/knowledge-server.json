@@ -7,6 +7,7 @@
   "server": {
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} not_true {Not true} other {Wrong place}}",
     "duplicateOf": "Duplicate of {target}",
+    "editedBy": "Edited by \u2068{name}\u2069 before approving",
     "taskEnded": "{hasKey, select, yes {{key} ended.} other {Task ended.}}",
     "unknownCause": "This request was withdrawn.",
     "reviewChanges": "Review changes",

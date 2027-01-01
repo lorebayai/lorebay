@@ -244,6 +244,6 @@ export async function GET(request: Request): Promise<Response> {
         { status: 403, headers: varyHeaders },
       );
     }
-    return withVary(readFailure(error, json ? ["cursor"] : undefined));
+    return withVary(await readFailure(error, json ? ["cursor"] : undefined));
   }
 }

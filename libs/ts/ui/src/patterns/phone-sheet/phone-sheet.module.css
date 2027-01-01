@@ -253,6 +253,10 @@
   outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
+.header[data-scrollable]:focus-visible {
+  mask-image: none;
+}
+
 .action:disabled,
 .action[aria-disabled="true"] {
   color: var(--color-on-surface-muted);

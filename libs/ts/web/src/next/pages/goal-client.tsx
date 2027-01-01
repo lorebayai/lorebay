@@ -25,6 +25,7 @@ import type { GoalTab } from "../../views/spaces/goals/goal-page/goal-model";
 import { GoalPageView } from "../../views/spaces/goals/goal-page/goal-page-view";
 import { waitingConfirmation } from "../../views/spaces/goals/goal-page/goal-waiting";
 import { useGoalDecision } from "./goal-decision";
+import { GoalFinding } from "./goal-finding";
 import {
   defaultGoalTab,
   goalCanConfirm,
@@ -47,6 +48,7 @@ export interface GoalClientProps {
   scene: SceneNavigation;
   webBase: string;
   reader: string | undefined;
+  accountId?: string;
   space: TaskSpaceAccess;
   spaceName?: string;
   goal: GoalRead;
@@ -60,6 +62,7 @@ export function GoalClient({
   scene,
   webBase,
   reader,
+  accountId,
   space,
   spaceName,
   goal,
@@ -101,6 +104,16 @@ export function GoalClient({
     setPrevState(goal.state);
     setTab(defaultGoalTab(goal));
   }
+  const checks = projectGoalChecks(t, goal, clock.locale, clock.timeZone, {
+    namespace: scene.namespace,
+    webBase,
+    canCheck: canWrite,
+    reader,
+  });
+  const checking =
+    dialog?.kind === "check"
+      ? checks.find(({ id }) => id === dialog.checkId)
+      : undefined;
   const ready = goalIsReady(goal);
   const confirmable = goalCanConfirm(goal);
   const shortLinksOn = isReleased("short_links", scene.navigation.released);
@@ -378,7 +391,7 @@ export function GoalClient({
           else closeDialog();
         }}
         checks={{
-          checks: projectGoalChecks(t, goal, clock.locale, clock.timeZone),
+          checks,
           openCheck,
           onOpenCheck: setOpenCheck,
           finalStep,
@@ -397,6 +410,20 @@ export function GoalClient({
           router.push(href);
         }}
       />
+      {checking && accountId && (
+        <GoalFinding
+          key={checking.id}
+          namespaceId={namespaceId}
+          scene={scene}
+          webBase={webBase}
+          accountId={accountId}
+          goal={goal}
+          check={checking}
+          canWrite={canWrite}
+          phone={phone}
+          onClose={closeDialog}
+        />
+      )}
       {decisionDialog}
     </>
   );

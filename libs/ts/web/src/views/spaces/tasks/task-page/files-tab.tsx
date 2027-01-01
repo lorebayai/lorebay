@@ -185,6 +185,7 @@ function Group({
                   image: file.asset?.thumbnail ?? file.thumbnail,
                   monogram: file.sourceMark,
                 }}
+                thumbnail={file.thumbnailPreview}
                 mark={
                   file.cantOpenNotice
                     ? t("web.tasks.taskPage.cantOpenLabel")

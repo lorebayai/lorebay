@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
@@ -182,7 +183,7 @@ async function readPage(address: string) {
       slug: namespace.slug,
       permissions: [...namespace.permissions],
     },
-    firstName: frame.viewer.name.trim().split(/\s+/u)[0] ?? frame.viewer.name,
+    firstName: personFirstName(frame.viewer.name),
     layout,
     setupLine,
     templates,

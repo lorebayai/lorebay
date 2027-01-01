@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Translate } from "@lorebay/ui/messages";
 import { viewStateKey } from "../../../../shell/route-navigation";
 import type { AgentMarkProps } from "@lorebay/ui/agent-mark";
@@ -289,7 +290,7 @@ export type StepUpReceipt = {
   channel?: string;
   time: string;
   dateTime?: string;
-  detail?: string;
+  detail?: ReactNode;
   knowledge?: KnowledgeProposalBinding;
 };
 

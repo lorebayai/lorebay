@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
@@ -451,8 +452,7 @@ export function RequestDetail({
         </MenuContent>
       </Menu>
     ) : undefined);
-  const shortAsker =
-    (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
+  const shortAsker = personFirstName(request.asker || actor.name) || actor.name;
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
   const hasPinnedQuestion = !closed && isCard && !isQuestionCard;
@@ -873,15 +873,22 @@ export function RequestDetail({
       {details}
     </div>
   );
-  const shownActions =
-    keptAnswer && !actionOverride ? (
-      <div className={css.questionActions}>
-        {resolved}
-        <UnsentWords words={draft} phone={phone} />
-      </div>
-    ) : (
-      actions
-    );
+  // A phone shows one group of answers, so the sign-in step joins the change's own.
+  const joined =
+    phone &&
+    stepUp &&
+    canAct &&
+    request.review?.kind === "knowledge" &&
+    request.review.proposals.length === 1 &&
+    request.review.proposals.every(({ id }) => knowledgeReview?.decline(id));
+  const shownActions = joined ? undefined : keptAnswer && !actionOverride ? (
+    <div className={css.questionActions}>
+      {resolved}
+      <UnsentWords words={draft} phone={phone} />
+    </div>
+  ) : (
+    actions
+  );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
   const phoneDetailsTrigger = phone &&
     isCard &&
@@ -1366,6 +1373,7 @@ export function RequestDetail({
               proposalNotMe={notMeControl}
               revised={revised}
               declineDrafts={declineDrafts}
+              handoff={joined && actions}
               headShown
               sheet={{ why: isCard ? undefined : why }}
             />

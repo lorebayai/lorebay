@@ -254,6 +254,7 @@ function mapDecision(
   const at = item.decided_at ?? req.decided_at ?? undefined;
   return {
     kind,
+    ...(kind === "approved" && item.edited ? { edited: true } : {}),
     revision: String(item.revision),
     ...(kind === "declined" ? { reason: declineReasonText(t, item) } : {}),
     ...(actor && at
@@ -799,7 +800,7 @@ export async function readKnowledgeReviewData({
   for (const live of liveEntries.values()) {
     nextRoot = mergeEntry(
       nextRoot,
-      projectEntry(t, locale, live, timeZone),
+      projectEntry(t, locale, live, timeZone, { namespace, space }),
     ).root;
   }
   const decisions: Record<string, Decision> = {};
@@ -935,8 +936,52 @@ export async function readKnowledgeReviewData({
       const baseSummary =
         item.action === "create" ? "" : (baseEntry?.summary ?? "");
       const summary = item.new_summary ?? undefined;
+      const content = item.new_content ?? baseEntry?.content;
+      const changesFiles = Boolean(
+        item.attached?.length || item.removed?.length,
+      );
+      const editable =
+        !changesFiles &&
+        !hasOp(item.decisions, "dismiss_knowledge") &&
+        item.status === "pending" &&
+        !item.outdated &&
+        item.hash &&
+        canApproveProposal(item) &&
+        (!item.rule_change || (stepUpReleased && req.short_link)) &&
+        typeof content === "string" &&
+        (item.action === "create" ||
+          (item.action === "change" &&
+            typeof baseEntry?.content === "string" &&
+            liveEntries.get(entryRefOf(item))?.kind === "content"))
+          ? {
+              read: {
+                path: proposedPath,
+                name: newName,
+                summary: summary ?? baseSummary,
+                body: content,
+                rule: proposedRule ?? existingIsRule,
+                folder: placementFolder,
+                folderPath: targetSegments,
+              },
+              inForce: {
+                path: item.action === "create" ? proposedPath : basePath,
+                name: item.action === "create" ? "" : baseName,
+                summary: baseSummary,
+                body: baseContent,
+                rule: existingIsRule,
+                folder:
+                  item.action === "create"
+                    ? placementFolder
+                    : folderPathLabel(nextRoot, fromSegments, rootName),
+                folderPath:
+                  item.action === "create" ? targetSegments : fromSegments,
+              },
+            }
+          : undefined;
       return {
         id: item.id,
+        editable,
+        edited: item.edited,
         takenBackBy: item.taken_back_by,
         decision: withdrawn
           ? undefined
@@ -971,6 +1016,8 @@ export async function readKnowledgeReviewData({
         ...(item.target.key ? { key: item.target.key } : {}),
         ...(item.target.path ? { path: item.target.path } : {}),
         ...(item.base_version ? { writtenFor: item.base_version } : {}),
+        attached: item.attached,
+        removed: item.removed,
         ...(item.action !== "delete" && item.new_content !== undefined
           ? { body: item.new_content }
           : {}),

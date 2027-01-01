@@ -9,7 +9,9 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::account_deletion::account_is_live_in;
+use super::access::AccessError;
+use super::account_deletion::{account_is_live_in, refuse_deleted_account};
+use super::sign_up::unconfirmed;
 use crate::AccountEmail;
 use crate::entity::{account, account_link};
 use crate::notification_reads::account_language_from;
@@ -102,6 +104,49 @@ pub(crate) async fn issue_in(
             .time_zone(input.account.time_zone.clone())
             .build(),
     ))
+}
+
+pub(crate) struct RecoveryLinkState {
+    pub account_id: Uuid,
+    pub email: String,
+}
+
+pub(crate) async fn read_recovery_in(
+    tx: &DatabaseTransaction,
+    key: &HashKey,
+    code: &Secret<String>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<RecoveryLinkState>> {
+    let hash = key.keyed_hash(RECOVERY_LABEL, code.expose());
+    let Some(link) = (AccountLinkRepository { connection: tx })
+        .by_hash(RECOVERY, &hash)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if link.expires_at.to_utc() <= now {
+        return Ok(None);
+    }
+    let Some(account) = (AccountRepository { connection: tx })
+        .by_id(link.account_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if account.stopped_at.is_some() || unconfirmed(&account) {
+        return Ok(None);
+    }
+    let Some(email) = account.email else {
+        return Ok(None);
+    };
+    match refuse_deleted_account(tx, account.id).await {
+        Ok(()) => Ok(Some(RecoveryLinkState {
+            account_id: account.id,
+            email,
+        })),
+        Err(AccessError::AccountDeleted) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 pub(crate) async fn take_in(

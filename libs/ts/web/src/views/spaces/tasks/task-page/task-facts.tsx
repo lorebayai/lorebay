@@ -57,12 +57,25 @@ function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
   return null;
 }
 
+const keyToken = /^[A-Z]+-\d+$/u;
+const leadingKey = /^[A-Z]+-\d+\s*·\s*/u;
+
+function stripKeyTokens(parts: readonly string[], showKeys: boolean): string[] {
+  return showKeys
+    ? [...parts]
+    : parts.filter((part) => !keyToken.test(part.trim()));
+}
+
 export function Facts({
   view,
   compact = false,
+  omitIds,
+  showKeys = false,
 }: {
   view: TaskView;
   compact?: boolean;
+  omitIds?: readonly string[];
+  showKeys?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -70,7 +83,7 @@ export function Facts({
     !compact && view.scene.kind === "now"
       ? view.content.now?.elapsed
       : undefined;
-  const facts: readonly Fact[] = elapsed
+  const allFacts: readonly Fact[] = elapsed
     ? [
         ...view.scene.facts,
         {
@@ -80,6 +93,9 @@ export function Facts({
         },
       ]
     : view.scene.facts;
+  const facts = omitIds?.length
+    ? allFacts.filter(({ id }) => !omitIds.includes(id))
+    : allFacts;
   if (!facts.length) return null;
   const list = (
     <FactList
@@ -91,6 +107,9 @@ export function Facts({
           view.phone &&
           !compact &&
           (fact.figure === "on" || fact.figure === "off");
+        const shownValue = showKeys
+          ? fact.value
+          : fact.value.replace(leadingKey, "");
         const detail = !version
           ? fact.sub
           : view.version === 1 || view.stale
@@ -102,9 +121,15 @@ export function Facts({
               : fact.sub;
         const hasStructuredRef = Boolean(fact.refParts?.length);
         const hasStructuredSub = Boolean(fact.subParts?.length);
+        const filteredRefParts = fact.refParts
+          ? stripKeyTokens(fact.refParts, showKeys)
+          : undefined;
+        const filteredSubParts = fact.subParts
+          ? stripKeyTokens(fact.subParts, showKeys)
+          : undefined;
         const structuredAll =
           hasStructuredRef || hasStructuredSub
-            ? [...(fact.refParts ?? []), ...(fact.subParts ?? [])]
+            ? [...(filteredRefParts ?? []), ...(filteredSubParts ?? [])]
             : undefined;
         const waitParts =
           !hasStructuredRef &&
@@ -113,32 +138,51 @@ export function Facts({
           detail
             ? detail.split(" · ")
             : undefined;
+        const waitLinkParts =
+          waitParts && waitParts.length >= 2
+            ? stripKeyTokens(waitParts.slice(0, 2), showKeys)
+            : undefined;
+        const waitTailParts =
+          waitParts && waitParts.length > 2
+            ? stripKeyTokens(waitParts.slice(2), showKeys)
+            : undefined;
         const waitRef =
           fact.id.startsWith("wait-") && fact.href
             ? hasStructuredRef
-              ? format.list(fact.refParts ?? [], "dot")
-              : waitParts && waitParts.length >= 2
-                ? waitParts.slice(0, 2).join(" · ")
+              ? filteredRefParts?.length
+                ? format.list(filteredRefParts, "dot")
+                : undefined
+              : waitLinkParts?.length
+                ? waitLinkParts.join(" · ")
                 : undefined
             : undefined;
         const waitTail = waitRef
           ? hasStructuredRef
-            ? hasStructuredSub
-              ? format.list(fact.subParts ?? [], "dot")
+            ? filteredSubParts?.length
+              ? format.list(filteredSubParts, "dot")
               : undefined
-            : waitParts && waitParts.length > 2
-              ? waitParts.slice(2).join(" · ")
+            : waitTailParts?.length
+              ? waitTailParts.join(" · ")
               : undefined
           : undefined;
+        const filteredDetail =
+          detail && !showKeys && detail.includes(" · ")
+            ? stripKeyTokens(detail.split(" · "), false).join(" · ") ||
+              undefined
+            : detail && !showKeys && keyToken.test(detail.trim())
+              ? undefined
+              : detail;
         const shownDetail = waitRef
           ? waitTail
           : structuredAll
-            ? format.list(structuredAll, "dot")
-            : detail;
+            ? structuredAll.length
+              ? format.list(structuredAll, "dot")
+              : undefined
+            : filteredDetail;
         const detailParts = fact.keepSub
           ? waitRef
             ? hasStructuredSub
-              ? fact.subParts
+              ? filteredSubParts
               : undefined
             : structuredAll
               ? structuredAll
@@ -169,7 +213,7 @@ export function Facts({
               followRouteLink(event, fact.href, view.navigate);
             }}
           >
-            <span>{fact.who ? <bdi>{fact.value}</bdi> : fact.value}</span>
+            <span>{fact.who ? <bdi>{shownValue}</bdi> : shownValue}</span>
             {waitRef && <span className={css.waitLinkRef}>{waitRef}</span>}
           </Link>
         ) : undefined;
@@ -197,22 +241,22 @@ export function Facts({
                 />
                 <Name
                   name={fact.who}
-                  label={fact.value}
+                  label={shownValue}
                   harness={fact.harness}
                 />
               </span>
             ) : (
-              <Name name={fact.who} label={fact.value} harness={fact.harness} />
+              <Name name={fact.who} label={shownValue} harness={fact.harness} />
             )
           ) : inlineGoal ? (
             <span className={css.goalRow}>
-              {version ? String(view.version) : fact.value}
+              {version ? String(view.version) : shownValue}
               <FactFigure fact={fact} view={view} />
             </span>
           ) : version ? (
             String(view.version)
           ) : (
-            fact.value
+            shownValue
           ),
           detail:
             (version || (waitRef && !view.phone)) && shownDetail

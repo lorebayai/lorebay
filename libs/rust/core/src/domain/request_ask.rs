@@ -671,21 +671,12 @@ async fn control_approval(
         write.carry_request(found.space.id, held);
         open_space(write, found.space.id, SpaceEntry::Target(found.role)).await?;
     }
-    let place = match authorized {
-        Some(found) => found.space.name.clone(),
-        None => {
-            super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
-                .await
-                .map_err(anyhow::Error::from)?
-                .remove(&caller.tenant_id)
-                .ok_or(PersonRequestError::NotFound)?
-                .name
-        }
-    };
+    let place = control_place_name(write, caller, authorized).await?;
     let ask = ResolveAsk::builder()
         .tenant_kind(caller.tenant_kind)
         .space(space_id)
         .space_name(place.as_str())
+        .asker(Some(caller))
         .approver(&approver)
         .arguments(input.arguments)
         .build();
@@ -713,6 +704,24 @@ async fn control_approval(
     row.operation = Some(control.name().into());
     let removed = prepare_control_words(&mut row, resolved)?;
     Ok((row, removed))
+}
+
+async fn control_place_name(
+    write: &Write<'_>,
+    caller: &Caller,
+    authorized: Option<&AuthorizedSpace>,
+) -> Result<String, PersonRequestError> {
+    if let Some(found) = authorized {
+        return Ok(found.space.name.clone());
+    }
+    Ok(
+        super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+            .await
+            .map_err(anyhow::Error::from)?
+            .remove(&caller.tenant_id)
+            .ok_or(PersonRequestError::NotFound)?
+            .name,
+    )
 }
 
 async fn limit_control_ask(

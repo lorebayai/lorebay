@@ -42,11 +42,15 @@ export function NewPasswordClient({
   action,
   passwordRule,
   signInHref,
+  accountEmail,
+  switchesBrowser,
   recovery,
 }: {
   action: NewPassword;
   passwordRule?: string;
   signInHref?: string;
+  accountEmail?: string;
+  switchesBrowser?: boolean;
   /** A recovery asks twice and ends on this page; a setup link does neither. */
   recovery?: {
     forgotPasswordHref: string;
@@ -55,6 +59,8 @@ export function NewPasswordClient({
     webBase: string;
     /** True when the action replaces or clears the sign-in before redirecting. */
     replacesSession?: boolean;
+    /** True when the browser holds no proof for a save. */
+    expired?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -138,9 +144,24 @@ export function NewPasswordClient({
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
           signInHref={signInHref}
+          save={result.outcomeUnconfirmed ? "unconfirmed" : "not_saved"}
         />
       );
   }
+  // A save clears the proof, so its own answers are read first.
+  if (recovery?.expired && !pending)
+    return (
+      <ExpiredEmailLinkView
+        href={recovery.forgotPasswordHref}
+        newerEmail={recovery.newerEmail}
+        signInHref={signInHref}
+        save={
+          result?.key || (result?.ok === false && result.outcomeUnconfirmed)
+            ? "unconfirmed"
+            : undefined
+        }
+      />
+    );
   return (
     <>
       <DocumentContinuation
@@ -151,6 +172,8 @@ export function NewPasswordClient({
         }
       />
       <NewPasswordView
+        accountEmail={accountEmail}
+        switchesBrowser={switchesBrowser}
         passwordRule={passwordRule}
         passwordHintHidden={Boolean(result?.fields?.password?.isRule)}
         error={errors?.password}

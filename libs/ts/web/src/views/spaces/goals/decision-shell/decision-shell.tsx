@@ -22,6 +22,8 @@ export interface DecisionShellProps {
   title: ReactNode;
   context?: ReactNode;
   phone: boolean;
+  /** A 460px question, and on a phone a sheet sized to its content. */
+  answer?: boolean;
   onClose: () => void;
   children: ReactNode;
   actions: ReactNode;
@@ -38,6 +40,7 @@ export function DecisionShell({
   title,
   context,
   phone,
+  answer,
   onClose,
   children,
   actions,
@@ -78,7 +81,7 @@ export function DecisionShell({
     <Dialog
       open={open}
       onOpenChangeComplete={onOpenChangeComplete}
-      presentation="dialog"
+      presentation={answer && phone ? "sheet" : "dialog"}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
@@ -88,6 +91,7 @@ export function DecisionShell({
         inert={!open}
         className={css.dialog}
         data-phone={phone || undefined}
+        data-answer={answer || undefined}
         initialFocus={initialFocus ?? "content"}
         finalFocus={() => {
           if (returnFocus?.isConnected) return returnFocus;

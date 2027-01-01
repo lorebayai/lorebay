@@ -4,4 +4,4 @@ export {
   type ThisWeekProps,
 } from "./this-week";
 
-export { HomeThisWeek } from "./home-content";
+export { HomeThisWeek, hasThisWeekDeadlines } from "./home-content";

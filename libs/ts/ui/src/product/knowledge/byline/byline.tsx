@@ -51,6 +51,8 @@ export interface ProvenanceFact extends ProvenanceActor {
   forWhom?: ProvenanceActor;
   /** Shown under the name, such as how an approval was given. */
   note?: string;
+  /** A sentence naming who changed the text before approving it. */
+  edited?: string;
 }
 
 export interface ProvenanceRow extends ProvenanceFact {
@@ -98,8 +100,9 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
       </Avatar>
     );
   }
-  const first = (
-    Array.from(actor.initials || (actor.bareName ?? actor.name))[0] ?? ""
+  const first = personInitials(
+    actor.initials || (actor.bareName ?? actor.name),
+    1,
   ).toUpperCase();
   return (
     <Tile
@@ -140,7 +143,7 @@ function actorLabel(t: Translate, actor: ProvenanceActor) {
 
 function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
   return provenance
-    .map((row) =>
+    .flatMap((row) => [
       t("ui.knowledgeParts.byline.provenanceRow", {
         label: row.label,
         actor: actorLabel(t, row),
@@ -150,7 +153,8 @@ function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
         note: row.note ?? "",
         date: row.date,
       }),
-    )
+      ...(row.edited ? [row.edited] : []),
+    ])
     .join(" · ");
 }
 
@@ -243,6 +247,7 @@ export function ProvenanceDetails({
                 </small>
               )}
               {row.note && <small>{row.note}</small>}
+              {row.edited && <small>{row.edited}</small>}
               <small>{row.date}</small>
             </span>
             {row.action && (
@@ -318,6 +323,9 @@ export function Byline({
       <div className={styles.inline}>
         {face(visible, "sm")} <span>{line}</span>
         {actions}
+        {visible === approver && approver.edited && (
+          <span className={styles.edited}>{approver.edited}</span>
+        )}
       </div>
     ) : (
       actions

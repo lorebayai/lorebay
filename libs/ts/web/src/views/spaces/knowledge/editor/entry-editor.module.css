@@ -259,3 +259,7 @@
   align-items: start;
   flex-direction: column;
 }
+
+.optionsPanel .editorExtras > button {
+  text-align: start;
+}
