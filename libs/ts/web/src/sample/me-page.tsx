@@ -262,6 +262,8 @@ export function ProfileStory({
   pluginCommandsHref,
   downloadRefusal,
   confirmBoth,
+  deletionSize,
+  keepDeleting,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
@@ -269,6 +271,8 @@ export function ProfileStory({
   pluginCommandsHref?: string;
   downloadRefusal?: DownloadRefusal;
   confirmBoth?: boolean;
+  deletionSize?: Parameters<typeof deletionSample>[2];
+  keepDeleting?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -280,7 +284,8 @@ export function ProfileStory({
     initial !== "delete-failed";
   const [scenario, setScenario] = useState(initial);
   const [account, setAccount] = useState(() => {
-    if (initial === "worst-case") return worstProfile;
+    if (initial === "worst-case" || deletionSize === "large-counts")
+      return worstProfile;
     if (initial === "zone-updated")
       return { ...profileAccount, zone: offeredZone };
     if (initial === "email-confirmed")
@@ -356,11 +361,12 @@ export function ProfileStory({
       : deletionSample(
           account,
           freshRequired,
-          initial === "delete-small"
-            ? "small"
-            : initial === "delete-large" || initial === "delete-recent-large"
-              ? "large"
-              : undefined,
+          deletionSize ??
+            (initial === "delete-small"
+              ? "small"
+              : initial === "delete-large" || initial === "delete-recent-large"
+                ? "large"
+                : undefined),
         );
   const [shortcuts, setShortcuts] = useState(true);
   const [panel, setPanel] = useState<ProfilePanel | null>(
@@ -496,6 +502,7 @@ export function ProfileStory({
     }
     setDeleteError(undefined);
     setDeleting(true);
+    if (keepDeleting) return;
     window.setTimeout(() => {
       setDeleting(false);
       if (initial === "delete-failed")

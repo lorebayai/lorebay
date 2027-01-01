@@ -87,8 +87,20 @@ export function sampleUsernameError(username: string) {
 export function deletionSample(
   account: ProfileAccount,
   freshSignInRequired: boolean,
-  size?: "small" | "large",
+  size?: "small" | "large" | "empty" | "large-counts",
 ): DeleteAccount {
+  if (size === "empty" || size === "large-counts") {
+    const sample = deletionSample(account, freshSignInRequired, "large");
+    const empty = size === "empty";
+    return {
+      ...sample,
+      personal:
+        !empty && sample.personal
+          ? { ...sample.personal, spaces: 1234 }
+          : undefined,
+      organizations: empty ? [] : sample.organizations,
+    };
+  }
   const privateSpace = world.spaces[0];
   if (!privateSpace)
     throw new Error("The Rowanfield fixture is missing spaces.");

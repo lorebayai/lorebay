@@ -59,9 +59,8 @@
 .content {
   display: grid;
   gap: var(--space-md);
-  inline-size: 100%;
-  max-inline-size: var(--confirm-dialog-reading-width);
-  margin-inline: auto;
+  margin-inline: calc(-1 * var(--impact-inline-padding));
+  padding-inline: var(--impact-inline-padding);
   min-inline-size: 0;
   text-align: start;
   overflow-wrap: anywhere;
@@ -86,6 +85,10 @@
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
 @media (width < 600px) {
+  .page[data-full-screen] {
+    --impact-inline-padding: var(--confirm-dialog-impact-sheet-padding);
+  }
+
   .page[data-full-screen] [data-slot="focused-page-layout"] {
     padding-inline: var(--confirm-dialog-impact-sheet-padding);
     background: var(--color-surface-raised);
@@ -111,8 +114,9 @@
 }
 .terminal {
   display: block;
+  justify-self: start;
   min-inline-size: 0;
-  max-inline-size: var(--confirm-dialog-reading-width);
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -135,4 +139,15 @@
 .page {
   --impact-inline-padding: var(--confirm-dialog-impact-padding);
   --field-required-marker: "";
+}
+
+@container (width < 17rem) {
+  .page [data-slot="focused-page-center"] > div {
+    max-block-size: none;
+  }
+
+  .page .content {
+    overflow: visible;
+    mask-image: none;
+  }
 }

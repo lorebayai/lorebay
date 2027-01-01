@@ -562,6 +562,34 @@ export const DeletionTyped: Story = {
   },
 };
 
+export const DeletionEmpty: Story = {
+  ...story("delete-recent"),
+  name: "Delete your account with no losses",
+  args: { initial: "delete-recent", deletionSize: "empty" },
+};
+
+export const DeletionLargeCounts: Story = {
+  ...story("delete-recent-large"),
+  name: "Delete your account with a large count and long email",
+  args: { initial: "delete-recent-large", deletionSize: "large-counts" },
+};
+
+export const DeletionWorking: Story = {
+  ...DeletionTyped,
+  name: "Account deletion in progress",
+  args: { initial: "delete-recent-large", keepDeleting: true },
+  play: async (context) => {
+    await DeletionTyped.play?.(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await context.userEvent.click(
+      page.getByRole("button", { name: /^Delete account$/u }),
+    );
+    await expect(
+      page.getByRole("button", { name: "Deleting your account…" }),
+    ).toHaveAttribute("aria-busy", "true");
+  },
+};
+
 function DeletionReturnStory({
   start,
   fail,

@@ -79,6 +79,16 @@
   --impact-inline-padding: var(--confirm-dialog-impact-sheet-padding);
 
   max-block-size: calc(100dvh - var(--confirm-dialog-impact-sheet-padding));
+  overflow-y: auto;
+  container: confirmation-impact / inline-size;
+}
+
+/* When text leaves little room, the sheet scrolls as one surface. */
+@container confirmation-impact (width < 17rem) {
+  .content[data-layout="impact"] > .details {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 .content[data-layout="impact"] > .details {

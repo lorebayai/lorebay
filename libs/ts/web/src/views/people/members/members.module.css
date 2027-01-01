@@ -123,9 +123,10 @@
 
 .recordPanel .removalDialog,
 .recordPanel [data-slot="dialog-backdrop"]:has(+ .removalDialog),
-.recordPanel [data-slot="drawer-backdrop"]:has(
-  + [data-slot="drawer-viewport"] > .removalDialog
-),
+.recordPanel
+  [data-slot="drawer-backdrop"]:has(
+    + [data-slot="drawer-viewport"] > .removalDialog
+  ),
 .recordPanel [data-slot="drawer-viewport"]:has(> .removalDialog) {
   visibility: visible;
 }

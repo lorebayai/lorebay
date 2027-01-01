@@ -8,6 +8,7 @@ import {
   deletionStepUpSample,
   profileAccount,
   profileExportHref,
+  worstProfile,
 } from "../../../../sample/profile";
 import { sampleBases } from "../../../../sample/ways-in";
 import { DeletionStepUpView } from "./deletion-step-up-view";
@@ -17,9 +18,9 @@ function DeletionStory({
   size,
   terminal = "named",
 }: {
-  size?: "small" | "large";
+  size?: Parameters<typeof deletionSample>[2];
   terminal?: "named" | "unnamed" | "long";
-  state?: "preview" | "mismatch" | "refusal" | "interrupted";
+  state?: "preview" | "mismatch" | "refusal" | "interrupted" | "working";
 }) {
   const t = useTranslations();
   const [error, setError] = useState(
@@ -29,10 +30,13 @@ function DeletionStory({
         ? t("web.account.profile.delete.freshSignInInterrupted")
         : undefined,
   );
+  const [deleting, setDeleting] = useState(false);
+  const account = size === "large-counts" ? worstProfile : profileAccount;
   return (
     <DeletionStepUpView
-      deletion={deletionSample(profileAccount, false, size)}
-      account={profileAccount}
+      deletion={deletionSample(account, false, size)}
+      account={account}
+      deleting={deleting}
       terminalName={
         terminal === "long"
           ? deletionStepUpSample.longTerminalName
@@ -50,7 +54,8 @@ function DeletionStory({
         state === "refusal" ? deletionRefusalSample.orgs : undefined
       }
       onDelete={() => {
-        setError(deletionStepUpSample.mismatch);
+        if (state === "working") setDeleting(true);
+        else setError(deletionStepUpSample.mismatch);
       }}
     />
   );
@@ -67,6 +72,30 @@ export const DeleteFromCli: Story = {
   name: "Delete your account from the CLI",
   args: { state: "preview", size: "large" },
   tags: ["rtl"],
+};
+export const DeleteFromCliEmpty: Story = {
+  name: "Delete from the CLI with no losses",
+  args: { size: "empty" },
+};
+export const DeleteFromCliLargeCounts: Story = {
+  name: "Delete from the CLI with a large count and long email",
+  args: { size: "large-counts", terminal: "long" },
+};
+export const DeleteFromCliWorking: Story = {
+  name: "CLI account deletion in progress",
+  args: { state: "working", size: "large" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.type(
+      await canvas.findByRole("textbox", { name: /^Type /u }),
+      profileAccount.email,
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Delete account" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Deleting your account…" }),
+    ).toHaveAttribute("aria-busy", "true");
+  },
 };
 export const DeleteFromCliPhone: Story = {
   ...DeleteFromCli,
