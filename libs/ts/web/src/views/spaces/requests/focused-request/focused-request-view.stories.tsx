@@ -567,6 +567,9 @@ export const ClosedWithdrawnLongLandscape: Story = {
       await expect(bounds.top).toBeGreaterThanOrEqual(0);
       await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
     }
+    await waitFor(async () => {
+      await expect(copy.closest("[data-fade-after]")).toBeNull();
+    });
     await expect(copy.getBoundingClientRect().width).toBe(
       next.getBoundingClientRect().width,
     );

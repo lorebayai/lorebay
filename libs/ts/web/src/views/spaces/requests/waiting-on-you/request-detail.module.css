@@ -588,4 +588,8 @@
   .endPane[data-phone-end] .endSummary {
     gap: var(--space-xs);
   }
+
+  .endPane[data-phone-end][data-request-end="closed"] .endSummary {
+    gap: var(--space-2xs);
+  }
 }

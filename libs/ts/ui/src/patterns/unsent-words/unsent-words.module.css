@@ -42,7 +42,12 @@
 }
 
 @media (height < 30rem) {
+  .root[data-phone] .well:has(.text[data-scrollable]) {
+    gap: var(--space-2xs);
+    padding-block: var(--space-xs);
+  }
+
   .root[data-phone] .text[data-scrollable] {
-    max-block-size: min(16dvh, 6rem);
+    max-block-size: min(12dvh, 6rem);
   }
 }
