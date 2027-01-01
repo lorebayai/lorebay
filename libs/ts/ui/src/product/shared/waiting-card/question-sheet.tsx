@@ -1,5 +1,5 @@
 import { useTranslations } from "#translator";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { DialogFooter } from "../../../primitives/dialog";
 import { cx } from "../../../styles/cx";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
@@ -88,10 +88,12 @@ export function QuestionSheet({
   thirdAnswer,
   footer,
   className,
-}: QuestionSheetProps) {
+  ref,
+}: QuestionSheetProps & { ref?: Ref<HTMLElement> }) {
   const titleId = useId();
   return (
     <section
+      ref={ref}
       className={cx(styles.sheet, className)}
       data-slim={slim || undefined}
       data-emphasis={emphasis}

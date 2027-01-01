@@ -103,6 +103,78 @@
   text-align: match-parent;
 }
 
+.trigger[data-variant="title"] {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  inline-size: auto;
+  max-inline-size: 100%;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variation-settings: inherit;
+  vertical-align: baseline;
+}
+
+.trigger[data-variant="title"] .value {
+  flex: 0 1 auto;
+  padding: 0;
+  overflow: visible;
+  overflow-wrap: break-word;
+  white-space: normal;
+  line-height: inherit;
+  text-overflow: clip;
+  text-decoration: underline;
+  text-decoration-thickness: var(--space-border);
+  text-underline-offset: var(--space-3xs);
+}
+
+.trigger[data-variant="title"] .chevron,
+.trigger[data-variant="title"] .leading {
+  flex: none;
+  align-self: start;
+  margin-block-start: var(--space-3xs);
+}
+
+.trigger[data-variant="title"] .chevron {
+  inline-size: var(--select-title-chevron-size);
+  block-size: var(--select-title-chevron-size);
+  margin-block-start: 0;
+  translate: 0 0.3em;
+}
+
+.leading {
+  display: inline-grid;
+  place-items: center;
+}
+
+.trigger[data-variant="title"]:is([data-disabled], :disabled) {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.trigger[data-variant="title"]:focus-visible {
+  outline: var(--input-focus-size) solid var(--color-primary);
+  outline-offset: var(--space-3xs);
+}
+
+@media (pointer: coarse) {
+  .trigger[data-variant="title"]::before {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    min-inline-size: var(--space-target-touch);
+    block-size: max(100%, var(--space-target-touch));
+    content: "";
+    translate: 0 -50%;
+  }
+}
+
 .native {
   --select-press-scale: 1;
 

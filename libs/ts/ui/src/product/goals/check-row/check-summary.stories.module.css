@@ -1,0 +1,44 @@
+.stage {
+  box-sizing: border-box;
+  max-inline-size: 1240px;
+  min-block-size: 100dvh;
+  margin-inline: auto;
+  padding: var(--space-xl);
+}
+
+.stage h1 {
+  margin: 0 0 var(--space-lg);
+  font: var(--type-page-title);
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: var(--space-md);
+  }
+}
+
+.evidence {
+  display: grid;
+  overflow: clip;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sheet);
+}
+
+.preview {
+  padding: var(--space-lg);
+  background: var(--color-surface-tray);
+}
+
+.answerTeaser {
+  display: none;
+}
+
+@media (width <= 640px) {
+  .evidence:not([data-answering]) .answerTeaser {
+    display: block;
+  }
+
+  .evidence:not([data-answering]) :is(.preview, .answer) {
+    display: none;
+  }
+}

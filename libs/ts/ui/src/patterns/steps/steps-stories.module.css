@@ -8,11 +8,11 @@
   max-inline-size: 1162px;
 }
 
-.railFrame {
+.stepsFrame {
   max-inline-size: 754px;
 }
 
-.railFrame[data-phone] {
+.stepsFrame[data-phone] {
   /* The frame inset gives way when text is large for the width. */
   max-inline-size: min(334px, 100% - clamp(0px, 100% - 12rem, 56px));
   margin-inline: auto;
@@ -192,10 +192,6 @@
   color: var(--color-on-surface-muted);
 }
 
-.connected {
-  margin-block-start: -6px;
-}
-
 .reason {
   font: var(--type-body-xs);
 }
@@ -242,4 +238,36 @@
 
 :global(:root[data-motion="reduce"]) .option {
   transition: none;
+}
+
+.connectSheet {
+  box-sizing: border-box;
+  inline-size: min(100%, var(--gone-page-width));
+  margin-inline: auto;
+  padding: var(--space-xl);
+}
+
+.connectTitle {
+  margin: 0;
+  font: var(--question-sheet-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.connectSheet[data-phone] {
+  padding: var(--space-md);
+}
+
+.connectSheet[data-phone] .connectTitle {
+  font: var(--question-sheet-phone-title-typography);
+}
+
+.connectSheet[data-phone] :global([data-slot="button"][data-size="answer"]) {
+  inline-size: 100%;
+}
+
+@media (width <= 640px) {
+  .connectSheet {
+    min-block-size: 100dvh;
+    border-radius: 0;
+  }
 }

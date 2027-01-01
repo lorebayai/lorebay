@@ -13,6 +13,7 @@ import { FilePreview } from "../../files/file-preview";
 import {
   storyDecision,
   storyDecisionFiles,
+  storyLongDecisionFiles,
 } from "../../story-data/decision-examples";
 import { EnlargedText } from "../../story-data/enlarged-text";
 import { filePreviewCopy } from "../../story-data/file-preview-copy";
@@ -283,4 +284,108 @@ export const ArabicPhone: Story = {
       </QuestionSheet>
     </Stage>
   ),
+};
+
+function FileDecision({
+  kind,
+  tall = false,
+  working = false,
+}: {
+  kind: keyof typeof storyLongDecisionFiles;
+  tall?: boolean;
+  working?: boolean;
+}) {
+  const decision = kind === "pdf" ? storyDecision.payment : storyDecision.file;
+  return (
+    <Stage>
+      <QuestionWithFile
+        file={
+          <FilePreview
+            {...storyLongDecisionFiles[kind]}
+            copy={filePreviewCopy}
+            embedded
+          />
+        }
+        question={{
+          asker: decision.asker,
+          title: decision.title,
+          actions: (
+            <>
+              <Button variant="secondary" size="answer" disabled={working}>
+                Decline
+              </Button>
+              <Button variant="primary" size="answer" loading={working}>
+                Approve
+              </Button>
+            </>
+          ),
+          children: (
+            <>
+              <p>
+                {kind === "pdf"
+                  ? storyDecision.payment.effect
+                  : storyDecision.file.detail}
+              </p>
+              <Details open={tall}>
+                {tall ? (
+                  <>
+                    <p>{storyDecision.goal.reason}</p>
+                    <p>{storyDecision.payment.effect}</p>
+                    <p>{storyDecision.file.detail}</p>
+                    <p role="status">{storyDecision.removal.refused}</p>
+                  </>
+                ) : (
+                  <p>{storyDecision.file.name}</p>
+                )}
+              </Details>
+            </>
+          ),
+        }}
+      />
+    </Stage>
+  );
+}
+
+export const LongMarkdownFile: Story = {
+  globals: laptop,
+  render: () => <FileDecision kind="markdown" />,
+};
+export const LongMarkdownFilePhone: Story = {
+  ...LongMarkdownFile,
+  globals: phone,
+};
+export const LongMarkdownFileWide: Story = {
+  ...LongMarkdownFile,
+  globals: desktop,
+};
+
+export const MultiPagePdf: Story = {
+  globals: laptop,
+  render: () => <FileDecision kind="pdf" />,
+};
+export const MultiPagePdfPhone: Story = { ...MultiPagePdf, globals: phone };
+export const MultiPagePdfWide: Story = { ...MultiPagePdf, globals: desktop };
+
+export const TallSheetPhone: Story = {
+  globals: phone,
+  render: () => (
+    <EnlargedText>
+      <FileDecision kind="markdown" tall />
+    </EnlargedText>
+  ),
+};
+export const WorkingWithFile: Story = {
+  ...LongMarkdownFile,
+  render: () => <FileDecision kind="markdown" working />,
+};
+export const AgentQuestionEnlarged: Story = {
+  ...AgentQuestion,
+  globals: laptop,
+  decorators: [
+    (Story) => (
+      <EnlargedText>
+        <Story />
+      </EnlargedText>
+    ),
+  ],
 };

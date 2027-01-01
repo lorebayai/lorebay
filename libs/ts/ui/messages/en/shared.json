@@ -1,4 +1,7 @@
 {
+  "gonePage": {
+    "seeDetails": "See details"
+  },
   "questionSheet": {
     "asks": "<agent>{name}</agent> asks"
   },

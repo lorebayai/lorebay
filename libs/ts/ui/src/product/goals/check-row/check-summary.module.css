@@ -1,0 +1,184 @@
+.progress,
+.layout {
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.progress {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.progressLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.progressCount {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.count {
+  font: var(--check-summary-count-typography);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.noun {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+@container (width <= 18rem) {
+  .count {
+    font-size: min(var(--check-summary-count-size), 14cqi);
+  }
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item + .item {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--check-summary-mark-size) minmax(0, 1fr) minmax(
+      auto,
+      max-content
+    );
+  align-items: baseline;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  padding: var(--check-summary-row-padding) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+}
+
+button.row {
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+button.row:focus-visible {
+  outline-offset: var(--space-3xs);
+}
+
+button.row[aria-current] .name {
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  button.row:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  button.row {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.mark {
+  display: grid;
+  align-self: center;
+  justify-items: center;
+  color: var(--color-on-surface-muted);
+}
+
+.mark svg {
+  inline-size: var(--check-summary-mark-size);
+  block-size: var(--check-summary-mark-size);
+}
+
+.item[data-mark="done"] .mark {
+  color: var(--color-primary);
+}
+
+.item:not([data-mark="done"]) .mark::before {
+  inline-size: var(--check-summary-dot-size);
+  block-size: var(--check-summary-dot-size);
+  border: var(--space-border) solid currentColor;
+  border-radius: var(--radius-full);
+  content: "";
+}
+
+.item:is([data-mark="waiting"], [data-mark="failed"]) .mark::before {
+  background-color: currentColor;
+}
+
+.item[data-mark="waiting"] :is(.mark, .state) {
+  color: var(--check-summary-waiting-text-color);
+}
+
+.item[data-mark="failed"] :is(.mark, .state) {
+  color: var(--color-danger);
+}
+
+.name,
+.state {
+  overflow-wrap: anywhere;
+}
+
+.state {
+  max-inline-size: 12ch;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  text-align: end;
+}
+
+.passed {
+  margin-block-start: var(--space-xs);
+  padding-inline: var(--check-summary-mark-size) 0;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "open" "checks";
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+.columns[data-progress] {
+  grid-template-areas: "summary" "open" "checks";
+}
+
+.summary {
+  grid-area: summary;
+}
+
+.open {
+  grid-area: open;
+  min-inline-size: 0;
+}
+
+.checks {
+  grid-area: checks;
+  min-inline-size: 0;
+}
+
+@container (width >= 48rem) {
+  .columns {
+    grid-template-columns: var(--checks-layout-list-width) minmax(0, 1fr);
+    grid-template-areas: "checks open";
+    column-gap: var(--checks-layout-gap-size);
+  }
+
+  .columns[data-progress] {
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "summary open" "checks open";
+  }
+}

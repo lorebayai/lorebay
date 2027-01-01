@@ -291,3 +291,54 @@ export const WithoutScriptRightToLeft: Story = {
   globals: { direction: "rtl" },
   render: () => withoutScript,
 };
+
+const editions = [
+  { value: "current", label: "Current edition" },
+  {
+    value: "expanded",
+    label: "Expanded edition with 1,240 pages and illustrations",
+  },
+];
+
+function TitleChoice({
+  open = false,
+  long = false,
+  disabled = false,
+}: {
+  open?: boolean;
+  long?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <h1 className={styles.sentenceTitle}>
+      Read the{" "}
+      <Select
+        defaultValue={long ? "expanded" : "current"}
+        defaultOpen={open}
+        disabled={disabled}
+        items={editions}
+      >
+        <SelectTrigger variant="title" aria-label="Edition" />
+        <SelectContent wrap sheetTitle="Edition" />
+      </Select>
+    </h1>
+  );
+}
+
+export const SentenceChoice: Story = {
+  tags: ["rtl"],
+  render: () => <TitleChoice />,
+};
+export const SentenceChoiceLong: Story = {
+  ...SentenceChoice,
+  render: () => <TitleChoice long />,
+  globals: phoneGlobals,
+};
+export const SentenceChoiceOpen: Story = {
+  ...SentenceChoice,
+  render: () => <TitleChoice open />,
+};
+export const SentenceChoiceDisabled: Story = {
+  ...SentenceChoice,
+  render: () => <TitleChoice disabled />,
+};

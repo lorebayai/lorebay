@@ -1,4 +1,12 @@
 {
+  "checkSummary": {
+    "count": "{done} of {total}",
+    "passedFold": "<n>{count}</n> passed",
+    "waiting": "Waiting on you",
+    "passed": "Passed",
+    "failed": "Failed",
+    "open": "Not checked"
+  },
   "checkRow": {
     "decider": "<v>{decider}</v> decides",
     "deciderInPlace": "<v>{decider}</v> decides in <v>{name}</v>'s place · <v>{reason}</v>",

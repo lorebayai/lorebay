@@ -100,7 +100,8 @@ export type SelectTriggerProps = Omit<
   "className"
 > & {
   className?: string;
-  variant?: "field" | "row";
+  variant?: "field" | "row" | "title";
+  leading?: ReactNode;
   size?: "lg";
   wrap?: boolean;
 };
@@ -109,6 +110,7 @@ export function SelectTrigger({
   className,
   children = <SelectValue />,
   variant = "field",
+  leading,
   size,
   wrap,
   ...props
@@ -123,9 +125,14 @@ export function SelectTrigger({
     >
       {(state) => (
         <>
+          {leading != null && (
+            <span className={styles.leading} aria-hidden="true">
+              {leading}
+            </span>
+          )}
           {typeof children === "function" ? children(state) : children}
           <Icon
-            icon={variant === "row" ? ChevronDown : ChevronsUpDown}
+            icon={variant === "field" ? ChevronsUpDown : ChevronDown}
             className={styles.chevron}
           />
         </>

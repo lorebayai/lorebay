@@ -8,9 +8,11 @@ import { Banner } from "../../patterns/banner";
 import { CopyField } from "../../patterns/copy-field";
 import { Steps, type StepState } from "../../patterns/steps";
 import styles from "../../patterns/steps/steps-stories.module.css";
+import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { CopyButton } from "../../primitives/copy-button";
 import { Link } from "../../primitives/link";
+import { Select, SelectContent, SelectTrigger } from "../../primitives/select";
 import { Tray } from "../../primitives/tray";
 import { HarnessLogo } from "../agents/harness-logo";
 import { ManualCopy } from "../shared/manual-copy";
@@ -23,6 +25,8 @@ import {
   exampleConnectMessage,
   exampleJoinCodes,
 } from "../story-data/agent-join-prompt";
+import { EnlargedText } from "../story-data/enlarged-text";
+import { rightToLeft } from "../story-data/right-to-left";
 import { agent, space, world } from "../story-data/world";
 
 const research = space("research");
@@ -181,7 +185,7 @@ function StepCopy({
   );
 }
 
-function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
+function JoinSteps({ state, phone }: { state: JoinState; phone: boolean }) {
   const [tool, setTool] = useState<Tool>(() =>
     state === "waiting"
       ? "claude-app"
@@ -360,7 +364,7 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
 
   return (
     <div className={styles.stage}>
-      <div className={styles.railFrame} data-phone={phone || undefined}>
+      <div className={styles.stepsFrame} data-phone={phone || undefined}>
         {phone ? sheet : <Tray className={styles.tray}>{sheet}</Tray>}
       </div>
     </div>
@@ -373,7 +377,7 @@ type CompositionProps = {
 };
 
 function Example({ state, phone }: CompositionProps) {
-  return <JoinRail key={state} state={state} phone={phone} />;
+  return <JoinSteps key={state} state={state} phone={phone} />;
 }
 
 const meta = {
@@ -416,4 +420,195 @@ export const Joined: Story = { args: { state: "joined" } };
 export const Phone: Story = {
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const spaceChoices = world.spaces.map(({ id, name }) => ({
+  value: id,
+  label: name,
+}));
+const toolChoices = toolIds.map((id) => ({ value: id, label: tools[id].name }));
+
+function ConnectTitle({
+  phone = false,
+  open = false,
+  long = false,
+  working = false,
+  refused = false,
+  arabic = false,
+  oneSpace = false,
+}: {
+  phone?: boolean;
+  open?: boolean;
+  long?: boolean;
+  working?: boolean;
+  refused?: boolean;
+  arabic?: boolean;
+  oneSpace?: boolean;
+}) {
+  const [tool, setTool] = useState<Tool>("codex");
+
+  return (
+    <main className={styles.stage}>
+      <Card className={styles.connectSheet} data-phone={phone || undefined}>
+        <h1 className={styles.connectTitle}>
+          {arabic ? "اربط" : "Connect"}{" "}
+          <Select<Tool>
+            value={tool}
+            items={toolChoices}
+            presentation={phone ? "sheet" : "popover"}
+            onValueChange={(value) => {
+              if (value != null) setTool(value);
+            }}
+          >
+            <SelectTrigger
+              variant="title"
+              aria-label={arabic ? "الأداة" : "Tool"}
+              leading={
+                <HarnessLogo
+                  harness={tool}
+                  presentation="nested"
+                  namedBy={tools[tool].name}
+                  size="header"
+                />
+              }
+            />
+            <SelectContent sheetTitle={arabic ? "الأداة" : "Tool"} />
+          </Select>
+          <br />
+          {arabic ? "بمساحة" : "to"}{" "}
+          {oneSpace ? (
+            research?.name
+          ) : (
+            <Select
+              defaultValue={long ? research?.id : "crew"}
+              items={
+                arabic
+                  ? [
+                      { value: "crew", label: rightToLeft.titles.short },
+                      {
+                        value: research?.id ?? "research",
+                        label: rightToLeft.titles.long,
+                      },
+                    ]
+                  : spaceChoices
+              }
+              defaultOpen={open}
+              presentation={phone ? "sheet" : "popover"}
+            >
+              <SelectTrigger
+                variant="title"
+                aria-label={arabic ? "المساحة" : "Space"}
+              />
+              <SelectContent wrap sheetTitle={arabic ? "المساحة" : "Space"} />
+            </Select>
+          )}
+        </h1>
+        <Steps
+          steps={[
+            {
+              id: "copy",
+              state: "current",
+              title: arabic
+                ? "انسخ الرسالة"
+                : long
+                  ? "Copy the connection message for your agent before opening a new conversation"
+                  : "Copy the message",
+              children: working ? (
+                <Button size="answer" loading>
+                  {arabic ? "نسخ" : "Copy"}
+                </Button>
+              ) : (
+                <>
+                  <StepCopy
+                    value={tool === "claude-app" ? address : messages[tool]}
+                    label={arabic ? "نسخ" : "Copy"}
+                    manualLabel={arabic ? "اقرأ الرسالة" : "Read the message"}
+                    primary
+                  />
+                  {refused && (
+                    <p className={styles.reason} role="status">
+                      Copy didn't work. Use “Read the message” to copy it by
+                      hand.
+                    </p>
+                  )}
+                </>
+              ),
+            },
+            {
+              id: "paste",
+              state: "pending",
+              title: arabic ? "ألصق الرسالة" : `Paste in ${tools[tool].name}`,
+            },
+            {
+              id: "sign-in",
+              state: "pending",
+              title: arabic
+                ? "سجّل الدخول ثم اضغط اتصال"
+                : "Sign in, press Connect",
+            },
+          ]}
+        />
+      </Card>
+    </main>
+  );
+}
+
+const phoneViewport = {
+  viewport: { value: "phone", isRotated: false },
+} as const;
+
+export const SentenceChoiceConnect: Story = {
+  tags: ["rtl"],
+  globals: { viewport: { value: "laptop" } },
+  render: () => <ConnectTitle />,
+};
+export const SentenceChoiceConnectPhone: Story = {
+  ...SentenceChoiceConnect,
+  globals: phoneViewport,
+  render: () => <ConnectTitle phone />,
+};
+export const SentenceChoiceConnectWide: Story = {
+  ...SentenceChoiceConnect,
+  globals: { viewport: { value: "desktop" } },
+};
+export const SentenceChoiceOpen: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle open />,
+};
+export const SentenceChoiceOpenPhone: Story = {
+  ...SentenceChoiceConnectPhone,
+  render: () => <ConnectTitle phone open />,
+};
+export const SentenceChoiceOneSpace: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle oneSpace />,
+};
+export const LongStepTitle: Story = {
+  ...SentenceChoiceConnectPhone,
+  render: () => <ConnectTitle phone long />,
+};
+export const Enlarged: Story = {
+  ...SentenceChoiceConnectPhone,
+  decorators: [
+    (Story) => (
+      <EnlargedText>
+        <Story />
+      </EnlargedText>
+    ),
+  ],
+  render: () => <ConnectTitle phone long />,
+};
+export const Working: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle working />,
+};
+export const Refusal: Story = {
+  ...SentenceChoiceConnect,
+  render: () => <ConnectTitle refused />,
+};
+export const Arabic: Story = {
+  ...SentenceChoiceConnectPhone,
+  tags: ["!rtl"],
+  globals: { ...phoneViewport, direction: "rtl" },
+  render: () => <ConnectTitle phone arabic />,
 };

@@ -173,3 +173,107 @@ When one item is wrong, refund that item and keep the rest of the order.`,
   string,
   { file: FilePreviewProps["file"]; content: FilePreviewContent }
 >;
+
+export const storyLongDecisionFiles = {
+  markdown: {
+    ...storyDecisionFiles.policy,
+    content: {
+      kind: "markdown",
+      markdown: `${storyDecisionFiles.policy.content.markdown}
+
+## Check the order
+
+Open the original order. Check the item, the delivery date and the amount
+the customer paid. Ask for the order number if the request arrived by email.
+
+## Returns received at the warehouse
+
+Wait for the warehouse to mark the item as received. If the customer has
+proof of delivery, ask the warehouse to confirm it before deciding.
+
+## Delivery charges
+
+Refund the delivery charge when the whole order was damaged or lost. If
+one item was wrong, refund that item and any charge to return it.
+
+## Send the decision
+
+Tell the customer which items the refund covers and the amount going back
+to the original payment method. Give the date they should see it.
+
+## Keep the record
+
+Attach the receipt to the order. Record who checked the evidence and keep
+the warehouse confirmation with the receipt.
+
+## Follow up
+
+Check again if the money has not appeared by the stated date. Give the
+customer the refund reference so they can find it with their bank.
+
+## Close the request
+
+Mark the request complete once the receipt is attached and the customer
+has the reference.`,
+    },
+  },
+  pdf: {
+    ...storyDecisionFiles.invoice,
+    content: {
+      kind: "pdf",
+      pages: [
+        ...storyDecisionFiles.invoice.content.pages,
+        {
+          heading: "Proof and delivery",
+          blocks: [
+            {
+              id: "proof",
+              kind: "text",
+              text: "Approve a printed proof before the full run. Keep the signed proof with the delivery receipt.",
+            },
+          ],
+        },
+        {
+          heading: "Payment and corrections",
+          blocks: [
+            {
+              id: "corrections",
+              kind: "text",
+              text: "Request corrections within five business days. Match the invoice to the accepted quantities before paying.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+} satisfies Record<
+  string,
+  { file: FilePreviewProps["file"]; content: FilePreviewContent }
+>;
+
+export const storyGone = {
+  version: {
+    record: "Webinar slides",
+    title: "The version of November 18 was deleted",
+    line: `${approver.name} deleted it on November 25. “Wrong prices”`,
+    action: "Open the newest, December 4",
+    detail: "The December 4 version is still available.",
+  },
+  request: {
+    title: `${policy.by} took this request back`,
+    line: `“${storyDecision.file.title}” · November 25`,
+    action: "Next request",
+    note: `Waiting on you: ${payment.q}`,
+  },
+  entry: {
+    title: "The refund policy was erased",
+    line: `${approver.name} erased it on November 25.`,
+    action: "Back to Knowledge",
+  },
+  long: {
+    title:
+      "The consolidated refund policy for international retail orders was erased",
+    line: `${approver.name} erased it on November 25. “The current policy covers every region.”`,
+    action: "Open Knowledge",
+  },
+} as const;
