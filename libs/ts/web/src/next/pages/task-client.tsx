@@ -564,7 +564,8 @@ export function TaskClient({
     (row) => !listedUpload(row, visibleFileIds),
   );
   const adding =
-    isCurrentVersion && (canAdd || uploadRows.length > 0)
+    isCurrentVersion &&
+    (canAdd || uploadRows.length > 0 || uploads.justAddedIds.size > 0)
       ? {
           onChoose: canAdd
             ? () => {
@@ -577,6 +578,7 @@ export function TaskClient({
               }
             : undefined,
           rows: uploadRows,
+          justAddedIds: uploads.justAddedIds,
           onRetry: canAdd ? uploads.retry : undefined,
           onDismiss: uploads.dismiss,
           onRefresh: refresh,

@@ -10,14 +10,12 @@ export function TaskFilesTab({
   files = view.files,
   adding,
   heading,
-  emptyBox,
 }: {
   view: TaskView;
   active: boolean;
   files?: readonly FileRecord[];
   adding?: TaskFileAdding;
   heading?: ReactNode;
-  emptyBox?: boolean;
 }) {
   const open = view.previewFile;
   return (
@@ -34,7 +32,6 @@ export function TaskFilesTab({
       sceneStatus={view.scene.status}
       adding={adding}
       heading={heading}
-      emptyBox={emptyBox}
     />
   );
 }

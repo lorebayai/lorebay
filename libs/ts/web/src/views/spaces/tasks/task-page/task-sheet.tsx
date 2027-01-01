@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { ChevronRight } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -16,14 +17,38 @@ import { resultChoices, VersionSwitcher } from "./version-switcher";
 import { Subtasks, TaskStateDetails } from "./views";
 import css from "./page.module.css";
 
+export function hasTaskFiles(view: TaskView) {
+  return Boolean(
+    view.files.length || view.adding?.rows.length || view.adding?.onChoose,
+  );
+}
+
+export function TaskFilesSection({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  return (
+    <section data-files-open="">
+      <TaskFilesTab
+        view={view}
+        active
+        adding={view.adding}
+        heading={t("web.tasks.taskPage.filesTab")}
+      />
+    </section>
+  );
+}
+
 export function TaskFolds({
   view,
   includeDetails = true,
+  includeFiles = true,
+  onShowFiles,
   activityExtra,
   activityExtraCount = 0,
 }: {
   view: TaskView;
   includeDetails?: boolean;
+  includeFiles?: boolean;
+  onShowFiles?: () => void;
   activityExtra?: ReactNode;
   activityExtraCount?: number;
 }) {
@@ -55,9 +80,7 @@ export function TaskFolds({
   const effectiveActivityChapter =
     loadedChapter ?? activityChapter ?? latestChapterNumber;
   const { registerEarlierVersions } = view;
-  const hasFiles = view.files.length > 0;
-  const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
-  const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
+  const showFiles = includeFiles && hasTaskFiles(view);
   const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
@@ -91,15 +114,6 @@ export function TaskFolds({
 
   return (
     <div className={css.folds}>
-      {canAddOnly && view.adding?.onChoose && (
-        <Button
-          variant="ghost"
-          size={view.buttonSize}
-          onClick={view.adding.onChoose}
-        >
-          {t("web.tasks.taskPage.addFileAction")}
-        </Button>
-      )}
       {subtaskCount > 0 && (
         <TaskFold
           label={
@@ -112,7 +126,19 @@ export function TaskFolds({
           <Subtasks view={view} />
         </TaskFold>
       )}
-      {showFiles && (
+      {showFiles && onShowFiles && (
+        <Button
+          variant="ghost"
+          size="touch"
+          className={css.filesTrigger}
+          data-show-task-files=""
+          trailingIcon={ChevronRight}
+          onClick={onShowFiles}
+        >
+          {t("web.tasks.taskPage.filesTab")}
+        </Button>
+      )}
+      {showFiles && !onShowFiles && (
         <TaskFold
           label={t("web.tasks.taskPage.filesTab")}
           count={view.files.length + (view.adding?.rows.length ?? 0)}

@@ -1,12 +1,11 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
-import { FileDrop } from "@lorebay/ui/file-upload";
+import { FileDrop, FileUploadList } from "@lorebay/ui/file-upload";
 import { FileListRow } from "@lorebay/ui/file-list-row";
-import { formats } from "@lorebay/ui/format";
-import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
+import { ArrowUpRight, Download } from "lucide-react";
 import {
   useId,
   useLayoutEffect,
@@ -15,16 +14,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  AddFileButton,
   AddFileDropArea,
   AddFileHeaderRow,
-  UploadRows,
+  UploadRowItems,
+  isolate,
+  justAddedLabel,
   type TaskFileAdding,
 } from "./add-file";
 import { fileDownload } from "./file-download";
 import {
   fileMarkLabel,
-  fileMarkTone,
   fileSummary,
   fileWarning,
   versionText,
@@ -41,7 +40,7 @@ function fileAction(t: Translate, file: FileRecord) {
   const url = file.url;
   if (url) {
     return {
-      label: t("web.tasks.taskPage.openSource"),
+      label: t("web.tasks.taskPage.openSource", { name: isolate(file.title) }),
       icon: ArrowUpRight,
       onSelect: () => {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -51,197 +50,56 @@ function fileAction(t: Translate, file: FileRecord) {
   const onSelect = fileDownload(file);
   return (
     onSelect && {
-      label: t("web.tasks.taskPage.download"),
+      label: t("web.tasks.taskPage.download", { name: isolate(file.title) }),
       icon: Download,
       onSelect,
     }
   );
 }
 
-const groupIds = ["review", "support", "links"] as const;
-type FileGroupId = (typeof groupIds)[number];
-
-function fileLine(
-  t: Translate,
-  locale: string,
-  file: FileRecord,
-  groupVersion: number | undefined,
-) {
-  if (file.tombstone) return file.tombstone;
-  return [
-    file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
-    file.draft || (file.version !== undefined && file.version !== groupVersion)
-      ? versionText(t, file)
-      : undefined,
-    file.size === undefined ? undefined : formats(locale).size(file.size),
-    fileSummary(t, file),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-function Group({
-  groupId,
-  files,
-  phone,
+function FileLine({
+  file,
+  justAdded,
   sceneStatus,
-  openable,
-  onOpen,
-  onChoose,
 }: {
-  groupId: FileGroupId;
-  files: readonly FileRecord[];
-  phone: boolean;
+  file: FileRecord;
+  justAdded: boolean;
   sceneStatus?: TaskStatus;
-  openable: (file: FileRecord) => boolean;
-  onOpen: (file: FileRecord) => void;
-  onChoose?: () => void;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
-  const [expanded, setExpanded] = useState(false);
-  const listId = useId();
-  if (!files.length && !onChoose) return null;
-  const firstVersion = files[0]?.version;
-  // Other groups' files stand outside the result, and their shared version would read as its.
-  const groupVersion =
-    groupId === "review" &&
-    files.every(({ version }) => version === firstVersion)
-      ? firstVersion
-      : undefined;
-  const fold = groupId === "support";
-  const visible = fold && !expanded ? files.slice(0, 5) : files;
-  const canExpand = fold && files.length > 5;
-  const waitingOrReview =
-    sceneStatus === "to review" || sceneStatus === "waiting";
-  const label =
-    groupId === "review" && !waitingOrReview
-      ? t("web.tasks.taskPage.fileGroupRequested")
-      : t("web.tasks.taskPage.fileGroup", { group: groupId });
+  const sameAsScene =
+    (file.mark === "Accepted" && sceneStatus === "accepted") ||
+    (file.mark === "Returned" && sceneStatus === "returned");
+  const summary = justAdded
+    ? justAddedLabel(t)
+    : (file.tombstone ??
+      [
+        file.preview === "none" ? t("web.tasks.taskPage.noPreview") : undefined,
+        file.draft || file.live || (file.version ?? 0) > 1 || file.newerCopy
+          ? versionText(t, file)
+          : undefined,
+        fileSummary(t, file),
+      ]
+        .filter(Boolean)
+        .join(" · "));
+  const warning = file.cantOpenNotice ?? fileWarning(t, file);
   return (
-    <section className={css.group} aria-label={label} data-group={groupId}>
-      <div className={css.headingRow}>
-        <h2 className={css.heading}>
-          <span>{label}</span>
-          <span className={css.count}>
-            {formats(locale).number(files.length)}
-          </span>
-          {groupVersion !== undefined && !onChoose && (
-            <span className={css.headingVersion}>
-              {t("web.tasks.taskPage.versionLabel", { version: groupVersion })}
-            </span>
-          )}
-        </h2>
-        {onChoose && (
-          <div className={css.headingActions}>
-            {groupVersion !== undefined && (
-              <span className={css.headingVersion}>
-                {t("web.tasks.taskPage.versionLabel", {
-                  version: groupVersion,
-                })}
-              </span>
-            )}
-            <AddFileButton phone={phone} onChoose={onChoose} />
-          </div>
-        )}
-      </div>
-      {files.length > 0 && (
-        <ul className={css.items} id={listId} data-size="small">
-          {visible.map((file) => {
-            const warning = fileWarning(t, file);
-            const sameAsScene =
-              file.mark !== undefined &&
-              ((file.mark === "Accepted" && sceneStatus === "accepted") ||
-                (file.mark === "Returned" && sceneStatus === "returned"));
-            return (
-              <FileListRow
-                key={file.id}
-                id={file.id}
-                title={file.title}
-                description={
-                  <>
-                    {file.kind === "link" ? (
-                      <span className={css.linkLine}>
-                        {file.host && <HostText host={file.host} />}
-                        {file.host &&
-                          fileLine(t, locale, file, groupVersion) &&
-                          " · "}
-                        {fileLine(t, locale, file, groupVersion)}
-                      </span>
-                    ) : (
-                      fileLine(t, locale, file, groupVersion)
-                    )}
-                    {file.cantOpenNotice && (
-                      <span className={css.cantOpenDetail}>
-                        {file.cantOpenNotice}
-                      </span>
-                    )}
-                  </>
-                }
-                cover={{
-                  kind: file.kind,
-                  draft: file.draft,
-                  preview: file.preview,
-                  image: file.asset?.thumbnail ?? file.thumbnail,
-                  monogram: file.sourceMark,
-                }}
-                thumbnail={file.thumbnailPreview}
-                mark={
-                  file.cantOpenNotice
-                    ? t("web.tasks.taskPage.cantOpenLabel")
-                    : (warning ??
-                      (sameAsScene || !file.mark
-                        ? undefined
-                        : fileMarkLabel(t, file.mark)))
-                }
-                markTone={
-                  file.cantOpenNotice || warning || sameAsScene
-                    ? undefined
-                    : fileMarkTone(file.mark)
-                }
-                warning={Boolean(file.cantOpenNotice || warning)}
-                phone={phone}
-                action={fileAction(t, file)}
-                secondaryLink={
-                  file.newerCopy && {
-                    label: t("web.tasks.taskPage.newerVersionLink", {
-                      version: file.newerCopy.number,
-                    }),
-                    href: file.newerCopy.href,
-                  }
-                }
-                onOpen={
-                  openable(file)
-                    ? () => {
-                        onOpen(file);
-                      }
-                    : undefined
-                }
-              />
-            );
+    <>
+      {file.kind === "link" && file.host && <HostText host={file.host} />}
+      {file.kind === "link" && file.host && summary && " · "}
+      {summary}
+      {warning && <span className={css.fact}>{warning}</span>}
+      {!sameAsScene && file.mark && (
+        <span className={css.fact}>{fileMarkLabel(t, file.mark)}</span>
+      )}
+      {file.newerCopy && (
+        <a className={css.newer} href={file.newerCopy.href}>
+          {t("web.tasks.taskPage.newerVersionLink", {
+            version: file.newerCopy.number,
           })}
-        </ul>
+        </a>
       )}
-      {canExpand && (
-        <Button
-          variant="ghost"
-          trailingIcon={ChevronDown}
-          size={phone ? "touch" : "lg"}
-          className={css.more}
-          aria-expanded={expanded}
-          aria-controls={listId}
-          onClick={() => {
-            setExpanded(!expanded);
-          }}
-        >
-          {expanded
-            ? t("web.tasks.taskPage.showFewerSupportingFiles")
-            : t("web.tasks.taskPage.showMoreSupportingFiles", {
-                count: files.length - visible.length,
-              })}
-        </Button>
-      )}
-    </section>
+    </>
   );
 }
 
@@ -258,7 +116,6 @@ export interface FilesTabProps {
   sceneStatus?: TaskStatus;
   adding?: TaskFileAdding;
   heading?: ReactNode;
-  emptyBox?: boolean;
 }
 
 export function FilesTab({
@@ -274,9 +131,10 @@ export function FilesTab({
   sceneStatus,
   adding,
   heading,
-  emptyBox = true,
 }: FilesTabProps) {
   const t = useTranslations();
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
   const surface = useRef<HTMLDivElement>(null);
   const origin = useRef<string | null>(null);
   const file = active ? files.find(({ id }) => id === openFileId) : undefined;
@@ -327,8 +185,30 @@ export function FilesTab({
     if (next) open(next);
   }
 
-  const buttonInGroup =
-    Boolean(adding?.onChoose) && !heading && files.length > 0;
+  const supporting = files.filter((candidate) => candidate.group === "support");
+  const ordered = [
+    ...files.filter((candidate) => candidate.group === "review"),
+    ...(expanded ? supporting : supporting.slice(0, 5)),
+    ...files.filter((candidate) => candidate.group === "links"),
+  ];
+  const hasRows = Boolean(files.length || adding?.rows.length);
+  const choose = adding?.onChoose;
+
+  function dismiss(key: string, row: HTMLElement) {
+    const next = row.nextElementSibling as HTMLElement | null;
+    const previous = row.previousElementSibling as HTMLElement | null;
+    adding?.onDismiss(key);
+    requestAnimationFrame(() => {
+      const area = surface.current;
+      const add = (
+        area?.closest('[role="dialog"]') ?? area
+      )?.querySelector<HTMLElement>("[data-add-file]");
+      const target = next?.isConnected ? next : (add ?? previous);
+      (
+        target?.querySelector<HTMLElement>("button, a[href]") ?? target
+      )?.focus();
+    });
+  }
 
   return (
     <div
@@ -360,46 +240,76 @@ export function FilesTab({
             adding?.onDrop?.(dropped);
           }}
         >
-          {!buttonInGroup && (
+          {!phone && (
             <AddFileHeaderRow
               heading={heading}
-              phone={phone}
-              onChoose={adding?.onChoose}
+              phone={false}
+              onChoose={hasRows ? choose : undefined}
             />
           )}
-          {adding && <UploadRows adding={adding} phone={phone} />}
-          {!files.length ? (
-            adding?.rows.length ? null : adding?.onChoose &&
-              !phone &&
-              emptyBox ? (
-              <AddFileDropArea onChoose={adding.onChoose} />
-            ) : adding?.onChoose ? null : (
-              <p className={css.empty}>{t("web.tasks.taskPage.filesEmpty")}</p>
-            )
-          ) : (
-            <div className={css.list}>
-              {groupIds.map((groupId) => (
-                <Group
-                  key={groupId}
-                  groupId={groupId}
-                  files={files.filter(
-                    (candidate) => candidate.group === groupId,
-                  )}
+          {hasRows ? (
+            <FileUploadList
+              phone={phone}
+              id={listId}
+              aria-label={t("web.tasks.taskPage.filesTab")}
+            >
+              {adding && (
+                <UploadRowItems
+                  adding={adding}
                   phone={phone}
-                  sceneStatus={sceneStatus}
-                  openable={openable}
-                  onChoose={
-                    buttonInGroup && groupId === "support"
-                      ? adding?.onChoose
+                  onDismiss={dismiss}
+                />
+              )}
+              {ordered.map((file) => (
+                <FileListRow
+                  key={file.id}
+                  variant="upload"
+                  id={file.id}
+                  title={file.title}
+                  description={
+                    <FileLine
+                      file={file}
+                      sceneStatus={sceneStatus}
+                      justAdded={adding?.justAddedIds?.has(file.id) ?? false}
+                    />
+                  }
+                  cover={{
+                    kind: file.kind,
+                    draft: file.draft,
+                    preview: file.preview,
+                    image: file.asset?.thumbnail ?? file.thumbnail,
+                    monogram: file.sourceMark,
+                  }}
+                  thumbnail={file.thumbnailPreview}
+                  phone={phone}
+                  action={fileAction(t, file)}
+                  onOpen={
+                    openable(file)
+                      ? () => {
+                          origin.current = file.id;
+                          open(file);
+                        }
                       : undefined
                   }
-                  onOpen={(next) => {
-                    origin.current = next.id;
-                    open(next);
-                  }}
                 />
               ))}
-            </div>
+            </FileUploadList>
+          ) : !phone && choose ? (
+            <AddFileDropArea onChoose={choose} />
+          ) : null}
+          {supporting.length > 5 && (
+            <Button
+              variant="ghost"
+              size={phone ? "touch" : "lg"}
+              className={css.more}
+              aria-expanded={expanded}
+              aria-controls={listId}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded
+                ? t("web.tasks.taskPage.showFewerSupportingFiles")
+                : t("web.tasks.taskPage.showMoreSupportingFiles")}
+            </Button>
           )}
         </FileDrop>
       </div>

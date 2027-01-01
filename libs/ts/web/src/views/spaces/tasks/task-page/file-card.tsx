@@ -1,5 +1,6 @@
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { FileStatus } from "@lorebay/ui/file-list-row";
+import { formats } from "@lorebay/ui/format";
 import { FilePreview } from "@lorebay/ui/file-preview";
 import { fileDownload } from "./file-download";
 import {
@@ -50,6 +51,7 @@ export function FileCard({
   onNext?: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   return (
     <FilePreview
       presentation="task"
@@ -57,7 +59,14 @@ export function FileCard({
       title={file.title}
       metadata={
         <>
-          {[fileKindName(t, file.kind), versionText(t, file), file.filename]
+          {[
+            fileKindName(t, file.kind),
+            versionText(t, file),
+            file.filename,
+            file.size === undefined
+              ? undefined
+              : formats(locale).size(file.size),
+          ]
             .filter(Boolean)
             .join(" · ")}
           {file.host && (

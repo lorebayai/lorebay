@@ -338,7 +338,9 @@ page's question, never a row of numbers.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
   a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
-  1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
+  1108px total, outer path aligned to both edges). A task with Files open uses one column up to 912px,
+  or 1080px at a viewport of 1600px or wider, with Activity and Details below. A result waiting for a
+  check keeps Files folded; 880px lists of people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
   desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
@@ -1842,7 +1844,7 @@ here.
   filter menu beside each choice.
 - **DetailPage.** One centered 640px column for goals and tasks below 1000px
   (from 1000px, task pages pair a 740px main column with a 304px side column
-  separated by a 64px gap and 1px hairline; Knowledge keeps its full-width
+  separated by a 64px gap and 1px hairline when Files is folded or absent; Knowledge keeps its full-width
   workspace). Put title, state and what waits first, then closed sections with
   counts ("Activity 24") and "Details" for keys, exact times and provenance.
 - **Settings layout.** One centered 640px column (widening to 880px from
@@ -2707,8 +2709,10 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
-  file-upload-row: {height: 56px}
-  file-upload-glyph: {size: 36px}
+  file-upload-row: {height: 68px}
+  file-upload-glyph: {size: 40px}
+  file-upload-gap: {size: 14px}
+  file-upload-end: {size: 36px}
   file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}

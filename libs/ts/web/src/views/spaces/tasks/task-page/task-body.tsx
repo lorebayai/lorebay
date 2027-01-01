@@ -10,7 +10,12 @@ import {
   ReturnedAgentGuidance,
   ReturnedPhoneView,
 } from "./result-page";
-import { SeeDetailsLine, TaskFolds } from "./task-sheet";
+import {
+  hasTaskFiles,
+  SeeDetailsLine,
+  TaskFilesSection,
+  TaskFolds,
+} from "./task-sheet";
 import type { TaskView } from "./use-task";
 import {
   CanceledView,
@@ -83,6 +88,14 @@ export function TaskBody({
     if (resultPreviewFile) setReturnedResultOpen(true);
   }
   const { kind } = view.scene;
+  const showFiles =
+    view.layout === "page" &&
+    !view.phone &&
+    !view.historyRequest &&
+    !view.compareOpen &&
+    !isWaitingResultReview(view) &&
+    hasTaskFiles(view);
+  const files = showFiles ? <TaskFilesSection view={view} /> : null;
   const revealedReturned =
     returnedResultOpen || view.version !== view.latestVersion;
   if (kind === "result" || kind === "delivered") {
@@ -103,7 +116,11 @@ export function TaskBody({
       );
     }
     const useWideLayout =
-      wide && !view.phone && !view.historyRequest && !view.compareOpen;
+      wide &&
+      !showFiles &&
+      !view.phone &&
+      !view.historyRequest &&
+      !view.compareOpen;
     return (
       <>
         {phoneFull &&
@@ -127,6 +144,7 @@ export function TaskBody({
         {phoneFull && revealedReturned && !view.compareOpen && (
           <ReturnedAgentGuidance view={view} />
         )}
+        {!useWideLayout && strip}
         <ResultPage
           view={view}
           wide={useWideLayout}
@@ -135,7 +153,10 @@ export function TaskBody({
         />
         {!view.historyRequest && !view.compareOpen && (
           <>
-            {!view.phone && !useWideLayout && <TaskFolds view={view} />}
+            {files}
+            {!view.phone && !useWideLayout && (
+              <TaskFolds view={view} includeFiles={!showFiles} />
+            )}
             {!isWaitingResultReview(view) && <SeeDetailsLine view={view} />}
           </>
         )}
@@ -191,8 +212,10 @@ export function TaskBody({
     <>
       {body}
       {kind === "canceled" && !phoneFull && <ResultComments view={view} />}
+      {files}
       {!view.phone && (
         <TaskFolds
+          includeFiles={!showFiles}
           view={view}
           activityExtra={activityExtra}
           activityExtraCount={activityExtraCount}

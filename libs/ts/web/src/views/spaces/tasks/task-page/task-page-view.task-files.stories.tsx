@@ -3,7 +3,8 @@ import {
   intersectSampleRouteScope,
   SampleRouteScope,
 } from "../../../../sample/sample-destination";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { IntlProvider, useMessages } from "use-intl";
+import { expect, userEvent, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { requiredFixture } from "../../../../sample/required-fixture";
@@ -21,6 +22,12 @@ import {
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  drawingTaskFiles,
+  longTaskFiles,
+  germanUploadMessages,
+  taskUploadLayout,
+  taskUploadLong,
+  taskUploadFull,
   taskUploadAddOnly,
   taskUploadFailed,
   taskUploadReportUnknown,
@@ -110,10 +117,19 @@ async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
 
 async function openUploadFiles(canvasElement: HTMLElement) {
   const page = within(canvasElement.ownerDocument.body);
+  if (page.queryByRole("list", { name: "Files", exact: true })) return page;
   const details = page.queryByRole("button", { name: "See details" });
   if (details) await userEvent.click(details);
   await userEvent.click(await page.findByRole("button", { name: /^Files\b/u }));
   return page;
+}
+
+async function showPhoneFiles({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  await openUploadFiles(canvasElement);
 }
 
 async function showUnknownRow({
@@ -122,12 +138,33 @@ async function showUnknownRow({
   canvasElement: HTMLElement;
 }) {
   const page = await openUploadFiles(canvasElement);
-  await waitFor(async () => {
-    await expect(
-      page.getByText("Not clear yet whether this was added."),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-  });
+  await expect(
+    await page.findByText("Not clear yet whether this was added"),
+  ).toBeVisible();
+}
+
+async function showFailureSheet({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const page = await openUploadFiles(canvasElement);
+  await userEvent.click(
+    await page.findByRole("button", {
+      name: /More actions for .*signed-catering-quote/u,
+    }),
+  );
+  const sheet = within(
+    await page.findByRole("dialog", { name: "signed-catering-quote.pdf" }),
+  );
+  await expect(
+    sheet.getByRole("button", {
+      name: /Send .*signed-catering-quote.* again/u,
+    }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: /Remove .*signed-catering-quote/u }),
+  ).toBeVisible();
 }
 
 export const AddFileButtonState: Story = {
@@ -140,7 +177,7 @@ export const AddFileButtonStatePhone: Story = {
   name: "Add a file on a phone",
   args: { state: "working", phone: true, adding: taskUploadAddOnly },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showPhoneFiles,
 };
 
 export const AddFileEmpty: Story = {
@@ -158,7 +195,7 @@ export const AddFileEmptyPhone: Story = {
     adding: taskUploadAddOnly,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showPhoneFiles,
 };
 
 export const AddFileSending: Story = {
@@ -171,7 +208,7 @@ export const AddFileSendingPhone: Story = {
   name: "Add a file · Sending on a phone",
   args: { state: "working", phone: true, adding: taskUploadSending },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showPhoneFiles,
 };
 
 export const AddFileRenamed: Story = {
@@ -184,7 +221,7 @@ export const AddFileRenamedPhone: Story = {
   name: "Add a file · Renamed on a phone",
   args: { state: "working", phone: true, adding: taskUploadRenamed },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showPhoneFiles,
 };
 
 export const AddFileSecretRefusal: Story = {
@@ -197,7 +234,7 @@ export const AddFileSecretRefusalPhone: Story = {
   name: "Add a file · Secret refusal on a phone",
   args: { state: "working", phone: true, adding: taskUploadSecretRefusal },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showPhoneFiles,
 };
 
 export const AddFileFailed: Story = {
@@ -206,18 +243,18 @@ export const AddFileFailed: Story = {
   play: async ({ canvasElement }) => {
     const page = await openUploadFiles(canvasElement);
     const uploads = within(
-      await page.findByRole("list", { name: "Files being added" }),
+      await page.findByRole("list", { name: "Files", exact: true }),
     );
     const row = (name: string) =>
       within(requiredFixture(uploads.getByText(name).closest("li"), name));
     await expect(
       row("signed-catering-quote.pdf").getByRole("button", {
-        name: "Send again",
+        name: /Send .*signed-catering-quote.* again/u,
       }),
     ).toBeVisible();
     await expect(
       row("launch-venue-floorplan.jpg").getByRole("button", {
-        name: "Try again",
+        name: /Send .*launch-venue-floorplan.* again/u,
       }),
     ).toBeVisible();
     const refused = row("launch-film.mov");
@@ -232,7 +269,7 @@ export const AddFileFailedPhone: Story = {
   name: "Add a file · Connection failure on a phone",
   args: { state: "working", phone: true, adding: taskUploadFailed },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: AddFileFailed.play,
+  play: showFailureSheet,
 };
 
 export const AddFileReportUnknown: Story = {
@@ -279,6 +316,76 @@ export const AddFileViewerPhone: Story = {
   name: "Add a file · Viewer on a phone",
   args: { state: "viewer-result", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const UploadLayout: Story = {
+  name: "Upload rows",
+  args: { state: "working", adding: taskUploadLayout, files: drawingTaskFiles },
+  tags: ["rtl"],
+};
+
+export const UploadLayoutPhone: Story = {
+  ...UploadLayout,
+  name: "Upload rows on a phone",
+  args: { ...UploadLayout.args, state: "working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: showPhoneFiles,
+};
+
+export const UploadLong: Story = {
+  ...UploadLayout,
+  name: "Long upload names",
+  args: {
+    ...UploadLayout.args,
+    state: "working",
+    adding: taskUploadLong,
+    files: longTaskFiles,
+  },
+};
+
+export const UploadLongPhone: Story = {
+  ...UploadLayoutPhone,
+  name: "Long upload names on a phone",
+  args: { ...UploadLong.args, state: "working", phone: true },
+  decorators: [
+    function GermanUploadText(StoryView) {
+      const messages = useMessages() as {
+        web: { taskFiles: Record<string, string> };
+      };
+      return (
+        <IntlProvider
+          locale="de"
+          messages={{
+            ...messages,
+            web: {
+              ...messages.web,
+              taskFiles: { ...messages.web.taskFiles, ...germanUploadMessages },
+            },
+          }}
+        >
+          <StoryView />
+        </IntlProvider>
+      );
+    },
+  ],
+};
+
+export const UploadFull: Story = {
+  ...UploadLayout,
+  name: "Ten uploads",
+  args: { ...UploadLayout.args, state: "working", adding: taskUploadFull },
+};
+
+export const UploadFullPhone: Story = {
+  ...UploadLayoutPhone,
+  name: "Ten uploads on a phone",
+  args: { ...UploadFull.args, state: "working", phone: true },
+};
+
+export const UploadActionsPhone: Story = {
+  ...UploadLayoutPhone,
+  name: "Upload actions on a phone",
+  play: showFailureSheet,
 };
 
 export const FilesFirst: Story = {

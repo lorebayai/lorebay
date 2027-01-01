@@ -1,3 +1,5 @@
+import { taskFileMedia } from "@lorebay/ui/story-data";
+import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
 import type { TaskFileAdding } from "../views/spaces/tasks/task-page/add-file";
 
 const noop = () => {};
@@ -106,4 +108,101 @@ export const taskUploadReportUnknown: TaskFileAdding = {
       code: "report.unknown",
     },
   ],
+};
+
+export const drawingTaskFiles: readonly FileRecord[] = [
+  ["interview-notes.md", ""],
+  ["Crew FAQ", "Plan table, answers 4 and 9"],
+  ["Launch email", "User limit changed to 25"],
+  ["Fleet email", "Clarifies that Fleet includes phone support"],
+].map(([title, summary]) => ({
+  id: title ?? "",
+  title: title ?? "",
+  filename: title === "interview-notes.md" ? title : `${title ?? ""}.md`,
+  summary: summary ?? "",
+  group: "support",
+  kind: "document",
+  taskId: "T-47",
+  spaceId: "research",
+  download: { text: summary || title || "" },
+}));
+
+export const taskUploadLayout: TaskFileAdding = {
+  ...taskUploadFailed,
+  justAddedIds: new Set(["interview-notes.md"]),
+  rows: [
+    {
+      key: "row-photo",
+      name: "team-photo.jpg",
+      previewUrl: taskFileMedia.photo,
+      size: 16_000_000,
+      phase: "sending",
+      received: 9_600_000,
+    },
+    ...taskUploadFailed.rows,
+  ],
+};
+
+const longNames = [
+  "interview-follow-up-team-photo-rowanfield-december-2026.jpg",
+  "signed-catering-quote-tidewater-kitchen-launch-dinner-final.pdf",
+  "launch-venue-floorplan-with-tables-power-and-exits.jpg",
+  "launch-film-full-length-with-interviews-and-subtitles.mov",
+];
+
+export const taskUploadLong: TaskFileAdding = {
+  ...taskUploadLayout,
+  rows: taskUploadLayout.rows.map((row, index) => ({
+    ...row,
+    name: longNames[index] ?? row.name,
+  })),
+};
+
+export const taskUploadFull: TaskFileAdding = {
+  ...taskUploadLayout,
+  onRefresh: noop,
+  rows: [
+    ...taskUploadLayout.rows.slice(0, 1),
+    ...Array.from({ length: 4 }, (_, index) => ({
+      key: `waiting-${String(index)}`,
+      name: "interview-notes.md",
+      size: 200,
+      phase: "queued" as const,
+      received: 0,
+    })),
+    ...taskUploadLayout.rows.slice(1),
+    ...taskUploadReportUnknown.rows,
+    {
+      key: "row-missing",
+      name: "photo-notes.md",
+      size: 200,
+      phase: "failed" as const,
+      code: "missing_file",
+      received: 0,
+    },
+  ].map((row, index) => ({
+    ...row,
+    name:
+      "CrewLaunchInterviewFollowUpAndDispatchersNotesDecemberReview" +
+      String(index) +
+      row.name.slice(row.name.lastIndexOf(".")),
+  })),
+};
+
+export const longTaskFiles = drawingTaskFiles.map((file, index) => ({
+  ...file,
+  title:
+    [
+      "interview-notes-dispatchers-and-drivers-week-51.md",
+      "Questions people ask before they move their team to Crew",
+      "Launch email to everyone who tried Fleet this year",
+    ][index] ?? file.title,
+}));
+
+export const germanUploadMessages = {
+  sending: "Wird gerade an Lorebay gesendet",
+  noConnection: "Keine Verbindung zum Internet",
+  sendFailed: "Diese Datei konnte nicht gesendet werden",
+  tooBig: "Diese Datei ist zu groß zum Senden",
+  justAdded: "Wurde gerade eben hinzugefügt",
 };
