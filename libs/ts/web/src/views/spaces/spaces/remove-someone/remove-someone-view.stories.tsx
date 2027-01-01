@@ -194,9 +194,7 @@ export const Large: Story = {
     const dialog = await dialogQueries(context.canvasElement);
     await expect(dialog.getByRole("button", { name: "6 more" })).toBeVisible();
     await expectInViewport(dialog.getByRole("button", { name: "Cancel" }));
-    await expectInViewport(
-      dialog.getByRole("button", { name: /^Remove$/u }),
-    );
+    await expectInViewport(dialog.getByRole("button", { name: /^Remove$/u }));
   },
 };
 
@@ -208,9 +206,7 @@ export const LargePhone: Story = {
     await expectInViewport(
       await dialog.findByRole("button", { name: "Cancel" }),
     );
-    await expectInViewport(
-      dialog.getByRole("button", { name: /^Remove$/u }),
-    );
+    await expectInViewport(dialog.getByRole("button", { name: /^Remove$/u }));
     await openChanges(context);
     await expectInViewport(dialog.getByRole("button", { name: "Back" }));
   },
