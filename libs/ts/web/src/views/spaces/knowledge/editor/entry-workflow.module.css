@@ -36,7 +36,6 @@
 .draftSaved {
   color: var(--cover-ink);
   font: var(--type-body-sm);
-  opacity: 0.85;
   white-space: nowrap;
 }
 
