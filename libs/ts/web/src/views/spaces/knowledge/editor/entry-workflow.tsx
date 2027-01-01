@@ -420,7 +420,7 @@ export function EntryHistory({
     <ul className={css.versionList}>
       {versions.map((item) => {
         const status =
-          item.kind === "removed"
+          item.kind === "removed" && item.n !== phoneRemovalVersion
             ? t("web.library.history.statusRemoved")
             : item.kind === "erased"
               ? t("web.library.history.statusErased")
@@ -446,12 +446,12 @@ export function EntryHistory({
               <VisuallyHidden>
                 {t("web.library.history.versionShort", { version: item.n })}
               </VisuallyHidden>
-              {status &&
-                (item.n === phoneRemovalVersion ? (
-                  <VisuallyHidden>{status}</VisuallyHidden>
-                ) : (
-                  <span className={css.versionStatus}>{status}</span>
-                ))}
+              {item.n === phoneRemovalVersion && (
+                <VisuallyHidden>
+                  {t("web.library.history.statusRemoved")}
+                </VisuallyHidden>
+              )}
+              {status && <span className={css.versionStatus}>{status}</span>}
               {!phone && (
                 <span className={css.versionActor}>
                   {renderRowAvatar(item)}
