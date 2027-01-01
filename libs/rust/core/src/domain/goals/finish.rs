@@ -394,6 +394,21 @@ async fn ending_reason(
     ))
 }
 
+fn affected_open_tasks(
+    goal_id: Uuid,
+    tasks: Vec<space_task::Model>,
+    (planned_desc, held_desc): (&BTreeSet<Uuid>, &BTreeSet<Uuid>),
+) -> Vec<space_task::Model> {
+    tasks
+        .into_iter()
+        .filter(|task| {
+            task.goal_id == Some(goal_id)
+                || planned_desc.contains(&task.id)
+                || held_desc.contains(&task.id)
+        })
+        .collect()
+}
+
 /// Computes the deduplicated open tasks a goal ending cancels or notifies, matching execution.
 pub(super) async fn preview_open_with_descendants(
     tx: &DatabaseTransaction,
@@ -415,21 +430,19 @@ pub(super) async fn preview_open_with_descendants(
         return Ok(direct);
     }
     let desc_rows = repo.by_ids(&desc_ids).await?;
-    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &desc_rows);
     let mut out = direct;
     let seen: BTreeSet<Uuid> = out.iter().map(|task| task.id).collect();
-    for row in desc_rows {
-        if (planned_desc.contains(&row.id) || held_desc.contains(&row.id))
-            && !seen.contains(&row.id)
-        {
-            out.push(row);
-        }
-    }
-    Ok(out)
+    out.extend(desc_rows.into_iter().filter(|row| !seen.contains(&row.id)));
+    let (planned_desc, held_desc) = cascade_walk(&planned_roots, &out);
+    Ok(affected_open_tasks(
+        goal_id,
+        out,
+        (&planned_desc, &held_desc),
+    ))
 }
 
 /// Locks open tasks under `goal_id`, open descendants of its Planned tasks, and `also` in ID order.
-/// Returns only the goal tasks and descendants; `also` adds locks without widening that set.
+/// Returns only the affected goal tasks and reachable descendants; `also` adds locks without widening that set.
 /// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
 pub(super) async fn lock_open_with_descendants(
     write: &Write<'_>,
@@ -474,17 +487,21 @@ pub(super) async fn lock_open_with_descendants(
         .filter(|task| task.goal_id == Some(goal_id) && task.state == "planned")
         .cloned()
         .collect();
-    let (planned_desc, _) = cascade_walk(&direct_planned, &open);
+    let (planned_desc, held_desc) = cascade_walk(&direct_planned, &open);
     let parents: Vec<Uuid> = direct_planned
         .iter()
         .map(|task| task.id)
-        .chain(planned_desc)
+        .chain(planned_desc.iter().copied())
         .collect();
     if has_unlocked_open_children(tx, &parents, &locked_ids).await? {
         write.mark_stale_plan();
         return Err(SpaceAccessError::StalePlan.into());
     }
-    Ok(open)
+    Ok(affected_open_tasks(
+        goal_id,
+        open,
+        (&planned_desc, &held_desc),
+    ))
 }
 
 async fn cancel_and_notify_open_tasks(

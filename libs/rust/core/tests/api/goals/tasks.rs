@@ -850,6 +850,39 @@ async fn assert_shared_work_links(f: &Fixture, request: &lorebay_core::PersonReq
     assert_eq!(link["address"], notice["address"]);
 }
 
+async fn assert_drop_preview_changed(state: &LibraryState, caller: &Caller, confirmation: String) {
+    let refused = state
+        .run_write(async |w| {
+            drop_goal(
+                w,
+                caller,
+                SPACE,
+                "G-1",
+                GoalDrop {
+                    reason: "Changed mind".into(),
+                    confirm: RemovalConfirmation::Confirmed(confirmation),
+                    revision: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, GoalError::DropPreviewChanged { .. }));
+    assert_eq!(
+        refused.problem().unwrap().code.code,
+        "request.preview_changed"
+    );
+    assert_eq!(
+        get_goal(state, caller, SPACE, "G-1", None)
+            .await
+            .unwrap()
+            .goal
+            .state,
+        GoalState::Active
+    );
+}
+
 #[tokio::test]
 async fn drop_goal_refuses_when_planned_tasks_change_after_preview() {
     databases(async |f| {
@@ -879,37 +912,134 @@ async fn drop_goal_refuses_when_planned_tasks_change_after_preview() {
         )
         .await
         .unwrap();
-        let refused = f
-            .state
-            .run_write(async |w| {
-                drop_goal(
-                    w,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    GoalDrop {
-                        reason: "Changed mind".into(),
-                        confirm: RemovalConfirmation::Confirmed(confirmation),
-                        revision: None,
-                    },
-                )
-                .await
-            })
+        assert_drop_preview_changed(&f.state, &f.person, confirmation).await;
+    })
+    .await;
+}
+
+async fn seed_lapsed_root_with_child(
+    f: &Fixture,
+    state: &LibraryState,
+    clock: &StepClock,
+) -> CreatedTask {
+    let root = start(state, &f.agent, SPACE, "Planner root", Some("G-1")).await;
+    let planned_root = try_plan(
+        state,
+        (&f.agent, SPACE),
+        root.task_id.expose(),
+        "Planned root",
+        None,
+    )
+    .await
+    .unwrap();
+    fail_task(state, &f.agent, &root).await;
+    state
+        .run_write(async |w| claim_task(w, &f.agent, target(&planned_root)).await)
+        .await
+        .unwrap();
+    let child = try_plan(
+        state,
+        (&f.agent, SPACE),
+        planned_root.task_id.expose(),
+        "Held child",
+        None,
+    )
+    .await
+    .unwrap();
+    clock.advance(88_203);
+    let mut after = None;
+    while let Some(next) = state
+        .run_write(async |w| change_lapsed_claims(w, after).await)
+        .await
+        .unwrap()
+    {
+        after = Some(next);
+    }
+    child
+}
+
+async fn seed_unreachable_grandchild(
+    f: &Fixture,
+    state: &LibraryState,
+    clock: &StepClock,
+) -> (CreatedTask, CreatedTask, Caller) {
+    let child = seed_lapsed_root_with_child(f, state, clock).await;
+    let keeper = f.agent_named(&f.person, "Keeper").await;
+    state
+        .run_write(async |w| claim_task(w, &keeper, target(&child)).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| {
+            change_task(
+                w,
+                &keeper,
+                target(&child),
+                TaskChanges::builder().goal(TaskGoalChange::Unfiled).build(),
+            )
             .await
-            .unwrap_err();
-        assert!(matches!(refused, GoalError::DropPreviewChanged { .. }));
+        })
+        .await
+        .unwrap();
+    let grandchild = try_plan(
+        state,
+        (&keeper, SPACE),
+        child.task_id.expose(),
+        "Unreachable grandchild",
+        None,
+    )
+    .await
+    .unwrap();
+    let extra_parent = start(state, &f.agent, SPACE, "Extra parent", Some("G-1")).await;
+    (grandchild, extra_parent, keeper)
+}
+
+#[tokio::test]
+async fn drop_goal_excludes_unreachable_descendants_from_preview_and_confirmation() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(TaskSettings {
+                claim_lease: Duration::from_secs(1800),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let (grandchild, extra_parent, keeper) =
+            seed_unreachable_grandchild(f, &state, &clock).await;
+        let Err(GoalError::DropPreview {
+            preview,
+            confirmation,
+            ..
+        }) = drop_g(&state, &f.person, (SPACE, "G-1"), ("Changed mind", false)).await
+        else {
+            panic!("expected drop preview");
+        };
         assert_eq!(
-            refused.problem().unwrap().code.code,
-            "request.preview_changed"
+            preview.iter().map(Message::english).collect::<Vec<_>>(),
+            vec![
+                "Cancels 1 planned task".to_owned(),
+                "Tells 2 working tasks' agents".to_owned(),
+            ]
         );
-        assert_eq!(
-            get_goal(&f.state, &f.person, SPACE, "G-1", None)
-                .await
-                .unwrap()
-                .goal
-                .state,
-            GoalState::Active
-        );
+        state
+            .run_write(async |w| claim_task(w, &keeper, target(&grandchild)).await)
+            .await
+            .unwrap();
+        fail_task(&state, &keeper, &grandchild).await;
+        try_plan(
+            &state,
+            (&f.agent, SPACE),
+            extra_parent.task_id.expose(),
+            "Added direct planned",
+            None,
+        )
+        .await
+        .unwrap();
+        assert_drop_preview_changed(&state, &f.person, confirmation).await;
     })
     .await;
 }
