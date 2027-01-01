@@ -249,36 +249,6 @@
   .page[data-closed] {
     padding-block-end: var(--space-sm);
   }
-
-  .page[data-closed] .pageCard > [data-request-pane] {
-    display: grid;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .page[data-closed] [data-slot="request-pane-body"] {
-    align-self: center;
-    max-block-size: 100%;
-    padding-block: var(--space-md);
-    border: var(--space-border) solid var(--color-outline-subtle);
-    border-radius: var(--radius-lg);
-    background: var(--color-surface-raised);
-  }
-
-  .page[data-closed] [data-slot="request-pane-footer"] {
-    margin-inline: calc(-1 * var(--space-2xs));
-    padding: var(--space-xs) var(--space-2xs) var(--space-2xs);
-    border: 0;
-    background: transparent;
-  }
-
-  .page[data-closed]
-    [data-slot="request-pane-footer"]
-    > [data-slot="dialog-footer"]:not([data-measuring]) {
-    flex-direction: column;
-    inline-size: 100%;
-  }
 }
 
 .page[data-phone]

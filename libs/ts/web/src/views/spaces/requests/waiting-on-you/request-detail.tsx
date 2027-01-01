@@ -1086,6 +1086,7 @@ export function RequestDetail({
       data-ends-as-dialog={closed ? "" : undefined}
       data-request-resolved={(inSplit && decisionRecorded) || undefined}
       unified={!phone && (isCard || (inSplit && decisionRecorded))}
+      staged={Boolean(closed)}
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.

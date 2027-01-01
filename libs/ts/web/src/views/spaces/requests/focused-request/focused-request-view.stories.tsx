@@ -532,6 +532,25 @@ export const ClosedWithdrawnNamedPhone: Story = {
   },
 };
 
+export const ClosedWithdrawnDrawerPhone: Story = {
+  ...ClosedWithdrawnNamedPhone,
+  name: "Phone · a question is withdrawn in the request drawer",
+  args: { ...ClosedWithdrawnNamedPhone.args, variant: "drawer" },
+  play: async ({ canvasElement }) => {
+    await typeThenClose(canvasElement, true);
+    const page = within(canvasElement.ownerDocument.body);
+    const drawer = await page.findByRole("dialog", { name: "Request" });
+    const reading = drawer.querySelector('[data-slot="request-pane-body"]');
+    const dock = drawer.querySelector('[data-slot="request-pane-footer"]');
+    await expect(within(drawer).getByText(focusedUnsentAnswer)).toBeVisible();
+    await expect(reading).toHaveStyle({ borderBlockStartWidth: "1px" });
+    await expect(dock).toHaveStyle({ borderBlockStartWidth: "0px" });
+    await expect(
+      within(drawer).getByRole("button", { name: "Copy" }),
+    ).toBeVisible();
+  },
+};
+
 export const ClosedStale: Story = {
   name: "Question closed while open · no longer needed",
   render: (args) => <FramedRequest {...args} />,
