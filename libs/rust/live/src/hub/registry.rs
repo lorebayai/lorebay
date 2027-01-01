@@ -72,7 +72,7 @@ impl Registry {
             let missed = self.heard.since(&stream.scopes, age, Instant::now());
             stream.mailbox.edit(|queue| match missed {
                 Some(hints) => queue.hints(&hints),
-                None => queue.resync(&Resync::All),
+                None => queue.resync_past_replay(),
             });
         }
         for scope in &stream.scopes {

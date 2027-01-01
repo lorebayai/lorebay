@@ -224,6 +224,8 @@ export type OverviewWidget = {
   loading?: boolean;
   retry?: () => void;
   addToHome?: () => void;
+  addedToHome?: boolean;
+  addingToHome?: boolean;
   headerNotice?: ReactNode;
 };
 
@@ -254,10 +256,9 @@ export function scopeOverviewWidget(
   return {
     ...widget,
     content: data,
-    addToHome:
-      canWrite && routeIsVisible(navigation, "home")
-        ? widget.addToHome
-        : undefined,
+    addToHome: routeIsVisible(navigation, "home")
+      ? widget.addToHome
+      : undefined,
   };
 
   function destination(
@@ -679,56 +680,84 @@ function WaitingOnPeople({ data }: { data: Waiting }) {
     readerId === undefined && whoId === undefined
       ? who === reader
       : readerId !== undefined && whoId === readerId;
-  const people = new Map<string, { who: string; count: number }>();
+  const people = new Map<
+    string,
+    { who: string; count: number; blocking: number }
+  >();
+  let ownBlocking = 0;
   for (const other of others) {
-    if (isReader(other)) continue;
+    const blocks = other.request?.blocking ? 1 : 0;
+    if (isReader(other)) {
+      ownBlocking += blocks;
+      continue;
+    }
     const key = other.whoId ?? other.who;
-    const count = (people.get(key)?.count ?? 0) + 1;
-    people.set(key, { who: other.who, count });
+    const current = people.get(key);
+    people.set(key, {
+      who: other.who,
+      count: (current?.count ?? 0) + 1,
+      blocking: (current?.blocking ?? 0) + blocks,
+    });
   }
   const peopleRows = [
     ...(ownCount > 0
-      ? [{ key: "you", name: reader, count: ownCount, self: true }]
+      ? [
+          {
+            key: "you",
+            name: reader,
+            count: ownCount,
+            blocking: ownBlocking,
+            self: true,
+          },
+        ]
       : []),
     ...Array.from(people)
       .sort(([, a], [, b]) => format.compare(a.who, b.who))
-      .map(([key, { who, count }]) => ({
+      .map(([key, { who, count, blocking }]) => ({
         key,
         name: who,
         count,
+        blocking,
         self: false,
       })),
   ].slice(0, 4);
   return waitCount ? (
-    <div className={css.question}>
-      {waitCount > 0 && (
-        <p className={css.actor}>
-          <strong>
-            {t("web.spaceOverview.overview.waitingCount", {
-              number: waitCount,
-              count: format.number(waitCount),
-            })}
-          </strong>
-        </p>
-      )}
-      {peopleRows.map(({ key, name, count, self }) => (
-        <p key={key} className={css.actor}>
-          <PersonFace name={name} />{" "}
+    <div className={css.waitingFigure}>
+      <p className={css.waitingTotal}>
+        <strong
+          aria-label={t("web.spaceOverview.overview.waitingCount", {
+            number: waitCount,
+            count: format.number(waitCount),
+          })}
+        >
+          {format.number(waitCount)}
+        </strong>
+        {data.blockingCount > 0 && (
           <span>
-            {self
-              ? t("web.spaceOverview.overview.onYouCount", {
-                  number: count,
-                  count: format.number(count),
-                })
-              : t.rich("web.spaceOverview.overview.onPersonCount", {
-                  number: count,
-                  count: format.number(count),
-                  who: name,
-                  bdi: (chunks) => <bdi>{chunks}</bdi>,
-                })}
+            {t("web.spaceOverview.overview.holdsUpCount", {
+              count: data.blockingCount,
+            })}
           </span>
-        </p>
-      ))}
+        )}
+      </p>
+      <ul>
+        {peopleRows.map(({ key, name, count, blocking, self }) => (
+          <li key={key}>
+            <PersonFace name={name} />
+            <span dir="auto">
+              {self ? t("web.spaceOverview.client.you") : name}
+            </span>
+            <strong>
+              {blocking > 0
+                ? t("web.spaceOverview.overview.waitingPersonBlocking", {
+                    count: format.number(count),
+                    blocking,
+                  })
+                : format.number(count)}
+            </strong>
+          </li>
+        ))}
+      </ul>
     </div>
   ) : (
     <p className={css.actor}>
@@ -761,7 +790,8 @@ export function OverviewWidgetBody({
         <>
           <HomeGoals
             variant="check-progress"
-            detail={size === "M" || size === "L"}
+            featureFirst={!full && !phone}
+            detail={full}
             phone={phone}
             day={data.day}
             limit={full ? data.goals.length : rowLimits[size]}
@@ -950,7 +980,10 @@ export function OverviewWidgetFrame({
   navigation,
 }: {
   widget: OverviewWidget;
-  frame: Pick<WidgetFrameProps, "size" | "headingLevel">;
+  frame: Pick<
+    WidgetFrameProps,
+    "size" | "headingLevel" | "plainHeading" | "optionsTarget"
+  >;
   phone: boolean;
   preview?: boolean;
   navigation: RouteNavigation;
@@ -983,11 +1016,32 @@ export function OverviewWidgetFrame({
           },
         }
       : undefined;
-  const menu =
-    widget.addToHome || order
-      ? { onAddToHome: widget.addToHome, order }
-      : undefined;
-  const title = preview || widget.loading ? undefined : widget.open;
+
+  const destination: SeeAllTarget | undefined =
+    data.type === "goals"
+      ? data.listHref
+        ? { href: data.listHref }
+        : undefined
+      : data.type === "rows"
+        ? data.seeAll
+        : "data" in data && "seeAll" in data.data
+          ? data.data.seeAll
+          : undefined;
+  const destinationHref = destination?.href;
+  const destinationOpen =
+    destination?.onClick ??
+    (destinationHref
+      ? () => {
+          navigate(navigation, destinationHref);
+        }
+      : undefined);
+  const opensPage = ["goals", "results", "since", "rows", "agents"].includes(
+    data.type,
+  );
+  const open = opensPage
+    ? (destinationOpen ?? widget.open)
+    : (widget.open ?? destinationOpen);
+  const title = preview || widget.loading || widget.retry ? undefined : open;
   const pending = preview
     ? undefined
     : widget.retry
@@ -1008,7 +1062,7 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : menu}
+        menu={preview ? { disabled: true } : undefined}
         onOpen={preview ? undefined : data.data.onOpen}
         seeAll={preview ? undefined : data.data.seeAll}
       />
@@ -1020,7 +1074,8 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending ?? resultsState(data.data, frame.size)}
-        menu={preview ? { disabled: true } : menu}
+        limit={2}
+        menu={preview ? { disabled: true } : undefined}
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
@@ -1041,9 +1096,10 @@ export function OverviewWidgetFrame({
         {...frame}
         {...data.data}
         headerNotice={preview ? undefined : widget.headerNotice}
+        onTitleOpen={title}
         state={pending}
         onOpen={preview ? undefined : data.data.onOpen}
-        menu={preview ? { disabled: true } : menu}
+        menu={preview ? { disabled: true } : undefined}
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
@@ -1054,7 +1110,7 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : menu}
+        menu={preview ? { disabled: true } : undefined}
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
@@ -1072,8 +1128,9 @@ export function OverviewWidgetFrame({
             : data.data.records
         }
         state={pending}
+        onTitleOpen={title}
         showLastReported
-        menu={preview ? { disabled: true } : menu}
+        menu={preview ? { disabled: true } : undefined}
         seeAll={preview ? undefined : data.data.seeAll}
         onNavigateAgent={
           preview
@@ -1104,7 +1161,7 @@ export function OverviewWidgetFrame({
         {...data.data}
         onTitleOpen={title}
         state={pending}
-        menu={preview ? { disabled: true } : menu}
+        menu={preview ? { disabled: true } : undefined}
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
@@ -1167,7 +1224,7 @@ export function OverviewWidgetFrame({
           : (pending ??
             (widget.empty ? { kind: "empty", content: body } : undefined))
       }
-      menu={preview ? undefined : menu}
+      menu={preview || !order ? undefined : { order }}
       seeAll={
         !preview && data.type === "rows" && data.rows.length && data.seeAll
           ? {

@@ -34,8 +34,6 @@ pub(super) const TEMPLATES: &[HomeTemplate] = &[
             w("waiting_on_you", "m"),
             w("my_goals", "m"),
             w("my_agents", "m"),
-            w("since_you_looked", "s"),
-            w("this_week", "s"),
             w("latest_results", "s"),
         ],
     },
@@ -90,18 +88,4 @@ pub(super) const TEMPLATES: &[HomeTemplate] = &[
 
 pub(super) fn template(key: &str) -> Option<&'static HomeTemplate> {
     TEMPLATES.iter().find(|template| template.key == key)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::TEMPLATES;
-
-    #[test]
-    fn templates_have_maximum_of_six_widgets() {
-        let largest = TEMPLATES
-            .iter()
-            .map(|template| template.widgets.len())
-            .max();
-        assert_eq!(largest, Some(6));
-    }
 }

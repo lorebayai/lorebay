@@ -39,10 +39,20 @@ import {
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Dock } from "@lorebay/ui/dock";
+import { EmptyState } from "@lorebay/ui/empty-state";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@lorebay/ui/popover";
 import { FrameOfflineRetry } from "../../../../shell/offline-retry";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
@@ -71,7 +81,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, LayoutGrid, XCircle } from "lucide-react";
+import { ChevronRight, Ellipsis, LayoutGrid, X, XCircle } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -216,6 +226,22 @@ function LoadingOverview({
   );
 }
 
+function OverviewOptionTarget({
+  id,
+  register,
+}: {
+  id: string;
+  register: (id: string, node: HTMLElement | null) => void;
+}) {
+  const target = useCallback(
+    (node: HTMLSpanElement | null) => {
+      register(id, node);
+    },
+    [id, register],
+  );
+  return <span ref={target} />;
+}
+
 export function SpaceOverviewView(props: SpaceOverviewViewProps) {
   const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
@@ -333,6 +359,24 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     null,
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
+  const [homePicker, setHomePicker] = useState(false);
+  const [optionTargets, setOptionTargets] = useState<
+    ReadonlyMap<string, HTMLElement>
+  >(() => new Map());
+  const mountOptionTarget = useCallback(
+    (id: string, node: HTMLElement | null) => {
+      setOptionTargets((current) => {
+        if (current.get(id) === (node ?? undefined)) return current;
+        const next = new Map(current);
+        if (node) next.set(id, node);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [],
+  );
+  const spaceMenuRef = useRef<HTMLButtonElement>(null);
+
   const candidate = props.waiting;
   const inboxBase = allowedRouteHref(
     base,
@@ -485,14 +529,19 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     hasFailed && failedHref && props.failedTasks ? (
       <p className={css.failedLink}>
         <Link
+          className={css.failedLinkAnchor}
           href={failedHref}
           onClick={(event) => {
             followRouteLink(event, failedHref, navigation.onNavigate);
           }}
         >
-          {t("web.spaceOverview.overview.failedCount", {
-            count: props.failedTasks.count,
-          })}
+          <span className={css.failedLinkLead}>
+            <span className={css.failedDot} aria-hidden="true" />
+            {t("web.spaceOverview.overview.failedCount", {
+              count: props.failedTasks.count,
+            })}
+          </span>
+          <Icon icon={ChevronRight} className={css.failedChevron} />
         </Link>
       </p>
     ) : null;
@@ -525,45 +574,126 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const canEditMenu = (props.phone || solo) && canWrite && layout.onEdit;
   const canHideSetup = Boolean(setupAvailable && props.setup?.onHide);
+  const homeCards = displayedItems.flatMap(({ id, kind }) => {
+    const widget = widgets[kind];
+    return widget &&
+      !widget.empty &&
+      !widget.loading &&
+      !widget.retry &&
+      (widget.addToHome || widget.addedToHome || widget.addingToHome)
+      ? [{ id, widget }]
+      : [];
+  });
+
   const setupMenu =
-    !editing && (canDismissSetup || canEditMenu || canHideSetup) ? (
+    !editing &&
+    (canDismissSetup || canEditMenu || canHideSetup || homeCards.length > 0) ? (
       // The menu leaves with the card, once the server has answered.
       <span className={css.menuFocus} ref={keepFocus}>
-        <Menu presentation={props.phone ? "sheet" : undefined}>
-          <MenuTrigger
-            render={
-              <IconButton
-                ref={(node) => {
-                  if (props.phone || solo) editTriggerRef.current = node;
-                  props.setup?.menuRef?.(node);
-                }}
-                icon={Ellipsis}
-                label={t("web.spaceOverview.overview.spaceMenu")}
-                size="touch"
+        <span className={css.homeCardAnchorWrap}>
+          <Menu presentation={props.phone ? "sheet" : undefined}>
+            <MenuTrigger
+              render={
+                <IconButton
+                  ref={(node) => {
+                    spaceMenuRef.current = node;
+                    if (props.phone || solo) editTriggerRef.current = node;
+                    props.setup?.menuRef?.(node);
+                  }}
+                  icon={Ellipsis}
+                  label={t("web.spaceOverview.overview.spaceMenu")}
+                  size="touch"
+                />
+              }
+            />
+            <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
+              {homeCards.length > 0 && (
+                <MenuItem
+                  onSelect={() => {
+                    setHomePicker(true);
+                  }}
+                >
+                  {t("web.spaceOverview.overview.homeCardPicker")}
+                </MenuItem>
+              )}
+              {canEditMenu && layout.onEdit && (
+                <MenuItem onSelect={layout.onEdit}>
+                  {t("web.spaceOverview.overview.editLayout")}
+                </MenuItem>
+              )}
+              {canHideSetup && (
+                <MenuItem
+                  disabled={offline || props.setup?.hiding}
+                  onSelect={props.setup?.onHide}
+                >
+                  {t("web.spaceOverview.overview.hideSetup")}
+                </MenuItem>
+              )}
+              {canDismissSetup && props.onDismissSetup && (
+                <MenuItem disabled={offline} onSelect={props.onDismissSetup}>
+                  {t("web.spaceOverview.overview.dismissForEveryone")}
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+          {!props.phone && homePicker && (
+            <Popover open onOpenChange={setHomePicker}>
+              <PopoverTrigger
+                render={
+                  <span
+                    className={css.homeCardAnchor}
+                    aria-hidden="true"
+                    tabIndex={-1}
+                  />
+                }
               />
-            }
-          />
-          <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
-            {canEditMenu && layout.onEdit && (
-              <MenuItem onSelect={layout.onEdit}>
-                {t("web.spaceOverview.overview.editLayout")}
-              </MenuItem>
-            )}
-            {canHideSetup && (
-              <MenuItem
-                disabled={offline || props.setup?.hiding}
-                onSelect={props.setup?.onHide}
+              <PopoverContent
+                align="end"
+                className={css.homeCardPopover}
+                finalFocus={() => spaceMenuRef.current}
               >
-                {t("web.spaceOverview.overview.hideSetup")}
-              </MenuItem>
-            )}
-            {canDismissSetup && props.onDismissSetup && (
-              <MenuItem disabled={offline} onSelect={props.onDismissSetup}>
-                {t("web.spaceOverview.overview.dismissForEveryone")}
-              </MenuItem>
-            )}
-          </MenuContent>
-        </Menu>
+                <div className={css.homeCardHead}>
+                  <PopoverTitle className={css.homeCardHeadTitle}>
+                    {t("web.spaceOverview.overview.homeCardPicker")}
+                  </PopoverTitle>
+                  <PopoverClose
+                    render={
+                      <IconButton
+                        size="sm"
+                        icon={X}
+                        label={t("web.spaceOverview.overview.homeCardDone")}
+                      />
+                    }
+                  />
+                </div>
+                <ul className={css.homeCardChoices}>
+                  {homeCards.map(({ id, widget }) => (
+                    <li key={id}>
+                      <span className={css.homeCardLabel}>{widget.title}</span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={offline || !widget.addToHome}
+                        loading={widget.addingToHome}
+                        focusableWhenDisabled
+                        onClick={widget.addToHome}
+                      >
+                        {widget.addedToHome
+                          ? t("web.spaceOverview.overview.homeCardAdded")
+                          : t("web.spaceOverview.overview.homeCardAdd")}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                {props.receipt && (
+                  <p className={css.homeCardReceipt} role="status">
+                    {props.receipt}
+                  </p>
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
+        </span>
       </span>
     ) : null;
   const editorData = props.layout.editor;
@@ -590,6 +720,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         kind: item.kind,
         label: widgets[item.kind]?.title ?? item.kind,
         on: true,
+        options: (
+          <OverviewOptionTarget id={item.id} register={mountOptionTarget} />
+        ),
       }));
       const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
         .flatMap((group) => group.widgets)
@@ -866,6 +999,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             <p className={css.waitingFirstMore}>
               {lineHref ? (
                 <Link
+                  className={css.waitingMoreLink}
                   href={lineHref}
                   onClick={(event) => {
                     followRouteLink(event, lineHref, navigation.onNavigate);
@@ -874,12 +1008,18 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   {t("web.spaceOverview.overview.moreWaitingOnYou", {
                     count: line.count - 1,
                   })}
+                  <Icon icon={ChevronRight} className={css.failedChevron} />
                 </Link>
               ) : (
-                <Link render={<button type="button" />} onClick={line.onOpen}>
+                <Link
+                  className={css.waitingMoreLink}
+                  render={<button type="button" />}
+                  onClick={line.onOpen}
+                >
                   {t("web.spaceOverview.overview.moreWaitingOnYou", {
                     count: line.count - 1,
                   })}
+                  <Icon icon={ChevronRight} className={css.failedChevron} />
                 </Link>
               )}
             </p>
@@ -916,7 +1056,20 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             invite}
         </div>
       )}
-      {props.receipt && <p role="status">{props.receipt}</p>}
+      {!editing &&
+        !setupAvailable &&
+        !waiting &&
+        !line &&
+        !hasFailed &&
+        displayedItems.length === 0 && (
+          <EmptyState
+            className={css.emptyState}
+            reason="seal"
+            title={t("web.spaceOverview.overview.emptySpaceViewer")}
+            description={null}
+          />
+        )}
+      {!homePicker && props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone && !editing ? (
         (() => {
           const phoneItems = draftItems.filter((item) => {
@@ -994,9 +1147,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   factTone = "success";
                 }
               } else if (content.type === "agents") {
-                if (!showLeadingFailed && hasFailed && props.failedTasks) {
+                const failedCount =
+                  props.failedTasks?.count ??
+                  content.data.records.filter(
+                    (record) => record.state === "failed",
+                  ).length;
+                if (!showLeadingFailed && failedCount > 0) {
                   fact = t("web.spaceOverview.overview.failedCount", {
-                    count: props.failedTasks.count,
+                    count: failedCount,
                   });
                   factTone = "danger";
                 } else {
@@ -1015,6 +1173,16 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               } else if (content.type === "waiting") {
                 if (content.waitCount > 0) {
                   fact = format.number(content.waitCount);
+                  factTone = "muted";
+                }
+              } else if (content.type === "results") {
+                const newCount = content.data.results.filter(
+                  (result) => result.review === "to-review",
+                ).length;
+                if (newCount > 0) {
+                  fact = t("web.spaceOverview.overview.phoneNewResultsCount", {
+                    count: newCount,
+                  });
                   factTone = "muted";
                 }
               } else if (content.type === "knowledgeHealth") {
@@ -1118,6 +1286,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             const frame = {
               size: props.phone ? ("phone" as const) : undefined,
               headingLevel: 2 as const,
+              plainHeading: true,
+              optionsTarget: optionTargets.get(item.id) ?? null,
             };
             const node = (
               <OverviewWidgetFrame
@@ -1139,6 +1309,52 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         </CardGrid>
       )}
       {props.phone && layoutEditorNode}
+      {homePicker && props.phone && (
+        <PhoneSheet open onOpenChange={setHomePicker}>
+          <PhoneSheetContent
+            title={t("web.spaceOverview.overview.homeCardPicker")}
+            titleAction={
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setHomePicker(false);
+                }}
+              >
+                {t("web.spaceOverview.overview.homeCardDone")}
+              </Button>
+            }
+            finalFocus={() => spaceMenuRef.current}
+          >
+            <div className={css.homeCardSheetBody}>
+              <ul className={css.homeCardChoices}>
+                {homeCards.map(({ id, widget }) => (
+                  <li key={id}>
+                    <span className={css.homeCardLabel}>{widget.title}</span>
+                    <Button
+                      variant="secondary"
+                      size="touch"
+                      disabled={offline || !widget.addToHome}
+                      loading={widget.addingToHome}
+                      focusableWhenDisabled
+                      onClick={widget.addToHome}
+                    >
+                      {widget.addedToHome
+                        ? t("web.spaceOverview.overview.homeCardAdded")
+                        : t("web.spaceOverview.overview.homeCardAdd")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+              {props.receipt && (
+                <p className={css.homeCardReceipt} role="status">
+                  {props.receipt}
+                </p>
+              )}
+            </div>
+          </PhoneSheetContent>
+        </PhoneSheet>
+      )}
       {conflictDialog}
     </div>
   );

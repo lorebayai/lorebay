@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { ChevronRight, X, type LucideIcon } from "lucide-react";
+import { createPortal } from "react-dom";
 import { useId, type ComponentPropsWithRef, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
@@ -52,6 +53,8 @@ export type WidgetFrameProps = Omit<
   cardClassName?: string;
   scope?: readonly WidgetFrameScope[];
   menu?: WidgetFrameMenuProps;
+  plainHeading?: boolean;
+  optionsTarget?: HTMLElement | null;
   seeAll?: WidgetFrameSeeAll;
   footer?: ReactNode;
   loadingPlaceholder?: ReactNode;
@@ -72,6 +75,8 @@ export function WidgetFrame({
   className,
   scope,
   menu,
+  plainHeading,
+  optionsTarget,
   seeAll,
   footer,
   loadingPlaceholder,
@@ -101,6 +106,13 @@ export function WidgetFrame({
       )}
     </div>
   );
+  const options = menu && (
+    <WidgetFrameMenu
+      title={title}
+      size={isPhone && optionsTarget === undefined ? "phone" : "M"}
+      config={menu}
+    />
+  );
   const customEmpty = state.kind === "empty" ? state.content : undefined;
 
   return (
@@ -114,12 +126,26 @@ export function WidgetFrame({
       }
     >
       <Card className={cx(styles.card, cardClassName)}>
-        <header className={styles.header}>
+        <header
+          className={styles.header}
+          data-plain={plainHeading || undefined}
+        >
           <div className={styles.heading}>
-            {icon && <Icon icon={icon} className={styles.headIcon} />}
+            {icon && !plainHeading && (
+              <Icon icon={icon} className={styles.headIcon} />
+            )}
             {headingBefore}
             <Heading id={titleId} tabIndex={-1}>
-              {onTitleOpen ? (
+              {onTitleOpen && plainHeading ? (
+                <button
+                  type="button"
+                  className={styles.plainTitleAction}
+                  onClick={onTitleOpen}
+                >
+                  {title}
+                  <Icon icon={ChevronRight} className={styles.smallIcon} />
+                </button>
+              ) : onTitleOpen ? (
                 <Button
                   className={styles.titleAction}
                   variant="ghost"
@@ -136,7 +162,9 @@ export function WidgetFrame({
               )}
             </Heading>
           </div>
-          {(scope?.length || menu || headerActions) && (
+          {(scope?.length ||
+            (optionsTarget === undefined && options) ||
+            headerActions) && (
             <div className={styles.headerActions}>
               {scope?.map(({ id, label, onClear, clearLabel }) => (
                 <span key={id} className={styles.scope}>
@@ -169,16 +197,11 @@ export function WidgetFrame({
                 </span>
               ))}
               {headerActions}
-              {menu && (
-                <WidgetFrameMenu
-                  title={title}
-                  size={isPhone ? "phone" : "M"}
-                  config={menu}
-                />
-              )}
+              {optionsTarget === undefined && options}
             </div>
           )}
         </header>
+        {optionsTarget && options && createPortal(options, optionsTarget)}
         <div className={styles.content}>
           {state.kind === "loading" && loadingPlaceholder != null && (
             <div className={styles.loadingPlaceholder} inert aria-hidden="true">

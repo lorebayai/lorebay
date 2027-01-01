@@ -51,34 +51,62 @@ export function HomeDoneLately({
   const showGoal = kind !== "result" && counts.goalsAchieved !== undefined;
   const showResult = kind !== "goal";
   const showTrend = showResult && size === "L" && !phone && !fullList;
+  const isCompactHome = !fullList && !phone && size !== "L";
 
   return (
     <>
       <div className={css.outcomes} data-trend={showTrend || undefined}>
         <Figure name={t("ui.homeOnlyWidgets.doneLately.outcomesThisWeek")}>
-          <div className={css.countPair}>
-            {showGoal && counts.goalsAchieved !== undefined && (
-              <Count
-                value={format.number(counts.goalsAchieved)}
-                label={t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
-                  count: counts.goalsAchieved,
-                })}
-              />
-            )}
-            {showResult && (
-              <Count
-                value={format.number(counts.resultsAccepted)}
-                label={t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
-                  count: counts.resultsAccepted,
-                })}
-              />
-            )}
-          </div>
+          {isCompactHome ? (
+            <div className={css.stackedCounts}>
+              {showResult && counts.resultsAccepted > 0 && (
+                <p className={css.stackedCount}>
+                  <strong>{format.number(counts.resultsAccepted)}</strong>
+                  <span>
+                    {t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
+                      count: counts.resultsAccepted,
+                    })}
+                  </span>
+                </p>
+              )}
+              {showGoal &&
+                counts.goalsAchieved !== undefined &&
+                counts.goalsAchieved > 0 && (
+                  <p className={css.stackedCount}>
+                    <strong>{format.number(counts.goalsAchieved)}</strong>
+                    <span>
+                      {t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
+                        count: counts.goalsAchieved,
+                      })}
+                    </span>
+                  </p>
+                )}
+            </div>
+          ) : (
+            <div className={css.countPair}>
+              {showGoal && counts.goalsAchieved !== undefined && (
+                <Count
+                  value={format.number(counts.goalsAchieved)}
+                  label={t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
+                    count: counts.goalsAchieved,
+                  })}
+                />
+              )}
+              {showResult && (
+                <Count
+                  value={format.number(counts.resultsAccepted)}
+                  label={t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
+                    count: counts.resultsAccepted,
+                  })}
+                />
+              )}
+            </div>
+          )}
         </Figure>
         {showTrend && <DoneLatelyFigure input={input} compact />}
       </div>
       {showResult && fullList && <DoneLatelyFigure input={input} />}
-      {!phone && (size !== "S" || fullList) && (
+      {!phone && !isCompactHome && (size !== "S" || fullList) && (
         <Rows
           preview={preview}
           rows={records
