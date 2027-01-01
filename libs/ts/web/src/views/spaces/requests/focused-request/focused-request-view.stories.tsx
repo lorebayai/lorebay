@@ -553,27 +553,29 @@ export const ClosedWithdrawnLongLandscape: Story = {
         "[data-unsent-words] [data-scrollable]",
       );
       await expect(draft?.textContent).toBe(words);
-      await expect(draft?.clientHeight ?? 0).toBeGreaterThan(0);
+      if (!draft) throw new Error("Expected a scrollable draft");
+      const lineHeight = Number.parseFloat(getComputedStyle(draft).lineHeight);
+      await expect(draft.clientHeight).toBeGreaterThanOrEqual(3 * lineHeight);
+      await expect(draft).toHaveAttribute("data-fade-after");
       await expect(draft?.scrollHeight ?? 0).toBeGreaterThan(
         draft?.clientHeight ?? 0,
       );
     });
     const copy = canvas.getByRole("button", { name: "Copy" });
     const next = canvas.getByRole("button", { name: "Next request" });
-    for (const button of [copy, next]) {
-      await expect(button).toBeVisible();
-      const bounds = button.getBoundingClientRect();
-      await expect(bounds.height).toBe(48);
-      await expect(bounds.top).toBeGreaterThanOrEqual(0);
-      await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
-    }
-    await waitFor(async () => {
-      await expect(copy.closest("[data-fade-after]")).toBeNull();
-    });
-    await expect(copy.getBoundingClientRect().width).toBe(
-      next.getBoundingClientRect().width,
+    const hint = canvas.getByText(/^Waiting on you:/u);
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await expect(hint).toBeInViewport({ ratio: 1 });
+    const copyBounds = copy.getBoundingClientRect();
+    const nextBounds = next.getBoundingClientRect();
+    await expect(nextBounds.height).toBe(48);
+    await expect(copyBounds.width).toBeLessThan(nextBounds.width);
+    await expect(copyBounds.bottom).toBeLessThan(nextBounds.top);
+    await expect(nextBounds.bottom).toBeLessThan(
+      hint.getBoundingClientRect().top,
     );
-    await expect(copy).toHaveAttribute("data-variant", "secondary");
+    await expect(copy).toHaveAttribute("data-variant", "ghost");
     await expect(next).toHaveAttribute("data-variant", "primary");
   },
 };

@@ -20,7 +20,6 @@ export type UnsentWordsProps = {
   /** Optional dismiss handler shown beside Copy. */
   onDismiss?: () => void;
   copyInHeading?: boolean;
-  copyVariant?: "primary" | "secondary";
   phone?: boolean;
   scrollable?: boolean;
   className?: string;
@@ -32,7 +31,6 @@ export function UnsentWords({
   title,
   onDismiss,
   copyInHeading,
-  copyVariant = "primary",
   phone,
   scrollable,
   className,
@@ -90,11 +88,7 @@ export function UnsentWords({
             </Button>
           )}
           {!copyInHeading && (
-            <CopyButton
-              text={words}
-              selectionRef={textRef}
-              variant={copyVariant}
-            />
+            <CopyButton text={words} selectionRef={textRef} variant="primary" />
           )}
         </DialogFooter>
       )}
