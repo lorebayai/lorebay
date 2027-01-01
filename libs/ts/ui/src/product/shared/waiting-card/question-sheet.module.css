@@ -205,6 +205,7 @@
   .sheet[data-emphasis="figure"] .heading h2 {
     font: var(--type-page-title);
     font-variation-settings: var(--type-page-title-variation);
+    letter-spacing: var(--type-page-title-tracking);
   }
 }
 

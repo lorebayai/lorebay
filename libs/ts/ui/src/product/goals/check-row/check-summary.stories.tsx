@@ -57,6 +57,9 @@ function GoalChecks({
   const opened = checks.find(({ id }) => id === active) ?? waiting;
   const status = <StatusLabel object="goal" state={fold ? "risk" : "on"} />;
   const question = "question" in opened ? opened.question : opened.label;
+  const quote = fold ? (
+    <AgentQuote variant="display" text={checkHelpDesk.quote} />
+  ) : undefined;
 
   return (
     <main className={styles.stage}>
@@ -119,11 +122,7 @@ function GoalChecks({
             <div className={styles.answerTeaser}>
               <QuestionSheet
                 title={question}
-                lead={
-                  fold && (
-                    <AgentQuote variant="display" text={checkHelpDesk.quote} />
-                  )
-                }
+                lead={quote}
                 actions={
                   <Button
                     variant="primary"
@@ -142,11 +141,7 @@ function GoalChecks({
                 title={question}
                 asker={storyDecision.file.asker}
                 emphasis="figure"
-                lead={
-                  fold && (
-                    <AgentQuote variant="display" text={checkHelpDesk.quote} />
-                  )
-                }
+                lead={quote}
                 actions={
                   <>
                     <Button

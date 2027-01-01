@@ -238,6 +238,7 @@
   background: var(--color-surface-raised);
   color: var(--color-on-surface);
   box-shadow: var(--shadow-float);
+  letter-spacing: normal;
 }
 
 .content[data-presentation="popover"] {

@@ -2,7 +2,7 @@ import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { Icon } from "../../icon";
 import { Banner } from "../../patterns/banner";
 import { CopyField } from "../../patterns/copy-field";
@@ -640,9 +640,26 @@ export const SentenceChoiceConnectWide: Story = {
 export const SentenceChoiceOpen: Story = {
   ...SentenceChoiceConnect,
   render: () => <ConnectTitle open />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const option = await within(canvasElement.ownerDocument.body).findByRole(
+      "option",
+      { selected: true },
+    );
+    const title = canvas.getByRole("heading", { level: 1, hidden: true });
+    const triggers = within(title).getAllByRole("combobox", { hidden: true });
+
+    await expect(getComputedStyle(option).letterSpacing).toBe("normal");
+    for (const trigger of triggers) {
+      await expect(getComputedStyle(trigger).letterSpacing).toBe(
+        getComputedStyle(title).letterSpacing,
+      );
+    }
+  },
 };
 export const SentenceChoiceOpenPhone: Story = {
-  ...SentenceChoiceConnectPhone,
+  ...SentenceChoiceOpen,
+  globals: phoneViewport,
   render: () => <ConnectTitle phone open />,
 };
 export const SentenceChoiceOneSpace: Story = {

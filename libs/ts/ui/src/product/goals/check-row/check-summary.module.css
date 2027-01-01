@@ -138,6 +138,17 @@ button.row:active {
   background-color: currentColor;
 }
 
+@media (forced-colors: active) {
+  .item[data-mark="open"] .mark::before {
+    border: var(--space-border) solid CanvasText;
+  }
+
+  .item:is([data-mark="waiting"], [data-mark="failed"]) .mark::before {
+    background-color: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+
 .item[data-mark="waiting"] .mark {
   color: var(--color-accent);
 }

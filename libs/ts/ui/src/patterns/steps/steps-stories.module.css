@@ -279,9 +279,10 @@
   gap: var(--space-sm) var(--space-lg);
 }
 
-.connectRead {
+.connectActions .connectRead[data-variant="place"] {
   --link-typography: var(--type-label-button-touch);
-  --link-place-text-color: var(--color-on-surface-muted);
+
+  text-decoration-color: var(--color-outline-strong);
 }
 
 .connectMessage {
