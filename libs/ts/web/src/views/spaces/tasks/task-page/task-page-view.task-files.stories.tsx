@@ -175,7 +175,7 @@ async function showFailureSheet({
   );
   await expect(
     sheet.getByRole("button", {
-      name: /Send .*signed-catering-quote.* again/u,
+      name: /Send again, .*signed-catering-quote/u,
     }),
   ).toBeVisible();
   await expect(
@@ -260,15 +260,25 @@ export const AddFileFailed: Story = {
     const page = await openUploadFiles(canvasElement);
     const uploads = within(await page.findByRole("list", { name: /^Files$/u }));
     const row = (name: string) =>
-      within(requiredFixture(uploads.getByText(name).closest("li"), name));
+      within(
+        requiredFixture(
+          uploads
+            .getByRole("button", {
+              name: (label) =>
+                label.startsWith("Remove ") && label.includes(name),
+            })
+            .closest("li"),
+          name,
+        ),
+      );
     await expect(
       row("signed-catering-quote.pdf").getByRole("button", {
-        name: /Send .*signed-catering-quote.* again/u,
+        name: /Send again, .*signed-catering-quote/u,
       }),
     ).toBeVisible();
     await expect(
       row("launch-venue-floorplan.jpg").getByRole("button", {
-        name: /Send .*launch-venue-floorplan.* again/u,
+        name: /Send again, .*launch-venue-floorplan/u,
       }),
     ).toBeVisible();
     const refused = row("launch-film.mov");

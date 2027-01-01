@@ -15,7 +15,7 @@
   "sending": "Sending",
   "justAdded": "Just added",
   "remove": "Remove",
-  "sendAgainFile": "Send {name} again",
+  "sendAgainFile": "Send again, {name}",
   "removeFile": "Remove {name}",
   "refreshFile": "Refresh {name}",
   "moreActions": "More actions for {name}"
