@@ -86,6 +86,7 @@ export function SecondStepClient({
   // An account store can answer `validation.failed` for a typed code too, not only for an empty one.
   const [sent, setSent] = useState("");
   const [expiredFor, setExpiredFor] = useState<SecondStepResult | null>(null);
+  const [elapsedFor, setElapsedFor] = useState<SecondStepResult | null>(null);
   const value = result?.ok ? result.value : undefined;
   const codes = value?.kind === "backup_codes" ? value.codes : undefined;
   const signOut = useSignOutRedirect(webBase, {
@@ -96,15 +97,17 @@ export function SecondStepClient({
   const invalid = result?.ok === false && result.code === "validation.failed";
   const rawLocked = result?.ok === false && result.reason === "too_many_codes";
   const lockExpired = rawLocked && expiredFor === result;
-  const locked = rawLocked && !lockExpired;
+  const lockVisible = rawLocked && !lockExpired;
+  const lockElapsed = rawLocked && elapsedFor === result;
   const lockUntil =
-    locked && result.retryAt ? nextMinuteMs(result.retryAt) : undefined;
+    lockVisible && result.retryAt ? nextMinuteMs(result.retryAt) : undefined;
+  const lockBlocks = lockVisible && hydrated && !lockElapsed;
   const wrong =
     result?.ok === false &&
     (result.reason === "wrong_code" ||
       (result.reason === undefined && result.code === "validation.failed"));
   const refusal = result?.ok === false ? refusalText(t, result) : undefined;
-  const lockedMessage = locked
+  const lockedMessage = lockVisible
     ? (result.retryAt &&
         formatLockedRetry(
           t,
@@ -118,25 +121,31 @@ export function SecondStepClient({
     : undefined;
 
   useEffect(() => {
-    if (!locked || lockUntil === undefined) return;
+    if (!lockVisible || lockUntil === undefined || lockElapsed) return;
     let timer: number | undefined;
     const maxDelay = 2_147_483_647;
+    const remaining = lockUntil - Date.now();
+    if (remaining <= 0) {
+      timer = window.setTimeout(() => {
+        setElapsedFor(result);
+      }, 0);
+      return () => {
+        window.clearTimeout(timer);
+      };
+    }
     const tick = () => {
-      const remaining = lockUntil - Date.now();
-      if (remaining > 0) {
-        timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
+      const left = lockUntil - Date.now();
+      if (left > 0) {
+        timer = window.setTimeout(tick, Math.min(left, maxDelay));
         return;
       }
       setExpiredFor(result);
     };
-    timer = window.setTimeout(
-      tick,
-      Math.max(0, Math.min(lockUntil - Date.now(), maxDelay)),
-    );
+    timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
     return () => {
       window.clearTimeout(timer);
     };
-  }, [lockUntil, locked, result]);
+  }, [lockElapsed, lockUntil, lockVisible, result]);
 
   const screen = codes
     ? "codes"
@@ -197,16 +206,18 @@ export function SecondStepClient({
             codeFormat: codeRules?.authenticatorFormat,
             qrOpen,
             verification:
-              locked && !pending
-                ? { status: "locked", value: sent, message: lockedMessage }
+              lockVisible && !pending
+                ? {
+                    status: lockBlocks ? "locked" : "wrong",
+                    value: sent,
+                    message: lockedMessage,
+                  }
                 : wrong && !pending
                   ? { status: "wrong", value: sent, message: refusal }
                   : undefined,
           }}
           busy={pending}
-          notice={
-            wrong || locked || lockExpired ? undefined : refusalNotice(result)
-          }
+          notice={wrong || lockVisible ? undefined : refusalNotice(result)}
           controls={controls({ intent: "finish" })}
           backHref={backHref}
           onQrOpenChange={setQrOpen}
@@ -221,7 +232,7 @@ export function SecondStepClient({
         <SetUpAgainView
           busy={pending}
           notice={
-            locked
+            lockVisible
               ? { tone: "warning", message: lockedMessage }
               : lockExpired
                 ? undefined

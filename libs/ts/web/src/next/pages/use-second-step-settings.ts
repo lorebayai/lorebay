@@ -36,7 +36,6 @@ export type SecurityMessage = {
 export function nextMinuteMs(retryAt: string): number | undefined {
   const parsed = Date.parse(retryAt);
   if (!Number.isFinite(parsed)) return undefined;
-  // Rounded up, so a try at the shown minute isn't refused.
   return Math.ceil(parsed / 60_000) * 60_000;
 }
 
@@ -272,8 +271,10 @@ export function useSecondStepSettings({
           !lost && locked && result.retryAt
             ? nextMinuteMs(result.retryAt)
             : undefined;
-        setLockUntil(until);
-        showCode({ value: code, status: !lost && locked ? "locked" : "wrong" });
+        const activeLock =
+          !lost && locked && (until === undefined || until > Date.now());
+        setLockUntil(activeLock && until !== undefined ? until : undefined);
+        showCode({ value: code, status: activeLock ? "locked" : "wrong" });
         if (!unavailable) router.refresh();
         return;
       }
