@@ -763,51 +763,6 @@ export function candidates(people: readonly Person[]): AddPersonCandidate[] {
     }));
 }
 
-function agentEffects(
-  t: Translate,
-  item: {
-    goals_released: number;
-    tasks_canceled: number;
-    planned_tasks_returned: number;
-    requests_withdrawn: number;
-  },
-): { label: string; outcome: string }[] {
-  const effects: { label: string; outcome: string }[] = [];
-  if (item.goals_released > 0) {
-    effects.push({
-      label: t("web.spaceManage.membersData.goalLosesAgent", {
-        count: item.goals_released,
-      }),
-      outcome: t("web.spaceManage.membersData.outcomeFreeForOthers"),
-    });
-  }
-  if (item.tasks_canceled > 0) {
-    effects.push({
-      label: t("web.spaceManage.membersData.tasksCanceled", {
-        count: item.tasks_canceled,
-      }),
-      outcome: t("web.spaceManage.membersData.outcomeCanceled"),
-    });
-  }
-  if (item.planned_tasks_returned > 0) {
-    effects.push({
-      label: t("web.spaceManage.membersData.plannedTasksReturned", {
-        count: item.planned_tasks_returned,
-      }),
-      outcome: t("web.spaceManage.membersData.outcomeFreeForOthers"),
-    });
-  }
-  if (item.requests_withdrawn > 0) {
-    effects.push({
-      label: t("web.spaceManage.membersData.requestsWithdrawn", {
-        count: item.requests_withdrawn,
-      }),
-      outcome: t("web.spaceManage.membersData.outcomeWithdrawn"),
-    });
-  }
-  return effects;
-}
-
 export function buildRemovalData(
   t: Translate,
   preview: SpaceMemberPreview,
@@ -824,7 +779,6 @@ export function buildRemovalData(
     };
     return {
       agent,
-      effects: agentEffects(t, item),
       tasksCanceled: item.tasks_canceled,
       plannedTasksReturned: item.planned_tasks_returned,
       requestsWithdrawn: item.requests_withdrawn,
@@ -834,9 +788,10 @@ export function buildRemovalData(
 
   const goals = preview.goals.map((goal) => ({
     id: goal.goal_id,
-    label: `${goal.key} ${goal.title}`,
+    label: goal.title,
     defaultId: goal.recipient.id,
     defaultName: goal.recipient.name,
+    defaultUsername: goal.recipient.username,
   }));
 
   const requestGroups = preview.requests
@@ -849,6 +804,7 @@ export function buildRemovalData(
       count: group.count,
       defaultId: group.recipient.id,
       defaultName: group.recipient.name,
+      defaultUsername: group.recipient.username,
     }));
 
   return {
@@ -875,7 +831,7 @@ export function buildLeaveData(
       (entry) =>
         !entry.left && entry.id !== person.id && entry.role !== "Viewer",
     )
-    .map((entry) => ({ id: entry.id, name: entry.name }));
+    .map(({ id, name, username }) => ({ id, name, username }));
 
   const agents = preview.agents.map((item) => {
     const known = person.agents.find((agent) => agent.id === item.agent_id);
@@ -888,7 +844,6 @@ export function buildLeaveData(
     };
     return {
       agent,
-      effects: agentEffects(t, item),
       tasksCanceled: item.tasks_canceled,
       plannedTasksReturned: item.planned_tasks_returned,
       requestsWithdrawn: item.requests_withdrawn,
@@ -898,9 +853,10 @@ export function buildLeaveData(
 
   const goals = preview.goals.map((goal) => ({
     id: `goal:${goal.goal_id}`,
-    label: `${goal.key} · ${goal.title}`,
+    label: goal.title,
     defaultId: goal.recipient.id,
     defaultName: goal.recipient.name,
+    defaultUsername: goal.recipient.username,
     recipients,
   }));
 
@@ -917,6 +873,7 @@ export function buildLeaveData(
     count: group.count,
     defaultId: group.recipient.id,
     defaultName: group.recipient.name,
+    defaultUsername: group.recipient.username,
   }));
   const requestOverride =
     totalRequests > 0 || Boolean(overrideRequestRecipient)

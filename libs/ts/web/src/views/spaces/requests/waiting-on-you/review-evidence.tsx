@@ -505,7 +505,6 @@ export function ResultReview({
               {result.deliverables.map((file) => (
                 <li key={file.id} className={css.item}>
                   <span className={css.itemName}>
-                    <span className={css.key}>{file.key}</span>{" "}
                     <ReviewLink {...context} url={file.short_link}>
                       {file.name}
                     </ReviewLink>
@@ -640,9 +639,7 @@ export function ResultReview({
             <ul className={css.items} role="list">
               {task.related_tasks.map((entry) => (
                 <li key={entry.task_id} className={css.item}>
-                  <span className={css.itemName}>
-                    <span className={css.key}>{entry.key}</span> {entry.title}
-                  </span>
+                  <span className={css.itemName}>{entry.title}</span>
                   <StatusLabel
                     className={css.itemState}
                     object="review"

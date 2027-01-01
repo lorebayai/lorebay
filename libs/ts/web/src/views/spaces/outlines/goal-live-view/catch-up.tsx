@@ -71,13 +71,25 @@ function chapterFacts(
       t("web.goalOutlines.plan.title"),
       t("web.goalOutlines.catchUp.revisions", { count: facts.plan }),
     ],
-    [
-      t("web.goalOutlines.work.tasks"),
-      t("web.goalOutlines.catchUp.endedFailed", {
-        ended: facts.ended,
-        failed: facts.failed,
-      }),
-    ],
+    ...(facts.ended > 0 || facts.failed > 0
+      ? [
+          [
+            t("web.goalOutlines.work.tasks"),
+            facts.ended > 0 && facts.failed > 0
+              ? t("web.goalOutlines.catchUp.endedFailed", {
+                  ended: facts.ended,
+                  failed: facts.failed,
+                })
+              : facts.ended > 0
+                ? t("web.goalOutlines.catchUp.endedOnly", {
+                    ended: facts.ended,
+                  })
+                : t("web.goalOutlines.catchUp.failedOnly", {
+                    failed: facts.failed,
+                  }),
+          ],
+        ]
+      : []),
     [
       results,
       t("web.goalOutlines.catchUp.deliveredReturned", {

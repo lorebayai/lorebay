@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Browser, type Page } from "@playwright/test";
 
+import { checkStoryLayout } from "./layout-checks";
 import {
   computerFrame,
   listStories,
@@ -193,6 +194,11 @@ async function checkStory(
       "axe violations",
     )
     .toEqual([]);
+
+  // Last, because it opens what the checks above read closed.
+  if (theme === "light" && !direction) {
+    await checkStoryLayout(page, origin, story, overflow);
+  }
 }
 
 // A story that changes during a scan, as when a check finishes, shows axe colors mid-transition.

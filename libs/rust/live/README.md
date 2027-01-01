@@ -75,6 +75,6 @@ ordinary live-view hints while suppressing presence announcements and delivery.
 
 ## Configuration
 
-See [Database and processes](../../../docs/configuration.md#database-and-processes)
-for `live.bus` and [Live](../../../docs/configuration.md#live) for replay and
+See [Database and processes](../../../docs/reference/server-owners/configuration.md#database-and-processes)
+for `live.bus` and [Live](../../../docs/reference/server-owners/configuration.md#live) for replay and
 `live.advanced.*` keys.

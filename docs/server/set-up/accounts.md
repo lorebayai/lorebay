@@ -40,7 +40,7 @@ lorebayd hash-password < /path/to/password.txt
 Usernames must be unique and use 1 to 63 lowercase ASCII letters, digits or
 hyphens, starting and ending with a letter or digit. The server refuses one-
 and two-character names, words on the reserved list
-([reserved.rs](../libs/rust/types/src/reserved.rs)), the org's slug
+([reserved.rs](../../../libs/rust/types/src/reserved.rs)), the org's slug
 (`org.slug`, default `team`), any current or retained namespace slug, and new
 UUID-shaped usernames (an existing account with one keeps working).
 

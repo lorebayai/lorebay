@@ -131,6 +131,7 @@
     )
     > div:first-child {
     overflow: visible;
+    mask-image: none;
   }
 
   .pageCard
@@ -195,12 +196,6 @@
   min-block-size: var(--space-target-touch);
 }
 
-.requestKey {
-  color: var(--color-on-surface-muted);
-  font: var(--type-mono-md);
-  font-variant-numeric: tabular-nums;
-}
-
 .pageCard {
   min-inline-size: 0;
 }
@@ -243,6 +238,7 @@
   )
   > div:first-child {
   overflow: visible;
+  mask-image: none;
 }
 
 .page[data-phone]
