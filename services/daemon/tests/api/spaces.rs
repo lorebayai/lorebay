@@ -466,7 +466,16 @@ async fn private_space_links_answer_generic_not_found_to_outsiders() {
     let server = two_people().await;
     let (alice, bob) = (server.tokens().await, login(&server, "bob").await);
     let original = create_with_visibility(&server, &bob, "Bob only", "private").await;
-    assert_space_link(&server, &bob, &original, "bob-only").await;
+    let renamed = request(
+        &server,
+        &bob,
+        Method::PATCH,
+        &namespace_space_path("bob-only"),
+        json!({"slug":"bob-current"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_space_link(&server, &bob, &original, "bob-current").await;
     let expected = assert_problem(
         request(
             &server,
