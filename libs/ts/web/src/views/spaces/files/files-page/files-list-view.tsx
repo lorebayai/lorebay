@@ -264,6 +264,7 @@ function PhoneHitRow({
           <FileThumbnail
             preview={hit.thumbnail ?? { kind: "cover", file: hit.cover }}
             size="xs"
+            fit="wide"
           />
         </span>
         <span className={css.phoneTitle} title={hit.title}>
@@ -1019,6 +1020,7 @@ export function FilesListView(props: FilesListViewProps) {
                         item.thumbnail ?? { kind: "cover", file: item.cover }
                       }
                       size="xs"
+                      fit="wide"
                     />
                   </span>
                   <span className={css.phoneTitle} title={item.title}>

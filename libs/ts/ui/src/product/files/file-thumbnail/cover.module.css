@@ -89,7 +89,7 @@
 
 .excerpt > span {
   overflow: hidden;
-  text-align: left;
+  text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

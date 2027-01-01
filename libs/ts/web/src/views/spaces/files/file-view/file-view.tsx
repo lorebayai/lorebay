@@ -1574,7 +1574,7 @@ function FileRecordView({
                 <span>{t("web.files.fileView.compareTo")}</span>
               )}
               {version.author.agent || version.author.harness ? (
-                <Agent {...version.author} tileSize="sm" />
+                <SheetAgentMark actor={version.author} labelled />
               ) : (
                 <Face name={version.author.name} size="sm" />
               )}
@@ -2053,7 +2053,6 @@ function FileRecordView({
   }
 
   const canDownload = opening && onDownload && !comparisonDownloadsCopy;
-  const canTransfer = canDownload || (canShare && onDownload);
   const downloadButton = canDownload && (
     <Button
       size={actionSize}
@@ -2064,10 +2063,10 @@ function FileRecordView({
       {t("web.files.fileView.download")}
     </Button>
   );
-  const primary = opening && (reviewing || canTransfer) && (
+  const primary = opening && (reviewing || canDownload) && (
     <Button
-      size={actionSize}
-      variant={phone && comparing ? "ghost" : "primary"}
+      size={phone && comparing ? size : actionSize}
+      variant="primary"
       leadingIcon={reviewing || canShare ? undefined : Download}
       render={
         reviewing && reviewAddress ? (
@@ -2142,7 +2141,7 @@ function FileRecordView({
   }
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
-  const transferInMenu = phone && opening && reviewing && canTransfer;
+  const transferInMenu = phone && reviewing && canDownload;
   if (previews && opening && !comparing && !file.preview && doc) {
     const label = t("web.files.fileView.renderedPreview");
     previewActions.push({
@@ -2556,7 +2555,8 @@ function FileRecordView({
     newest.number > copy.number && (
       <div
         className={css.versionLine}
-        data-phone-inset={(phone && staged) || undefined}
+        data-staged={staged || undefined}
+        data-phone={phone || undefined}
       >
         <p role="status">
           {staged

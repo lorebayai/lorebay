@@ -249,10 +249,10 @@
     "versionTag": "v{version}"
   },
   "fileClient": {
-    "versionNotKept": "v{asked} isn't kept.",
+    "versionNotKept": "Version {asked} isn’t kept.",
     "pairNotKept": "A version in {asked} isn’t kept.",
     "backToCurrent": "Back to current version",
-    "readingCurrent": "You're reading v{current}, the current version.",
+    "readingCurrent": "You’re reading version {current}, the current version.",
     "unavailableAction": "That change isn’t available here.",
     "link": "Link",
     "notScannedReason": "{brand} doesn’t extract text from this file, so it can’t check it for secrets.",

@@ -480,7 +480,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await expect(
     reader.getByRole("heading", { name: "Weekly reports archive" }),
   ).toBeVisible();
-  await expect(reader.getByText(/reading v/u)).toHaveCount(0);
+  await expect(reader.getByText(/the current version\./u)).toHaveCount(0);
   const previews = test.needs("surface.previews");
   await reader.goto(`${address.href}?compare=2..3`);
   if (previews) {

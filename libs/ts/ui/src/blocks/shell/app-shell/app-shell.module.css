@@ -822,20 +822,22 @@ a:is(.area, .tab, .section) {
   .frame[data-scroll-phone-workspace]
     .workspace:is([data-footer], :has([data-phone-content-scroll]))
     > .content {
+    --shell-inset-bottom: calc(
+      var(--space-2xl) + env(safe-area-inset-bottom, 0px)
+    );
+
     position: relative;
     flex: 1;
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding-block-end: calc(
-      var(--space-2xl) + env(safe-area-inset-bottom, 0px)
-    );
+    padding-block-end: var(--shell-inset-bottom);
   }
 
   .frame[data-scroll-phone-workspace]
     .workspace[data-footer]
     > .content:has([data-staged-sheet]) {
-    padding-block-end: 0;
+    --shell-inset-bottom: 0px;
   }
 
   .workspaceFooter {
