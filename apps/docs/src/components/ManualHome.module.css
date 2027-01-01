@@ -1,6 +1,6 @@
 .page {
   width: 100%;
-  max-width: 55rem;
+  max-width: calc(55rem + 2 * var(--space-xl));
   margin-inline: auto;
   padding-block: var(--space-xl) var(--space-3xl);
   padding-inline: var(--space-gutter-phone);
@@ -8,11 +8,12 @@
 
 .title {
   margin: 0 0 var(--space-lg);
-  font: var(--type-display-lg);
-  letter-spacing: var(--type-display-lg-tracking);
+  font: 600 2.75rem/1.08 var(--font-fraunces);
+  letter-spacing: -0.025em;
   font-variation-settings: var(--type-display-lg-variation);
   color: var(--color-on-surface);
   overflow-wrap: break-word;
+  text-wrap: balance;
 }
 
 .searchWrap {
@@ -53,7 +54,7 @@
   padding-inline: calc(var(--space-md) + var(--space-icon-md) + var(--space-sm))
     var(--space-md);
   border: var(--space-border) solid var(--color-outline-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-surface-raised);
   color: var(--color-on-surface);
   font: var(--type-body-lg);
@@ -183,6 +184,7 @@
 
   .title {
     margin-bottom: var(--space-xl);
+    font: 600 3.375rem/1.08 var(--font-fraunces);
   }
 
   .searchWrap {
@@ -192,6 +194,12 @@
   .topicsGrid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--space-md) var(--space-lg);
+  }
+}
+
+@media (min-width: 100rem) {
+  .page {
+    max-width: calc(67.5rem + 2 * var(--space-xl));
   }
 }
 

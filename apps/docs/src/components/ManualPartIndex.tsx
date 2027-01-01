@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "@docusaurus/Link";
+import Translate from "@docusaurus/Translate";
 import { useDocsSidebar } from "@docusaurus/plugin-content-docs/client";
 import type {
   PropSidebarItem,
@@ -150,7 +151,7 @@ export default function ManualPartIndex({
               <div className={styles.stepBody}>
                 <p className={styles.stepTitle}>{firstStep.label}</p>
                 <Link to={firstStep.href} className={styles.startButton}>
-                  Start here
+                  <Translate id="manual.part.startHere">Start here</Translate>
                 </Link>
               </div>
             </li>
@@ -176,7 +177,7 @@ export default function ManualPartIndex({
             aria-labelledby="good-to-know"
           >
             <h2 id="good-to-know" className={styles.goodToKnowHeading}>
-              Good to know
+              <Translate id="manual.part.goodToKnow">Good to know</Translate>
             </h2>
             <ul className={styles.goodToKnowList}>
               {goodToKnow.map((link) => (
@@ -204,7 +205,7 @@ export default function ManualPartIndex({
       <h1 className={styles.title}>{heading}</h1>
 
       <div className={styles.desktopGroups}>
-        {allGroups.map((group) => (
+        {allGroups.map((group, groupIdx) => (
           <section key={group.key} className={styles.groupRow}>
             <h2 className={styles.groupLabel}>{group.label}</h2>
             <ul className={styles.groupLinks}>
@@ -214,11 +215,22 @@ export default function ManualPartIndex({
                   link.docId === config.startHereId;
                 return (
                   <li key={link.key} className={styles.groupLinkItem}>
-                    <Link to={link.href} className={styles.plainLink}>
+                    <Link
+                      to={link.href}
+                      className={
+                        groupIdx === 0
+                          ? `${styles.plainLink ?? ""} ${styles.plainLinkFirst ?? ""}`
+                          : styles.plainLink
+                      }
+                    >
                       {link.label}
                     </Link>
                     {isStartHere && (
-                      <span className={styles.startHereNote}>Start here</span>
+                      <span className={styles.startHereNote}>
+                        <Translate id="manual.part.startHere">
+                          Start here
+                        </Translate>
+                      </span>
                     )}
                   </li>
                 );
@@ -231,7 +243,7 @@ export default function ManualPartIndex({
       {firstKey !== undefined && (
         <div className={styles.mobileGroups}>
           <Accordion defaultValue={[firstKey]}>
-            {allGroups.map((group) => (
+            {allGroups.map((group, groupIdx) => (
               <AccordionItem key={group.key} value={group.key}>
                 <AccordionHeader
                   render={<h2 />}
@@ -249,12 +261,21 @@ export default function ManualPartIndex({
                         link.docId === config.startHereId;
                       return (
                         <li key={link.key} className={styles.mobileLinkItem}>
-                          <Link to={link.href} className={styles.plainLink}>
+                          <Link
+                            to={link.href}
+                            className={
+                              groupIdx === 0
+                                ? `${styles.plainLink ?? ""} ${styles.plainLinkFirst ?? ""}`
+                                : styles.plainLink
+                            }
+                          >
                             {link.label}
                           </Link>
                           {isStartHere && (
                             <span className={styles.startHereNote}>
-                              Start here
+                              <Translate id="manual.part.startHere">
+                                Start here
+                              </Translate>
                             </span>
                           )}
                         </li>

@@ -43,6 +43,10 @@ export default function NavbarMobileSidebarHeader(): ReactNode {
           className="clean-btn manual-nav-icon"
           onClick={() => {
             mobileSidebar.toggle();
+            const toggle = document.querySelector<HTMLButtonElement>(
+              "[data-mobile-menu-toggle]",
+            );
+            toggle?.focus();
           }}
           aria-label={closeLabel}
         >

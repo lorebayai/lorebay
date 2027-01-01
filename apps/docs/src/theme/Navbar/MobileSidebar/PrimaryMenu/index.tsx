@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "@docusaurus/Link";
+import Translate, { translate } from "@docusaurus/Translate";
 import { useThemeConfig } from "@docusaurus/theme-common";
 import { useNavbarMobileSidebar } from "@docusaurus/theme-common/internal";
 import type { NavbarItem as NavbarItemConfig } from "@docusaurus/theme-common";
@@ -39,10 +40,16 @@ const PART_PATHS: Record<string, string> = {
 export default function NavbarMobilePrimaryMenu(): ReactNode {
   const mobileSidebar = useNavbarMobileSidebar();
   const items = readDocSidebarItems(useThemeConfig().navbar.items);
+  const navLabel = translate({
+    id: "manual.drawer.partsAriaLabel",
+    message: "Manual parts",
+  });
 
   return (
-    <nav className="manual-parts-menu" aria-label="Manual parts">
-      <h2 className="manual-parts-heading">Manual</h2>
+    <nav className="manual-parts-menu" aria-label={navLabel}>
+      <h2 className="manual-parts-heading">
+        <Translate id="manual.drawer.partsHeading">Manual</Translate>
+      </h2>
       <ul className="manual-parts-list">
         {items.map((item) => {
           const href = PART_PATHS[item.sidebarId] ?? `/${item.sidebarId}`;

@@ -45,12 +45,12 @@
 
 .desktopSearch :global(.navbar__search-input) {
   width: 12.5rem;
-  height: var(--space-control-md);
+  height: var(--space-control-lg);
   padding-block: 0;
   padding-inline: calc(var(--space-sm) + var(--space-icon-sm) + var(--space-xs))
     var(--space-sm);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--color-surface-sunken);
   color: var(--color-on-surface);
   font: var(--type-body-md);

@@ -72,17 +72,30 @@ export default function NavbarContent(): ReactNode {
   const [leftItems] = splitNavbarItems(items);
   const desktopSearchRef = useRef<HTMLDivElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
+  const mobileSearchBtnRef = useRef<HTMLButtonElement>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
-  const setCompactPlaceholder = useCallback((root: HTMLElement | null) => {
-    const input = root?.querySelector<HTMLInputElement>(
-      "input.navbar__search-input",
-    );
-    if (input) {
-      input.placeholder = "Search";
-      input.setAttribute("aria-label", "Search the manual");
-    }
-  }, []);
+  const searchLabel = translate({
+    id: "theme.SearchBar.label",
+    message: "Search the manual",
+  });
+  const compactPlaceholder = translate({
+    id: "manual.search.compactPlaceholder",
+    message: "Search",
+  });
+
+  const setCompactPlaceholder = useCallback(
+    (root: HTMLElement | null) => {
+      const input = root?.querySelector<HTMLInputElement>(
+        "input.navbar__search-input",
+      );
+      if (input) {
+        input.placeholder = compactPlaceholder;
+        input.setAttribute("aria-label", searchLabel);
+      }
+    },
+    [compactPlaceholder, searchLabel],
+  );
 
   useEffect(() => {
     if (!isHome) {
@@ -95,6 +108,12 @@ export default function NavbarContent(): ReactNode {
   }, [pathname]);
 
   useEffect(() => {
+    if (mobileSidebar.shown) {
+      setMobileSearchOpen(false);
+    }
+  }, [mobileSidebar.shown]);
+
+  useEffect(() => {
     if (!mobileSearchOpen) return;
     setCompactPlaceholder(mobileSearchRef.current);
     const input = mobileSearchRef.current?.querySelector<HTMLInputElement>(
@@ -105,11 +124,25 @@ export default function NavbarContent(): ReactNode {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMobileSearchOpen(false);
+        mobileSearchBtnRef.current?.focus();
       }
     };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (
+        mobileSearchRef.current?.contains(target) ||
+        mobileSearchBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMobileSearchOpen(false);
+    };
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
     };
   }, [mobileSearchOpen, setCompactPlaceholder]);
 
@@ -131,11 +164,6 @@ export default function NavbarContent(): ReactNode {
     }
     setMobileSearchOpen((open) => !open);
   };
-
-  const searchLabel = translate({
-    id: "theme.SearchBar.label",
-    message: "Search the manual",
-  });
 
   return (
     <>
@@ -163,6 +191,7 @@ export default function NavbarContent(): ReactNode {
           <NavbarColorModeToggle />
 
           <button
+            ref={mobileSearchBtnRef}
             type="button"
             className={`clean-btn manual-nav-icon manual-mobile-search-btn ${styles.mobileSearchBtn ?? ""}`}
             onClick={handleMobileSearchPress}

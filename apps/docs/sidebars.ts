@@ -23,7 +23,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Your first hour",
-      collapsed: true,
+      collapsed: false,
       customProps: { id: "first-hour" },
       items: [
         {
@@ -54,7 +54,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Do the work",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",
@@ -86,7 +86,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Pick your tool",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",
@@ -106,7 +106,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Set it up",
-      collapsed: true,
+      collapsed: false,
       items: [
         { type: "doc", id: "server/set-up/install", label: "Install" },
         {
@@ -176,7 +176,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "For scripts",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",

@@ -471,9 +471,9 @@ body {
 
 .manual-parts-heading {
   margin: 0 0 var(--space-md);
-  font: var(--type-headline-lg);
-  letter-spacing: var(--type-headline-lg-tracking);
-  font-variation-settings: var(--type-headline-lg-variation);
+  font: var(--type-display-lg);
+  letter-spacing: var(--type-display-lg-tracking);
+  font-variation-settings: var(--type-display-lg-variation);
   color: var(--color-on-surface);
 }
 
@@ -521,6 +521,10 @@ html.docs-doc-id-index .container {
   padding-inline: 0;
 }
 
+html.docs-doc-id-index main {
+  max-width: 100%;
+}
+
 html.docs-doc-id-index .main-wrapper {
   background: var(--color-surface);
 }
@@ -528,9 +532,15 @@ html.docs-doc-id-index .main-wrapper {
 @media (prefers-reduced-motion: reduce) {
   .navbar__item.navbar__link,
   .manual-nav-icon,
+  .manual-drawer-back,
   .menu__link,
   .navbar-sidebar,
   .navbar-sidebar__items {
     transition: none !important;
+  }
+
+  :where(.manual-nav-icon):active,
+  .manual-drawer-back:active {
+    transform: none;
   }
 }

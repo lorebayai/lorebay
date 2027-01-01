@@ -2,6 +2,12 @@ import type { ReactNode } from "react";
 import { useDoc } from "@docusaurus/plugin-content-docs/client";
 import OriginalDocItemLayout from "@theme-original/DocItem/Layout";
 import type { Props } from "@theme/DocItem/Layout";
+import DocItemPaginator from "@theme/DocItem/Paginator";
+import DocVersionBanner from "@theme/DocVersionBanner";
+import DocVersionBadge from "@theme/DocVersionBadge";
+import DocItemFooter from "@theme/DocItem/Footer";
+import DocItemContent from "@theme/DocItem/Content";
+import ContentVisibility from "@theme/ContentVisibility";
 import ManualHome from "../../../components/ManualHome";
 import ManualPartIndex from "../../../components/ManualPartIndex";
 import { PART_INDEX_DOC_IDS } from "../../../manual-data";
@@ -31,5 +37,22 @@ export default function DocItemLayout(props: Props): ReactNode {
     );
   }
 
-  return <OriginalDocItemLayout {...props} />;
+  if (docId.startsWith("reference/")) {
+    return <OriginalDocItemLayout {...props} />;
+  }
+
+  return (
+    <div className="row">
+      <div className="col">
+        <ContentVisibility metadata={metadata} />
+        <DocVersionBanner />
+        <article>
+          <DocVersionBadge />
+          <DocItemContent>{props.children}</DocItemContent>
+          <DocItemFooter />
+        </article>
+        <DocItemPaginator />
+      </div>
+    </div>
+  );
 }

@@ -79,11 +79,7 @@ function DocSidebarMobileSecondaryMenu({
       {partLink && (
         <Link
           to={partLink.href}
-          className={
-            isSamePath(partLink.href, path)
-              ? `${styles.partTitle ?? ""} ${styles.partTitleActive ?? ""}`
-              : styles.partTitle
-          }
+          className={styles.partTitle}
           aria-current={isSamePath(partLink.href, path) ? "page" : undefined}
           onClick={() => {
             mobileSidebar.toggle();
