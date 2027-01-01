@@ -2115,3 +2115,96 @@ async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn ask_approval_attaches_accessible_file_version() {
+    crate::helpers::with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let bob = person(fixture, "bob").await.unwrap();
+        member(fixture, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let task = fixture.task("Publish release notes").await;
+        let file = crate::agent_file_stores::uploaded_as(
+            store,
+            (&fixture.agent, SPACE),
+            &task,
+            "release-notes.md",
+            b"# Release notes\nReady to publish.\n",
+        )
+        .await;
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": bob.person_id,
+            "action": "Publish release notes page",
+            "values": [{"name": "Address", "value": "example.org/release"}],
+            "file": {"id": file.file_id}
+        }))
+        .unwrap();
+        let asked = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap();
+        let words = match asked.request.details.words.as_ref().unwrap() {
+            lorebay_core::RequestWords::Approval(words) => words,
+            other => panic!("expected approval words, got {other:?}"),
+        };
+        let attached = words.file.as_ref().expect("approval should include file");
+        assert_eq!(attached.id, file.file_id);
+        assert_eq!(attached.version_number, 1);
+        assert_eq!(attached.name, "release-notes.md");
+        assert_eq!(attached.file_kind.as_deref(), Some("markdown"));
+
+        // Non-party resolution words stay visible when `details` holds a file ref.
+        fixture
+            .state
+            .run_write(async |write| {
+                approve_request(
+                    write,
+                    &browser(&bob),
+                    SPACE,
+                    &asked.request.details.id,
+                    RequestApproval::default(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let carol = person(fixture, "carol").await.unwrap();
+        member(fixture, "carol", SpaceRole::Viewer).await.unwrap();
+        let seen = read_person_request(&fixture.state, &carol, SPACE, &asked.request.details.id)
+            .await
+            .unwrap();
+        let res = seen
+            .details
+            .resolution
+            .as_ref()
+            .expect("non-party should read approval resolution");
+        assert!(res.by.is_some());
+        assert!(!res.outcome.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ask_approval_rejects_file_from_other_org() {
+    crate::helpers::with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let missing_id = Uuid::from_u128(1).to_string();
+        let input: AskApproval = serde_json::from_value(json!({
+            "to": fixture.person.person_id,
+            "action": "Publish unknown file",
+            "file": {"id": missing_id}
+        }))
+        .unwrap();
+        let err = fixture
+            .state
+            .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, PersonRequestError::NotFound));
+    })
+    .await;
+}

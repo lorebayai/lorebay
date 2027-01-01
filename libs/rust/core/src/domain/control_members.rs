@@ -173,6 +173,7 @@ pub(super) fn pending_leave_words(
         action,
         values,
         meanwhile: row.meanwhile.clone(),
+        file: None,
         leave_handoffs: leave_handoffs(row),
         server_worded: true,
         server_acted: true,

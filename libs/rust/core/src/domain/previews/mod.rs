@@ -4,7 +4,7 @@ pub(in crate::domain) use consumer::pending_job;
 pub use consumer::previews_consumer;
 pub use dispatch::PreviewDispatchJob;
 pub use image_process::run_image_child;
-pub(in crate::domain) use kinds::rendition_name;
+pub(in crate::domain) use kinds::{file_kind, rendition_name};
 pub use lorebay_renderer::{
     ArchiveListing, Block, BlockKind, Cut, CutUnit, EntryKind, LinesText, ListedEntry, Mark,
     MarkdownText, PreviewText, Span, TableSheet, TableText, Token,
