@@ -227,8 +227,12 @@ impl From<AuthProblem> for ExtractOutcome {
 
 impl From<TenantError> for ExtractOutcome {
     fn from(error: TenantError) -> Self {
+        let outcome = match &error {
+            TenantError::Caller(caller_error) => caller_error_outcome(caller_error),
+            _ => None,
+        };
         Self {
-            outcome: None,
+            outcome,
             problem: error.into(),
         }
     }
@@ -371,16 +375,7 @@ fn invalid_credentials_outcome() -> ExtractOutcome {
 
 fn verification_problem(error: Error) -> ExtractOutcome {
     match error.downcast::<TenantError>() {
-        Ok(error) => {
-            let outcome = match &error {
-                TenantError::Caller(caller_error) => caller_error_outcome(caller_error),
-                _ => None,
-            };
-            ExtractOutcome {
-                outcome,
-                problem: error.into(),
-            }
-        }
+        Ok(error) => error.into(),
         Err(error) => match error.downcast::<CallerError>() {
             Ok(error) => error.into(),
             Err(error) => AuthProblem::from(internal_problem(
