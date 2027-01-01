@@ -25,10 +25,17 @@ import { DialogHeader } from "./dialog-header";
 import styles from "./dialog.module.css";
 
 export function PointerSheet({
+  open: controlledOpen,
+  onOpenChangeComplete,
   onClose,
   ...props
-}: PointerSheetSurfaceProps & { onClose?: () => void }) {
-  const [open, setOpen] = useState(true);
+}: PointerSheetSurfaceProps & {
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
+  onClose?: () => void;
+}) {
+  const [localOpen, setLocalOpen] = useState(true);
+  const open = controlledOpen ?? localOpen;
   return (
     <Drawer
       open={open}
@@ -37,11 +44,18 @@ export function PointerSheet({
       dismissible={Boolean(onClose)}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen || !onClose) return;
-        if (details.reason === "swipe" || !prefersReducedMotion()) onClose();
-        else setOpen(false);
+        if (
+          controlledOpen !== undefined ||
+          details.reason === "swipe" ||
+          !prefersReducedMotion()
+        )
+          onClose();
+        else setLocalOpen(false);
       }}
       onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen && !open) onClose?.();
+        if (controlledOpen === undefined && !nextOpen && !localOpen)
+          onClose?.();
+        onOpenChangeComplete?.(nextOpen);
       }}
     >
       <PointerSheetSurface {...props} initialFocus="content" />
@@ -117,6 +131,8 @@ export function PointerSheetClose({
 }
 
 export function FormSheet({
+  open,
+  onOpenChangeComplete,
   title,
   description,
   className,
@@ -127,6 +143,8 @@ export function FormSheet({
   children,
   onClose,
 }: {
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
   title: string;
   description?: ReactNode;
   className?: string;
@@ -139,6 +157,8 @@ export function FormSheet({
 }) {
   return (
     <PointerSheet
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
       className={className}
       data-scroll-body=""
       style={style}

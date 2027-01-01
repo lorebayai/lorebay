@@ -5,12 +5,20 @@ The Editor screen's text wireframes, one state per heading. [Knowledge screens](
 ## Editor
 
 Contributors can change the title, summary, folder, kind and Markdown body.
-The title is editable in the colored cover. In one sentence sits directly
-below it, followed by Folder, a row of formatting tools, and a Markdown
-field that grows with the text. The cover's options hold Kind, Preview,
-and the available attachment and review date actions.
-Send for approval opens the difference and Preview as approved before
-sending the proposal.
+The title is editable in the colored cover, alongside `Draft saved` when the
+current draft (existing or new entry) is kept in this browser, `⋯`, `✕` and
+the action button. Search and New entry stay visible while editing. A new entry
+shows a compact `Folder` selector first (`In <folder>` or `Choose a folder`),
+then `In one sentence` (`What it answers`), then a row of working formatting
+tools above a Markdown field (`Write here`) that grows with the text. Similar
+entries appear right under the title as a closed count (`N entries are close to
+this`). An existing entry keeps `Folder` and `Delete draft` inside `⋯`.
+Closing a saved draft with `✕` keeps it in this browser for the current person
+(existing entries show `Your draft` with `Go on`; new entries resume when
+opened again). Send for approval, Publish (`Publish?`), Restore (`Restore this
+version?`), `Review my edits` and unresolved conflicts open in the shared 460px
+question modal on a computer and bottom sheet on a phone, with 24px (20px on
+phone) edges and no close button.
 
 Stories in Storybook
 
@@ -23,18 +31,12 @@ Stories in Storybook
 The editor shows placement and Rules limit as the lead edits. The lead can
 review and publish their changes. Unsaved changes stay when the entry moves.
 
-A conflict lists each changed part, path, title, summary and kind, before and
-after, with the body's difference, and offers a choice of draft. Use latest
-version takes every part; Keep my draft keeps what the person changed. A
-Contributor's editor does the same.
-
-Before the choice, the conflict says what Keep my draft does with the newer
-changes. It names any parts both writers changed, says the draft replaces
-those parts in full, and shows their difference from the version in force.
-When the parts differ, it reads "Keeping your draft keeps Dana Brooks’s changes too."
-When the server can merge the edits, the editor shows the merged draft, the
-difference from the version in force, and Undo. The writer publishes the draft
-after reviewing it.
+An unresolved conflict opens the shared question sheet naming the other writer
+when known ("Dana changed this too"), stating what using the writer's draft
+replaces, showing the relevant difference once, and offering "See Dana’s text"
+and "Use mine" as equal buttons. When the server can merge independent edits,
+the editor shows the merged draft, the difference from the version in force,
+and Undo so the writer can review and publish it.
 
 If the entry was removed while open in the editor, sending says who removed it
 and when (where known), keeps everything typed, disables Publish or Ask for
@@ -61,12 +63,14 @@ Stories in Storybook
 ## Editor on a phone
 
 The editor fills the screen with Close and the editable title in the
-colored cover. In one sentence comes first. For a new entry, Folder shows
-its folder or "Choose a folder". For an existing entry, Folder sits in
-the cover's options along with formatting tools and Preview. Publish or
-Send for approval sits at the foot. Contributor, rule, and
-restriction notes sit in the scrolling body above it. Confirmations open
-over the editor.
+colored cover. For a new entry, a compact `Folder` selector (`In <folder>` or
+"Choose a folder") comes first, followed by `In one sentence` (`What it
+answers`) and `Write here`. For an existing entry, `Folder` sits in the cover's
+options along with formatting tools and Preview. A waiting change keeps its
+actor line and white `Review` button above the summary. Publish or Send for
+approval sits at the foot. Contributor, rule, and restriction notes sit in the
+scrolling body above it. Confirmations and unresolved conflicts open as bottom
+sheets over the editor.
 
 Choosing New folder in an existing entry's options closes the sheet and
 focuses New folder name in the form.

@@ -832,7 +832,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
       data-phone-header={phone && !isSpaceEmpty ? "" : undefined}
       data-detail={showPhoneDetail || undefined}
     >
-      {!phone && (
+      {!phone && !isSpaceEmpty && (
         <header className={css.pageHeader}>
           <h1>{t("web.library.header.title")}</h1>
         </header>

@@ -9,8 +9,12 @@
 }
 
 .page:not([data-phone]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
   padding-inline: var(--space-xs);
-  padding-block-end: var(--space-lg);
+  padding-block-end: 0;
 }
 
 .header {
@@ -71,12 +75,13 @@
 
 .trail {
   display: flex;
+  flex: 1 1 auto;
   min-block-size: 480px;
   overflow: clip;
 }
 
 .trail:has([data-workflow="history"]:not([data-phone])) {
-  max-block-size: calc(100dvh - 184px);
+  min-block-size: 0;
 }
 
 @container knowledge-page (width < 720px) {
@@ -139,6 +144,11 @@
 
 .results {
   padding: var(--space-xs);
+}
+
+.page:not([data-phone]) > .results {
+  flex: 1 1 auto;
+  min-block-size: 480px;
 }
 
 .page:has(> .results[data-empty]),
@@ -409,6 +419,15 @@
 
 .page[data-space-page][data-phone-header] {
   padding-block-start: 0;
+}
+
+.page:has(> [data-review-view][data-bare]),
+.page[data-space-page][data-phone]:has(> [data-review-view][data-bare]) {
+  padding-block-start: 0;
+}
+
+.page:has(> [data-review-view][data-bare]) .header {
+  display: none;
 }
 
 .page[data-phone] .header {

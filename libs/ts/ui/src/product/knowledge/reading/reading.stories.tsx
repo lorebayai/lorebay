@@ -250,3 +250,12 @@ export const LongContentsPhone: Story = {
   globals: narrowViewport,
   decorators: [narrowFrame],
 };
+
+export const DraftOfMine: Story = {
+  ...Reference,
+  args: {
+    ...args,
+    onResumeDraft: () => undefined,
+    usedByTasks: 14,
+  },
+};

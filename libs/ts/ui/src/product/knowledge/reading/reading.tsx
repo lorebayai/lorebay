@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,13 +24,16 @@ import {
 } from "../../../patterns/markdown-view";
 import { PhoneSheetAction } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
+import { FormSheet } from "../../../primitives/dialog/form-sheet";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Menu,
   MenuContent,
   MenuItem,
+  MenuSeparator,
   MenuTrigger,
 } from "../../../primitives/menu";
+import { Notice } from "../../../primitives/notice";
 import { cx } from "../../../styles/cx";
 import { Agent, Face, Group, Row } from "../../spaces/space-list/rows";
 import {
@@ -98,22 +102,55 @@ export function EntryMenu({
       id === "/erase" ? 2 : id === "/remove" ? 1 : 0;
     return rank(a.id) - rank(b.id);
   });
+  const primary = ["/edit", "/search", "/copy-link"];
+  const reading = [
+    "/phone-links",
+    "/history",
+    "/phone-details",
+    "/entry-reads",
+    "/phone-used-by",
+    "/mark-up-to-date",
+    "/review-date",
+  ];
+  const destructive = ["/remove", "/erase"];
+  const ordered = (ids: string[]) =>
+    ids.flatMap((id) => entryActions.filter((action) => action.id === id));
+  const groups = phone
+    ? [
+        [
+          ...ordered(primary),
+          ...entryActions.filter(
+            ({ id }) =>
+              !primary.includes(id) &&
+              !reading.includes(id) &&
+              !destructive.includes(id),
+          ),
+        ],
+        ordered(reading),
+        ordered(destructive),
+      ].filter((group) => group.length)
+    : [entryActions];
 
   if (phone && pin) {
     return (
       <PinMoreSheet
         {...pin}
         trigger={trigger}
-        actions={entryActions.map(({ id, label, disabled }) => (
-          <PhoneSheetAction
-            key={id}
-            disabled={disabled}
-            onClick={() => {
-              onAction(id);
-            }}
-          >
-            {label}
-          </PhoneSheetAction>
+        actions={groups.map((group, index) => (
+          <Fragment key={group[0]?.id}>
+            {index > 0 && <hr />}
+            {group.map(({ id, label, disabled }) => (
+              <PhoneSheetAction
+                key={id}
+                disabled={disabled}
+                onClick={() => {
+                  onAction(id);
+                }}
+              >
+                {label}
+              </PhoneSheetAction>
+            ))}
+          </Fragment>
         ))}
       />
     );
@@ -123,17 +160,22 @@ export function EntryMenu({
     <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger render={trigger} />
       <MenuContent>
-        {entryActions.map(({ id, label, disabled }) => (
-          <MenuItem
-            key={id}
-            value={id}
-            disabled={disabled}
-            onSelect={() => {
-              onAction(id);
-            }}
-          >
-            {label}
-          </MenuItem>
+        {groups.map((group, index) => (
+          <Fragment key={group[0]?.id}>
+            {index > 0 && <MenuSeparator />}
+            {group.map(({ id, label, disabled }) => (
+              <MenuItem
+                key={id}
+                value={id}
+                disabled={disabled}
+                onSelect={() => {
+                  onAction(id);
+                }}
+              >
+                {label}
+              </MenuItem>
+            ))}
+          </Fragment>
         ))}
       </MenuContent>
     </Menu>
@@ -207,6 +249,15 @@ export interface ReadingProps {
     href: string;
     variant?: "primary" | "quiet";
   };
+  /** When set, shows the local draft band above the byline to resume editing. */
+  onResumeDraft?: () => void;
+  /** Read-only count of tasks that read this entry. */
+  usedByTasks?: number;
+  /** Shown beside attachments when opening an attachment fails (for example offline). */
+  attachmentError?: string;
+  /** On phone, opens a secondary section in a bottom sheet instead of rendering rows inline. */
+  phoneSection?: "links" | "details";
+  onClosePhoneSection?: () => void;
   fix?: {
     text: string;
     action?: string;
@@ -322,6 +373,11 @@ export function Reading({
   changeWaitingText,
   changeWaitingActor,
   changeLink,
+  onResumeDraft,
+  usedByTasks,
+  attachmentError,
+  phoneSection,
+  onClosePhoneSection,
   fix,
   menu,
   detailRows,
@@ -412,6 +468,97 @@ export function Reading({
       ? [{ label: fix.action, onClick: fix.onFix, variant: "secondary" }]
       : []);
 
+  const linksSectionContent = (
+    <section aria-label={t("ui.knowledge.reading.connectedEntries")}>
+      {!!backlinks.length && (
+        <RelatedEntries
+          label={t("ui.knowledge.reading.linkedFrom")}
+          links={backlinks}
+          showCount={showLinkGroupCounts}
+          flat={wide}
+          entries={entries}
+          onEntry={(entryId) => {
+            onClosePhoneSection?.();
+            onEntry(entryId);
+          }}
+        />
+      )}
+      {!!outgoing.length && (
+        <RelatedEntries
+          label={t("ui.knowledge.reading.linksTo")}
+          links={outgoing}
+          showCount={showLinkGroupCounts}
+          flat={wide}
+          entries={entries}
+          onEntry={(entryId) => {
+            onClosePhoneSection?.();
+            onEntry(entryId);
+          }}
+        />
+      )}
+    </section>
+  );
+  const hasDetailsSection = Boolean(
+    summary ||
+    detailRows?.length ||
+    detailsNote ||
+    byline.provenance.length > 0 ||
+    byline.activity ||
+    details,
+  );
+  const usedByElement =
+    usedByTasks !== undefined && usedByTasks > 0 ? (
+      <div className={styles.usedBy} data-wide={wide || undefined}>
+        <span>{t("ui.knowledge.reading.usedBy")}</span>
+        <span>
+          {t("ui.knowledge.reading.usedByTasks", {
+            count: usedByTasks,
+            formatted: formats.number(usedByTasks),
+          })}
+        </span>
+      </div>
+    ) : undefined;
+  const detailsSectionContent = (
+    <div className={styles.detailsBody}>
+      {phone && usedByElement}
+      {summary && (
+        <p className={styles.lede} dir="auto">
+          {summary}
+        </p>
+      )}
+      {detailRows && detailRows.length > 0 && (
+        <dl className={styles.detailRows}>
+          {detailRows.map((row) => (
+            <div key={row.label} className={styles.detailRow}>
+              <dt>{row.label}</dt>
+              <dd>
+                <span>{row.value}</span>
+                {row.action && (
+                  <Button
+                    variant="ghost"
+                    size={phone ? "touch" : "sm"}
+                    disabled={row.action.disabled}
+                    onClick={row.action.onClick}
+                  >
+                    {row.action.label}
+                  </Button>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {detailsNote && <p className={styles.note}>{detailsNote}</p>}
+      {byline.provenance.length > 0 && (
+        <ProvenanceDetails rows={byline.provenance} phone={phone} />
+      )}
+      {byline.activity && (
+        <ReadCount activity={byline.activity} phone={phone} chart={false} />
+      )}
+      {details}
+    </div>
+  );
+
   return (
     <div
       ref={readingRef}
@@ -471,10 +618,19 @@ export function Reading({
                   </Button>
                 ))}
             </div>
-            <p className={styles.note}>
-              {t("ui.knowledge.reading.agentsReadThisVersion")}
-            </p>
           </>
+        )}
+        {onResumeDraft && (
+          <div className={styles.draftBand}>
+            <p>{t("ui.knowledge.reading.yourDraft")}</p>
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "md"}
+              onClick={onResumeDraft}
+            >
+              {t("ui.knowledge.reading.goOn")}
+            </Button>
+          </div>
         )}
         <Byline
           {...byline}
@@ -507,124 +663,99 @@ export function Reading({
       <div className={styles.article} onClick={followAddress}>
         {text}
         {!hasLinks && trailingMenu}
+        {attachmentError && (
+          <Notice tone="warning" role="status">
+            {attachmentError}
+          </Notice>
+        )}
         {!!attachments?.length && (
           <EntryAttachments attachments={attachments} />
         )}
       </div>
-      <aside className={styles.sideSections}>
-        <Contents
-          entryId={id}
-          body={bodyRef}
-          markdown={body}
-          phone={phone}
-          wide={wide}
-        />
-        <div className={styles.endSections}>
-          {hasLinks && (
-            <div className={trailingMenu ? styles.withEntryTools : undefined}>
-              <ReadingFold title={linksTitle} alwaysOpen={wide}>
-                <section
-                  aria-label={t("ui.knowledge.reading.connectedEntries")}
-                >
-                  {!!backlinks.length && (
-                    <RelatedEntries
-                      label={t("ui.knowledge.reading.linkedFrom")}
-                      links={backlinks}
-                      showCount={showLinkGroupCounts}
-                      flat={wide}
-                      entries={entries}
-                      onEntry={onEntry}
-                    />
-                  )}
-                  {!!outgoing.length && (
-                    <RelatedEntries
-                      label={t("ui.knowledge.reading.linksTo")}
-                      links={outgoing}
-                      showCount={showLinkGroupCounts}
-                      flat={wide}
-                      entries={entries}
-                      onEntry={onEntry}
-                    />
-                  )}
-                </section>
-              </ReadingFold>
-              {trailingMenu}
-            </div>
-          )}
-          {!hasLinks && brokenCount > 0 && (
-            <p className={styles.note}>{linksTitle}</p>
-          )}
-          {onVersions && (
-            <Button
-              variant="ghost"
-              className={styles.versions}
-              onClick={onVersions}
-            >
-              <span className={styles.versionsContent}>
-                {versionCount === undefined
-                  ? t("ui.knowledge.reading.versions")
-                  : t("ui.knowledge.reading.versionsCount", {
-                      count: formats.number(versionCount),
-                    })}
-                <Icon icon={ChevronRight} size="sm" />
-              </span>
-            </Button>
-          )}
-          {(summary ||
-            Boolean(detailRows?.length) ||
-            Boolean(detailsNote) ||
-            byline.provenance.length > 0 ||
-            byline.activity ||
-            details) && (
-            <ReadingFold
-              title={t("ui.knowledge.reading.details")}
-              open={byline.defaultProvenanceOpen || undefined}
-            >
-              <div className={styles.detailsBody}>
-                {summary && (
-                  <p className={styles.lede} dir="auto">
-                    {summary}
-                  </p>
-                )}
-                {detailRows && detailRows.length > 0 && (
-                  <dl className={styles.detailRows}>
-                    {detailRows.map((row) => (
-                      <div key={row.label} className={styles.detailRow}>
-                        <dt>{row.label}</dt>
-                        <dd>
-                          <span>{row.value}</span>
-                          {row.action && (
-                            <Button
-                              variant="ghost"
-                              size={phone ? "touch" : "sm"}
-                              disabled={row.action.disabled}
-                              onClick={row.action.onClick}
-                            >
-                              {row.action.label}
-                            </Button>
-                          )}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {detailsNote && <p className={styles.note}>{detailsNote}</p>}
-                {byline.provenance.length > 0 && (
-                  <ProvenanceDetails rows={byline.provenance} phone={phone} />
-                )}
-                {byline.activity && (
-                  <ReadCount
-                    activity={byline.activity}
-                    phone={phone}
-                    chart={false}
-                  />
-                )}
-                {details}
+      {!phone ? (
+        <aside className={styles.sideSections}>
+          <Contents
+            entryId={id}
+            body={bodyRef}
+            markdown={body}
+            phone={phone}
+            wide={wide}
+          />
+          <div className={styles.endSections}>
+            {hasLinks && (
+              <div className={trailingMenu ? styles.withEntryTools : undefined}>
+                <ReadingFold title={linksTitle} alwaysOpen={wide}>
+                  {linksSectionContent}
+                </ReadingFold>
+                {trailingMenu}
               </div>
-            </ReadingFold>
+            )}
+            {!hasLinks && brokenCount > 0 && (
+              <p className={styles.note}>{linksTitle}</p>
+            )}
+            {usedByElement}
+            {onVersions && (
+              <Button
+                variant="ghost"
+                className={styles.versions}
+                onClick={onVersions}
+              >
+                <span className={styles.versionsContent}>
+                  {wide && versionCount !== undefined ? (
+                    <>
+                      <span>{t("ui.knowledge.reading.versions")}</span>
+                      <span className={styles.versionsCount}>
+                        {formats.number(versionCount)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {versionCount === undefined
+                        ? t("ui.knowledge.reading.versions")
+                        : t("ui.knowledge.reading.versionsCount", {
+                            count: formats.number(versionCount),
+                          })}
+                      <Icon icon={ChevronRight} size="sm" />
+                    </>
+                  )}
+                </span>
+              </Button>
+            )}
+            {hasDetailsSection && (
+              <ReadingFold
+                title={t("ui.knowledge.reading.details")}
+                open={byline.defaultProvenanceOpen || undefined}
+              >
+                {detailsSectionContent}
+              </ReadingFold>
+            )}
+          </div>
+        </aside>
+      ) : (
+        <>
+          <Contents
+            entryId={id}
+            body={bodyRef}
+            markdown={body}
+            phone={phone}
+            wide={wide}
+          />
+          {phoneSection && onClosePhoneSection && (
+            <FormSheet
+              title={
+                phoneSection === "links"
+                  ? linksTitle
+                  : t("ui.knowledge.reading.details")
+              }
+              onClose={onClosePhoneSection}
+            >
+              {phoneSection === "links"
+                ? linksSectionContent
+                : detailsSectionContent}
+            </FormSheet>
           )}
-        </div>
-      </aside>
+        </>
+      )}
     </div>
   );
 }
