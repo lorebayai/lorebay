@@ -1,4 +1,7 @@
 {
+  "questionSheet": {
+    "asks": "<agent>{name}</agent> asks"
+  },
   "passwordStep": {
     "label": "Your password",
     "forgot": "Forgot it?",

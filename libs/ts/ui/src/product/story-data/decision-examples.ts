@@ -2,7 +2,7 @@ import type {
   FilePreviewContent,
   FilePreviewProps,
 } from "../files/file-preview";
-import { person, world } from "./world";
+import { agent, person, space, world } from "./world";
 
 const goal = world.requests.find(({ id }) => id === "r4");
 const payment = world.requests.find(({ id }) => id === "r1");
@@ -32,10 +32,14 @@ const dollars = new Intl.NumberFormat("en-US", {
   currency: "USD",
 });
 
+function asker(name: string, place?: string) {
+  return { name, harness: agent(name)?.harness, space: place };
+}
+
 export const storyDecision = {
   goal: {
     id: goal.id,
-    lead: `${goal.agent} asks`,
+    asker: asker(goal.agent, space(goal.space)?.name),
     title: `Move “${goal.goal}” to ${goal.change.due[1] ?? ""}?`,
     from: goal.change.due[0] ?? "",
     to: goal.change.due[1] ?? "",
@@ -45,7 +49,7 @@ export const storyDecision = {
   },
   payment: {
     title: payment.q,
-    lead: `${payment.agent} asks`,
+    asker: asker(payment.agent, space(payment.space)?.name),
     sum: dollars.format(payment.payment.amount),
     purpose: "2,000 printed leaflets",
     effect: `After you approve, ${payment.agent} can pay. Lorebay itself does nothing.`,
@@ -56,7 +60,7 @@ export const storyDecision = {
   },
   file: {
     title: "Share the refund policy?",
-    lead: `${policy.by} asks`,
+    asker: asker(policy.by, space(policy.space)?.name),
     detail: "Anyone with the link can open the file.",
     name: policy.name,
   },
@@ -69,7 +73,8 @@ export const storyDecision = {
     person: priya,
     approver,
     frequencyNote: "Asked at most once an hour",
-    lead: "Removal request",
+    taker: jordan,
+    asker: asker(policy.by, world.org.name),
     losses: [
       {
         id: "tasks",

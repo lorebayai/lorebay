@@ -34,7 +34,7 @@ function PasswordQuestion({
   return (
     <main className={scene.stage}>
       <QuestionSheet
-        lead={removal.lead}
+        asker={removal.asker}
         title={`Remove ${person.name}?`}
         face={
           <Avatar size="lg">
@@ -74,8 +74,17 @@ function PasswordQuestion({
           )
         }
       >
-        <LossRows items={removal.losses} layout="inline" />
-        <TakeoverRows people={removal.takeover} compact />
+        <LossRows items={removal.losses} />
+        <TakeoverRows
+          people={removal.takeover.map((row) => ({
+            ...row,
+            face: (
+              <Avatar size="md">
+                <AvatarFallback>{removal.taker.initial}</AvatarFallback>
+              </Avatar>
+            ),
+          }))}
+        />
       </QuestionSheet>
     </main>
   );

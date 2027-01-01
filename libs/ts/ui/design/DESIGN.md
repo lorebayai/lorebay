@@ -1946,19 +1946,21 @@ here.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
-  question is 40px with 1.08 line height. A slim question on its own page is
+  question is 40px with 1.08 line height, or 28px when a figure or quote leads.
+  Show the asking agent's mark with its tool badge, bold name, “asks,” and
+  the space in muted ink together. Leave 24–32px between content groups on
+  desktop. A slim question on its own page is
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
   its buttons at the bottom. The sheet stays centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
   the 372px question with a 32px gap. On a phone put the file edge to edge
-  above a question sheet that hugs its content at the bottom.
+  above a question sheet that hugs its content at the bottom. A short
+  preview keeps its natural height, a 16px inset, and a soft shadow.
 - **Password step.** Keep the question and losses in place and add the
-  field to their card. In a workspace question, losses wrap across the
-  desktop card and stack on phones, with a number beside each loss and
-  no dividers. A takeover is a plain line below the losses. “Forgot it?”
-  goes above the field at its end. “Use Google instead” goes underneath
-  for a person who signs in that way. An applicable verification frequency
-  sits at the end of the line below the field.
+  field to their card. “Forgot it?” goes above the field at its end.
+  “Use Google instead” goes underneath for a person who signs in that way.
+  An applicable verification frequency sits at the end of the line below
+  the field.
 - **Figures.** A large number is 64px (60px on phones) with a small gray
   noun. Changed values say “from” and “to” for screen readers, with the old
   value in gray, an arrow, the new value in ink and a supporting line below

@@ -70,7 +70,8 @@ function GoalDecision({ open }: { open?: boolean }) {
       <QuestionSheet
         id={next ? "payment" : goal.id}
         animate={next}
-        lead={next ? payment.lead : goal.lead}
+        asker={next ? payment.asker : goal.asker}
+        emphasis="figure"
         title={next ? payment.title : goal.title}
         actions={choices(() => {
           setNext(true);
@@ -146,7 +147,7 @@ export const WithFile: Story = {
             />
           }
           question={{
-            lead: decision.lead,
+            asker: decision.asker,
             title: decision.title,
             children: <p>{decision.detail}</p>,
             actions: choices(),
@@ -164,6 +165,7 @@ export const PaymentWithFile: Story = {
     return (
       <Stage>
         <QuestionWithFile
+          insetFile
           file={
             <FilePreview
               {...storyDecisionFiles.invoice}
@@ -172,7 +174,8 @@ export const PaymentWithFile: Story = {
             />
           }
           question={{
-            lead: payment.lead,
+            asker: payment.asker,
+            emphasis: "figure",
             title: payment.title,
             children: (
               <>
@@ -198,7 +201,8 @@ export const Payment: Story = {
     return (
       <Stage>
         <QuestionSheet
-          lead={payment.lead}
+          asker={payment.asker}
+          emphasis="figure"
           title={payment.title}
           actions={choices()}
         >
@@ -217,6 +221,7 @@ export const RecordedWords: Story = {
       <Stage>
         <QuestionSheet
           title={recorded.title}
+          emphasis="figure"
           actions={
             <>
               <Button size="answer" variant="secondary">
@@ -255,6 +260,7 @@ export const ArabicPhone: Story = {
     <Stage>
       <QuestionSheet
         title={isolateValues(rightToLeft.request.refundQuestion)}
+        emphasis="figure"
         actions={
           <>
             <Button size="answer" variant="secondary">

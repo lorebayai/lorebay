@@ -35,8 +35,11 @@
   font-size: var(--amount-figure-long-size);
 }
 
+.old .value {
+  color: var(--color-on-surface-subtle);
+}
+
 .note,
-.old,
 .arrow {
   color: var(--color-on-surface-muted);
 }

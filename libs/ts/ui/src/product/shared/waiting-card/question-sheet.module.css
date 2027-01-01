@@ -24,12 +24,35 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-lg);
   min-inline-size: 0;
 }
 
 .sheet:not([data-slim]) > .content {
   container: question-content / inline-size;
+}
+
+.header {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.asker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.askerText {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs) var(--space-xs);
+  min-inline-size: 0;
+}
+
+.space {
+  color: var(--color-on-surface-muted);
 }
 
 .lead {
@@ -74,7 +97,7 @@
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-md);
+  gap: var(--space-lg);
   font: var(--type-body-lg);
 }
 
@@ -155,7 +178,19 @@
   font: var(--question-sheet-phone-title-typography);
 }
 
+@media (width > 640px) {
+  .sheet[data-emphasis="figure"] .heading h2 {
+    font: var(--type-page-title);
+    font-variation-settings: var(--type-page-title-variation);
+  }
+}
+
 @media (width <= 640px) {
+  .content,
+  .body {
+    gap: var(--space-md);
+  }
+
   .sheet,
   .sheet[data-slim] {
     align-self: stretch;
@@ -192,6 +227,19 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(min-content, 1fr) auto;
     gap: 0;
+  }
+
+  .file {
+    align-self: stretch;
+    background: var(--color-surface-raised);
+  }
+
+  .file[data-inset] {
+    align-self: start;
+    margin-inline: var(--space-md);
+    overflow: clip;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sheet);
   }
 
   .fileColumns .sheet {
