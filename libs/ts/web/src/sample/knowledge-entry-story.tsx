@@ -2487,6 +2487,9 @@ function KnowledgeRecordStory({
                 changed: erasePreviewGeneration > 0,
                 items: [
                   erasePreviewGeneration > 0 ? "Versions: 2" : "Versions: 1",
+                  "Proposals: 0",
+                  "Comments and replies: 0",
+                  "Pins: 0",
                   "The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.",
                 ],
               }

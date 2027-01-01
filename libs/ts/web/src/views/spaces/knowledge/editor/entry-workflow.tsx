@@ -24,6 +24,7 @@ import {
 import { knowledgeAddress } from "../health/health-model";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
+import { PreviewChangedNotice } from "../../spaces/remove-someone/preview-changed-notice";
 
 import { Button } from "@lorebay/ui/button";
 import { Cover, coverColors, type CoverHue } from "@lorebay/ui/cover";
@@ -1304,6 +1305,8 @@ export type EntryConfirmationProps = SceneNavigation & {
     loading: boolean;
     items?: readonly string[];
     changed?: boolean;
+    nameMismatch?: boolean;
+    restoresOlderContent?: boolean;
   };
   /** Whether the server sends email (adds email recall warning on erase). */
   emailOffered?: boolean;
@@ -1437,6 +1440,7 @@ export function EntryConfirmation({
     !allowed ||
     disabled ||
     erasePreview?.loading ||
+    erasePreview?.nameMismatch ||
     (outcome !== undefined &&
       outcome.kind !== "refused" &&
       outcome.kind !== "unknown") ||
@@ -1550,6 +1554,9 @@ export function EntryConfirmation({
               {erasePreview.items.map((line, index) => (
                 <p key={`${String(index)}:${line}`}>{line}</p>
               ))}
+              {erasePreview.restoresOlderContent && (
+                <p>{t("web.library.confirm.eraseCurrentVersionWarning")}</p>
+              )}
               {emailOffered && (
                 <p>{t("web.library.confirm.eraseEmailWarning", { brand })}</p>
               )}
@@ -1573,13 +1580,7 @@ export function EntryConfirmation({
             </p>
           )
         }
-        notice={
-          erasePreview?.changed && (
-            <Notice tone="warning" role="alert">
-              {t("web.library.confirm.erasePreviewChanged")}
-            </Notice>
-          )
-        }
+        notice={erasePreview?.changed ? <PreviewChangedNotice /> : undefined}
         confirmationText={name}
         exactConfirmation
         onValueChange={(value) => {

@@ -275,6 +275,7 @@ type EraseReview = {
   preview?: EraseKnowledgePreview | null;
   generation: number;
   changed?: boolean;
+  nameMismatch?: boolean;
 };
 
 function sendErase(
@@ -2965,6 +2966,12 @@ function KnowledgeWorkspace({
                 loading: eraseReview.preview === undefined,
                 items: eraseReview.preview?.items,
                 changed: eraseReview.changed,
+                nameMismatch: eraseReview.nameMismatch,
+                restoresOlderContent:
+                  eraseTarget?.kind === "version" &&
+                  resolved.mode === "history" &&
+                  !resolved.entry.removed &&
+                  resolved.currentVersion === eraseTarget.version,
               }
             : undefined
         }
@@ -3169,14 +3176,18 @@ function KnowledgeWorkspace({
                   t(fallbackKey, { brand: t("brand") }),
                   true,
                 );
-                if (held || failure?.kind === "unknown") {
+                const nameMismatch =
+                  result.code === "knowledge.confirm_mismatch";
+                if (failure?.kind === "unknown" || (held && !nameMismatch)) {
                   holdAttempt();
                   setEraseWrite("unknown");
                   return { kind: "unknown", message: failure?.message };
                 }
+                if (nameMismatch) clearAttempt();
                 setEraseReview({
                   ...eraseReview,
                   changed: false,
+                  nameMismatch,
                   key: newIdempotencyKey(),
                 });
                 setEraseWrite(undefined);
@@ -3188,10 +3199,7 @@ function KnowledgeWorkspace({
               setEraseWrite(undefined);
               setDialog(undefined);
               setEraseReview(undefined);
-              if (
-                eraseTarget.kind === "entry" ||
-                (eraseTarget.kind === "version" && liveOnlyVersion)
-              ) {
+              if (eraseTarget.kind === "entry") {
                 forgetRecentVisits(reader, scene.namespaceId, [
                   eraseTarget.entryId,
                 ]);
