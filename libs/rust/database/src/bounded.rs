@@ -5,7 +5,6 @@ use std::iter::successors;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use opentelemetry::global;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use sea_orm::RuntimeErr;
 #[cfg(feature = "postgres")]
@@ -27,6 +26,7 @@ use tokio::sync::OnceCell;
 use tokio::time::{Instant as TokioInstant, timeout_at};
 use tracing::warn;
 
+use crate::metrics::{PoolKind, WriteMetrics};
 #[cfg(feature = "sqlite")]
 use crate::options::SqliteWriteDeadline;
 use crate::{Backend, DatabaseError, DatabaseOptions};
@@ -42,6 +42,7 @@ pub struct Database {
     connection: DatabaseConnection,
     backend: Backend,
     write_time: Duration,
+    metrics: Arc<WriteMetrics>,
     #[cfg(feature = "sqlite")]
     sqlite_deadline: SqliteWriteDeadline,
     #[cfg(feature = "sqlite")]
@@ -79,6 +80,7 @@ impl Database {
     pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
         let database = Self::connect_runtime(
             options,
+            PoolKind::Runtime,
             #[cfg(feature = "sqlite")]
             SqliteSynchronous::Normal,
         )
@@ -106,7 +108,11 @@ impl Database {
             return durable
                 .pool
                 .get_or_try_init(|| {
-                    Self::connect_runtime(&durable.options, SqliteSynchronous::Full)
+                    Self::connect_runtime(
+                        &durable.options,
+                        PoolKind::Durable,
+                        SqliteSynchronous::Full,
+                    )
                 })
                 .await;
         }
@@ -115,21 +121,26 @@ impl Database {
 
     async fn connect_runtime(
         options: &DatabaseOptions,
+        pool: PoolKind,
         #[cfg(feature = "sqlite")] synchronous: SqliteSynchronous,
     ) -> Result<Self, DatabaseError> {
         #[cfg(feature = "sqlite")]
         let sqlite_deadline = SqliteWriteDeadline::default();
+        let connection = options
+            .connect_runtime(
+                #[cfg(feature = "sqlite")]
+                sqlite_deadline.clone(),
+                #[cfg(feature = "sqlite")]
+                synchronous,
+            )
+            .await?;
+        let backend = options.backend();
+        let metrics = WriteMetrics::build(connection.clone(), backend, pool);
         Ok(Self {
-            connection: options
-                .connect_runtime(
-                    #[cfg(feature = "sqlite")]
-                    sqlite_deadline.clone(),
-                    #[cfg(feature = "sqlite")]
-                    synchronous,
-                )
-                .await?,
-            backend: options.backend(),
+            connection,
+            backend,
             write_time: options.write_time(),
+            metrics,
             #[cfg(feature = "sqlite")]
             sqlite_deadline,
             #[cfg(feature = "sqlite")]
@@ -194,22 +205,7 @@ impl Database {
             self.sqlite_deadline.set(Some(deadline));
         }
 
-        let bounded_work = async {
-            if self.backend == Backend::Postgres {
-                let setup = set_postgres_timeout(&transaction, self.write_time).await;
-                if Instant::now() >= deadline {
-                    return Err(WriteError::Timeout(DatabaseTimeout));
-                }
-                setup.map_err(|error| self.database_failure(error))?;
-            }
-            work(&transaction).await.map_err(|error| {
-                if is_database_timeout(&error) {
-                    WriteError::Timeout(DatabaseTimeout)
-                } else {
-                    WriteError::Operation(error)
-                }
-            })
-        };
+        let bounded_work = self.run_bounded_work(&transaction, deadline, work);
         let outcome = match timeout_at(tokio_deadline, bounded_work).await {
             Ok(Ok(value)) if Instant::now() < deadline => {
                 if self.backend == Backend::Sqlite || commit_timeout == CommitTimeout::Disabled {
@@ -221,7 +217,10 @@ impl Database {
                 }
             }
             Ok(Err(error)) => Err(error),
-            _ => Err(WriteError::Timeout(DatabaseTimeout)),
+            _ => {
+                self.metrics.record_error("timeout");
+                Err(WriteError::Timeout(DatabaseTimeout))
+            }
         };
         let value = match outcome {
             Ok(value) => value,
@@ -242,12 +241,46 @@ impl Database {
         Ok(value)
     }
 
+    async fn run_bounded_work<T, E>(
+        &self,
+        transaction: &DatabaseTransaction,
+        deadline: Instant,
+        work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
+    ) -> Result<T, WriteError<E>>
+    where
+        E: Error + Send + Sync + 'static,
+    {
+        if self.backend == Backend::Postgres {
+            let setup = set_postgres_timeout(transaction, self.write_time).await;
+            if Instant::now() >= deadline {
+                let kind = setup
+                    .as_ref()
+                    .err()
+                    .map_or("timeout", |error| write_error_kind(error));
+                self.metrics.record_error(kind);
+                return Err(WriteError::Timeout(DatabaseTimeout));
+            }
+            setup.map_err(|error| self.database_failure(error))?;
+        }
+        work(transaction).await.map_err(|error| {
+            if is_database_timeout(&error) {
+                self.metrics.record_error(write_error_kind(&error));
+                WriteError::Timeout(DatabaseTimeout)
+            } else {
+                WriteError::Operation(error)
+            }
+        })
+    }
+
     /// Starts a database-bounded write without a client-side timeout.
     pub async fn begin_write(&self) -> Result<DatabaseTransaction, DbErr> {
-        let transaction = self.begin().await?;
+        let transaction = self.begin().await.inspect_err(|error| {
+            self.metrics.record_error(write_error_kind(error));
+        })?;
         if self.backend == Backend::Postgres
             && let Err(error) = set_postgres_timeout(&transaction, self.write_time).await
         {
+            self.metrics.record_error(write_error_kind(&error));
             let _ = transaction.rollback().await;
             return Err(error);
         }
@@ -262,6 +295,7 @@ impl Database {
     /// Ends database-bounded work with an unbounded commit and no client timeout.
     pub async fn commit_write(&self, transaction: DatabaseTransaction) -> Result<(), DbErr> {
         if let Err(error) = self.prepare_unbounded_commit(&transaction).await {
+            self.metrics.record_error(write_error_kind(&error));
             let _ = transaction.rollback().await;
             return Err(error);
         }
@@ -269,7 +303,9 @@ impl Database {
         if self.backend == Backend::Sqlite {
             self.sqlite_deadline.set(None);
         }
-        transaction.commit().await
+        transaction.commit().await.inspect_err(|error| {
+            self.metrics.record_error(write_error_kind(error));
+        })
     }
 
     async fn prepare_unbounded_commit(
@@ -308,12 +344,18 @@ impl Database {
         match timeout_at(tokio_deadline, prepare).await {
             Ok(Ok(())) if Instant::now() < deadline => Ok(()),
             Ok(Err(error)) => Err(self.database_failure(error)),
-            _ => Err(WriteError::Timeout(DatabaseTimeout)),
+            _ => {
+                self.metrics.record_error("timeout");
+                Err(WriteError::Timeout(DatabaseTimeout))
+            }
         }
     }
 
     async fn begin(&self) -> Result<DatabaseTransaction, DbErr> {
-        let timer = Arc::new(WriteTimer::new(self.write_time / 2));
+        let timer = Arc::new(WriteTimer::new(
+            self.write_time / 2,
+            Arc::clone(&self.metrics),
+        ));
         let observer = Arc::clone(&timer);
         // SeaORM has no hook for a transaction's end, but drops this callback with the transaction.
         let mut connection = self.connection.clone();
@@ -341,6 +383,7 @@ impl Database {
     }
 
     fn database_failure<E>(&self, error: DbErr) -> WriteError<E> {
+        self.metrics.record_error(write_error_kind(&error));
         if is_database_timeout(&error) {
             WriteError::Timeout(DatabaseTimeout)
         } else {
@@ -358,6 +401,24 @@ pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
     })
 }
 
+fn write_error_kind(error: &(dyn Error + 'static)) -> &'static str {
+    let mut timeout = false;
+    for source in successors(Some(error), |&error| error.source()) {
+        if let Some(driver) = driver_error(source) {
+            if let Some(kind) = driver_error_kind(driver) {
+                return kind;
+            }
+        } else if source.is::<DatabaseTimeout>() || is_runtime_timeout(source) {
+            timeout = true;
+        }
+    }
+    if timeout { "timeout" } else { "other" }
+}
+
+#[cfg(feature = "postgres")]
+const POSTGRES_DEADLOCK: &str = "40P01";
+#[cfg(feature = "postgres")]
+const POSTGRES_LOCK_NOT_AVAILABLE: &str = "55P03";
 #[cfg(feature = "postgres")]
 const POSTGRES_TRANSACTION_TIMEOUT: &str = "25P04";
 #[cfg(feature = "sqlite")]
@@ -371,37 +432,37 @@ struct WriteTimer {
     asked: Instant,
     opened: OnceLock<Instant>,
     slow_after: Duration,
+    metrics: Arc<WriteMetrics>,
 }
 
 impl WriteTimer {
-    fn new(slow_after: Duration) -> Self {
+    fn new(slow_after: Duration, metrics: Arc<WriteMetrics>) -> Self {
         Self {
             asked: Instant::now(),
             opened: OnceLock::new(),
             slow_after,
+            metrics,
         }
     }
 }
 
 impl Drop for WriteTimer {
     fn drop(&mut self) {
-        let (begin, open, slow) = match self.opened.get() {
+        let (begin, open, slow_elapsed) = match self.opened.get() {
             Some(opened) => {
                 let open = opened.elapsed();
-                (opened.duration_since(self.asked), open, open)
+                (opened.duration_since(self.asked), Some(open), open)
             }
             None => {
                 let waited = self.asked.elapsed();
-                (waited, Duration::ZERO, waited)
+                (waited, None, waited)
             }
         };
-        if slow > self.slow_after {
-            global::meter("lorebay-database")
-                .u64_counter("database.write_transactions.slow")
-                .build()
-                .add(1, &[]);
+        let slow = slow_elapsed > self.slow_after;
+        self.metrics.record_write(begin, open, slow);
+        if slow {
             warn!(
-                open_ms = millis(open),
+                open_ms = millis(open.unwrap_or(Duration::ZERO)),
                 begin_ms = millis(begin),
                 "slow write transaction"
             );
@@ -449,29 +510,47 @@ fn is_runtime_timeout(error: &(dyn Error + 'static)) -> bool {
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn is_write_timeout(error: &dyn DriverError) -> bool {
-    #[cfg(feature = "postgres")]
-    if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
-        return error.code() == POSTGRES_TRANSACTION_TIMEOUT
-            || ["57014", "55P03", "40P01", "57P01", "57P02", "57P03"].contains(&error.code())
-            || error.code().starts_with("08");
-    }
-    #[cfg(feature = "sqlite")]
-    if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
-        return error.code().is_some_and(|code| {
-            code.parse::<i32>().is_ok_and(|code| {
-                matches!(
-                    code & SQLITE_PRIMARY_CODE_MASK,
-                    SQLITE_BUSY | SQLITE_INTERRUPT
-                )
-            })
-        });
-    }
-    false
+    driver_error_kind(error).is_some()
 }
 
 #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
 fn is_write_timeout(_error: &dyn DriverError) -> bool {
     false
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn driver_error_kind(error: &dyn DriverError) -> Option<&'static str> {
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
+        return match error.code() {
+            POSTGRES_DEADLOCK => Some("deadlock"),
+            POSTGRES_LOCK_NOT_AVAILABLE => Some("busy"),
+            code if code == POSTGRES_TRANSACTION_TIMEOUT
+                || ["57014", "57P01", "57P02", "57P03"].contains(&code)
+                || code.starts_with("08") =>
+            {
+                Some("timeout")
+            }
+            _ => None,
+        };
+    }
+    #[cfg(feature = "sqlite")]
+    if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
+        return error.code().and_then(|code| {
+            let code = code.parse::<i32>().ok()?;
+            match code & SQLITE_PRIMARY_CODE_MASK {
+                SQLITE_BUSY => Some("busy"),
+                SQLITE_INTERRUPT => Some("timeout"),
+                _ => None,
+            }
+        });
+    }
+    None
+}
+
+#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+fn driver_error_kind(_error: &dyn DriverError) -> Option<&'static str> {
+    None
 }
 
 fn driver_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DriverError> {
