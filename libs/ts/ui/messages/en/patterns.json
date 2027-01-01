@@ -148,6 +148,7 @@
     "failed": "Couldn't load this.",
     "unknown": "No answer came back. It may have been saved.",
     "checkAgain": "Check again",
+    "reloadToSeeIt": "Reload to see it.",
     "tryAgain": "Try again"
   },
   "pageHeader": {

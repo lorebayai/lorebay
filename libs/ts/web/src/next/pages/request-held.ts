@@ -198,7 +198,11 @@ export function useDecisionOutcomes(namespace: string) {
   function describe(state: Status | undefined): WriteOutcome | undefined {
     if (!state || state === "sending") return;
     const { kind, key } = words[state];
-    return { kind, message: t(key, { brand: t("brand") }) };
+    return {
+      kind,
+      message: t(key, { brand: t("brand") }),
+      reload: state === "unverifiable" || undefined,
+    };
   }
 
   function outcome(id: string | undefined) {

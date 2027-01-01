@@ -11,6 +11,8 @@ export const OutcomeRefresh = createContext<(() => void) | null>(null);
 export type WriteOutcome = {
   kind: "accepted" | "refused" | "pending" | "unknown" | "failed";
   message?: string;
+  /** Offers a full page reload instead of a soft refresh when status cannot be verified. */
+  reload?: boolean;
 };
 
 export type OutcomeLineProps = Omit<
@@ -52,6 +54,7 @@ export function OutcomeLine({
           ? t("ui.patterns.outcomeLine.unknown")
           : undefined);
   const refresh = useContext(OutcomeRefresh);
+  const reload = Boolean(outcome?.reload);
   const said = useRef<string | undefined>(undefined);
   const refreshed = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -64,7 +67,7 @@ export function OutcomeLine({
         priority:
           kind === "refused" || kind === "failed" ? "assertive" : "polite",
       });
-    if (kind === "unknown" && refresh) {
+    if (kind === "unknown" && refresh && !reload) {
       if (key !== refreshed.current) {
         refreshed.current = key;
         refresh();
@@ -72,7 +75,7 @@ export function OutcomeLine({
     } else {
       refreshed.current = undefined;
     }
-  }, [kind, refresh, text]);
+  }, [kind, refresh, reload, text]);
   if (!kind || !text) return null;
   return (
     <Notice
@@ -81,11 +84,24 @@ export function OutcomeLine({
       data-outcome={kind}
       action={
         action ??
-        (kind === "unknown" && refresh
-          ? { label: t("ui.patterns.outcomeLine.checkAgain"), onClick: refresh }
-          : kind === "failed" && onRetry
-            ? { label: t("ui.patterns.outcomeLine.tryAgain"), onClick: onRetry }
-            : undefined)
+        (reload
+          ? {
+              label: t("ui.patterns.outcomeLine.reloadToSeeIt"),
+              onClick: () => {
+                window.location.reload();
+              },
+            }
+          : kind === "unknown" && refresh
+            ? {
+                label: t("ui.patterns.outcomeLine.checkAgain"),
+                onClick: refresh,
+              }
+            : kind === "failed" && onRetry
+              ? {
+                  label: t("ui.patterns.outcomeLine.tryAgain"),
+                  onClick: onRetry,
+                }
+              : undefined)
       }
     >
       {text}

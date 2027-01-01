@@ -3555,6 +3555,9 @@ function KnowledgeWorkspace({
             decisionOutcomes.status(binding.requestId) === "unverifiable"
               ? "unknown"
               : "refused",
+          reload:
+            decisionOutcomes.status(binding.requestId) === "unverifiable" ||
+            undefined,
           message:
             decisionOutcomes.message(binding.requestId) ??
             t("web.library.client.decisionFailed", { brand: t("brand") }),

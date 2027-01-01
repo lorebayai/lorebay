@@ -39,7 +39,7 @@ type GoalDecisionSubject = {
 
 export type GoalDecisionOutcome =
   | { kind: "refused"; message: string }
-  | { kind: "pending" | "unknown"; message?: string };
+  | { kind: "pending" | "unknown"; message?: string; reload?: boolean };
 
 export type GoalDecisionResult = GoalDecisionOutcome | undefined;
 type GoalDecisionTarget = { namespace: string; subject: GoalDecisionSubject };
