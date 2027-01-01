@@ -57,6 +57,12 @@ export function Tile({
         className={styles.image}
         src={filled.src}
         alt=""
+        // The browser can report a failure before hydration attaches onError.
+        ref={(node) => {
+          if (node?.complete && node.naturalWidth === 0) {
+            setFailedSource(filled.src);
+          }
+        }}
         onError={() => {
           setFailedSource(filled.src);
         }}

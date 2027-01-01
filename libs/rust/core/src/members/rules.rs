@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::departure::{assign_owners, planned_owner_promotions};
 use super::leave::{LeaveRecipients, resolve_leave_recipients, resolve_viewer_goal_targets};
 use super::person_roles::returning_role;
-use super::{PersonMemberRoles, parse_role};
+use super::{MemberFacts, PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::{
     PassingPlan, PlannedRoster, pass_ineligible_requests, pass_member_requests,
@@ -37,20 +37,20 @@ use crate::events::{ALREADY_OWNER, ALREADY_VIEWER};
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
-    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
-    MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
-    TenantRepository,
+    GoalRepository, GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery,
+    MemberRemovalActor, MemberRepository, PersonRepository, PersonalContextRepository,
+    SpaceRepository, TenantRepository,
 };
 use crate::{
     AgentDepartureInput, AgentMembershipEffect, AgentMembershipError, CallContext, CallOperation,
-    CallTarget, Caller, CallerError, FactName, HOST_WORDS_FACT, HostReason,
-    KnowledgeProposalVendor, LibraryState, OperationHandle, PageOptions, PageSizeError, Preview,
-    Refs, SpaceAccessError, SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap,
-    SpaceVisibility, TargetSpace, TaskKeyword, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, agent_work_reason, end_agent_work,
-    end_locked_space_sponsored_agent_work, folded_words, lock_tenant_for_person_change,
-    lock_tenant_for_write, open_space, preview_agent_departure, require_live_tenant, resolve_space,
-    retry_stale_plan,
+    CallTarget, Caller, CallerError, Confirmation, ConfirmationFacts, ConfirmationOperation,
+    ConfirmationTarget, FactName, HOST_WORDS_FACT, HostReason, KnowledgeProposalVendor,
+    LibraryState, OperationHandle, PageOptions, PageSizeError, Preview, Refs, SpaceAccessError,
+    SpaceAdders, SpaceEntry, SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace,
+    TaskKeyword, TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject,
+    agent_work_reason, apply_agent_departure, end_locked_space_sponsored_agent_work, folded_words,
+    lock_agent_departure, lock_sponsor_work, lock_tenant_for_person_change, lock_tenant_for_write,
+    open_space, preview_agent_departure, require_live_tenant, resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -63,11 +63,41 @@ pub struct AgentMemberTarget<'a> {
     pub resolved: Option<(Uuid, Uuid)>,
 }
 
-/// Whether a member removal has been confirmed after its preview.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Whether a destructive member change has been confirmed against its preview.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RemovalConfirmation {
-    Confirmed,
+    Approved,
+    Confirmed(String),
     Preview,
+}
+
+impl RemovalConfirmation {
+    /// Maps a wire `(confirm, confirmation)` pair to a direct confirmation state.
+    pub fn from_wire(confirm: Option<bool>, confirmation: Option<String>) -> Self {
+        match (confirm, confirmation) {
+            (Some(true), Some(value)) => Self::Confirmed(value),
+            _ => Self::Preview,
+        }
+    }
+}
+
+/// Which member-family preview shape produced a preview or changed refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MemberPreviewKind {
+    Leave,
+    Removal,
+    Viewer,
+}
+
+impl MemberPreviewKind {
+    fn confirm_error(self, preview: MemberRemovalPreview) -> SpaceMemberError {
+        let preview = Box::new(preview);
+        match self {
+            Self::Leave => SpaceMemberError::ConfirmLeavePreview(preview),
+            Self::Removal => SpaceMemberError::ConfirmPreview(preview),
+            Self::Viewer => SpaceMemberError::ConfirmViewerPreview(preview),
+        }
+    }
 }
 
 /// The current effects of removing one person from a space, or of making them a Viewer.
@@ -81,6 +111,8 @@ pub struct MemberRemovalPreview {
     pub requests: Vec<PassingRequestsPreview>,
     #[builder(default = 0)]
     pub requests_withdrawn: u64,
+    #[builder(default = String::new())]
+    pub confirmation: String,
 }
 
 impl MemberRemovalPreview {
@@ -201,6 +233,11 @@ pub enum SpaceMemberError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
+    PreviewChanged {
+        kind: MemberPreviewKind,
+        preview: Box<MemberRemovalPreview>,
+    },
+    #[error("{}", self.message().english())]
     RemovedByLead { person: String, space: String },
     #[error("{}", self.message().english())]
     UserNotFound,
@@ -223,6 +260,7 @@ impl SpaceMemberError {
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::LastOwner => "space.last_owner",
             Self::NotFound => "space.not_found",
+            Self::PreviewChanged { .. } => "request.preview_changed",
             Self::RemovedByLead { .. } => "access.role_not_allowed",
             Self::UserNotFound => "member.not_in_tenant",
         }
@@ -251,6 +289,7 @@ impl SpaceMemberError {
             }
             Self::LastOwner => message!(messages, "space-last-owner"),
             Self::NotFound => message!(messages, "core-space-not-found-member"),
+            Self::PreviewChanged { .. } => message!(messages, "core-preview-changed"),
             Self::RemovedByLead { person, space } => message!(
                 messages,
                 "core-access-role-not-allowed-member-removed",
@@ -1073,7 +1112,7 @@ pub async fn change_space_member_role_in(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (role, confirm, goals): (SpaceRole, bool, &BTreeMap<String, String>),
+    (role, confirmation, goals): (SpaceRole, RemovalConfirmation, &BTreeMap<String, String>),
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     write
@@ -1083,7 +1122,7 @@ pub async fn change_space_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
-    change_member_role(write, caller, slug, person, (role, confirm, goals)).await
+    change_member_role(write, caller, slug, person, (role, confirmation, goals)).await
 }
 
 /// The role change in the current write, for the person's own call or their agent's approval.
@@ -1092,7 +1131,7 @@ pub(crate) async fn change_member_role(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (role, confirm, goals): (SpaceRole, bool, &BTreeMap<String, String>),
+    (role, confirmation, goals): (SpaceRole, RemovalConfirmation, &BTreeMap<String, String>),
 ) -> Result<SpaceMember, SpaceMemberError> {
     let (target, account, space_name) =
         mutation_target(write, caller, slug, person, Some(role)).await?;
@@ -1113,16 +1152,15 @@ pub(crate) async fn change_member_role(
         BTreeMap::new()
     };
     let roles = PersonMemberRoles::of(&account, role)?;
-    if role == SpaceRole::Viewer && !confirm {
-        let preview = removal_preview(
+    if role == SpaceRole::Viewer {
+        verify_person_viewer_confirmation(
             write,
             caller,
             &target,
-            (account.name, space_name),
-            (AgentMembershipEffect::Keep, None, None),
+            (&account.name, &space_name),
+            confirmation,
         )
         .await?;
-        return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
     }
     let changed = (target.space_id, target.account_id);
     let previous = parse_role(&target.role)?;
@@ -1250,16 +1288,23 @@ pub async fn change_agent_member_role_in(
     target: AgentMemberTarget<'_>,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
-    change_agent_member_role_confirmed_in(write, caller, slug, target, (role, true)).await
+    change_agent_member_role_confirmed_in(
+        write,
+        caller,
+        slug,
+        target,
+        (role, RemovalConfirmation::Approved),
+    )
+    .await
 }
 
-/// A Viewer change with `confirm: false` returns its effects without changing the agent.
+/// A Viewer change with `Preview` or missing value returns its effects without changing the agent.
 pub async fn change_agent_member_role_confirmed_in(
     write: &mut Write<'_>,
     caller: &Caller,
     slug: &str,
     target: AgentMemberTarget<'_>,
-    change: (SpaceRole, bool),
+    change: (SpaceRole, RemovalConfirmation),
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     write
@@ -1278,9 +1323,8 @@ pub(crate) async fn change_agent_role(
     caller: &Caller,
     slug: &str,
     target: AgentMemberTarget<'_>,
-    (role, confirm): (SpaceRole, bool),
+    (role, confirmation): (SpaceRole, RemovalConfirmation),
 ) -> Result<SpaceMember, SpaceMemberError> {
-    let operation = WriteOperation::ChangeMember;
     validate_agent_member_target(target)?;
     let tx = write.transaction();
     lock_tenant_for_write(tx, &caller.tenant_id)
@@ -1297,45 +1341,125 @@ pub(crate) async fn change_agent_role(
     let now = now_millis().map_err(anyhow::Error::from)?;
     let (agent_id, agent_name) = agent_member_identity(&member)?;
     let agent_name = agent_name.to_owned();
-    let departure = (role == SpaceRole::Viewer).then(|| AgentDepartureInput {
+    let departure = (role == SpaceRole::Viewer).then(|| {
+        agent_viewer_departure_input(
+            write,
+            caller,
+            (&agent_name, &space.name),
+            (agent_id, space_id, now),
+        )
+    });
+    let locked_rows = if let Some(input) = &departure {
+        prepare_agent_viewer_departure(
+            write,
+            caller,
+            confirmation,
+            (input, &agent_name, &space.name),
+            (space_id, sponsor.id, agent_id),
+        )
+        .await?
+    } else {
+        None
+    };
+    apply_agent_role_change(
+        write,
+        caller,
+        member,
+        (sponsor, agent_id, &agent_name, space_id, role, now),
+        (departure, locked_rows),
+    )
+    .await
+}
+
+fn agent_viewer_departure_input(
+    write: &Write<'_>,
+    caller: &Caller,
+    (agent_name, space_name): (&str, &str),
+    (agent_id, space_id, now): (Uuid, Uuid, i64),
+) -> AgentDepartureInput {
+    AgentDepartureInput {
         agent_id: agent_id.to_string(),
         space_id: Some(space_id.to_string()),
         cause: "agent_role_changed".into(),
         reason: agent_work_reason(
-            &agent_name,
-            Some(&space.name),
+            agent_name,
+            Some(space_name),
             write.state().settings().core.texts.reason,
         ),
         actor_id: Some(caller.person_id.clone()),
         now,
         membership: AgentMembershipEffect::Keep,
-    });
-    if let Some(input) = departure.as_ref().filter(|_| !confirm) {
-        return preview_agent_viewer(tx, caller, input, (agent_name, space.name)).await;
     }
+}
+
+async fn apply_agent_role_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    member: member::Model,
+    (sponsor, agent_id, agent_name, space_id, role, now): (
+        space_person::Model,
+        Uuid,
+        &str,
+        Uuid,
+        SpaceRole,
+        i64,
+    ),
+    (departure, locked_rows): (Option<AgentDepartureInput>, Option<crate::DepartureRows>),
+) -> Result<SpaceMember, SpaceMemberError> {
     let mut model = member.into_active_model();
     model.role = Set(role.as_str().to_owned());
     model.own_role = model.role.clone();
     model.updated_at = Set(stored_time(now)?);
     MemberRepository::builder()
-        .connection(tx)
+        .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    let effects = if let Some(input) = departure {
-        end_agent_work(write, &caller.tenant_id, &input)
+    let effects = match (departure, locked_rows) {
+        (Some(input), Some(rows)) => apply_agent_departure(write, &caller.tenant_id, &input, rows)
             .await
-            .map_err(agent_member_error)?
-    } else {
-        crate::AgentDeparture::default()
+            .map_err(agent_member_error)?,
+        (Some(input), None) => crate::end_agent_work(write, &caller.tenant_id, &input)
+            .await
+            .map_err(agent_member_error)?,
+        (None, _) => crate::AgentDeparture::default(),
     };
     write.record(
-        operation,
+        WriteOperation::ChangeMember,
         &caller.tenant_id,
         vec![object_refs("agent", agent_id, Some(space_id))],
     );
     write.record_departure(&effects)?;
-    Ok(agent_member(sponsor, agent_id, &agent_name, role))
+    Ok(agent_member(sponsor, agent_id, agent_name, role))
+}
+
+async fn prepare_agent_viewer_departure(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    confirmation: RemovalConfirmation,
+    (input, agent_name, space_name): (&AgentDepartureInput, &str, &str),
+    (space_id, sponsor_id, agent_id): (Uuid, Uuid, Uuid),
+) -> Result<Option<crate::DepartureRows>, SpaceMemberError> {
+    match confirmation {
+        RemovalConfirmation::Preview => Err(preview_agent_viewer(
+            write.transaction(),
+            caller,
+            input,
+            (agent_name.to_owned(), space_name.to_owned()),
+            (space_id, sponsor_id, agent_id),
+        )
+        .await),
+        RemovalConfirmation::Confirmed(token) => verify_agent_viewer_confirmation(
+            write,
+            caller,
+            input,
+            (agent_name, space_name),
+            (space_id, sponsor_id, agent_id, &token),
+        )
+        .await
+        .map(Some),
+        RemovalConfirmation::Approved => Ok(None),
+    }
 }
 
 async fn preview_agent_viewer(
@@ -1343,30 +1467,81 @@ async fn preview_agent_viewer(
     caller: &Caller,
     input: &AgentDepartureInput,
     (agent_name, space_name): (String, String),
-) -> Result<SpaceMember, SpaceMemberError> {
-    let effects = preview_agent_departure(tx, &caller.tenant_id, input)
+    (space_id, sponsor_id, agent_id): (Uuid, Uuid, Uuid),
+) -> SpaceMemberError {
+    let effects = match preview_agent_departure(tx, &caller.tenant_id, input).await {
+        Ok(effects) => effects,
+        Err(error) => return agent_member_error(error),
+    };
+    let mut preview = agent_viewer_preview(input, agent_name, space_name, effects);
+    let target = ConfirmationTarget::AgentMember {
+        space: space_id,
+        sponsor: sponsor_id,
+        agent: agent_id,
+    };
+    match build_member_confirmation(ConfirmationOperation::MakeAgentViewer, target, &mut preview) {
+        Ok(_) => MemberPreviewKind::Viewer.confirm_error(preview),
+        Err(error) => error,
+    }
+}
+
+async fn verify_agent_viewer_confirmation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: &AgentDepartureInput,
+    (agent_name, space_name): (&str, &str),
+    (space_id, sponsor_id, agent_id, token): (Uuid, Uuid, Uuid, &str),
+) -> Result<crate::DepartureRows, SpaceMemberError> {
+    let rows = lock_agent_departure(write, &caller.tenant_id, input)
         .await
         .map_err(agent_member_error)?;
-    Err(SpaceMemberError::ConfirmViewerPreview(Box::new(
-        MemberRemovalPreview {
-            person_name: agent_name.clone(),
-            space_name,
-            goals: Vec::new(),
-            agents: vec![AgentRemovalPreview {
-                agent_id: input.agent_id.clone(),
-                agent_name,
-                tasks_canceled: effects.working_tasks,
-                planned_tasks_returned: effects.planned_assignments,
-                requests_withdrawn: effects.requests,
-                goals_released: effects.released_goals,
-                canceled_tasks: Vec::new(),
-                returned_tasks: Vec::new(),
-                withdrawn_requests: Vec::new(),
-            }],
-            requests: Vec::new(),
-            requests_withdrawn: 0,
-        },
-    )))
+    let now = write.pick_now().await?;
+    let effects = rows
+        .effective_counts(write.transaction(), now)
+        .await
+        .map_err(agent_member_error)?;
+    let preview =
+        agent_viewer_preview(input, agent_name.to_owned(), space_name.to_owned(), effects);
+    let target = ConfirmationTarget::AgentMember {
+        space: space_id,
+        sponsor: sponsor_id,
+        agent: agent_id,
+    };
+    verify_member_preview(
+        MemberPreviewKind::Viewer,
+        ConfirmationOperation::MakeAgentViewer,
+        target,
+        preview,
+        Some(token),
+    )?;
+    Ok(rows)
+}
+
+fn agent_viewer_preview(
+    input: &AgentDepartureInput,
+    agent_name: String,
+    space_name: String,
+    effects: crate::AgentDeparture,
+) -> MemberRemovalPreview {
+    MemberRemovalPreview {
+        person_name: agent_name.clone(),
+        space_name,
+        goals: Vec::new(),
+        agents: vec![AgentRemovalPreview {
+            agent_id: input.agent_id.clone(),
+            agent_name,
+            tasks_canceled: effects.working_tasks,
+            planned_tasks_returned: effects.planned_assignments,
+            requests_withdrawn: effects.requests,
+            goals_released: effects.released_goals,
+            canceled_tasks: Vec::new(),
+            returned_tasks: Vec::new(),
+            withdrawn_requests: Vec::new(),
+        }],
+        requests: Vec::new(),
+        requests_withdrawn: 0,
+        confirmation: String::new(),
+    }
 }
 
 pub(crate) fn check_agent_role_cap(
@@ -1487,7 +1662,21 @@ pub(crate) async fn remove_member(
             requests: resolved.requests,
         },
     };
-    if confirmation == RemovalConfirmation::Preview {
+    let token = match confirmation {
+        RemovalConfirmation::Approved => None,
+        RemovalConfirmation::Preview => Some(None),
+        RemovalConfirmation::Confirmed(token) => {
+            lock_person_member_work(
+                write,
+                (target.tenant_id, target.space_id, target.account_id),
+                MemberWorkLock::All,
+                &[],
+            )
+            .await?;
+            Some(Some(token))
+        }
+    };
+    if let Some(token) = token {
         let empty = BTreeMap::new();
         let plan = remover_plan(&remover, &empty);
         let preview = removal_preview_with_targets(
@@ -1504,9 +1693,155 @@ pub(crate) async fn remove_member(
             },
         )
         .await?;
-        return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
+        verify_person_member_preview(
+            MemberPreviewKind::Removal,
+            ConfirmationOperation::RemoveMember,
+            &target,
+            preview,
+            token.as_deref(),
+        )?;
     }
     apply_member_removal(write, &caller.tenant_id, target, remover).await
+}
+
+/// Which rows a person-family member change must lock before reading preview facts or mutating.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MemberWorkLock {
+    All,
+    GoalAndRequestOnly,
+    LowerToViewer,
+}
+
+/// Locks a person's personal context, owned goals, sponsored agents and open work in canonical order.
+pub(crate) async fn lock_person_member_work(
+    write: &Write<'_>,
+    (tenant, space, person): (Uuid, Uuid, Uuid),
+    scope: MemberWorkLock,
+    approved: &[Uuid],
+) -> anyhow::Result<()> {
+    let transaction = write.transaction();
+    let removes = scope == MemberWorkLock::All;
+    if removes {
+        let context = PersonalContextRepository::builder()
+            .connection(transaction)
+            .build();
+        context.lock_doc_by_person(tenant, space, person).await?;
+        context
+            .lock_proposals_for_person(tenant, space, person)
+            .await?;
+    }
+    let spaces = [space];
+    let (agents, ended): (Vec<Uuid>, Vec<Uuid>) = if scope != MemberWorkLock::GoalAndRequestOnly {
+        let members = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .current_agents_in_spaces(&spaces, None, Some(person))
+            .await?;
+        let agents = members.iter().filter_map(|row| row.agent_id).collect();
+        let ended = members.iter().filter(|_| removes).map(|row| row.id);
+        (agents, ended.collect())
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // The person's own goals pass on too, so they lock in the same pass as the work's goals.
+    let owned = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_ids_in_spaces(&spaces, &[person])
+        .await?;
+    let target = (person, approved, owned.as_slice());
+    lock_sponsor_work(write, (&spaces, &agents), &ended, target, |_, _| true).await?;
+    Ok(())
+}
+
+async fn verify_person_viewer_confirmation(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &member::Model,
+    (person_name, space_name): (&str, &str),
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
+    let token = match confirmation {
+        RemovalConfirmation::Approved => return Ok(()),
+        RemovalConfirmation::Preview => None,
+        RemovalConfirmation::Confirmed(token) => {
+            lock_person_member_work(
+                write,
+                (target.tenant_id, target.space_id, target.account_id),
+                MemberWorkLock::LowerToViewer,
+                &[],
+            )
+            .await?;
+            Some(token)
+        }
+    };
+    let preview = removal_preview(
+        write,
+        caller,
+        target,
+        (person_name.to_owned(), space_name.to_owned()),
+        (AgentMembershipEffect::Keep, None, None),
+    )
+    .await?;
+    verify_person_member_preview(
+        MemberPreviewKind::Viewer,
+        ConfirmationOperation::MakePersonViewer,
+        target,
+        preview,
+        token.as_deref(),
+    )
+}
+
+pub(super) fn verify_person_member_preview(
+    kind: MemberPreviewKind,
+    operation: ConfirmationOperation,
+    target: &member::Model,
+    preview: MemberRemovalPreview,
+    token: Option<&str>,
+) -> Result<(), SpaceMemberError> {
+    verify_member_preview(
+        kind,
+        operation,
+        ConfirmationTarget::SpaceMember {
+            space: target.space_id,
+            person: target.account_id,
+        },
+        preview,
+        token,
+    )
+}
+
+fn build_member_confirmation(
+    operation: ConfirmationOperation,
+    target: ConfirmationTarget,
+    preview: &mut MemberRemovalPreview,
+) -> Result<Confirmation, SpaceMemberError> {
+    let facts = MemberFacts::capture(preview).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let expected = Confirmation {
+        operation,
+        target,
+        facts: ConfirmationFacts::Member(facts),
+    };
+    preview.confirmation = expected.encode()?;
+    Ok(expected)
+}
+
+pub(super) fn verify_member_preview(
+    kind: MemberPreviewKind,
+    operation: ConfirmationOperation,
+    target: ConfirmationTarget,
+    mut preview: MemberRemovalPreview,
+    token: Option<&str>,
+) -> Result<(), SpaceMemberError> {
+    let expected = build_member_confirmation(operation, target, &mut preview)?;
+    match token {
+        None => Err(kind.confirm_error(preview)),
+        Some(submitted) if Confirmation::verify(submitted, &expected) => Ok(()),
+        Some(_) => Err(SpaceMemberError::PreviewChanged {
+            kind,
+            preview: Box::new(preview),
+        }),
+    }
 }
 
 /// A Host removes a person from one space as the server, in its own write, with its reason.
@@ -2604,5 +2939,6 @@ pub(super) async fn removal_preview_with_targets(
         agents,
         requests,
         requests_withdrawn,
+        confirmation: String::new(),
     })
 }

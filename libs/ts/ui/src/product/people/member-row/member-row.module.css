@@ -128,8 +128,7 @@ input.searchField {
   margin-block-end: calc(var(--space-2xs) * -1);
 }
 
-.list,
-.stops {
+.list {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -617,51 +616,6 @@ button.clearSearch {
 
 .memberFacts dd {
   margin: 0;
-}
-
-.consequences,
-.stops {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-}
-
-.consequences > div {
-  display: grid;
-  grid-template-columns: var(--member-row-impact-label-width) minmax(0, 1fr);
-  gap: var(--space-sm);
-}
-
-.consequences > div + div {
-  padding-block-start: 10px;
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.consequences dt {
-  color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
-  line-height: 20px;
-}
-
-.consequences dd {
-  min-width: 0;
-  margin: 0;
-  font: var(--type-body-md);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-}
-
-.stops {
-  gap: var(--space-xs);
-}
-
-.stops > li,
-.stopSummary {
-  color: var(--color-on-surface-muted);
-}
-
-.stops > li:has(.stopSummary) {
-  color: inherit;
 }
 
 .phoneItem[data-removing] {

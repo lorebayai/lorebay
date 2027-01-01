@@ -90,3 +90,51 @@ pub fn full_failed_finish() -> Value {
 pub fn escaped_notes(body: &Value) -> String {
     body.to_string().replace('😀', "\\ud83d\\ude00")
 }
+
+pub async fn archive_space_confirmed(server: &Server, tokens: &Value, space: &str) -> Value {
+    let path = format!("{}/archive", namespace_space_path(space));
+    confirmed_empty_write(server, tokens, reqwest::Method::POST, &path).await
+}
+
+pub async fn remove_space_member_confirmed(
+    server: &Server,
+    tokens: &Value,
+    space: &str,
+    username: &str,
+) -> Value {
+    let path = format!("{}/members/{username}", namespace_space_path(space));
+    confirmed_empty_write(server, tokens, reqwest::Method::DELETE, &path).await
+}
+
+async fn confirmed_empty_write(
+    server: &Server,
+    tokens: &Value,
+    method: reqwest::Method,
+    path: &str,
+) -> Value {
+    let preview = request(
+        server,
+        tokens,
+        method.clone(),
+        path,
+        json!({"confirm":false}),
+    )
+    .await;
+    assert_eq!(preview.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let response = request(
+        server,
+        tokens,
+        method,
+        path,
+        json!({"confirm":true,"confirmation":confirmation}),
+    )
+    .await;
+    let status = response.status();
+    let text = response.text().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::OK, "{text}");
+    serde_json::from_str(&text).unwrap()
+}

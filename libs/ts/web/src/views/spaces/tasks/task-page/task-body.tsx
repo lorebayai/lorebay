@@ -64,9 +64,15 @@ export function TaskBody({
     view.previewFile && view.onResultPage(view.previewFile)
       ? view.previewFile
       : null;
+  const linkedCommentId = view.resultComments?.linkedCommentId;
   const [returnedResultOpen, setReturnedResultOpen] = useState(
-    Boolean(resultPreviewFile),
+    Boolean(resultPreviewFile || linkedCommentId),
   );
+  const [seenLinkedComment, setSeenLinkedComment] = useState(linkedCommentId);
+  if (linkedCommentId !== seenLinkedComment) {
+    setSeenLinkedComment(linkedCommentId);
+    if (linkedCommentId) setReturnedResultOpen(true);
+  }
   const [seenCommentJump, setSeenCommentJump] = useState(view.commentJump);
   const [seenFileToken, setSeenFileToken] = useState(fileToken);
   const [seenPreviewFile, setSeenPreviewFile] = useState(resultPreviewFile);

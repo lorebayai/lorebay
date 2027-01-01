@@ -236,6 +236,7 @@ export function RequestDetail({
     own: true as const,
   };
   const currentReceipt = notice ?? receipt;
+  const decisionRecorded = Boolean((receipt || outcome) && !held);
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
   const proposal =
@@ -843,6 +844,7 @@ export function RequestDetail({
         request={request}
         space={space}
         navigation={navigation}
+        showKey
       />
       <ProvenanceLine segments={provenance} />
       <p className={css.subdued}>
@@ -1067,7 +1069,8 @@ export function RequestDetail({
           : undefined
       }
       scrollBodyRef={paneBodyRef}
-      unified={isCard && !phone}
+      data-request-resolved={(inSplit && decisionRecorded) || undefined}
+      unified={!phone && (isCard || (inSplit && decisionRecorded))}
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
@@ -1079,13 +1082,14 @@ export function RequestDetail({
         )
       }
       flow={
-        !closed &&
-        !outcome &&
-        !held &&
-        !currentReceipt &&
-        !actionOverride &&
-        !isCard &&
-        (request.options?.length ?? 0) >= 3
+        (decisionRecorded && phone) ||
+        (!closed &&
+          !outcome &&
+          !held &&
+          !currentReceipt &&
+          !actionOverride &&
+          !isCard &&
+          (request.options?.length ?? 0) >= 3)
       }
     >
       {!closed && back}
@@ -1417,6 +1421,7 @@ export function RequestDetail({
               navigation={navigation}
               skipPayment={usesApprovalBlock}
               hideResultName={resultMatchesQuestion}
+              settled={decisionRecorded}
               sheet={{ why: isCard ? undefined : why }}
             />
           )}
@@ -1733,16 +1738,20 @@ export function RequestReference({
   request,
   space,
   navigation,
+  showKey = false,
 }: {
   request: Request;
   space?: { href: string; label: string };
   navigation: RouteNavigation;
+  showKey?: boolean;
 }) {
   const base = useContext(FrameWebBase);
   const { target } = request;
   const shown = shownTarget(target);
   const objectKey =
-    target.objectKey === target.title ? undefined : target.objectKey;
+    !showKey || target.objectKey === target.title
+      ? undefined
+      : target.objectKey;
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
@@ -1772,7 +1781,9 @@ export function RequestReference({
     return (
       <RequestRef
         space={{ ...space, href: spaceHref }}
-        target={{ ...target, href, objectKey }}
+        target={
+          objectKey || target.title ? { ...target, href, objectKey } : undefined
+        }
         onClick={(event) => {
           const node = event.target;
           const clicked =
@@ -1782,7 +1793,7 @@ export function RequestReference({
         }}
       />
     );
-  const hasTarget = Boolean(shown && (shown.objectKey || shown.title));
+  const hasTarget = Boolean(shown && (objectKey || shown.title));
   if (!space && !hasTarget) return null;
   return (
     <div className={css.reference}>

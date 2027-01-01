@@ -172,6 +172,21 @@
   padding-inline-end: 2px;
 }
 
+.mark[data-size="compact"] .tile {
+  --tile-edge: var(--space-control-sm);
+
+  font-size: min(0.75rem, var(--space-md));
+}
+
+.mark[data-size="compact"] .cornerBadge {
+  --harness-logo-size: var(--space-xs);
+
+  inset-inline-end: calc(-1 * var(--space-2xs));
+  inset-block-end: calc(-1 * var(--space-2xs));
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
 .mark[data-size="lg"] .tile {
   --tile-edge: var(--space-2xl);
   --tile-radius: var(--radius-lg);

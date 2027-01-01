@@ -162,6 +162,7 @@
     "failed": "Couldn’t load people."
   },
   "taskPage": {
+    "commentRecordLabel": "the result for {title}",
     "staleResult": "<request></request> no longer applies.",
     "replacedResult": "<request></request> was replaced by result version {version, number}.",
     "replacementResultLink": "Open <request></request> for the current review.",

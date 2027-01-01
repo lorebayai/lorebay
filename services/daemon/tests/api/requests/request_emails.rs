@@ -147,12 +147,29 @@ pub(super) async fn remove_member(
     username: &str,
 ) -> Result<()> {
     let path = format!("{}/members/{username}", namespace_space_path(slug));
+    let preview = send_person(
+        server,
+        owner,
+        Method::DELETE,
+        &path,
+        json!({"confirm": false}),
+    )
+    .await;
+    ensure!(
+        preview.status() == StatusCode::UNPROCESSABLE_ENTITY,
+        "remove member preview failed: {}",
+        preview.text().await?
+    );
+    let confirmation = preview.json::<Value>().await?["confirmation"]
+        .as_str()
+        .context("missing confirmation")?
+        .to_owned();
     let response = send_person(
         server,
         owner,
         Method::DELETE,
         &path,
-        json!({"confirm": true}),
+        json!({"confirm": true, "confirmation": confirmation}),
     )
     .await;
     ensure!(

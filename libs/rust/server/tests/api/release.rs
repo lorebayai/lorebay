@@ -89,7 +89,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "web_api",
     "web_uploads",
 ];
-pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "personal_spaces";
 const REMOVED_FROM_ORG: &str = "was removed from the organization";
 
 #[tokio::test]

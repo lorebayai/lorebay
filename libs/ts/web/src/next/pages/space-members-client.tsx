@@ -191,6 +191,12 @@ export function SpaceMembersClient({
       : add && navigation.permissions?.has("write_content") && rows.length > 0),
   );
 
+  const leaveRequestsCopy = {
+    label: (count: number) =>
+      t("web.spaceManage.leave.requestsPassingOn", { count }),
+    fallback: t("web.spaceManage.leave.requestsFallback"),
+  };
+
   function clearConfirmationState() {
     leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
@@ -255,11 +261,7 @@ export function SpaceMembersClient({
           answer.value,
           person,
           rows,
-          {
-            label: (count) =>
-              t("web.spaceManage.leave.requestsPassingOn", { count }),
-            fallback: t("web.spaceManage.leave.requestsFallback"),
-          },
+          leaveRequestsCopy,
           requests,
         );
         setRemoval(nextData);
@@ -331,11 +333,13 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      const data = buildLeaveData(t, answer.value, person, rows, {
-        label: (count) =>
-          t("web.spaceManage.leave.requestsPassingOn", { count }),
-        fallback: t("web.spaceManage.leave.requestsFallback"),
-      });
+      const data = buildLeaveData(
+        t,
+        answer.value,
+        person,
+        rows,
+        leaveRequestsCopy,
+      );
       lastReviewedRef.current = { data, recipients: {} };
       pendingRecipientsRef.current = {};
       setPreviewPending(false);
@@ -688,7 +692,13 @@ export function SpaceMembersClient({
           requests = value;
         }
       }
-      const scope = JSON.stringify({ kind: "leave", goals, requests });
+      const confirmation = removal?.confirmation;
+      const scope = JSON.stringify({
+        kind: "leave",
+        goals,
+        requests,
+        confirmation,
+      });
       const idempotencyKey = confirmKeyFor(scope);
       inFlightRef.current = true;
       setConfirmPending(true);
@@ -699,10 +709,29 @@ export function SpaceMembersClient({
           namespace: namespace.id,
           space: space.id,
           confirm: true,
+          confirmation,
           idempotencyKey,
           ...(Object.keys(goals).length > 0 ? { goals } : {}),
           ...(requests ? { requests } : {}),
         });
+        if (answer.ok && answer.value.kind === "preview") {
+          writeUnresolvedRef.current = false;
+          confirmKeyRef.current = undefined;
+          const person = rows.find((entry) => entry.id === leaveId);
+          if (!person) return;
+          const data = buildLeaveData(
+            t,
+            answer.value,
+            person,
+            rows,
+            leaveRequestsCopy,
+            requests,
+          );
+          setRemoval(data);
+          lastReviewedRef.current = { data, recipients };
+          pendingRecipientsRef.current = recipients;
+          return;
+        }
         if (answer.ok) {
           redirecting = true;
           clearConfirmationState();
@@ -752,13 +781,18 @@ export function SpaceMembersClient({
     if (!subject) return;
     const { person } = subject;
 
-    const scope = `${change.kind}:${person.id}`;
+    const confirmation = removal?.confirmation;
+    const scope = `${change.kind}:${person.id}:${confirmation ?? ""}`;
     const idempotencyKey = confirmKeyFor(scope);
     inFlightRef.current = true;
     setConfirmPending(true);
     setConfirmError(undefined);
 
     let keepPending = false;
+    const showChanged = (preview: Parameters<typeof buildRemovalData>[1]) => {
+      confirmKeyRef.current = undefined;
+      setRemoval(buildRemovalData(t, preview, person));
+    };
     try {
       if (change.kind === "viewer") {
         const answer = await changeMemberAction({
@@ -767,8 +801,13 @@ export function SpaceMembersClient({
           ...subject.member,
           role: "viewer",
           confirm: true,
+          confirmation,
           idempotencyKey,
         });
+        if (answer.ok && answer.value.kind === "preview") {
+          showChanged(answer.value);
+          return;
+        }
         if (answer.ok) {
           roleKeysRef.current.delete(person.id);
           clearConfirmationState();
@@ -815,8 +854,13 @@ export function SpaceMembersClient({
         space: space.id,
         ...subject.member,
         confirm: true,
+        confirmation,
         idempotencyKey,
       });
+      if (answer.ok && answer.value.kind === "preview") {
+        showChanged(answer.value);
+        return;
+      }
       if (answer.ok) {
         keepPending = true;
         roleKeysRef.current.delete(person.id);

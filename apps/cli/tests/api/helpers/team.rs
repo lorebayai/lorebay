@@ -14,6 +14,35 @@ pub async fn team() -> Server {
     server
 }
 
+pub async fn run_confirmed_with_preview(server: &Server, args: &[&str]) -> (Output, Output) {
+    let mut preview_args = args.to_vec();
+    if !preview_args.contains(&"--yes") {
+        preview_args.push("--yes");
+    }
+    let preview = server.run(&preview_args).await;
+    assert_eq!(
+        preview.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let confirmation = if preview_args.contains(&"--json") {
+        let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+        problem["confirmation"].as_str().unwrap().to_owned()
+    } else {
+        let text = String::from_utf8_lossy(&preview.stderr);
+        text.split("Confirm with --confirmation ")
+            .nth(1)
+            .and_then(|tail| tail.split_whitespace().next())
+            .unwrap()
+            .to_owned()
+    };
+    let mut confirm_args = preview_args;
+    confirm_args.extend(["--confirmation", &confirmation]);
+    let confirmed = server.run(&confirm_args).await;
+    (preview, confirmed)
+}
+
 pub async fn create(server: &Server, name: &str) -> String {
     let output = server.run(&["space", "create", name, "--json"]).await;
     assert_success(&output);
@@ -79,19 +108,20 @@ pub fn assert_usage(output: &Output) {
     assert_eq!(error["code"], "cli.usage");
 }
 
-pub fn assert_removal(removed: &Output, mode: &str) {
+pub fn assert_removal(preview: &Output, removed: &Output, mode: &str) {
+    assert_eq!(preview.status.code(), Some(2));
     assert_success(removed);
     if mode == "json" {
-        let preview: Value = serde_json::from_slice(&removed.stderr).unwrap();
-        assert!(preview["preview"].as_array().unwrap().len() >= 2);
-    } else {
-        let preview = String::from_utf8_lossy(&removed.stderr);
-        assert!(preview.contains("loses access"));
-        assert!(preview.contains("work stays marked as theirs"));
-    }
-    if mode == "json" {
+        let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+        assert!(problem["preview"].as_array().unwrap().len() >= 2);
         assert_eq!(body(removed), json!({"outcome":"done"}));
     } else {
+        let preview_text = String::from_utf8_lossy(&preview.stderr);
+        assert!(preview_text.contains("loses access"), "{preview_text}");
+        assert!(
+            preview_text.contains("work stays marked as theirs"),
+            "{preview_text}"
+        );
         assert_eq!(removed.stdout, b"Member removed.\n");
     }
 }

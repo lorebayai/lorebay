@@ -1,3 +1,4 @@
+use crate::helpers;
 use lorebay_core::SpaceInputError;
 use lorebay_core::{AgentStorage, PersonStorage, StorageTotals};
 use std::iter::once;
@@ -16,13 +17,13 @@ use lorebay_core::{
     RecordedPlanRevision, RequestAnswer, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges,
     SpaceError, SpaceHoldScope, SpaceRole, TaskAccessError, TaskEnding, TaskError, TaskFinishInput,
     TaskResultDraft, TaskResultInput, TaskTarget, TenantKind, add_finding, add_goal_update,
-    add_person, add_round, add_space_member, answer_request, archive_space, ask_question,
-    change_goal, change_space, change_space_template, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal, finish_task,
-    get_personal_context, join_goal, list_namespace_tasks, load_agent_list_facts,
-    mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
-    read_plan_revision, read_space, read_space_link, read_task, remove_agent,
-    revise_person_request, revise_plan, set_goal, submit_person_request,
+    add_person, add_round, add_space_member, answer_request, ask_question, change_goal,
+    change_space, change_space_template, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, delete_space, drop_goal, finish_task, get_personal_context,
+    join_goal, list_namespace_tasks, load_agent_list_facts, mark_knowledge_up_to_date, plan_task,
+    pursue_goal, read_agent_admissions, read_person_request, read_plan_revision, read_space,
+    read_space_link, read_task, remove_agent, revise_person_request, revise_plan, set_goal,
+    submit_person_request,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -131,7 +132,9 @@ async fn delete_space_deletes_archived_space_and_answers_generic_after() {
 
 async fn archive_for_review(f: &Fixture, space: &str) {
     let (state, owner) = (&f.state, &f.person);
-    archive_space(state, owner, space, true).await.unwrap();
+    helpers::archive_space_confirmed(state, owner, space)
+        .await
+        .unwrap();
     let scope = SpaceHoldScope::Space(uid(space));
     hold_for_review(state, &owner.tenant_id, scope)
         .await
@@ -1273,7 +1276,7 @@ async fn create_named_space(f: &Fixture, name: &str) -> Space {
 }
 
 async fn archive(f: &Fixture) -> Space {
-    archive_space(&f.state, &f.person, SPACE, true)
+    helpers::archive_space_confirmed(&f.state, &f.person, SPACE)
         .await
         .unwrap()
 }

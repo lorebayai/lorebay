@@ -6,7 +6,7 @@
 
 .summary section {
   display: grid;
-  gap: var(--summary-gap, var(--space-sm));
+  row-gap: var(--summary-gap, var(--space-sm));
   padding-block: var(--summary-gap, var(--space-sm));
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -78,6 +78,10 @@
   row-gap: var(--summary-agent-gap, var(--space-xs));
 }
 
+.handoff {
+  align-items: center;
+}
+
 .handoff > :last-child {
   --select-width: var(
     --summary-picker-width,
@@ -86,6 +90,11 @@
 
   inline-size: min(100%, var(--select-width));
   justify-self: end;
+}
+
+.handoffNote {
+  margin-block-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
 }
 
 .mark {

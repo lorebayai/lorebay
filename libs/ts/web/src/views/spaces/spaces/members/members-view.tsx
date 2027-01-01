@@ -2028,6 +2028,7 @@ function Roster({
               space={space}
               change={dialog}
               person={person}
+              readerId={readerId}
               data={data}
               presence={presence}
               confirmPending={confirmPending}

@@ -2,13 +2,17 @@
 
 import { useTranslations } from "#translator";
 import { X } from "lucide-react";
-import { ConfirmDialog } from "../../../patterns/confirm-dialog";
+import {
+  ConfirmDialog,
+  type ConfirmDialogRow,
+} from "../../../patterns/confirm-dialog";
 import {
   PhoneSheet,
   PhoneSheetAction,
   PhoneSheetContent,
 } from "../../../patterns/phone-sheet";
-import { AgentMark } from "../../shared/agent-mark";
+import { usePhonePreference } from "../../../primitives/popover";
+import { ChangeSummary } from "../../shared/change-summary";
 import {
   RolePickerRadios,
   roleLabel,
@@ -40,27 +44,77 @@ export function RemovalDialog({
   onConfirm: () => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
+  const phone = usePhonePreference() === true;
   const first = `\u2068${firstName(member.name)}\u2069`;
   const organization = `\u2068${person.organization}\u2069`;
   const { impact } = member;
   const leaving = kind === "leave";
+  const moreAgents = impact.moreAgents ?? 0;
+  const agentCount = impact.agents.length + moreAgents;
+  const hasEffects = agentCount > 0 || Boolean(impact.passes);
+  const stays = leaving
+    ? t("ui.people.memberDialogs.leaveStays")
+    : t("ui.people.memberDialogs.removeStays");
   const access = leaving
     ? t("ui.people.memberDialogs.leaveAccess")
-    : t("ui.people.memberDialogs.removeAccess", {
-        name: first,
-        possessive: impact.possessive ?? t("ui.people.memberDialogs.their"),
-      });
-  const moreAgents = impact.moreAgents ?? 0;
-  const hasEffects = !!(
-    impact.agents.length ||
-    moreAgents > 0 ||
-    impact.passes
-  );
+    : t("ui.people.memberDialogs.removeAccess", { name: first });
+  const agentAccess =
+    agentCount > 0
+      ? t("ui.people.memberDialogs.agentsLoseAccess", { count: agentCount })
+      : "";
+  const agentWork = impact.agents.flatMap(({ name, stops }) => {
+    const work = stops.trim();
+    if (!work) return [];
+    return [
+      agentCount > 1
+        ? t("ui.people.memberDialogs.agentStop", {
+            name: `\u2068${name}\u2069`,
+            stops: work,
+          })
+        : work,
+    ];
+  });
+  const stoppedWork = format.list(agentWork, "and");
+  const singleWork =
+    impact.agents.length === 1 ? impact.agents[0]?.stops.trim() : undefined;
+  const facts: ConfirmDialogRow[] = [];
+  if (stoppedWork) {
+    facts.push([stoppedWork, t("ui.people.memberDialogs.stops"), "stops"]);
+  }
+  if (impact.passes) {
+    facts.push([
+      impact.passes,
+      t("ui.people.memberDialogs.passesOn"),
+      "passes",
+    ]);
+  }
+  const description = [
+    access,
+    agentAccess,
+    !hasEffects && stays,
+    phone &&
+      stoppedWork &&
+      t("ui.people.memberDialogs.stoppedWorkSummary", { work: stoppedWork }),
+    phone &&
+      impact.passes &&
+      t("ui.people.memberDialogs.handoffSummary", { work: impact.passes }),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const counts = impact.agents.length > 1 ? [...agentWork] : [];
+  if (moreAgents > 0) {
+    counts.push(
+      impact.agents.length
+        ? t("ui.people.memberDialogs.moreAgents", { count: moreAgents })
+        : t("ui.people.memberDialogs.agentsCount", { count: moreAgents }),
+    );
+  }
 
   return (
     <ConfirmDialog
       open={open}
-      presentation="dialog"
+      presentation="auto"
       tone="danger"
       title={
         leaving
@@ -70,9 +124,7 @@ export function RemovalDialog({
               organization,
             })
       }
-      cancelLabel={t("ui.people.memberDialogs.keep", {
-        name: leaving ? organization : first,
-      })}
+      cancelLabel={t("ui.people.memberDialogs.cancel")}
       confirmLabel={
         leaving
           ? t("ui.people.memberDialogs.leave", { organization })
@@ -85,53 +137,25 @@ export function RemovalDialog({
         if (!next) onClosed();
       }}
       onConfirm={onConfirm}
-      description={hasEffects ? undefined : access}
-      consequences={
-        hasEffects && (
-          <dl className={styles.consequences}>
-            <div>
-              <dt>{t("ui.people.memberDialogs.now")}</dt>
-              <dd>{access}</dd>
-            </div>
-            <div>
-              <dt>{t("ui.people.memberDialogs.stops")}</dt>
-              <dd>
-                {impact.agents.length ? (
-                  <ul className={styles.stops}>
-                    {impact.agents.map(({ name, harness, tone, stops }) => (
-                      <li key={name}>
-                        <AgentMark
-                          name={name}
-                          harness={harness}
-                          tone={tone}
-                          nested
-                        />{" "}
-                        <span className={styles.stopSummary}>{stops}</span>
-                      </li>
-                    ))}
-                    {moreAgents > 0 && (
-                      <li>
-                        {t("ui.people.memberDialogs.moreAgents", {
-                          count: moreAgents,
-                        })}
-                      </li>
-                    )}
-                  </ul>
-                ) : moreAgents > 0 ? (
-                  t("ui.people.memberDialogs.agentsCount", {
-                    count: moreAgents,
-                  })
-                ) : (
-                  t("ui.people.memberDialogs.noAgents")
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{t("ui.people.memberDialogs.passes")}</dt>
-              <dd>{impact.passes}</dd>
-            </div>
-          </dl>
-        )
+      description={description}
+      facts={phone ? undefined : facts}
+      changes={
+        hasEffects ? (
+          <ChangeSummary
+            passesOn={impact.passes ? { summary: impact.passes } : undefined}
+            stops={{
+              agents: impact.agents.map(({ name, harness, tone }, index) => ({
+                id: `${String(index)}:${name}`,
+                name,
+                harness,
+                tone,
+              })),
+              agentWork: singleWork ? [singleWork] : undefined,
+              counts,
+            }}
+            stays={stays}
+          />
+        ) : undefined
       }
     />
   );

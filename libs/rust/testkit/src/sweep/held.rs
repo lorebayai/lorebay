@@ -10,7 +10,7 @@ use super::archived::{
     remove_seed_comment, state_change,
 };
 use super::mcp::{arguments, rpc, tool};
-use super::routes::{Target, created, problem, read};
+use super::routes::{Target, confirmed_write, created, problem, read};
 use super::{Ledger, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
@@ -99,12 +99,15 @@ async fn finish_held_space(
     mark_seed_task(server, target).await?;
     ledger.insert("case held_MarkSeen".into());
     let remove = format!("{path}/members/{}", fixture.bob.username);
-    server
-        .request(Method::DELETE, &remove, Some(&target.owner.browser))
-        .json(&json!({"confirm":true}))
-        .send()
-        .await?
-        .error_for_status()?;
+    confirmed_write(
+        server,
+        &target.owner.browser,
+        Method::DELETE,
+        &remove,
+        json!({}),
+    )
+    .await?
+    .error_for_status()?;
     let request = read(server, request, &target.owner.browser).await?;
     ensure!(
         request["waits_on"]["id"] == target.person_id,

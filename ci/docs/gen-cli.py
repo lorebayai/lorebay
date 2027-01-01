@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/reference/cli.md from live clap --help output."""
+"""Generate docs/reference/scripts/cli.md from live clap --help output."""
 
 from pathlib import Path
 import os
@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-OUT = ROOT / "docs/reference/cli.md"
+OUT = ROOT / "docs/reference/scripts/cli.md"
 ROOT_SKIP = {"-h", "--help", "-V", "--version"}
 SUB_SKIP = {"-h", "--help"}
 LONG_FLAG = re.compile(r"(?:(-[a-zA-Z]),\s*)?(--[a-z0-9][a-z0-9-]*)(?:\s+(<[^>]+>|\[[^\]]+\]))?(?:\.\.\.)?")

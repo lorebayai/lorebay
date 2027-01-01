@@ -1,51 +1,83 @@
 # Lorebay manuals
 
-The manuals for people who install, run, administer and use Lorebay, and for
-developers who extend it. Each line names one manual and links it once it is
-written.
+The user manual for people who install, run, administer and use Lorebay. Start
+at the [manual start page](index.md) or browse by part and group below.
 
-- [Antigravity](antigravity.md): connect, sign in and add the plugin.
-- [Concepts](concepts.md): server, namespace, org, person, account, space,
-  goal, task, outline, Knowledge, file, request, agent and key.
-- [Install](install.md): native, Docker Compose, release archives, the two
-  processes and loopback access.
-- [Configuration reference](configuration.md): every server and renderer
-  setting, and the web's list sizes, waits and delays, with defaults and ranges.
-- [Files](files.md): searching a space's task files and links, what is indexed
-  and who can search.
-- [Knowledge](knowledge.md): how keyword search matches, ranks and shows
-  snippets, and cursor version changes.
-- [People and sign-in administration](people.md): users file, usernames,
-  server admins, sign-up policy, allowlist, setup links, bot check, roles and
-  OIDC issuers.
-- [Upgrades](upgrades.md): schema checks, fresh-database requirement, and
-  replacing binaries or images.
-- [Backup and restore](backup.md): database, storage root, key files, restore
-  hold and status.
-- [Monitoring and operations](operations.md): logs, OpenTelemetry, readiness,
-  jobs, shutdown and restore marks.
-- [Operator commands](operator.md): export or close one account and manage operator acts.
-- [Security hardening](security.md): TLS, listeners, permissions, key rotation,
-  limits and log redaction.
-- [Rules](rules.md): roles and permissions, task states, keys, references, and
-  short links.
-- [CLI reference](reference/cli.md): generated from `lorebay` and `lorebayd`
-  command definitions.
-- [MCP tool reference](reference/mcp.md): generated from the MCP tool catalog.
-- [Web API reference](reference/web-api.md): generated from OpenAPI route
-  definitions.
-- [Connect agents](connect-agents.md): one message into your agent's chat,
-  consent, the MCP address per namespace, join prompts and manual commands.
-- [Connect your AI and start a space](start/invite-an-agent.md): add an AI tool
-  to a space from Members, sign in and verify it joined.
-- [Extending Lorebay](extending.md): ports, registries, hooks, capabilities,
-  release gates and the reference host.
-- [Contributing](contributing.md): repository layout, project kinds, crate
-  layers, naming conventions and checks.
-- [Data and privacy](data.md): where data is stored, sealing, retention,
-  erasure, account deletion and org deletion.
-- [Troubleshooting and FAQ](troubleshooting.md): startup refusals, HTTP
-  statuses, restore holds and common fixes.
+- **[Get started](start/index.md)**
+  - **Before you begin:**
+    - [What Lorebay is](start/before-you-begin/what-lorebay-is.md): the idea in
+      a minute, and how you, your agents, and your team work together.
+    - [Words we use](start/before-you-begin/words.md): everyday definitions for
+      account, organization, Personal, person, role, space, agent, goal, task,
+      outline, Knowledge, file, request, and key.
+  - **Your first hour:**
+    - [Create your account or sign in](start/first-hour/sign-in.md): sign up or
+      sign in on Lorebay Cloud or a self-hosted server.
+    - [Connect your AI and start a space](start/first-hour/invite-an-agent.md):
+      connect your AI tool and start your first space on either edition.
+    - [Give your first task](start/first-hour/first-task.md): ask your agent
+      for work and follow its progress in Lorebay.
+    - [If something doesn't work](start/first-hour/troubleshooting.md): fixes
+      sorted by what you see on screen, and links to server error pages.
+- **[Use Lorebay](use/index.md)**
+  - **Do the work:**
+    - [Keep what your team learns](use/work/knowledge.md): search a space's
+      published Knowledge entries by keyword.
+    - [Share files and choose who sees them](use/work/files.md): search a
+      space's task files and links and filter results.
+  - **Your team:**
+    - [What each role may do](use/team/roles.md): namespace and space roles,
+      caps and permissions.
+- **[Connect your AI](connect/index.md)**
+  - **Pick your tool:**
+    - [Claude Code, Codex and other coding tools](connect/tools/coding-tools.md):
+      one message into your agent's chat, consent, MCP addresses, join prompts
+      and manual commands.
+    - [Antigravity](connect/tools/antigravity.md): connect, sign in and add the
+      plugin.
+- **[Run your own server](server/index.md)**
+  - **Set it up:**
+    - [Install](server/set-up/install.md): native, Docker Compose, release
+      archives, the two processes and loopback access.
+    - [Web address and HTTPS](server/set-up/https.md): replace TLS certificates
+      and check nginx TLS defaults.
+    - [Set up accounts and sign-in](server/set-up/accounts.md): users file,
+      usernames, server admins, sign-up policy, allowlist, setup links, bot
+      check and OIDC issuers.
+    - [Change a setting](server/set-up/settings.md): edit settings files or
+      `LOREBAY__` environment variables and restart.
+    - [Make it secure](server/set-up/security.md): listeners, permissions, key
+      rotation, limits and log redaction.
+  - **Keep it running:**
+    - [Update your server](server/keep-running/update.md): schema checks,
+      fresh-database requirement and replacing binaries or images.
+    - [Back up and restore](server/keep-running/back-up-and-restore.md):
+      database, storage root, key files, restore hold, status and restore
+      steps.
+    - [Check health and fix errors](server/keep-running/health-and-errors.md):
+      logs, OpenTelemetry, readiness, jobs, shutdown, startup refusals and
+      runtime statuses.
+  - **Behind the scenes:**
+    - [Account commands](server/internals/account-commands.md): export or close
+      one account and manage operator acts.
+    - [What is stored where](server/internals/data.md): where data is stored,
+      sealing, retention, erasure, account deletion and org deletion.
+- **[Reference](reference/index.md)**
+  - **For scripts:**
+    - [Command line](reference/scripts/cli.md): generated from `lorebay` and
+      `lorebayd` command definitions.
+    - [Web API](reference/scripts/web-api.md): generated from OpenAPI route
+      definitions.
+  - **For agent builders:**
+    - [What agents can do](reference/agent-builders/mcp.md): generated from the
+      MCP tool catalog.
+    - [Exact rules, codes and errors](reference/agent-builders/rules.md): task
+      states, keys, references and short links.
+    - [How search works](reference/agent-builders/search.md): file search
+      coverage and Knowledge keyword matching, ranking, snippets and cursors.
+  - **For server owners:**
+    - [All settings](reference/server-owners/configuration.md): every server,
+      renderer and web setting with defaults, ranges and loading order.
 
 Run `bash ci/docs/gen-all.sh` after a change to a command, a tool or a route,
 or when the Nightly says so.

@@ -25,13 +25,14 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AgentSignInTimers, AgentsConfig, AuthState, Config, DatabaseAccounts, EmailChange,
-    EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity, MCP_SURFACE, NewAccount,
-    OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource, SecondStep, Settings,
-    SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
-    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
-    consent_request_routes, default_account_store, default_sign_up_policy, jobs, link_routes,
-    list_identities_route, oauth_routes, password_route, profile_routes, remove_identity_route,
-    routes, session_routes, state as auth_state, token_verifier,
+    EmailChangeAddress, EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity,
+    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource,
+    SecondStep, Settings, SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts,
+    Verified, WEB_API_SURFACE, WaysToSignIn, add_identity_route, caller_resolver,
+    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
+    default_sign_up_policy, jobs, link_routes, list_identities_route, oauth_routes, password_route,
+    profile_routes, remove_identity_route, routes, session_routes, state as auth_state,
+    token_verifier,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -39,10 +40,10 @@ use lorebay_core::{
     CliSignInEndReason, DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason,
     LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
     PERSONAL_SPACES_SURFACE, Person, PersonalContextAccess, PersonalContextJournal, RecordRef,
-    Refs, RequestKinds, SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug,
-    WriteOperation, WriteRecord, WriteScope, change_space_member_role_in, create_tenant,
-    delete_tenant, people_in_tenant, personal_context_purge_function, resolve_tenant,
-    tenants_by_id,
+    Refs, RemovalConfirmation, RequestKinds, SHORT_LINKS_SURFACE, Space, SpaceError, Tenant,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, archive_space,
+    change_space_member_role_in, create_tenant, delete_tenant, leave_space, people_in_tenant,
+    personal_context_purge_function, remove_space_member, resolve_tenant, tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -177,6 +178,10 @@ pub(super) struct RecordingAccountStore {
     ended_other_sessions: Arc<Mutex<Vec<(String, IdempotencyKey)>>>,
     #[builder(default = Arc::default())]
     email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
+    #[builder(default = Arc::default())]
+    email_change_confirmation_reads: Arc<Mutex<Vec<bool>>>,
+    #[builder(default = Arc::default())]
+    email_change_confirmed: Arc<Mutex<Option<Vec<EmailChangeAddress>>>>,
     #[builder(default = Arc::default())]
     email_change_hold: Arc<Mutex<CallHold>>,
     #[builder(default = Arc::default())]
@@ -417,6 +422,27 @@ impl RecordingAccountStore {
             .clone()
     }
 
+    pub fn email_change_confirmation_reads(&self) -> Vec<bool> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_email_change_confirmed(&self, confirmed: Vec<EmailChangeAddress>) {
+        *self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(confirmed);
+    }
+
+    pub fn set_email_change_mode(&self, mode: FlowMode) {
+        *self
+            .email_change_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
+
     pub fn password_changes(&self) -> Vec<IdempotencyKey> {
         self.password_changes
             .lock()
@@ -541,6 +567,28 @@ impl AccountStore for RecordingAccountStore {
             }
             Ok(())
         })
+    }
+
+    fn email_change_confirmed<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        new_address: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<EmailChangeAddress>>> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(credential.is_some());
+        if let Some(confirmed) = self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Box::pin(ready(Ok(confirmed)));
+        }
+        self.inner
+            .email_change_confirmed(credential, account_id, new_address)
     }
 
     fn end_other_sessions<'a>(
@@ -2893,13 +2941,101 @@ pub(super) async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    let confirmation = if role == SpaceRole::Viewer {
+        match state
+            .run_retrying_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    caller,
+                    slug,
+                    (username, None),
+                    (role, RemovalConfirmation::Preview, &BTreeMap::new()),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(member) => return Ok(member),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     state
         .run_retrying_write(async |write| {
             let empty = BTreeMap::new();
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
-                .await
+            change_space_member_role_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (role, confirmation.clone(), &empty),
+            )
+            .await
         })
         .await
+}
+
+pub(super) async fn remove_space_member_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    username: &str,
+) -> Result<(), SpaceMemberError> {
+    let confirmation =
+        match remove_space_member(state, caller, space, username, RemovalConfirmation::Preview)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        };
+    remove_space_member(state, caller, space, username, confirmation).await
+}
+
+pub(super) async fn leave_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceMemberError> {
+    let recipients = Default::default();
+    let confirmation = match leave_space(
+        state,
+        caller,
+        space,
+        &recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmLeavePreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    leave_space(state, caller, space, &recipients, confirmation).await
+}
+
+pub(super) async fn archive_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<Space, SpaceError> {
+    let confirmation = match archive_space(state, caller, space, RemovalConfirmation::Preview).await
+    {
+        Ok(already) => return Ok(already),
+        Err(SpaceError::ArchiveConfirm(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    archive_space(state, caller, space, confirmation).await
 }
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {

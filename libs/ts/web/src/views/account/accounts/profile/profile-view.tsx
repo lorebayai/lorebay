@@ -98,8 +98,6 @@ function PendingEmail({
   const sent = change.linksSent ?? [];
   const both = sent.length >= 2 || (sent.length === 0 && confirmBoth === true);
   const one = sent.length === 1 || (sent.length === 0 && confirmBoth === false);
-  const confirmedKnown =
-    change.currentConfirmed === true || change.newConfirmed === true;
   const firstAddress =
     sent.length >= 2 ? (sent[0] ?? currentAddress) : currentAddress;
   const nextAddress =
@@ -129,7 +127,7 @@ function PendingEmail({
             />
           ),
         });
-  } else if (both && (sent.length >= 2 || confirmedKnown)) {
+  } else if (both) {
     message = t.rich(
       change.currentConfirmed
         ? "web.account.profile.pendingEmail.pendingBothCurrent"
@@ -993,6 +991,7 @@ export function ProfileView(props: ProfileViewProps) {
                 accountId: photo.account.id,
                 name: photo.account.name,
                 photo: photo.account.photo,
+                maxSize: photo.photoMaxSize,
                 compact: photoLayout?.compact ?? false,
                 save:
                   photo.state === "offline-cached"

@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { PreviewChangedNotice } from "../views/spaces/spaces/remove-someone/preview-changed-notice";
 import {
   archiveEffect,
   restoredSpaceWords,
@@ -343,9 +344,11 @@ function SpaceSettingsScenario({
   const [confirmation, setConfirmation] = useState<Confirmation | undefined>(
     state === "archive" || state === "delete"
       ? state
-      : state === "new-code"
-        ? "code"
-        : undefined,
+      : state === "archive-changed"
+        ? "archive"
+        : state === "new-code"
+          ? "code"
+          : undefined,
   );
   const [receipt, setReceipt] = useState("");
   const [exportState, setExportState] = useState<
@@ -996,6 +999,8 @@ function SpaceSettingsScenario({
           description: archiveWords,
           variant: "counted-effects",
           layout: "sectioned",
+          notice:
+            state === "archive-changed" ? <PreviewChangedNotice /> : undefined,
           confirmLabel: "Archive the space",
           cancelLabel: "Keep the space",
           sections: [

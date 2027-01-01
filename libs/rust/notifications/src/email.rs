@@ -5,7 +5,7 @@ use url::{Host, Url};
 
 use crate::types::format_email_quote;
 use crate::{
-    Category, EmailClass, EmailRule, InlineImage, NotificationClass, Notifier, RenderedEmail,
+    Category, EmailClass, EmailRule, InlineImage, Link, NotificationClass, Notifier, RenderedEmail,
     RenderedText, messages,
 };
 
@@ -63,6 +63,7 @@ pub(crate) struct EmailContext<'a> {
     pub(crate) home: Option<Url>,
     pub(crate) relay_entries: &'a [RenderedText],
     pub(crate) digest: Option<&'a DigestBody>,
+    pub(crate) second_link: Option<&'a Link>,
 }
 
 /// What an email is sent under.
@@ -222,6 +223,7 @@ pub(crate) fn render_email(
         footer,
         entries: context.relay_entries,
         sections: context.digest.map_or(&[][..], |digest| &digest.sections),
+        second_link: context.second_link,
         unsubscribe: context
             .unsubscribe_page
             .as_ref()
@@ -358,6 +360,7 @@ struct Layout<'a> {
     footer: &'a [Message],
     entries: &'a [RenderedText],
     sections: &'a [DigestSection],
+    second_link: Option<&'a Link>,
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,
     manage: Message,
