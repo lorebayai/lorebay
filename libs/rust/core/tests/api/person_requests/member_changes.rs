@@ -10,8 +10,9 @@ use lorebay_core::{
     AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, ExportScope, FeedFilters,
     FeedPosition, LibraryState, NewTask, PageOptions, PersonDetails, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
-    RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    WaitingRequestFilters, add_space_member, ask_question, change_agent_member_role, change_person,
+    RemovalConfirmation, RequestApproval, RequestDecline, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceRole, WaitingRequestFilters, add_space_member,
+    approve_request_in_namespace, ask_question, change_agent_member_role, change_person,
     change_space, change_space_member_role_in, claim_task, decide_agent_join, decline_request,
     get_goal, list_feed, list_person_requests, list_waiting_requests, plan_task,
     read_agent_admissions, read_export_content, read_person_request, read_person_request_by_id,
@@ -633,13 +634,36 @@ async fn adds_together(fixture: &Fixture) -> anyhow::Result<()> {
         report_pid: Some(report_pid),
         ..Gates::default()
     });
-    let owner = browser(&fixture.person);
+    let owner = browser_session(&fixture.person);
+    let plain = step_up_state(fixture);
+    let first_input = RequestApproval {
+        preview: read_preview(&plain, &owner, &first).await,
+        ..RequestApproval::default()
+    };
+    let second_input = RequestApproval {
+        preview: read_preview(&plain, &owner, &second).await,
+        ..RequestApproval::default()
+    };
+    create_approval_step_up(&plain, &owner, &first).await?;
+    create_approval_step_up(&plain, &owner, &second).await?;
     let approval = tokio::spawn({
         let owner = owner.clone();
-        async move { approve(&paused, &owner, &first).await }
+        async move {
+            paused
+                .run_write(async |write| {
+                    approve_request_in_namespace(write, &owner, &first, first_input).await
+                })
+                .await
+        }
     });
     held.reached().await;
-    let refused = tokio::spawn(async move { approve(&watched, &owner, &second).await });
+    let refused = tokio::spawn(async move {
+        watched
+            .run_write(async |write| {
+                approve_request_in_namespace(write, &owner, &second, second_input).await
+            })
+            .await
+    });
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
     held.release();
     approval.await??;
