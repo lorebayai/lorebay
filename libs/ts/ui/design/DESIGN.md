@@ -1992,7 +1992,8 @@ here.
 - **Gone page.** A 48px title (36px on phones) says what happened. One line
   gives the actor, date and reason. One button at least 260px by 48px leads
   on as the primary action and fills the width on phones. Show “See details” beneath the button
-  when there are details to read. The page uses words alone on its surface.
+  when there are details to read. At enlarged text sizes, cap the phone title
+  by the available width. The page uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. The active
   step uses 28px serif text and holds the button. Completed steps stay quiet.
 - **Choice in a sentence.** An underlined picker takes the height and weight
@@ -3441,7 +3442,7 @@ components:
   checks-layout-gap: {size: "{spacing.2xl}"}
   gone-page: {width: 640px}
   gone-page-title: {typography: "600 3rem/1.08 var(--font-fraunces)"}
-  gone-page-phone-title: {typography: "600 2.25rem/1.12 var(--font-fraunces)"}
+  gone-page-phone-title: {size: 2.25rem, typography: "600 var(--gone-page-phone-title-size)/1.12 var(--font-fraunces)"}
   gone-page-action: {width: 260px}
   meter-goal: {height: 6px, backgroundColor: "{colors.bar-soft}"}
   meter-compact: {backgroundColor: "{colors.outline-subtle}", width: 64px, height: 6px}
