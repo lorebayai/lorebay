@@ -1707,7 +1707,13 @@ async fn decide_agent_join_refuses_contributor() {
         ),
     ] {
         let path = format!("{}/{agent}/{action}", agents_path());
-        let resp = request(&server, &bob, Method::POST, &path, body).await;
+        let resp = server
+            .internal(Method::POST, &path, "127.0.0.1")
+            .bearer_auth(bob["access_token"].as_str().unwrap())
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
         assert_problem(resp, status, code).await;
     }
     server.stop().await;
