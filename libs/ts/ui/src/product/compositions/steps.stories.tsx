@@ -446,9 +446,12 @@ function ConnectTitle({
   oneSpace?: boolean;
 }) {
   const [tool, setTool] = useState<Tool>("codex");
+  const [reading, setReading] = useState(false);
+  const messageId = useId();
+  const text = tool === "claude-app" ? address : messages[tool];
 
   return (
-    <main className={styles.stage}>
+    <main className={styles.connectStage}>
       <Card className={styles.connectSheet} data-phone={phone || undefined}>
         <h1 className={styles.connectTitle}>
           {arabic ? "اربط" : "Connect"}{" "}
@@ -468,7 +471,7 @@ function ConnectTitle({
                   harness={tool}
                   presentation="nested"
                   namedBy={tools[tool].name}
-                  size="header"
+                  className={styles.connectTool}
                 />
               }
             />
@@ -519,12 +522,38 @@ function ConnectTitle({
                 </Button>
               ) : (
                 <>
-                  <StepCopy
-                    value={tool === "claude-app" ? address : messages[tool]}
-                    label={arabic ? "نسخ" : "Copy"}
-                    manualLabel={arabic ? "اقرأ الرسالة" : "Read the message"}
-                    primary
-                  />
+                  <div className={styles.connectActions}>
+                    <CopyButton
+                      className={styles.connectCopy}
+                      size="answer"
+                      variant="primary"
+                      hideIcon
+                      label={arabic ? "نسخ" : "Copy"}
+                      text={text}
+                      onResult={(result) => {
+                        if (result === "failed") setReading(true);
+                      }}
+                    />
+                    <Link
+                      variant="place"
+                      render={<button type="button" />}
+                      aria-expanded={reading}
+                      aria-controls={messageId}
+                      onClick={() => {
+                        setReading(!reading);
+                      }}
+                    >
+                      {arabic ? "اقرأ الرسالة" : "Read the message"}
+                    </Link>
+                  </div>
+                  <div id={messageId} hidden={!reading}>
+                    {reading && (
+                      <ManualCopy
+                        value={text}
+                        label={arabic ? "الرسالة" : "Message"}
+                      />
+                    )}
+                  </div>
                   {refused && (
                     <p className={styles.reason} role="status">
                       Copy didn't work. Use “Read the message” to copy it by

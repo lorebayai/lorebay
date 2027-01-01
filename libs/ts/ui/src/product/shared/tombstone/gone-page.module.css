@@ -1,5 +1,6 @@
 .page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   box-sizing: border-box;
   align-content: center;
   justify-items: center;
@@ -14,12 +15,14 @@
 
 .content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   inline-size: min(100%, var(--gone-page-width));
   gap: var(--space-sm);
 }
 
 .title {
+  inline-size: 100%;
   margin: 0;
   font: var(--gone-page-title-typography);
   text-wrap: balance;

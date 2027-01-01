@@ -3,8 +3,9 @@ import { useState } from "react";
 import { Button } from "../../../primitives/button";
 import { FilePreview } from "../../files/file-preview";
 import { AgentQuote } from "../../shared/agent-quote";
+import { StatusLabel } from "../../shared/status-label";
 import { QuestionSheet } from "../../shared/waiting-card";
-import { checkGoal } from "../../story-data/check-examples";
+import { checkGoal, checkHelpDesk } from "../../story-data/check-examples";
 import {
   storyDecision,
   storyDecisionFiles,
@@ -44,22 +45,36 @@ function GoalChecks({
   working?: boolean;
   refused?: boolean;
 }) {
-  const waiting = checkGoal.checks[3];
+  const goal = fold ? checkHelpDesk : checkGoal;
+  const checks = goal.checks;
+  const passed = checks.filter(({ mark }) => mark === "done");
+  const waiting =
+    checks.find(({ mark }) => mark === "waiting") ?? checkGoal.checks[3];
   const [active, setActive] = useState<string>(waiting.id);
   const [answering, setAnswering] = useState(false);
-  const opened = checkGoal.checks.find(({ id }) => id === active) ?? waiting;
+  const opened = checks.find(({ id }) => id === active) ?? waiting;
+  const status = <StatusLabel object="goal" state={fold ? "risk" : "on"} />;
+  const question =
+    opened.mark === "waiting"
+      ? fold
+        ? "Does it sound like us?"
+        : "Is the refund policy ready?"
+      : opened.label;
 
   return (
     <main className={styles.stage}>
-      <h1>{checkGoal.name}</h1>
+      <header className={styles.goalHeader}>
+        <h1>{goal.name}</h1>
+        <div className={styles.desktopStatus}>{status}</div>
+      </header>
       <CheckWithOpen
         progress={
           <CheckProgress
-            done={3}
-            total={checkGoal.checks.length}
+            done={passed.length}
+            total={checks.length}
             noun="checks"
-            status={<small>{checkGoal.status}</small>}
-            meta={checkGoal.due}
+            status={<div className={styles.phoneStatus}>{status}</div>}
+            meta={<span className={styles.desktopStatus}>{goal.due}</span>}
           />
         }
         list={
@@ -67,18 +82,16 @@ function GoalChecks({
             passedFold={
               fold
                 ? {
-                    count: 3,
+                    count: passed.length,
                     defaultOpen,
-                    children: checkGoal.checks
-                      .filter(({ mark }) => mark === "done")
-                      .map(({ id, ...row }) => (
-                        <CheckPlainRow key={id} {...row} />
-                      )),
+                    children: passed.map(({ id, ...row }) => (
+                      <CheckPlainRow key={id} {...row} />
+                    )),
                   }
                 : undefined
             }
           >
-            {checkGoal.checks
+            {checks
               .filter(({ mark }) => !fold || mark !== "done")
               .map(({ id, ...row }) => (
                 <CheckPlainRow
@@ -99,10 +112,7 @@ function GoalChecks({
           >
             <div className={styles.preview}>
               {fold ? (
-                <AgentQuote
-                  variant="display"
-                  text={storyDecision.recorded.quote}
-                />
+                <AgentQuote variant="display" text={checkHelpDesk.quote} />
               ) : (
                 <FilePreview
                   {...storyDecisionFiles.policy}
@@ -113,7 +123,12 @@ function GoalChecks({
             </div>
             <div className={styles.answerTeaser}>
               <QuestionSheet
-                title={opened.label}
+                title={question}
+                lead={
+                  fold && (
+                    <AgentQuote variant="display" text={checkHelpDesk.quote} />
+                  )
+                }
                 actions={
                   <Button
                     variant="primary"
@@ -129,7 +144,7 @@ function GoalChecks({
             </div>
             <div className={styles.answer}>
               <QuestionSheet
-                title={opened.label}
+                title={question}
                 asker={storyDecision.file.asker}
                 actions={
                   <>

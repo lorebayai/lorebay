@@ -1991,7 +1991,7 @@ here.
   48px beside the 316px list.
 - **Gone page.** A 48px title (36px on phones) says what happened. One line
   gives the actor, date and reason. One button at least 260px by 48px leads
-  on and fills the width on phones. Show “See details” beneath the button
+  on as the primary action and fills the width on phones. Show “See details” beneath the button
   when there are details to read. The page uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. The active
   step uses 28px serif text and holds the button. Completed steps stay quiet.
@@ -2336,8 +2336,11 @@ components:
   entity-picker-field-icon: {size: 14px}
   steps-number: {width: 2.5rem, typography: "600 2.125rem/1 var(--font-fraunces)"}
   steps-active: {typography: "600 1.75rem/1.15 var(--font-fraunces)"}
-  steps-quiet: {typography: "{typography.body-md}"}
+  steps-quiet: {typography: "{typography.body-lg}"}
   steps-check: {size: 1.125rem}
+  steps-story: {width: 616px}
+  steps-story-action: {width: 200px}
+  steps-story-tool: {size: 0.8em}
   copy-field-failed:
     backgroundColor: color-mix(in oklab, var(--color-primary) 18%, var(--color-surface-raised))
   copy-field-touch:
@@ -3436,7 +3439,7 @@ components:
   check-summary-waiting: {textColor: "light-dark(color-mix(in oklab, var(--color-accent) 88%, var(--color-on-surface)), var(--color-accent))"}
   checks-layout-list: {width: 316px}
   checks-layout-gap: {size: "{spacing.2xl}"}
-  gone-page: {width: 560px}
+  gone-page: {width: 640px}
   gone-page-title: {typography: "600 3rem/1.08 var(--font-fraunces)"}
   gone-page-phone-title: {typography: "600 2.25rem/1.12 var(--font-fraunces)"}
   gone-page-action: {width: 260px}

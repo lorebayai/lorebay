@@ -163,6 +163,16 @@
   outline-offset: var(--space-3xs);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .trigger[data-variant="title"]:not([data-disabled], :disabled):hover .value {
+    color: var(--color-primary);
+  }
+}
+
+.trigger[data-variant="title"]:not([data-disabled], :disabled):active .value {
+  color: var(--color-primary);
+}
+
 @media (pointer: coarse) {
   .trigger[data-variant="title"]::before {
     position: absolute;

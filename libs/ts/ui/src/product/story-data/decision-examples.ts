@@ -254,7 +254,7 @@ has the reference.`,
 export const storyGone = {
   version: {
     record: "Webinar slides",
-    title: "The version of November 18 was deleted",
+    title: "The version of November\u00a018 was deleted",
     line: `${approver.name} deleted it on November 25. “Wrong prices”`,
     action: "Open the newest, December 4",
     detail: "The December 4 version is still available.",

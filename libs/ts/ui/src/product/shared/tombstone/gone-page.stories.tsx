@@ -23,7 +23,11 @@ const meta = {
   args: {
     title: storyGone.version.title,
     line: storyGone.version.line,
-    action: <Button size="answer">{storyGone.version.action}</Button>,
+    action: (
+      <Button variant="primary" size="answer">
+        {storyGone.version.action}
+      </Button>
+    ),
     details: <p>{storyGone.version.detail}</p>,
   },
 } satisfies Meta<typeof GonePage>;
@@ -40,7 +44,11 @@ export const TakenBack: Story = {
   args: {
     title: storyGone.request.title,
     line: storyGone.request.line,
-    action: <Button size="answer">{storyGone.request.action}</Button>,
+    action: (
+      <Button variant="primary" size="answer">
+        {storyGone.request.action}
+      </Button>
+    ),
     note: storyGone.request.note,
     details: undefined,
   },
@@ -50,7 +58,11 @@ export const ErasedEntry: Story = {
   args: {
     title: storyGone.entry.title,
     line: storyGone.entry.line,
-    action: <Button size="answer">{storyGone.entry.action}</Button>,
+    action: (
+      <Button variant="primary" size="answer">
+        {storyGone.entry.action}
+      </Button>
+    ),
     details: undefined,
   },
 };
@@ -59,7 +71,9 @@ export const LongName: Story = {
     title: storyGone.long.title,
     line: storyGone.long.line,
     action: (
-      <Button size="answer">{storyGone.long.action} · 1,248 entries</Button>
+      <Button variant="primary" size="answer">
+        {storyGone.long.action} · 1,248 entries
+      </Button>
     ),
     details: undefined,
   },
@@ -78,7 +92,7 @@ export const Enlarged: Story = {
 export const Working: Story = {
   args: {
     action: (
-      <Button size="answer" loading>
+      <Button variant="primary" size="answer" loading>
         {storyGone.version.action}
       </Button>
     ),
@@ -93,7 +107,11 @@ export const Arabic: Story = {
   args: {
     title: rightToLeft.titles.long,
     line: rightToLeft.paragraphs[0],
-    action: <Button size="answer">{rightToLeft.back}</Button>,
+    action: (
+      <Button variant="primary" size="answer">
+        {rightToLeft.back}
+      </Button>
+    ),
     details: undefined,
   },
   tags: ["!rtl"],

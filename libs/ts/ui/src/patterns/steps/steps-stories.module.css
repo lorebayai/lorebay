@@ -240,11 +240,18 @@
   transition: none;
 }
 
+.connectStage {
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  padding: var(--space-3xl) var(--space-xl) var(--space-xl);
+  background: var(--color-surface);
+}
+
 .connectSheet {
   box-sizing: border-box;
-  inline-size: min(100%, var(--gone-page-width));
+  inline-size: min(100%, var(--steps-story-width));
   margin-inline: auto;
-  padding: var(--space-xl);
+  padding: var(--space-2xl);
 }
 
 .connectTitle {
@@ -253,21 +260,41 @@
   font-variation-settings: var(--type-headline-lg-variation);
 }
 
-.connectSheet[data-phone] {
-  padding: var(--space-md);
+.connectTool[data-variant] > svg {
+  inline-size: var(--steps-story-tool-size);
+  block-size: var(--steps-story-tool-size);
+}
+
+.connectActions {
+  display: flex;
+  justify-self: stretch;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
+}
+
+.connectCopy {
+  inline-size: min(100%, var(--steps-story-action-width));
 }
 
 .connectSheet[data-phone] .connectTitle {
   font: var(--question-sheet-phone-title-typography);
 }
 
-.connectSheet[data-phone] :global([data-slot="button"][data-size="answer"]) {
-  inline-size: 100%;
-}
-
 @media (width <= 640px) {
+  .connectStage {
+    padding: 0;
+  }
+
   .connectSheet {
     min-block-size: 100dvh;
+    padding: var(--space-md);
+    border: 0;
     border-radius: 0;
+    box-shadow: none;
+  }
+
+  .connectSheet :global([data-slot="button"][data-size="answer"]) {
+    inline-size: 100%;
   }
 }
