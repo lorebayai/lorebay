@@ -2,7 +2,7 @@ use crate::exports::browser_request;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
-use crate::requests::person_requests::control_changes::step_up_approval;
+use crate::requests::person_requests::step_up_approval;
 use crate::space_members::person_id;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};

@@ -16,7 +16,7 @@ use crate::helpers::{
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::actions::person_id;
-use crate::requests::person_requests::control_changes::step_up_approval;
+use crate::requests::person_requests::step_up_approval;
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
 
 #[tokio::test]
