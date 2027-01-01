@@ -54,6 +54,17 @@ export function spaceRoleDescription(t: Translate, role: SpaceRole) {
 /** A host's step for someone outside the organization. */
 export type AddPeopleFill = ReactNode | ((form: AddPeopleForm) => ReactNode);
 
+function PersonIdentity({ name, size }: { name: string; size?: "sm" | "md" }) {
+  return (
+    <span className={css.identity}>
+      <span aria-hidden="true" className={css.personFace}>
+        <Face name={name} size={size} />
+      </span>
+      <span className={css.personName}>{name}</span>
+    </span>
+  );
+}
+
 function FormSelect({
   label,
   context,
@@ -76,6 +87,7 @@ function FormSelect({
   phone: boolean;
   placeholder?: string;
 }) {
+  const choice = options.find((option) => option.value === value);
   return (
     <Select
       value={value || null}
@@ -91,8 +103,11 @@ function FormSelect({
         </SelectLabel>
         <SelectTrigger className={css.formSelect}>
           <SelectValue>
-            {options.find((option) => option.value === value)?.label ??
-              placeholder}
+            {choice?.person ? (
+              <PersonIdentity name={choice.label} size="sm" />
+            ) : (
+              (choice?.label ?? placeholder)
+            )}
           </SelectValue>
         </SelectTrigger>
       </Field>
@@ -113,12 +128,7 @@ function FormSelect({
               }
             >
               {option.person ? (
-                <span className={css.identity}>
-                  <span aria-hidden="true">
-                    <Face name={option.label} />
-                  </span>
-                  {option.label}
-                </span>
+                <PersonIdentity name={option.label} />
               ) : (
                 option.label
               )}
@@ -211,6 +221,11 @@ export function AddPeople({
   const selected =
     candidates.find((person) => person.id === id) ??
     (!pickedByHost && matched.length === 1 ? matched[0] : undefined);
+  const showsPersonPicker = matched.length > 1;
+  const personChoices =
+    showsPersonPicker && selected && !matched.includes(selected)
+      ? [selected, ...matched]
+      : matched;
   const already =
     selected && current.some((person) => person.id === selected.id);
   const cap = selected?.cap;
@@ -330,7 +345,7 @@ export function AddPeople({
             }
           />
         </Field>
-        {matched.length > 1 && (
+        {showsPersonPicker && (
           <FormSelect
             label={t("web.spaceManage.addPeople.personLabel")}
             value={id}
@@ -345,14 +360,14 @@ export function AddPeople({
             }}
             phone={phone}
             placeholder={t("web.spaceManage.addPeople.choosePerson")}
-            options={matched.map((person) => ({
+            options={personChoices.map((person) => ({
               value: person.id,
               label: person.name,
               person: true,
             }))}
           />
         )}
-        {selected && (
+        {selected && !showsPersonPicker && (
           <p className={css.identity}>
             <Face name={selected.name} />
             {selected.name}

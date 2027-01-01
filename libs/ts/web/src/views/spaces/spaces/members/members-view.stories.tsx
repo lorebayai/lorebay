@@ -123,6 +123,48 @@ export const AddReadOnlyPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const AddMatchingPerson: Story = {
+  name: "Add people, choose a matching member",
+  args: AddReadOnly.args,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const search = dialog.getByRole("searchbox");
+    await userEvent.clear(search);
+    await userEvent.type(search, "a");
+    const picker = await dialog.findByRole("combobox", { name: "Person" });
+    await userEvent.click(picker);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Alex Novak" }),
+    );
+    await expect(
+      within(picker).getByText("Alex Novak", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      picker.querySelector('[data-slot="avatar"]'),
+    ).toBeInTheDocument();
+    await expect(
+      dialog
+        .getAllByText("Alex Novak", { exact: true })
+        .filter((element) => !element.closest('[data-slot="select-content"]')),
+    ).toHaveLength(1);
+    await expect(dialog.getByText("Viewer", { exact: true })).toBeVisible();
+    await expect(
+      dialog.queryByRole("combobox", { name: /Role in/u }),
+    ).toBeNull();
+    await expect(
+      dialog.getByRole("button", { name: "Add", exact: true }),
+    ).toBeEnabled();
+  },
+};
+
+export const AddMatchingPersonPhone: Story = {
+  ...AddMatchingPerson,
+  name: "Add people, choose a matching member on a phone",
+  args: { ...AddMatchingPerson.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const NotInOrg: Story = {
   name: "Not In Org",
   args: { state: "not-in-org" },

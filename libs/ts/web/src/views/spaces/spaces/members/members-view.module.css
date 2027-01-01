@@ -173,6 +173,16 @@
   overflow-wrap: anywhere;
 }
 
+.personFace {
+  display: flex;
+  flex: none;
+}
+
+.personName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .roleControl {
   display: inline-flex;
   inline-size: max-content;
