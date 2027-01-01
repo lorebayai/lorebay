@@ -1131,3 +1131,32 @@ async fn space_token_hides_security_notice_from_another_namespace_as_not_found()
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn personal_token_reads_profile_and_refuses_profile_change() {
+    let (server, browser) = fresh().await;
+    let created = token(
+        &server,
+        &browser,
+        json!({"name":"profile-bot","can":"read-write"}),
+    )
+    .await;
+    let bearer = credentials(&created);
+    let before = request(&server, &bearer, Method::GET, "/v1/me/profile", Value::Null).await;
+    assert_eq!(before.status(), StatusCode::OK);
+    let before: Value = before.json().await.unwrap();
+    assert_eq!(before["username"], helpers::TEST_USERNAME);
+    let refused = idempotency::send(
+        &server,
+        &bearer,
+        (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
+        json!({"name":"Changed","time_zone":"Europe/Berlin"}),
+    )
+    .await;
+    let problem = assert_problem(refused, StatusCode::FORBIDDEN, "token.control").await;
+    assert_eq!(problem["exit_code"], 1);
+    let after = request(&server, &bearer, Method::GET, "/v1/me/profile", Value::Null).await;
+    assert_eq!(after.status(), StatusCode::OK);
+    assert_eq!(after.json::<Value>().await.unwrap(), before);
+    server.stop().await;
+}
