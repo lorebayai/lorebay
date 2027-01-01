@@ -436,9 +436,9 @@ export const LongKey: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Can’t scan it?" }),
     );
-    await expect(
-      page.getByRole("button", { name: "Copy setup key" }),
-    ).toBeVisible();
+    const copy = await page.findByRole("button", { name: "Copy setup key" });
+    const body = copy.closest('[data-slot="dialog-body"]');
+    await waitFor(() => expect(body).not.toHaveAttribute("data-fade-after"));
   },
 };
 
@@ -556,6 +556,21 @@ export const PhoneWithNumberKeys: Story = {
       <AccountStoryNumberKeys />
     </>
   ),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const turnOn = await dialog.findByRole("button", { name: "Turn on" });
+    const back = dialog.getByRole("button", { name: "Back" });
+    await waitFor(() => {
+      const available = window.visualViewport?.height ?? window.innerHeight;
+      expect(turnOn.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        available,
+      );
+      expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        available,
+      );
+    });
+  },
 };
 
 export const AfterSetup: Story = {

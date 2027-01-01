@@ -28,6 +28,10 @@
 
 .backupReceipt h1 {
   font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
   font-variation-settings: var(--type-headline-lg-variation);
 }
 

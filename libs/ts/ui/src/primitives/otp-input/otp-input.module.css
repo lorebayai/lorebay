@@ -272,7 +272,8 @@
 }
 
 .boxes[data-variant="setup"][data-status="verifying"] .cell {
-  border-color: transparent;
+  border-color: var(--color-outline);
+  outline: none;
   background: var(--color-surface-sunken);
 }
 

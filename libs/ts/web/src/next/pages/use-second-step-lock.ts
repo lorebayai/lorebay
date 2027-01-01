@@ -1,5 +1,3 @@
-"use client";
-
 import { browserTimeZone, formats, type Formats } from "@lorebay/ui/format";
 import { useEffect, useEffectEvent } from "react";
 import { useHydrated } from "../auth/auth-forms";

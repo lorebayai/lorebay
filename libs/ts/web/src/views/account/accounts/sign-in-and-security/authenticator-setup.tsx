@@ -325,10 +325,7 @@ function ScanAuthenticator({
       if (phone) element.scrollIntoView({ block: "nearest" });
       return;
     }
-    const clipped =
-      element.getBoundingClientRect().bottom -
-      body.getBoundingClientRect().bottom;
-    if (clipped > 0) body.scrollTop += clipped;
+    body.scrollTop = body.scrollHeight;
   }
 
   const detail = (
@@ -393,7 +390,7 @@ function ScanAuthenticator({
         >
           <DisclosureTrigger
             className={styles.setupDisclosure}
-            variant="inline"
+            variant="detail"
           >
             {t("web.account.security.setup.cantScan")}
           </DisclosureTrigger>

@@ -214,8 +214,8 @@
 }
 
 .setupDialog[data-layout="form"][data-presentation="sheet"] {
-  padding-inline: max(var(--space-md), env(safe-area-inset-left))
-    max(var(--space-md), env(safe-area-inset-right));
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 
@@ -266,6 +266,10 @@
 .setupTitle {
   display: block;
   font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
   font-variation-settings: var(--type-headline-lg-variation);
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -277,6 +281,10 @@
 
 .setupDialog[data-layout="form"] [data-slot="dialog-title"] {
   font: var(--account-setup-heading-typography);
+  font-size: min(
+    var(--account-setup-title-size),
+    var(--account-setup-heading-size)
+  );
   font-variation-settings: var(--type-headline-lg-variation);
 }
 
@@ -317,6 +325,7 @@
 }
 
 .setupStep .setupDisclosure[data-variant] {
+  inline-size: fit-content;
   font: var(--account-setup-body-typography);
   font-weight: 500;
 }
@@ -362,8 +371,10 @@
   }
 }
 
-.setupBack[data-disabled] {
+.setupBack[data-variant][data-disabled] {
   --button-disabled-background-color: var(--button-secondary-background-color);
+
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
 }
 
 @media (width <= 640px) and (height <= 720px) {
