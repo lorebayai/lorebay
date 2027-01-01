@@ -793,7 +793,8 @@ and the soft shadow of a sheet.
   round; agents are rounded squares, as [Components](#components) describes.
 - Borders are `border` wide.
 - Keyboard focus shows a `primary` ring, `focus-ring` wide and
-  `focus-offset` from the element. A mouse click shows no ring.
+  `focus-offset` from the element. The Knowledge editor's writing fields show
+  the caret on focus. A mouse click shows no ring.
 - The water line belongs to the logo and illustrations, never to interface
   dividers.
 
@@ -2222,7 +2223,10 @@ here.
   selected-row colors, a bar at the start edge and a check at the end.
 - **Markdown editor.** The editor shares the reading frame and cover, with
   the editable title in the cover. The required "In one sentence" field
-  and the expanding Markdown body align with the writing column.
+  and the expanding Markdown body align with the writing column. The title
+  has a `target-touch` hit area on touch screens. The title, sentence, and
+  body show the caret on focus. Buttons and formatting tools show the
+  keyboard focus ring.
   The cover's options hold Preview, Kind, and available file and review
   date actions. On a phone, formatting tools and the folder for an existing
   entry are in the options too. "Publish" or "Send for approval" sits in the

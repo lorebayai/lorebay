@@ -85,18 +85,10 @@
 ) {
   border: 0;
   border-radius: 0;
+  outline: none;
   padding: 0;
   background: transparent;
   box-shadow: none;
-
-  &:focus-visible {
-    outline: var(--space-focus-ring) solid var(--color-primary);
-    outline-offset: var(--space-2xs);
-  }
-
-  &:is([data-invalid], [aria-invalid="true"]):focus-visible {
-    outline-color: var(--color-danger);
-  }
 }
 
 .textarea[data-variant="document-title"] {

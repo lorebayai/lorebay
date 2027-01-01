@@ -162,6 +162,21 @@
   opacity: 0.8;
 }
 
+@media (pointer: coarse) {
+  .titleField,
+  .titleField textarea {
+    position: relative;
+  }
+
+  .titleField::before {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: var(--space-target-touch);
+    content: "";
+  }
+}
+
 .summaryField > span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
