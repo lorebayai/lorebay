@@ -128,11 +128,15 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
           })
       : undefined;
   const liveRecovery = remembered
-    ? {
-        kind: "live" as const,
-        email: remembered.email,
-        ...(remembered.accountId && { accountId: remembered.accountId }),
-      }
+    ? remembered.account
+      ? {
+          kind: "live" as const,
+          email: remembered.account.email,
+          ...(remembered.account.accountId && {
+            accountId: remembered.account.accountId,
+          }),
+        }
+      : undefined
     : recoveryState?.kind === "live"
       ? recoveryState
       : heldEmail && heldSession?.kind === "signed_in"

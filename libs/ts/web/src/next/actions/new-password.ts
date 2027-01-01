@@ -138,6 +138,7 @@ export async function recoveryLinkAction(
       : expectedAccountSchema.safeParse(expected);
   if (parsedExpected && !parsedExpected.success)
     return { ok: false, code: "link.invalid" };
+  rememberRecoveryAccount(await headers(), parsedExpected?.data);
   const unconfirmed = mayHaveSaved(previous);
   const mode = await readAuthPreamble(async () => {
     const access = await gateConfirmation("recovery");
@@ -168,7 +169,6 @@ export async function recoveryLinkAction(
     opened = used.opened;
   }
   if (parsedExpected?.success) {
-    rememberRecoveryAccount(await headers(), parsedExpected.data);
     const verdict = await matchesExpectedAccount(opened, parsedExpected.data);
     if (verdict === "unavailable") {
       // Keep the opened session held so the person can retry without burning the link.
