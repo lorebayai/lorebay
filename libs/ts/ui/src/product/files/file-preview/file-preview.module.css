@@ -962,6 +962,21 @@
   }
 }
 
+@container question-file (width > 48rem) {
+  .preview[data-embedded][data-kind="pdf"] .documentFrame {
+    height: auto;
+    max-height: none;
+  }
+
+  .preview[data-embedded][data-kind="pdf"] .pageView {
+    overflow: visible;
+  }
+
+  .preview[data-embedded][data-kind="pdf"] .rail {
+    contain: size;
+  }
+}
+
 .preview[data-embedded] :is(.markdownPage, .markdownSource) {
   inline-size: 100%;
 }

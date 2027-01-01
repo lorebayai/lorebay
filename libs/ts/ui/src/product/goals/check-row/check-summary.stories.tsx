@@ -71,7 +71,7 @@ function GoalChecks({
             total={checks.length}
             noun="checks"
             status={<div className={styles.phoneStatus}>{status}</div>}
-            meta={<span className={styles.desktopStatus}>{goal.due}</span>}
+            meta={goal.due}
           />
         }
         list={
@@ -141,7 +141,7 @@ function GoalChecks({
               <QuestionSheet
                 title={question}
                 asker={storyDecision.file.asker}
-                emphasis={fold ? "figure" : undefined}
+                emphasis="figure"
                 lead={
                   fold && (
                     <AgentQuote variant="display" text={checkHelpDesk.quote} />

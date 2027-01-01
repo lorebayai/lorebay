@@ -327,7 +327,6 @@ export function Figure({
                   aria-describedby={`${id}-name`}
                   className={styles.retry}
                   variant="secondary"
-                  size="sm"
                   leadingIcon={RotateCw}
                   loading={state.retrying}
                   loadingLabel={text.retrying}

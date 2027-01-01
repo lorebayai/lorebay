@@ -331,6 +331,10 @@
   overflow-wrap: anywhere;
 }
 
+.retry {
+  --button-height: var(--space-control-md);
+}
+
 .retry:not([data-loading]) svg {
   inline-size: var(--figure-icon-size);
   block-size: var(--figure-icon-size);

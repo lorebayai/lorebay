@@ -571,6 +571,7 @@ function ConnectTitle({
                       }}
                     />
                     <Link
+                      className={styles.connectRead}
                       variant="place"
                       render={<button type="button" />}
                       aria-expanded={reading}

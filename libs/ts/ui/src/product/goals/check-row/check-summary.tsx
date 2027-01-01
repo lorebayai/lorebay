@@ -69,7 +69,7 @@ export function CheckProgress({
           <MeterIndicator />
         </MeterTrack>
       </Meter>
-      {meta != null && <div className={styles.noun}>{meta}</div>}
+      {meta != null && <div className={styles.meta}>{meta}</div>}
     </div>
   );
 }

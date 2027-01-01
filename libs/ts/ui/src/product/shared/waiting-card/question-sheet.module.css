@@ -72,6 +72,7 @@
   margin: 0;
   font: var(--question-sheet-title-typography);
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
   text-wrap: pretty;
 }
 
@@ -185,6 +186,12 @@
 
 .fileColumns .heading h2 {
   font: var(--question-sheet-phone-title-typography);
+  letter-spacing: var(--type-headline-lg-tracking);
+}
+
+.fileColumns .sheet:not([data-emphasis="figure"]) .body > p:first-child {
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
 }
 
 @container question-file (width > 48rem) {
@@ -230,6 +237,7 @@
 
   .sheet .heading h2 {
     font: var(--question-sheet-phone-title-typography);
+    letter-spacing: var(--type-headline-lg-tracking);
   }
 
   @container question-content (width <= 24rem) {

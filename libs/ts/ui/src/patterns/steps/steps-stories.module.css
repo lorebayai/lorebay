@@ -10,12 +10,12 @@
 
 .stepsFrame {
   max-inline-size: 754px;
+  margin-inline: auto;
 }
 
 .stepsFrame[data-phone] {
   /* The frame inset gives way when text is large for the width. */
   max-inline-size: min(334px, 100% - clamp(0px, 100% - 12rem, 56px));
-  margin-inline: auto;
 }
 
 .sheet {
@@ -248,6 +248,7 @@
 }
 
 .connectSheet {
+  container-type: inline-size;
   box-sizing: border-box;
   inline-size: min(100%, var(--steps-story-width));
   margin-inline: auto;
@@ -258,6 +259,11 @@
   margin: 0;
   font: var(--question-sheet-title-typography);
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+}
+
+.connectTool[data-variant] {
+  color: var(--color-on-surface);
 }
 
 .connectTool[data-variant] > svg {
@@ -271,6 +277,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-sm) var(--space-lg);
+}
+
+.connectRead {
+  --link-typography: var(--type-label-button-touch);
+  --link-place-text-color: var(--color-on-surface-muted);
 }
 
 .connectMessage {
@@ -289,6 +300,12 @@
 
 .connectSheet[data-phone] .connectTitle {
   font: var(--question-sheet-phone-title-typography);
+  font-size: clamp(
+    var(--question-sheet-phone-title-size),
+    10cqi,
+    var(--steps-story-phone-title-size)
+  );
+  font-variation-settings: var(--type-headline-lg-variation);
 }
 
 @media (width <= 640px) {

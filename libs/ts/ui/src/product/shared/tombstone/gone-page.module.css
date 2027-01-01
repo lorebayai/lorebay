@@ -40,7 +40,7 @@
 
 .note {
   color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
+  font: var(--gone-page-note-typography);
 }
 
 .action {

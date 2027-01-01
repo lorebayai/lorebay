@@ -1954,8 +1954,9 @@ here.
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
   question is 40px with 1.08 line height, or 28px when a figure or quote leads.
-  Show the asking agent's 28px mark with its tool badge, bold name, “asks,” and
-  the space in muted ink together. Leave 24–32px between content groups on
+  Show the asking agent's 28px mark with its tool badge, bold “name asks,”
+  and the space in muted ink. Track the serif heading like the same-size
+  display or headline type. Leave 24–32px between content groups on
   desktop. A slim question on its own page is
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
   its buttons at the bottom. Leave 32px between the heading and the body
@@ -1965,7 +1966,10 @@ here.
 - **Question with a file.** The real file, up to 960px wide, stands beside
   the 372px question with a 32px gap. Give the preview a soft shadow and
   light paper, dimmed in dark mode. Markdown and single-page documents show
-  at their natural height. On a phone, give the preview a 16px top and side
+  at their natural height. In the side-by-side layout the selected PDF page
+  also determines the file height, so reading it uses the page scroll.
+  Frame a plain detail sentence with a hairline above and below. On a phone,
+  give the preview a 16px top and side
   inset above a question sheet that hugs its content at the bottom. With a
   long file, the sheet holds at the bottom of the first screen while the
   file scrolls behind it. The end of the file scrolls clear of the sheet.
@@ -1987,24 +1991,26 @@ here.
   count and its muted 16px noun. The bar fills once in 300ms and appears
   immediately with reduced motion. A plain row has a 12–16px mark on the
   first line, a 15px check name 14px from the mark, a 14px state word at
-  the end and 12px block padding. A tick and muted name mean done. The
+  the end and 12px block padding. A 2px tick and muted name mean done.
+  An open check has a quiet 1.5px ring. The
   selected name uses full ink. Passed checks can fold under a 15px count
-  aligned with the names. On wide screens the open check and its real
-  file stand 48px beside the 316px list.
+  aligned with the names. On a phone hide desktop metadata and leave 20px
+  from the bar to the open check. On wide screens the open check and its
+  real file stand 48px beside the 316px list.
 - **Gone page.** A 48px title (36px on phones) says what happened. One line
   in 16px type gives the actor, date and reason. One button at least 260px
   by 48px leads on as the primary action and fills the width between 32px
-  phone insets. Center the 15px “See details” beneath the button in both
-  states. At enlarged text sizes,
+  phone insets. Center the 15px “See details” or next-item note beneath
+  the button. At enlarged text sizes,
   cap the title by the available width on phones and computers. The page
   uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. Quiet titles
-  use 17px type. The active step uses 28px serif text and gives its action
+  use 18px type. The active step uses 28px serif text and gives its action
   more room above and below. Completed steps keep their numeral in muted
   ink. Cap the title and numeral in narrow columns at enlarged text sizes
   so the step title wraps at word breaks.
-- **Choice in a sentence.** The picker takes the height and weight of its
-  title, with a 2px muted underline clear of the letters. A long value wraps
+- **Choice in a sentence.** The picker takes the height, weight and tracking
+  of its title, with a 2px muted underline clear of the letters. A long value wraps
   and the chevron stays at its end. The options open beside the title or in
   the select sheet on a small touch screen.
 - **Manual.** The developer pages sit under “For developers” with short
@@ -2346,9 +2352,10 @@ components:
   steps-number: {width: 2.5rem, size: 2.125rem, typography: "600 var(--steps-number-size)/1 var(--font-fraunces)"}
   steps-row: {padding: 18px}
   steps-active: {size: 1.75rem, padding: "{spacing.control-sm}", typography: "600 var(--steps-active-size)/1.15 var(--font-fraunces)"}
-  steps-quiet: {typography: "400 1.0625rem/1.5 var(--font-instrument-sans)"}
+  steps-quiet: {typography: "400 1.125rem/1.45 var(--font-instrument-sans)"}
   steps-body: {padding: 20px}
   steps-story: {width: 616px}
+  steps-story-phone-title: {size: 2.125rem}
   steps-story-action: {width: 200px}
   steps-story-tool: {size: 0.8em}
   copy-field-failed:
@@ -3448,15 +3455,18 @@ components:
   check-summary-row: {padding: "{spacing.sm}", typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
   check-summary-row-gap: {size: 14px}
   check-summary-mark: {size: "{spacing.md}"}
-  check-summary-tick-stroke: {size: 2.25px}
+  check-summary-tick-stroke: {size: 3px}
+  check-summary-ring-stroke: {size: 1.5px}
   check-summary-dot: {size: "{spacing.sm}"}
   check-summary-waiting: {textColor: "light-dark(color-mix(in oklab, var(--color-accent) 88%, var(--color-on-surface)), var(--color-accent))"}
   checks-layout-list: {width: 316px}
   checks-layout-gap: {size: "{spacing.2xl}"}
+  checks-layout-stack-gap: {size: 20px}
   gone-page: {width: 640px}
   gone-page-title: {size: 3rem, typography: "600 var(--gone-page-title-size)/1.08 var(--font-fraunces)"}
   gone-page-phone-title: {size: 2.25rem, typography: "600 var(--gone-page-phone-title-size)/1.12 var(--font-fraunces)"}
   gone-page-action: {width: 260px}
+  gone-page-note: {typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
   meter-goal: {height: 6px, backgroundColor: "{colors.outline-subtle}"}
   meter-compact: {backgroundColor: "{colors.outline-subtle}", width: 64px, height: 6px}
   meter-compact-indicator: {backgroundColor: "{colors.on-surface}"}

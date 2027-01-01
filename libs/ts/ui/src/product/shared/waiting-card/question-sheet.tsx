@@ -58,16 +58,12 @@ function AskerLine({ space, ...agent }: QuestionAsker) {
     <div className={styles.asker}>
       <AgentMark {...agent} badge="corner" size="compact" hideName nested />
       <div className={styles.askerText}>
-        <span>
+        <strong>
           {t.rich("ui.shared.questionSheet.asks", {
             name: agent.name,
-            agent: (name) => (
-              <strong>
-                <bdi>{name}</bdi>
-              </strong>
-            ),
+            agent: (name) => <bdi>{name}</bdi>,
           })}
-        </span>
+        </strong>
         {space && <bdi className={styles.space}>{space}</bdi>}
       </div>
     </div>
