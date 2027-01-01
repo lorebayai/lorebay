@@ -1383,18 +1383,16 @@ async fn space_export_keeps_return_reason_on_a_review_request() {
 async fn space_export_marks_taken_back_verdict_without_standing_decision() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
-        let pages = lorebay_core::DecisionPages {
-            step_up: true,
-            ..Default::default()
-        };
-        let (state, agent) = relay_state(&store.fixture, Gates { decision_pages: pages, ..Gates::default() });
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
         let owner = browser(&store.fixture.person);
         let task =
             super::finish_and_ask_review_on_delivered(&state, &store.fixture, &owner.person_id)
                 .await;
-        let Some(RequestRead::Full(review)) =
-            read_task(&state, &owner, SPACE, &task.key, None).await.unwrap().task.review_request
-        else {
+        let task_read = read_task(&state, &owner, SPACE, &task.key, None)
+            .await
+            .unwrap()
+            .task;
+        let Some(RequestRead::Full(review)) = task_read.review_request else {
             panic!("expected a review request");
         };
         let returned = relay_return(
@@ -1405,12 +1403,19 @@ async fn space_export_marks_taken_back_verdict_without_standing_decision() {
             Some("Return this result for another pass."),
         )
         .await;
-        let input = AcceptTaskInput::builder()
-            .version(1)
-            .review_revision(returned.review_revision)
-            .build();
         state
-            .run_write(async |write| accept_task(write, &owner, super::space_target(&task.key), input).await)
+            .run_write(async |write| {
+                accept_task(
+                    write,
+                    &owner,
+                    super::space_target(&task.key),
+                    AcceptTaskInput::builder()
+                        .version(1)
+                        .review_revision(returned.review_revision)
+                        .build(),
+                )
+                .await
+            })
             .await
             .unwrap();
         void_decision(&state, &owner, &review.id, &returned.verdict.id).await;
@@ -1420,7 +1425,10 @@ async fn space_export_marks_taken_back_verdict_without_standing_decision() {
                 .await;
         assert_eq!(data["status"], "resolved");
         assert_taken_back_decision(&data["taken_back_decisions"], &owner.person_id, "Returned");
-        assert_eq!(data["taken_back_decisions"][0]["reason"], "Needs another pass.");
+        assert_eq!(
+            data["taken_back_decisions"][0]["reason"],
+            "Needs another pass."
+        );
         assert!(
             markdown.contains("Returned · taken back by alice (Not me) — Needs another pass."),
             "{markdown}"
@@ -2095,16 +2103,7 @@ async fn space_export_omits_voider_of_erased_proposal() {
 async fn space_export_keeps_a_taken_back_knowledge_approval() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
-        let (state, agent) = relay_state(
-            &store.fixture,
-            Gates {
-                decision_pages: lorebay_core::DecisionPages {
-                    step_up: true,
-                    ..Default::default()
-                },
-                ..Gates::default()
-            },
-        );
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
         let owner = browser(&store.fixture.person);
         let proposer = store.fixture.agent_named(&owner, "Harbor").await;
         let pending = propose_knowledge_batch(&state, &proposer).await;
@@ -2148,16 +2147,7 @@ async fn space_export_keeps_a_taken_back_knowledge_approval() {
 async fn space_export_keeps_a_taken_back_approval_request() {
     with_local_blob_stores(async |store| {
         store.fixture.space().await;
-        let (state, agent) = relay_state(
-            &store.fixture,
-            Gates {
-                decision_pages: lorebay_core::DecisionPages {
-                    step_up: true,
-                    ..Default::default()
-                },
-                ..Gates::default()
-            },
-        );
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
         let owner = browser(&store.fixture.person);
         let task = store.fixture.task("Prepare the release").await;
         let input = AskApproval::builder()
