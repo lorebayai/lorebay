@@ -60,6 +60,10 @@ Process lifecycle and panic logs:
 - Shutdown emits a `stopped` line with `drain_ms` (whole milliseconds from
   shutdown start) and `deadline_reached` (`true` if connections or jobs hit the
   shutdown deadline).
+- Refused credentials or `429` rate limits in sign-in, OAuth token,
+  device-code, and step-up flows emit a `WARN` `auth refused` line with
+  `http_request_id` (when present), `flow`, and `outcome` (never logins,
+  passwords, tokens, codes, or email addresses).
 - Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
   only, never the panic payload.
 
@@ -119,6 +123,8 @@ and metrics. The renderer sidecar exports the same way with
 | `http.server.active_requests` | UpDownCounter (`{request}`) | `lorebay-http`, `http.request.method`, `listener` | Requests waiting for response heads, excluding health probes. |
 | `lorebay.http.active_connections` | UpDownCounter (`{connection}`) | `lorebay-http`, `listener` | Accepted HTTP connections until their tasks finish. |
 | `lorebay.http.admission.rejected` | Counter (`{request}`) | `lorebay-http`, `listener`, `key` | Requests or connections rejected by admission control (`capacity.requests_at_once` or `capacity.connections_at_once`). |
+| `lorebay.rate_limit.decisions` | Counter (`{decision}`) | `lorebay-auth`, `bucket`, `decision` | Auth rate-limit decisions (`decision`: `allowed`, `limited`, or `unavailable`), counting every `hit` answer and `check` answers that refuse. |
+| `lorebay.auth.events` | Counter (`{event}`) | `lorebay-auth`, `flow`, `outcome` | Auth flow outcomes (`flow`: `sign_in`, `oauth_token`, `device_code`, `step_up`, `bot_check`, `session_end`, or `caller_auth`; `outcome`: `ok`, `invalid_credentials`, `rate_limited`, `denied`, or `expired`). |
 | `lorebay.web_proxy.duration` | Histogram (`s`) | `lorebay-server` | Time to the web upstream response head (or failure), with explicit HTTP second-based buckets. |
 | `lorebay.web_proxy.errors` | Counter | `lorebay-server` | Web proxy upstream request failures. |
 | `lorebay.mcp.tool.calls` | Counter | `lorebay-mcp`, `tool`, `outcome` | MCP `call_tool` calls; `tool` is the registered name or `_unknown`, and `outcome` is `ok`, `client_error`, `auth_error`, `timeout`, `internal_error`, or `unsupported`. |

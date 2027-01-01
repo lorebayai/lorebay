@@ -20,7 +20,7 @@ use crate::domain::person_sign_in::LoginError;
 use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
-pub(super) enum OAuthError {
+pub(crate) enum OAuthError {
     #[error("This account was deleted.")]
     AccountDeleted,
     #[error("{}", CallerError::AccountStopped)]

@@ -6,7 +6,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::read_namespace;
-use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, WriteOutcome, malformed, present};
+use lorebay_http::{
+    ApiTime, ClientIp, IdempotencyKey, RequestId, WriteOutcome, malformed, present,
+};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
@@ -25,6 +27,7 @@ use crate::problem::{
     AuthProblem, empty_field_message, field_problem, internal_problem, not_found_problem,
     read_json, require_non_empty,
 };
+use crate::telemetry::{AuthFlow, record_problem_result};
 
 type StepUpReferences = (Option<String>, Option<String>, Option<String>);
 
@@ -124,14 +127,27 @@ pub(crate) async fn create(
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
+    let request_id = request.extensions().get::<RequestId>().cloned();
+    let result = create_step_up_response(&state, (account, &caller), address, path, request).await;
+    record_problem_result(AuthFlow::StepUp, &result, request_id.as_ref());
+    result
+}
+
+async fn create_step_up_response(
+    state: &AuthState,
+    (account, caller): (SignedInAccount, &VerifiedCaller),
+    address: IpAddr,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     let tenant_id = uuid::Uuid::parse_str(&tenant.id)
         .map_err(|error| internal_problem(&error, "namespace ID"))?;
     let key = request.extensions().get::<IdempotencyKey>().copied();
-    let body: CreateStepUpRequest = read_json(request, &state).await?;
+    let body: CreateStepUpRequest = read_json(request, state).await?;
     let input = parse_input(address, tenant_id, key, &body)?;
-    let step_up = create_domain_step_up(&state, account, &caller, input).await?;
+    let step_up = create_domain_step_up(state, account, caller, input).await?;
     let response = StepUpResponse::builder()
         .outcome(WriteOutcome::Done)
         .id(step_up.id)
