@@ -294,18 +294,17 @@ export const LeaveOrganization: Story = {
         name: "Leave…",
       }),
     );
-    const sheet = await waitFor(async () => {
+    await waitFor(async () => {
       const dialog = within(
         page.getByRole("alertdialog", { name: /^Leave /u }),
       );
       await expect(
         dialog.getByRole("button", { name: /^Leave$/u }),
       ).toBeEnabled();
-      return dialog;
+      await expect(
+        dialog.getByRole("button", { name: /^Cancel$/u }),
+      ).toBeVisible();
     });
-    await expect(
-      sheet.getByRole("button", { name: /^Cancel$/u }),
-    ).toBeVisible();
   },
 };
 
