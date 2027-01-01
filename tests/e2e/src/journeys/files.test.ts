@@ -329,16 +329,13 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
   return { ...file, key, linkId: link.id };
 }
 
+// A preparing preview has no Versions button, and its inline list has no Compare.
 async function openVersions(page: Page) {
-  const trigger = page.getByRole("button", {
-    name: /^Versions\b/u,
-  });
-  const versions = page.getByRole("region", { name: "Versions" });
-  await expect(trigger.or(versions)).toBeVisible();
-  if (await trigger.isVisible()) {
-    await trigger.first().click();
-  }
-  return versions;
+  await page.getByRole("button", { name: "More file actions" }).click();
+  await page.getByRole("menuitem", { name: "Versions" }).click();
+  return page
+    .getByRole("dialog", { name: "Versions" })
+    .getByRole("region", { name: "Versions" });
 }
 
 async function checkRestoreInDetails(page: Page) {
@@ -495,9 +492,6 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await reader.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(
-    reader.getByRole("button", { name: "Versions 3", exact: true }),
-  ).toBeVisible();
   await checkRestoreInDetails(reader);
   await expect(
     reader.getByRole("combobox", { name: "To version" }),
