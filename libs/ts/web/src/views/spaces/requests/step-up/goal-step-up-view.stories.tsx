@@ -221,7 +221,7 @@ export const GoalLink: Story = {
       canvas.getByRole("link", { name: "See the goal" }),
     ).toBeVisible();
     await expect(
-      canvas.getByRole("button", { name: "Confirm", exact: true }),
+      canvas.getByRole("button", { name: /^Confirm$/u }),
     ).toBeVisible();
   },
 };
