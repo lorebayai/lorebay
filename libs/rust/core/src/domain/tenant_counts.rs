@@ -80,7 +80,7 @@ fn live_record(space: impl ColumnTrait, id: impl ColumnTrait) -> Expr {
         .and(scope_has_tombstone(ScopeKind::Record, id.into_expr()).not())
 }
 
-/// Lists the IDs, current slugs and names of unerased spaces, including archived spaces.
+/// Lists the IDs, names and current slugs of unerased spaces, including archived spaces.
 pub async fn live_space_names_in(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
