@@ -545,13 +545,13 @@ export const ClosedWithdrawnLongLandscape: Story = {
       "\n\n",
     );
     await typeThenClose(canvasElement, true, words);
-    await waitFor(() => {
+    await waitFor(async () => {
       const draft = canvasElement.querySelector<HTMLElement>(
         "[data-unsent-words] [data-scrollable]",
       );
-      expect(draft?.textContent).toBe(words);
-      expect(draft?.clientHeight ?? 0).toBeGreaterThan(0);
-      expect(draft?.scrollHeight ?? 0).toBeGreaterThan(
+      await expect(draft?.textContent).toBe(words);
+      await expect(draft?.clientHeight ?? 0).toBeGreaterThan(0);
+      await expect(draft?.scrollHeight ?? 0).toBeGreaterThan(
         draft?.clientHeight ?? 0,
       );
     });
