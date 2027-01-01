@@ -215,11 +215,22 @@ export interface SecondStepState {
   requiredBy: readonly string[];
 }
 
+/** Neutral kind of refusal from a second-step setup, code replacement or removal. */
+export type SecondStepRefusalKind = "wrong_code" | "too_many_codes" | "other";
+
 /** Setup details, the new state after a change, or a refusal from the account store. */
 export type SecondStepAnswer =
   | { kind: "set_up"; secret: string; uri: string }
   | { kind: "done"; backupCodes?: readonly string[]; state: SecondStepState }
-  | { kind: "refused"; code: string; sentence: string };
+  | {
+      kind: "refused";
+      code: string;
+      sentence: string;
+      /** Optional until every host adapter supplies it; callers treat omission as `"other"`. */
+      reason?: SecondStepRefusalKind;
+      /** ISO timestamp when a locked account may try again; may be absent. */
+      retryAt?: string;
+    };
 
 /** Runs or hands off the browser's account flows as discovery directs. */
 export interface WebAuth {
@@ -335,7 +346,14 @@ export const unsupportedRefusal = {
   messageKey: "web.account.refusal.serverUnsupported",
 } as const;
 
+const unsupportedSecondStepRefusal = {
+  ...unsupportedRefusal,
+  reason: "other",
+} as const;
+
 const refuseUnsupported = () => Promise.resolve(unsupportedRefusal);
+const refuseUnsupportedSecondStep = () =>
+  Promise.resolve(unsupportedSecondStepRefusal);
 const rejectUnsupported = () => {
   // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Auth methods with a success-only return type reject with the refusal object.
   return Promise.reject(unsupportedRefusal);
@@ -671,9 +689,9 @@ export const ossAuth: WebAuth = {
   resumeSecondStep: rejectUnsupported,
   verifySecondStep: refuseUnsupported,
   readSecondStep: rejectUnsupported,
-  setUpSecondStep: refuseUnsupported,
-  newBackupCodes: refuseUnsupported,
-  turnOffSecondStep: refuseUnsupported,
+  setUpSecondStep: refuseUnsupportedSecondStep,
+  newBackupCodes: refuseUnsupportedSecondStep,
+  turnOffSecondStep: refuseUnsupportedSecondStep,
   async signOut(cookies) {
     const session = await ossSession.read(cookies);
     if (session.kind === "signed_in") {
