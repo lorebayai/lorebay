@@ -478,7 +478,9 @@ function draftFromEntry(entry: KnowledgeEntry, folderLabel: string): Draft {
 }
 
 export type VersionRead =
-  { status: "ok"; value: KnowledgeEntry } | { status: "erased" };
+  | { status: "ok"; value: KnowledgeEntry }
+  | { status: "erased" }
+  | { status: "not_found" };
 
 export async function readVersionSafely(
   scope: SpaceScope,
@@ -496,7 +498,7 @@ export async function readVersionSafely(
       : { status: "ok", value };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic") {
-      return { status: "erased" };
+      return { status: "not_found" };
     }
     throw error;
   }

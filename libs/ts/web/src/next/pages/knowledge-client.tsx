@@ -23,6 +23,7 @@ import {
 import {
   cloneElement,
   startTransition,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -171,7 +172,7 @@ import {
   ReviewView,
   type ReviewSelection,
 } from "../../views/spaces/knowledge/review/review-view";
-import { hasCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
+import { hasAnyCommentEditDraft } from "../../views/spaces/comments/comment-drafts";
 import {
   KeptDraftOwner,
   readKeptDraft,
@@ -284,6 +285,7 @@ type KeptEntryDraft = {
   rule?: boolean;
   reviewBy?: string;
   removedFileKeys?: string[];
+  replacedRemoved?: { id: string; path?: string };
   baseVersion: number;
 };
 
@@ -292,6 +294,7 @@ function toKeptEntryDraft(
   base: Draft,
   baseVersion: number,
   creating: boolean,
+  replacedRemoved?: { id: string; path?: string },
 ): KeptEntryDraft {
   const folderDiffers =
     draft.folder !== base.folder ||
@@ -321,6 +324,16 @@ function toKeptEntryDraft(
       ? { reviewBy: draft.reviewBy }
       : {}),
     ...(removedFileKeys.length > 0 ? { removedFileKeys } : {}),
+    ...(creating && replacedRemoved
+      ? {
+          replacedRemoved: {
+            id: replacedRemoved.id,
+            ...(replacedRemoved.path !== undefined
+              ? { path: replacedRemoved.path }
+              : {}),
+          },
+        }
+      : {}),
     baseVersion,
   };
 }
@@ -354,6 +367,7 @@ function keptFromSession(session: EditorSession): KeptEntryDraft | undefined {
     session.base,
     session.version,
     session.creating,
+    session.replacedRemoved,
   );
 }
 
@@ -367,6 +381,8 @@ function sameKeptDraft(a: KeptEntryDraft, b: KeptEntryDraft): boolean {
     sameFolderPaths(a.folderPath, b.folderPath) &&
     a.rule === b.rule &&
     a.reviewBy === b.reviewBy &&
+    a.replacedRemoved?.id === b.replacedRemoved?.id &&
+    a.replacedRemoved?.path === b.replacedRemoved?.path &&
     (a.removedFileKeys?.length ?? 0) === (b.removedFileKeys?.length ?? 0) &&
     (a.removedFileKeys ?? []).every(
       (key, index) => key === b.removedFileKeys?.[index],
@@ -1036,12 +1052,22 @@ function KnowledgeWorkspace({
   }, [attachmentOffline]);
   const keptOwner = useContext(KeptDraftOwner);
   const forgetKeptDraft = useForgetKeptDraft();
-  const [baseChecks, setBaseChecks] = useState<
-    Readonly<Record<string, DraftVersionCheck>>
-  >({});
-  const baseCheckStartedRef = useRef(new Set<string>());
-  const baseCheckKey = (entryId: string, version: number) =>
-    `${entryId}:${String(version)}`;
+  const baseCheckInFlightRef = useRef(
+    new Map<string, Promise<DraftVersionCheck>>(),
+  );
+  const openEditSeqRef = useRef(0);
+  const activeEntryIdRef = useRef<string | undefined>(
+    resolved.mode === "entry" ? resolved.entry.id : undefined,
+  );
+  useEffect(() => {
+    activeEntryIdRef.current =
+      resolved.mode === "entry" ? resolved.entry.id : undefined;
+  }, [resolved]);
+  const [readerDraftCheck, setReaderDraftCheck] = useState<{
+    key: string;
+    status: "checking" | "ready" | "erased" | "unknown";
+  }>();
+  const [draftCheckAttempt, setDraftCheckAttempt] = useState(0);
   const newDraftKey = `knowledge:${scene.spaceId}:new`;
   const entryDraftKey = currentEntry
     ? `knowledge:${scene.spaceId}:entry:${currentEntry.id}`
@@ -1057,11 +1083,6 @@ function KnowledgeWorkspace({
     isPersistedDraftKind &&
     !editor.creating &&
     editor.recordId === currentEntry?.id;
-  const activeDraftKey = isPersistedDraftKind
-    ? editor.creating
-      ? newDraftKey
-      : `knowledge:${scene.spaceId}:entry:${editor.recordId}`
-    : undefined;
   const expectedKept = isPersistedDraftKind
     ? keptFromSession(editor)
     : undefined;
@@ -1376,11 +1397,35 @@ function KnowledgeWorkspace({
     entry: Extract<typeof resolved, { mode: "entry" }>,
     stored: KeptEntryDraft,
   ) {
-    return (
-      entry.notKeptVersion?.requested === stored.baseVersion ||
-      (entry.version !== undefined && stored.baseVersion > entry.version)
-    );
+    return entry.notKeptVersion?.requested === stored.baseVersion;
   }
+
+  const checkDraftBase = useCallback(
+    (entryId: string, version: number): Promise<DraftVersionCheck> => {
+      const key = `${entryId}:${String(version)}`;
+      const existing = baseCheckInFlightRef.current.get(key);
+      if (existing) return existing;
+      const promise = checkDraftVersionAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        entry: entryId,
+        version,
+      })
+        .then((result): DraftVersionCheck => {
+          if (result.status === "ok" && result.base.id !== entryId) {
+            return { status: "unknown" };
+          }
+          return result;
+        })
+        .catch((): DraftVersionCheck => ({ status: "unknown" }))
+        .finally(() => {
+          baseCheckInFlightRef.current.delete(key);
+        });
+      baseCheckInFlightRef.current.set(key, promise);
+      return promise;
+    },
+    [scene.namespaceId, scene.spaceId],
+  );
 
   function toDraftFromServerBase(
     base: Extract<DraftVersionCheck, { status: "ok" }>["base"],
@@ -1407,54 +1452,60 @@ function KnowledgeWorkspace({
     !draftGoneFromEntry(resolved, savedEntryDraft)
       ? savedEntryDraft.baseVersion
       : undefined;
-  const savedDraftCheckKey =
+  const savedDraftOpeningKey =
     savedDraftEntryId !== undefined &&
     savedDraftLiveVersion !== undefined &&
     savedDraftBaseVersion !== undefined &&
     savedDraftBaseVersion !== savedDraftLiveVersion
-      ? baseCheckKey(savedDraftEntryId, savedDraftBaseVersion)
+      ? `${savedDraftEntryId}:${String(savedDraftLiveVersion)}:${String(savedDraftBaseVersion)}`
       : undefined;
-  const savedDraftBaseCheck = savedDraftCheckKey
-    ? baseChecks[savedDraftCheckKey]
-    : undefined;
+  const readerDraftCheckStatus =
+    savedDraftOpeningKey !== undefined
+      ? readerDraftCheck?.key === savedDraftOpeningKey
+        ? readerDraftCheck.status
+        : "checking"
+      : undefined;
+  const draftCheckFailed =
+    !editor &&
+    savedDraftOpeningKey !== undefined &&
+    savedEntryDraft !== undefined &&
+    readerDraftCheckStatus === "unknown";
 
   useEffect(() => {
     if (
-      !savedDraftCheckKey ||
+      !savedDraftOpeningKey ||
       !savedDraftEntryId ||
-      savedDraftBaseVersion === undefined ||
-      baseCheckStartedRef.current.has(savedDraftCheckKey)
+      savedDraftBaseVersion === undefined
     )
       return;
-    baseCheckStartedRef.current.add(savedDraftCheckKey);
     let cancelled = false;
-    void checkDraftVersionAction({
-      namespace: scene.namespaceId,
-      space: scene.spaceId,
-      entry: savedDraftEntryId,
-      version: savedDraftBaseVersion,
-    }).then((result) => {
-      if (cancelled) return;
-      setBaseChecks((current) => ({
-        ...current,
-        [savedDraftCheckKey]: result,
-      }));
-      if (result.status === "erased") {
-        setSavedEntryDraft(undefined);
-        forgetKeptDraft(
-          `knowledge:${scene.spaceId}:entry:${savedDraftEntryId}`,
-        );
-      }
-    });
+    void checkDraftBase(savedDraftEntryId, savedDraftBaseVersion).then(
+      (result) => {
+        if (cancelled) return;
+        if (result.status === "erased") {
+          setSavedEntryDraft(undefined);
+          forgetKeptDraft(
+            `knowledge:${scene.spaceId}:entry:${savedDraftEntryId}`,
+          );
+          setReaderDraftCheck({ key: savedDraftOpeningKey, status: "erased" });
+          return;
+        }
+        setReaderDraftCheck({
+          key: savedDraftOpeningKey,
+          status: result.status === "ok" ? "ready" : "unknown",
+        });
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [
+    checkDraftBase,
+    draftCheckAttempt,
     forgetKeptDraft,
-    savedDraftCheckKey,
+    savedDraftOpeningKey,
     savedDraftEntryId,
     savedDraftBaseVersion,
-    scene.namespaceId,
     scene.spaceId,
     setSavedEntryDraft,
   ]);
@@ -1482,13 +1533,15 @@ function KnowledgeWorkspace({
       version: 1,
       base,
       draft: stored ? applyKeptEntryDraft(base, stored) : base,
+      replacedRemoved: stored?.replacedRemoved,
     });
   }
 
   function finishOpenEditEditor(
     entry: Extract<typeof resolved, { mode: "entry" }>,
     stored: KeptEntryDraft | undefined,
-    check: DraftVersionCheck | undefined,
+    serverBase:
+      Extract<DraftVersionCheck, { status: "ok" }>["base"] | undefined,
   ) {
     const livePath = [...entry.path, entry.entry.slug ?? entry.entry.id].join(
       "/",
@@ -1503,21 +1556,17 @@ function KnowledgeWorkspace({
       rule: Boolean(entry.entry.rule),
       attachments: entry.entry.attachments,
     };
-    const usable = stored && check?.status !== "erased" ? stored : undefined;
-    if (stored && !usable) clearDraftFor(false, entry.entry.id);
     const base =
-      usable && check?.status === "ok"
-        ? toDraftFromServerBase(check.base)
-        : liveBase;
+      stored && serverBase ? toDraftFromServerBase(serverBase) : liveBase;
     setDialog(undefined);
     // Keep stored.baseVersion and its original server base so submission sends only user edits.
     setEditor({
       creating: false,
       recordId: entry.entry.id,
       recordKey: entry.key,
-      version: usable?.baseVersion ?? entry.version ?? 1,
+      version: stored?.baseVersion ?? entry.version ?? 1,
       base,
-      draft: usable ? applyKeptEntryDraft(base, usable) : liveBase,
+      draft: stored ? applyKeptEntryDraft(base, stored) : liveBase,
     });
   }
 
@@ -1539,25 +1588,32 @@ function KnowledgeWorkspace({
     }
     const liveVersion = resolved.version ?? 1;
     if (stored && stored.baseVersion !== liveVersion) {
-      const checkKey = baseCheckKey(resolved.entry.id, stored.baseVersion);
-      const cached = baseChecks[checkKey];
-      if (cached) {
-        finishOpenEditEditor(resolved, stored, cached);
-        return;
-      }
-      if (!baseCheckStartedRef.current.has(checkKey)) {
-        baseCheckStartedRef.current.add(checkKey);
-        const snapshot = resolved;
-        void checkDraftVersionAction({
-          namespace: scene.namespaceId,
-          space: scene.spaceId,
-          entry: snapshot.entry.id,
-          version: stored.baseVersion,
-        }).then((result) => {
-          setBaseChecks((current) => ({ ...current, [checkKey]: result }));
-          finishOpenEditEditor(snapshot, stored, result);
-        });
-      }
+      const snapshot = resolved;
+      const openingKey = `${snapshot.entry.id}:${String(liveVersion)}:${String(stored.baseVersion)}`;
+      const seq = ++openEditSeqRef.current;
+      void checkDraftBase(snapshot.entry.id, stored.baseVersion).then(
+        (result) => {
+          if (
+            openEditSeqRef.current !== seq ||
+            activeEntryIdRef.current !== snapshot.entry.id ||
+            latestEditorRef.current !== undefined
+          ) {
+            return;
+          }
+          if (result.status === "erased") {
+            clearDraftFor(false, snapshot.entry.id);
+            setReaderDraftCheck({ key: openingKey, status: "erased" });
+            finishOpenEditEditor(snapshot, undefined, undefined);
+            return;
+          }
+          if (result.status === "ok") {
+            setReaderDraftCheck({ key: openingKey, status: "ready" });
+            finishOpenEditEditor(snapshot, stored, result.base);
+            return;
+          }
+          setReaderDraftCheck({ key: openingKey, status: "unknown" });
+        },
+      );
       return;
     }
     finishOpenEditEditor(resolved, stored, undefined);
@@ -1616,7 +1672,12 @@ function KnowledgeWorkspace({
       resolved.entry.proposed
     )
       return;
-    if (savedDraftCheckKey && !savedDraftBaseCheck) return;
+    if (
+      savedDraftOpeningKey &&
+      readerDraftCheckStatus !== "ready" &&
+      readerDraftCheckStatus !== "erased"
+    )
+      return;
     autoEditedRef.current = true;
     openEditRef.current();
     const url = new URL(window.location.href);
@@ -1631,9 +1692,9 @@ function KnowledgeWorkspace({
   }, [
     canEditHere,
     editor,
+    readerDraftCheckStatus,
     resolved,
-    savedDraftBaseCheck,
-    savedDraftCheckKey,
+    savedDraftOpeningKey,
     startEditing,
   ]);
 
@@ -1869,12 +1930,7 @@ function KnowledgeWorkspace({
       setAttachmentOfflineFor(currentEntry?.id);
       return;
     }
-    const editRecordId = entryComments?.recordId;
-    if (
-      file &&
-      editRecordId &&
-      hasCommentEditDraft(scene.namespaceId, editRecordId, viewerPersonId)
-    ) {
+    if (file && hasAnyCommentEditDraft(viewerPersonId)) {
       const proceed = () => {
         window.location.assign(file);
       };
@@ -2911,8 +2967,6 @@ function KnowledgeWorkspace({
           if (dialog === "discard") {
             if (editor && !editor.proposal) {
               clearDraftFor(editor.creating, editor.recordId);
-            } else if (activeDraftKey) {
-              forgetKeptDraft(activeDraftKey);
             }
             await leaveBackStep(pendingLeave === undefined);
             const nextLeave = pendingLeave;
@@ -3684,6 +3738,7 @@ function KnowledgeWorkspace({
 
   const hasPageNotice = Boolean(
     notKeptVersion ||
+    draftCheckFailed ||
     (olderVersion && entryHref) ||
     receipt ||
     copiedMessage ||
@@ -3693,6 +3748,24 @@ function KnowledgeWorkspace({
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
+      {draftCheckFailed && savedDraftOpeningKey && (
+        <Notice
+          role="status"
+          tone="warning"
+          action={{
+            label: t("web.library.client.draftCheckRetry"),
+            onClick: () => {
+              setReaderDraftCheck({
+                key: savedDraftOpeningKey,
+                status: "checking",
+              });
+              setDraftCheckAttempt((n) => n + 1);
+            },
+          }}
+        >
+          {t("web.library.client.draftCheckFailed")}
+        </Notice>
+      )}
       {notKeptVersion && (
         <Banner
           tone="neutral"
@@ -4349,8 +4422,6 @@ function KnowledgeWorkspace({
   function handleDeleteDraft() {
     if (editor && !editor.proposal) {
       clearDraftFor(editor.creating, editor.recordId);
-    } else if (activeDraftKey) {
-      forgetKeptDraft(activeDraftKey);
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
@@ -4479,9 +4550,7 @@ function KnowledgeWorkspace({
               !resolved.entry.proposed &&
               savedEntryDraft &&
               !draftGoneFromEntry(resolved, savedEntryDraft) &&
-              (!savedDraftCheckKey ||
-                (savedDraftBaseCheck !== undefined &&
-                  savedDraftBaseCheck.status !== "erased")) &&
+              (!savedDraftOpeningKey || readerDraftCheckStatus === "ready") &&
               !editor
                 ? openEditEditor
                 : undefined

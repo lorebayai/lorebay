@@ -481,6 +481,7 @@ export type DraftVersionCheck =
   | {
       status: "ok";
       base: {
+        id: string;
         path: string;
         folderPath: string[];
         name: string;
@@ -506,10 +507,12 @@ export async function checkDraftVersionAction(
       getLocale(),
     ]);
     if (result.status === "erased") return { status: "erased" };
+    if (result.status !== "ok") return { status: "unknown" };
     const value = result.value;
     return {
       status: "ok",
       base: {
+        id: value.id,
         path: value.path,
         folderPath: value.path.split("/").filter(Boolean).slice(0, -1),
         name: value.name,

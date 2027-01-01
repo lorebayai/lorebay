@@ -280,6 +280,8 @@
     "sentForApproval": "Sent for approval. Readers still see the current version.",
     "sentForApprovalNew": "Sent for approval. Readers don’t see the entry until it’s approved.",
     "attachmentOffline": "No connection. This file couldn’t be opened.",
+    "draftCheckFailed": "Couldn’t check your saved draft against the current version. Your draft is still here.",
+    "draftCheckRetry": "Try again",
     "entryFallback": "Entry",
     "removeFailed": "{brand} couldn’t remove this entry.",
     "removeVersionChanged": "Nothing was removed. “{name}” changed to version {version, number}.",
