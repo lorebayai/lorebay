@@ -452,7 +452,7 @@
     [data-layout="sectioned"],
     [data-layout="membership-departure"]:where([data-presentation="dialog"])
   )
-  :is(.title[data-slot], .details, .actions) {
+  :is(.title[data-slot], .details, .notice, .actions) {
   padding-inline: var(--confirm-dialog-section-inline-start)
     var(--confirm-dialog-section-inline-end);
 }
@@ -484,6 +484,15 @@
   .actions {
   margin: 0;
   padding-block: var(--space-md);
+}
+
+.content:is(
+    [data-variant="counted-effects"],
+    [data-layout="sectioned"],
+    [data-layout="membership-departure"]:where([data-presentation="dialog"])
+  )
+  .notice {
+  padding-block-end: var(--space-sm);
 }
 
 .content:is(
@@ -770,7 +779,7 @@
 
 .content[data-layout="membership-departure"] .departureHeader {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
 }
 
@@ -825,7 +834,7 @@
 }
 
 .content[data-presentation][data-full]
-  :is(.title[data-slot], .details, .actions) {
+  :is(.title[data-slot], .details, .notice, .actions) {
   padding-inline: var(--confirm-dialog-section-inline-start)
     var(--confirm-dialog-section-inline-end);
 }

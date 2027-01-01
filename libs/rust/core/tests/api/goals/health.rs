@@ -1,4 +1,4 @@
-use lorebay_core::{archive_space, restore_space};
+use lorebay_core::restore_space;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::changes::title_change;
 use super::*;
 use crate::catch_up::SharedChannelResolver;
-use crate::helpers::{Gates, Pause, complete_registered_file, next_pid, register, target};
+use crate::helpers::{self, Gates, Pause, complete_registered_file, next_pid, register, target};
 use crate::person_requests::relays::{decision, relay_state};
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
@@ -116,7 +116,9 @@ async fn frozen_health(f: &Fixture, mode: &str) {
             .await
             .unwrap();
     } else {
-        archive_space(&state, &f.person, SPACE, true).await.unwrap();
+        helpers::archive_space_confirmed(&state, &f.person, SPACE)
+            .await
+            .unwrap();
     }
     clock.advance(25 * 3600);
     tick(&state).await;

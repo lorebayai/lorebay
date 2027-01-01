@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     change_card as card, change_index_instance as instance, indexed_change as change,
-    last_look as look, seen_change as seen, seen_position as position,
+    last_look as look, mute, seen_change as seen, seen_position as position,
 };
 
 use super::grouping::{CardKey, card_key, lock_anchors, pair, remove_empty_cards};
@@ -26,6 +26,7 @@ use super::mapping::anchor;
 enum Table {
     Changes,
     Look,
+    Mutes,
     Positions,
     Seen,
 }
@@ -45,18 +46,24 @@ pub fn catch_up_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     .flat_map(|kind| [ErasureCause::Deletion, ErasureCause::Erasure].map(|cause| (kind, cause)))
     .chain([(ScopeKind::Account, ErasureCause::Deletion)])
     .flat_map(|(kind, cause)| {
-        [Table::Seen, Table::Look, Table::Changes, Table::Positions]
-            .into_iter()
-            .filter(move |table| match table {
-                Table::Seen => true,
-                Table::Look => kind != ScopeKind::Version,
-                Table::Positions => matches!(
-                    kind,
-                    ScopeKind::Tenant | ScopeKind::Space | ScopeKind::Account
-                ),
-                Table::Changes => kind != ScopeKind::Account,
-            })
-            .map(move |table| Arc::new(CatchUpPurge(kind, cause, table)) as Arc<dyn PurgeFunction>)
+        [
+            Table::Seen,
+            Table::Look,
+            Table::Mutes,
+            Table::Changes,
+            Table::Positions,
+        ]
+        .into_iter()
+        .filter(move |table| match table {
+            Table::Seen => true,
+            Table::Look | Table::Mutes => kind != ScopeKind::Version,
+            Table::Positions => matches!(
+                kind,
+                ScopeKind::Tenant | ScopeKind::Space | ScopeKind::Account
+            ),
+            Table::Changes => kind != ScopeKind::Account,
+        })
+        .map(move |table| Arc::new(CatchUpPurge(kind, cause, table)) as Arc<dyn PurgeFunction>)
     })
     .collect()
 }
@@ -67,6 +74,7 @@ impl PurgeFunction for CatchUpPurge {
         match self.2 {
             Table::Seen => "catch_up.1_seen",
             Table::Look => "catch_up.2_look",
+            Table::Mutes => "catch_up.2_mutes",
             Table::Changes => "catch_up.3_changes",
             Table::Positions => "catch_up.4_positions",
         }
@@ -97,6 +105,7 @@ impl PurgeFunction for CatchUpPurge {
             let removed = match self.2 {
                 Table::Seen => remove_marks(tx, seen_marks(request.scope), request).await?,
                 Table::Look => remove_marks(tx, last_looks(request.scope), request).await?,
+                Table::Mutes => remove_marks(tx, mute_marks(request.scope), request).await?,
                 Table::Changes => remove_changes(tx, request).await?,
                 Table::Positions => remove_marks(tx, positions(request.scope), request).await?,
             };
@@ -127,6 +136,7 @@ async fn split(
     let bounds = match table {
         Table::Seen => seen_marks(scope).boundary(tx, after, extra).await?,
         Table::Look => last_looks(scope).boundary(tx, after, extra).await?,
+        Table::Mutes => mute_marks(scope).boundary(tx, after, extra).await?,
         Table::Positions => positions(scope).boundary(tx, after, extra).await?,
         Table::Changes => changes_in_range(scope, after, None)?
             .offset(extra)
@@ -222,6 +232,22 @@ fn positions(scope: &Scope) -> Marks<position::Entity> {
     Marks {
         columns: [P::TenantId, P::PositionId, P::Id],
         filter: column.eq(scope.id).into(),
+    }
+}
+
+fn mute_marks(scope: &Scope) -> Marks<mute::Entity> {
+    use mute::Column as M;
+    let filter = match scope.kind {
+        ScopeKind::Account => M::AccountId.eq(scope.id).into(),
+        ScopeKind::Tenant => M::TenantId.eq(scope.id).into(),
+        ScopeKind::Space => M::SpaceId.eq(scope.id).into(),
+        _ => Condition::any()
+            .add(M::AgentId.eq(scope.id))
+            .add(M::GoalId.eq(scope.id)),
+    };
+    Marks {
+        columns: [M::TenantId, M::PersonId, M::Id],
+        filter,
     }
 }
 

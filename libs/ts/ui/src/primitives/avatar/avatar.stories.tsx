@@ -244,6 +244,37 @@ export const Faces: Story = {
   ),
 };
 
+export const TwoInitials: Story = {
+  render: () => (
+    <div className={styles.faces}>
+      <div
+        className={styles.sizes}
+        role="img"
+        aria-label="Two-letter initials at sizes xs, sm, md, lg and profile"
+      >
+        <span aria-hidden="true">{elena.name}</span>
+        {sizes.map(([size]) => (
+          <Avatar key={size} aria-hidden="true" size={size}>
+            <AvatarFallback>EO</AvatarFallback>
+          </Avatar>
+        ))}
+        <span aria-hidden="true">{remy.name}</span>
+        {sizes.map(([size]) => (
+          <Avatar key={size} aria-hidden="true" size={size} variant="hollow">
+            <AvatarFallback>RV</AvatarFallback>
+          </Avatar>
+        ))}
+        <span aria-hidden="true" />
+        {sizes.map(([size, length]) => (
+          <small key={size} aria-hidden="true">
+            {size} · {length}
+          </small>
+        ))}
+      </div>
+    </div>
+  ),
+};
+
 export const PaleFace: Story = { render: () => <AvatarVariants pale /> };
 
 export const Disabled: Story = {

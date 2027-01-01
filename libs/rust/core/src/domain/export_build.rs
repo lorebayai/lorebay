@@ -52,6 +52,7 @@ use super::exports::{KEPT_PAST_EXPIRY, export_scopes, tenant_scope};
 use super::key::{KeyKind, format_key};
 use super::knowledge_hash::resolved_proposal_title;
 use super::knowledge_provenance::{KnowledgeProvenance, ProvenanceSource, read_export_provenance};
+use super::metrics::workflow_metrics;
 use super::people::people_with_former;
 use super::person_request_list::{
     RequestAgentNames, TakenBackRequestDecision, approval_values, computed_requests,
@@ -234,6 +235,20 @@ impl Schedule<'_> {
     }
 }
 
+enum BuildEnd {
+    Built,
+    Skipped,
+}
+
+impl BuildEnd {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Built => "ok",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
 // A failure or panic ends this build alone.
 async fn build(
     context: &JobContext,
@@ -241,14 +256,32 @@ async fn build(
     streams: &FileStreams,
     row: export::Model,
 ) -> Built {
+    let started = Instant::now();
     let built = AssertUnwindSafe(build_export(context, state, streams, &row));
-    match built.catch_unwind().await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            tracing::warn!(export_id = %row.id, %error, "could not build export");
+    let result = built.catch_unwind().await;
+    let elapsed = started.elapsed();
+    let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let outcome = match result {
+        Ok(Ok(end)) => {
+            let outcome = end.as_str();
+            tracing::info!(
+                export_id = %row.id,
+                outcome,
+                duration_ms,
+                "export build finished"
+            );
+            outcome
         }
-        Err(_) => tracing::error!(export_id = %row.id, "export build panicked"),
-    }
+        Ok(Err(error)) => {
+            tracing::warn!(export_id = %row.id, duration_ms, %error, "could not build export");
+            "failed"
+        }
+        Err(_) => {
+            tracing::error!(export_id = %row.id, duration_ms, "export build panicked");
+            "panicked"
+        }
+    };
+    workflow_metrics().export_build(outcome, elapsed);
     (row.id, row.tenant_id)
 }
 
@@ -333,11 +366,13 @@ async fn build_export(
     state: &LibraryState,
     streams: &FileStreams,
     row: &export::Model,
-) -> Result<()> {
+) -> Result<BuildEnd> {
     let source = context
         .step(state.run_server_read(async |handle| export_source(handle, row).await))
         .await?;
-    let Some(source) = source else { return Ok(()) };
+    let Some(source) = source else {
+        return Ok(BuildEnd::Skipped);
+    };
     let attempt = BuildAttempt {
         row,
         recipient: source.recipient,
@@ -351,7 +386,7 @@ async fn build_export(
     };
     let key = match context.step(streams.keys.for_write(&attempt.chain)).await {
         Ok(key) => key,
-        Err(StorageError::ScopeErased(_)) => return Ok(()),
+        Err(StorageError::ScopeErased(_)) => return Ok(BuildEnd::Skipped),
         Err(error) => return Err(error.into()),
     };
     let progress = Progress {
@@ -363,19 +398,19 @@ async fn build_export(
         .step(state.run_write(async |write| reserve_upload(write, &attempt, progress.total).await))
         .await?
     {
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     }
     if !clear_attempt(context, state, &attempt).await? {
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     }
     if let Some(size) =
         write_archive(context, (state, streams), &attempt, key, (source, progress)).await?
     {
-        context
+        return context
             .step(state.run_write(async |write| finish_export(write, &attempt, size).await))
-            .await?;
+            .await;
     }
-    Ok(())
+    Ok(BuildEnd::Skipped)
 }
 
 async fn clear_attempt(
@@ -692,7 +727,11 @@ async fn count_entries(
         .sum())
 }
 
-async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: u64) -> Result<()> {
+async fn finish_export(
+    write: &mut Write<'_>,
+    attempt: &BuildAttempt<'_>,
+    size: u64,
+) -> Result<BuildEnd> {
     write.begin_server_operation()?;
     let ready_for = write.state().settings().core.files.export_ready_for;
     let tx = write.transaction();
@@ -700,13 +739,13 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
         Ok(()) => (),
         Err(TenantError::NotFound) => {
             write.finish_without_record();
-            return Ok(());
+            return Ok(BuildEnd::Skipped);
         }
         Err(error) => return Err(error.into()),
     }
     let Some(row) = attempt.lock(tx, Some(attempt.location.as_str())).await? else {
         write.finish_without_record();
-        return Ok(());
+        return Ok(BuildEnd::Skipped);
     };
     let now = live_database_now(tx).await?;
     let repo = ExportRepository::builder().connection(tx).build();
@@ -729,10 +768,11 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             "Export upload is no longer reserved"
         );
         record_ready(write, &row, attempt.recipient, now + ready_for);
+        Ok(BuildEnd::Built)
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
+        Ok(BuildEnd::Skipped)
     }
-    Ok(())
 }
 
 async fn revoke_blocked(

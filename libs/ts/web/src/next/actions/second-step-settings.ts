@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
+import type { SecondStepRefusalKind } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -19,7 +20,11 @@ export type SecondStepChange =
 export type SecondStepSettingsResult = ActionResult<
   | { kind: "set_up"; secret: string; uri: string }
   | { kind: "done"; codes?: readonly string[] }
-> & { nothingRan?: boolean };
+> & {
+  nothingRan?: boolean;
+  reason?: SecondStepRefusalKind;
+  retryAt?: string;
+};
 
 const viewer = z.string().min(1);
 const settingsInput = z.discriminatedUnion("change", [
@@ -97,7 +102,13 @@ export async function secondStepSettingsAction(
   const answer = result.value;
   switch (answer.kind) {
     case "refused":
-      return { ok: false, code: answer.code, detail: answer.sentence };
+      return {
+        ok: false,
+        code: answer.code,
+        detail: answer.sentence,
+        ...(answer.reason !== undefined && { reason: answer.reason }),
+        ...(answer.retryAt !== undefined && { retryAt: answer.retryAt }),
+      };
     case "set_up":
       return { ok: true, value: answer };
     case "done":

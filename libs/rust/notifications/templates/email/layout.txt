@@ -14,6 +14,9 @@
 {{ sentence|plain(data.locale) }}{%- endif %}{% if let Some(link) = action.link %}
 {{ link.label|plain(data.locale) }}: {{ link.url }}{% endif %}
 {%- endif %}
+{%- if let Some(link) = data.second_link %}
+{{ link.label|plain(data.locale) }}
+{{ link.url }}{% endif %}
 {% for entry in data.entries %}
 {{ entry.subject|plain(data.locale) }}{% for line in entry.body_lines(data.locale) %}
 {{ line|plain(data.locale) }}{%- endfor %}{% if let Some(action) = entry.action %}

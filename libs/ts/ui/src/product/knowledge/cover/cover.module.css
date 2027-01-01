@@ -52,6 +52,31 @@
   padding-inline: 0;
 }
 
+.inner[data-back-icon-only] {
+  display: flex;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+}
+
+.backIcon {
+  --icon-button-text-color: var(--cover-ink);
+  --icon-button-hover-background-color: color-mix(
+    in srgb,
+    var(--cover-ink) 12%,
+    transparent
+  );
+  --icon-button-hover-text-color: var(--cover-ink);
+
+  margin-inline-start: calc(
+    (var(--space-icon-sm) - var(--space-target-touch)) / 2
+  );
+}
+
+.backIcon:focus-visible {
+  outline-color: var(--cover-ink);
+  outline-offset: 0;
+}
+
 .cover[data-variant="folder"] .inner {
   flex-direction: column;
   align-items: stretch;

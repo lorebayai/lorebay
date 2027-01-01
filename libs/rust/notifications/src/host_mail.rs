@@ -6,9 +6,10 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::email::{
-    EmailContext, Envelope, render_email, retain_local_action, sender, valid_email_url_base,
+    EmailContext, Envelope, is_local_target, render_email, retain_local_action, sender,
+    valid_email_url_base,
 };
-use crate::{EmailClass, Notifier, RenderedEmail, RenderedText, messages};
+use crate::{EmailClass, Link, Notifier, RenderedEmail, RenderedText, messages};
 
 /// A Host's own email, such as one of its sign-in mails, in the layout of every notification email.
 #[derive(Clone, TypedBuilder)]
@@ -26,6 +27,9 @@ pub struct HostMail {
     /// Optional `Reply-To` address; rejects blank values, CR, LF and NUL as `Unrenderable`.
     #[builder(default = None)]
     pub reply_to: Option<String>,
+    /// A quiet text link under the action, never a button; dropped when off the web base.
+    #[builder(default = None)]
+    pub second_link: Option<Link>,
 }
 
 /// What a Host's email says under its body.
@@ -87,6 +91,10 @@ pub fn render_host_mail(
     };
     let mut text = mail.text.clone();
     retain_local_action(&mut text, web_base);
+    let second_link = mail
+        .second_link
+        .as_ref()
+        .filter(|link| is_local_target(&link.url, web_base));
     let footer = match &mail.footer {
         HostFooter::OperatorErasure => vec![
             message!(messages, "notifications-always-operator-erasure"),
@@ -114,6 +122,7 @@ pub fn render_host_mail(
         home: Some(web_base.clone()),
         title: mail.title.as_ref(),
         body_paragraphs: matches!(mail.footer, HostFooter::OperatorMessage),
+        second_link,
         ..EmailContext::default()
     };
     render_email(envelope, &text, &footer, &context, locale)

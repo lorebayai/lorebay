@@ -1,10 +1,11 @@
+use crate::helpers;
 use lorebay_core::{
     AgentFileError, AgentFileLinkOutcome, AgentFileName, Caller, CreatedTask, FileAt,
     FileDetailBody, LinkAddress, LinkText, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
     NewLinkCapture, PageOptions, PersonDetails, SpaceAccessError, SpaceFileFilters, SpaceHoldScope,
-    SpaceRole, TaskAccessError, archive_space, change_person, delete_task, link_agent_file,
-    list_arrivals, list_space_files_ranked, parse_link_status_at, read_space_file,
-    report_file_link, start_agent_file_store, withdraw_file_report,
+    SpaceRole, TaskAccessError, change_person, delete_task, link_agent_file, list_arrivals,
+    list_space_files_ranked, parse_link_status_at, read_space_file, report_file_link,
+    start_agent_file_store, withdraw_file_report,
 };
 use lorebay_http::PageSizes;
 
@@ -330,7 +331,7 @@ async fn report_file_link_refuses_archived_space() {
     with_blob_stores(async |store| {
         let fixture = &store.fixture;
         let (_, link) = setup_link(fixture).await;
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
             .await
             .unwrap();
         let err = fixture
@@ -357,7 +358,7 @@ async fn withdraw_file_report_refuses_archived_space() {
             .run_write(async |write| report_file_link(write, &fixture.person, file_at(&link)).await)
             .await
             .unwrap();
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
             .await
             .unwrap();
         let err = fixture

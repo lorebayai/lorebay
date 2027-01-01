@@ -1,4 +1,5 @@
 use super::declined_duplicates::RefuseReadTarget;
+use crate::helpers;
 use lorebay_core::NamedSpace;
 use lorebay_core::TaskOutcomeKind;
 use std::sync::Arc;
@@ -8,10 +9,10 @@ use lorebay_core::{
     AcceptTaskInput, Caller, CancelTaskInput, DoneLatelyGoals, DoneLatelySeries, LinkAddress,
     NewAgentFileLink, NewSpace, NewTask, ResultDeliverable, ReturnTaskInput, ReviewerRef,
     TaskCancelCode, TaskCancelReason, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, accept_task, archive_space,
-    cancel_task, create_space, create_task, finish_task, inbox_records, inbox_task_record,
-    link_agent_file, list_latest_results, list_task_outcomes, read_done_lately,
-    read_own_returned_failed, read_returned_failed, read_space, return_task, set_goal,
+    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, accept_task, cancel_task,
+    create_space, create_task, finish_task, inbox_records, inbox_task_record, link_agent_file,
+    list_latest_results, list_task_outcomes, read_done_lately, read_own_returned_failed,
+    read_returned_failed, read_space, return_task, set_goal,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use uuid::Uuid;
@@ -41,7 +42,7 @@ async fn list_latest_results_returns_latest_results_from_readable_spaces() {
         finished(fixture, "ops", "Payroll").await;
         finished(fixture, "old", "Offsite").await;
         fixture.task("Still working").await;
-        archive_space(&fixture.state, &fixture.person, "old", true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, "old")
             .await
             .unwrap();
         let resolver = TestCallerResolver::default();

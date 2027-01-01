@@ -55,7 +55,8 @@ class RunnerTest(unittest.TestCase):
                         result = _run.attempt(config, scenario, "claude", runtime, evidence, callers)
                 self.assertEqual(result["passed"], outcome == "pass", result)
                 commands = [json.loads(line) for line in (root / "commands.jsonl").read_text().splitlines()]
-                self.assertEqual(commands[-1][:4], ["space", "archive", "sp", "--yes"])
+                self.assertEqual(commands[-2][:4], ["space", "archive", "sp", "--yes"])
+                self.assertEqual(commands[-1][:6], ["space", "archive", "sp", "--yes", "--confirmation", "tok-1"])
                 self.assertEqual(json.loads((evidence / "transcript.json").read_text())["passed"], result["passed"])
 
     def test_model_sign_out_and_usage_limit_stop_without_retry(self):

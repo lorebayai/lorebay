@@ -25,6 +25,7 @@ pub(crate) enum Failure {
         code: &'static str,
         detail: String,
         preview: Option<Value>,
+        confirmation: Option<String>,
     },
     #[error("Server refused the operation")]
     Server { body: Value, exit: u8 },
@@ -46,6 +47,7 @@ impl Failure {
             code,
             detail: detail.into(),
             preview: None,
+            confirmation: None,
         }
     }
 
@@ -55,6 +57,19 @@ impl Failure {
                 code,
                 detail,
                 preview: Some(preview),
+                confirmation: None,
+            },
+            other => other,
+        }
+    }
+
+    pub fn local_with_confirmation(self, preview: Value, confirmation: String) -> Self {
+        match self {
+            Self::Local { code, detail, .. } => Self::Local {
+                code,
+                detail,
+                preview: Some(preview),
+                confirmation: Some(confirmation),
             },
             other => other,
         }
@@ -129,10 +144,14 @@ impl Failure {
                 code,
                 detail,
                 preview,
+                confirmation,
             } => {
                 let mut body = json!({(CODE): code, (DETAIL): detail});
                 if let Some(preview) = preview {
                     body["preview"] = preview.clone();
+                }
+                if let Some(confirmation) = confirmation {
+                    body["confirmation"] = json!(confirmation);
                 }
                 body
             }

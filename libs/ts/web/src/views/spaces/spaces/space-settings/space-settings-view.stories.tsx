@@ -452,6 +452,35 @@ export const ArchiveASpace: Story = {
   args: { state: "archive" },
 };
 
+const expectChanged: NonNullable<Story["play"]> = async ({ canvasElement }) => {
+  const page = within(canvasElement.ownerDocument.body);
+  await waitFor(async () => {
+    await expect(
+      page.getByText("This changed since you opened it."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Archive the space" }),
+    ).toBeVisible();
+  });
+};
+
+export const ArchiveChanged: Story = {
+  name: "Archive, changed since it was opened",
+  args: { state: "archive-changed" },
+  play: expectChanged,
+};
+
+export const ArchiveChangedPhone: Story = {
+  name: "Archive, changed since it was opened, on a phone",
+  args: {
+    initialPhoneSection: "end-space",
+    state: "archive-changed",
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: expectChanged,
+};
+
 export const DeleteASpace: Story = {
   name: "Delete a space",
   args: { state: "delete" },

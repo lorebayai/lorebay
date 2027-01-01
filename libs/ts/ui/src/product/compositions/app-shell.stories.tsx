@@ -186,23 +186,19 @@ function Header({
   edit?: boolean;
 }) {
   return (
-    <>
-      {section && (
-        <VisuallyHidden render={<h1 />} className={styles.phoneHeading}>
+    <div
+      className={styles.hero}
+      data-space-tab-heading={section ? "" : undefined}
+    >
+      <div className={styles.heroMain}>
+        <h1>
+          {tile}
           {title}
-        </VisuallyHidden>
-      )}
-      <div className={styles.hero} data-section={section || undefined}>
-        <div className={styles.heroMain}>
-          <h1>
-            {tile}
-            {title}
-          </h1>
-          <p>{children}</p>
-        </div>
-        {edit && <Button leadingIcon={LayoutGrid}>Edit layout</Button>}
+        </h1>
+        <p>{children}</p>
       </div>
-    </>
+      {edit && <Button leadingIcon={LayoutGrid}>Edit layout</Button>}
+    </div>
   );
 }
 

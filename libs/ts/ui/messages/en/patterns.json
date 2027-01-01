@@ -37,6 +37,7 @@
     "lessThanOnePercent": "<{percent}"
   },
   "statFigure": {
+    "changedFromTo": "from {from} to {to}",
     "dayColumn": "Day"
   },
   "widgetFrame": {
@@ -71,7 +72,6 @@
     "actions": "Selection actions"
   },
   "confirmDialog": {
-    "close": "Close",
     "seeChanges": "See what changes",
     "hideChanges": "Hide changes",
     "whatChanges": "What changes",

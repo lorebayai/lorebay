@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
@@ -17,6 +18,7 @@ use crate::email::{
     is_local_target, render_email, retain_local_action, sender, valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
+use crate::metrics::DeliveryMetrics;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
 use crate::{
     Action, AddressedSend, Category, CurrentNotification, DeliveryWorker, EmailClass, EmailPace,
@@ -41,6 +43,7 @@ impl DeliveryWorker {
         database: &Database,
         row: &Model,
         reads: &BatchReads,
+        metrics: &DeliveryMetrics,
     ) -> Resolution {
         if let Some(outcome) = self.too_late(row) {
             return outcome;
@@ -52,7 +55,10 @@ impl DeliveryWorker {
         if let Some(outcome) = self.too_late(row) {
             return outcome;
         }
-        self.settings.notifier.deliver(&email).await.into()
+        let started = Instant::now();
+        let delivery = self.settings.notifier.deliver(&email).await;
+        metrics.record_provider(email.class, &delivery, started.elapsed());
+        delivery.into()
     }
 
     async fn prepare(

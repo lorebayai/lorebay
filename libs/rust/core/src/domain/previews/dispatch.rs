@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use super::super::agent_file_stores::{PreparedText, scope_chain};
 use super::super::id::random_secret_hex;
+use super::super::metrics::workflow_metrics;
 use super::super::request_decide::database_now;
 use super::csv_table;
 use super::extract;
@@ -34,6 +35,54 @@ use super::rich;
 use crate::entity::{render_job, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, AgentFileVersionRepository, RenderJobRepository};
 use crate::{AgentFileError, FileStreams, LibraryState, PREVIEWS_SURFACE, Write};
+
+/// Bounded outcome of a single preview attempt.
+#[derive(Clone, Copy)]
+pub(super) enum AttemptOutcome {
+    Busy,
+    Failed,
+    Locked,
+    Ok,
+    OverBound,
+    Refused,
+    ScanRefused,
+    Skipped,
+    SourceTooLarge,
+    Stopped,
+    Unreached,
+}
+
+impl AttemptOutcome {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::Failed => "failed",
+            Self::Locked => "locked",
+            Self::Ok => "ok",
+            Self::OverBound => "over_bound",
+            Self::Refused => "refused",
+            Self::ScanRefused => "scan_refused",
+            Self::Skipped => "skipped",
+            Self::SourceTooLarge => "source_too_large",
+            Self::Stopped => "stopped",
+            Self::Unreached => "unreached",
+        }
+    }
+}
+
+impl From<&AttemptFailure> for AttemptOutcome {
+    fn from(failure: &AttemptFailure) -> Self {
+        match failure {
+            AttemptFailure::Busy => Self::Busy,
+            AttemptFailure::Failed(_) => Self::Failed,
+            AttemptFailure::Locked => Self::Locked,
+            AttemptFailure::OverBound => Self::OverBound,
+            AttemptFailure::Refused => Self::Refused,
+            AttemptFailure::SourceTooLarge => Self::SourceTooLarge,
+            AttemptFailure::Unreached(_) => Self::Unreached,
+        }
+    }
+}
 
 /// Why an attempt made no rendition.
 pub(super) enum AttemptFailure {
@@ -133,14 +182,37 @@ struct Attempt {
 
 impl Attempt {
     async fn run(self) {
-        if let Err(error) = self.render().await {
-            tracing::warn!(%error, job = %self.job.id, "preview attempt was not settled");
+        let started = Instant::now();
+        let result = self.render().await;
+        let elapsed = started.elapsed();
+        let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        match result {
+            Ok(outcome) => {
+                let label = outcome.as_str();
+                workflow_metrics().preview_attempt(label, elapsed);
+                tracing::info!(
+                    job = %self.job.id,
+                    rendition_kind = %self.job.rendition_kind,
+                    outcome = label,
+                    duration_ms,
+                    "preview attempt finished"
+                );
+            }
+            Err(error) => {
+                workflow_metrics().preview_attempt("failed", elapsed);
+                tracing::warn!(
+                    %error,
+                    job = %self.job.id,
+                    duration_ms,
+                    "preview attempt was not settled"
+                );
+            }
         }
     }
 
-    async fn render(&self) -> Result<()> {
+    async fn render(&self) -> Result<AttemptOutcome> {
+        let deadline = Instant::now() + self.state.settings().core.files.preview_time;
         if self.job.rendition_kind == rendition_name(RenditionKind::Extract) {
-            let deadline = Instant::now() + self.state.settings().core.files.preview_time;
             return extract::run_attempt(
                 &self.context,
                 &self.state,
@@ -150,16 +222,27 @@ impl Attempt {
             )
             .await;
         }
-        let deadline = Instant::now() + self.state.settings().core.files.preview_time;
         let Some(converted) = until(&self.context, deadline, self.convert()).await else {
-            return Ok(());
+            return Ok(AttemptOutcome::Stopped);
         };
         // Told before the job is settled and its place is free, so the next claim sees it.
         self.report(converted.as_ref().err()).await;
-        let (version, bound, rendition) = match converted {
-            Ok(converted) => converted,
-            Err(failure) => return self.settle(failure).await,
-        };
+        match converted {
+            Ok((version, bound, rendition)) => {
+                self.finish_converted(deadline, version, bound, rendition)
+                    .await
+            }
+            Err(failure) => self.settle(failure).await,
+        }
+    }
+
+    async fn finish_converted(
+        &self,
+        deadline: Instant,
+        version: version::Model,
+        bound: u64,
+        rendition: RenditionStream,
+    ) -> Result<AttemptOutcome> {
         let attempt = (self.id, &self.location);
         let (size, parts) = (rendition.size, rendition.parts);
         // Without a part there is no object to reserve or store.
@@ -173,22 +256,21 @@ impl Attempt {
                     }))
                     .await?;
             if !reserved {
-                return Ok(());
+                return Ok(AttemptOutcome::Skipped);
             }
             let storing = self.store(&version, bound, rendition);
             until(&self.context, deadline, storing).await
         };
         let facts = match stored {
-            None => return Ok(()),
+            None => return Ok(AttemptOutcome::Stopped),
             Some(Err(failure)) => return self.settle(failure).await,
             Some(Ok(facts)) => facts,
         };
-        let new_text = match self
+        let Some(new_text) = self
             .recover_pdf_text(deadline, &version, (size, parts))
             .await
-        {
-            Some(text) => text,
-            None => return Ok(()),
+        else {
+            return Ok(AttemptOutcome::Stopped);
         };
         self.record_attempt(attempt, (size, parts, &facts), new_text.as_ref())
             .await
@@ -199,7 +281,7 @@ impl Attempt {
         attempt: (Uuid, &Location),
         rendition: (u64, u32, &Facts),
         new_text: Option<&PreparedText>,
-    ) -> Result<()> {
+    ) -> Result<AttemptOutcome> {
         let recorded = self
             .context
             .step(self.state.run_write(async |write| {
@@ -207,7 +289,7 @@ impl Attempt {
             }))
             .await;
         match recorded {
-            Ok(()) => Ok(()),
+            Ok(()) => Ok(AttemptOutcome::Ok),
             Err(RecordError::Text(error)) => {
                 tracing::warn!(
                     %error,
@@ -223,7 +305,8 @@ impl Attempt {
                                 RecordError::Rendition(error) | RecordError::Text(error) => error,
                             })
                     }))
-                    .await
+                    .await?;
+                Ok(AttemptOutcome::Ok)
             }
             Err(RecordError::Rendition(error)) => Err(error),
         }
@@ -419,12 +502,13 @@ impl Attempt {
         rendition.facts.await
     }
 
-    async fn settle(&self, failure: AttemptFailure) -> Result<()> {
+    async fn settle(&self, failure: AttemptFailure) -> Result<AttemptOutcome> {
+        let outcome = AttemptOutcome::from(&failure);
         let (over_bound, reason) = match failure {
             AttemptFailure::Busy => {
-                return self
-                    .hand_back(self.state.settings().core.paces.preview_retry)
-                    .await;
+                self.hand_back(self.state.settings().core.paces.preview_retry)
+                    .await?;
+                return Ok(outcome);
             }
             AttemptFailure::Failed(error) => {
                 tracing::warn!(%error, job = %self.job.id, "preview attempt failed");
@@ -432,9 +516,12 @@ impl Attempt {
             }
             AttemptFailure::Locked => (false, Reason::PasswordProtected),
             AttemptFailure::OverBound => (true, Reason::Failed),
-            AttemptFailure::Refused => return Ok(()),
+            AttemptFailure::Refused => return Ok(outcome),
             AttemptFailure::SourceTooLarge => (true, Reason::SourceTooLarge),
-            AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
+            AttemptFailure::Unreached(_) => {
+                self.hand_back(DOWN_WAIT).await?;
+                return Ok(outcome);
+            }
         };
         let failing = Failing::Attempt {
             id: self.id,
@@ -447,7 +534,7 @@ impl Attempt {
                     .run_write(async |write| fail_job(write, &self.job, failing).await),
             )
             .await?;
-        Ok(())
+        Ok(outcome)
     }
 
     async fn hand_back(&self, wait: Duration) -> Result<()> {
