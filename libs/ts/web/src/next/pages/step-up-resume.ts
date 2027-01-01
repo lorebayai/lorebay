@@ -46,6 +46,11 @@ export type RuleStepUpResumeEntry = RuleStepUpScope & {
         readonly edit?: GoalEdits;
         readonly editHash?: string;
       }
+    | {
+        readonly action: "approveApproval";
+        readonly approveKey: string;
+        readonly version: number;
+      }
   );
 
 export const attemptCard = (entry: RuleStepUpResumeEntry) =>
@@ -78,17 +83,22 @@ function isHeldApproval(raw: unknown): raw is RuleStepUpResumeEntry {
           entry.revision > 0 &&
           Array.isArray(entry.passes) &&
           entry.passes.every((key) => typeof key === "string")
-        : entry.action === "approveGoalChange" &&
-          typeof entry.approveKey === "string" &&
-          typeof entry.goal === "string" &&
-          typeof entry.version === "number" &&
-          Number.isSafeInteger(entry.version) &&
-          entry.version > 0 &&
-          typeof entry.requiresStepUp === "boolean" &&
-          (entry.edit === undefined ||
-            goalEdits.safeParse(entry.edit).success) &&
-          (entry.editHash === undefined ||
-            (typeof entry.editHash === "string" && entry.editHash.length > 0));
+        : entry.action === "approveGoalChange"
+          ? typeof entry.approveKey === "string" &&
+            typeof entry.goal === "string" &&
+            typeof entry.version === "number" &&
+            Number.isSafeInteger(entry.version) &&
+            entry.version > 0 &&
+            typeof entry.requiresStepUp === "boolean" &&
+            (entry.edit === undefined ||
+              goalEdits.safeParse(entry.edit).success) &&
+            (entry.editHash === undefined ||
+              (typeof entry.editHash === "string" && entry.editHash.length > 0))
+          : entry.action === "approveApproval" &&
+            typeof entry.approveKey === "string" &&
+            typeof entry.version === "number" &&
+            Number.isSafeInteger(entry.version) &&
+            entry.version > 0;
   return (
     target &&
     typeof entry.key === "string" &&

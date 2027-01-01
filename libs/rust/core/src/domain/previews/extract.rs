@@ -23,7 +23,7 @@ use super::super::agent_file_stores::{
 use super::super::file_scan::{self, ExtractedText, Place, PlainTextBuffer, Verdict};
 use super::super::request_decide::database_now;
 use super::super::time::now_millis;
-use super::dispatch::{AttemptFailure, until};
+use super::dispatch::{AttemptFailure, AttemptOutcome, until};
 use super::kinds::{PreviewFileKind, extension, file_kind, renderer_kind, rendition_name};
 use super::outage::Outage;
 use super::renditions::{hand_back, is_current};
@@ -62,7 +62,7 @@ pub(super) async fn run_attempt(
         &Arc<Mutex<Outage>>,
         &AtomicBool,
     ),
-) -> Result<()> {
+) -> Result<AttemptOutcome> {
     let Some(result) = until(
         context,
         deadline,
@@ -70,7 +70,7 @@ pub(super) async fn run_attempt(
     )
     .await
     else {
-        return Ok(());
+        return Ok(AttemptOutcome::Stopped);
     };
     if let Err(AttemptFailure::Unreached(error)) = &result
         && outage.lock().await.down(Instant::now())
@@ -308,7 +308,7 @@ async fn settle_clean(
     job: &render_job::Model,
     attempt: Uuid,
     prepared: PreparedExtract,
-) -> Result<()> {
+) -> Result<AttemptOutcome> {
     let tenant = prepared.row.tenant_id.to_string();
     let mut written_text = match write_texts_object(
         state,
@@ -320,10 +320,10 @@ async fn settle_clean(
     .await
     {
         Ok(Some(text)) => text,
-        Ok(None) => return Ok(()),
+        Ok(None) => return Ok(AttemptOutcome::Skipped),
         Err(error) if !error.is_server_fault() => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;
-            return Ok(());
+            return Ok(AttemptOutcome::Skipped);
         }
         Err(error) => {
             return settle_failure(
@@ -351,12 +351,12 @@ async fn settle_prepared_clean(
     job: &render_job::Model,
     attempt: Uuid,
     (row, hash, written_text): (&version::Model, &str, PreparedText),
-) -> Result<()> {
+) -> Result<AttemptOutcome> {
     let caller = match rebuild_caller(state, job, row).await {
         Ok(Some(caller)) => caller,
         Ok(None) => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;
-            return Ok(());
+            return Ok(AttemptOutcome::Skipped);
         }
         Err(error) => {
             return settle_failure(
@@ -381,10 +381,10 @@ async fn settle_prepared_clean(
         (hash.to_owned(), Some(written_text)),
     );
     match complete_office_extract(state, &caller, report, (row.goal_id, row.knowledge_id)).await {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(AttemptOutcome::Ok),
         Err(error) if !error.is_server_fault() => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;
-            Ok(())
+            Ok(AttemptOutcome::Skipped)
         }
         Err(error) => {
             settle_failure(
@@ -404,12 +404,12 @@ async fn settle_refusal(
     row: &version::Model,
     (error, fence): (AgentFileError, ExtractFence),
     allow_retry: bool,
-) -> Result<()> {
+) -> Result<AttemptOutcome> {
     let caller = match rebuild_caller(state, job, row).await {
         Ok(Some(caller)) => caller,
         Ok(None) => {
             delete_extract_job(context, state, job.id, fence).await?;
-            return Ok(());
+            return Ok(AttemptOutcome::Skipped);
         }
         Err(fault) => {
             return match fence {
@@ -433,12 +433,12 @@ async fn settle_refusal(
         sent: u64::try_from(job.size)?,
     };
     match end_scan_refusal((state, streams), &caller, &report, error, Some(fence)).await {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(AttemptOutcome::ScanRefused),
         Err(error) if !error.is_server_fault() => {
             if !is_ended_store_outcome(&error) {
                 delete_extract_job(context, state, job.id, fence).await?;
             }
-            Ok(())
+            Ok(AttemptOutcome::Skipped)
         }
         Err(fault) => match fence {
             ExtractFence::Attempt(attempt) if allow_retry => {
@@ -506,15 +506,17 @@ async fn settle_failure(
     job: &render_job::Model,
     attempt: Uuid,
     failure: AttemptFailure,
-) -> Result<()> {
+) -> Result<AttemptOutcome> {
+    let outcome = AttemptOutcome::from(&failure);
     match failure {
         AttemptFailure::Busy => {
             let wait = state.settings().core.paces.preview_retry;
-            return context
+            context
                 .step(state.run_write(async |write| hand_back(write, job, attempt, wait).await))
-                .await;
+                .await?;
+            return Ok(outcome);
         }
-        AttemptFailure::Refused => return Ok(()),
+        AttemptFailure::Refused => return Ok(outcome),
         AttemptFailure::Failed(ref error) => {
             tracing::warn!(%error, job = %job.id, "office extract attempt failed");
         }
@@ -532,10 +534,10 @@ async fn settle_failure(
     let ended = release_or_finish_extract(context, state, job, attempt, space_unreached).await?;
     if ended {
         let Some((row, name)) = read_job_store(state, job).await? else {
-            return Ok(());
+            return Ok(outcome);
         };
         if let Some(error) = Verdict::CannotScan(reason).refusal(&refusal_file(&row, &name)) {
-            settle_refusal(
+            let _ = settle_refusal(
                 (context, state, streams),
                 job,
                 &row,
@@ -545,7 +547,7 @@ async fn settle_failure(
             .await?;
         }
     }
-    Ok(())
+    Ok(outcome)
 }
 
 async fn release_or_finish_extract(

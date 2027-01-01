@@ -31,6 +31,7 @@ pub use unsubscribe::*;
 pub use worker::*;
 
 mod batching;
+mod card;
 mod code_allocation;
 mod codes;
 mod config;

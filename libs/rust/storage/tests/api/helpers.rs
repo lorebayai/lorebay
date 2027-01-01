@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -14,9 +14,9 @@ use lorebay_storage::{
     default_blob_store,
 };
 use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
+use lorebay_testkit::TestClock;
 use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
 use lorebay_testkit::object_store::{TestObjectStore, object_store};
-use lorebay_types::Clock;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tempfile::{TempDir, tempdir};
@@ -82,7 +82,9 @@ pub async fn local_store(root: &str) -> (TempDir, Arc<dyn BlobStore>) {
     (directory, store)
 }
 
-pub struct TestClock(Mutex<SystemTime>);
+pub fn test_clock() -> TestClock {
+    TestClock::new(UNIX_EPOCH + Duration::from_secs(1_800_000_000))
+}
 
 pub struct LogWriter(pub Arc<Mutex<Vec<u8>>>);
 
@@ -150,30 +152,6 @@ async fn migrate_schema(url: &str) -> anyhow::Result<()> {
     database.close().await?;
     migrated?;
     Ok(())
-}
-
-impl TestClock {
-    pub fn at(time: SystemTime) -> Self {
-        Self(Mutex::new(time))
-    }
-
-    pub fn set(&self, time: SystemTime) {
-        *self.0.lock().unwrap() = time;
-    }
-
-    pub fn new() -> Self {
-        Self(Mutex::new(UNIX_EPOCH + Duration::from_secs(1_800_000_000)))
-    }
-
-    pub fn advance(&self, duration: Duration) {
-        *self.0.lock().unwrap() += duration;
-    }
-}
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap()
-    }
 }
 
 pub fn version_scopes() -> Vec<Scope> {

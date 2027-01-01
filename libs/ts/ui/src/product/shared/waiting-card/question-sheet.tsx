@@ -1,5 +1,5 @@
 import { useTranslations } from "#translator";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { DialogFooter } from "../../../primitives/dialog";
 import { cx } from "../../../styles/cx";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
@@ -58,16 +58,12 @@ function AskerLine({ space, ...agent }: QuestionAsker) {
     <div className={styles.asker}>
       <AgentMark {...agent} badge="corner" size="compact" hideName nested />
       <div className={styles.askerText}>
-        <span>
+        <strong>
           {t.rich("ui.shared.questionSheet.asks", {
             name: agent.name,
-            agent: (name) => (
-              <strong>
-                <bdi>{name}</bdi>
-              </strong>
-            ),
+            agent: (name) => <bdi>{name}</bdi>,
           })}
-        </span>
+        </strong>
         {space && <bdi className={styles.space}>{space}</bdi>}
       </div>
     </div>
@@ -88,10 +84,12 @@ export function QuestionSheet({
   thirdAnswer,
   footer,
   className,
-}: QuestionSheetProps) {
+  ref,
+}: QuestionSheetProps & { ref?: Ref<HTMLElement> }) {
   const titleId = useId();
   return (
     <section
+      ref={ref}
       className={cx(styles.sheet, className)}
       data-slim={slim || undefined}
       data-emphasis={emphasis}
@@ -122,7 +120,9 @@ export function QuestionSheet({
             </h2>
           </div>
         </header>
-        {children != null && <div className={styles.body}>{children}</div>}
+        {children != null && children !== false && (
+          <div className={styles.body}>{children}</div>
+        )}
         {(footer != null || actions != null || thirdAnswer != null) && (
           <div className={styles.footer}>
             {footer}

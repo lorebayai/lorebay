@@ -202,6 +202,23 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
       goal.title,
       true,
     );
+    const later = "Partner launch follow-up";
+    cliRecord<GoalView>(
+      await contributor.cli.run(
+        "goal",
+        "set",
+        "--outcome",
+        later,
+        "--check",
+        "Follow-up is sent",
+        "--due",
+        "2099-12-31",
+        "--space",
+        space.slug,
+      ),
+    );
+    await members.expectViewerChanged(later);
+    expect(await roleOf(targetMember.username)).toBe("contributor");
     await members.confirmViewer(targetMember.name);
     expect(await roleOf(targetMember.username)).toBe("viewer");
     const changed = await showGoal();

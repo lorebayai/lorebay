@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use anyhow::Result;
+use lorebay_testkit::TEST_HASH_KEY;
 use lorebay_testkit::mailpit::{Mailpit, PASSWORD, USERNAME, mailpit};
 use serde_json::json;
 use tempfile::TempDir;
@@ -65,18 +66,22 @@ async fn email_test_sends_rendered_message_without_opening_database() -> Result<
 
 fn write_config(directory: &Path, mailpit: &Mailpit) -> Result<PathBuf> {
     let config = directory.join("server.json");
-    fs::write(&config, json!({
-        "database_url": format!("sqlite:{}", directory.join("data/database.sqlite3").display()),
-        "data_directory": directory.join("data"),
-        "identity": {"hash_key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
-        "org": {"bootstrap": false},
-        "notifier": {
-            "adapter": "smtp",
-            "smtp_server": mailpit.smtp_server(),
-            "smtp_username": USERNAME,
-            "security_from": "security@example.test"
-        }
-    }).to_string())?;
+    fs::write(
+        &config,
+        json!({
+            "database_url": format!("sqlite:{}", directory.join("data/database.sqlite3").display()),
+            "data_directory": directory.join("data"),
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false},
+            "notifier": {
+                "adapter": "smtp",
+                "smtp_server": mailpit.smtp_server(),
+                "smtp_username": USERNAME,
+                "security_from": "security@example.test"
+            }
+        })
+        .to_string(),
+    )?;
     Ok(config)
 }
 

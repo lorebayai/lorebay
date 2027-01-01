@@ -35,6 +35,7 @@ import {
   GoalStepUpDecisionView,
   type GoalStepUpReviewResult,
 } from "../../views/spaces/requests/step-up/goal-step-up-decision-view";
+import { ApprovalStepUpView } from "../../views/spaces/requests/step-up/approval-step-up-view";
 import { GoalStepUpView } from "../../views/spaces/requests/step-up/goal-step-up-view";
 import {
   claimedChecks,
@@ -42,8 +43,10 @@ import {
 } from "../../views/spaces/requests/step-up/model";
 import { RuleStepUpView } from "../../views/spaces/requests/step-up/rule-step-up-view";
 import {
+  approveApprovalAction,
   approveGoalChangeAction,
   confirmGoalAction,
+  declineApprovalAction,
   declineGoalChangeAction,
   notYetGoalAction,
   approveRuleAction,
@@ -268,6 +271,11 @@ export function RequestStepUpClient({
         ...initialCardState,
         ...pressedRefusal,
       }));
+    } else if (next.kind === "approval") {
+      updateCard(next.requestId, () => ({
+        ...initialCardState,
+        ...pressedRefusal,
+      }));
     }
     modelRef.current = next;
     setRefreshFailed(false);
@@ -417,17 +425,27 @@ export function RequestStepUpClient({
                     ...(password ? { password } : {}),
                     ...(resumed ? { resumed: true } : {}),
                   })
-                : approveRuleAction({
-                    token: attempt.token,
-                    viewerId: attempt.viewerId,
-                    proposal: attempt.proposal,
-                    hash: attempt.hash,
-                    stepUpKey: attempt.key,
-                    approveKey: attempt.approveKey,
-                    shown: [...shown],
-                    ...(password ? { password } : {}),
-                    ...(resumed ? { resumed: true } : {}),
-                  }),
+                : attempt.action === "approveApproval"
+                  ? approveApprovalAction({
+                      token: attempt.token,
+                      viewerId: attempt.viewerId,
+                      version: attempt.version,
+                      stepUpKey: attempt.key,
+                      approveKey: attempt.approveKey,
+                      ...(password ? { password } : {}),
+                      ...(resumed ? { resumed: true } : {}),
+                    })
+                  : approveRuleAction({
+                      token: attempt.token,
+                      viewerId: attempt.viewerId,
+                      proposal: attempt.proposal,
+                      hash: attempt.hash,
+                      stepUpKey: attempt.key,
+                      approveKey: attempt.approveKey,
+                      shown: [...shown],
+                      ...(password ? { password } : {}),
+                      ...(resumed ? { resumed: true } : {}),
+                    }),
     );
     if (resumed) {
       dropResume(attempt.key);
@@ -899,13 +917,86 @@ export function RequestStepUpClient({
     finishDecline(model.requestId, result);
   }
 
+  function handleApprovalApprove() {
+    if (model.kind !== "approval") return;
+    const card = cards[model.requestId] ?? initialCardState;
+    if (
+      card.pending ||
+      offline ||
+      locked ||
+      !model.canApprove ||
+      model.approveVersion === undefined
+    )
+      return;
+    const approveKey = newIdempotencyKey();
+    takeRuleStepUpResumes(scopeOf(model));
+    setSignInNotice(undefined);
+    updateCard(model.requestId, (state) => ({
+      ...state,
+      password: "",
+      pending: true,
+      refusal: undefined,
+    }));
+    void sendApproval(
+      {
+        ...scopeOf(model),
+        action: "approveApproval",
+        version: model.approveVersion,
+        key: newIdempotencyKey(),
+        approveKey,
+        viewerId,
+        sent: false,
+        made: Date.now(),
+      },
+      { password: card.needsPassword ? card.password : undefined },
+    );
+  }
+
+  async function handleApprovalDecline(reason?: string) {
+    if (model.kind !== "approval") return;
+    const current = cards[model.requestId] ?? initialCardState;
+    if (
+      current.pending ||
+      offline ||
+      locked ||
+      !model.canDecline ||
+      model.declineVersion === undefined
+    )
+      return;
+    const version = model.declineVersion;
+    setSignInNotice(undefined);
+    updateCard(model.requestId, (state) => ({
+      ...state,
+      pending: true,
+      refusal: undefined,
+      declineError: undefined,
+    }));
+    const idempotencyKey = newIdempotencyKey();
+    const result = await decisions.run(model.requestId, idempotencyKey, () =>
+      declineApprovalAction({
+        token: model.token,
+        version,
+        ...(reason ? { reason } : {}),
+        idempotencyKey,
+      }),
+    );
+    if (!result || result === "accepted") {
+      updateCard(model.requestId, (state) => ({ ...state, pending: false }));
+      reread();
+      return;
+    }
+    finishDecline(model.requestId, result);
+  }
+
   const runResume = useEffectEvent(() => {
     const scope = scopeOf(model);
     const params = new URL(window.location.href).searchParams;
     const openGoalStepUp =
       model.status === "pending" &&
       (model.kind === "goal" ||
-        ((model.kind === "goal-change" || model.kind === "goal-proposal") &&
+        ((model.kind === "goal-change" ||
+          model.kind === "goal-proposal" ||
+          model.kind === "approval") &&
           !model.readOnly));
     const isOpenStepUp =
       model.status === "pending" &&
@@ -921,7 +1012,11 @@ export function RequestStepUpClient({
         .filter((item) => item.kind === "decided")
         .map((item) => item.id),
     );
-    if (isGoalStepUp(model) && model.status !== "pending") decided.add(cardId);
+    if (
+      (isGoalStepUp(model) || model.kind === "approval") &&
+      model.status !== "pending"
+    )
+      decided.add(cardId);
     const key = params.get("resume");
     if (key === null) {
       const left = takeRuleStepUpResumes(scope).filter(
@@ -1062,7 +1157,47 @@ export function RequestStepUpClient({
           )}
         </>
       )}
-      {model.kind !== "rule" && model.kind !== "goal" ? (
+      {model.kind === "approval" ? (
+        <ApprovalStepUpView
+          model={model}
+          phone={phone}
+          online={!offline}
+          refreshFailed={refreshFailed}
+          signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
+          navigation={navigation}
+          card={{
+            ...(cards[model.requestId] ?? initialCardState),
+            pending: locked || Boolean(cards[model.requestId]?.pending),
+          }}
+          onApprove={handleApprovalApprove}
+          onDecline={(reason) => {
+            void handleApprovalDecline(reason);
+          }}
+          onMode={(mode) => {
+            if (mode === "idle") {
+              takeRuleStepUpResumes(scopeOf(model));
+              stripResumeParam();
+            }
+            updateCard(model.requestId, () => ({ ...initialCardState, mode }));
+          }}
+          onPassword={(password) => {
+            updateCard(model.requestId, (state) => ({ ...state, password }));
+          }}
+          onClearError={() => {
+            updateCard(model.requestId, (state) => ({
+              ...state,
+              declineError: undefined,
+            }));
+          }}
+          onRetryOnline={() => {
+            setOffline(!navigator.onLine);
+          }}
+          onReload={() => {
+            window.location.reload();
+          }}
+        />
+      ) : model.kind !== "rule" && model.kind !== "goal" ? (
         <GoalStepUpDecisionView
           model={model}
           phone={phone}
@@ -1263,9 +1398,9 @@ export function RequestStepUpLost({
   webBase?: string;
 }) {
   const t = useTranslations();
-  const [kind, setKind] = useState<"rule" | "goal" | "goal-decision">(
-    targetKind,
-  );
+  const [kind, setKind] = useState<
+    "rule" | "goal" | "goal-decision" | "approval"
+  >(targetKind);
   const [note, setNote] = useState<"other_account" | "other_account_sent">();
   const [viewerEmail, setViewerEmail] = useState<string | undefined>(
     initialEmail,
@@ -1287,7 +1422,9 @@ export function RequestStepUpLost({
         ? "goal-decision"
         : inspected.entry.action === "confirmGoal"
           ? "goal"
-          : "rule",
+          : inspected.entry.action === "approveApproval"
+            ? "approval"
+            : "rule",
     );
     if (inspected.kind === "valid") dropResume(key);
     stripResumeParam();

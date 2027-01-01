@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, SESSION_HEADER, Server, TEST_USERNAME, VERSION_HEADER,
-    assert_problem, create_password_session_ok, invoke, mcp_call, mcp_request, notify_initialized,
-    request_body, two_people_with_personal_spaces,
+    assert_problem, create_password_session_ok, invoke, mcp_call, mcp_request, request_body,
+    two_people_with_personal_spaces,
 };
 
 mod tools;
@@ -215,24 +215,10 @@ async fn read_resource_fails_when_uri_is_unknown() {
 }
 
 #[tokio::test]
-async fn initialize_moves_codex_with_forms_to_newest_version() {
+async fn initialize_keeps_codex_on_requested_version() {
     let server = Server::start().await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
-    let response = post_initialize(
-        &server,
-        token,
-        "2025-06-18",
-        json!({"name":"codex-mcp-client", "title":"Codex", "version":"0.180.0"}),
-        json!({"elicitation":{"form":{}, "url":{}}}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(!response.headers().contains_key(SESSION_HEADER));
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["result"]["protocolVersion"], NEWEST_VERSION);
-    assert!(body["result"].get("instructions").is_none());
-    notify_initialized(&server, NEWEST_VERSION, token).await;
     let result = invoke(
         &server,
         &agent.tokens,
@@ -246,6 +232,12 @@ async fn initialize_moves_codex_with_forms_to_newest_version() {
     assert!(introduction.starts_with("In each new chat,"));
     let forms = json!({"elicitation":{"form":{}}});
     for (name, version, protocol, capabilities) in [
+        (
+            "codex-mcp-client",
+            "0.180.0",
+            "2025-06-18",
+            json!({"elicitation":{"form":{}, "url":{}}}),
+        ),
         ("claude-code", "1.0.0", "2025-11-25", forms.clone()),
         ("codex-mcp-client", "0.179.9", "2025-06-18", forms),
         (

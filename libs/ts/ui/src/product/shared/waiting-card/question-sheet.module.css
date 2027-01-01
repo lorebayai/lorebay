@@ -72,6 +72,7 @@
   margin: 0;
   font: var(--question-sheet-title-typography);
   font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
   text-wrap: pretty;
 }
 
@@ -91,6 +92,12 @@
   .face {
     float: inline-start;
     margin-inline-end: var(--space-sm);
+  }
+}
+
+@container question-content (width <= 24rem) {
+  .sheet .heading > .face + h2 {
+    font-size: clamp(1rem, 8cqi, var(--question-sheet-title-size));
   }
 }
 
@@ -179,12 +186,26 @@
 
 .fileColumns .heading h2 {
   font: var(--question-sheet-phone-title-typography);
+  letter-spacing: var(--type-headline-lg-tracking);
+}
+
+.fileColumns .sheet:not([data-emphasis="figure"]) .body > p:first-child {
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@container question-file (width > 48rem) {
+  .fileColumns .sheet:not([data-tall-beside]) {
+    position: sticky;
+    inset-block-start: var(--space-xl);
+  }
 }
 
 @media (width > 640px) {
   .sheet[data-emphasis="figure"] .heading h2 {
     font: var(--type-page-title);
     font-variation-settings: var(--type-page-title-variation);
+    letter-spacing: var(--type-page-title-tracking);
   }
 }
 
@@ -217,9 +238,10 @@
 
   .sheet .heading h2 {
     font: var(--question-sheet-phone-title-typography);
+    letter-spacing: var(--type-headline-lg-tracking);
   }
 
-  @container question-content (width <= 15rem) {
+  @container question-content (width <= 24rem) {
     .sheet .heading > .face + h2 {
       font-size: clamp(1rem, 10cqi, var(--question-sheet-phone-title-size));
     }
@@ -236,21 +258,25 @@
 
 @container question-file (width <= 48rem) {
   .fileColumns {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(min-content, 1fr) auto;
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100%;
     gap: 0;
   }
 
   .file {
-    align-self: start;
+    align-self: stretch;
+    flex: none;
     margin: var(--space-md) var(--space-md) 0;
     overflow: clip;
   }
 
   .fileColumns .sheet {
-    z-index: 0;
-    align-self: end;
+    align-self: stretch;
+    flex: none;
+    inline-size: 100%;
     min-block-size: 0;
+    margin-block-start: auto;
     padding-block: var(--space-lg)
       max(var(--space-md), env(safe-area-inset-bottom));
     padding-right: max(var(--space-md), env(safe-area-inset-right));
@@ -259,6 +285,12 @@
       var(--confirm-dialog-sheet-rounded) 0 0;
     box-shadow: var(--shadow-float);
     overscroll-behavior: contain;
+  }
+
+  .fileColumns .sheet:not([data-tall-stacked]) {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
   }
 
   .fileColumns .sheet .content {

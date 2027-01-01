@@ -212,7 +212,7 @@ async fn hide_own(
             .rows_affected
     };
     if changed > 0 {
-        hint_display_account(write, account).await?;
+        hint_display_account(write, account, &["display"]).await?;
     }
     Ok(Some(read(write.transaction(), caller, &space).await?))
 }

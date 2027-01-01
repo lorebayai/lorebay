@@ -50,6 +50,7 @@ import {
   readInbox,
   readInboxSpaceFilter,
   readLinkedRequest,
+  readRelayedDecision,
 } from "./inbox-data";
 import { noticeWayBack } from "./notice-namespace";
 
@@ -111,6 +112,10 @@ async function inboxPage(query: Search) {
   };
   const addressed =
     typeof query.request === "string" ? query.request : undefined;
+  const notMe =
+    resolvedFilter === "relayed"
+      ? z.uuidv7().safeParse(query["not-me"]).data
+      : undefined;
   const relayedCursor =
     resolvedFilter === "relayed" &&
     typeof query.cursor === "string" &&
@@ -134,6 +139,11 @@ async function inboxPage(query: Search) {
     readFrameProjection(),
     readFrameTimeZone(),
   ]);
+  // An email's link can name an answer past the first page.
+  const linkedRelayed =
+    notMe && !data.relayed?.items.some(({ id }) => id === notMe)
+      ? await readRelayedDecision(namespace.id, { id: notMe })
+      : undefined;
   // Without the frame's spaces, only this list says which one the reader has lost.
   const readableSpaces =
     !spacesComplete && namespace.permissions.has("read_content")
@@ -155,6 +165,8 @@ async function inboxPage(query: Search) {
     initialAgent,
     permissions: namespace.permissions,
     addressed,
+    notMe,
+    linkedRelayed,
     linked: linkedRead && "id" in linkedRead ? linkedRead : undefined,
     linkedClosed:
       linkedRead && !("id" in linkedRead) ? linkedRead.state : undefined,

@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "../../../primitives/button";
+import { DrawerClose } from "../../../primitives/drawer";
 import { cx } from "../../../styles/cx";
 import {
   FormSheet,
@@ -167,7 +168,15 @@ export function RecordPane({
         >
           {children}
         </div>
-        {footer && <div className={css.paneFooter}>{footer}</div>}
+        {footer ? (
+          <div className={css.paneFooter}>{footer}</div>
+        ) : (
+          <div className={css.paneFooter}>
+            <DrawerClose render={<Button size="touch" variant="primary" />}>
+              {t("ui.spaceParts.recordPane.done")}
+            </DrawerClose>
+          </div>
+        )}
       </PointerSheet>
     );
   }
@@ -281,13 +290,29 @@ export function Modal({
       {children}
     </div>
   );
-  const footer = action && (
+  const defaultPhoneFooter =
+    phone && !action && onClose ? (
+      <DialogFooter className={css.actions} data-phone-actions="">
+        {scrollBody ? (
+          <DrawerClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaceParts.recordPane.done")}
+          </DrawerClose>
+        ) : (
+          <DialogClose render={<Button size="touch" variant="primary" />}>
+            {t("ui.spaceParts.recordPane.done")}
+          </DialogClose>
+        )}
+      </DialogFooter>
+    ) : undefined;
+  const footer = action ? (
     <DialogFooter
       className={css.actions}
       data-phone-actions={phone || undefined}
     >
       {orderFooterActions(action, phone)}
     </DialogFooter>
+  ) : (
+    defaultPhoneFooter
   );
   const insets = phone
     ? {

@@ -91,7 +91,7 @@ and pages that only explain are exempt from 1 to 6.
 | 1 | At most 8 numbered steps, one action each |
 | 2 | At most 3 commands to finish the task, 5 on the whole page |
 | 3 | A command is one line of at most 100 characters: no `\`, no pipe, no `$( )`, no text typed into a file |
-| 4 | The reader fills in at most 2 values, makes no secret by hand and edits no file (one, where the task is to change a setting) |
+| 4 | The reader fills in at most 2 configuration or CLI placeholder values (required authored-content fields in web forms do not count), makes no secret by hand and edits no file (one, where the task is to change a setting) |
 | 5 | At most 80 words before the first action |
 | 6 | At most 500 words, "If it doesn't work" not counted, with at most 5 entries there |
 | 7 | One way to do it. Another way is one tab or one link |

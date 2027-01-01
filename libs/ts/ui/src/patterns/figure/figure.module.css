@@ -314,42 +314,25 @@
 .failed {
   min-block-size: var(--figure-state-height);
   min-inline-size: 0;
-  container: figure-failure / inline-size;
   display: flex;
-  flex-wrap: wrap;
-  align-content: center;
+  flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: 10px var(--space-sm);
+  gap: var(--space-sm);
+  text-align: center;
 }
 
 .failed p {
-  display: flex;
-  flex: 1 1 var(--figure-error-width);
-  align-items: flex-start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
-  font: var(--type-label-md);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
   line-height: 1.5;
   text-wrap: pretty;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 
-.failedCopy {
-  min-inline-size: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-@container figure-failure (inline-size < 13rem) {
-  .failed p {
-    flex-basis: 100%;
-  }
-}
-
-.failed p svg {
-  flex: none;
-  margin-block-start: var(--space-border);
-  color: var(--color-danger);
+.retry {
+  --button-height: var(--space-control-md);
 }
 
 .retry:not([data-loading]) svg {

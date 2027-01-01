@@ -22,7 +22,10 @@ import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { FrameSingleKeys } from "../../../../shell/app-frame";
-import { viewStateKey } from "../../../../shell/route-navigation";
+import {
+  followRouteLink,
+  viewStateKey,
+} from "../../../../shell/route-navigation";
 import { useTaskActor } from "./frame";
 import type { Ask, RequestPager } from "./model";
 import css from "./task-request-controls.module.css";
@@ -576,27 +579,41 @@ function ScopedApproval({
               {t("web.tasks.taskReview.declineEllipsis")}
             </Button>
           )}
-          <ReadFirstButton
-            textKey={readKey}
-            variant="primary"
-            size={view.buttonSize}
-            data-approval-approve=""
-            data-main-action=""
-            disabled={!eligible || busy}
-            onClick={(event) => {
-              if (
-                !eligible ||
-                busy ||
-                !isTextRead(readKey) ||
-                tooSoon(event.detail > 0)
-              )
-                return;
-              if (view.canApprovePayment) view.decidePayment("approve_request");
-              else view.setStepUp(true);
-            }}
-          >
-            {t("web.tasks.taskPage.approveAct")}
-          </ReadFirstButton>
+          {view.approvalHandoff ? (
+            <Button
+              render={<a href={view.approvalHandoff} />}
+              onClick={(event) => {
+                if (view.approvalHandoff)
+                  followRouteLink(event, view.approvalHandoff, view.navigate);
+              }}
+              variant="primary"
+              size={view.buttonSize}
+              data-approval-approve=""
+              data-main-action=""
+            >
+              {t("web.tasks.taskPage.continueToApproval")}
+            </Button>
+          ) : (
+            eligible && (
+              <ReadFirstButton
+                textKey={readKey}
+                variant="primary"
+                size={view.buttonSize}
+                data-approval-approve=""
+                data-main-action=""
+                disabled={busy}
+                onClick={(event) => {
+                  if (busy || !isTextRead(readKey) || tooSoon(event.detail > 0))
+                    return;
+                  if (view.canApprovePayment)
+                    view.decidePayment("approve_request");
+                  else view.setStepUp(true);
+                }}
+              >
+                {t("web.tasks.taskPage.approveAct")}
+              </ReadFirstButton>
+            )
+          )}
         </div>
       )}
     </div>

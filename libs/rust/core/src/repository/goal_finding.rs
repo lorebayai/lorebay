@@ -58,6 +58,18 @@ impl<C: ConnectionTrait> GoalFindingRepository<'_, C> {
             .await
     }
 
+    pub async fn has_evidence_version(&self, tenant: Uuid, version: Uuid) -> Result<bool, DbErr> {
+        Ok(Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::EvidenceVersionId.eq(version))
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     pub async fn count_since(&self, goal: Uuid, since: DateTimeWithTimeZone) -> Result<u64, DbErr> {
         use sea_orm::PaginatorTrait;
         Entity::find()

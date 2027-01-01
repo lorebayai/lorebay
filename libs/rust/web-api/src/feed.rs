@@ -10,7 +10,7 @@ use lorebay_core::{
 };
 use lorebay_http::{CALLER_BROWSER_ONLY, malformed};
 use lorebay_messages::{Value as MessageValue, message};
-use lorebay_problem::ProblemDocument;
+use lorebay_problem::{ErrorCode, ProblemDocument};
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
@@ -239,11 +239,28 @@ pub(crate) async fn list<S: WebApiState>(
         .map_err(feed_problem)
 }
 
+const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
+    code: "caller.person_only",
+    status: 403,
+    title: "People only",
+    exit_code: 1,
+};
+
+const MUTES_TOO_MANY: ErrorCode = ErrorCode {
+    code: "mutes.too_many",
+    status: 409,
+    title: "Too many mutes",
+    exit_code: 1,
+};
+
 pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
         FeedError::BrowserOnly(_) => ApiProblem::new(CALLER_BROWSER_ONLY, error.message()),
         FeedError::Timeout => lorebay_http::server_timeout().into(),
+        FeedError::MutesUnsupported => lorebay_http::feature_unsupported("mutes").into(),
+        FeedError::PersonOnly(_) => ApiProblem::new(CALLER_PERSON_ONLY, error.message()),
         FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
+        FeedError::TooManyMutes { .. } => ApiProblem::new(MUTES_TOO_MANY, error.message()),
         FeedError::NotFound | FeedError::Space(SpaceAccessError::NotFound) => {
             ApiProblem::not_found()
         }

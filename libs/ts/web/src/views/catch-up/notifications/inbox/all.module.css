@@ -204,10 +204,6 @@
   background: var(--color-primary-subtle);
 }
 
-.activityRow[data-selected] .compactTile {
-  --tile-fill: var(--color-surface-raised);
-}
-
 .activityRow[data-unread] .activitySentence {
   color: var(--color-on-surface);
   font-weight: 600;
@@ -472,12 +468,13 @@
 }
 
 .activityList .activityRead {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: var(--space-xs);
-  grid-area: auto;
-  translate: 0 -50%;
-  background: var(--color-surface-hover);
+  grid-row: 1 / -1;
+}
+
+.activityList
+  .activityRow:not([data-phone]):has(.activityRead):is(:hover, :focus-within)
+  .activityContext {
+  grid-column-end: time-start;
 }
 
 .activityChevron {

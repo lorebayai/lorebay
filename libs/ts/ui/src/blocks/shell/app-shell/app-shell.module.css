@@ -519,6 +519,22 @@ a:is(.area, .tab, .section) {
     padding: 0;
   }
 
+  .frame[data-phone-tabs]:not(
+      :has([data-phone-header], [data-phone-header-pending])
+    )
+    .content
+    [data-space-tab-heading] {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .dock {
     display: block;
   }
@@ -569,8 +585,51 @@ a:is(.area, .tab, .section) {
   }
 }
 
-/* Large text cuts space tabs to single letters in one row, so they wrap. */
-@container app-shell (inline-size < 18rem) {
+/* Narrow viewports and enlarged text wrap tabs and keep badges clear of icons. */
+@container app-shell (inline-size <= 22rem) {
+  .tabList {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: var(--space-3xs);
+    padding-inline: max(var(--space-2xs), env(safe-area-inset-left))
+      max(var(--space-2xs), env(safe-area-inset-right));
+  }
+
+  .tab {
+    flex: 1 1 auto;
+    grid-template-rows: max(var(--space-icon-md), 1.4em) auto;
+  }
+
+  .tab > span:last-child {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .tab .itemIcon {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3xs);
+    min-block-size: max(var(--space-icon-md), 1.4em);
+  }
+
+  .tab .dot {
+    position: static;
+  }
+
+  .tab .phoneBadge {
+    position: static;
+    container: none;
+  }
+
+  .tab .phoneBadge > * {
+    position: static;
+    translate: none;
+  }
+
   .sectionList {
     flex-wrap: wrap;
     row-gap: 0;
@@ -822,20 +881,22 @@ a:is(.area, .tab, .section) {
   .frame[data-scroll-phone-workspace]
     .workspace:is([data-footer], :has([data-phone-content-scroll]))
     > .content {
+    --shell-inset-bottom: calc(
+      var(--space-2xl) + env(safe-area-inset-bottom, 0px)
+    );
+
     position: relative;
     flex: 1;
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding-block-end: calc(
-      var(--space-2xl) + env(safe-area-inset-bottom, 0px)
-    );
+    padding-block-end: var(--shell-inset-bottom);
   }
 
   .frame[data-scroll-phone-workspace]
     .workspace[data-footer]
     > .content:has([data-staged-sheet]) {
-    padding-block-end: 0;
+    --shell-inset-bottom: 0px;
   }
 
   .workspaceFooter {

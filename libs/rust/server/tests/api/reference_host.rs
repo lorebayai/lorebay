@@ -79,10 +79,6 @@ async fn create_org(server: &RunningServer, owner: &PersonHandle) -> Result<Valu
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one sign-in sequence exercises first writes and replays under the same key"
-)]
 async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
     let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
     let (server, sign, _) = start_with_fresh_sign_in(config).await?;
@@ -90,54 +86,109 @@ async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
     let subject = Uuid::now_v7();
     let original_sid = Uuid::now_v7();
     let old = sign((subject, original_sid), now - 3600)?;
-    let register = |token: &TokenHandle| {
-        server
-            .request(Method::POST, "/v1/me/sessions", Some(token))
-            .header("Lorebay-Device", DEVICE)
-            .json(&json!({"method":"hosted"}))
-            .send()
-    };
-    let write = |token: &TokenHandle, key: &str, label: &str| {
-        server
-            .request(Method::POST, "/v1/ref/vendor-keys", Some(token))
-            .header("Idempotency-Key", key)
-            .json(&json!({"label":label}))
-            .send()
-    };
 
-    body(register(&old).await?, StatusCode::CREATED).await?;
+    body(
+        register_hosted_session(&server, &old).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
     let key = Uuid::now_v7().to_string();
-    let refusal = body(write(&old, &key, "Reports").await?, StatusCode::FORBIDDEN).await?;
+    let refusal = body(
+        write_vendor_key(&server, &old, &key, "Reports").await?,
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
     assert_eq!(refusal["code"], "session.fresh_sign_in_required");
     assert_eq!(refusal["exit_code"], 5);
     let renewed = sign((subject, original_sid), now)?;
-    body(register(&renewed).await?, StatusCode::OK).await?;
+    body(
+        register_hosted_session(&server, &renewed).await?,
+        StatusCode::OK,
+    )
+    .await?;
     problem(
-        write(&renewed, &key, "Reports").await?,
+        write_vendor_key(&server, &renewed, &key, "Reports").await?,
         StatusCode::FORBIDDEN,
         "session.fresh_sign_in_required",
     )
     .await?;
 
     let fresh = sign((subject, Uuid::now_v7()), now)?;
-    body(register(&fresh).await?, StatusCode::CREATED).await?;
+    body(
+        register_hosted_session(&server, &fresh).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let done = body(
+        write_vendor_key(&server, &fresh, &key, "Reports").await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(done["outcome"], "done");
+    server.finish().await
+}
+
+#[tokio::test]
+async fn fresh_sign_in_write_replays_idempotency_key_and_refuses_mismatch() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
+    let (server, sign, _) = start_with_fresh_sign_in(config).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let subject = Uuid::now_v7();
+    let old = sign((subject, Uuid::now_v7()), now - 3600)?;
+    let fresh = sign((subject, Uuid::now_v7()), now)?;
+    body(
+        register_hosted_session(&server, &old).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    body(
+        register_hosted_session(&server, &fresh).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+
+    let key = Uuid::now_v7().to_string();
     let (first, repeat) = tokio::try_join!(
-        write(&fresh, &key, "Reports"),
-        write(&fresh, &key, "Reports"),
+        write_vendor_key(&server, &fresh, &key, "Reports"),
+        write_vendor_key(&server, &fresh, &key, "Reports"),
     )?;
     let first = body(first, StatusCode::OK).await?;
     assert_eq!(first["outcome"], "done");
     assert_eq!(body(repeat, StatusCode::OK).await?, first);
     problem(
-        write(&fresh, &key, "Exports").await?,
+        write_vendor_key(&server, &fresh, &key, "Exports").await?,
         StatusCode::UNPROCESSABLE_ENTITY,
         "idempotency.key_reused",
     )
     .await?;
     assert_eq!(
-        body(write(&old, &key, "Reports").await?, StatusCode::OK).await?,
+        body(
+            write_vendor_key(&server, &old, &key, "Reports").await?,
+            StatusCode::OK
+        )
+        .await?,
         first
     );
+    server.finish().await
+}
+
+#[tokio::test]
+async fn signed_out_session_is_refused_with_session_ended() -> Result<()> {
+    let config = TestConfig::from_environment(NamespaceMode::PersonalOnly);
+    let (server, sign, _) = start_with_fresh_sign_in(config).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let subject = Uuid::now_v7();
+    let fresh = sign((subject, Uuid::now_v7()), now)?;
+    body(
+        register_hosted_session(&server, &fresh).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let first = body(
+        write_vendor_key(&server, &fresh, &Uuid::now_v7().to_string(), "Reports").await?,
+        StatusCode::OK,
+    )
+    .await?;
 
     body(
         server
@@ -149,20 +200,50 @@ async fn operation_needing_a_fresh_sign_in_refuses_an_old_one() -> Result<()> {
     .await?;
     let next_key = Uuid::now_v7().to_string();
     problem(
-        write(&fresh, &next_key, "Reports").await?,
+        write_vendor_key(&server, &fresh, &next_key, "Reports").await?,
         StatusCode::UNAUTHORIZED,
         "session.ended",
     )
     .await?;
     let replacement = sign((subject, Uuid::now_v7()), now)?;
-    body(register(&replacement).await?, StatusCode::CREATED).await?;
+    body(
+        register_hosted_session(&server, &replacement).await?,
+        StatusCode::CREATED,
+    )
+    .await?;
     let second = body(
-        write(&replacement, &next_key, "Reports").await?,
+        write_vendor_key(&server, &replacement, &next_key, "Reports").await?,
         StatusCode::OK,
     )
     .await?;
     assert_ne!(text(&second, "id")?, text(&first, "id")?);
     server.finish().await
+}
+
+async fn register_hosted_session(
+    server: &RunningServer,
+    token: &TokenHandle,
+) -> Result<reqwest::Response> {
+    Ok(server
+        .request(Method::POST, "/v1/me/sessions", Some(token))
+        .header("Lorebay-Device", DEVICE)
+        .json(&json!({"method":"hosted"}))
+        .send()
+        .await?)
+}
+
+async fn write_vendor_key(
+    server: &RunningServer,
+    token: &TokenHandle,
+    key: &str,
+    label: &str,
+) -> Result<reqwest::Response> {
+    Ok(server
+        .request(Method::POST, "/v1/ref/vendor-keys", Some(token))
+        .header("Idempotency-Key", key)
+        .json(&json!({"label":label}))
+        .send()
+        .await?)
 }
 
 #[tokio::test]

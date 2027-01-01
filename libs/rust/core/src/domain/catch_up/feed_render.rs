@@ -16,7 +16,7 @@ use super::feed::{
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
-    live_cards, readable_changes,
+    live_cards, matching_spaces, readable_changes,
 };
 use super::mapping::scopes;
 use crate::domain::agent_names::{
@@ -91,7 +91,7 @@ pub(super) async fn hydrate(
             .all(access.tx)
             .await?
     };
-    let page_spaces = page_spaces(spaces, &cards);
+    let page_spaces = matching_spaces(spaces, cards.iter().map(|row| row.space_id));
     let mut changes = changes(access, filters, &ids, &page_spaces).await?;
     let records = Records::load(
         access,
@@ -136,15 +136,6 @@ pub(super) async fn hydrate(
         items,
         words: records.words,
     })
-}
-
-fn page_spaces(spaces: &[FeedSpace], cards: &[card::Model]) -> Vec<FeedSpace> {
-    let ids = cards.iter().map(|row| row.space_id).collect::<HashSet<_>>();
-    spaces
-        .iter()
-        .filter(|space| ids.contains(&space.identity.id))
-        .cloned()
-        .collect()
 }
 
 async fn changes(
@@ -415,7 +406,9 @@ impl Records {
         records
             .check_anchors(access, readable_tasks, cards.clone())
             .await?;
-        records.load_card_details(access, cards.clone()).await?;
+        records
+            .load_card_details(access, page_spaces, cards.clone())
+            .await?;
         let scopes = records.scopes(rows, cards, tenant, explicit_space);
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
@@ -424,9 +417,10 @@ impl Records {
     async fn load_card_details<'a>(
         &mut self,
         access: &FeedAccess<'_>,
+        page_spaces: &[FeedSpace],
         cards: impl Iterator<Item = &'a card::Model>,
     ) -> Result<(), FeedError> {
-        self.load_goal_states(access).await?;
+        self.load_goal_states(access, page_spaces).await?;
         self.load_update_notes(access).await?;
         self.load_sent_back(access, cards).await?;
         self.load_result_files(access).await
@@ -695,7 +689,11 @@ impl Records {
         Ok(())
     }
 
-    async fn load_goal_states(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+    async fn load_goal_states(
+        &mut self,
+        access: &FeedAccess<'_>,
+        page_spaces: &[FeedSpace],
+    ) -> Result<(), FeedError> {
         if self.goals.is_empty() {
             return Ok(());
         }
@@ -710,12 +708,15 @@ impl Records {
             .current_for(&pairs)
             .await?;
         let rows = self.goals.values().cloned().collect::<Vec<_>>();
-        let updates = load_goal_updates(access.tx, access.state, &rows)
+        let mut updates = load_goal_updates(access.tx, access.state, &rows)
             .await
             .map_err(anyhow::Error::from)?;
         self.missed_updates = missed_update_notes(access.tx, &updates, &rows)
             .await
             .map_err(anyhow::Error::from)?;
+        if let Some(mutes) = page_spaces.iter().find_map(|space| space.mutes.as_deref()) {
+            updates.exclude_agents(mutes.agents.clone());
+        }
         let goals = summaries_with_updates(
             (access.tx, access.state, access.caller),
             rows,

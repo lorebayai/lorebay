@@ -9,7 +9,7 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, Set};
 use thiserror::Error;
 use tokio::sync::mpsc::unbounded_channel;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
@@ -192,6 +192,17 @@ pub(crate) async fn run_job_once(
     }
 }
 
+// JoinError's Display includes the panic payload, which can hold user content.
+pub(crate) fn join_failure_reason(error: &JoinError) -> &'static str {
+    if error.is_panic() {
+        "panicked"
+    } else if error.is_cancelled() {
+        "cancelled"
+    } else {
+        "failed"
+    }
+}
+
 /// Refuses duplicate job names and shared advisory lease keys before running any job.
 pub fn check_jobs(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
     let mut names = BTreeSet::new();
@@ -294,7 +305,11 @@ async fn run_claims(job: Arc<dyn Job>, settings: RunnerSettings, stop: Cancellat
         let started = Instant::now();
         running.spawn(run_job_once(job.clone(), settings.clone(), stop.clone()));
         if let Some(Err(error)) = running.join_next().await {
-            error!(job = job.key(), %error, "claims-rows job task failed");
+            error!(
+                job = job.key(),
+                reason = join_failure_reason(&error),
+                "claims-rows job task failed"
+            );
         }
         let delay = backoff.next_delay(started.elapsed());
         tokio::select! {
@@ -307,6 +322,9 @@ async fn run_claims(job: Arc<dyn Job>, settings: RunnerSettings, stop: Cancellat
 
 async fn join_runner(task: &mut JoinHandle<()>) {
     if let Err(error) = task.await {
-        error!(%error, "job supervision task failed");
+        error!(
+            reason = join_failure_reason(&error),
+            "job supervision task failed"
+        );
     }
 }

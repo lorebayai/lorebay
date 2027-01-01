@@ -13,7 +13,7 @@ import {
 } from "../../api/knowledge";
 import { goalEdits, type StepUpEditReview } from "../../api/decision-review";
 import { goalEditReview } from "../../api/goals";
-import { targetWrites } from "../../api/inbox-decisions";
+import { requestWrites, targetWrites } from "../../api/inbox-decisions";
 import { createStepUp } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -911,4 +911,131 @@ export async function declineGoalChangeAction(
     }
     return rereadAfterDecision(token, []);
   }, "web.goalStepUp.declineUnavailable");
+}
+
+const approveApprovalSchema = z.strictObject({
+  token: z.string().min(1),
+  viewerId: z.string().min(1),
+  version: z.int().positive(),
+  stepUpKey: z.uuidv7(),
+  approveKey: z.uuidv7(),
+  password: z.string().min(1).optional(),
+  resumed: z.boolean().optional(),
+});
+
+export async function approveApprovalAction(
+  input: z.input<typeof approveApprovalSchema>,
+): Promise<ActionResult<RuleStepUpActionOutcome>> {
+  const checked = approveApprovalSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { token, version, stepUpKey, approveKey, password, resumed } =
+    checked.data;
+  return runStepUpAction(
+    async (viewerId) => {
+      let link;
+      try {
+        await requireStepUpSurfaces();
+        link = await resolveOrNotFound(token);
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable") {
+          return { kind: "unknown_outcome" };
+        }
+        throw error;
+      }
+      if (!link) return { kind: "not_found" };
+      try {
+        await call(
+          createStepUp,
+          {
+            namespace: link.namespaceId,
+            request: link.requestId,
+            decision: "approve",
+            ...(password ? { password } : {}),
+          },
+          { idempotencyKey: stepUpKey },
+        );
+      } catch (error) {
+        return stepUpRefusal(error, {
+          token,
+          shown: [],
+          password,
+          viewerId,
+          stepUpKey,
+        });
+      }
+      try {
+        const answer = await call(
+          requestWrites.approve_request.space,
+          {
+            namespace: link.namespaceId,
+            space: link.spaceId,
+            request: link.requestId,
+            version,
+          },
+          { idempotencyKey: approveKey, channel: "step-up" },
+        );
+        if (answer.outcome === "waiting") {
+          return { kind: resumed ? "not_recorded" : "password" };
+        }
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable")
+          return { kind: "unknown_outcome" };
+        if (error instanceof WebApiError && isChangedOrGone(error))
+          return changedOutcome(token, [], error);
+        const moved = await sessionRedirect(error);
+        if (moved) return moved;
+        throw error;
+      }
+      return rereadAfterDecision(token, []);
+    },
+    "web.requestStepUp.dialog.approveUnavailable",
+    checked.data.viewerId,
+  );
+}
+
+const declineApprovalSchema = z.strictObject({
+  token: z.string().min(1),
+  version: z.int().positive(),
+  reason: z.string().trim().optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function declineApprovalAction(
+  input: z.input<typeof declineApprovalSchema>,
+): Promise<ActionResult<RuleStepUpActionOutcome>> {
+  const checked = declineApprovalSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { token, version, reason, idempotencyKey } = checked.data;
+  return runStepUpAction(async () => {
+    await requireStepUpSurfaces();
+    const link = await resolveOrNotFound(token);
+    if (!link) return { kind: "not_found" };
+    try {
+      await call(
+        requestWrites.decline_request.space,
+        {
+          namespace: link.namespaceId,
+          space: link.spaceId,
+          request: link.requestId,
+          version,
+          ...(reason ? { reason } : {}),
+        },
+        { idempotencyKey, channel: "step-up" },
+      );
+    } catch (error) {
+      if (error instanceof WebApiError && isChangedOrGone(error))
+        return changedOutcome(token, [], error);
+      if (
+        error instanceof WebApiError &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        return { kind: "decline_refused", detail: error.detail };
+      }
+      const moved = await sessionRedirect(error);
+      if (moved) return moved;
+      throw error;
+    }
+    return rereadAfterDecision(token, []);
+  }, "web.requestStepUp.dialog.declineUnavailable");
 }

@@ -12,8 +12,8 @@ use lorebay_core::{
     start_agent_file_store, store_start_upload_refusal,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_http::ApiTime;
 use lorebay_http::WriteOutcome;
-use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
@@ -229,6 +229,7 @@ impl StartRequest {
                     .transpose()
                     .map_err(|error| ApiProblem::invalid("text", "invalid", error.message()))?,
             )
+            .capture(self.capture)
             .build();
         if size > largest {
             return Err(lorebay_core::AgentFileError::FileTooLarge {
@@ -257,7 +258,7 @@ impl StartRequest {
     request_body(
         content = StartRequest,
         content_type = "application/json",
-        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must fit within the server's inline limit, and the server counts them. Without content, supply size. Capture defaults to false. Evidence copies are unavailable."
+        description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must fit within the server's inline limit, and the server counts them. Without content, supply size. Capture defaults to false; set capture to true (agents only) to store an evidence copy for link_file."
     ),
     responses(
         (status = 201, description = "An open store for a streamed upload, or the completed file for inline content.", body = StartAnswer),
@@ -286,9 +287,6 @@ pub(super) async fn start<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<StartRequest>,
 ) -> Result<Response, ApiProblem> {
-    if request.capture {
-        return Err(feature_unsupported("evidence copies").into());
-    }
     let files = state.library().settings().core.files;
     let content = request.inline(files.inline_upload)?;
     if let Some(problem) = store_start_upload_refusal(state.library(), content.is_some()) {

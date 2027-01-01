@@ -7,6 +7,7 @@ mod digest;
 mod erasure;
 mod file_reports;
 mod helpers;
+mod host_mail;
 mod inbox;
 mod languages;
 mod mailgun;

@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { formats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
@@ -28,6 +29,7 @@ import {
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 import {
+  formatLockedRetry,
   useSecondStepSettings,
   type SecurityFeedbackState,
   type SecurityMessage,
@@ -54,11 +56,34 @@ function formatDevice(
   return t("web.account.security.device.unknownBrowser");
 }
 
+function lockedText(
+  t: Translate,
+  format: Formats,
+  hasTimeZone: boolean,
+  message: SecurityMessage,
+): string {
+  return (
+    (message.retryAt &&
+      formatLockedRetry(
+        t,
+        format,
+        hasTimeZone,
+        message.retryAt,
+        "web.account.signIn.locked",
+      )) ||
+    refusalText(t, message) ||
+    t("web.account.security.code.locked")
+  );
+}
+
 function messageText(
   t: Translate,
+  format: Formats,
+  hasTimeZone: boolean,
   message?: SecurityMessage,
 ): string | undefined {
   if (!message) return undefined;
+  if (message.locked) return lockedText(t, format, hasTimeZone, message);
   const fallback =
     message.fallback === "password"
       ? "web.account.security.password.failed"
@@ -70,6 +95,8 @@ function messageText(
 
 function feedbackText(
   t: Translate,
+  format: Formats,
+  hasTimeZone: boolean,
   feedback?: SecurityFeedbackState,
 ): string | undefined {
   if (!feedback) return undefined;
@@ -97,6 +124,7 @@ function feedbackText(
         ? `${t("web.account.security.twoStep.turnedOff")} ${t("web.account.security.twoStep.emailed")}`
         : t("web.account.security.twoStep.turnedOff");
     case "refusal":
+      if (feedback.locked) return lockedText(t, format, hasTimeZone, feedback);
       return (
         refusalText(t, feedback) ??
         t(
@@ -127,6 +155,7 @@ export function SettingsSecurityClient({
   requiredBy,
   codeRule,
   codeFormat,
+  timeZone,
 }: {
   viewerId: string;
   title: string;
@@ -142,8 +171,12 @@ export function SettingsSecurityClient({
   requiredBy?: string;
   codeRule?: string;
   codeFormat?: "six-digits";
+  timeZone?: string;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const hasTimeZone = timeZone !== undefined;
+  const format = formats(locale, timeZone ?? "UTC");
   const router = useRouter();
   const refresh = useAppRefresh();
   const [browsers, setBrowsers] = useState(initialBrowsers);
@@ -488,7 +521,7 @@ export function SettingsSecurityClient({
       });
   };
 
-  const renderedError = messageText(t, dialogError);
+  const renderedError = messageText(t, format, hasTimeZone, dialogError);
   let renderedDialog = dialog;
   if (renderedDialog && renderedError !== undefined) {
     if (
@@ -541,7 +574,7 @@ export function SettingsSecurityClient({
           requiredBy={requiredBy}
           tokenCount={0}
           dialog={renderedDialog}
-          feedback={feedbackText(t, feedback)}
+          feedback={feedbackText(t, format, hasTimeZone, feedback)}
           onOpen={openChange}
           onClose={closeDialog}
           onQrOpenChange={secondStep.setQrOpen}

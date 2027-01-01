@@ -875,6 +875,12 @@ export const createStepUp = {
       decision: z.literal("confirm"),
       password: z.string().min(1).optional(),
     }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      password: z.string().min(1).optional(),
+    }),
   ]),
   answer: z
     .object({

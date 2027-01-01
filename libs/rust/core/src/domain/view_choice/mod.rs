@@ -200,7 +200,7 @@ pub async fn change_view_choice(
     if !guard_display_scopes::<ViewChoiceError>(tx, &scopes).await? {
         return Err(ViewChoiceError::NotFound);
     }
-    hint_display_account(write, account).await?;
+    hint_display_account(write, account, &["display"]).await?;
     write.finish_without_record();
     Ok(next)
 }

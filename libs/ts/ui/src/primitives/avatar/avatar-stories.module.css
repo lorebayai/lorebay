@@ -7,10 +7,12 @@
 
 .sizes {
   display: grid;
-  grid-template-columns: minmax(0, auto) repeat(4, minmax(48px, 56px));
+  grid-template-columns: max-content repeat(5, max-content);
   align-items: center;
   justify-items: center;
-  gap: 14px 0;
+  gap: 14px var(--space-sm);
+  max-inline-size: 100%;
+  overflow-x: auto;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }

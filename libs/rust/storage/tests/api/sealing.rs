@@ -8,7 +8,7 @@ use lorebay_storage::{
 };
 use uuid::Uuid;
 
-use super::helpers::{KeyDatabase, TestClock, bytes_of, chain, chunks, read_all, version_scopes};
+use super::helpers::{KeyDatabase, bytes_of, chain, chunks, read_all, test_clock, version_scopes};
 
 #[tokio::test]
 async fn sealed_bytes_do_not_open_without_the_key() {
@@ -16,7 +16,7 @@ async fn sealed_bytes_do_not_open_without_the_key() {
     let keys = ScopeKeys::new(
         fixture.runtime.clone(),
         fixture.provider(),
-        Arc::new(TestClock::new()),
+        Arc::new(test_clock()),
         &StorageSettings::default(),
     );
     let scopes = version_scopes();
@@ -259,7 +259,7 @@ async fn seal_part_opens_split_object() {
     let keys = ScopeKeys::new(
         fixture.runtime.clone(),
         fixture.provider(),
-        Arc::new(TestClock::new()),
+        Arc::new(test_clock()),
         &StorageSettings::default(),
     );
     let key = keys.for_write(&chain(&version_scopes())).await.unwrap();

@@ -175,8 +175,27 @@ export type GoalDecisionStepUpModel = StepUpShared & {
   decidedAt: string | null;
   time: string;
 };
+export type ApprovalStepUpModel = StepUpShared & {
+  kind: "approval";
+  changes: [];
+  action: string;
+  gate: string;
+  values: readonly { name: string; value: string }[];
+  meanwhile: string | null;
+  canApprove: boolean;
+  canDecline: boolean;
+  readOnly: boolean;
+  approveVersion?: number;
+  declineVersion?: number;
+  resolution: PersonRequestDetail["resolution"];
+  decidedAt: string | null;
+  time: string;
+};
 export type RequestStepUpModel =
-  RuleStepUpModel | GoalStepUpModel | GoalDecisionStepUpModel;
+  | RuleStepUpModel
+  | GoalStepUpModel
+  | GoalDecisionStepUpModel
+  | ApprovalStepUpModel;
 
 export function stepUpCardId(model: RequestStepUpModel): string {
   return model.kind === "goal"

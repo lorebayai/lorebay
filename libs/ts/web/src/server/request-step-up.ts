@@ -42,6 +42,7 @@ import { routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
+  ApprovalStepUpModel,
   GoalDecisionStepUpModel,
   GoalStepUpModel,
   RequestStepUpModel,
@@ -59,6 +60,7 @@ import { pageNamespace, type PageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
 export type {
+  ApprovalStepUpModel,
   GoalDecisionStepUpModel,
   GoalStepUpModel,
   RequestStepUpModel,
@@ -247,11 +249,13 @@ async function readRuleStepUpImpl(
 
   const isGoalDecision =
     request.kind === "proposal" && request.target?.kind === "goal";
+  const isApproval = request.kind === "approval";
   if (
     !options.allowClosed &&
     !request.step_up &&
     request.kind !== "achievement" &&
-    !isGoalDecision
+    !isGoalDecision &&
+    !isApproval
   )
     return undefined;
 
@@ -261,7 +265,8 @@ async function readRuleStepUpImpl(
     !options.allowClosed &&
     ruleProposals.length === 0 &&
     request.kind !== "achievement" &&
-    !isGoalDecision
+    !isGoalDecision &&
+    !isApproval
   )
     return undefined;
 
@@ -302,6 +307,126 @@ async function readRuleStepUpImpl(
       lead: space.role === "owner" || space.role === "admin",
     },
   ];
+  if (isApproval) {
+    const words =
+      request.words && "action" in request.words ? request.words : undefined;
+    const closed = request.status !== "pending";
+    const stepUpApprove = request.step_up?.decisions.find(
+      (decision) =>
+        decision.operation === "approve_request" && decision.requires_step_up,
+    );
+    if (closed) {
+      if (!options.allowClosed || !words?.gate) return undefined;
+    } else if (!stepUpApprove) {
+      return undefined;
+    }
+    const declineDecision =
+      request.step_up?.decisions.find(
+        (decision) => decision.operation === "decline_request",
+      ) ??
+      request.decisions.find(
+        (decision) => decision.operation === "decline_request",
+      );
+    const approveVersion =
+      typeof stepUpApprove?.bound.version === "number"
+        ? stepUpApprove.bound.version
+        : undefined;
+    const declineVersion =
+      typeof declineDecision?.bound.version === "number"
+        ? declineDecision.bound.version
+        : approveVersion;
+    const canApprove =
+      !closed && Boolean(stepUpApprove) && approveVersion !== undefined;
+    const canDecline =
+      !closed && Boolean(declineDecision) && declineVersion !== undefined;
+    const readOnly = !closed && !canApprove && !canDecline;
+    const asker = askerOf(await getTranslations(), request, viewerPersonId);
+    const fmt = formats(locale, timeZone);
+    const targetKind = request.target?.kind;
+    const targetKey = request.target?.key ?? undefined;
+    const targetHref =
+      targetKey && targetKind === "task" && isReleased("space_pages", released)
+        ? webAddress(
+            host.bases,
+            routePath("task", {
+              namespace: resolved.namespaceSlug,
+              space: space.slug,
+              key: targetKey,
+            }),
+          ).href
+        : targetKey &&
+            targetKind === "goal" &&
+            isReleased("goal_page", released)
+          ? webAddress(
+              host.bases,
+              routePath("goal", {
+                namespace: resolved.namespaceSlug,
+                space: space.slug,
+                key: targetKey,
+              }),
+            ).href
+          : undefined;
+    return {
+      kind: "approval",
+      hasReusableProof,
+      changes: [],
+      action: words?.action ?? "",
+      gate: words?.gate ?? "",
+      values: words?.values ?? [],
+      meanwhile: words?.meanwhile ?? null,
+      canApprove,
+      canDecline,
+      readOnly,
+      approveVersion,
+      declineVersion,
+      token,
+      namespaceId: resolved.namespaceId,
+      namespaceSlug: resolved.namespaceSlug,
+      spaceId: resolved.spaceId,
+      requestId: request.id,
+      requestKey: request.key,
+      status: request.status,
+      reason: request.reason,
+      age: fmt.age(
+        Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60_000),
+      ),
+      asker,
+      hears: closed
+        ? null
+        : hearsOf(
+            request,
+            asker,
+            [
+              {
+                kind: "unlisted_open",
+                id: request.id,
+                title: request.target?.title ?? space.name,
+              },
+            ],
+            viewerPersonId,
+          ),
+      opener: request.step_up?.opener ?? null,
+      waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
+      target: {
+        title: request.target?.title ?? space.name,
+        href: targetHref,
+        objectKey: targetKey,
+        space: space.name,
+      },
+      inboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceSlug, request.id).href
+        : undefined,
+      resolution: request.resolution,
+      decidedAt: request.decided_at,
+      time: request.decided_at ? fmt.time(request.decided_at) : "",
+      released: [...released],
+      navigation: {
+        permissions: [...record.permissions],
+        restrictedTo,
+        spaces,
+      },
+    } satisfies ApprovalStepUpModel;
+  }
   if (request.kind === "achievement") {
     const closed = request.status !== "pending";
     if (

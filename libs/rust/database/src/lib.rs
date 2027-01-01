@@ -17,6 +17,7 @@ mod capacity;
 mod connect;
 mod cursor;
 mod lease;
+mod metrics;
 mod migrate;
 mod options;
 mod protected_tables;

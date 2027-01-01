@@ -14,7 +14,7 @@ use lorebay_core::{
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
     AUTH_UNAUTHORIZED, BodyRoom, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, ProblemResponse,
-    server_internal,
+    record_server_error, server_internal,
 };
 use lorebay_problem::{ErrorCode, Problem};
 
@@ -134,7 +134,7 @@ fn refusal(library: &LibraryState, target: &McpTarget, error: &anyhow::Error) ->
     ) {
         return not_found_response();
     }
-    tracing::error!(%error, "caller resolution failed");
+    record_server_error("caller resolution", error);
     ProblemResponse::from(server_internal()).into_response()
 }
 

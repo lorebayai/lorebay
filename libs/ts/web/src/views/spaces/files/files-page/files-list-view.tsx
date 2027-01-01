@@ -264,6 +264,7 @@ function PhoneHitRow({
           <FileThumbnail
             preview={hit.thumbnail ?? { kind: "cover", file: hit.cover }}
             size="xs"
+            fit="wide"
           />
         </span>
         <span className={css.phoneTitle} title={hit.title}>
@@ -735,6 +736,9 @@ export function FilesListView(props: FilesListViewProps) {
             )}
           </>
         )}
+      {!hideHeading && props.phone && (
+        <VisuallyHidden render={<h1 />}>{title}</VisuallyHidden>
+      )}
       {!hideHeading && !props.phone && (
         <div className={css.topBar}>
           <h1 className={css.title}>{title}</h1>
@@ -1019,6 +1023,7 @@ export function FilesListView(props: FilesListViewProps) {
                         item.thumbnail ?? { kind: "cover", file: item.cover }
                       }
                       size="xs"
+                      fit="wide"
                     />
                   </span>
                   <span className={css.phoneTitle} title={item.title}>
@@ -1122,14 +1127,14 @@ export function FilesListView(props: FilesListViewProps) {
                   ) : (
                     <span className={css.statusLine}>{item.age}</span>
                   )}
+                  {((item.toReview && item.cantOpen) ||
+                    item.warnings.length > 0) && (
+                    <StatusMarks
+                      cantOpen={item.toReview ? item.cantOpen : undefined}
+                      warnings={item.warnings}
+                    />
+                  )}
                 </span>
-                {((item.toReview && item.cantOpen) ||
-                  item.warnings.length > 0) && (
-                  <StatusMarks
-                    cantOpen={item.toReview ? item.cantOpen : undefined}
-                    warnings={item.warnings}
-                  />
-                )}
                 {item.facts.length > 0 && (
                   <span className={css.tileFacts}>
                     {item.facts.join(" · ")}

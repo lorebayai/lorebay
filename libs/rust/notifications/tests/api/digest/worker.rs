@@ -38,7 +38,7 @@ const FIRST: &str = "2026-12-04T07:00:00Z";
 async fn digest_counts_work_outside_goals_as_news() -> Result<()> {
     for with_goals in [false, true] {
         with_database(async |db| {
-            let clock = Arc::new(TestClock::new(FLOOR.parse()?));
+            let clock = Arc::new(TestClock::new(FLOOR.parse::<DateTime<Utc>>()?));
             let (event, mut directory) = fan_out(1)?;
             let tenant = event.tenant_id.context("tenant")?;
             add_member(
@@ -61,7 +61,7 @@ async fn digest_counts_work_outside_goals_as_news() -> Result<()> {
                 DEFAULT_DIGEST_TIMER,
             )
             .await?;
-            clock.set(FIRST.parse()?);
+            clock.set(FIRST.parse::<DateTime<Utc>>()?);
             run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
             let notifier = Arc::new(CapturingNotifier::default());
             let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
@@ -207,7 +207,7 @@ async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
         seed_directory(db, Some(tenant), &directory).await?;
         queue_mail(db, core_types(), &directory, &clock, &[event]).await?;
         seed_daily_digest(db, &clock).await?;
-        clock.set(FIRST.parse()?);
+        clock.set(FIRST.parse::<DateTime<Utc>>()?);
         run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier, Some(keys()?))?;
@@ -241,7 +241,7 @@ async fn digest_holds_only_updates_of_its_organization() -> Result<()> {
             person_elsewhere,
             "Europe/Berlin",
         );
-        let account = inbox_event(&account_event(1)?, FLOOR.parse()?);
+        let account = inbox_event(&account_event(1)?, FLOOR.parse::<DateTime<Utc>>()?);
         let facts = CurrentNotification::Ready(NotificationFacts::default());
         directory
             .current
@@ -354,7 +354,7 @@ async fn send_digest(
     let bus = Arc::new(InProcessLiveBus::new(100));
     let inbox = consumer(core_types(), directory.clone(), bus, 0)?;
     queue_through(db, &inbox, events).await?;
-    clock.set(FIRST.parse()?);
+    clock.set(FIRST.parse::<DateTime<Utc>>()?);
     run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
     let notifier = Arc::new(CapturingNotifier::default());
     let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
@@ -394,7 +394,7 @@ async fn finished_task_digest(
     let events = [event];
     let read = producer.read(&db.database, &events).await?;
     commit_part(&db.database, &producer, &events[0], &read, None).await?;
-    clock.set(FIRST.parse()?);
+    clock.set(FIRST.parse::<DateTime<Utc>>()?);
     run_digest(db, &directory, &clock, timer, (account, 1)).await?;
     let notifier = Arc::new(CapturingNotifier::default());
     let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
@@ -480,7 +480,7 @@ async fn finished_task_event(db: &TestDatabase, harness: &InboxHarness) -> Resul
             .find(|event| event.kind == "task.finished"))
     })
     .await?;
-    event.occurred_at = FLOOR.parse()?;
+    event.occurred_at = FLOOR.parse::<DateTime<Utc>>()?;
     event.recipients = vec![harness.person];
     Ok(event)
 }
@@ -561,7 +561,7 @@ fn org_removed_request_event(
             "passed_requests": [{ "to": recipient, "count": 1 }],
         }))?,
     )?;
-    event.occurred_at = FLOOR.parse()?;
+    event.occurred_at = FLOOR.parse::<DateTime<Utc>>()?;
     event.tenant_id = Some(tenant);
     event.actor = Some(
         Actor::builder()

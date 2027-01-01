@@ -17,7 +17,7 @@ use lorebay_jobs::{
 };
 use lorebay_types::{Clock, Parts, SystemClock};
 
-use super::pursuit::{at, pursue};
+use super::pursuit::{at, pursue, release};
 use super::tasks::start;
 use super::{databases, input, member};
 use crate::catch_up::Hints;
@@ -223,4 +223,280 @@ async fn index(f: &Fixture) -> RunningJobs {
     JobRunner::start(settings, vec![Arc::new(job)])
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn digest_and_digest_notifications_hide_muted_goals_and_agents_while_keeping_notices() {
+    databases(async |f| {
+        let seeded = seed_muted_digest(f).await;
+        assert_muted_digest_and_notices(f, &seeded).await;
+    })
+    .await;
+}
+
+struct SeededMutedDigest {
+    muted_agent: Caller,
+    active_agent: Caller,
+    muted_goal: lorebay_core::Goal,
+    active_goal: lorebay_core::Goal,
+    active_task: lorebay_core::CreatedTask,
+    request_id: String,
+    window: Range<DateTime<Utc>>,
+}
+
+async fn seed_muted_digest(f: &Fixture) -> SeededMutedDigest {
+    f.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now() - Duration::from_secs(60)));
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
+    let muted_agent = f.agent_named(&f.person, "muted-agent").await;
+    let active_agent = f.agent_named(&f.person, "active-agent").await;
+    let muted_goal = super::set(f, &f.person, SPACE, input()).await.unwrap();
+    let active_goal = super::set(f, &f.person, SPACE, input()).await.unwrap();
+    for (goal, title) in [(&muted_goal, "Muted goal"), (&active_goal, "Active goal")] {
+        let changes = GoalChanges {
+            version: 1,
+            title: Some(title.into()),
+            ..GoalChanges::default()
+        };
+        state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, &goal.key, changes).await)
+            .await
+            .unwrap();
+    }
+    pursue(&state, &active_agent, &active_goal.key)
+        .await
+        .unwrap();
+    update_headline(&state, &active_agent, &active_goal.key, "Unmuted update").await;
+    clock.advance(10);
+    release(&state, &f.person, &active_goal.key, "hand off")
+        .await
+        .unwrap();
+    pursue(&state, &muted_agent, &active_goal.key)
+        .await
+        .unwrap();
+    update_headline(&state, &muted_agent, &active_goal.key, "Muted agent update").await;
+    let _ = finish_digest_task(f, &muted_agent, "Muted agent task", &active_goal.key).await;
+    let active_task =
+        finish_digest_task(f, &active_agent, "Active agent task", &muted_goal.key).await;
+    let open_task = start(
+        &f.state,
+        &active_agent,
+        SPACE,
+        "Goal open question",
+        Some(&muted_goal.key),
+    )
+    .await;
+    let request_id = seed_answered_request(f, &active_agent, &open_task.task_id).await;
+    let window = Utc::now() - TimeDelta::days(1)..Utc::now() + TimeDelta::seconds(1);
+    let jobs = index(f).await;
+    caught_up(f, &f.state, &window).await;
+    jobs.stop().await;
+    SeededMutedDigest {
+        muted_agent,
+        active_agent,
+        muted_goal,
+        active_goal,
+        active_task,
+        request_id,
+        window,
+    }
+}
+
+async fn update_headline(state: &LibraryState, caller: &Caller, goal: &str, headline: &str) {
+    let update = NewGoalUpdate {
+        headline: Some(headline.into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |w| lorebay_core::add_goal_update(w, caller, at(goal), update).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_answered_request(
+    f: &Fixture,
+    agent: &Caller,
+    task_id: &lorebay_types::Secret<String>,
+) -> String {
+    let q = lorebay_core::AskQuestion::builder()
+        .to(f.person.person_id.clone())
+        .question("Proceed?".to_owned())
+        .task_id(Some(task_id.clone()))
+        .wait(false)
+        .build();
+    let req = f
+        .state
+        .run_write(async |w| lorebay_core::ask_question(w, agent, SPACE, q).await)
+        .await
+        .unwrap();
+    let answer = lorebay_core::RequestAnswer {
+        text: Some("Yes".into()),
+        ..lorebay_core::RequestAnswer::default()
+    };
+    let req_id = req.request.details.id;
+    f.state
+        .run_write(async |w| {
+            lorebay_core::answer_request(w, &f.person, SPACE, &req_id, answer).await
+        })
+        .await
+        .unwrap();
+    req_id
+}
+
+async fn finish_digest_task(
+    f: &Fixture,
+    agent: &Caller,
+    name: &str,
+    goal_key: &str,
+) -> lorebay_core::CreatedTask {
+    let task = start(&f.state, agent, SPACE, name, Some(goal_key)).await;
+    f.state
+        .run_write(async |w| finish_task(w, agent, target(&task), crate::ended()).await)
+        .await
+        .unwrap();
+    task
+}
+
+async fn assert_muted_digest_and_notices(f: &Fixture, s: &SeededMutedDigest) {
+    let mute_state = f.state_with(Gates {
+        surfaces: vec![lorebay_core::MUTES_SURFACE],
+        ..Gates::default()
+    });
+    let person = Caller {
+        account_id: Some(uuid::Uuid::now_v7().to_string()),
+        ..f.person.clone()
+    };
+    for input in [
+        lorebay_core::MuteInput {
+            agent: s.muted_agent.agent_id(),
+            goal: None,
+        },
+        lorebay_core::MuteInput {
+            agent: None,
+            goal: Some(s.muted_goal.id),
+        },
+    ] {
+        mute_state
+            .run_write(async |w| lorebay_core::add_mute(w, &person, SPACE, input).await)
+            .await
+            .unwrap();
+    }
+    let spaces = read(f, &f.state, &f.person, s.window.clone())
+        .await
+        .unwrap();
+    assert_eq!(spaces.len(), 1);
+    assert_eq!(spaces[0].goals.len(), 1);
+    assert_eq!(spaces[0].goals[0].key, s.active_goal.key);
+    assert_eq!(spaces[0].done, 0);
+    let update = spaces[0].goals[0].update.as_ref().unwrap();
+    assert_eq!(update.headline, "Unmuted update");
+    assert_eq!(update.author, "active-agent");
+    assert_muted_notification_reads(f, s).await;
+}
+
+async fn assert_muted_notification_reads(f: &Fixture, s: &SeededMutedDigest) {
+    use crate::helpers::uid;
+    use lorebay_core::{NotificationObjectKind, NotificationReadDecision};
+
+    let muted = muted_digest_candidates(s);
+    let active = digest_candidate(
+        s,
+        NotificationObjectKind::DigestUpdate,
+        s.active_agent.agent_id(),
+        vec![("goal".into(), s.active_goal.id)],
+        "digest.update",
+    );
+    let notice = digest_candidate(
+        s,
+        NotificationObjectKind::Notice,
+        s.muted_agent.agent_id(),
+        vec![
+            ("goal".into(), s.muted_goal.id),
+            ("request".into(), uid(&s.request_id)),
+        ],
+        "questions.asked",
+    );
+    let mut all = muted.to_vec();
+    all.extend([active.clone(), notice.clone()]);
+    let mut decisions = lorebay_core::read_notifications_in(
+        &f.database,
+        Some(uid(&f.person.tenant_id)),
+        Some(uid(&f.person.person_id)),
+        &all,
+    )
+    .await
+    .unwrap();
+    for item in &muted {
+        assert_eq!(
+            decisions.remove(&item.id),
+            Some(NotificationReadDecision::Denied)
+        );
+    }
+    assert!(matches!(
+        decisions.remove(&active.id),
+        Some(NotificationReadDecision::Ready { .. })
+    ));
+    assert!(matches!(
+        decisions.remove(&notice.id),
+        Some(NotificationReadDecision::Ready { .. })
+    ));
+}
+
+fn muted_digest_candidates(s: &SeededMutedDigest) -> [lorebay_core::NotificationReadCandidate; 4] {
+    use crate::helpers::uid;
+    use lorebay_core::NotificationObjectKind::DigestUpdate as Digest;
+
+    let task_id = lorebay_core::decode_task_id(s.active_task.task_id.expose()).unwrap();
+    [
+        digest_candidate(
+            s,
+            Digest,
+            None,
+            vec![("goal".into(), s.muted_goal.id)],
+            "digest.update",
+        ),
+        digest_candidate(
+            s,
+            Digest,
+            s.active_agent.agent_id(),
+            vec![("task".into(), task_id)],
+            "digest.update",
+        ),
+        digest_candidate(
+            s,
+            Digest,
+            s.active_agent.agent_id(),
+            vec![("request".into(), uid(&s.request_id))],
+            "digest.update",
+        ),
+        digest_candidate(
+            s,
+            Digest,
+            s.muted_agent.agent_id(),
+            vec![("goal".into(), s.active_goal.id)],
+            "digest.update",
+        ),
+    ]
+}
+
+fn digest_candidate(
+    s: &SeededMutedDigest,
+    kind: lorebay_core::NotificationObjectKind,
+    agent_id: Option<uuid::Uuid>,
+    refs: Vec<(String, uuid::Uuid)>,
+    key: &str,
+) -> lorebay_core::NotificationReadCandidate {
+    lorebay_core::NotificationReadCandidate::builder()
+        .id(uuid::Uuid::now_v7())
+        .agent_id(agent_id)
+        .event_id(None)
+        .kind(kind)
+        .refs(refs)
+        .space_id(Some(s.muted_goal.space.id))
+        .type_key(key)
+        .build()
 }
