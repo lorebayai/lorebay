@@ -3797,6 +3797,7 @@ dependencies = [
  "lorebay-database",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry",
  "sea-orm",
  "sea-orm-migration",
  "serde",

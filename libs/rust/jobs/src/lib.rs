@@ -23,6 +23,7 @@ mod in_process;
 mod job;
 mod jobs;
 mod leases;
+mod metrics;
 mod migration;
 mod periodic;
 mod postgres;

@@ -8,9 +8,10 @@ use lorebay_database::{Database, LEASE_CLASS};
 use lorebay_types::Parts;
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
+use crate::metrics::{JobMetrics, LastSuccessGuard};
 use crate::{JobLimits, RunnerSettings};
 
 /// Work the server runs in the background through the job runner.
@@ -70,6 +71,7 @@ pub enum RunMode {
 /// | 23 | `core.preview_backfill` | `PREVIEW_BACKFILL_LEASE` | `lorebay-core` |
 /// | 24 | `server.retain_preview_grants` | `PREVIEW_GRANT_RETENTION_LEASE` | `lorebay-server` |
 /// | 26 | `storage.restore_mark` | `RESTORE_MARK_LEASE` | `lorebay-storage` |
+/// | 27 | `events.consumer_lag` | `CONSUMER_LAG_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,
@@ -109,6 +111,7 @@ pub struct JobContext {
     stalls: UnboundedSender<String>,
     key: String,
     limits: JobLimits,
+    metrics: Arc<JobMetrics>,
 }
 
 impl JobContext {
@@ -137,10 +140,14 @@ impl JobContext {
     /// Runs one step. Past `capacity.advanced.job_step_time` the step never returns and the runner
     /// cancels the job.
     pub async fn step<T>(&self, work: impl Future<Output = T>) -> T {
+        let started = Instant::now();
         if let Ok(output) = timeout(self.limits.step_time, work).await {
+            self.metrics
+                .record_step_duration(&self.key, started.elapsed());
             return output;
         }
 
+        self.metrics.record_stall(&self.key);
         let _ = self.stalls.send(self.key.clone());
         pending().await
     }
@@ -154,11 +161,20 @@ impl JobContext {
         self.limits.sqlite_regrow
     }
 
+    pub(crate) fn record_tick(&self, ok: bool) {
+        self.metrics.record_tick(&self.key, ok);
+    }
+
+    pub(crate) fn track_last_success(&self) -> LastSuccessGuard {
+        self.metrics.track_last_success(&self.key)
+    }
+
     pub(crate) fn new(
         settings: RunnerSettings,
         stop: CancellationToken,
         stalls: UnboundedSender<String>,
         key: String,
+        metrics: Arc<JobMetrics>,
     ) -> Self {
         Self {
             database: settings.database,
@@ -167,6 +183,7 @@ impl JobContext {
             stalls,
             key,
             limits: settings.limits,
+            metrics,
         }
     }
 }

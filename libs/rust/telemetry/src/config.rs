@@ -79,7 +79,7 @@ impl Config {
     }
 
     /// Reads `export_every` through `group`.
-    pub(crate) fn export_every(&self, group: &mut Group<'_>) -> Duration {
+    pub fn export_every(&self, group: &mut Group<'_>) -> Duration {
         group
             .duration(
                 "export_every",
