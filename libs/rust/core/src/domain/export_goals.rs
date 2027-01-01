@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use anyhow::Result;
 use lorebay_messages::{Catalogs, Value as MsgValue, message};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -20,11 +20,11 @@ use crate::entity::{
     space_goal as goal, space_goal_finding as finding, space_goal_period as period,
     space_goal_pursuit as pursuit, space_goal_spend_report as spend_report,
     space_goal_term_check as check, space_goal_terms as terms, space_goal_update as update,
-    space_goal_verifier as verifier,
+    space_goal_verifier as verifier, space_person_request as request,
 };
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
-    GoalUpdateRepository, GoalUpdateResultRepository,
+    GoalUpdateRepository, GoalUpdateResultRepository, RESULT_BATCH, unique_uuids,
 };
 use crate::{encode_task_id, messages};
 
@@ -65,6 +65,7 @@ struct GoalHistory {
     rounds: Vec<ExportRound>,
     spend: Vec<spend_report::Model>,
     updates: Vec<update::Model>,
+    blocked_requests: Vec<Uuid>,
     people: Vec<Uuid>,
 }
 
@@ -209,7 +210,12 @@ impl GoalExportBatch {
                 .flatten()
                 .map(|result| result.task_id),
         );
-        let requests: Vec<_> = history.proposals.iter().map(|p| p.request.id).collect();
+        let requests: Vec<_> = history
+            .proposals
+            .iter()
+            .map(|p| p.request.id)
+            .chain(history.blocked_requests)
+            .collect();
         Ok(RenderedGoal::builder()
             .data(serde_json::to_vec_pretty(&data)?)
             .markdown(markdown)
@@ -392,7 +398,35 @@ async fn load_activity(
     for row in spend::load(tx, tenant, goals).await? {
         history.entry(row.goal_id).or_default().spend.push(row);
     }
+    for (goal_id, req_id) in load_blocked_request_ids(tx, tenant, goals).await? {
+        history
+            .entry(goal_id)
+            .or_default()
+            .blocked_requests
+            .push(req_id);
+    }
     Ok(())
+}
+
+async fn load_blocked_request_ids(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    goals: &[Uuid],
+) -> Result<Vec<(Uuid, Uuid)>> {
+    let mut rows = Vec::new();
+    for batch in unique_uuids(goals).chunks(RESULT_BATCH) {
+        let batch_rows: Vec<(Option<Uuid>, Uuid)> = request::Entity::find()
+            .select_only()
+            .columns([request::Column::GoalId, request::Column::Id])
+            .filter(request::Column::TenantId.eq(tenant))
+            .filter(request::Column::GoalId.is_in(batch.iter().copied()))
+            .filter(request::Column::Kind.eq("blocked_goal"))
+            .into_tuple()
+            .all(tx)
+            .await?;
+        rows.extend(batch_rows.into_iter().filter_map(|(g, id)| Some((g?, id))));
+    }
+    Ok(rows)
 }
 
 fn person_ids(row: &goal::Model, history: &GoalHistory) -> Vec<Uuid> {

@@ -5,13 +5,14 @@ use std::time::SystemTime;
 
 use chrono::DateTime;
 use lorebay_core::{
-    AskApproval, CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalHealthValue,
-    HistoryPageInput, LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate, PursuitTarget,
-    RequestWords, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
-    TaskResultDraft, TaskResultInput, TaskTitle, add_checkpoint, add_goal_update, ask_approval,
-    change_goal_health, change_task, erase_record_field, finish_task, get_goal, pursue_goal,
-    read_export_content, read_person_request, read_task_by_id, read_task_history,
-    read_task_outline, resolve_operator_record, set_goal,
+    AskApproval, CheckpointHeadline, CreatedTask, DecisionInput, ExportScope, GoalBlock,
+    GoalHealthValue, HistoryPageInput, LibraryState, NewCheckpoint, NewGoalGate, NewGoalUpdate,
+    PursuitTarget, RequestRead, RequestWords, TaskChanges, TaskEnding, TaskFinishInput,
+    TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskTitle,
+    add_checkpoint, add_goal_update, ask_approval, block_goal, change_goal_health, change_task,
+    erase_record_field, finish_task, get_goal, pursue_goal, read_export_content,
+    read_person_request, read_task_by_id, read_task_history, read_task_outline,
+    resolve_operator_record, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
@@ -83,6 +84,14 @@ async fn backup_restore_replays_goal_update_headline_into_captured_period_health
     with_local_blob_stores(async |store| scenario_goal_update_period_health(store).await).await;
 }
 
+#[tokio::test]
+async fn backup_restore_replays_blocked_request_prompt_into_period_health() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_blocked_request_period_health(store).await).await;
+}
+
 async fn erase_field(state: &LibraryState, db: &DatabaseConnection, target: &str, field: &str) {
     let record = resolve_operator_record(db, target).await.unwrap();
     state
@@ -109,10 +118,53 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
     let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
     let (between, restored) = snaps.take(&f.database).await;
     erase_field(&state, &f.database, &update_id.to_string(), "headline").await;
-    assert_period_history_erased(&state, f).await;
-    assert_period_exports_erased(store, &exports, &before_export.id.to_string()).await;
+    assert_period_history_erased(
+        &state,
+        f,
+        "says at risk · Erased by the server's operator",
+        "Secret period headline",
+    )
+    .await;
+    assert_period_exports_erased(
+        store,
+        &exports,
+        &before_export.id.to_string(),
+        "says at risk · Erased by the server's operator",
+        "Secret period headline",
+    )
+    .await;
     assert_eq!(snaps.replay(&between).await, 1);
-    assert_period_history_erased(&restored, f).await;
+    assert_period_history_erased(
+        &restored,
+        f,
+        "says at risk · Erased by the server's operator",
+        "Secret period headline",
+    )
+    .await;
+}
+
+async fn scenario_blocked_request_period_health(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    let (state, clock) = period_health_state(f, &h);
+    let req_id = seed_captured_blocked_period(&state, &clock, f).await;
+    let exports = fresh_state(store, Gates::default());
+    let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
+    let (between, restored) = snaps.take(&f.database).await;
+    erase_field(&state, &f.database, &req_id.to_string(), "prompt").await;
+    let expected = ": 'Erased by the server's operator";
+    assert_period_history_erased(&state, f, expected, "Secret block prompt").await;
+    assert_period_exports_erased(
+        store,
+        &exports,
+        &before_export.id.to_string(),
+        expected,
+        "Secret block prompt",
+    )
+    .await;
+    assert_eq!(snaps.replay(&between).await, 1);
+    assert_period_history_erased(&restored, f, expected, "Secret block prompt").await;
 }
 
 fn period_health_state(f: &Fixture, h: &super::Harness) -> (LibraryState, Arc<StepClock>) {
@@ -154,7 +206,49 @@ async fn seed_captured_period_update(state: &LibraryState, clock: &StepClock, f:
         .run_write(async |w| add_goal_update(w, &f.agent, target, update).await)
         .await
         .unwrap();
-    clock.advance(36 * 3600 + 1);
+    advance_past_period(&state, clock).await;
+    recorded.id
+}
+
+async fn seed_captured_blocked_period(
+    state: &LibraryState,
+    clock: &StepClock,
+    f: &Fixture,
+) -> Uuid {
+    admit(state, &f.agent, SPACE).await;
+    let mut goal = goal_input();
+    goal.due.clear();
+    goal.period = Some("day".into());
+    state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, goal).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: "G-1",
+    };
+    state
+        .run_write(async |w| pursue_goal(w, &f.agent, target).await)
+        .await
+        .unwrap();
+    let block = GoalBlock::builder()
+        .on(&f.person.person_id)
+        .needs("Secret block prompt")
+        .build();
+    let goal = state
+        .run_write(async |w| block_goal(w, &f.agent, target, block).await)
+        .await
+        .unwrap();
+    let RequestRead::Full(wait) = &goal.waiting[0] else {
+        panic!("expected full waiting request");
+    };
+    let req_id = wait.request.id;
+    advance_past_period(state, clock).await;
+    req_id
+}
+
+async fn advance_past_period(state: &LibraryState, clock: &StepClock) {
+    clock.advance(72 * 3600);
     let mut after = None;
     loop {
         after = state
@@ -165,31 +259,31 @@ async fn seed_captured_period_update(state: &LibraryState, clock: &StepClock, f:
             break;
         }
     }
-    recorded.id
 }
 
-async fn assert_period_history_erased(state: &LibraryState, f: &Fixture) {
+async fn assert_period_history_erased(
+    state: &LibraryState,
+    f: &Fixture,
+    expected: &str,
+    absent: &str,
+) {
     let goal = get_goal(state, &f.person, SPACE, "G-1", None)
         .await
         .unwrap();
     assert!(
-        goal.goal.health.history[0]
-            .reason
-            .contains("says at risk · Erased by the server's operator"),
+        goal.goal.health.history[0].reason.contains(expected),
         "{:?}",
         goal.goal.health.history
     );
-    assert!(
-        !goal.goal.health.history[0]
-            .reason
-            .contains("Secret period headline")
-    );
+    assert!(!goal.goal.health.history[0].reason.contains(absent));
 }
 
 async fn assert_period_exports_erased(
     store: &StoreFixture,
     exports: &LibraryState,
     before_export_id: &str,
+    expected: &str,
+    absent: &str,
 ) {
     let f = &store.fixture;
     let refused =
@@ -214,8 +308,8 @@ async fn assert_period_exports_erased(
         let mut entry = zip.by_index(index).unwrap();
         entry.read_to_string(&mut archive_text).unwrap();
     }
-    assert!(archive_text.contains("says at risk · Erased by the server's operator"));
-    assert!(!archive_text.contains("Secret period headline"));
+    assert!(archive_text.contains(expected), "{archive_text}");
+    assert!(!archive_text.contains(absent), "{archive_text}");
 }
 
 async fn scenario_gate_approval_snapshot(store: &StoreFixture) {

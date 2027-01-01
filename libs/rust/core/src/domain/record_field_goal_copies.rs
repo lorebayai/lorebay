@@ -55,6 +55,7 @@ pub(super) async fn collect_goal_extra_rows(
         ) => collect_finding_evidence_requests(tx, record, n, m, f).await,
         ("update", ["headline"]) => collect_update_headline_periods(tx, record).await,
         ("update", ["stopped"]) => collect_update_stopped_pursuit(tx, record).await,
+        ("request", ["prompt"]) => collect_blocked_request_periods(tx, record).await,
         _ => Ok(Vec::new()),
     }
 }
@@ -128,6 +129,94 @@ fn rewrite_stated_health_reason(reason: &str, text: &str) -> Option<String> {
     None
 }
 
+async fn collect_blocked_request_periods(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<Vec<FieldRows>> {
+    let Some(req) = request::Entity::find_by_id(record.db_id)
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    if req.kind != "blocked_goal" {
+        return Ok(Vec::new());
+    }
+    let Some(goal_id) = req.goal_id else {
+        return Ok(Vec::new());
+    };
+    let Some(old_prompt) = req.prompt.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<Uuid> = period::Entity::find()
+        .filter(period::Column::TenantId.eq(record.tenant_id))
+        .filter(period::Column::GoalId.eq(goal_id))
+        .filter(period::Column::HealthReason.is_not_null())
+        .all(tx)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.health_reason
+                .as_deref()
+                .is_some_and(|reason| is_blocked_health_reason(reason, old_prompt))
+        })
+        .map(|row| row.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::GoalPeriod)
+            .column(FieldColumn::HealthReason)
+            .ids(ids)
+            .build(),
+    ])
+}
+
+fn is_blocked_health_reason(reason: &str, old_prompt: &str) -> bool {
+    let Some(after_prefix) = reason.strip_prefix("Waiting on ") else {
+        return false;
+    };
+    let Some((body, days_part)) = after_prefix.rsplit_once("' · ") else {
+        return false;
+    };
+    let Some(days) = days_part.strip_suffix(" d") else {
+        return false;
+    };
+    if days.is_empty() || !days.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let suffix = format!(": '{old_prompt}");
+    body.strip_suffix(&suffix)
+        .is_some_and(|person| !person.is_empty())
+}
+
+fn rewrite_blocked_health_reason(reason: &str, text: &str) -> Option<String> {
+    let after_prefix = reason.strip_prefix("Waiting on ")?;
+    let (body, days_part) = after_prefix.rsplit_once("' · ")?;
+    let days_str = days_part.strip_suffix(" d")?;
+    if days_str.is_empty() || !days_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let days: i64 = days_str.parse().ok()?;
+    let (person, _) = body.split_once(": '")?;
+    if person.is_empty() {
+        return None;
+    }
+    Some(
+        lorebay_messages::message!(
+            messages,
+            "goal-block-waiting",
+            person = lorebay_messages::Value::Text(person.to_owned()),
+            needs = lorebay_messages::Value::Text(text.to_owned()),
+            days = lorebay_messages::Value::Count(days)
+        )
+        .english(),
+    )
+}
+
 pub(super) async fn rewrite_period_health_reasons(
     tx: &DatabaseTransaction,
     tenant: Uuid,
@@ -143,7 +232,9 @@ pub(super) async fn rewrite_period_health_reasons(
         let Some(reason) = row.health_reason.as_deref() else {
             continue;
         };
-        let Some(next) = rewrite_stated_health_reason(reason, text) else {
+        let Some(next) = rewrite_stated_health_reason(reason, text)
+            .or_else(|| rewrite_blocked_health_reason(reason, text))
+        else {
             continue;
         };
         let mut active = row.into_active_model();
