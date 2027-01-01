@@ -336,11 +336,9 @@ page's question, never a row of numbers.
   logo and title centered): sign-in, codes, invitations, ended links and letting an agent in.
 - **Phone:** inside a space, name with switcher, search and ⋯, then Overview, Goals, Tasks and More
   (what More opens becomes the fourth tab); no title under a tab. Single-object page: arrow, 22px
-  serif title, ⋯ (Knowledge keeps its colored head). The bottom bar appears on tab pages and
-  standalone closed requests. A closed request uses a full-width raised action dock with a top
-  hairline above that bar. Questions awaiting answers, approvals, results to check and sheets
-  use an arrow or handle. Path shows only one level deeper than the menu (`‹ Tasks`); none inside
-  Knowledge.
+  serif title, ⋯ (Knowledge keeps its colored head). Bottom bar on every tab page; none on
+  questions, approvals, results to check or sheets (arrow or handle instead); foot buttons sit above
+  it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
   and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
   a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;

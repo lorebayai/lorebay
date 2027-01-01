@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { Button } from "../../primitives/button";
 import { CopyButton } from "../../primitives/copy-button";
 import { DialogFooter } from "../../primitives/dialog";
@@ -15,8 +15,6 @@ export type UnsentWordsProps = {
   title?: string;
   /** Optional dismiss handler shown beside Copy. */
   onDismiss?: () => void;
-  hideActions?: boolean;
-  textRef?: RefObject<HTMLParagraphElement | null>;
   phone?: boolean;
   className?: string;
 };
@@ -26,14 +24,11 @@ export function UnsentWords({
   words,
   title,
   onDismiss,
-  hideActions,
-  textRef,
   phone,
   className,
 }: UnsentWordsProps) {
   const t = useTranslations();
-  const ownTextRef = useRef<HTMLParagraphElement>(null);
-  const selectionRef = textRef ?? ownTextRef;
+  const textRef = useRef<HTMLParagraphElement>(null);
   if (!words.trim()) return null;
   return (
     <div
@@ -49,24 +44,18 @@ export function UnsentWords({
           </p>
         )}
         <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
-        <p ref={selectionRef} className={css.text} dir="auto">
+        <p ref={textRef} className={css.text} dir="auto">
           {words}
         </p>
       </div>
-      {!hideActions && (
-        <DialogFooter data-sheet={phone || undefined}>
-          {onDismiss && (
-            <Button onClick={onDismiss}>
-              {t("ui.patterns.unsentWords.dismiss")}
-            </Button>
-          )}
-          <CopyButton
-            text={words}
-            selectionRef={selectionRef}
-            variant="primary"
-          />
-        </DialogFooter>
-      )}
+      <DialogFooter data-sheet={phone || undefined}>
+        {onDismiss && (
+          <Button onClick={onDismiss}>
+            {t("ui.patterns.unsentWords.dismiss")}
+          </Button>
+        )}
+        <CopyButton text={words} selectionRef={textRef} variant="primary" />
+      </DialogFooter>
     </div>
   );
 }

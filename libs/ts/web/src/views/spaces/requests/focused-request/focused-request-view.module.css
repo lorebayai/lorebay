@@ -55,26 +55,15 @@
   padding-inline: var(--space-md);
 }
 
-.page:not([data-closed]):has([data-request-pane][data-wide-card]) {
+.page:has([data-request-pane][data-wide-card]) {
   inline-size: min(var(--page-column-task-width) + 2 * var(--space-md), 100%);
 }
 
 @media (width > 640px) {
-  .page:not([data-phone], [data-closed]):has(
-      [data-request-pane][data-wide-card]
-    ) {
+  .page:not([data-phone]):has([data-request-pane][data-wide-card]) {
     min-block-size: max(100%, 100dvh);
     align-content: center;
   }
-}
-
-.page[data-closed] {
-  min-block-size: 100%;
-  align-content: center;
-}
-
-.page[data-closed] [data-request-pane] {
-  --sheet-pad: var(--space-lg);
 }
 
 .failed[data-phone] {
@@ -124,7 +113,7 @@
   }
 
   .pageCard
-    > section:not([data-staged]):is(
+    > section:is(
       [data-flow],
       :has(form),
       :has([data-outcome]):not(:has([data-request-held]))
@@ -135,7 +124,7 @@
   }
 
   .pageCard
-    > section:not([data-staged]):is(
+    > section:is(
       [data-flow],
       :has(form),
       :has([data-outcome]):not(:has([data-request-held]))
@@ -146,7 +135,7 @@
   }
 
   .pageCard
-    > section:not([data-staged]):is(
+    > section:is(
       [data-flow],
       :has(form),
       :has([data-outcome]):not(:has([data-request-held]))
@@ -177,10 +166,6 @@
   justify-content: space-between;
   gap: var(--space-xs);
   min-inline-size: 0;
-}
-
-.closedPhoneHeader {
-  display: none;
 }
 
 .backLink {
@@ -226,83 +211,15 @@
   min-block-size: 0;
 }
 
-.page[data-phone][data-closed] {
-  justify-content: center;
-  padding-block-end: var(--space-sm);
-}
-
 .page[data-phone] .pageCard > section {
   flex: 1;
   max-block-size: 100%;
   min-block-size: 0;
 }
 
-@container app-shell (width > 640px) and (not style(--app-shell-landscape-reader: 1)) {
-  .page[data-phone][data-closed] .pageCard {
-    flex: 0 1 auto;
-  }
-}
-
-@container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
-  :global(main):has(.page[data-closed]) {
-    min-block-size: 0;
-  }
-
-  .page[data-closed],
-  .page[data-phone][data-closed] {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 0;
-    inline-size: 100%;
-    min-block-size: 0;
-    padding: 0;
-  }
-
-  .page[data-closed] .pageCard {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-block-size: 0;
-  }
-
-  .page[data-closed] .pageCard > section {
-    --sheet-pad: calc(var(--space-md) + var(--space-2xs));
-
-    flex: 1;
-    max-block-size: 100%;
-    min-block-size: 0;
-  }
-
-  .closedPhoneHeader {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--space-xs);
-    min-block-size: var(--task-phone-header-height);
-    padding-block: max(var(--space-2xs), env(safe-area-inset-top))
-      var(--space-2xs);
-    padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
-    padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
-    border-block-end: var(--space-border) solid var(--color-outline-subtle);
-    background: var(--color-surface);
-    font: var(--type-headline-md);
-    font-variation-settings: var(--type-headline-md-variation);
-  }
-
-  @media (height <= 480px) {
-    .closedPhoneHeader {
-      position: static;
-    }
-  }
-}
-
 .page[data-phone]
   .pageCard
-  > section:not([data-staged]):is(
+  > section:is(
     [data-flow],
     :has(form),
     :has([data-outcome]):not(:has([data-request-held]))
@@ -314,7 +231,7 @@
 
 .page[data-phone]
   .pageCard
-  > section:not([data-staged]):is(
+  > section:is(
     [data-flow],
     :has(form),
     :has([data-outcome]):not(:has([data-request-held]))
@@ -326,7 +243,7 @@
 
 .page[data-phone]
   .pageCard
-  > section:not([data-staged]):is(
+  > section:is(
     [data-flow],
     :has(form),
     :has([data-outcome]):not(:has([data-request-held]))

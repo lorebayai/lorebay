@@ -44,8 +44,6 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   flow?: boolean;
   /** Renders question card body and answers in one undivided 520px column. */
   unified?: boolean;
-  /** On narrow screens, keeps the closed request and its actions in separate rows. */
-  staged?: boolean;
   /** Marks non-question approval and goal cards for the wider 640px column. */
   wideCard?: boolean;
   compact?: boolean;
@@ -69,7 +67,6 @@ export function RequestPane({
   outcome,
   flow,
   unified,
-  staged,
   wideCard,
   compact,
   render,
@@ -99,7 +96,6 @@ export function RequestPane({
         "aria-label": t("ui.requests.requestPane.selectedRecord"),
         "data-flow": flow || undefined,
         "data-compact": compact || undefined,
-        "data-staged": staged || undefined,
         "data-unified": unified || undefined,
         "data-wide-card": wideCard || undefined,
         "data-has-top-bar": topBar ? "" : undefined,
@@ -108,7 +104,6 @@ export function RequestPane({
             {topBar && <div className={styles.topBar}>{topBar}</div>}
             <div
               ref={attachBody}
-              data-slot="request-pane-body"
               className={cx(styles.paneBody, !compact && scrollFadeClass)}
             >
               {pinnedHeader && (
@@ -129,14 +124,7 @@ export function RequestPane({
               {evidence}
               {children}
             </div>
-            {foot != null && (
-              <div
-                data-slot="request-pane-footer"
-                className={styles.decisionFoot}
-              >
-                {foot}
-              </div>
-            )}
+            {foot != null && <div className={styles.decisionFoot}>{foot}</div>}
           </>
         ),
       },

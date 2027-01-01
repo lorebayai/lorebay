@@ -1398,7 +1398,6 @@ export default function FrameRoute({
       match?.id === "goal" ||
       match?.id === "goal_live" ||
       match?.id === "goal_history" ||
-      match?.id === "request" ||
       match?.id === "request_link" ||
       match?.id === "my_agents" ||
       match?.id === "agent" ||
