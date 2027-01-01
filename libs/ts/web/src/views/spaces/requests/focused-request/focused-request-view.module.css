@@ -60,13 +60,17 @@
 }
 
 @media (width > 640px) {
-  .page:not([data-phone]):is(
-      [data-closed],
-      :has([data-request-pane][data-wide-card])
+  .page:not([data-phone], [data-closed]):has(
+      [data-request-pane][data-wide-card]
     ) {
     min-block-size: max(100%, 100dvh);
     align-content: center;
   }
+}
+
+.page[data-closed] {
+  min-block-size: 100%;
+  align-content: center;
 }
 
 .page[data-closed] [data-request-pane] {
@@ -222,6 +226,15 @@
   flex: 1;
   flex-direction: column;
   min-block-size: 0;
+}
+
+.page[data-phone][data-closed] {
+  justify-content: center;
+  padding-block-end: var(--space-sm);
+}
+
+.page[data-phone][data-closed] .pageCard {
+  flex: 0 1 auto;
 }
 
 .page[data-phone] .pageCard > section {

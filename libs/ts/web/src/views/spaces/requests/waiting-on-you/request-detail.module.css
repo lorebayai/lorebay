@@ -475,6 +475,11 @@
   overflow-wrap: anywhere;
 }
 
+.closedLine[data-pane-heading] {
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+}
+
 .closedLine:focus {
   outline: none;
 }

@@ -116,7 +116,16 @@ export function SidePanelActions({
   ];
   const ordered = phone || stacked ? actions.reverse() : actions;
   if (phone && onPhone === "inline") {
-    return <div className={styles.inlineActions}>{ordered}</div>;
+    return (
+      <DialogFooter
+        className={styles.inlineActions}
+        data-ends-as-dialog=""
+        data-sheet
+        keepOrder
+      >
+        {ordered}
+      </DialogFooter>
+    );
   }
   if (!element) return inlineWithoutPanel ? ordered : null;
   return createPortal(ordered, element);

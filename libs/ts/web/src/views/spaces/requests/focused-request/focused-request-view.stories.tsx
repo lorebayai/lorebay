@@ -491,6 +491,7 @@ async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
 
 export const ClosedWithdrawnNamed: Story = {
   name: "Question closed while open · withdrawn by asker",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "withdrawn", asker: focusedHarbor.actor.name },
@@ -514,6 +515,7 @@ export const ClosedWithdrawnNamed: Story = {
 };
 
 export const ClosedWithdrawnNamedPhone: Story = {
+  ...ClosedWithdrawnNamed,
   name: "Phone · question closed while open, withdrawn by asker",
   args: { ...ClosedWithdrawnNamed.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
@@ -532,6 +534,7 @@ export const ClosedWithdrawnNamedPhone: Story = {
 
 export const ClosedStale: Story = {
   name: "Question closed while open · no longer needed",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "stale" },
@@ -549,6 +552,7 @@ export const ClosedStale: Story = {
 
 export const ClosedDecided: Story = {
   name: "Question closed while open · already answered",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "decided" },
@@ -566,6 +570,7 @@ export const ClosedDecided: Story = {
 
 export const ClosedNoAccess: Story = {
   name: "Question closed while open · access refused",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...QuestionPage.args,
     closeWith: { reason: "no-access" },
@@ -585,6 +590,7 @@ export const ClosedNoAccess: Story = {
 };
 
 export const ClosedNoAccessPhone: Story = {
+  ...ClosedNoAccess,
   name: "Phone · question closed while open, access refused",
   args: { ...ClosedNoAccess.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },

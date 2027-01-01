@@ -339,11 +339,8 @@
 }
 
 .inlineActions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-xs);
   padding-block-end: env(safe-area-inset-bottom);
-  --button-touch-height: var(--space-2xl);
+  --button-touch-height: var(--button-answer-height);
 }
 
 .inlineActions:empty {
