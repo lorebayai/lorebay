@@ -129,7 +129,7 @@ function CheckOverview({
       {preview.checks.map((check) => (
         <li key={check.key}>
           <CheckPip state="passed" size="sm" aria-hidden="true" />
-          <TermWords value={check.wording} />
+          <bdi>{goalTextPlain(check.wording)}</bdi>
         </li>
       ))}
     </ul>
@@ -229,6 +229,7 @@ export function GoalLinkQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   const continueButton = useRef<HTMLButtonElement>(null);
   const [reason, setReason] = useState(emptyReason);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -290,12 +291,12 @@ export function GoalLinkQuestion({
   }
 
   let actions: ReactNode;
-  if (receipt && model.target.href) {
+  if (!preview && model.target.href) {
     actions = (
       <SheetActions>
         <Button
           variant="primary"
-          size="page-action"
+          size="answer"
           render={<a href={model.target.href} />}
         >
           {t("web.goalStepUp.linkSeeGoal")}
@@ -314,9 +315,9 @@ export function GoalLinkQuestion({
             cancelLabel: t("web.stepUp.back"),
           }}
           phone={phone}
-          actionSize="page-action"
+          actionSize="answer"
           footer={SheetActions}
-          focused={{ disabled, hideLabel: true }}
+          focused={{ disabled, hideLabel: true, backFirst: !phone }}
           draft={{ value: reason, onValueChange: setReason, focus: true }}
           disabled={disabled}
           error={resolveDeclineError(t, card.declineError)}
@@ -352,7 +353,7 @@ export function GoalLinkQuestion({
         <Button
           ref={continueButton}
           variant="primary"
-          size="page-action"
+          size="answer"
           disabled={disabled}
           data-continue-action=""
           onClick={
@@ -374,7 +375,7 @@ export function GoalLinkQuestion({
       const notYet = (
         <Button
           variant="secondary"
-          size="page-action"
+          size="answer"
           disabled={disabled}
           data-decline-action=""
           onClick={() => {
@@ -518,11 +519,11 @@ export function GoalLinkQuestion({
                 credits={link.credits}
                 passed={passed}
                 phone={phone}
-                showBreakdown={!card.needsPassword}
+                showBreakdown={!card.needsPassword && !detailsOpen}
               />
               <DecisionEffects preview={preview} />
               {!card.needsPassword && (
-                <Disclosure>
+                <Disclosure open={detailsOpen} onOpenChange={setDetailsOpen}>
                   <DisclosureTrigger variant="detail">
                     {({ open }) =>
                       t(

@@ -271,7 +271,20 @@ export async function readGoalLinkStepUp(
       ? inboxAddress(link.namespaceSlug).href
       : undefined,
     released: [...released],
-    navigation: { permissions: [], restrictedTo: null, spaces: [] },
+    navigation: {
+      permissions: [...namespace.permissions],
+      restrictedTo: null,
+      spaces: [
+        {
+          id: link.input.space,
+          href: routePath("space", {
+            namespace: link.namespaceSlug,
+            space: link.space.slug,
+          }),
+          lead: link.space.role === "owner" || link.space.role === "admin",
+        },
+      ],
+    },
     hasReusableProof: false,
     changes: [],
     canNotYet: Boolean(preview),

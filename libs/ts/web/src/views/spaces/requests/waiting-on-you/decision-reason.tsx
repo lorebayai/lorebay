@@ -60,6 +60,7 @@ export type DecisionReason = {
 };
 
 export type FocusedReason = {
+  backFirst?: boolean;
   disabled?: boolean;
   currentTaskKey?: string;
   focusOnOpen?: boolean;
@@ -463,8 +464,8 @@ export function ReasonForm({
   );
   const actions = Footer ? (
     <Footer>
-      {submit}
-      {safe}
+      {focused?.backFirst ? safe : submit}
+      {focused?.backFirst ? submit : safe}
     </Footer>
   ) : dialog && dialogShell ? (
     <>

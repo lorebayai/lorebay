@@ -186,19 +186,19 @@ async function changedOutcome(
     (goalLink && error.code === "goal.check_changed");
   const changedRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChanged" as const }
-    : error?.status === 409 && error.detail
+    : error.status === 409 && error.detail
       ? { detail: error.detail }
       : {};
   const failedRefreshRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChangedRefreshFailed" as const }
-    : error?.status === 409 && error.detail
+    : error.status === 409 && error.detail
       ? { detail: error.detail }
       : {};
   try {
     const page = await rereadAfterChange(token, shown, goalLink);
     if (!page) return { kind: "not_found" };
     if (page.kind === "redirect") return page;
-    return goalChanged || error?.status === 409
+    return goalChanged || error.status === 409
       ? { kind: "changed", page, ...changedRefusal }
       : { kind: "changed", page };
   } catch (readError) {
@@ -610,7 +610,7 @@ export async function confirmGoalAction(
         );
         if (answer.outcome === "waiting") {
           if (goalLink && passes.length === 0)
-            return changedOutcome(token, [], undefined, goalLink);
+            return await changedOutcome(token, [], undefined, goalLink);
           return { kind: resumed ? "not_recorded" : "password" };
         }
       } catch (error) {

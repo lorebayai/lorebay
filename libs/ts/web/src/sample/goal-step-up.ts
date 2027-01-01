@@ -435,11 +435,7 @@ const goalLinkReviewer = requiredFixture(
   world.people.find(({ id }) => id === "jordan"),
   "Jordan",
 );
-const goalLinkFileHref = routePath("file", {
-  namespace: world.org.slug,
-  space: goalLinkProof.space,
-  path: `${goalLinkProof.directory.replace(/^files\//u, "")}/${goalLinkProof.name}`,
-});
+const goalLinkFileHref = routePath("file_link", { token: "cdm56789" });
 
 export function sampleGoalLink(
   options: {
@@ -492,6 +488,7 @@ export function sampleGoalLink(
     ]),
   );
   const receipt = options.receipt;
+  const showEffects = options.count === undefined;
   return {
     ...sampleGoalStepUp,
     requestId: undefined,
@@ -521,12 +518,14 @@ export function sampleGoalLink(
       : {
           revision: 2,
           checks,
-          effects: [
-            "If you confirm, 1 planned task is canceled.",
-            `${stepUpRecords.claimed.asker.name} stops leading this goal.`,
-          ],
-          effect_kinds: ["cancel", "other"],
-          spend: request.subject.preview.spend,
+          effects: showEffects
+            ? [
+                "If you confirm, 1 planned task is canceled.",
+                `${stepUpRecords.claimed.asker.name} stops leading this goal.`,
+              ]
+            : [],
+          effect_kinds: showEffects ? ["cancel", "other"] : [],
+          spend: showEffects ? request.subject.preview.spend : [],
         },
     status: receipt ? "resolved" : "pending",
     reason: receipt === "notYet" ? "The mail still says $39." : undefined,
