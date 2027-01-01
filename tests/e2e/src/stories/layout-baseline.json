@@ -67,12 +67,6 @@
   },
   {
     "book": "ui",
-    "id": "patterns-widgets-layoutlist--manual-desktop",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "ui",
     "id": "patterns-widgets-widgetgallery--scoped-addition",
     "state": "dialog:lead goals track goals and budget in use",
     "check": "footer-buttons"
@@ -505,56 +499,32 @@
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--accepted-undo-survives-stale",
+    "id": "catch-up-catch-up-home-home-page--edit-changed",
     "state": "menu:my goals options",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--answerable-with-failed",
+    "id": "catch-up-catch-up-home-home-page--edit-refused",
     "state": "menu:my goals options",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--answered-home-card",
+    "id": "catch-up-catch-up-home-home-page--editing",
     "state": "menu:my goals options",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--cant-show",
+    "id": "catch-up-catch-up-home-home-page--gallery",
     "state": "menu:my goals options",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--connect-ai-with-space",
-    "state": "menu:my goals options",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--edit-moved-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--editing-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-home-page--gallery-phone",
-    "state": "open",
     "check": "scroll-slice"
   },
   {
     "book": "web",
     "id": "catch-up-catch-up-home-home-page--limit",
-    "state": "open",
+    "state": "menu:my goals options",
     "check": "scroll-slice"
   },
   {
@@ -565,33 +535,21 @@
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--refused-home-answer",
-    "state": "menu:my goals options",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "catch-up-catch-up-home-home-page--request-review-phone",
     "state": "menu:more for crew faq and emails",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--resize-phone",
-    "state": "open",
+    "id": "catch-up-catch-up-home-home-page--resize",
+    "state": "menu:my goals options",
     "check": "scroll-slice"
   },
   {
     "book": "web",
-    "id": "catch-up-catch-up-home-home-page--templates-phone",
-    "state": "open",
+    "id": "catch-up-catch-up-home-home-page--templates",
+    "state": "menu:my goals options",
     "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "catch-up-catch-up-home-personal-namespace--from-personal-space",
-    "state": "open",
-    "check": "corner-squeezed"
   },
   {
     "book": "web",
@@ -1225,12 +1183,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-spaces-overview-figures--fourteen-days",
-    "state": "open",
-    "check": "corner-squeezed"
-  },
-  {
-    "book": "web",
     "id": "spaces-spaces-overview-figures--large-health-counts-small",
     "state": "open",
     "check": "corner-squeezed"
@@ -1238,24 +1190,6 @@
   {
     "book": "web",
     "id": "spaces-spaces-overview-figures--no-requests",
-    "state": "open",
-    "check": "corner-squeezed"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-overview-figures--one-request",
-    "state": "open",
-    "check": "corner-squeezed"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-overview-figures--only-past-fourteen-days",
-    "state": "open",
-    "check": "corner-squeezed"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-overview-figures--past-fourteen-days",
     "state": "open",
     "check": "corner-squeezed"
   },
@@ -1280,6 +1214,18 @@
   {
     "book": "web",
     "id": "spaces-spaces-space-overview--empty-overview-widgets-phone",
+    "state": "menu:partner launch rowanfield",
+    "check": "zero-row"
+  },
+  {
+    "book": "web",
+    "id": "spaces-spaces-space-overview--empty-space-offline-phone",
+    "state": "menu:partner launch rowanfield",
+    "check": "zero-row"
+  },
+  {
+    "book": "web",
+    "id": "spaces-spaces-space-overview--empty-space-viewer-phone",
     "state": "menu:partner launch rowanfield",
     "check": "zero-row"
   },
