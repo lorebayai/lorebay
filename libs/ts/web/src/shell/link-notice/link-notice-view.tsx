@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import {
   Disclosure,
   DisclosurePanel,
@@ -116,6 +117,12 @@ function AgentSentence({
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [refusals, setRefusals] = useState(0);
+  const recordNotice = kind === "space" || kind === "task";
+  const actionSize = recordNotice
+    ? "md"
+    : frame === "standalone"
+      ? "lg"
+      : "page-action";
   const selectedRefusal = useRef(0);
   const prompt = t("web.shell.linkNotice.show", {
     address: address.replace(/^https?:\/\//u, ""),
@@ -140,38 +147,44 @@ function AgentSentence({
     }
   }
 
+  const actions = (
+    <>
+      <Button
+        variant="primary"
+        size={actionSize}
+        leadingIcon={state === "copied" ? Check : Copy}
+        data-copy-state={state}
+        onClick={() => {
+          void handleCopy();
+        }}
+      >
+        {state === "copied"
+          ? t("web.shell.linkNotice.copied")
+          : t("web.shell.linkNotice.copyPrompt")}
+      </Button>
+      {back && (
+        <Button
+          className={recordNotice ? undefined : styles.action}
+          variant={recordNotice ? "secondary" : "ghost"}
+          size={actionSize}
+          render={<a href={back.href} />}
+        >
+          {back.label ?? t("web.shell.linkNotice.goBack")}
+        </Button>
+      )}
+    </>
+  );
   return (
-    <div className={styles.ask}>
+    <div
+      className={styles.ask}
+      data-ends-as-dialog={recordNotice ? "" : undefined}
+    >
       <p className={styles.sentence}>
         {compact
           ? t("web.shell.linkNotice.opensInAgentPhone")
           : t("web.shell.linkNotice.opensInAgent", { kind: kind ?? "other" })}
       </p>
-      <div className={styles.actions}>
-        <Button
-          variant="primary"
-          size={frame === "standalone" ? "lg" : "page-action"}
-          leadingIcon={state === "copied" ? Check : Copy}
-          data-copy-state={state}
-          onClick={() => {
-            void handleCopy();
-          }}
-        >
-          {state === "copied"
-            ? t("web.shell.linkNotice.copied")
-            : t("web.shell.linkNotice.copyPrompt")}
-        </Button>
-        {back && (
-          <Button
-            className={styles.action}
-            variant="ghost"
-            size={frame === "standalone" ? "lg" : "page-action"}
-            render={<a href={back.href} />}
-          >
-            {back.label ?? t("web.shell.linkNotice.goBack")}
-          </Button>
-        )}
-      </div>
+      {!recordNotice && <div className={styles.actions}>{actions}</div>}
       {state === "failed" && <ManualCopyHint />}
       <Disclosure
         open={detailsOpen}
@@ -201,6 +214,14 @@ function AgentSentence({
           )}
         </DisclosurePanel>
       </Disclosure>
+      {recordNotice && (
+        <DialogFooter
+          className={styles.recordActions}
+          data-sheet={compact || undefined}
+        >
+          {actions}
+        </DialogFooter>
+      )}
     </div>
   );
 }
@@ -223,6 +244,7 @@ export function LinkNoticeView({
   const keyed = record?.title !== undefined && record.kind !== "space";
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
   const showsAgentPrompt = !membershipRequired && Boolean(object);
+  const recordNotice = record?.kind === "space" || record?.kind === "task";
 
   useLayoutEffect(() => {
     if (frame !== "shell" || !showsAgentPrompt || settings) return;
@@ -307,20 +329,35 @@ export function LinkNoticeView({
   const action =
     !showsAgentPrompt && back ? (
       <Button
-        className={styles.action}
+        className={recordNotice ? undefined : styles.action}
         variant="primary"
-        size={frame === "standalone" ? "lg" : "page-action"}
+        size={
+          recordNotice
+            ? undefined
+            : frame === "standalone"
+              ? "lg"
+              : "page-action"
+        }
         render={<a href={back.href} />}
       >
         {back.label ?? t("web.shell.linkNotice.goBack")}
       </Button>
     ) : undefined;
+  const recordAction = recordNotice && action && (
+    <DialogFooter
+      className={styles.recordActions}
+      data-sheet={compact || undefined}
+    >
+      {action}
+    </DialogFooter>
+  );
 
   if (frame === "standalone") {
     return (
       <FocusedPage
         fullScreen
-        align={object ? undefined : "center"}
+        align={!object || recordNotice ? "center" : undefined}
+        data-ends-as-dialog={recordNotice ? "" : undefined}
         brand={<Logo size="lg" />}
         titleSize={object ? "section" : "headline"}
         trust={
@@ -337,10 +374,11 @@ export function LinkNoticeView({
         }
         title={<h1>{title}</h1>}
         description={attached || !showsAgentPrompt ? metadataLine : undefined}
-        primaryAction={action}
+        primaryAction={recordNotice ? undefined : action}
         actionLayout="stack"
       >
         {body}
+        {recordAction}
       </FocusedPage>
     );
   }
@@ -349,11 +387,22 @@ export function LinkNoticeView({
     <section
       className={styles.notice}
       data-settings={settings || undefined}
-      data-centered={showsAgentPrompt || undefined}
+      data-centered={showsAgentPrompt || recordNotice || undefined}
+      data-ends-as-dialog={recordNotice ? "" : undefined}
     >
       {banner}
       <FrameOfflineNotice />
-      {!settings && showsAgentPrompt ? (
+      {!settings && recordNotice ? (
+        <EmptyState
+          className={styles.recordNotice}
+          placement="inline"
+          headingLevel={2}
+          title={title}
+          description={attached || !showsAgentPrompt ? metadataLine : status}
+        >
+          {body}
+        </EmptyState>
+      ) : !settings && showsAgentPrompt ? (
         <EmptyState
           className={styles.empty}
           reason="seal"
@@ -378,7 +427,7 @@ export function LinkNoticeView({
           {body}
         </>
       )}
-      {action}
+      {recordNotice ? recordAction : action}
     </section>
   );
 }

@@ -25,54 +25,6 @@
   },
   {
     "book": "ui",
-    "id": "patterns-outcomeline--all-dark",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--failed-read",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--in-flight",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--pending-reported",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--refused",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--refused-without-sentence",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--right-to-left",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "patterns-outcomeline--unknown",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "patterns-phonesheet--tall-question",
     "state": "open",
     "check": "scroll-slice"
@@ -81,48 +33,6 @@
     "book": "ui",
     "id": "patterns-widgets-widgetgallery--scoped-addition",
     "state": "dialog:lead goals track goals and budget in use",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--disabled",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--long-profile",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--photo",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--saved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--square",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--unreadable-image",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "primitives-imagecropper--zoomed",
-    "state": "open",
     "check": "footer-buttons"
   },
   {
@@ -223,42 +133,6 @@
   },
   {
     "book": "ui",
-    "id": "product-compositions-imagecropper--organization",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--organization-fit",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--organization-worst-case",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile-saved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-compositions-imagecropper--profile-zoomed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "product-compositions-listpage--grouped",
     "state": "open",
     "check": "zero-row"
@@ -289,66 +163,6 @@
   },
   {
     "book": "ui",
-    "id": "product-goals-findingform--inline",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--inline-fail",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--inline-pass",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--inline-wording-changed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--judgment-evidence",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--replace-check-during-save",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--revision-during-save",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading-in-another-unit",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-findingform--target-reading-without-value",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
     "id": "product-goals-goalhistorylist--empty",
     "state": "open",
     "check": "zero-row"
@@ -358,18 +172,6 @@
     "id": "product-goals-live-view--chapter-panel",
     "state": "open",
     "check": "zero-row"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-proposalcard--decline",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "ui",
-    "id": "product-goals-proposalcard--edit-then-approve",
-    "state": "open",
-    "check": "footer-buttons"
   },
   {
     "book": "ui",
@@ -424,18 +226,6 @@
     "id": "product-widgets-deadlines--phone",
     "state": "open",
     "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "account-accounts-profile--change-time-zone",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "account-accounts-profile--search-time-zone",
-    "state": "open",
-    "check": "footer-buttons"
   },
   {
     "book": "web",
@@ -652,12 +442,6 @@
     "id": "shell-comments-record-threads--result-editing",
     "state": "open",
     "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "shell-link-notice--open-space",
-    "state": "open",
-    "check": "corner-squeezed"
   },
   {
     "book": "web",
@@ -1192,30 +976,6 @@
     "id": "spaces-spaces-first-steps--setup-with-request-phone",
     "state": "menu:partner launch rowanfield",
     "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--add",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--add-found",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--add-read-only",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-members--delegated-add",
-    "state": "open",
-    "check": "footer-buttons"
   },
   {
     "book": "web",

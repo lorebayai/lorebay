@@ -29,7 +29,7 @@ const meta = {
     description:
       "Agents stop working on it. Its tasks, files and Knowledge stay readable.",
     confirmLabel: "Archive",
-    cancelLabel: "Keep it active",
+    cancelLabel: "Cancel",
   },
 } satisfies Meta<typeof ConfirmDialog>;
 
@@ -152,7 +152,7 @@ const deleteRowanfield = {
   title: "Delete Rowanfield for good?",
   description: "This happens now and cannot be undone.",
   confirmLabel: "Delete Rowanfield and its data",
-  cancelLabel: "Keep Rowanfield",
+  cancelLabel: "Cancel",
   tone: "danger",
   confirmationText: "rowanfield",
   confirmationLabel: (
@@ -295,7 +295,7 @@ function confirmInput(value: string, blur = false): NonNullable<Story["play"]> {
       value,
     );
     if (blur) {
-      within(dialog).getByRole("button", { name: "Keep Rowanfield" }).focus();
+      within(dialog).getByRole("button", { name: "Cancel" }).focus();
     }
   };
 }
@@ -369,7 +369,7 @@ export const ConfirmFirstSheet: Story = {
     ...deleteRowanfield,
     presentation: "sheet",
     confirmLabel: "Delete Rowanfield and 顧客調査チーム’s organization data",
-    cancelLabel: "Keep Rowanfield and 顧客調査チーム’s organization data",
+    cancelLabel: "Cancel",
     blockedLabel: "Type rowanfield to delete the organization and its data",
   },
   globals: OnPhone.globals,
@@ -493,7 +493,7 @@ const leaveMembership = {
   layout: "membership-departure",
   tone: "danger",
   confirmLabel: "Leave Rowanfield",
-  cancelLabel: "Keep my membership",
+  cancelLabel: "Cancel",
 } satisfies ConfirmDialogProps;
 
 export const LeaveWithNoWork: Story = {
@@ -557,7 +557,7 @@ export const TokenRevocation: Story = {
       "This token acts in Rowanfield. Its next call will be refused.",
     tone: "danger",
     confirmLabel: "Revoke token",
-    cancelLabel: "Keep token",
+    cancelLabel: "Cancel",
   },
 };
 

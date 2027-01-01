@@ -1002,7 +1002,7 @@ function SpaceSettingsScenario({
           notice:
             state === "archive-changed" ? <PreviewChangedNotice /> : undefined,
           confirmLabel: "Archive the space",
-          cancelLabel: "Keep the space",
+          cancelLabel: "Cancel",
           sections: [
             {
               heading: t("web.spaceManage.archive.effectsHeading"),
@@ -1087,7 +1087,7 @@ function SpaceSettingsScenario({
           description: "This happens now. There is no trash or restore window.",
           confirmLabel: "Delete for good",
           blockedLabel: "Delete for good",
-          cancelLabel: "Keep the space",
+          cancelLabel: "Cancel",
           confirmationText: space.name,
           exactConfirmation: true,
           confirmationLabel: "Space name",

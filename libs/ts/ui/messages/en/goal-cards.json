@@ -7,6 +7,7 @@
     "metaProposal": "Against version {version} · <v>{space}</v> · {age}",
     "sentence": "Move the deadline from <b><v>{before}</v></b> to <b><v>{after}</v></b>, and add <mono><v>{checkKey}</v></mono> “<v>{checkText}</v>”.",
     "editThenApprove": "Edit, then approve",
+    "moreActions": "More actions",
     "declineEllipsis": "Decline…",
     "addedWord": "<sr>Added: </sr>{text}",
     "removedWord": "<sr>Removed: </sr>{text}",
