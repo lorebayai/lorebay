@@ -646,6 +646,7 @@ export function ResultPage({
   );
   const waitingReview = isWaitingResultReview(view);
   const revealedByRequest =
+    Boolean(view.resultComments?.linkedCommentId) ||
     (view.readingFileRequest?.token ?? 0) > initialToken ||
     view.commentJump > initialCommentJump;
   const clipPhone =

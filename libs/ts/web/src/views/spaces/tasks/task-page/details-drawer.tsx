@@ -204,11 +204,22 @@ export function DetailsDrawer({
 }) {
   const t = useTranslations();
   const notMeRef = useRef<HTMLButtonElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const open = view.detailsOpen;
   const focusStandingNotMe =
     open &&
     Boolean(view.focusVerdictId) &&
     view.focusVerdictId === view.scene.standingVerdictId;
+  const focusComment =
+    view.scene.kind === "canceled" &&
+    Boolean(view.resultComments?.linkedCommentId);
+  const initialFocus = focusStandingNotMe
+    ? () => notMeRef.current
+    : focusComment
+      ? () =>
+          sheetRef.current?.querySelector<HTMLElement>("[data-highlighted]") ??
+          sheetRef.current
+      : "content";
   if (view.phone) {
     return (
       <PhoneSheet open={open} onOpenChange={view.setDetailsOpen}>
@@ -218,7 +229,8 @@ export function DetailsDrawer({
           presentation="record"
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
-          initialFocus={focusStandingNotMe ? () => notMeRef.current : "content"}
+          ref={sheetRef}
+          initialFocus={initialFocus}
           detail={<DetailsBody view={view} extra={extra} notMeRef={notMeRef} />}
         >
           {null}
