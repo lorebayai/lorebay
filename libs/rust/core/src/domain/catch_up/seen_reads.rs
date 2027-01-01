@@ -1,6 +1,7 @@
 use std::cmp::{Reverse, max};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
+use std::sync::Arc;
 
 use crate::domain::previews::browser_only_refusal;
 use chrono::{DateTime, Utc};
@@ -24,6 +25,7 @@ use super::feed_query::{
     allowed_records, col, feed_access, first_permitted_change, goal_key, has_peer_change,
     live_cards, readable_changes, requested_cards, resolved_card, task_key, unseen,
 };
+use super::mutes::{ActiveMutes, count_active_mutes};
 use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
@@ -288,6 +290,8 @@ pub async fn get_since_you_looked(
                     .and_then(|space| space.goal)
                     .map(|id| id.to_string());
             }
+            let (loaded_mutes, applied_mutes) =
+                load_seen_mutes(access.tx, caller, access.tenant, &read, &mut spaces).await?;
             let tenant = access.tenant;
             let result = Reader {
                 access,
@@ -295,6 +299,8 @@ pub async fn get_since_you_looked(
                 person: require_stored_id(caller.person_id())?,
                 spaces: &spaces,
                 filters: &filters,
+                mutes: applied_mutes,
+                muted_source: loaded_mutes,
             }
             .read(handle, read, &mut coverage)
             .await?;
@@ -303,6 +309,36 @@ pub async fn get_since_you_looked(
         .await?;
     coverage.store(state, caller, tenant, now).await?;
     Ok(result)
+}
+
+async fn load_seen_mutes(
+    tx: &sea_orm::DatabaseTransaction,
+    caller: &Caller,
+    tenant: Uuid,
+    read: &SeenRead,
+    spaces: &mut [FeedSpace],
+) -> Result<(Option<Arc<ActiveMutes>>, Option<Arc<ActiveMutes>>), FeedError> {
+    let apply_mutes = match read {
+        SeenRead::UnseenCards { mutes, .. } | SeenRead::CardStates { mutes, .. } => {
+            *mutes == SeenMutes::Apply
+        }
+        _ => true,
+    };
+    let need_mutes = apply_mutes || matches!(read, SeenRead::UnseenCards { .. });
+    let loaded_mutes = if need_mutes {
+        ActiveMutes::load(tx, caller, tenant, apply_mutes)
+            .await?
+            .map(Arc::new)
+    } else {
+        None
+    };
+    let applied_mutes = apply_mutes.then(|| loaded_mutes.clone()).flatten();
+    if let Some(mutes) = &applied_mutes {
+        for space in spaces {
+            space.mutes = Some(mutes.clone());
+        }
+    }
+    Ok((loaded_mutes, applied_mutes))
 }
 
 async fn resolve_spaces(
@@ -344,6 +380,8 @@ pub(super) struct Reader<'a> {
     pub person: Uuid,
     pub spaces: &'a [FeedSpace],
     pub filters: &'a FeedFilters,
+    pub mutes: Option<Arc<ActiveMutes>>,
+    pub muted_source: Option<Arc<ActiveMutes>>,
 }
 
 pub(super) type ChangeCursor = (DateTimeWithTimeZone, Uuid);
@@ -646,13 +684,28 @@ impl Reader<'_> {
                 .map(|(id, count)| SpaceCount { id, count })
                 .collect()
         });
+        let muted = self.unseen_mute_counts().await?;
         Ok(SeenState::UnseenCards {
             items,
             next_cursor,
             more,
-            muted: MuteCounts::default(),
+            muted,
             as_of: token.seal(&self.access)?,
         })
+    }
+
+    async fn unseen_mute_counts(&self) -> Result<MuteCounts, FeedError> {
+        let Some(mutes) = &self.muted_source else {
+            return Ok(MuteCounts::default());
+        };
+        let space = self
+            .filters
+            .space
+            .as_ref()
+            .and_then(|_| self.spaces.first().map(|space| space.identity.id));
+        let (agents, goals) =
+            count_active_mutes(self.access.tx, self.access.tenant, mutes, space).await?;
+        Ok(MuteCounts { agents, goals })
     }
 
     async fn rank_unseen(
@@ -907,13 +960,14 @@ impl Reader<'_> {
                 .filter(|_| ids.is_empty() && rows.len() == size as usize)
                 .map(|row| row.0);
             for row in rows {
-                let Some(space) = self
+                let Some(mut space) = self
                     .access
                     .readable_space(row, self.filters, OPERATION)
                     .await?
                 else {
                     continue;
                 };
+                space.mutes = self.mutes.clone();
                 if !self.has_unseen_change(&space).await? {
                     continue;
                 }

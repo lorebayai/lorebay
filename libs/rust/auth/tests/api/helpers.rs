@@ -25,13 +25,14 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AgentSignInTimers, AgentsConfig, AuthState, Config, DatabaseAccounts, EmailChange,
-    EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity, MCP_SURFACE, NewAccount,
-    OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource, SecondStep, Settings,
-    SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
-    WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
-    consent_request_routes, default_account_store, default_sign_up_policy, jobs, link_routes,
-    list_identities_route, oauth_routes, password_route, profile_routes, remove_identity_route,
-    routes, session_routes, state as auth_state, token_verifier,
+    EmailChangeAddress, EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity,
+    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource,
+    SecondStep, Settings, SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts,
+    Verified, WEB_API_SURFACE, WaysToSignIn, add_identity_route, caller_resolver,
+    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
+    default_sign_up_policy, jobs, link_routes, list_identities_route, oauth_routes, password_route,
+    profile_routes, remove_identity_route, routes, session_routes, state as auth_state,
+    token_verifier,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -177,6 +178,10 @@ pub(super) struct RecordingAccountStore {
     ended_other_sessions: Arc<Mutex<Vec<(String, IdempotencyKey)>>>,
     #[builder(default = Arc::default())]
     email_changes: Arc<Mutex<Vec<RecordedEmailChange>>>,
+    #[builder(default = Arc::default())]
+    email_change_confirmation_reads: Arc<Mutex<Vec<bool>>>,
+    #[builder(default = Arc::default())]
+    email_change_confirmed: Arc<Mutex<Option<Vec<EmailChangeAddress>>>>,
     #[builder(default = Arc::default())]
     email_change_hold: Arc<Mutex<CallHold>>,
     #[builder(default = Arc::default())]
@@ -417,6 +422,27 @@ impl RecordingAccountStore {
             .clone()
     }
 
+    pub fn email_change_confirmation_reads(&self) -> Vec<bool> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn set_email_change_confirmed(&self, confirmed: Vec<EmailChangeAddress>) {
+        *self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(confirmed);
+    }
+
+    pub fn set_email_change_mode(&self, mode: FlowMode) {
+        *self
+            .email_change_mode
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(mode);
+    }
+
     pub fn password_changes(&self) -> Vec<IdempotencyKey> {
         self.password_changes
             .lock()
@@ -541,6 +567,28 @@ impl AccountStore for RecordingAccountStore {
             }
             Ok(())
         })
+    }
+
+    fn email_change_confirmed<'a>(
+        &'a self,
+        credential: Option<&'a Secret<String>>,
+        account_id: &'a str,
+        new_address: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<EmailChangeAddress>>> {
+        self.email_change_confirmation_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(credential.is_some());
+        if let Some(confirmed) = self
+            .email_change_confirmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Box::pin(ready(Ok(confirmed)));
+        }
+        self.inner
+            .email_change_confirmed(credential, account_id, new_address)
     }
 
     fn end_other_sessions<'a>(

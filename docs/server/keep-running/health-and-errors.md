@@ -109,7 +109,8 @@ metrics to `/v1/metrics` every `telemetry.export_every` (default `10s`,
 `service.name=lorebayd`, `service.version`,
 `deployment.environment.name` (from `telemetry.environment`, default
 `production`), and a per-process UUIDv7 `service.instance.id` shared by traces
-and metrics.
+and metrics. The renderer sidecar exports the same way with
+`service.name=lorebay-renderer` when its `telemetry.otlp_endpoint` is set.
 
 | Metric | Type | Scope / attributes | Meaning |
 | --- | --- | --- | --- |
@@ -132,6 +133,20 @@ and metrics.
 | `lorebay.db.write.errors` | Counter | `lorebay-database`, `backend`, `pool`, `kind` | Write failures (`kind`: `timeout`, `busy`, `deadlock`, or `other`), excluding domain refusals. |
 | `lorebay.db.pool.connections` | ObservableGauge (`{connection}`) | `lorebay-database`, `backend`, `pool`, `state` | Active and idle pool connections (`state`: `active` or `idle`), including file-backed SQLite's `durable` pool. |
 | `lorebay.storage.purge.overdue` | Counter | `lorebay-storage`, `class` | Overdue purge target (also logs error `purge target overdue` with `class`, `purge_id`, `overdue_seconds`). |
+| `lorebay.storage.operation.duration` | Histogram (`s`) | `lorebay-storage`, `backend`, `operation` | Blob store call duration (`read` covers opening the stream), with explicit HTTP second-based buckets (`backend` is `local` or `s3`). |
+| `lorebay.storage.operation.errors` | Counter | `lorebay-storage`, `backend`, `operation`, `error_kind` | Blob store errors, excluding `NotFound`, `AlreadyExists`, and `Conflict`. |
+| `lorebay.storage.orphan_scan.objects` | Counter | `lorebay-storage`, `result` | Objects handled by completed `OrphanScan` runs (`deleted` or `kept`). |
+| `lorebay.storage.orphan_scan.duration` | Histogram (`s`) | `lorebay-storage` | Completed `OrphanScan` run duration, with explicit long-running second-based buckets. |
+| `lorebay.exports.builds` | Counter | `lorebay-core`, `outcome` | Export build attempts (`ok`, `skipped`, `failed`, or `panicked`). |
+| `lorebay.exports.build.duration` | Histogram (`s`) | `lorebay-core`, `outcome` | Export build duration, with explicit long-running second-based buckets. |
+| `lorebay.previews.attempts` | Counter | `lorebay-core`, `outcome` | Preview dispatch attempts (`ok`, `stopped`, `skipped`, `scan_refused`, `busy`, `failed`, `locked`, `over_bound`, `refused`, `source_too_large`, or `unreached`). |
+| `lorebay.previews.attempt.duration` | Histogram (`s`) | `lorebay-core`, `outcome` | Preview dispatch attempt duration, with explicit long-running second-based buckets. |
+| `lorebay.files.scans` | Counter | `lorebay-core`, `outcome` | Upload file scans (`clean`, `secret`, or `cannot_scan`). |
+| `lorebay.files.scan.duration` | Histogram (`s`) | `lorebay-core`, `outcome` | Upload file scan duration, with explicit HTTP second-based buckets. |
+| `lorebay.renderer.renders` | Counter | `lorebay-renderer`, `preview_kind`, `rendition_kind`, `outcome` | Sidecar render requests (`ok`, `busy`, `timeout`, `unrenderable`, `password_protected`, `source_failed`, `sandbox_failed`, `no_sandbox`, `shutting_down`, `text_changed`, or `cut`). |
+| `lorebay.renderer.duration` | Histogram (`s`) | `lorebay-renderer`, `preview_kind`, `rendition_kind`, `outcome` | Sidecar render duration through stream end, with explicit long-running second-based buckets. |
+| `lorebay.renderer.sandboxes.active` | UpDownCounter | `lorebay-renderer` | Currently active sandbox containers until removal completes. |
+| `lorebay.renderer.orphans_removed` | Counter | `lorebay-renderer` | Orphaned sandbox containers removed by the sweeper. |
 | `lorebay.notifications.deliveries.oldest_pending_age` | Gauge (`s`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Age of oldest due pending notification delivery. |
 | `lorebay.notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
 | `lorebay.notifications.provider.duration` | Histogram (`s`) | `lorebay-notifications`, `class`, `outcome` | Outbound email provider send duration (`outcome`: `sent`, `retry`, or `failed`), with explicit HTTP second-based buckets. |

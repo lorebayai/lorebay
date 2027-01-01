@@ -3,7 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use axum::response::Response;
-use lorebay_auth::{ClaimsConfig, EmailChangeReason};
+use lorebay_auth::{ClaimsConfig, EmailChangeAddress, EmailChangeReason, FlowMode};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
@@ -300,6 +300,78 @@ async fn change_profile_expires_pending_email_change_after_24_hours() -> Result<
         assert_eq!(unkeyed["email_change"]["new_address"], "second@example.com");
         assert!(unkeyed["email_change"]["links_sent"].is_array());
         assert_eq!(driver.recording_store().email_changes().len(), 2);
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn get_profile_reports_store_confirmed_address_with_browser_credential_only() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let cli = cli_bearer(&driver, bearer.expose()).await?;
+        response_json(
+            patch_email(
+                &driver,
+                bearer.expose(),
+                json!({"email": "first@example.com"}),
+                new_key(),
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        driver
+            .recording_store()
+            .set_email_change_confirmed(vec![EmailChangeAddress::Current]);
+
+        let browser_profile = get_profile(&driver, bearer.expose()).await?;
+        assert_eq!(
+            browser_profile["email_change"],
+            json!({"new_address": "first@example.com", "confirmed": ["alice@example.com"]})
+        );
+
+        let cli_profile = get_profile(&driver, &cli).await?;
+        assert_eq!(
+            cli_profile["email_change"],
+            json!({"new_address": "first@example.com", "confirmed": ["alice@example.com"]})
+        );
+        assert_eq!(
+            driver.recording_store().email_change_confirmation_reads(),
+            vec![true, true, false]
+        );
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_withholds_cli_credential_when_email_change_runs_in_run_mode() -> Result<()>
+{
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (browser, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let cli = cli_bearer(&driver, browser.expose()).await?;
+        driver
+            .recording_store()
+            .set_email_change_mode(FlowMode::Run);
+
+        let refused = response_json(
+            patch_email(
+                &driver,
+                &cli,
+                json!({"email": "new@example.com"}),
+                new_key(),
+            )
+            .await?,
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(refused["code"], "session.provider_sign_in_required");
+        let calls = driver.recording_store().email_changes();
+        assert_eq!(calls.len(), 1);
+        assert!(!calls[0].has_credential);
         driver.finish().await
     })
     .await

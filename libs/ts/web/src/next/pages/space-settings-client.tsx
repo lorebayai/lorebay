@@ -66,6 +66,7 @@ import {
 } from "../../views/spaces/space-address";
 import { spaceAddressMessages } from "../../views/spaces/space-words";
 import { spaceRoleName } from "../../views/spaces/spaces/members/members-model";
+import { PreviewChangedNotice } from "../../views/spaces/spaces/remove-someone/preview-changed-notice";
 import {
   SpaceAddress,
   SpaceSettingsView,
@@ -156,6 +157,8 @@ type ConfirmationState =
       readonly kind: "archive";
       readonly id: number;
       readonly counts: SpaceArchivePreview;
+      readonly confirmation?: string;
+      readonly changed?: boolean;
       readonly error?: string;
     }
   | {
@@ -818,7 +821,10 @@ export function SpaceSettingsClient({
     },
   });
 
-  async function requestArchive(confirmed?: { id: number }) {
+  async function requestArchive(confirmed?: {
+    id: number;
+    confirmation?: string;
+  }) {
     if (!mayArchive || inFlightRef.current) return;
     const active = archiveConfirmationRef.current;
     if (confirmed && (!active.open || active.id !== confirmed.id)) return;
@@ -835,6 +841,7 @@ export function SpaceSettingsClient({
       namespace: namespace.id,
       space: space.id,
       confirm,
+      confirmation: confirmed?.confirmation,
     };
     try {
       const result = await networkResult(() =>
@@ -858,12 +865,16 @@ export function SpaceSettingsClient({
           );
         } else setRefusal(detail);
       } else if (result.value.kind === "preview") {
-        const id = archiveConfirmationRef.current.id + 1;
+        // A changed preview keeps the ID, so the open sheet isn't remounted.
+        const id = confirmed?.id ?? archiveConfirmationRef.current.id + 1;
         archiveConfirmationRef.current = { id, open: true };
+        const { counts, confirmation, changed } = result.value;
         setConfirmation({
           kind: "archive",
           id,
-          counts: result.value.counts,
+          counts,
+          confirmation,
+          changed,
         });
       } else {
         archiveConfirmationRef.current.open = false;
@@ -1329,7 +1340,8 @@ export function SpaceSettingsClient({
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "archive" && mayArchive) {
-    const { id, counts, error } = confirmation;
+    const { id, counts, error, changed } = confirmation;
+    const shown = confirmation.confirmation;
     viewConfirmation = {
       kind: "danger",
       dialogKey: id,
@@ -1350,7 +1362,7 @@ export function SpaceSettingsClient({
             details.cancel();
           }
           if (details.returnValue === "confirm") {
-            void requestArchive({ id });
+            void requestArchive({ id, confirmation: shown });
           }
         },
         sections: [
@@ -1390,6 +1402,8 @@ export function SpaceSettingsClient({
             ),
           },
         ],
+        notice:
+          changed && !pending && !error ? <PreviewChangedNotice /> : undefined,
         children: error && (
           <Notice role="alert" tone="danger" variant="tinted">
             {error}
