@@ -5,7 +5,8 @@ import { quotedWords } from "./goal-words";
 import { routePath } from "../routes";
 import { initials } from "../views/people/members/model";
 import { requiredFixture } from "./required-fixture";
-import { taskFileMedia, world } from "@lorebay/ui/story-data";
+import { recordsFor } from "./task-files";
+import { world } from "@lorebay/ui/story-data";
 import {
   goalEditSourceFromTerms,
   type GoalEditMember,
@@ -429,6 +430,14 @@ const goalLinkProof = requiredFixture(
   world.files.find(({ id }) => id === "crew-launch-preview"),
   "launch preview",
 );
+const goalLinkChecklist = requiredFixture(
+  recordsFor("mixed", false).find(({ id }) => id === "pdf"),
+  "rollout checklist",
+);
+const goalLinkChecklistStill = new URL(
+  "./task-assets/crew-rollout-checklist-page.png",
+  import.meta.url,
+).href;
 const goalLinkVerifier = requiredFixture(
   world.people.find(({ id }) => id === "miles"),
   "Miles",
@@ -464,7 +473,11 @@ export function sampleGoalLink(
     .map((words, index) => ({
       key: `C-${String(index + 1)}`,
       wording: quotedWords(
-        options.long && index === 0 ? world.worstCase.spaceName : words,
+        options.long && index === 0
+          ? world.worstCase.spaceName
+          : options.file && index === 0
+            ? "The rollout checklist is ready"
+            : words,
         world.me.name,
       ),
       state:
@@ -481,7 +494,10 @@ export function sampleGoalLink(
           : goalLinkVerifier.name,
       evidence: [
         {
-          label: goalLinkProof.name,
+          label:
+            options.file && index === 0
+              ? goalLinkChecklist.filename
+              : goalLinkProof.name,
           url: goalLinkFileHref,
           attached: null,
         },
@@ -546,9 +562,9 @@ export function sampleGoalLink(
       fileEvidence: options.file
         ? {
             "C-1": {
-              name: goalLinkProof.name,
+              name: goalLinkChecklist.filename,
               href: goalLinkFileHref,
-              still: { src: taskFileMedia.poster },
+              still: { src: goalLinkChecklistStill },
             },
           }
         : {},

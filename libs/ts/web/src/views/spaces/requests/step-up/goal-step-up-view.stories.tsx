@@ -284,7 +284,7 @@ export const GoalLinkClaimedWithFile: Story = {
   args: { model: sampleGoalLink({ claimed: 1, file: true }) },
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("link", { name: "crew-launch-preview.key" }),
+      canvas.getByRole("link", { name: "crew-rollout-checklist.pdf" }),
     ).toBeVisible();
   },
 };
