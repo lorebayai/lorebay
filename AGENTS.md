@@ -25,7 +25,8 @@ Repository orientation:
   the local links in Markdown files. The root `.prettierignore` skips only
   Markdown and generated files.
   The task also bans npm key-management SDKs in `pnpm-lock.yaml` and fails
-  when two tracked paths, or their folders, differ only by case.
+  when two tracked paths, or their folders, differ only by case, or a file is
+  named `agents.md`, `claude.md` or `readme.md` in another case.
 
 ### Rust workspace
 

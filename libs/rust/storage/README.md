@@ -46,8 +46,8 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 
 ## Configuration
 
-See [Storage](../../../docs/configuration.md#storage) and
-[Capacity](../../../docs/configuration.md#capacity) in the configuration
+See [Storage](../../../docs/reference/server-owners/configuration.md#storage) and
+[Capacity](../../../docs/reference/server-owners/configuration.md#capacity) in the configuration
 reference for `storage.*` and `capacity.advanced` (`storage_timeout`,
 `keys.*`, `orphans.*` and retry delays).
 

@@ -219,6 +219,9 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
   const focusStandingNotMe =
     Boolean(view.focusVerdictId) &&
     view.focusVerdictId === view.scene.standingVerdictId;
+  const focusComment =
+    view.scene.kind === "canceled" &&
+    Boolean(view.resultComments?.linkedCommentId);
 
   if (!open && screen !== "details") setScreen("details");
 
@@ -245,7 +248,12 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
                   ) ?? null
               : focusStandingNotMe
                 ? () => notMeRef.current
-                : "content"
+                : focusComment
+                  ? () =>
+                      sheet.current?.querySelector<HTMLElement>(
+                        "[data-highlighted]",
+                      ) ?? sheet.current
+                  : "content"
           }
           finalFocus={showFiles ? "none" : undefined}
           detail={

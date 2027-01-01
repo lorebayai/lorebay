@@ -9,8 +9,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::rules::{
-    READ_ROLES, RemovalPreviewPlan, Remover, apply_member_removal, check_role, lock_member_person,
-    removal_preview_with_targets,
+    MemberPreviewKind, MemberWorkLock, READ_ROLES, RemovalPreviewPlan, Remover,
+    apply_member_removal, check_role, lock_member_person, lock_person_member_work,
+    removal_preview_with_targets, verify_person_member_preview,
 };
 use super::{SpaceMemberError, parse_role};
 use crate::domain::key::KeyKind;
@@ -22,8 +23,9 @@ use crate::entity::{member, space_goal, space_person};
 use crate::messages;
 use crate::repository::{GoalRepository, MemberRepository, PersonRepository};
 use crate::{
-    AgentMembershipEffect, CallTarget, Caller, LibraryState, RemovalConfirmation, SpaceAccessError,
-    SpaceEntry, SpaceReference, Write, WriteOperation, lock_tenant_for_write, open_space,
+    AgentMembershipEffect, CallTarget, Caller, ConfirmationOperation, LibraryState,
+    RemovalConfirmation, SpaceAccessError, SpaceEntry, SpaceReference, Write, WriteOperation,
+    lock_tenant_for_write, open_space,
 };
 
 /// Optional recipients for a leaving person's goals and open requests.
@@ -94,7 +96,7 @@ pub async fn leave_space(
 ) -> Result<(), SpaceMemberError> {
     state
         .run_retrying_write(async |write| {
-            leave_space_in(write, caller, space, recipients, confirmation).await
+            leave_space_in(write, caller, space, recipients, confirmation.clone()).await
         })
         .await
 }
@@ -122,6 +124,15 @@ async fn leave_member(
     confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
     let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
+    if matches!(confirmation, RemovalConfirmation::Confirmed(_)) {
+        lock_person_member_work(
+            write,
+            (target.tenant_id, target.space_id, target.account_id),
+            MemberWorkLock::All,
+            &[],
+        )
+        .await?;
+    }
     let resolved =
         resolve_leave_recipients(write.transaction(), caller, &target, recipients).await?;
     finish_leave(
@@ -168,17 +179,28 @@ async fn finish_leave(
     resolved: ResolvedRecipients,
     confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
-    if confirmation == RemovalConfirmation::Preview {
-        let preview = leave_preview(
-            write,
-            caller,
-            &target,
-            (account.name, space_name),
-            &resolved,
-        )
-        .await?;
-        return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
-    }
+    let token = match confirmation {
+        RemovalConfirmation::Approved => {
+            return apply_leave_member(write, caller, target, resolved).await;
+        }
+        RemovalConfirmation::Preview => None,
+        RemovalConfirmation::Confirmed(token) => Some(token),
+    };
+    let preview = leave_preview(
+        write,
+        caller,
+        &target,
+        (account.name, space_name),
+        &resolved,
+    )
+    .await?;
+    verify_person_member_preview(
+        MemberPreviewKind::Leave,
+        ConfirmationOperation::LeaveSpace,
+        &target,
+        preview,
+        token.as_deref(),
+    )?;
     apply_leave_member(write, caller, target, resolved).await
 }
 

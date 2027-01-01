@@ -80,6 +80,7 @@ const hostRoleSchema = z.strictObject({
   person: z.string().trim().min(1),
   role: z.string().trim().min(1),
   confirm: z.boolean(),
+  confirmation: z.string().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -166,8 +167,8 @@ export async function changeHostRoleAction(
   const checked = hostRoleSchema.safeParse(input);
   const adapter = host.roleAdapter;
   if (!checked.success || !adapter) return { ok: false, code: "rejected" };
-  const { namespace, viewerId, person, role, confirm, idempotencyKey } =
-    checked.data;
+  const { namespace, viewerId, person, role, ...change } = checked.data;
+  const { confirm, confirmation, idempotencyKey } = change;
   return answerResumable<RoleChange>({ viewerId, idempotencyKey }, async () => {
     const released = await readReleasedSurfaces();
     if (!isReleased("members", released)) {
@@ -187,6 +188,7 @@ export async function changeHostRoleAction(
         role,
         confirm,
         idempotencyKey,
+        confirmation,
       ),
     };
   });

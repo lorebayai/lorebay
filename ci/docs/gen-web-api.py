@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/reference/web-api.md from dump-reference's assembled OpenAPI JSON."""
+"""Generate docs/reference/scripts/web-api.md from dump-reference's assembled OpenAPI JSON."""
 
 from pathlib import Path
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-OUT = ROOT / "docs/reference/web-api.md"
+OUT = ROOT / "docs/reference/scripts/web-api.md"
 METHOD_ORDER = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4, "HEAD": 5, "OPTIONS": 6}
 GROUP_ORDER = [
     "Server metadata",

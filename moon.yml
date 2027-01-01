@@ -55,6 +55,7 @@ tasks:
         }
         END { exit bad + 0 }
       ' >&2
+      printf '%s\n' "$tracked" | LC_ALL=C awk -F/ '{ l = tolower($NF) } (l == "agents.md" || l == "claude.md" || l == "readme.md") && $NF != toupper(substr($NF, 1, length($NF) - 3)) ".md" { print "Reserved file name in another case: " $0; bad = 1 } END { exit bad + 0 }' >&2
     deps: ["@lorebay/ui:tokens", "@lorebay/app:typegen"]
     options:
       cache: false

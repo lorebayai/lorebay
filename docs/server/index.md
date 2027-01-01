@@ -7,27 +7,32 @@ server.
 
 ## Set it up
 
-- [Install](../install.md): run `lorebayd` and the web process behind
+- [Install](set-up/install.md): run `lorebayd` and the web process behind
   nginx, natively or with Docker Compose.
-- [Change settings](../configuration.md): configure server, renderer, and
-  web settings via files or environment variables.
-- [Set up accounts and sign-in](../people.md): manage database accounts,
+- [Web address and HTTPS](set-up/https.md): replace TLS certificates and check
+  nginx TLS defaults.
+- [Set up accounts and sign-in](set-up/accounts.md): manage database accounts,
   users files, usernames, sign-up policy, and OIDC issuers.
-- [Make it secure](../security.md): configure TLS, private listeners, file
+- [Change a setting](set-up/settings.md): edit settings files or `LOREBAY__`
+  environment variables, and see
+  [All settings](../reference/server-owners/configuration.md) in Reference.
+- [Make it secure](set-up/security.md): configure private listeners, file
   permissions, key rotation, and log redaction.
 
 ## Keep it running
 
-- [Update your server](../upgrades.md): move to a new release with a fresh
-  database, data directory, and storage root.
-- [Back up and restore](../backup.md): back up the database, storage root,
-  master key file, and secret configuration.
-- [Check health and fix errors](../operations.md): monitor `/healthz`,
-  `/readyz`, structured logs, and OpenTelemetry export.
+- [Update your server](keep-running/update.md): move to a new release with a
+  fresh database, data directory, and storage root.
+- [Back up and restore](keep-running/back-up-and-restore.md): back up the
+  database, storage root, master key file, and secret configuration, and restore
+  from a backup.
+- [Check health and fix errors](keep-running/health-and-errors.md): monitor
+  `/healthz`, `/readyz`, structured logs, OpenTelemetry export, startup
+  refusals, and runtime statuses.
 
 ## Behind the scenes
 
-- [Account commands](../operator.md): export or close accounts and manage
-  operator acts from the database host.
-- [What is stored where](../data.md): see where data lives, how it is
+- [Account commands](internals/account-commands.md): export or close accounts
+  and manage operator acts from the database host.
+- [What is stored where](internals/data.md): see where data lives, how it is
   sealed and retained, and what deletion removes.

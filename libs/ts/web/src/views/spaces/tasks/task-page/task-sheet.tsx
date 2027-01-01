@@ -163,12 +163,12 @@ export function TaskFolds({
             open={versionsOpen}
             onOpenChange={setVersionsOpen}
           >
-            <div className={css.foldBody}>
-              <VersionSwitcher view={view} />
+            <div className={css.versionControls}>
+              <VersionSwitcher view={view} align="start" />
               {view.documents.some((doc) => !doc.singleVersion) && (
                 <Button
                   variant="ghost"
-                  size={view.buttonSize}
+                  size={view.phone ? "touch" : "md"}
                   onClick={() => {
                     view.openCompare();
                   }}

@@ -127,11 +127,23 @@
 }
 
 .foldBody,
+.detailsBody,
+.versionControls {
+  min-inline-size: 0;
+  padding-block: var(--space-xs) var(--space-sm);
+}
+
+.foldBody,
 .detailsBody {
   display: grid;
   gap: var(--space-md);
-  min-inline-size: 0;
-  padding-block: var(--space-xs) var(--space-sm);
+}
+
+.versionControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
 }
 
 .detailsBody {

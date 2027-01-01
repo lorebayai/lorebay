@@ -14,6 +14,7 @@ export interface CliProblem {
   readonly status?: number;
   readonly errors?: readonly unknown[];
   readonly preview?: unknown;
+  readonly confirmation?: string;
 }
 
 /** What one CLI command printed in plain mode, and how it exited. */

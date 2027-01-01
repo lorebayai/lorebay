@@ -55,6 +55,7 @@ colors:
   provider-button-outline: "#747775"
   on-provider-button: "#1f1f1f"
   paper: "#ffffff"
+  embedded-paper: "#ffffff"
   paper-sunken: "#f1eee9"
   paper-outline: "#d8d3cb"
   paper-outline-subtle: "#e6e2db"
@@ -112,6 +113,7 @@ colors:
   provider-button-outline-dark: "#8e918f"
   on-provider-button-dark: "#e3e3e3"
   paper-dark: "#ffffff"
+  embedded-paper-dark: "#e6e6e6"
   paper-sunken-dark: "#f1eee9"
   paper-outline-dark: "#d8d3cb"
   paper-outline-subtle-dark: "#e6e2db"
@@ -300,9 +302,11 @@ this section wins.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below). A third answer is an underlined ink link.
-3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone, a sheet opens from the bottom at full width.
-   New goal uses a full-height form in two steps.
+3. **Widths:** on a computer, a floating sheet or dialog is 460px to answer or
+   560px to read, centered with both edges aligned. A workspace question sheet
+   is up to 820px, a slim question page is 480–664px, and a question beside a
+   file is 372px. On a phone, a floating sheet opens from the bottom at full
+   width. New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -459,7 +463,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `on-surface-muted` | Secondary text and icons. |
 | `on-surface-disabled` | Disabled text. |
 | `on-surface-placeholder` | Placeholder text in enabled inputs. |
-| `on-surface-subtle` | Icons, marks and gridlines. Never text. |
+| `on-surface-subtle` | Icons, marks, gridlines and large previous values on `surface-raised`. |
 | `primary` | Primary buttons, row actions, focus rings, selection, current-item indicators. |
 | `primary-hover` | Primary while hovered. |
 | `primary-pressed` | Primary while pressed. |
@@ -491,7 +495,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 - `on-surface` and `on-surface-muted` reach 4.5:1 on every surface in both
   themes. `on-surface-placeholder` reaches 4.5:1 on enabled inputs, including
   read-only fills, and stays distinct from entered text.
-  `on-surface-disabled` is the only text below that.
+  Disabled text and large previous values in comparisons are the exceptions.
 - `primary` is the only interactive color.
 - Notices sit inline with nearby controls by default. Their text is
   `on-surface-muted`, with status color on the icon for success, warning and
@@ -504,10 +508,10 @@ colors come from Google's spec and appear only on sign-in buttons.
   count badge or the dot that stands for one, never text on a surface, where
   it falls under 4.5:1. It never marks an error or what is merely new, which
   takes a `primary` dot, and it covers less than a tenth of any screen.
-- `on-surface-subtle` is for icons, marks and gridlines only, never text, so
-  the rule that all text but disabled reaches 4.5:1 holds. In light it
-  measures 3.53:1 on `surface-raised` and 3.05:1 on `surface-sunken`; it
-  never sits on `surface-tray`, where it measures 2.76:1.
+- `on-surface-subtle` is for icons, marks and gridlines, and for large
+  previous values in comparisons on `surface-raised`, where it reaches
+  3.53:1 in light and 4.50:1 in dark. In light it measures 3.05:1 on
+  `surface-sunken` and stays off `surface-tray`, where it measures 2.76:1.
 - The `dot-` colors are 6px non-text marks that always sit beside a label in
   a state chip, so a dot never carries state alone. Every dot reaches 3:1
   on `surface-raised` and `surface-sunken` in both themes; the faintest, in
@@ -619,7 +623,9 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
-  | Sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Floating sheets and dialogs (from 600px up; below 600px, bottom sheet full width) | 460px to answer, 560px to read |
+  | Workspace question sheets | Up to 820px without a file, 372px beside a file |
+  | Slim question pages | 480–664px |
 
 - On a computer, Home and Space Overview open with a 28px title (phone tabs
   show no title under the tab), what waits, and at most three figure cards. All
@@ -1062,7 +1068,8 @@ here.
   The photo row accepts a drop and highlights the circle. A logo field takes
   drops in a dashed zone and becomes a thumbnail row with the name, size and
   Remove after selection. Keep the native chooser available on both layouts.
-  Accept PNG, JPEG and WebP up to 5 MiB. Put specific errors below the action,
+  Accept PNG, JPEG and WebP up to the caller's limit, 5 MB (5,000,000 bytes)
+  by default. Put specific errors below the action,
   and show upload progress in the photo ring or along the bottom of the logo
   row. An uploaded photo offers Replace, Adjust when supplied, and Remove.
 - **ImageCropper.** Pan the image under a fixed round photo mask or a square
@@ -1194,11 +1201,13 @@ here.
 - **Agent marks.** Agent squares carry their tool's corner mark everywhere
   (14px on 24px, 16px on 32px), with name and tool on hover and as screen-reader
   text. On a phone the name appears on the opened page.
-- **AgentQuote.** In a task or relayed reply, show the agent's own words
+- **AgentQuote.** A display quote sets the complete words in Fraunces with
+  quotation marks and room for an attribution. In a task or relayed reply,
+  show the agent's own words
   under its inline mark and source label. Use the agent tint at 14% on the
   raised sheet and at 55% on the subtle outline. The compact row writes
-  “says” after the agent mark. Both forms cut after 80 graphemes and
-  expand in place with “more” and “less.” Use the full-width block in the
+  “says” after the agent mark. The block and inline forms cut after 80
+  graphemes and expand in place with “more” and “less.” Use the full-width block in the
   task tray on phones. A receipt's quoted reason sits on the neutral sunken
   surface and previews 90 graphemes before expanding.
 - **ReceiptRow.** Show the suggestion's author, recipient, words and
@@ -1942,15 +1951,24 @@ here.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
-  question is 40px with 1.08 line height. A slim question on its own page is
+  question is 40px with 1.08 line height, or 28px when a figure or quote leads.
+  Show the asking agent's 28px mark with its tool badge, bold name, “asks,” and
+  the space in muted ink together. Leave 24–32px between content groups on
+  desktop. A slim question on its own page is
   480–664px wide. On phones the question is 27px, fills the sheet and keeps
-  its buttons at the bottom. The sheet stays centered from 1600px on.
+  its buttons at the bottom. Leave 32px between the heading and the body
+  when a full phone sheet leads with a figure or quote. The sheet stays
+  centered from 1600px on.
 - **Question with a file.** The real file, up to 960px wide, stands beside
-  the 372px question with a 32px gap. On a phone put the file edge to edge
-  above the question.
+  the 372px question with a 32px gap. Give the preview a soft shadow and
+  light paper, dimmed in dark mode. Markdown and single-page documents show
+  at their natural height. On a phone, give the preview a 16px top and side
+  inset above a question sheet that hugs its content at the bottom.
 - **Password step.** Keep the question and losses in place and add the
-  field to their card. “Forgot it?” goes above the field at its end.
+  56px field to their card. “Forgot it?” goes above the field at its end.
   “Use Google instead” goes underneath for a person who signs in that way.
+  An applicable verification frequency sits at the end of the line below
+  the field.
 - **Figures.** A large number is 64px (60px on phones) with a small gray
   noun. Changed values say “from” and “to” for screen readers, with the old
   value in gray, an arrow, the new value in ink and a supporting line below
@@ -2200,6 +2218,25 @@ here.
 
 ```yaml
 components:
+  question-sheet: {width: 820px, padding: 40px}
+  question-sheet-inline: {padding: "{spacing.2xl}"}
+  question-sheet-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
+  question-sheet-phone-title: {size: 1.6875rem, typography: "600 var(--question-sheet-phone-title-size)/1.12 var(--font-fraunces)"}
+  question-sheet-slim-min: {width: 480px}
+  question-sheet-slim-max: {width: 664px}
+  question-sheet-fade: {size: 150ms}
+  question-sheet-file: {width: 960px}
+  question-sheet-aside: {width: 372px}
+  question-sheet-file-gap: {size: "{spacing.xl}"}
+  password-input-answer: {height: 56px}
+  large-number: {typography: "600 4rem/1 var(--font-fraunces)"}
+  large-number-phone: {size: 3.75rem}
+  changed-value: {typography: "600 4rem/1 var(--font-fraunces)"}
+  changed-value-phone: {size: 3rem}
+  changed-value-arrow: {size: 20px}
+  amount-figure: {size: 3.5rem, typography: "600 3.5rem/1 var(--font-fraunces)"}
+  amount-figure-long: {size: 2.5rem}
+  agent-quote-display: {typography: "600 2.125rem/1.16 var(--font-fraunces)"}
   knowledge-pane: {width: 1240px}
   knowledge-pane-reading: {width: 740px}
   knowledge-pane-side: {width: 304px}

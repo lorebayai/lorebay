@@ -662,18 +662,6 @@ export function useTask(
     props.taskId,
     version,
   );
-  const [detailsOpen, setDetailsShown] = useState(
-    props.initialDetails ?? false,
-  );
-  const initialDetailsKey = props.initialDetails
-    ? (props.focusVerdictId ?? "initial")
-    : undefined;
-  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
-    useState(initialDetailsKey);
-  if (initialDetailsKey !== seenInitialDetailsKey) {
-    setSeenInitialDetailsKey(initialDetailsKey);
-    if (initialDetailsKey !== undefined) setDetailsShown(true);
-  }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);
   const [pickedMode, setPickedMode] = useState<{
@@ -709,6 +697,26 @@ export function useTask(
         }
       : sourceComments);
   const phone = props.device === "phone";
+  const linkedCanceledComment =
+    phone && base.kind === "canceled"
+      ? sourceComments?.linkedCommentId
+      : undefined;
+  const initialDetailsKey = props.initialDetails
+    ? (props.focusVerdictId ?? "initial")
+    : linkedCanceledComment;
+  const [detailsOpen, setDetailsShown] = useState(
+    initialDetailsKey !== undefined,
+  );
+  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
+    useState(initialDetailsKey);
+  if (initialDetailsKey !== seenInitialDetailsKey) {
+    setSeenInitialDetailsKey(initialDetailsKey);
+    if (initialDetailsKey !== undefined) setDetailsShown(true);
+  }
+  const { onDetailsOpenChange } = props;
+  useLayoutEffect(() => {
+    onDetailsOpenChange?.(detailsOpen);
+  }, [detailsOpen, onDetailsOpenChange]);
   useLayoutEffect(() => {
     if (!sourceComments || tab !== "result") return;
     if (handledCommentJump.current === commentJump) return;
@@ -1531,7 +1539,6 @@ export function useTask(
 
   function showDetails(open: boolean) {
     setDetailsShown(open);
-    props.onDetailsOpenChange?.(open);
   }
 
   function setDetailsOpen(open: boolean) {

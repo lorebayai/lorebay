@@ -2,7 +2,7 @@
 
 Lorebay's plugin teaches coding agents to record work, files, evidence,
 reviews and proposals in a space. It supports Claude Code 2.1.347+, Codex
-0.177.4+ and [Antigravity](../docs/antigravity.md), with Python 3.11+ on `PATH`.
+0.177.4+ and [Antigravity](../docs/connect/tools/antigravity.md), with Python 3.11+ on `PATH`.
 
 ## Usage
 

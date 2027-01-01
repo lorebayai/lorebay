@@ -9,8 +9,9 @@ change in the repo.
 | --- | --- | --- |
 | `README.md` | The repo root and every project folder | Orientation: what it is, how to use it |
 | `AGENTS.md`, with a `CLAUDE.md` symlink | The repo root and folders with their own agent rules | Rules for agents working in that folder |
+| `EXTENDING.md` | Beside the library it describes | How developers build on that library |
 | Design docs | The repo that plans the product: `docs/` for product- and system-wide designs; `<project>/docs/` for one project's. A repo planned elsewhere keeps manuals, not design docs | The current design |
-| Manuals | `docs/` in a repo planned elsewhere, indexed by its `README.md` | How people install, run, administer, use and extend what it ships, and use the hosted service built on it |
+| Manuals | `docs/` in a repo planned elsewhere, indexed by its `README.md` | How people install, run, administer and use what it ships, and use the hosted service built on it |
 | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | The root of a public repo | How outside contributors propose changes, report vulnerabilities and behave |
 | Issue forms and the pull request template | `.github/` | What a new issue or pull request asks for |
 | Glossary | `CONTEXT.md` at the root of the repo that plans the product; `<project>/CONTEXT.md` for terms a project owns | Canonical domain terms |

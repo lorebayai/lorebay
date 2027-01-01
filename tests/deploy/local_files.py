@@ -25,6 +25,11 @@ def main():
         raise SystemExit("Missing native image; run deploy:image-build first")
     with tarfile.open(directory / "lorebay-deploy.tar.gz", "w:gz") as archive:
         archive.add(ROOT / "deploy", arcname="deploy", filter=metadata)
+        archive.add(
+            ROOT / "docs/server/keep-running/back-up-and-restore.md",
+            arcname="docs/server/keep-running/back-up-and-restore.md",
+            filter=metadata,
+        )
     checksums = []
     for path in sorted(directory.glob("*.tar.gz")):
         with path.open("rb") as source:

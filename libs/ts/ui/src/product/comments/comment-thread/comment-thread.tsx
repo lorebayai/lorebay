@@ -1085,6 +1085,7 @@ export function CommentThread({
     <div
       ref={streamRef}
       className={styles.stream}
+      data-slot="comment-stream"
       tabIndex={phone ? 0 : -1}
       role={phone ? "region" : undefined}
       aria-label={phone ? t("ui.comments.thread.threadLabel") : undefined}
