@@ -281,7 +281,7 @@ function QuietZone({
                       title="Delete your account for good?"
                       description="This happens now and cannot be undone."
                       confirmLabel="Delete my account"
-                      cancelLabel="Keep my account"
+                      cancelLabel="Cancel"
                       pendingLabel="Deleting"
                       trigger={deleteTrigger}
                       defaultOpen={openDialog === "delete"}
