@@ -21,6 +21,7 @@ mod m20261201_25_create_setup_card;
 mod m20261201_26_create_view_choices;
 
 mod m20261201_27_create_org_joins;
+mod m20270101_01_index_task_deletion_links;
 
 /// Core's numbered database migrations, applied via `OssMigrator` or `lorebay_database::migrate`.
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
@@ -44,6 +45,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261201_25_create_setup_card::Migration),
         Box::new(m20261201_26_create_view_choices::Migration),
         Box::new(m20261201_27_create_org_joins::Migration),
+        Box::new(m20270101_01_index_task_deletion_links::Migration),
     ]
 }
 

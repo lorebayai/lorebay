@@ -457,11 +457,13 @@ async fn lock_delete_task(
         .connection(write.transaction())
         .build();
     let ids = repo
-        .deletion_dependents(observed.space_id, observed.id)
+        .deletion_dependents(observed.tenant_id, observed.space_id, observed.id)
         .await?;
     let (task, rows) =
         lock_task_and_related(write.transaction(), observed.id, ids.into_iter()).await?;
-    let dependents = repo.deletion_dependents(task.space_id, task.id).await?;
+    let dependents = repo
+        .deletion_dependents(task.tenant_id, task.space_id, task.id)
+        .await?;
     if dependents
         .iter()
         .any(|id| rows.binary_search_by_key(id, |row| row.id).is_err())
