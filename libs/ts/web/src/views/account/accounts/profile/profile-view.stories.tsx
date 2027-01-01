@@ -699,7 +699,7 @@ export const DeletionOneBlocker: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("heading", {
+      await page.findByRole("alertdialog", {
         name: /First, give .*Rowanfield.* a new owner/u,
       }),
     ).toBeVisible();
@@ -712,11 +712,11 @@ export const DeletionSoloBlocker: Story = {
   render: () => <DeletionReturnStory start={2} keepSolo />,
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await page.findByRole("heading", { name: "First, settle these two" });
+    await page.findByRole("alertdialog", { name: "First, settle these two" });
     returnToDeletion(canvasElement);
     const studio = deletionRefusalSample.orgs[1];
     await expect(
-      await page.findByRole("heading", {
+      await page.findByRole("alertdialog", {
         name: /First, delete .*Elena’s studio/u,
       }),
     ).toBeVisible();
@@ -738,17 +738,17 @@ export const DeletionBlockersSettled: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("heading", { name: "First, settle these two" }),
+      await page.findByRole("alertdialog", { name: "First, settle these two" }),
     ).toBeVisible();
     returnToDeletion(canvasElement);
     await expect(
-      await page.findByRole("heading", {
+      await page.findByRole("alertdialog", {
         name: /First, give .*Rowanfield.* a new owner/u,
       }),
     ).toBeVisible();
     returnToDeletion(canvasElement);
     await expect(
-      await page.findByRole("heading", { name: "Delete your account?" }),
+      await page.findByRole("alertdialog", { name: "Delete your account?" }),
     ).toBeVisible();
     await expect(page.getByRole("textbox", { name: /^Type /u })).toHaveValue(
       "",
@@ -763,7 +763,7 @@ export const DeletionBlockersRefreshFailed: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("heading", { name: "First, settle these two" }),
+      await page.findByRole("alertdialog", { name: "First, settle these two" }),
     ).toBeVisible();
     returnToDeletion(canvasElement);
     await expect(await page.findByRole("alert")).toHaveTextContent(

@@ -3,13 +3,11 @@
     "asks": "<agent>{name}</agent> asks"
   },
   "impactSummary": {
-    "figureName": "{count, number} {label}",
     "whoTakesOver": "Who takes over",
     "takesOver": "{name} takes over",
     "goesTo": "Goes to {name}",
     "you": "You",
     "others": "Others",
-    "otherPeople": "{count, plural, one {# other person takes over} other {# other people take over}}",
     "canNowRead": "Can now read",
     "showAll": "Show all",
     "showAllCount": "Show all {count, number}"

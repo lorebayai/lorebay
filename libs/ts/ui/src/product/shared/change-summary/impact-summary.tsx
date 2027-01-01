@@ -48,6 +48,7 @@ export type ImpactSummaryProps = {
   takeovers?: readonly ImpactTakeover[];
   takeoverNotes?: readonly ImpactRow[];
   access?: readonly ImpactRow[];
+  sectionHeading?: "h2" | "h3";
   figureAside?: (openFigure: string | undefined) => ReactNode;
 };
 
@@ -76,7 +77,7 @@ function FigureValue({
       <span className={styles.value}>
         {format.number(figure.count)}
         {open !== undefined && <Icon icon={open ? ChevronUp : ChevronDown} />}
-      </span>
+      </span>{" "}
       <span className={styles.label}>{figure.label}</span>
     </span>
   );
@@ -202,6 +203,7 @@ function ImpactPeople({
   panelId,
   notes,
   stacked,
+  heading: Heading,
 }: {
   people: readonly ImpactTakeover[];
   open?: string;
@@ -209,6 +211,7 @@ function ImpactPeople({
   panelId: string;
   notes: readonly ImpactRow[];
   stacked: boolean;
+  heading: "h2" | "h3";
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -228,7 +231,7 @@ function ImpactPeople({
         type="button"
         variant="ghost"
         className={styles.person}
-        aria-label={t("ui.shared.impactSummary.takesOver", {
+        aria-description={t("ui.shared.impactSummary.takesOver", {
           name: `\u2068${person.name}\u2069`,
         })}
         aria-expanded={open === person.id}
@@ -280,9 +283,9 @@ function ImpactPeople({
           </span>
         </Button>
       ) : (
-        <h3 className={styles.listTitle}>
+        <Heading className={styles.listTitle}>
           {t("ui.shared.impactSummary.whoTakesOver")}
-        </h3>
+        </Heading>
       )}
       <div
         className={styles.faces}
@@ -297,17 +300,14 @@ function ImpactPeople({
             variant="ghost"
             aria-expanded={open === "others"}
             aria-controls={panelId}
-            aria-label={t("ui.shared.impactSummary.otherPeople", {
-              count: others.length,
-            })}
             onClick={() => {
               toggle("others");
             }}
           >
             <span className={styles.personContent}>
               <span className={styles.more}>
-                +{format.number(others.length)}
-              </span>
+                {`+${format.number(others.length)}`}
+              </span>{" "}
               <span className={styles.personName}>
                 {t("ui.shared.impactSummary.others")}
               </span>
@@ -329,6 +329,7 @@ export function ImpactSummary({
   takeovers = [],
   takeoverNotes = [],
   access = [],
+  sectionHeading: Heading = "h3",
   figureAside,
 }: ImpactSummaryProps) {
   const t = useTranslations();
@@ -362,10 +363,6 @@ export function ImpactSummary({
                 className={styles.figure}
                 variant="ghost"
                 data-tone={figure.tone}
-                aria-label={t("ui.shared.impactSummary.figureName", {
-                  count: figure.count,
-                  label: figure.label,
-                })}
                 aria-expanded={open === figure.id}
                 aria-controls={`${id}-figure`}
                 onClick={() => {
@@ -405,14 +402,15 @@ export function ImpactSummary({
           panelId={`${id}-people`}
           notes={takeoverNotes}
           stacked={stacked}
+          heading={Heading}
         />
       )}
       {access.length > 0 && (
         <section className={styles.access}>
-          <h3>
+          <Heading className={styles.accessHeading}>
             <Icon icon={LockOpen} />
             {t("ui.shared.impactSummary.canNowRead")}
-          </h3>
+          </Heading>
           <ImpactRows rows={access} access />
         </section>
       )}

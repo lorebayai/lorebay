@@ -955,7 +955,7 @@ export const RemovalFullFace: Story = {
   play: async ({ canvasElement, userEvent }) => {
     await userEvent.click(
       await within(canvasElement.ownerDocument.body).findByRole("button", {
-        name: /Aleksandra .* takes over/u,
+        name: /^Aleksandra/u,
       }),
     );
   },

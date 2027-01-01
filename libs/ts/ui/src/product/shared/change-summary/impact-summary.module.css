@@ -258,7 +258,7 @@
 }
 
 .listTitle,
-.access h3 {
+.accessHeading {
   margin: 0;
   font: var(--type-body-sm);
   font-weight: 600;
@@ -275,7 +275,7 @@
   background: var(--color-warning-subtle);
 }
 
-.access h3 {
+.accessHeading {
   display: flex;
   align-items: center;
   gap: var(--space-2xs);

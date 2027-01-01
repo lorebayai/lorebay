@@ -923,12 +923,13 @@
   flex: none;
 }
 
-.content[data-changes] > :is(.details, .detailsView) {
+.content:is([data-changes], [data-layout="impact"])
+  > :is(.details, .detailsView) {
   scroll-padding-block: var(--space-lg);
   background: var(--color-surface-raised);
 }
 
-.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
+.content:is([data-changes], [data-layout="impact"])
   > :is(.details, .detailsView):is([data-fade-before], [data-fade-after]) {
   mask-image: linear-gradient(
     to bottom,
@@ -939,12 +940,12 @@
   );
 }
 
-.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
+.content:is([data-changes], [data-layout="impact"])
   > :is(.details, .detailsView)[data-fade-before] {
   --fade-before: var(--space-lg);
 }
 
-.content:is([data-changes], [data-layout="impact"][data-presentation="sheet"])
+.content:is([data-changes], [data-layout="impact"])
   > :is(.details, .detailsView)[data-fade-after] {
   --fade-after: var(--space-lg);
 }
