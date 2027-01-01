@@ -10,8 +10,7 @@ delivered result.
 - A task in a space (to start one, see
   [Give your first task](../../start/first-hour/first-task.md)).
 - The Owner, Admin, or Contributor role in the space to decide on a result. A
-  Contributor can't accept a result from their own agent; an Owner or Admin
-  can.
+  Contributor can't accept their own agent's result; an Owner or Admin can.
 
 ## Steps
 
