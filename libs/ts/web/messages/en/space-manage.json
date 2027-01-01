@@ -83,6 +83,7 @@
     "notInOrg": "<bdi>{name}</bdi> is not in <bdi>{org}</bdi>.",
     "highestCapNote": "{role} is the highest role available, set by <bdi>{setBy}</bdi>."
   },
+  "previewChanged": "This changed since you opened it.",
   "removeSomeone": {
     "leaveTitle": "Leave <bdi>{space}</bdi>?",
     "leaveTitlePlain": "Leave {space}?",

@@ -227,6 +227,7 @@ pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
     version: 1,
 };
+/// An agent's org join; `metadata.state` (`"pending"` or `"admitted"`) tells a held join apart from a first admission.
 pub const AGENT_JOINED: EventKind = EventKind {
     name: "agent.joined",
     version: 1,
@@ -1008,6 +1009,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
+        WriteOperation::AddMute => "AddMute",
+        WriteOperation::RemoveMute => "RemoveMute",
         WriteOperation::AddHomeOpen => "AddHomeOpen",
         WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
         WriteOperation::ChangeViewChoice => "ChangeViewChoice",
@@ -1050,6 +1053,10 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
         WriteOperation::VerifyTask => "VerifyTask",
     }
+}
+
+pub(crate) const fn default_event_kind(operation: WriteOperation) -> Option<EventKind> {
+    event_kind(operation)
 }
 
 #[expect(
@@ -1194,7 +1201,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpaceAsOwner => None,
         WriteOperation::LeaveSpace => Some(MEMBER_LEFT),
         WriteOperation::LinkFile => Some(FILE_LINKED),
-        WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
+        WriteOperation::MarkInboxRead
+        | WriteOperation::MarkSeen
+        | WriteOperation::AddMute
+        | WriteOperation::RemoveMute => None,
         WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice
@@ -1498,6 +1508,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
+        | WriteOperation::AddMute
+        | WriteOperation::RemoveMute
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice

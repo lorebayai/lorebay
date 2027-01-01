@@ -224,18 +224,11 @@
 }
 
 .content[data-presentation="sheet"] .close[data-icon-only] {
-  --dialog-close-offset: max(
-    calc(
-      var(--space-sm) - (var(--icon-button-size) - var(--space-icon-sm)) / 2
-    ),
-    var(--dialog-safe-inline-end)
-  );
+  display: none;
+}
 
-  inset-block-start: calc(
-    var(--space-xs) + var(--phone-sheet-grip-height) + var(--space-md) +
-      (1lh - var(--icon-button-size)) / 2
-  );
-  inset-inline-end: var(--dialog-close-offset);
+.content[data-presentation="sheet"] .title {
+  padding-inline-end: 0;
 }
 
 .description[data-overflowing] {
@@ -255,15 +248,6 @@
     width: var(--space-target-touch);
     height: var(--space-target-touch);
     transform: translate(-50%, -50%);
-  }
-
-  .content[data-presentation="sheet"] .close[data-icon-only]::before {
-    inset-inline: auto
-      max(
-        calc((var(--icon-button-size) - var(--space-target-touch)) / 2),
-        calc(var(--dialog-safe-inline-end) - var(--dialog-close-offset))
-      );
-    transform: translateY(-50%);
   }
 
   .trigger {
@@ -373,19 +357,6 @@
   inset: auto;
 }
 
-@media (pointer: coarse) {
-  .content:is(
-      [data-layout="divided"],
-      [data-layout="full"]
-    )[data-presentation="sheet"]
-    .header
-    > .close[data-icon-only]::before {
-    inset-inline: auto;
-    left: 50%;
-    transform: translate(-50%, -50%);
-  }
-}
-
 .content:is([data-layout="divided"], [data-layout="full"]) > .body {
   padding-block: var(--dialog-section-block);
 }
@@ -472,11 +443,6 @@
 
 .content[data-layout="form"] .close[data-icon-only] {
   position: static;
-}
-
-.content[data-layout="form"][data-presentation="sheet"] .close[data-icon-only] {
-  min-inline-size: var(--space-target-touch);
-  min-block-size: var(--space-target-touch);
 }
 
 /* The padding keeps focus rings unclipped; the margin keeps fields level with the actions. */

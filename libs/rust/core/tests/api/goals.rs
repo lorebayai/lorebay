@@ -25,7 +25,7 @@ mod spend;
 mod sponsor_questions;
 mod standing;
 mod tasks;
-mod updates;
+pub(crate) mod updates;
 mod verifying;
 
 use lorebay_core::{

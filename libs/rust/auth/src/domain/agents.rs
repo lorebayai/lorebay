@@ -766,7 +766,7 @@ pub(super) async fn live_sign_ins(
 }
 
 /// The tool a sign-in connected, as `get_join_prompt` names it; an unattended run connects none.
-pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> Option<&'static str> {
+pub(crate) fn sign_in_tool(row: &agent_sign_in::Model) -> Option<&'static str> {
     (!is_unattended_run(row)).then(|| coding_tool(row.tool_code.as_deref(), &row.tool_name))
 }
 
@@ -2131,7 +2131,7 @@ struct ConnectionSummary {
     last_used_at: Option<ApiTime>,
 }
 
-pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
+pub(crate) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
     row.ended_at.is_none() && holds_current_refresh(row, now)
 }
 

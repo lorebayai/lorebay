@@ -915,13 +915,6 @@ fn period() -> TableCreateStatement {
         .col(text_null(Health))
         .col(text_null(HealthReason))
         .col(timestamp_with_time_zone(CreatedAt))
-        .index(
-            Index::create()
-                .name("space_goal_period_goal_id_number_key")
-                .unique()
-                .col(GoalId)
-                .col(Number),
-        )
         .check(("space_goal_period_number_check", Expr::col(Number).gte(1)))
         .check((
             "space_goal_period_due_day_check",
@@ -954,6 +947,20 @@ fn period() -> TableCreateStatement {
 fn period_constraints(table: &mut TableCreateStatement) {
     use SpaceGoalPeriod::*;
     table
+        .index(
+            Index::create()
+                .name("space_goal_period_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_period_goal_id_number_key")
+                .unique()
+                .col(GoalId)
+                .col(Number),
+        )
         .check((
             "space_goal_period_result_check",
             Expr::col(Result).is_in(["held", "failed", "update_missing"]),
@@ -1150,10 +1157,11 @@ fn goal_update_constraints(table: &mut TableCreateStatement) {
             SpaceGoalPursuit::Table,
             (SpaceGoalPursuit::TenantId, SpaceGoalPursuit::Id),
         ))
-        .foreign_key(
-            ForeignKey::create()
-                .name("space_goal_update_period_id_fkey")
-                .from(Table, PeriodId)
-                .to(SpaceGoalPeriod::Table, SpaceGoalPeriod::Id),
-        );
+        .foreign_key(&mut composite_fk(
+            "space_goal_update_tenant_id_period_id_fkey",
+            Table,
+            (TenantId, PeriodId),
+            SpaceGoalPeriod::Table,
+            (SpaceGoalPeriod::TenantId, SpaceGoalPeriod::Id),
+        ));
 }

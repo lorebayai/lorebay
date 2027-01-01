@@ -75,6 +75,18 @@ pub trait AccountStore: Send + Sync {
         identity: &'a OutsideIdentity,
     ) -> BoxFuture<'a, Result<()>>;
 
+    /// Which addresses of the account's pending change to `new_address` have opened their link.
+    /// May ask the platform; asked only while a change is pending. `credential` is the browser
+    /// session's bearer, `None` for CLI sign-ins and personal tokens. The default answers none.
+    fn email_change_confirmed<'a>(
+        &'a self,
+        _credential: Option<&'a Secret<String>>,
+        _account_id: &'a str,
+        _new_address: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<EmailChangeAddress>>> {
+        ready(Ok(Vec::new())).boxed()
+    }
+
     /// Ends the account's other sessions at the platform after Core commits its own sign-out.
     fn end_other_sessions<'a>(
         &'a self,
@@ -214,6 +226,13 @@ impl AccountStoreError {
             Self::SetupLinksNotOffered { org } => setup_links_not_offered_message(org),
         }
     }
+}
+
+/// One address of a pending email change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmailChangeAddress {
+    Current,
+    New,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

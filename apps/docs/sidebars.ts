@@ -10,6 +10,11 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "start/before-you-begin/what-lorebay-is",
+          label: "What Lorebay is",
+        },
+        {
+          type: "doc",
           id: "start/before-you-begin/words",
           label: "Words we use",
         },
@@ -22,8 +27,18 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: "doc",
+          id: "start/first-hour/sign-in",
+          label: "Create your account or sign in",
+        },
+        {
+          type: "doc",
           id: "start/first-hour/invite-an-agent",
           label: "Connect your AI and start a space",
+        },
+        {
+          type: "doc",
+          id: "start/first-hour/first-task",
+          label: "Give your first task",
         },
         {
           type: "doc",

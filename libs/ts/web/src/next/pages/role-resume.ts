@@ -14,6 +14,8 @@ export type RoleResumeEntry = {
   readonly from: string;
   readonly confirm: boolean;
   readonly preview?: string;
+  /** The shown preview's own, for the confirming call after the sign-in. */
+  readonly confirmation?: string;
   readonly sent?: boolean;
   readonly made: number;
 };
@@ -82,6 +84,8 @@ export function isRoleResumeEntry(
     entry.from.length > 0 &&
     typeof entry.confirm === "boolean" &&
     (entry.preview === undefined || typeof entry.preview === "string") &&
+    (entry.confirmation === undefined ||
+      typeof entry.confirmation === "string") &&
     (entry.sent === undefined || typeof entry.sent === "boolean") &&
     typeof entry.made === "number"
   );

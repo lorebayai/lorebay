@@ -513,6 +513,10 @@ export function MembersView(props: MembersViewProps) {
       <section className={css.page} data-space-phone={phone || undefined}>
         {compact ? (
           <MembersHeading />
+        ) : phone ? (
+          <div data-space-tab-heading="">
+            <Header title={t("web.spaceManage.members.title")} />
+          </div>
         ) : (
           <Header title={t("web.spaceManage.members.title")} />
         )}
@@ -1592,13 +1596,20 @@ function Roster({
             <MembersHeading />
             <PhoneHeaderEnd>{menu}</PhoneHeaderEnd>
           </>
+        ) : phone ? (
+          <>
+            <div data-space-tab-heading="">
+              <Header title={t("web.spaceManage.members.title")} />
+            </div>
+            <PhoneHeaderEnd>{menu}</PhoneHeaderEnd>
+          </>
         ) : (
           <Header
             title={t("web.spaceManage.members.title")}
             actions={
               <>
-                {!phone && !showToolbar && displayControl}
-                {!phone && (personalLine ?? primaryButton)}
+                {!showToolbar && displayControl}
+                {personalLine ?? primaryButton}
                 {menu}
               </>
             }
