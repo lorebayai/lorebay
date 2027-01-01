@@ -95,20 +95,6 @@ pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> 
         "notifications-card-new-tool",
         agent = agent.clone()
     );
-    let verified = fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true);
-    let mut lines = Vec::new();
-    if let Some(tool) = context.name_value(Some(sign_in)) {
-        if verified {
-            lines.push(message!(messages, "notifications-card-tool", tool = tool));
-        } else {
-            lines.push(message!(
-                messages,
-                "notifications-card-tool-said",
-                tool = tool
-            ));
-            lines.push(message!(messages, "notifications-card-tool-unconfirmed"));
-        }
-    }
     let org = namespace_name(context, Some(tenant));
     let time = time_in(at, &context.zone, TimeStyle::DateClock);
     let square = Square::of(
@@ -134,7 +120,7 @@ pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> 
             .subject(Some(heading.clone()))
             .who(who)
             .heading(Heading::Words(heading))
-            .lines(lines)
+            .lines(tool_lines(fields, context, sign_in))
             .button(disconnect_button(
                 context,
                 [tenant, agent_id, sign_in],
@@ -143,6 +129,20 @@ pub(super) fn card(type_key: &str, fields: &Fields, context: &RenderContext) -> 
             .under(vec![message!(messages, "notifications-card-expected")])
             .build(),
     )
+}
+
+fn tool_lines(fields: &Fields, context: &RenderContext, sign_in: Uuid) -> Vec<Message> {
+    let Some(tool) = context.name_value(Some(sign_in)) else {
+        return Vec::new();
+    };
+    if fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true) {
+        vec![message!(messages, "notifications-card-tool", tool = tool)]
+    } else {
+        vec![
+            message!(messages, "notifications-card-tool-said", tool = tool),
+            message!(messages, "notifications-card-tool-unconfirmed"),
+        ]
+    }
 }
 
 fn security_type(key: &str, moment: &str, handler: impl TypeHandler + 'static) -> NotificationType {
