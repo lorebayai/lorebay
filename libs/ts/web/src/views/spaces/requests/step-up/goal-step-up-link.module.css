@@ -215,9 +215,19 @@
 }
 
 @media (width > 640px) {
-  .actions:not(:has(> form)) {
+  .actions:is(:not(:has(> form)), [data-password-evidence]) {
     /* Cover the focused page's lower gutter when the evidence scrolls. */
     inset-block-end: calc(-1 * var(--sheet-pad));
+  }
+
+  .page [data-slot="focused-page-card"]:has([data-password-evidence]) {
+    overflow: clip;
+  }
+
+  .actions[data-password-evidence] {
+    /* Extend the cover into the gutter while keeping the form in place. */
+    padding-block-end: calc(2 * var(--sheet-pad));
+    margin-block-end: calc(-2 * var(--sheet-pad));
   }
 
   .withFile[data-appearance="sheet"] [data-slot="focused-page-tray"] {
