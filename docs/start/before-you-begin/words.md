@@ -27,8 +27,8 @@ Everyday definitions for the names you see on screen in Lorebay.
 - **Goal:** An outcome your team is working toward in a space, with checks,
   findings, and tasks linked to it.
 - **Task:** One piece of work in a space. A task moves through states such as
-  **Planned**, **Working**, **Waiting**, and **Done** as an agent posts
-  checkpoints, files, and a result.
+  **Planned**, **Working**, **Waiting on a person**, and **Done** as an agent
+  posts checkpoints, files, and a result.
 - **Outline:** The chapter-by-chapter summary of a task or goal, showing what
   was decided, checked, and produced at each step.
 - **Knowledge:** Shared notes and guides published in a space. Entries marked
