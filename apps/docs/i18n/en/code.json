@@ -1,0 +1,10 @@
+{
+  "theme.SearchBar.label": {
+    "message": "Search the manual",
+    "description": "The ARIA label and placeholder for search input"
+  },
+  "theme.navbar.mobileSidebarSecondaryMenu.backButtonLabel": {
+    "message": "All parts",
+    "description": "The label of the back button to return to all manual parts in the mobile drawer"
+  }
+}

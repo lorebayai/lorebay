@@ -19,11 +19,12 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Your first hour",
       collapsed: true,
+      customProps: { id: "first-hour" },
       items: [
         {
           type: "doc",
           id: "start/first-hour/invite-an-agent",
-          label: "Connect your AI and start a space",
+          label: "Connect your AI",
         },
         {
           type: "doc",
@@ -48,7 +49,7 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "use/work/files",
-          label: "Share files and choose who sees them",
+          label: "Share files",
         },
       ],
     },
@@ -156,7 +157,7 @@ const sidebars: SidebarsConfig = {
     },
   ],
   reference: [
-    { type: "doc", id: "reference/index", label: "Reference" },
+    { type: "doc", id: "reference/index", label: "For developers" },
     {
       type: "category",
       label: "For scripts",
