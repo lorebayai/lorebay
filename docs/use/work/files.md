@@ -28,11 +28,9 @@ see files in your space.
 
 4. To share a link to the file, open **More file actions** (`…`) and choose
    **Copy link**, then send the link to a teammate.
-5. On a computer, choose **Download** beside **More file actions** (`…`) to
-   save a copy.
-6. On a phone, choose **Share or save** (or **Download** when your browser
-   cannot share); while reviewing a result, that action moves inside **More
-   file actions** (`…`).
+
+To save a copy instead, choose **Download** beside **More file actions** (`…`);
+on a phone, choose **Share or save**.
 
 ## What you see now
 
