@@ -27,9 +27,9 @@ use lorebay_core::{
 
 use lorebay_core::{
     FeedLine, Goal, GoalHealthValue, GoalState, GoalVerdict, LinkAddress, NewAgentFileLink,
-    NewFinding, NewGoal, NewPlanItem, NewPlanRevision, NewRound, NewRoundFinding, PursuitTarget,
-    TaskTarget, add_finding, add_round, claim_task, get_goal, link_agent_file, pursue_goal,
-    release_goal, revise_plan, set_goal,
+    NewFinding, NewGoal, NewGoalUpdate, NewPlanItem, NewPlanRevision, NewRound, NewRoundFinding,
+    PursuitTarget, TaskTarget, add_finding, add_goal_update, add_round, claim_task, get_goal,
+    link_agent_file, pursue_goal, release_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -4698,6 +4698,21 @@ async fn seed_feed_mutes(f: &Fixture) -> SeededFeedMutes {
         finish_mute_task(f, space_slug, agent, name, goal_key).await;
     }
     let quiet_task = finish_mute_task(f, "quiet", &muted_agent, "Quiet muted task", None).await;
+    f.state
+        .run_write(async |w| pursue_goal(w, &muted_agent, feed_goal_at(&active_goal.key)).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Muted agent update headline".into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    f.state
+        .run_write(async |w| {
+            add_goal_update(w, &muted_agent, feed_goal_at(&active_goal.key), update).await
+        })
+        .await
+        .unwrap();
     ask_mute_waiting_question(f, &muted_agent).await;
     index_goal_events(f, "request.created", 1).await;
     let unmuted_cards = read_feed(f, &f.state, FeedFilters::default()).await;
@@ -4779,16 +4794,7 @@ async fn assert_feed_mute_filtering(f: &Fixture, state: &LibraryState, s: &Seede
     .await;
     assert!(goal_filtered.items.is_empty());
 
-    let included = read_feed(
-        f,
-        state,
-        FeedFilters {
-            include_muted: true,
-            ..FeedFilters::default()
-        },
-    )
-    .await;
-    assert_eq!(included.items.len(), s.unmuted_cards.items.len());
+    assert_include_muted_and_goal_state(f, state, s, &filtered).await;
 
     let as_agent = list_feed(
         state,
@@ -4806,6 +4812,60 @@ async fn assert_feed_mute_filtering(f: &Fixture, state: &LibraryState, s: &Seede
         .collect();
     assert!(agent_titles.contains(&"Task by muted agent"));
     assert!(agent_titles.contains(&"Muted Goal Title"));
+}
+
+async fn assert_include_muted_and_goal_state(
+    f: &Fixture,
+    state: &LibraryState,
+    s: &SeededFeedMutes,
+    filtered: &lorebay_core::FeedPage,
+) {
+    let included = read_feed(
+        f,
+        state,
+        FeedFilters {
+            include_muted: true,
+            ..FeedFilters::default()
+        },
+    )
+    .await;
+    assert_eq!(included.items.len(), s.unmuted_cards.items.len());
+    assert_active_goal_mute_state(filtered, &included);
+}
+
+fn assert_active_goal_mute_state(
+    filtered: &lorebay_core::FeedPage,
+    included: &lorebay_core::FeedPage,
+) {
+    let active_goal_card = filtered
+        .items
+        .iter()
+        .find(|c| c.record.title == "Active Goal Title")
+        .unwrap();
+    assert_eq!(
+        active_goal_card
+            .record
+            .goal
+            .as_ref()
+            .and_then(|goal| goal.health),
+        Some(GoalHealthValue::OnTrack)
+    );
+    assert!(
+        active_goal_card
+            .record
+            .state
+            .as_deref()
+            .is_none_or(|state| !state.contains("Muted agent update headline")
+                && !state.contains("muted-agent"))
+    );
+    assert!(
+        included
+            .items
+            .iter()
+            .find(|c| c.record.title == "Active Goal Title")
+            .and_then(|c| c.record.state.as_deref())
+            .is_some_and(|state| state.contains("Muted agent update headline"))
+    );
 }
 
 async fn assert_seen_reads_with_mutes(
