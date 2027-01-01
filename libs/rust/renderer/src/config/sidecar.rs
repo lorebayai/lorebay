@@ -3,6 +3,7 @@ use std::ops::{RangeFrom, RangeInclusive};
 use std::time::Duration;
 
 use lorebay_config::{DurationText, Group, SizeText, format_size};
+use lorebay_telemetry::Config as TelemetryConfig;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
@@ -22,6 +23,8 @@ pub struct SidecarConfig {
     pub limits: LimitsConfig,
     #[builder(default = OutputConfig::default())]
     pub output: OutputConfig,
+    #[builder(default = TelemetryConfig::default())]
+    pub telemetry: TelemetryConfig,
 }
 
 /// The sidecar's `sandbox` section, as written.
@@ -118,6 +121,7 @@ impl SidecarConfig {
     /// Checks every number and the sandbox's runtime through `group`; the settings hold only once `Checks::finish`
     /// succeeds.
     pub fn check(&self, group: &mut Group<'_>) -> SidecarSettings {
+        self.telemetry.check(&mut group.group("telemetry"));
         SidecarSettings::builder()
             .listen_address(self.listen_address)
             .sandbox(self.sandbox.check(&mut group.group("sandbox")))

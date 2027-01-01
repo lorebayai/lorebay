@@ -214,17 +214,25 @@ fn install_panic_hook() {
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
-const HTTP_DURATION_INSTRUMENTS: &[&str] =
-    &["http.server.request.duration", "lorebay.web_proxy.duration"];
-// OpenTelemetry HTTP semantic conventions define duration buckets in seconds.
+const HTTP_DURATION_INSTRUMENTS: &[&str] = &[
+    "http.server.request.duration",
+    "lorebay.web_proxy.duration",
+    "lorebay.storage.operation.duration",
+    "lorebay.files.scan.duration",
+];
+// OpenTelemetry HTTP semantic conventions define short-operation duration buckets in seconds.
 const HTTP_DURATION_BUCKETS: &[f64] = &[
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
 ];
 const LONG_RUNNING_DURATION_INSTRUMENTS: &[&str] = &[
     "lorebay.mcp.tool.duration",
     "lorebay.live.outbox.drain.duration",
+    "lorebay.storage.orphan_scan.duration",
+    "lorebay.exports.build.duration",
+    "lorebay.previews.attempt.duration",
+    "lorebay.renderer.duration",
 ];
-// Long-running operation buckets in seconds follow the MCP and outbox latency profile.
+// Long-running operation buckets in seconds cover background jobs, workflows and renders.
 const LONG_RUNNING_DURATION_BUCKETS: &[f64] = &[
     0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0,
 ];
