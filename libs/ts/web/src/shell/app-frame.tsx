@@ -1829,14 +1829,14 @@ export function AppFrame({
             </Button>
           )
         }
+        // CSS hides the phone logo on desktop before the shell measures its width.
         phoneIdentity={({ compact }) =>
-          compact &&
-          (!agentNoticeShell &&
+          !agentNoticeShell &&
           inSpace &&
           selectedScope &&
           (restrictedTo == null || canSwitchSpaces)
-            ? scopeSwitcher(selectedScope, true)
-            : namespaceIdentity(true))
+            ? compact && scopeSwitcher(selectedScope, true)
+            : (compact || namespace.logo) && namespaceIdentity(true)
         }
         phoneSections={
           !agentNoticeShell &&
