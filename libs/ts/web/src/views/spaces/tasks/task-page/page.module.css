@@ -168,6 +168,13 @@
   gap: var(--space-xs);
 }
 
+.versionControls[data-phone] > button {
+  --button-label-wrap: anywhere;
+
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
 .detailsBody {
   --fact-list-padding-inline: 0px;
   --fact-list-row-padding-inline: 0px;
