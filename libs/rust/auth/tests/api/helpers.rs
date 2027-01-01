@@ -1989,6 +1989,43 @@ pub(super) async fn auth_json(
     .await
 }
 
+pub(super) async fn preview_person_removal(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+) -> Result<String> {
+    let preview = auth_request(
+        state,
+        Method::DELETE,
+        path,
+        json!({"confirm": false}),
+        Some(bearer),
+    )
+    .await?;
+    Ok(
+        response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
+            .as_str()
+            .context("missing confirmation")?
+            .to_owned(),
+    )
+}
+
+pub(super) async fn remove_person_confirmed(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+) -> Result<Value> {
+    let confirmation = preview_person_removal(state, path, bearer).await?;
+    auth_json(
+        state,
+        (Method::DELETE, path),
+        json!({"confirm": true, "confirmation": confirmation}),
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await
+}
+
 pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
     let status = response.status();
     let body: Value =

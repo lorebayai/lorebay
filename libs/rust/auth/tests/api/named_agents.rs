@@ -45,9 +45,9 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, TestDatabase, agent_sign_in, aligned_now,
     assert_agent_ended_detail, auth_json, auth_request, auth_request_with_headers,
     authorize_registered_client, change_space_member_role, cli_sign_in, create_browser_session,
-    join_agent_setup, messages, past_org_id, register_and_authorize, register_and_authorize_with,
-    resolve_agent, response_json, token, token_sid, until, verbatim, wait_for_events,
-    with_database,
+    join_agent_setup, messages, past_org_id, preview_person_removal, register_and_authorize,
+    register_and_authorize_with, remove_person_confirmed, resolve_agent, response_json, token,
+    token_sid, until, verbatim, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, register_named_client, run_cleanup, token_caller};
 
@@ -1412,15 +1412,10 @@ async fn agent_writes_refuse_removed_sponsor() -> Result<()> {
 async fn remove_org_sponsor(auth: &AuthState, actor: &str, sponsor: &str) -> Result<()> {
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
-    auth_json(
+    remove_person_confirmed(
         &accounts,
-        (
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", sponsor),
-        ),
-        json!({"confirm":true}),
-        Some(actor),
-        StatusCode::OK,
+        &format!("/namespaces/org-a/people/{}", sponsor),
+        actor,
     )
     .await?;
     Ok(())
@@ -1680,11 +1675,18 @@ async fn ended_sign_in_says_a_sponsor_added_back_to_the_org_is_back() -> Result<
         let admin = token_caller(&auth, token(&alice)?, "org-a").await?;
         seed_org_admin(&harness, &admin.person_id).await?;
         let session = create_browser_session(&auth, "alice").await?;
+        let session_token = token(&session)?;
+        let confirmation = preview_person_removal(
+            &auth,
+            &format!("/namespaces/org-a/people/{eve}"),
+            session_token,
+        )
+        .await?;
         let removed = auth_request_with_headers(
             &auth,
             (Method::DELETE, &format!("/namespaces/org-a/people/{eve}")),
-            json!({"confirm": true}),
-            Some(token(&session)?),
+            json!({"confirm": true, "confirmation": confirmation}),
+            Some(session_token),
             &[("idempotency-key", &Uuid::now_v7().to_string())],
         )
         .await?;

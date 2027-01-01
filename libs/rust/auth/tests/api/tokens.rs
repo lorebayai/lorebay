@@ -61,7 +61,8 @@ use super::helpers::{
     assert_cli_ended_http, assert_personal_access, auth_json, auth_request,
     auth_request_with_headers, before_next_hour, cli_sign_in, create_browser_session,
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
-    person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
+    person_id_in, read_sign_in_request, register_and_authorize, remove_person_confirmed,
+    resolve_agent, response_json,
     settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
     wait_for_database_lock_waiters, with_database,
 };
@@ -2564,19 +2565,13 @@ async fn apply_invitation_admin_change(
         )
         .await;
     }
-    response_json(
-        auth_request(
-            auth,
-            Method::DELETE,
-            &format!(
-                "/namespaces/{}/people/{}",
-                invitation.namespace, invitation.caller.person_id
-            ),
-            json!({"confirm":true}),
-            Some(browser),
-        )
-        .await?,
-        StatusCode::OK,
+    remove_person_confirmed(
+        auth,
+        &format!(
+            "/namespaces/{}/people/{}",
+            invitation.namespace, invitation.caller.person_id
+        ),
+        browser,
     )
     .await?;
     Ok(())
@@ -2811,16 +2806,10 @@ async fn assert_org_restore(
     join: &OrgPersonJoin,
     added: &Person,
 ) -> Result<()> {
-    response_json(
-        auth_request(
-            auth,
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{}", added.id),
-            json!({"confirm":true}),
-            Some(browser),
-        )
-        .await?,
-        StatusCode::OK,
+    remove_person_confirmed(
+        auth,
+        &format!("/namespaces/org-a/people/{}", added.id),
+        browser,
     )
     .await?;
     harness.take_records();
@@ -4500,14 +4489,7 @@ async fn assert_deleted_and_removed_person(
     let dana_lookup = person_lookup(org, dana, token_sid(&dana_cli)?, Some(ActorChannel::Cli));
     let alice_web = create_browser_session(auth, "alice").await?;
     let path = format!("/namespaces/org-a/people/{dana}");
-    auth_json(
-        auth,
-        (Method::DELETE, &path),
-        json!({"confirm": true}),
-        Some(token(&alice_web)?),
-        StatusCode::OK,
-    )
-    .await?;
+    remove_person_confirmed(auth, &path, token(&alice_web)?).await?;
     let (u, _, l) = probe_lookup(auth, resolver, dana_lookup).await?;
     assert!(u.is_none() && l.is_none());
     Ok(())

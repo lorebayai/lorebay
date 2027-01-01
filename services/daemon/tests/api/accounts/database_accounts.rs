@@ -72,8 +72,14 @@ async fn assert_database_account_removal_preview() {
         preview["preview"].as_array().unwrap().last().unwrap(),
         "alice's account alice stops: its password and any setup link stop working."
     );
+    let confirmation = preview["confirmation"].as_str().unwrap();
     let removed = server
-        .json(Method::DELETE, &path, json!({"confirm":true}), bearer)
+        .json(
+            Method::DELETE,
+            &path,
+            json!({"confirm": true, "confirmation": confirmation}),
+            bearer,
+        )
         .await;
     assert_eq!(removed.status(), StatusCode::OK);
     assert_eq!(
@@ -283,15 +289,8 @@ async fn direct_add_restores_stored_name_after_limit_is_lowered() {
     assert_eq!(added.status(), StatusCode::CREATED);
     let added: Value = added.json().await.unwrap();
     let id = added["person"]["id"].as_str().unwrap();
-    let removed = request(
-        &server,
-        &alice,
-        Method::DELETE,
-        &format!("{people}/{id}"),
-        json!({"confirm": true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    crate::helpers::confirmed_empty_write(&server, &alice, Method::DELETE, &format!("{people}/{id}"))
+        .await;
     let directory = server.stop().await;
     let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
         config["texts"]["advanced"]["name"] = json!(40);

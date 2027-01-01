@@ -25,7 +25,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     TestDatabase, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
-    create_browser_session, response_json, token, with_database,
+    create_browser_session, remove_person_confirmed, response_json, token, with_database,
 };
 use super::driver::IdentityDriver;
 use super::password_change::patch_by_code;
@@ -510,16 +510,10 @@ async fn add_person_restores_former_member_under_same_id() -> Result<()> {
         let bob_person_id = add_to_acme_via_hosted(&orgs, OrgRole::Admin, "bob").await?;
         let session = create_browser_session(orgs.state(), "alice").await?;
         let bearer = token(&session)?;
-        response_json(
-            auth_request(
-                orgs.state(),
-                Method::DELETE,
-                &format!("/namespaces/acme/people/{bob_person_id}"),
-                json!({"confirm": true}),
-                Some(bearer),
-            )
-            .await?,
-            StatusCode::OK,
+        remove_person_confirmed(
+            orgs.state(),
+            &format!("/namespaces/acme/people/{bob_person_id}"),
+            bearer,
         )
         .await?;
         change_profile(

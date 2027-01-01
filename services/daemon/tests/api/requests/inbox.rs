@@ -15,9 +15,9 @@ use uuid::Uuid;
 use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::helpers::server::{TestIssuer, link_org};
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, call,
-    create_password_session_for, create_password_session_ok, create_space, exchange_client_with,
-    login, request, two_people,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
+    call, create_password_session_for, create_password_session_ok, create_space,
+    exchange_client_with, login, request, two_people,
 };
 
 const DELIVERY_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -361,10 +361,25 @@ async fn goal_passed_on_after_org_departure_notifies_space_owner() -> Result<()>
         .await?
         .error_for_status()?;
     let leave = format!("/v1/namespaces/team/people/{ren_id}");
+    let preview = server
+        .internal(Method::DELETE, &leave, "127.0.0.1")
+        .bearer_auth(ren_token)
+        .json(&json!({"confirm": false}))
+        .send()
+        .await?;
+    let confirmation = assert_problem(
+        preview,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await["confirmation"]
+        .as_str()
+        .context("leave confirmation")?
+        .to_owned();
     server
         .internal(Method::DELETE, &leave, "127.0.0.1")
         .bearer_auth(ren_token)
-        .json(&json!({"confirm": true}))
+        .json(&json!({"confirm": true, "confirmation": confirmation}))
         .send()
         .await?
         .error_for_status()?;

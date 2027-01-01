@@ -33,7 +33,8 @@ use uuid::Uuid;
 use super::account_deletion::{PeopleEntitlements, org_person_identity, seed_org_goal};
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request, auth_request_with_headers,
-    create_browser_session, person_id_in, response_json, token, wait_for_events, with_database,
+    create_browser_session, person_id_in, preview_person_removal, response_json, token,
+    wait_for_events, with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 use super::tokens::token_caller;
@@ -120,23 +121,6 @@ async fn org_person_removal_refuses_ownerless_goal() -> Result<()> {
         Ok(())
     })
     .await
-}
-
-async fn preview_person_removal(state: &AuthState, path: &str, bearer: &str) -> Result<String> {
-    let preview = auth_request(
-        state,
-        Method::DELETE,
-        path,
-        json!({"confirm": false}),
-        Some(bearer),
-    )
-    .await?;
-    Ok(
-        response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
-            .as_str()
-            .context("missing confirmation")?
-            .to_owned(),
-    )
 }
 
 async fn delete_person_keyed(
