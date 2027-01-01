@@ -629,6 +629,13 @@ export const ClosedNoAccessPhone: Story = {
       '[data-slot="request-pane-footer"]',
     );
     await expect(dock).toHaveStyle({ borderBlockStartWidth: "1px" });
+    const navigation = canvas.getByRole("navigation", {
+      name: "Phone navigation",
+    });
+    await expect(dock?.getBoundingClientRect().bottom).toBeCloseTo(
+      navigation.getBoundingClientRect().top,
+      0,
+    );
   },
 };
 

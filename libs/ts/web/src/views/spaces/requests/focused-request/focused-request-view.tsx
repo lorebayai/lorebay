@@ -371,7 +371,7 @@ export function FocusedRequestView({
       data-phone={phone || undefined}
       data-closed={closedQuestion ? "" : undefined}
       data-phone-bleed={closedQuestion ? "" : undefined}
-      data-phone-content-scroll=""
+      data-phone-content-scroll={closedQuestion ? undefined : ""}
     >
       {closedQuestion && (
         <header className={css.closedPhoneHeader} data-phone-header="">
