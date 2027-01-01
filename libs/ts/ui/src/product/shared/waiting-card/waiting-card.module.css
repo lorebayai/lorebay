@@ -188,17 +188,15 @@
 @media (prefers-reduced-motion: no-preference) {
   :global(:root:not([data-motion="reduce"])) .body[data-request-arrived],
   :global(:root:not([data-motion="reduce"])) .actions[data-request-arrived] {
-    animation: request-arrive var(--duration-fast) var(--easing-out);
+    animation: request-arrive var(--question-sheet-fade-size) var(--easing-out);
   }
 }
 
 @keyframes request-arrive {
   from {
-    opacity: 0.55;
-    transform: translateY(var(--space-3xs));
+    opacity: 0;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }

@@ -282,8 +282,10 @@ impl<'de> SeqAccess<'de> for SingleElementSeq<'_> {
 
 #[test]
 fn configuration_page_lists_every_setting_with_code_defaults() {
-    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/configuration.md");
-    let markdown = fs::read_to_string(&page).expect("read docs/configuration.md");
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/reference/server-owners/configuration.md");
+    let markdown =
+        fs::read_to_string(&page).expect("read docs/reference/server-owners/configuration.md");
     let tables = parse_page_tables(&markdown);
 
     let server_keys = collect_keys::<ServerConfig>(true);

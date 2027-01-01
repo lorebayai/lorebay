@@ -5,10 +5,10 @@ use anyhow::{Context, Result};
 use axum::http::StatusCode;
 use lorebay_core::{
     AgentAdmissionInput, AgentIdentity, Caller, FILE_REPORTED, FileAt, LinkAddress, LinkText,
-    LogHandler, NewAgentFileLink, OrgRole, Position, RemovalConfirmation, SpaceRole, TaskTarget,
-    TaskTitle, TenantKind, Write, add_space_member, admit_named_agent, agent_join_code,
-    create_task, link_agent_file, people_in_tenant, read_events, remove_space_member,
-    report_file_link, resolve_space,
+    LogHandler, NewAgentFileLink, OrgRole, Position, RemovalConfirmation, SpaceMemberError,
+    SpaceRole, TaskTarget, TaskTitle, TenantKind, Write, add_space_member, admit_named_agent,
+    agent_join_code, create_task, link_agent_file, people_in_tenant, read_events,
+    remove_space_member, report_file_link, resolve_space,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::core_types;
@@ -141,12 +141,23 @@ async fn file_reported_creates_sponsor_inbox_update_and_hides_when_removed() -> 
             item["text"].as_str().unwrap().contains("can't open"),
             "{item}"
         );
+        let Err(SpaceMemberError::ConfirmPreview(preview)) = remove_space_member(
+            &db.library,
+            &bob,
+            "alice",
+            "alice",
+            RemovalConfirmation::Preview,
+        )
+        .await
+        else {
+            anyhow::bail!("expected removal preview");
+        };
         remove_space_member(
             &db.library,
             &bob,
             "alice",
             "alice",
-            RemovalConfirmation::Confirmed,
+            RemovalConfirmation::Confirmed(preview.confirmation),
         )
         .await?;
         let (_, after) = harness

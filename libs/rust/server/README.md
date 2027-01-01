@@ -23,7 +23,7 @@ under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file m
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
 `account export|close`, `email test --to <address>`, `message send`,
 `record erase`, `org owner|delete` or `act finish|cancel|list`
-([operator commands](../../../docs/operator.md)) unless
+([operator commands](../../../docs/server/internals/account-commands.md)) unless
 `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 `sign_in.advanced.operator_wait` sets the wait for every waiting operator act.
 `.openapi(document)` registers full logical Host paths under its route prefixes;
@@ -58,7 +58,7 @@ moon run root:entities-check-server
 ## Configuration
 
 Every server key, default and range is listed in
-[Configuration reference](../../../docs/configuration.md).
+[Configuration reference](../../../docs/reference/server-owners/configuration.md).
 
 Public answers 404 to `…/preview[/text|/listing]` and
 `…/preview-grants[/renewals]`; Public `/previews/…` carries no `exit_code`.

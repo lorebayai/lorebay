@@ -4,6 +4,7 @@ import {
   cliItems,
   cliRecord,
   cliRefusal,
+  confirmCli,
   createEntry,
   joinSpace,
   needsWithRefusals,
@@ -87,15 +88,13 @@ test("core/spaces/spaces: Refuse writes for a viewer and reads after removal", a
   });
 
   await test.step("the same read is refused after the owner removes the viewer", async () => {
-    cliRecord(
-      await owner.cli.run(
-        "member",
-        "remove",
-        person.username,
-        "--yes",
-        "--space",
-        space.slug,
-      ),
+    await confirmCli(
+      owner,
+      "member",
+      "remove",
+      person.username,
+      "--space",
+      space.slug,
     );
     cliRefusal(await read());
   });
@@ -177,12 +176,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.open(org.slug, space.slug);
     await members.openMember(targetMember.id, targetMember.name);
     await members.chooseRole(targetMember.name, "Viewer");
-    await members.expectViewerDialog(targetMember.name, "Planner", [
-      "1 goal it worked on",
-      "Free for others",
-      `${goal.key} ${goal.title}`,
-      ownerMember.name,
-    ]);
+    await members.expectViewerDialog(targetMember.name, "Planner", goal.title);
     await owner.page
       .getByRole("alertdialog")
       .getByRole("button", {
@@ -205,12 +199,7 @@ test("web/spaces/spaces: Confirm making a person a Viewer with released and pass
     await members.expectViewerDialog(
       targetMember.name,
       "Planner",
-      [
-        "1 goal it worked on",
-        "Free for others",
-        `${goal.key} ${goal.title}`,
-        ownerMember.name,
-      ],
+      goal.title,
       true,
     );
     await members.confirmViewer(targetMember.name);

@@ -334,14 +334,16 @@
 
 /* A card as tall as the window would end below it; short of room, it scrolls with the page. */
 .pane > section {
-  block-size: max(
+  --pane-height: max(
     min(20rem, 100dvh - 2 * var(--pane-offset)),
     100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
   );
-  max-block-size: max(
-    min(20rem, 100dvh - 2 * var(--pane-offset)),
-    100dvh - var(--pane-start, var(--pane-offset)) - var(--pane-offset)
-  );
+
+  max-block-size: var(--pane-height);
+}
+
+.pane > section:not([data-request-resolved]) {
+  block-size: var(--pane-height);
 }
 
 .index,

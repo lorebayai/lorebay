@@ -7,7 +7,6 @@ import type {
 
 export type MemberRemovalImpact = Omit<RoleChangeImpact, "agents"> & {
   agents: readonly (RoleChangeImpact["agents"][number] & { stops: string })[];
-  possessive?: string;
 };
 
 export type Member = {

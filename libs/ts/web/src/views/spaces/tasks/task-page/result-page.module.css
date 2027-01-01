@@ -758,9 +758,14 @@
 }
 .returnedGuidance {
   display: grid;
-  justify-items: start;
+  justify-items: stretch;
   gap: var(--space-xs);
   font: var(--type-body-md);
+}
+
+.returnedGuidance:not([data-phone]) {
+  inline-size: 100%;
+  max-inline-size: var(--page-column-task-width);
 }
 
 .returnedGuidance > h2,
@@ -771,8 +776,4 @@
 
 .returnedGuidance > h2 {
   font-weight: 600;
-}
-
-.returnedGuidance[data-phone] {
-  justify-items: center;
 }

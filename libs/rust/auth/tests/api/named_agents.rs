@@ -5,7 +5,6 @@ use lorebay_auth::{
     AgentCaller, AuthState, JoinOrgInput, JoinSpaceInput, NamedAgentError, VerifiedCaller,
     delete_account,
 };
-use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
 use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, PageSizes, TargetNamespace};
 use lorebay_storage::Settings as StorageSettings;
@@ -1589,12 +1588,11 @@ async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()
         let browser = create_browser_session(&auth, "eve").await?;
         let (_, request) =
             pending_hand_off(&auth, &browser, &tool, &prompt, "Another agent").await?;
-        lorebay_core::remove_space_member(
+        super::helpers::remove_space_member_confirmed(
             &auth.library,
             &owner,
             &prompt.space.id,
             "eve",
-            RemovalConfirmation::Confirmed,
         )
         .await?;
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1641,8 +1639,7 @@ async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()
         let prompt = team_prompt(&auth, &alice).await?;
         let space = &prompt.space.id;
         join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
-        let (recipients, confirmed) = (Default::default(), RemovalConfirmation::Confirmed);
-        lorebay_core::leave_space(&auth.library, &sponsor, space, &recipients, confirmed).await?;
+        super::helpers::leave_space_confirmed(&auth.library, &sponsor, space).await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         let changes = SpaceChanges::new(Some("Planning".into()), None, None, Some(true), None)?;
         auth.library
@@ -1662,7 +1659,7 @@ async fn departure_notice_follows_a_sponsor_who_can_or_did_return() -> Result<()
         let reads = start(&auth, token(&tool)?, "").await?;
         let reads = reads["notice"].as_str().context("departure notice")?;
         assert!(reads.contains("as a Viewer"), "{reads}");
-        lorebay_core::archive_space(&auth.library, &owner, space, true).await?;
+        super::helpers::archive_space_confirmed(&auth.library, &owner, space).await?;
         let shut = start(&auth, token(&tool)?, "").await?;
         let shut = shut["notice"].as_str().context("departure notice")?;
         assert!(shut.starts_with("eve is back in Team."), "{shut}");
@@ -3635,7 +3632,7 @@ async fn delete_space_purges_hand_off_and_delivery() -> Result<()> {
             assert!(count_tenant_table_rows(&db.database, table, org).await? > 0);
         }
 
-        lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
+        super::helpers::archive_space_confirmed(&auth.library, &owner, "team").await?;
         lorebay_core::delete_space(&auth.library, &owner, "team", true, Some("Team")).await?;
         purge_deleted_spaces(&harness, db).await?;
         for table in ["hand_off", "space_agent_delivery", "space"] {
@@ -4052,7 +4049,7 @@ async fn session_start_names_archived_space() -> Result<()> {
         let prompt = team_prompt(&auth, &person).await?;
         let tool = connection(&auth, token(&person)?, "Workbench").await?;
         let agent = join_agent_id(&auth, &prompt, &tool, "Alpha").await?;
-        lorebay_core::archive_space(&auth.library, &owner, &prompt.space.id, true).await?;
+        super::helpers::archive_space_confirmed(&auth.library, &owner, &prompt.space.id).await?;
 
         let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
         let start =
@@ -4097,7 +4094,7 @@ async fn session_start_hides_a_private_rename_when_a_pending_return_is_archived(
             .await?;
         let target = (team.id.as_str(), prompt.join_code.as_str());
         join(&auth, bearer, target, "Alpha", StatusCode::ACCEPTED).await?;
-        lorebay_core::archive_space(&auth.library, &owner, &team.id, true).await?;
+        super::helpers::archive_space_confirmed(&auth.library, &owner, &team.id).await?;
 
         let bare = start_query(&auth, bearer, "", StatusCode::OK).await?;
         assert_eq!(
@@ -4163,8 +4160,7 @@ async fn session_start_after_space_restore_gives_no_notice_when_sponsor_was_remo
         let role = SpaceRole::Contributor;
         lorebay_core::add_space_member(&auth.library, &owner, "team", "bob", role).await?;
         let (agent, tool) = join_then_restore_team(&auth, &owner, token(&bob)?).await?;
-        let confirmed = RemovalConfirmation::Confirmed;
-        lorebay_core::remove_space_member(&auth.library, &owner, "team", "bob", confirmed).await?;
+        super::helpers::remove_space_member_confirmed(&auth.library, &owner, "team", "bob").await?;
 
         let caller = token_caller(&auth, token(&tool)?, "org-a").await?;
         let start =
@@ -4214,7 +4210,7 @@ async fn join_then_restore_team(
     let prompt = get_space_join_prompt(&auth.library, owner, "team").await?;
     let tool = connection(auth, sponsor, "Team tool").await?;
     let agent = join_agent_id(auth, &prompt, &tool, "Alpha").await?;
-    lorebay_core::archive_space(&auth.library, owner, "team", true).await?;
+    super::helpers::archive_space_confirmed(&auth.library, owner, "team").await?;
     lorebay_core::restore_space(&auth.library, owner, "team").await?;
     Ok((agent, tool))
 }

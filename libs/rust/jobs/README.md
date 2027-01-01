@@ -35,7 +35,7 @@ check this crate's entities. The Postgres scenarios use Docker.
 
 ## Configuration
 
-See [Database and processes](../../../docs/configuration.md#database-and-processes)
+See [Database and processes](../../../docs/reference/server-owners/configuration.md#database-and-processes)
 for `jobs.leases`.
 
 Hosts construct `InProcessLeases::default()` for the in-process adapter and

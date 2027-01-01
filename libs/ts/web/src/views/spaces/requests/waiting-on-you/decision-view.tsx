@@ -153,6 +153,7 @@ export function DecisionEvidence({
   sheet,
   skipPayment,
   hideResultName,
+  settled,
 }: {
   request: Request;
   navigation: RouteNavigation;
@@ -162,6 +163,7 @@ export function DecisionEvidence({
   skipPayment?: boolean;
   /** True when the request heading already prints the result's name. */
   hideResultName?: boolean;
+  settled?: boolean;
 }) {
   const t = useTranslations();
   const { number } = useFormats();
@@ -327,21 +329,25 @@ export function DecisionEvidence({
       (request.submittedVersion === undefined
         ? href.replace(/#.*$/u, "") + "#result"
         : requestHref({ ...request, target: { ...target, href } }));
-    const hasVisibleBody = Boolean(
-      !hideResultName ||
-      result.preview ||
-      result.checks ||
-      result.fact ||
-      resultHref,
-    );
-    if (!hasVisibleBody) return sheet?.why;
-    return banded(
+    const hasEvidence = Boolean(result.preview || result.checks || result.fact);
+    if (hideResultName && !hasEvidence && !resultHref) return sheet?.why;
+    const linkOnly = settled && hideResultName && !hasEvidence;
+    const card = (
       <ResultCard
         {...result}
         hideName={hideResultName}
         href={resultHref}
         onNavigate={navigation.onNavigate}
-      />,
+        linkOnly={linkOnly}
+      />
+    );
+    return linkOnly ? (
+      <>
+        {card}
+        {sheet?.why}
+      </>
+    ) : (
+      banded(card)
     );
   }
   return sheet?.why;

@@ -7,7 +7,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { ArrowLeft } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { useCallback, type ReactNode, type Ref } from "react";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
 import {
@@ -19,7 +19,12 @@ import {
 } from "../../../primitives/dialog";
 import { Link } from "../../../primitives/link";
 import { LtrValue } from "../../../primitives/ltr-value";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../../primitives/scroll-area";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./request-pane.module.css";
 
@@ -39,10 +44,15 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   flow?: boolean;
   /** Renders question card body and answers in one undivided 520px column. */
   unified?: boolean;
-  /** Marks non-question approval and goal cards for the wider 640px column and scroll fade. */
+  /** Marks non-question approval and goal cards for the wider 640px column. */
   wideCard?: boolean;
   compact?: boolean;
 };
+
+function setRef<T>(ref: Ref<T> | undefined, node: T | null) {
+  if (typeof ref === "function") return ref(node);
+  if (ref) ref.current = node;
+}
 
 export function RequestPane({
   children,
@@ -63,6 +73,19 @@ export function RequestPane({
   ...props
 }: RequestPaneProps) {
   const t = useTranslations();
+  const fadeRef = useBlockScrollFade(!compact);
+  const attachBody = useCallback(
+    (element: HTMLDivElement | null) => {
+      fadeRef(element);
+      const cleanup = setRef(scrollBodyRef, element);
+      return () => {
+        fadeRef(null);
+        if (typeof cleanup === "function") cleanup();
+        else setRef(scrollBodyRef, null);
+      };
+    },
+    [fadeRef, scrollBodyRef],
+  );
   const foot = outcome ?? footer;
   return renderElement(
     "section",
@@ -79,7 +102,10 @@ export function RequestPane({
         children: (
           <>
             {topBar && <div className={styles.topBar}>{topBar}</div>}
-            <div ref={scrollBodyRef} className={styles.paneBody}>
+            <div
+              ref={attachBody}
+              className={cx(styles.paneBody, !compact && scrollFadeClass)}
+            >
               {pinnedHeader && (
                 <div
                   className={styles.pinnedHeader}

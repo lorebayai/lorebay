@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -8,10 +9,9 @@ use lorebay_core::{
     CallerPolicy, CreatedTask, KnowledgeEntry, KnowledgeWriteOutcome, LibraryState, LinkAddress,
     NewAgentFileLink, NewKnowledgeEntry, Pin, PinCallIds, PinError, PinTargetKind, Refusal,
     RefusalKind, SpaceHoldScope, SpaceRole, WriteCall, WriteOperation, Written, add_pin,
-    add_space_member, archive_space, change_space_hold, create_knowledge_entry,
-    file_purge_functions, link_agent_file, list_pins, move_pin, pin_purge_functions,
-    prepare_pin_add, prepare_pin_record, read_space, remove_pin, replay_pin, replay_pin_remove,
-    resolve_space, write_once,
+    add_space_member, change_space_hold, create_knowledge_entry, file_purge_functions,
+    link_agent_file, list_pins, move_pin, pin_purge_functions, prepare_pin_add, prepare_pin_record,
+    read_space, remove_pin, replay_pin, replay_pin_remove, resolve_space, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -875,7 +875,9 @@ async fn assert_pin_space_state(fixture: &Fixture) {
     assert_held_pin_writes(fixture, &pins, &entry.key).await;
     assert_keyed_remove(state, owner, &other.key).await;
 
-    archive_space(state, owner, SPACE, true).await.unwrap();
+    helpers::archive_space_confirmed(state, owner, SPACE)
+        .await
+        .unwrap();
     assert!(
         matches!(keyed_add(state, &call, &entry.key, add).await.unwrap(), Written::Repeated(outcome) if outcome.status == 201)
     );

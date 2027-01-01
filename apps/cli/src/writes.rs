@@ -285,6 +285,25 @@ impl WriteKey {
         })
     }
 
+    /// Replaces the saved confirmation value after a `request.preview_changed` retry.
+    pub async fn update_target_confirmation(
+        &self,
+        store: &Store,
+        confirmation: String,
+    ) -> Result<()> {
+        let _lock = store.lock().await?;
+        store.with_state(self.sign_in, StateAccess::Update, |state| {
+            let state = state.ok_or_else(|| missing_write_entry(store))?;
+            let pending = Self::pending(state, self.key)?;
+            let target = pending
+                .write_target
+                .as_mut()
+                .ok_or_else(another_command_finished)?;
+            target.confirmation = Some(confirmation);
+            Ok((true, ()))
+        })
+    }
+
     fn users_path(&self, store: &Store) -> PathBuf {
         store.folder().join(format!("write-{}.lock", self.key))
     }

@@ -15,10 +15,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceGoalHealth, SpaceInputError,
-    SpaceMemberPreview, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword,
-    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
-    list_spaces_filtered, read_space, resolve_reach_space,
+    OpenSpace, RemovalConfirmation, Space, SpaceAdders, SpaceChanges, SpaceGoalHealth,
+    SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility,
+    TaskKeyword, change_space, create_space_as_owner_in, get_space_with_reach,
+    join_space_as_owner_in, list_spaces_filtered, read_space, resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -1250,6 +1250,15 @@ pub(crate) struct ArchiveSpaceRequest {
     #[serde(default)]
     #[builder(default = false)]
     confirm: bool,
+    /// The `confirmation` value returned by the archive preview.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    confirmation: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1309,6 +1318,9 @@ pub(crate) struct ArchiveConfirmProblem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     preview: Option<Vec<ArchivePreviewItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    confirmation: Option<String>,
 }
 
 async fn ask_space_change(
@@ -1343,7 +1355,7 @@ async fn ask_space_change(
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = ControlWaitingResponse),
         (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument),
+        (status = 409, description = "request.preview_changed; space.archived: an agent's ask for an archived space", body = ProblemDocument),
         (status = 422, description = "validation.failed, with the preview when confirm is false; idempotency.key_reused; idempotency.key_expired", body = ArchiveConfirmProblem, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
@@ -1416,7 +1428,9 @@ async fn write_space_state(
     let result = write_once(state, call, async |write| {
         let result = match request {
             Some(request) => {
-                lorebay_core::archive_space_in(write, caller, &space, request.confirm).await?
+                let confirmation =
+                    RemovalConfirmation::from_wire(Some(request.confirm), request.confirmation);
+                lorebay_core::archive_space_in(write, caller, &space, confirmation).await?
             }
             None => lorebay_core::restore_space_in(write, caller, &space).await?,
         };

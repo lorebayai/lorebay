@@ -40,7 +40,7 @@ directory while Lorebay is stopped. Keep `lorebay.sqlite3` and any accompanying
 
 ### Restore a database
 
-Follow [the restore guide](restore.md) before starting from a backup.
+Follow [the restore guide](../docs/server/keep-running/back-up-and-restore.md#restore-a-database) before starting from a backup.
 
 ### Maintenance
 

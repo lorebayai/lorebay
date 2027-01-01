@@ -57,3 +57,10 @@ export const LongContent: Story = {
     </Field>
   ),
 };
+
+export const AnswerPhone: Story = {
+  ...Default,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  args: { size: "answer" },
+};
