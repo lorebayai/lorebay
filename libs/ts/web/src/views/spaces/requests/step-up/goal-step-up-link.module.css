@@ -33,14 +33,16 @@
 .lead,
 .effect,
 .evidence p,
-.receipt {
+.receipt,
+.notYetDate {
   margin: 0;
 }
 
 .lead,
 .effect,
 .evidence,
-.receipt {
+.receipt,
+.notYetDate {
   font: var(--type-body-md);
 }
 
@@ -54,6 +56,16 @@
   display: flex;
   justify-content: space-between;
   gap: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.receipt time,
+.notYetDate {
+  color: var(--color-on-surface-muted);
+}
+
+.lead {
+  margin-block-start: var(--space-xs);
 }
 
 .checkList,
@@ -70,11 +82,19 @@
   column-gap: var(--space-lg);
 }
 
+.checkList:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
+
 .checkList > li,
 .creditList > li,
 .detailChecks > li {
   padding-block: var(--space-xs);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+:is(.creditList, .detailChecks) > li + li,
+.checkList > li:nth-child(n + 3) {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .checkList > li,
@@ -101,6 +121,7 @@
 }
 
 .countTrigger[data-variant="detail"] {
+  align-items: baseline;
   inline-size: fit-content;
   gap: var(--space-2xs);
   margin-block-end: var(--space-xs);
@@ -111,6 +132,17 @@
   font: var(--large-number-typography);
 }
 
+.detailsActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.detailsTrigger[data-variant="detail"] {
+  inline-size: fit-content;
+}
+
 .evidence {
   color: var(--color-on-surface-muted);
   overflow-wrap: anywhere;
@@ -118,17 +150,25 @@
 
 .filePreview {
   display: block;
-  overflow: hidden;
-  margin-block-end: var(--space-xs);
-  border-radius: var(--radius-lg);
   background: var(--color-surface-tray);
 }
 
-.filePreview img {
+.fileStill {
   display: block;
   inline-size: 100%;
-  max-block-size: 48vh;
+  max-block-size: 48dvh;
+  aspect-ratio: 16 / 9;
   object-fit: contain;
+}
+
+.filePreview > span {
+  display: block;
+  padding: var(--space-md);
+}
+
+.withFile .filePreview {
+  margin-block: calc(-1 * var(--space-lg)) var(--space-md);
+  margin-inline: calc(-1 * var(--sheet-pad));
 }
 
 .actions {
@@ -137,6 +177,12 @@
 
 .actions:empty {
   display: none;
+}
+
+.actions:not(:has(> form)) {
+  position: sticky;
+  inset-block-end: 0;
+  background: var(--color-surface-raised);
 }
 
 @media (width <= 640px) {
@@ -166,6 +212,10 @@
     grid-template-columns: 1fr;
   }
 
+  .checkList > li + li {
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+
   .countNumber {
     font-size: var(--large-number-phone-size);
   }
@@ -183,5 +233,24 @@
   .actions:has(> form [data-slot="password-input"]) {
     display: flex;
     flex: 1;
+  }
+
+  .withFile .filePreview {
+    padding: var(--space-md);
+    margin-block-end: 0;
+  }
+
+  .withFile .fileStill {
+    min-block-size: 42dvh;
+    border-radius: var(--radius-lg);
+  }
+
+  .withFile .asker {
+    position: relative;
+    padding: var(--space-md) var(--sheet-pad) 0;
+    margin-inline: calc(-1 * var(--sheet-pad));
+    border-radius: var(--confirm-dialog-sheet-rounded)
+      var(--confirm-dialog-sheet-rounded) 0 0;
+    background: var(--color-surface-raised);
   }
 }

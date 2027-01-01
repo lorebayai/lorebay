@@ -369,10 +369,11 @@ Stories in Storybook, under Goal step-up
 Where Achievement requests are off and step-up and short links are released,
 the owner of a waiting finite goal sees “Is {goal} reached?” at its short
 link. The asker, check count and consequences of confirming appear above two
-equal actions. On a phone the names of up to eight checks open from their
-count. With more checks the count is broken down by who checked them or the
-proof they used. See details opens the checks and their evidence in place.
-Cancellations stay visible while details are closed.
+equal actions. The check count opens the checks and their evidence in place.
+With more than eight checks the count is broken down by who checked them or
+the proof they used. See details opens other effects and reported spend.
+Cancellations, spend limits and how to stop the agent stay visible while
+details are closed and when the password field is open.
 
 Claimed passes open as one question per check, with its evidence. Yes, ready
 moves to the next check or the goal. Back returns to the previous check.
@@ -383,8 +384,10 @@ for the owner to press. Not yet opens “What is missing?” and sends the owner
 reason without recording passes.
 
 The short link stays in the address bar for refusals and receipts. A confirmed
-receipt names the reached goal and the time. A Not yet receipt leads with the
-owner's words and the date. See goal opens the goal page where released.
+receipt names the reached goal and the time. It identifies the agent who led
+the goal if the decision page showed that agent. A Not yet receipt leads with
+the owner's words and the date, and identifies any agent still working on it.
+See goal opens the goal page where released.
 
 Stories in Storybook, under Goal step-up
 

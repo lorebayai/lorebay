@@ -387,7 +387,8 @@ page's question, never a row of numbers.
 
 - **Disclosures and counts:** one closed gray facts line per view (arrow down in place above buttons
   on computer; arrow to side on phone — opens a page, or from a question opens a second sheet with
-  `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight. Whole texts to read
+  `Back`), short lines grouped by who or what they affect. Keep what the decision costs, deletion and new access in sight.
+  On a goal confirmation, past reported spend can sit in the details. Keep any limits still in force and the way to stop the agent in sight. Whole texts to read
   and closed sections with a count ("Activity 24"; empty ones omit) are not such a line. One count
   per page (title or tabs); breakdowns in filter menus; count rows only on figure pages (usage or
   dashboard). Questions count loss or moves, never internals. Approvals lead with the biggest thing;

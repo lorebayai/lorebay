@@ -21,6 +21,7 @@ import { newIdempotencyKey } from "../shell/action-result";
 import type {
   GoalCheckCredit,
   GoalStepUpModel,
+  RuleStepUpAsker,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { initials } from "../views/people/members/model";
 import { webAddress } from "./address";
@@ -98,9 +99,26 @@ function creditOf(
   const { by, token, sponsor, vendor } = finding.source;
   const file = finding.evidence?.file;
   if (!token && !sponsor && !vendor)
-    return by.id === reader ? { kind: "you" } : { kind: "person", ...by };
-  const { id, name } = file && !file.removed ? file : (token ?? by);
-  return { kind: "proof", id, name };
+    return by.id === reader ? { kind: "you" } : { kind: "verifier", ...by };
+  if (file && !file.removed)
+    return { kind: "proof", id: file.id, name: file.name };
+  return { kind: "verifier", ...(token ?? by) };
+}
+
+function claimantOf(
+  source: GoalReadCheck["findings"][number]["source"],
+): RuleStepUpAsker {
+  const { by, sponsor, token, vendor } = source;
+  if (!token && sponsor) {
+    return {
+      kind: "agent",
+      name: by.name,
+      sponsorName: sponsor.name,
+      harness: vendor ?? undefined,
+    };
+  }
+  const name = (token ?? by).name;
+  return { kind: "person", name, initials: initials(name) };
 }
 
 async function claimFilePreview(link: GoalLink, file: string) {
@@ -121,7 +139,10 @@ async function claimFilePreview(link: GoalLink, file: string) {
         ({ kind, state }) => kind === "still" && state === "ready",
       )
     )
-      return previewPartUrl(preview.grant.address, "still/960");
+      return {
+        src: previewPartUrl(preview.grant.address, "still/960"),
+        token: preview.grant.token,
+      };
   } catch (error) {
     if (!(error instanceof WebApiError) || refusesSignIn(error)) throw error;
   }
@@ -135,8 +156,14 @@ async function readPreview(input: GoalLink["input"]) {
     });
   } catch (error) {
     if (error instanceof WebApiError && error.code === "validation.failed")
-      return goalConfirmationPreview.parse(error.preview)[0];
-    if (error instanceof WebApiError && error.status === 409) return undefined;
+      return error.preview
+        ? goalConfirmationPreview.parse(error.preview)[0]
+        : undefined;
+    if (
+      error instanceof WebApiError &&
+      (error.status === 403 || error.status === 409)
+    )
+      return undefined;
     throw error;
   }
 }
@@ -189,6 +216,7 @@ export async function readGoalLinkStepUp(
         : undefined;
 
   const credits: Record<string, GoalCheckCredit> = {};
+  const claimants: Record<string, RuleStepUpAsker> = {};
   const fileEvidence = Object.fromEntries(
     await Promise.all(
       (preview && preview.revision <= goal.revision ? goal.checks : []).flatMap(
@@ -202,6 +230,8 @@ export async function readGoalLinkStepUp(
           const claimed = preview?.checks.find(
             ({ key, state }) => key === check.key && state === "claimed_pass",
           );
+          if (claimed && finding)
+            claimants[check.key] = claimantOf(finding.source);
           if (
             !file?.short_link ||
             file.removed ||
@@ -214,8 +244,7 @@ export async function readGoalLinkStepUp(
               ? claimFilePreview(link, file.id)
               : Promise.resolve(undefined)
             ).then(
-              (previewHref) =>
-                [check.key, { name: file.name, href, previewHref }] as const,
+              (still) => [check.key, { name: file.name, href, still }] as const,
             ),
           ];
         },
@@ -223,10 +252,27 @@ export async function readGoalLinkStepUp(
     ),
   );
 
+  const spend = goal.spend;
+  const spendDetails =
+    spend.budget || spend.total || spend.other_units.length
+      ? [
+          spend.words,
+          ...(spend.budget ? spend.other_units.map(({ words }) => words) : []),
+        ]
+      : [];
+  spendDetails.push(
+    ...spend.figures.map(({ by, words }) => `${by.name} · ${words}`),
+  );
+
   return {
     kind: "goal",
     goalLink: {
       credits,
+      claimants,
+      spendWarnings: spend.bounds
+        ? [spend.bounds.words, spend.bounds.stop_route]
+        : [],
+      spendDetails,
       fileEvidence,
       receipt,
       recoveryHref: isReleased("recovery", released)

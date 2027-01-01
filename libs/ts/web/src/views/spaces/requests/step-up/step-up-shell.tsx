@@ -302,9 +302,11 @@ export function resolveDeclineError(
 export function StepUpRefusal({
   refusal,
   onReload,
+  request = true,
 }: {
   refusal?: RuleStepUpRefusal;
   onReload?: () => void;
+  request?: boolean;
 }) {
   const t = useTranslations();
   if (!refusal) return null;
@@ -333,7 +335,7 @@ export function StepUpRefusal({
                   : undefined)}
             </p>
           )}
-          {refusal.code === "step_up.password_mismatch" && (
+          {request && refusal.code === "step_up.password_mismatch" && (
             <p>{t("web.stepUp.stillOpen")}</p>
           )}
         </div>

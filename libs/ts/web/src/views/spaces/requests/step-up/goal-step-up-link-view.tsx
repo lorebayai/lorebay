@@ -8,7 +8,6 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { FactList } from "@lorebay/ui/fact-list";
 import { Link } from "@lorebay/ui/link";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import { Notice } from "@lorebay/ui/notice";
@@ -20,7 +19,6 @@ import { goalTextPlain } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { emptyReason, ReasonForm } from "../waiting-on-you/decision-reason";
-import { TermWords } from "../waiting-on-you/review-evidence";
 import { PersonMark, proofSource } from "./evidence";
 import type { GoalStepUpViewProps } from "./goal-step-up-view";
 import {
@@ -33,7 +31,6 @@ import {
   SheetActions,
   StepUpRefusal,
   StepUpShell,
-  useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
 import css from "./goal-step-up-link.module.css";
@@ -66,11 +63,13 @@ function CheckEvidence({
   webBase,
   navigation,
   spaceId,
+  shownFile,
 }: {
   check: Check;
   webBase: string;
   navigation: GoalStepUpViewProps["navigation"];
   spaceId: string;
+  shownFile?: string;
 }) {
   const t = useTranslations();
   return (
@@ -82,10 +81,12 @@ function CheckEvidence({
         <p>{t("web.goalStepUp.linkMissingEvidence")}</p>
       )}
       {check.evidence.map(({ label, url, attached }, index) => {
+        const shown = url != null && url === shownFile;
+        if (shown && !attached) return null;
         const source = proofSource(webBase, navigation, spaceId, url);
         return (
           <div key={index}>
-            {source ? (
+            {shown ? null : source ? (
               <Link href={source.href} target="_blank" rel="noreferrer">
                 {label}
               </Link>
@@ -106,17 +107,20 @@ function CheckOverview({
   phone,
   credits,
   showBreakdown,
+  evidence,
 }: {
   preview: GoalConfirmation;
   passed: number;
   phone: boolean;
   credits: LinkDetails["credits"];
   showBreakdown: boolean;
+  evidence: Omit<Parameters<typeof CheckEvidence>[0], "check">;
 }) {
   const t = useTranslations();
   const total = preview.checks.length;
   const count = { passed, total };
   const compact = total <= detailedCheckLimit;
+  const [open, setOpen] = useState(false);
   const summary = (
     <LargeNumber
       value={t("web.goalStepUp.linkCheckNumber", count)}
@@ -151,27 +155,27 @@ function CheckOverview({
         {meter}
       </>
     );
-  if (compact && phone) {
-    return (
-      <Disclosure>
-        <DisclosureTrigger variant="detail" className={css.countTrigger}>
-          <span className={css.countNumber}>
-            {t("web.goalStepUp.linkCheckNumber", count)}
-          </span>{" "}
-          {t("web.goalStepUp.linkChecksPassed", { total })}
-        </DisclosureTrigger>
-        {meter}
-        <DisclosurePanel>{checkList}</DisclosurePanel>
-      </Disclosure>
-    );
-  }
   return (
-    <>
-      {summary}
+    <Disclosure open={open} onOpenChange={setOpen}>
+      <DisclosureTrigger variant="detail" className={css.countTrigger}>
+        <span className={css.countNumber}>
+          {t("web.goalStepUp.linkCheckNumber", count)}
+        </span>{" "}
+        {t("web.goalStepUp.linkChecksPassed", { total })}
+      </DisclosureTrigger>
       {meter}
-      {compact ? (
-        checkList
-      ) : (
+      <DisclosurePanel>
+        <ul className={css.detailChecks}>
+          {preview.checks.map((check) => (
+            <li key={check.key}>
+              <strong dir="auto">{goalTextPlain(check.wording)}</strong>
+              <CheckEvidence check={check} {...evidence} />
+            </li>
+          ))}
+        </ul>
+      </DisclosurePanel>
+      {!open && compact && !phone && checkList}
+      {!open && !compact && (
         <ul className={css.creditList}>
           {checkCredits(preview.checks, credits).map(({ credit, count }) => (
             <li
@@ -182,7 +186,7 @@ function CheckOverview({
               }
             >
               <strong>{t("web.goalStepUp.linkCreditCount", { count })}</strong>
-              {credit?.kind === "person"
+              {credit?.kind === "verifier"
                 ? t("web.goalStepUp.linkCheckedBy", { name: credit.name })
                 : credit?.kind === "proof"
                   ? t("web.goalStepUp.linkProvedBy", { name: credit.name })
@@ -193,7 +197,7 @@ function CheckOverview({
           ))}
         </ul>
       )}
-    </>
+    </Disclosure>
   );
 }
 
@@ -215,6 +219,7 @@ export function GoalLinkQuestion({
   onMode,
   onPassword,
   onClearError,
+  onRenewEvidence,
   onRetryOnline,
   onReload,
 }: GoalStepUpViewProps & { link: LinkDetails }) {
@@ -228,7 +233,6 @@ export function GoalLinkQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   const continueButton = useRef<HTMLButtonElement>(null);
   const [reason, setReason] = useState(emptyReason);
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -249,12 +253,39 @@ export function GoalLinkQuestion({
     if (readyAfterSignIn) continueButton.current?.focus();
   }, [readyAfterSignIn]);
   const receipt = link.receipt;
-  const asker = model.asker;
-  const agent = asker.kind === "agent";
-  const file = claim && link.fileEvidence[claim.key];
+  const asker =
+    claim && !declining
+      ? link.claimants[claim.key]
+      : (link.confirmedPursuer ?? model.asker);
+  const askerName = asker?.name ?? claim?.source ?? model.asker.name;
+  const agent = asker?.kind === "agent";
+  const receiptCaption =
+    receipt && agent
+      ? t(
+          receipt.kind === "confirmed"
+            ? "web.goalStepUp.linkLedGoal"
+            : "web.goalStepUp.linkAsksAgain",
+        )
+      : undefined;
+  const file = claim && !declining ? link.fileEvidence[claim.key] : undefined;
   const fileSource =
     file && proofSource(webBase, navigation, model.spaceId, file.href);
-  const detailRows = useRequestFactRows(model.opener, model.hears);
+  const still = fileSource ? file.still : undefined;
+  const passwordRefusal =
+    card.needsPassword &&
+    !claim &&
+    !declining &&
+    (card.refusal?.code === "sign_in.locked" ||
+      card.refusal?.code === "step_up.password_mismatch")
+      ? card.refusal
+      : undefined;
+  const passwordError = passwordRefusal?.retryAtLabel
+    ? t("web.stepUp.lockedRetryAt", { time: passwordRefusal.retryAtLabel })
+    : resolveDeclineError(t, passwordRefusal);
+  const passwordField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (passwordRefusal) passwordField.current?.querySelector("input")?.focus();
+  }, [passwordRefusal]);
   const evidenceProps = { webBase, navigation, spaceId: model.spaceId };
   const backHref =
     model.inboxHref ?? model.target.href ?? basedRouteHref(webBase, "start");
@@ -271,13 +302,19 @@ export function GoalLinkQuestion({
               ? goalTextPlain(claim.wording)
               : t("web.goalStepUp.linkGoalTitle", { goal: model.target.title });
   const askerLine = receipt
-    ? agent && t("web.goalStepUp.linkHears", { name: asker.name })
+    ? agent &&
+      t(
+        receipt.kind === "confirmed"
+          ? "web.goalStepUp.linkFreeAgain"
+          : "web.goalStepUp.linkWorksOnIt",
+        { name: askerName },
+      )
     : declining
-      ? agent && t("web.goalStepUp.linkTell", { name: asker.name })
+      ? agent && t("web.goalStepUp.linkTell", { name: askerName })
       : claim
         ? t("web.goalStepUp.linkClaimed", { name: claim.source })
         : agent
-          ? t("web.goalStepUp.linkSaysReached", { name: asker.name })
+          ? t("web.goalStepUp.linkSaysReached", { name: askerName })
           : model.target.space;
 
   function focusNextHeading() {
@@ -343,6 +380,7 @@ export function GoalLinkQuestion({
           blockedLabel={t("web.goalStepUp.confirmAchieved")}
           loadingLabel={t("web.goalStepUp.linkConfirming")}
           recoveryHref={link.recoveryHref}
+          error={passwordError}
           disabled={disabled}
           loading={card.pending}
         />
@@ -406,7 +444,7 @@ export function GoalLinkQuestion({
       navigation={navigation}
       onRetryOnline={onRetryOnline}
       frame={{
-        className: css.page,
+        className: [css.page, still && css.withFile].filter(Boolean).join(" "),
         heading,
         showWordmark: false,
         status: !preview && !receipt ? title : undefined,
@@ -437,15 +475,15 @@ export function GoalLinkQuestion({
           ),
         who: (
           <>
-            {!declining && file?.previewHref && fileSource && (
-              <a
+            {file && still && fileSource && (
+              <ClaimFileStill
+                key={still.src}
                 href={fileSource.href}
-                target="_blank"
-                rel="noreferrer"
-                className={css.filePreview}
-              >
-                <img src={file.previewHref} alt={file.name} />
-              </a>
+                name={file.name}
+                src={still.src}
+                token={still.token}
+                onRenew={onRenewEvidence}
+              />
             )}
             {askerLine && (
               <div className={css.asker}>
@@ -458,12 +496,14 @@ export function GoalLinkQuestion({
                     hideName
                     nested
                   />
-                ) : (
+                ) : asker ? (
                   <PersonMark person={asker} />
-                )}
+                ) : null}
                 <div>
                   <strong dir="auto">{askerLine}</strong>
-                  {preview && claim && !declining ? (
+                  {receiptCaption ? (
+                    <span>{receiptCaption}</span>
+                  ) : preview && claim && !declining ? (
                     <span>
                       {t("web.goalStepUp.linkProgress", {
                         passed,
@@ -501,7 +541,7 @@ export function GoalLinkQuestion({
           </div>
         )}
         {receipt?.kind === "notYet" && (
-          <p className={css.receipt} role="status" tabIndex={-1}>
+          <p className={css.notYetDate} role="status" tabIndex={-1}>
             {receipt.date
               ? t("web.goalStepUp.linkYouDate", { date: receipt.date })
               : t("web.goalStepUp.linkYouToday")}
@@ -510,7 +550,11 @@ export function GoalLinkQuestion({
         {preview &&
           !declining &&
           (claim ? (
-            <CheckEvidence check={claim} {...evidenceProps} />
+            <CheckEvidence
+              check={claim}
+              {...evidenceProps}
+              shownFile={still ? file?.href : undefined}
+            />
           ) : (
             <>
               <CheckOverview
@@ -518,55 +562,21 @@ export function GoalLinkQuestion({
                 credits={link.credits}
                 passed={passed}
                 phone={phone}
-                showBreakdown={!card.needsPassword && !detailsOpen}
+                showBreakdown={!card.needsPassword}
+                evidence={evidenceProps}
               />
               <DecisionEffects preview={preview} />
+              {link.spendWarnings.map((line) => (
+                <p key={line} className={css.effect} dir="auto">
+                  {line}
+                </p>
+              ))}
               {!card.needsPassword && (
-                <Disclosure open={detailsOpen} onOpenChange={setDetailsOpen}>
-                  <DisclosureTrigger variant="detail">
-                    {({ open }) =>
-                      t(
-                        open
-                          ? "web.goalStepUp.linkHideDetails"
-                          : "web.goalStepUp.linkSeeDetails",
-                      )
-                    }
-                  </DisclosureTrigger>
-                  <DisclosurePanel>
-                    {preview.effect_kinds &&
-                      preview.effects.map(
-                        (effect, index) =>
-                          preview.effect_kinds?.[index] !== "cancel" && (
-                            <p key={effect} className={css.effect}>
-                              {effect}
-                            </p>
-                          ),
-                      )}
-                    {preview.spend.map((line) => (
-                      <p key={line} className={css.effect}>
-                        {line}
-                      </p>
-                    ))}
-                    {detailRows.length > 0 && (
-                      <FactList variant="sheet" facts={detailRows} />
-                    )}
-                    <ul className={css.detailChecks}>
-                      {preview.checks.map((check) => (
-                        <li key={check.key}>
-                          <strong>
-                            <TermWords value={check.wording} />
-                          </strong>
-                          <CheckEvidence check={check} {...evidenceProps} />
-                        </li>
-                      ))}
-                    </ul>
-                    {model.target.href && (
-                      <Link href={model.target.href}>
-                        {t("web.goalStepUp.linkSeeGoal")}
-                      </Link>
-                    )}
-                  </DisclosurePanel>
-                </Disclosure>
+                <DecisionDetails
+                  preview={preview}
+                  spend={link.spendDetails}
+                  href={model.target.href}
+                />
               )}
             </>
           ))}
@@ -575,20 +585,131 @@ export function GoalLinkQuestion({
             {t("web.goalStepUp.linkReviewEnded")}
           </Notice>
         )}
-        <StepUpRefusal refusal={card.refusal} onReload={onReload} />
-        <div className={css.actions}>{actions}</div>
+        <StepUpRefusal
+          refusal={passwordRefusal ? undefined : card.refusal}
+          onReload={onReload}
+          request={false}
+        />
+        <div ref={passwordField} className={css.actions}>
+          {actions}
+        </div>
       </div>
     </StepUpShell>
   );
 }
 
+function ClaimFileStill({
+  href,
+  name,
+  src,
+  token,
+  onRenew,
+}: {
+  href: string;
+  name: string;
+  src: string;
+  token?: string;
+  onRenew?: GoalStepUpViewProps["onRenewEvidence"];
+}) {
+  const [phase, setPhase] = useState<
+    "initial" | "renewing" | "retrying" | "fallback"
+  >("initial");
+  const renewal = useRef<AbortController>(null);
+  useEffect(() => () => renewal.current?.abort(), []);
+
+  async function loadAgain() {
+    if (phase !== "initial" || !token || !onRenew) {
+      setPhase("fallback");
+      return;
+    }
+    if (renewal.current) return;
+    const controller = new AbortController();
+    renewal.current = controller;
+    setPhase("renewing");
+    const result = await onRenew(token, controller.signal).catch(() => "fault");
+    if (!controller.signal.aborted)
+      setPhase(result === "renewed" ? "retrying" : "fallback");
+  }
+
+  return (
+    <a
+      className={css.filePreview}
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={name}
+    >
+      {phase === "renewing" || phase === "fallback" ? (
+        <span>{name}</span>
+      ) : (
+        <img
+          key={phase}
+          className={css.fileStill}
+          src={src}
+          alt=""
+          onError={() => {
+            void loadAgain();
+          }}
+        />
+      )}
+    </a>
+  );
+}
+
 function DecisionEffects({ preview }: { preview: GoalConfirmation }) {
-  return preview.effects.map(
-    (effect, index) =>
-      (!preview.effect_kinds || preview.effect_kinds[index] === "cancel") && (
-        <p key={effect} className={css.effect} dir="auto">
-          {effect}
-        </p>
-      ),
+  const visible =
+    preview.decision_effects
+      ?.filter(({ kind }) => kind === "cancel")
+      .map(({ words }) => words) ?? preview.effects;
+  return visible.map((line) => (
+    <p key={line} className={css.effect} dir="auto">
+      {line}
+    </p>
+  ));
+}
+
+function DecisionDetails({
+  preview,
+  spend,
+  href,
+}: {
+  preview: GoalConfirmation;
+  spend: string[];
+  href?: string;
+}) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  const effects =
+    preview.decision_effects?.filter(({ kind }) => kind === "other") ?? [];
+  if (!href && !effects.length && !spend.length) return null;
+  return (
+    <Disclosure open={open} onOpenChange={setOpen}>
+      <DisclosurePanel>
+        {effects.map(({ words }) => (
+          <p key={words} className={css.effect} dir="auto">
+            {words}
+          </p>
+        ))}
+        {spend.map((words) => (
+          <p key={words} className={css.effect} dir="auto">
+            {words}
+          </p>
+        ))}
+      </DisclosurePanel>
+      <div className={css.detailsActions}>
+        <DisclosureTrigger variant="detail" className={css.detailsTrigger}>
+          {t(
+            open
+              ? "web.goalStepUp.linkHideDetails"
+              : "web.goalStepUp.linkSeeDetails",
+          )}
+        </DisclosureTrigger>
+        {open && href && (
+          <Link variant="place" href={href}>
+            {t("web.goalStepUp.linkSeeTheGoal")}
+          </Link>
+        )}
+      </div>
+    </Disclosure>
   );
 }

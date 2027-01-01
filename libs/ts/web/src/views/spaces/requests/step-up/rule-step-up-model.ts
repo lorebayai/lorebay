@@ -111,7 +111,7 @@ export type RuleStepUpModel = StepUpShared & {
   changes: RuleStepUpChange[];
 };
 export type GoalCheckCredit =
-  { kind: "you" } | { kind: "person" | "proof"; id: string; name: string };
+  { kind: "you" } | { kind: "verifier" | "proof"; id: string; name: string };
 
 export type GoalStepUpModel = StepUpShared & {
   kind: "goal";
@@ -128,12 +128,22 @@ export type GoalStepUpModel = StepUpShared & {
     | {
         requestId?: undefined;
         goalLink: {
-          credits: Record<string, GoalCheckCredit>;
-          fileEvidence: Record<
-            string,
-            { name: string; href: string; previewHref?: string }
+          credits: Partial<Record<string, GoalCheckCredit>>;
+          claimants: Partial<Record<string, RuleStepUpAsker>>;
+          spendWarnings: string[];
+          spendDetails: string[];
+          fileEvidence: Partial<
+            Record<
+              string,
+              {
+                name: string;
+                href: string;
+                still?: { src: string; token?: string };
+              }
+            >
           >;
           receipt?: { kind: "confirmed" } | { kind: "notYet"; date?: string };
+          confirmedPursuer?: Extract<RuleStepUpAsker, { kind: "agent" }>;
           recoveryHref?: string;
         };
       }

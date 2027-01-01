@@ -3,6 +3,7 @@ import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
 import { quotedWords } from "./goal-words";
 import { routePath } from "../routes";
+import { initials } from "../views/people/members/model";
 import { requiredFixture } from "./required-fixture";
 import { taskFileMedia, world } from "@lorebay/ui/story-data";
 import {
@@ -13,6 +14,7 @@ import {
 import type {
   GoalDecisionStepUpModel,
   GoalStepUpModel,
+  RuleStepUpAsker,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 
 const request = stepUpRecords.claimed;
@@ -436,6 +438,16 @@ const goalLinkReviewer = requiredFixture(
   "Jordan",
 );
 const goalLinkFileHref = routePath("file_link", { token: "cdm56789" });
+const goalLinkClaimingAgent = requiredFixture(
+  world.agents.find(({ id }) => id === "quill"),
+  "Quill",
+);
+const goalLinkClaimant: RuleStepUpAsker = {
+  kind: "agent",
+  name: goalLinkClaimingAgent.name,
+  harness: goalLinkClaimingAgent.harness,
+  sponsorName: goalLinkClaimingAgent.sponsor,
+};
 
 export function sampleGoalLink(
   options: {
@@ -443,6 +455,7 @@ export function sampleGoalLink(
     claimed?: number;
     file?: boolean;
     long?: boolean;
+    password?: boolean;
     receipt?: "confirmed" | "notYet";
   } = {},
 ): GoalStepUpModel {
@@ -460,9 +473,12 @@ export function sampleGoalLink(
           : ("passed" as const),
       state_line:
         index < (options.claimed ?? 0)
-          ? stepUpRecords.claimed.asker.name
+          ? goalLinkClaimant.name
           : goalLinkVerifier.name,
-      source: stepUpRecords.claimed.asker.name,
+      source:
+        index < (options.claimed ?? 0)
+          ? goalLinkClaimant.name
+          : goalLinkVerifier.name,
       evidence: [
         {
           label: goalLinkProof.name,
@@ -475,9 +491,9 @@ export function sampleGoalLink(
     checks.map(({ key }, index) => [
       key,
       index < 5
-        ? { kind: "person" as const, ...goalLinkVerifier }
+        ? { kind: "verifier" as const, ...goalLinkVerifier }
         : index < 8
-          ? { kind: "person" as const, ...goalLinkReviewer }
+          ? { kind: "verifier" as const, ...goalLinkReviewer }
           : index < 10
             ? { kind: "you" as const }
             : {
@@ -489,29 +505,59 @@ export function sampleGoalLink(
   );
   const receipt = options.receipt;
   const showEffects = options.count === undefined;
+  const agentName = request.asker.name;
+  const reportedSpend = "Spend $310 of $350";
+  const spendWarnings = [
+    "Each agent's own tool enforces its limits.",
+    `Stopping happens in ${agentName}'s own chat`,
+  ];
   return {
     ...sampleGoalStepUp,
     requestId: undefined,
     requestKey: null,
+    opener: null,
+    hears: null,
     target: {
       ...sampleGoalStepUp.target,
       title: options.long ? world.worstCase.spaceName : "Launch Crew",
     },
-    asker: options.long
-      ? { ...sampleGoalStepUp.asker, name: world.worstCase.longNonLatinName }
-      : sampleGoalStepUp.asker,
+    asker:
+      receipt === "confirmed"
+        ? {
+            kind: "person",
+            name: world.me.name,
+            initials: initials(world.me.name),
+          }
+        : options.long
+          ? {
+              ...sampleGoalStepUp.asker,
+              name: world.worstCase.longNonLatinName,
+            }
+          : sampleGoalStepUp.asker,
     goalLink: {
       credits,
+      claimants: Object.fromEntries(
+        checks
+          .filter(({ state }) => state === "claimed_pass")
+          .map(({ key }) => [key, goalLinkClaimant]),
+      ),
+      spendWarnings: showEffects ? spendWarnings : [],
+      spendDetails: showEffects ? [reportedSpend] : [],
+      recoveryHref: options.password ? routePath("forgot_password") : undefined,
       fileEvidence: options.file
         ? {
             "C-1": {
               name: goalLinkProof.name,
               href: goalLinkFileHref,
-              previewHref: taskFileMedia.poster,
+              still: { src: taskFileMedia.poster },
             },
           }
         : {},
       receipt: receipt ? { kind: receipt } : undefined,
+      confirmedPursuer:
+        receipt === "confirmed" && sampleGoalStepUp.asker.kind === "agent"
+          ? sampleGoalStepUp.asker
+          : undefined,
     },
     preview: receipt
       ? undefined
@@ -520,14 +566,32 @@ export function sampleGoalLink(
           checks,
           effects: showEffects
             ? [
-                "If you confirm, 1 planned task is canceled.",
-                `${stepUpRecords.claimed.asker.name} stops leading this goal.`,
+                `Takes ${agentName} off G-1`,
+                "cancels 1 planned task",
+                "tells T-4's agent",
               ]
             : [],
-          effect_kinds: showEffects ? ["cancel", "other"] : [],
-          spend: showEffects ? request.subject.preview.spend : [],
+          decision_effects: showEffects
+            ? [
+                {
+                  kind: "cancel",
+                  words: "If you confirm, 1 planned task is canceled.",
+                },
+                {
+                  kind: "other",
+                  words: `${agentName} stops leading this goal.`,
+                },
+                {
+                  kind: "other",
+                  words: "The agent on 1 open task will be told.",
+                },
+              ]
+            : [],
+          spend: showEffects ? [reportedSpend, ...spendWarnings] : [],
         },
-    status: receipt ? "resolved" : "pending",
+    status:
+      receipt === "confirmed" ? "approved" : receipt ? "rejected" : "pending",
+    canNotYet: !receipt,
     reason: receipt === "notYet" ? "The mail still says $39." : undefined,
     decidedAt: receipt ? "2026-11-25T10:42:00.000Z" : null,
     time: receipt ? "10:42 AM" : "",

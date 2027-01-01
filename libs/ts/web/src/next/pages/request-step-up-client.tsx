@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { renewStillOnce } from "./use-preview-renewals";
 
 import {
   newIdempotencyKey,
@@ -215,12 +216,15 @@ export function RequestStepUpClient({
       const previous = modelRef.current;
       if (
         next.kind === "goal" &&
-        next.goalLink?.receipt &&
-        next.asker.kind === "person" &&
+        next.goalLink?.receipt?.kind === "confirmed" &&
         previous.kind === "goal" &&
         previous.goal === next.goal
-      )
-        next = { ...next, asker: previous.asker };
+      ) {
+        const confirmedPursuer =
+          previous.goalLink?.confirmedPursuer ??
+          (previous.asker.kind === "agent" ? previous.asker : undefined);
+        next = { ...next, goalLink: { ...next.goalLink, confirmedPursuer } };
+      }
       if (
         (next.kind === "goal-change" || next.kind === "goal-proposal") &&
         next.status === "pending" &&
@@ -715,6 +719,10 @@ export function RequestStepUpClient({
     if (revision === undefined) return;
     const current = cards[cardId] ?? initialCardState;
     if (current.pending || offline || locked) return;
+    if (model.goalLink) {
+      takeRuleStepUpResumes(scopeOf(model));
+      stripResumeParam();
+    }
     setSignInNotice(undefined);
     updateCard(cardId, (state) => ({
       ...state,
@@ -1124,6 +1132,9 @@ export function RequestStepUpClient({
           signInNotice={signInNotice}
           decisionStatus={decisions.outcome(cardId)}
           navigation={navigation}
+          onRenewEvidence={(token, signal) =>
+            renewStillOnce(webBase, model.namespaceId, token, signal)
+          }
           card={{
             ...(cards[cardId] ?? initialCardState),
             pending: locked || Boolean(cards[cardId]?.pending),

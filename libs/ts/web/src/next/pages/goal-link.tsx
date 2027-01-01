@@ -14,6 +14,7 @@ import {
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { requireViewer } from "../../server/session";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import { routeIsVisible } from "../../shell/route-navigation";
 import { Messages } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
@@ -45,7 +46,14 @@ export default async function GoalLinkPage({
       return { kind: "notice" } as const;
 
     const resumed = canDecide && parsed.searchParams.has("resume");
-    const lost = { kind: "lost", viewerId: viewer.userId } as const;
+    const lost = {
+      kind: "lost",
+      viewerId: viewer.userId,
+      homeHref: routeIsVisible({ released }, "home")
+        ? webAddress(host.bases, routePath("home")).href
+        : undefined,
+      startHref: webAddress(host.bases, routePath("start")).href,
+    } as const;
     try {
       const link = await resolveGoalShortLink(token, released, true);
       if (link?.kind === "join") return { kind: "notice" } as const;
@@ -114,6 +122,8 @@ export default async function GoalLinkPage({
             viewerId={page.viewerId}
             targetKind="goal"
             changeAccountHref={changeAccount.href}
+            homeHref={page.homeHref}
+            startHref={page.startHref}
             webBase={host.bases.web}
           />
         ) : (

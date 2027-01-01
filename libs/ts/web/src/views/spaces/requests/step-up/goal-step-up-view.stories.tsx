@@ -207,6 +207,9 @@ export const GoalLink: Story = {
   name: "Goal link",
   args: { model: sampleGoalLink() },
   play: async ({ canvas, userEvent }) => {
+    await expect(
+      canvas.getByText("Each agent's own tool enforces its limits."),
+    ).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "See details" }));
     await expect(
       canvas.getByRole("button", { name: "Hide details" }),
@@ -214,6 +217,12 @@ export const GoalLink: Story = {
     await expect(
       canvas.getAllByText(/one planned task|1 planned task/u),
     ).toHaveLength(1);
+    await expect(
+      canvas.getByRole("link", { name: "See the goal" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Confirm", exact: true }),
+    ).toBeVisible();
   },
 };
 export const GoalLinkPhone: Story = {
@@ -225,7 +234,7 @@ export const GoalLinkPhone: Story = {
     await expect(checks).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(checks);
     await expect(
-      canvas.getAllByText("Print contract is signed", { exact: true })[0],
+      canvas.getByText("Print contract is signed", { exact: true }),
     ).toBeVisible();
   },
 };
@@ -259,8 +268,13 @@ export const GoalLinkClaimed: Story = {
 export const GoalLinkClaimedWithFile: Story = {
   name: "Goal link claimed check with a file",
   args: { model: sampleGoalLink({ claimed: 1, file: true }) },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: "crew-launch-preview.key" }),
+    ).toBeVisible();
+  },
 };
-const goalLinkPasswordModel = sampleGoalLink({ claimed: 1 });
+const goalLinkPasswordModel = sampleGoalLink({ claimed: 1, password: true });
 const goalLinkPassword = {
   ...password,
   model: goalLinkPasswordModel,
@@ -280,6 +294,14 @@ export const GoalLinkPassword: Story = {
 export const GoalLinkWrongPassword: Story = {
   name: "Goal link wrong password",
   args: { ...goalLinkPassword, card: WrongPassword.args?.card },
+  play: async ({ canvas }) => {
+    const password = canvas.getByLabelText("Your password", { exact: true });
+    await expect(password).toHaveAttribute("aria-invalid", "true");
+    await expect(password).toHaveAccessibleDescription(
+      /password doesn't match/iu,
+    );
+    await expect(canvas.queryByText(/this request is still open/iu)).toBeNull();
+  },
 };
 export const GoalLinkNotYet: Story = {
   name: "Goal link Not yet",

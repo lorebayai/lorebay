@@ -129,6 +129,7 @@ export const goalRead = z.object({
     figures: z.array(amount.extend({ words: z.string(), by: person })),
     coverage: z.boolean().nullable(),
     stopped: z.array(z.object({ words: z.string() })),
+    bounds: z.object({ words: z.string(), stop_route: z.string() }).nullish(),
   }),
   proposed: reqRead(
     z.object({

@@ -36,7 +36,9 @@ export const goalConfirmation = z.object({
       (checks) => new Set(checks.map(({ key }) => key)).size === checks.length,
     ),
   effects: z.array(z.string()),
-  effect_kinds: z.array(z.enum(["cancel", "other"])).optional(),
+  decision_effects: z
+    .array(z.object({ kind: z.enum(["cancel", "other"]), words: z.string() }))
+    .optional(),
   spend: z.array(z.string()),
 });
 

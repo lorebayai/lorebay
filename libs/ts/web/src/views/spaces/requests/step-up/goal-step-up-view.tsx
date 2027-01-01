@@ -49,6 +49,10 @@ export type GoalStepUpViewProps = {
   onMode: (mode: RuleStepUpCardState["mode"]) => void;
   onPassword: (value: string) => void;
   onClearError: () => void;
+  onRenewEvidence?: (
+    token: string,
+    signal: AbortSignal,
+  ) => Promise<"renewed" | "refused" | "fault">;
   onRetryOnline?: () => void;
   onReload?: () => void;
 };
