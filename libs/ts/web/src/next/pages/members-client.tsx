@@ -252,7 +252,13 @@ export function MembersClient({
     { personId: string; role: string; key: string } | undefined
   >(undefined);
   const hostPreview = useRef<
-    { personId: string; role: string; signature: string } | undefined
+    | {
+        personId: string;
+        role: string;
+        signature: string;
+        confirmation?: string;
+      }
+    | undefined
   >(undefined);
   const removeKey = useRef<{ personId: string; key: string } | undefined>(
     undefined,
@@ -392,6 +398,12 @@ export function MembersClient({
         ? hostRoleKey.current.key
         : newIdempotencyKey()
       : newIdempotencyKey();
+    const shown =
+      confirm &&
+      hostPreview.current?.personId === target.personId &&
+      hostPreview.current.role === role
+        ? hostPreview.current
+        : undefined;
     if (confirm) {
       hostRoleKey.current = {
         personId: target.personId,
@@ -405,15 +417,10 @@ export function MembersClient({
       person: target.personId,
       role,
       confirm,
+      confirmation: shown?.confirmation,
       idempotencyKey,
     }).catch(waitForRoleRedirect);
     if (!result.ok) {
-      const preview =
-        confirm &&
-        hostPreview.current?.personId === target.personId &&
-        hostPreview.current.role === role
-          ? hostPreview.current.signature
-          : undefined;
       const waiting = holdForFreshSignIn(result, {
         kind: "host",
         namespaceId: namespace.id,
@@ -421,7 +428,8 @@ export function MembersClient({
         role,
         from: selectedMember ? memberRole(selectedMember, roles) : "",
         confirm,
-        preview,
+        preview: shown?.signature,
+        confirmation: shown?.confirmation,
       });
       if (waiting) return waiting;
       if (result.code === "unavailable") throw new Error("unavailable");
@@ -434,6 +442,7 @@ export function MembersClient({
           personId: target.personId,
           role,
           signature: previewSignature(result.value),
+          confirmation: result.value.confirmation,
         };
         hostRoleKey.current = undefined;
       }
@@ -448,6 +457,7 @@ export function MembersClient({
         personId: target.personId,
         role,
         signature: previewSignature(result.value),
+        confirmation: result.value.confirmation,
       };
     }
     return result.value;
@@ -488,6 +498,7 @@ export function MembersClient({
       personId: target.personId,
       role: intent.to,
       signature: previewSignature(change),
+      confirmation: change.confirmation,
     };
     hostRoleKey.current = undefined;
     setResumed({
@@ -725,6 +736,7 @@ export function MembersClient({
           person: target.personId,
           role: entry.role,
           confirm: true,
+          confirmation: entry.confirmation,
           idempotencyKey: entry.key,
         }),
       () => {

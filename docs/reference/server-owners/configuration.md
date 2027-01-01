@@ -673,7 +673,7 @@ the provider accepted the message, which does not guarantee inbox delivery.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
 
 ### TLS
 

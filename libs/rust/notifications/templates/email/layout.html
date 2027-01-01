@@ -664,7 +664,15 @@ action.sentence %}
                 </p>
                 {% endfor %} {% endfor %} {% endfor %} {% if let Some(action) =
                 data.rendered.action %} {% call show_action(action) %}{% endcall
-                %} {% endif %} {% endif %}
+                %} {% endif %} {% if let Some(link) = data.second_link %}
+                <p style="margin: 16px 0 0">
+                  <a
+                    href="{{ link.url }}"
+                    style="color: #1f6f78; text-decoration: underline"
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
+                  >
+                </p>
+                {% endif %} {% endif %}
               </td>
             </tr>
             <tr>
