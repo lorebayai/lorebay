@@ -9,9 +9,13 @@ Docker Compose, native Debian 12 and native Ubuntu 26.04 run the shared
 `web-adapters.test.ts`, which require features outside an installed server and
 run in nightly), one container per journey file to preserve nginx's per-caller
 limits, plus large-file streaming, upload folder modes, access log redaction,
-body cap, certificate replacement and restart persistence. Native Debian 12 and
-Ubuntu 26.04 also run install refusals (including Node.js 26 checks), edge
-policy and rate checks, service and container restarts and uninstall checks.
+body cap, certificate replacement and restart persistence. A dedicated
+`setup_checks` Docker-in-Docker stage qualifies `lorebay-server` (`setup`
+refusals, resume after SIGTERM, passthrough, signed-in Server admin, secret
+permissions/audits, idempotent second `setup`, and `restart` config checks).
+Native Debian 12 and Ubuntu 26.04 also run install refusals (including Node.js
+26 checks), edge policy and rate checks, service and container restarts and
+uninstall checks.
 
 ## Usage
 

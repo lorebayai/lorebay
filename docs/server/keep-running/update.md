@@ -31,7 +31,8 @@ work**.
      (certificate replacement updates `live` without changing the original
      inputs, and uninstall deletes `/etc/nginx/lorebay-tls/`). Run
      `python3 -B deploy/native/install.py uninstall`, extract the new release
-     bundle, and follow [deploy/native/README.md](../../../deploy/native/README.md)
+     bundle, and follow
+     [Install without Docker](../internals/install-without-docker.md)
      with the target `--version`, matching archives (`lorebayd` and
      `lorebay-web`), the saved active TLS pair, and a **new empty `--data`
      path** (the installer refuses a nonempty directory and does not overwrite

@@ -2531,6 +2531,14 @@ Global flags on `lorebayd`:
 | `--config <CONFIG>` | JSON configuration file |
 | `--dotenv <DOTENV>` | Env file loaded before process environment overrides |
 
+### `lorebayd check`
+
+Check the configuration without binding ports or opening the database
+
+Usage: `lorebayd check [OPTIONS]`
+
+Takes no command-specific flags or arguments.
+
 ### `lorebayd hash-password`
 
 Read a password from standard input and print its Argon2id hash
@@ -2711,8 +2719,7 @@ Erase one free-text field and its stored copies
 
 Preview or irreversibly erase a task, checkpoint or result field
 
-Usage: `lorebayd record erase [OPTIONS] --field <FIELD> --by <BY> --reason
-<REASON> <RECORD>`
+Usage: `lorebayd record erase [OPTIONS] --field <FIELD> --by <BY> --reason <REASON> <RECORD>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |

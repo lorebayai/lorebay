@@ -30,7 +30,8 @@ nginx TLS defaults, see [Web address and HTTPS](https.md).
   for the users file. `lorebay-web.service` uses `DynamicUser=true`,
   `UMask=0077`, and `InaccessiblePaths=/etc/nginx/lorebay-tls <users>`.
 - **Compose:** `lorebayd` and `web` run as UID/GID `65532` with `DATA_DIRECTORY`
-  `0700` and `USERS_FILE` `0400`.
+  `0700` and `SETTINGS_DIRECTORY` containing `lorebayd.json` (`0644`) and an
+  optional `users.yaml` (`0444`, or `0400` owned by `65532`).
 - **Modes:** data directory and `blobs/` `0700`; SQLite files `0600`;
   `storage.key_file` regular file (no symlink), mode `<= 0600`;
   `/etc/lorebay/lorebayd.json` `root:lorebay` `0640`; `/etc/lorebay/web.env`
@@ -108,3 +109,6 @@ it selects the previous account ID.
   in compliance mode with at least 42 days default retention and grant
   `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions`
   and `s3:GetObjectVersion`.
+- Optional release verification uses GitHub CLI:
+  `gh attestation verify lorebay-server --repo lorebayai/lorebay` (and
+  `lorebay-deploy.tar.gz` or `oci://ghcr.io/lorebayai/lorebayd:<version>`).

@@ -1,100 +1,61 @@
 # Docker deployment
 
-Run one Lorebay server with Docker Compose on x86_64 Linux. nginx serves HTTPS;
-`lorebayd` and its web process share one image, run as UID/GID 65532 and publish no port.
-The aarch64 image passes the readiness smoke but is not deployment-qualified.
+Run one Lorebay server with Docker Compose on `x86_64` Linux. nginx serves
+HTTPS; `lorebayd` and its web process share one image, run as UID/GID `65532`,
+and publish no port. For standard installation, use `lorebay-server` in
+[Install](../../docs/server/set-up/install.md).
 
 ## Usage
 
-Install Docker with Compose, Python 3.11+, OpenSSL, curl, coreutils and util-linux. Download
-and check the deployment bundle as root; optional attestations require GitHub CLI:
+For a manual Compose setup, install Docker with Compose, Python 3.11+, OpenSSL,
+curl, coreutils and util-linux. Download and verify `lorebay-deploy.tar.gz` and
+`SHA256SUMS`, unpack into `/srv/lorebay`, prepare `/srv/lorebay/lorebay.env`
+from `deploy/docker/example.env` (`0600`) and
+`/srv/lorebay/settings/lorebayd.json` from `deploy/docker/lorebayd.json`
+(`0644`, with `server_admins` and optional `org` / `users_file`):
 
 ```bash
-mkdir -p /srv/lorebay
-cd /srv/lorebay
-VERSION=v0.1.4
-RELEASE="https://github.com/lorebayai/lorebay/releases/download/$VERSION"
-curl -fLO "$RELEASE/lorebay-deploy.tar.gz"
-curl -fLO "$RELEASE/SHA256SUMS"
-grep '  lorebay-deploy.tar.gz$' SHA256SUMS | sha256sum -c -
-gh attestation verify lorebay-deploy.tar.gz --repo lorebayai/lorebay
-gh attestation verify oci://ghcr.io/lorebayai/lorebayd:${VERSION#v} --repo lorebayai/lorebay
-tar -xzf lorebay-deploy.tar.gz
-docker run --rm -i ghcr.io/lorebayai/lorebayd:${VERSION#v} hash-password < /srv/inputs/password.txt
-install -m 0600 deploy/docker/example.env /srv/lorebay.env
-install -m 0644 deploy/docker/lorebayd.json /srv/inputs/lorebayd.json
+mkdir -p /srv/lorebay/settings /srv/lorebay/data
+install -m 0600 deploy/docker/example.env /srv/lorebay/lorebay.env
+install -m 0644 deploy/docker/lorebayd.json /srv/lorebay/settings/lorebayd.json
+chown 65532:65532 /srv/lorebay/data && chmod 0700 /srv/lorebay/data
 ```
 
-Edit `/srv/lorebay.env` using the table below and add `server_admins` to `/srv/inputs/lorebayd.json`, with users formatted as
-[documented](../README.md#usage) via `lorebayd hash-password` and an empty
-local data path. Before first start, check ownership, readability and running writers:
+Compose disables automatic creation for all bind mounts; ancestors must allow
+UID `65532` traversal. Create the certificate directory (`0700`, `live` symlink
+to `pair-initial`), validate, and start:
 
 ```bash
-set -a; . /srv/lorebay.env; set +a
-test -d "$DATA_DIRECTORY"
-stat -c '%u:%g %a %n' "$DATA_DIRECTORY" "$USERS_FILE" "$CONFIG_FILE"
-test -r "$USERS_FILE" && test -r "$CONFIG_FILE"
-pgrep -a lorebayd || true
-docker ps --no-trunc --format '{{.Names}} {{.Mounts}}'
-sudo chown 65532:65532 "$DATA_DIRECTORY" "$USERS_FILE"
-sudo chmod 0700 "$DATA_DIRECTORY"
-sudo chmod 0400 "$USERS_FILE"
-sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -r "$USERS_FILE"
-sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -r "$CONFIG_FILE"
-sudo setpriv --reuid=65532 --regid=65532 --clear-groups test -w "$DATA_DIRECTORY"
-```
-
-Expected data mode/owner is `65532:65532 700`; ancestors must allow UID 65532
-traversal. Grants change metadata only; the configuration must be readable by
-UID 65532 with no other `lorebayd` writing this data. Create the certificate directory:
-
-```bash
-sudo install -d -m 0700 "$CERTIFICATE_DIRECTORY" "$CERTIFICATE_DIRECTORY/pair-initial"
-sudo install -m 0600 /srv/inputs/certificate.pem "$CERTIFICATE_DIRECTORY/pair-initial/certificate.pem"
-sudo install -m 0600 /srv/inputs/key.pem "$CERTIFICATE_DIRECTORY/pair-initial/key.pem"
-sudo ln -s pair-initial "$CERTIFICATE_DIRECTORY/live"
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml config --quiet
-docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml up -d --wait
+docker compose --env-file /srv/lorebay/lorebay.env -f deploy/docker/compose.yml config --quiet
+docker compose --env-file /srv/lorebay/lorebay.env -f deploy/docker/compose.yml up -d --wait
 curl "https://$DOMAIN/readyz"
 ```
 
-Docker must preserve client addresses for rate limits. Its userland proxy,
-address-specific publishes or IPv6 without Docker IPv6 share the gateway
-address; check access logs. Compose sets no per-source nginx limit. Each address
-gets a quarter of the server's connections and requests; the trusted gateway
-has no share, so one client can crowd out others. nginx buffers non-upload
-bodies and bounds clients by its worker connections. Services restart unless
-stopped; `up --wait` waits for health (`ps`); nginx follows `lorebayd` DNS. Use
-the env/file flags for `logs`, `restart`, `down` (keeps data). Follow the [database restore procedure](../../docs/server/keep-running/back-up-and-restore.md#restore-a-database) to start from a backup.
-Only nginx serves HTTPS. Logs omit query strings, preview tokens and loopback `GET /readyz`.
-Replace certs with:
-```bash
-python3 -B deploy/common/replace-certificate.py --domain "$DOMAIN" \
-  --certificate /srv/inputs/new.pem --key /srv/inputs/new-key.pem \
-  --directory "$CERTIFICATE_DIRECTORY" \
-  --container "$(docker compose --env-file /srv/lorebay.env -f deploy/docker/compose.yml ps -q nginx)"
-```
-
-The shared script validates the staged pair and `nginx -t`, reloads, and checks
-what nginx serves; failure retains or restores the previous pair. For a nonstandard
-host HTTPS port, use `--connect` with nginx's reachable container address on port 443.
+Include `-f deploy/docker/acme.yml` when nginx serves Let's Encrypt HTTP-01
+challenges from `/srv/lorebay/acme` on port `80`. Docker must preserve client
+addresses for rate limits. Compose sets no per-source nginx limit; only nginx
+serves HTTPS. Follow
+[back-up-and-restore](../../docs/server/keep-running/back-up-and-restore.md)
+to restore from a backup, and [HTTPS](../../docs/server/set-up/https.md) to
+replace certificates.
 
 ## Configuration
+
 All supplied paths are absolute; every bind refuses a missing source.
+
 | Env key | Value |
 | --- | --- |
-| `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32`, share across processes and keep with backups |
-| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default [`team` and `Our organization`](../../docs/reference/server-owners/configuration.md#org-and-people) |
+| `HASH_KEY`, `PREVIEWS_GRANT_KEY` | Required 64 lowercase hex characters each: generate once with `openssl rand -hex 32` |
 | `ACTIONS_KEY` | Web process's Server Actions key; generate with `openssl rand -base64 32` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
-| `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
-| `USERS_FILE` | Existing users file, readable by UID 65532 |
-| `CONFIG_FILE` | Absolute path to a copy of `deploy/docker/lorebayd.json` with `server_admins` added, such as `[{"name": "Alice", "username": "alice"}]`; each username must be in the users file |
+| `DATA_DIRECTORY` | Existing private local directory, writable by UID `65532` |
+| `SETTINGS_DIRECTORY` | Read-only folder mounted at `/etc/lorebay` holding `lorebayd.json` (`0644`) and optional `users.yaml` (`0444`, or `0400` owned by `65532`) |
 | `CERTIFICATE_DIRECTORY` | Managed directory with `live` pointing to a certificate pair |
 | `HTTPS_PORT` | Published nginx port; default `443` |
 | `HTTPS_SUFFIX` | Empty for `443`; otherwise `:<HTTPS_PORT>` for the public origin |
 
-nginx forwards IPs, limits callers, raises a budget; custom paths update
-uploads/device map; align subnets. Allow 11 MiB (raise with texts/uploads),
-9 MiB for [8 MiB parts](../../docs/reference/server-owners/configuration.md#files). `nginx -t`, reload,
-`moon run deploy:check`. [Keys](../../docs/reference/server-owners/configuration.md).
+Set `org.slug` and `org.name` inside `lorebayd.json` (default `team` and `Our
+organization`; see
+[settings](../../docs/reference/server-owners/configuration.md#org-and-people)).
+nginx forwards IPs, limits callers, caps uploads at `9m` and general bodies at
+`11m`, and logs redacted paths. Run `moon run deploy:check` after edits.

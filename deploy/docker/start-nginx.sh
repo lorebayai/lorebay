@@ -20,4 +20,21 @@ sed -e "s/@DOMAIN@/$DOMAIN/g" \
     -e 's|@ACCESS_LOG@|access_log /var/log/nginx/access.log lorebay_redacted if=$lorebay_access_log;|g' \
     -e 's/@CONNECTION_LIMIT@//g' \
     /etc/lorebay/nginx.conf.in >> /etc/nginx/conf.d/default.conf
+if [ -d /var/www/acme ]; then
+cat >> /etc/nginx/conf.d/default.conf <<'CONFIG'
+server {
+    listen 80;
+    listen [::]:80;
+    access_log off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+    }
+
+    location / {
+        return 404;
+    }
+}
+CONFIG
+fi
 exec nginx -g 'daemon off;'

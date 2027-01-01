@@ -1,11 +1,13 @@
 import contextlib
 import fcntl
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
 import socket
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
@@ -28,6 +30,72 @@ def output(*args):
 
 def fail(message):
     raise SystemExit(message)
+
+
+def digest(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def fetch_release_files(
+    names,
+    directory,
+    version,
+    *,
+    archives=None,
+    release_url=None,
+    check_source=None,
+):
+    for name in (*names, "SHA256SUMS"):
+        destination = directory / name
+        if archives:
+            source = archives / name
+            try:
+                descriptor = os.open(
+                    source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                )
+            except OSError:
+                fail(
+                    f"Local release input must be a readable regular file without symlinks: {source}"
+                )
+            with os.fdopen(descriptor, "rb") as handle:
+                metadata = os.fstat(handle.fileno())
+                if not stat.S_ISREG(metadata.st_mode):
+                    fail(f"Local release input must be a regular file: {source}")
+                if check_source is not None:
+                    check_source(metadata, source)
+                with destination.open("wb") as target:
+                    shutil.copyfileobj(handle, target)
+        else:
+            base = (
+                release_url
+                or f"https://github.com/lorebayai/lorebay/releases/download/{version}"
+            )
+            if not base.startswith("https://"):
+                fail("Release downloads require HTTPS")
+            run(
+                "curl",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--output",
+                destination,
+                f"{base.rstrip('/')}/{name}",
+            )
+    checksums = (directory / "SHA256SUMS").read_text()
+    for name in names:
+        matches = re.findall(
+            rf"^([a-fA-F0-9]{{64}}) [ *]{re.escape(name)}$",
+            checksums,
+            flags=re.M,
+        )
+        if len(matches) != 1 or digest(directory / name) != matches[0].lower():
+            fail("Release SHA256SUMS checksum mismatch or missing archive entry")
 
 
 def atomic_write(path, content, mode=0o644):
@@ -119,13 +187,17 @@ def copy_pair(cert, key, directory):
         destination.chmod(0o600)
 
 
-def served_certificate(cert, domain, connect="127.0.0.1"):
+def leaf_der(cert):
     leaf = re.search(
         r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
-        cert.read_text(),
+        Path(cert).read_text(),
         re.S,
     ).group()
-    expected = ssl.PEM_cert_to_DER_cert(leaf)
+    return ssl.PEM_cert_to_DER_cert(leaf)
+
+
+def served_certificate(cert, domain, connect="127.0.0.1"):
+    expected = leaf_der(cert)
     context = ssl._create_unverified_context()
     last_error = None
     # Reload returns before nginx's master accepts the new configuration.

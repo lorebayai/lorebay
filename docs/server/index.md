@@ -7,10 +7,10 @@ server.
 
 ## Set it up
 
-- [Install](set-up/install.md): run `lorebayd` and the web process behind
-  nginx, natively or with Docker Compose.
-- [Web address and HTTPS](set-up/https.md): replace TLS certificates and check
-  nginx TLS defaults.
+- [Install](set-up/install.md): set up Docker Compose with HTTPS in two commands
+  and two answers.
+- [Web address and HTTPS](set-up/https.md): Let's Encrypt automation, own
+  certificates, replacement and nginx TLS defaults.
 - [Set up accounts and sign-in](set-up/accounts.md): manage database accounts,
   users files, usernames, sign-up policy, and OIDC issuers.
 - [Change a setting](set-up/settings.md): edit settings files or `LOREBAY__`
@@ -36,3 +36,5 @@ server.
   and manage operator acts from the database host.
 - [What is stored where](internals/data.md): see where data lives, how it is
   sealed and retained, and what deletion removes.
+- [Install without Docker](internals/install-without-docker.md): native
+  systemd setup, standalone archives, users files and process roles.

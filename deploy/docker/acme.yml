@@ -1,0 +1,11 @@
+services:
+  nginx:
+    ports:
+      - "80:80"
+    volumes:
+      - type: bind
+        source: /srv/lorebay/acme
+        target: /var/www/acme
+        read_only: true
+        bind:
+          create_host_path: false

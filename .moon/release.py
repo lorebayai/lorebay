@@ -10,7 +10,7 @@ import tarfile
 import tomllib
 from pathlib import Path
 
-from release_tools import install_tools
+from release_tools import build_server_script, install_tools
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -144,13 +144,16 @@ def assets():
             arcname="docs/server/keep-running/back-up-and-restore.md",
             filter=deployment_metadata,
         )
-    downloads = sorted(directory.glob("*.tar.gz"))
-    if len(downloads) != 6:
+    script = directory / "lorebay-server"
+    build_server_script(ROOT, script)
+    archives = sorted(directory.glob("*.tar.gz"))
+    if len(archives) != 6:
         raise SystemExit("Expected four executable archives, the web archive and the deployment bundle")
+    downloads = sorted([*archives, script], key=lambda p: p.name)
     checksums = []
-    for archive in downloads:
-        with archive.open("rb") as source:
-            checksums.append(f"{hashlib.file_digest(source, 'sha256').hexdigest()}  {archive.name}\n")
+    for item in downloads:
+        with item.open("rb") as source:
+            checksums.append(f"{hashlib.file_digest(source, 'sha256').hexdigest()}  {item.name}\n")
     (directory / "SHA256SUMS").write_text("".join(checksums))
 
 
@@ -159,10 +162,17 @@ def publish():
     directory = ROOT / "target" / "release-archives"
     expected = sorted(
         [f"{name}-{target}.tar.gz" for name in EXECUTABLES.values() for target in TARGETS]
-        + ["lorebay-web-x86_64-unknown-linux-gnu.tar.gz", "lorebay-deploy.tar.gz"]
+        + [
+            "lorebay-web-x86_64-unknown-linux-gnu.tar.gz",
+            "lorebay-deploy.tar.gz",
+            "lorebay-server",
+        ]
     )
-    archives = sorted(directory.glob("*.tar.gz"))
-    if [a.name for a in archives] != expected:
+    downloads = sorted(
+        [p for p in directory.iterdir() if p.is_file() and (p.name.endswith(".tar.gz") or p.name == "lorebay-server")],
+        key=lambda p: p.name,
+    )
+    if [d.name for d in downloads] != expected:
         raise SystemExit(f"Unexpected release downloads; expected: {expected}")
     checksums = directory / "SHA256SUMS"
     if not checksums.is_file():
@@ -175,7 +185,7 @@ def publish():
     arguments = ["gh", "release", "create", tag, "--repo", repository, "--verify-tag", "--draft", "--generate-notes", "--title", tag, "--notes", f"Lorebay {number}. Review the archives, deployment bundle, image and SHA256SUMS before publishing."]
     if "-" in number:
         arguments.append("--prerelease")
-    run(*arguments, *(str(a) for a in archives), str(checksums))
+    run(*arguments, *(str(d) for d in downloads), str(checksums))
 
 
 if __name__ == "__main__":

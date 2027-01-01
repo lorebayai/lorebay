@@ -5,19 +5,30 @@ import sys
 from pathlib import Path
 
 
-def snapshot(*flags):
-    exclude_db = "--exclude-db" in flags
-    blobs = Path("/srv/data/blobs/lorebay")
+def snapshot(*args):
+    exclude_db = False
+    data_dir = Path("/srv/data")
+    paths = []
+    iterator = iter(args)
+    for arg in iterator:
+        if arg == "--exclude-db":
+            exclude_db = True
+        elif arg == "--data":
+            data_dir = Path(next(iterator))
+        else:
+            paths.append(arg)
+    if not paths:
+        paths = [
+            "/etc/lorebay",
+            "/opt/lorebay",
+            "/etc/nginx/lorebay-tls",
+            "/etc/systemd/system/lorebay.service",
+            "/etc/systemd/system/lorebay-web.service",
+            "/etc/nginx/conf.d",
+            str(data_dir),
+        ]
+    blobs = data_dir / "blobs/lorebay"
     items = {}
-    paths = (
-        "/etc/lorebay",
-        "/opt/lorebay",
-        "/etc/nginx/lorebay-tls",
-        "/etc/systemd/system/lorebay.service",
-        "/etc/systemd/system/lorebay-web.service",
-        "/etc/nginx/conf.d",
-        "/srv/data",
-    )
     for name in paths:
         path = Path(name)
         children = sorted(path.rglob("*")) if path.is_dir() else []
@@ -28,7 +39,7 @@ def snapshot(*flags):
                 or (entry.parent == blobs / ".writes" and entry.name.startswith(".tmp"))
             ):
                 continue
-            if exclude_db and entry.parent == Path("/srv/data"):
+            if exclude_db and entry.parent == data_dir:
                 if entry.name.startswith("lorebay.sqlite3-"):
                     continue
                 if entry.name == "lorebay.sqlite3":

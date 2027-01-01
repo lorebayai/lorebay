@@ -31,10 +31,10 @@ at the [manual start page](index.md) or browse by part and group below.
       plugin.
 - **[Run your own server](server/index.md)**
   - **Set it up:**
-    - [Install](server/set-up/install.md): native, Docker Compose, release
-      archives, the two processes and loopback access.
-    - [Web address and HTTPS](server/set-up/https.md): replace TLS certificates
-      and check nginx TLS defaults.
+    - [Install](server/set-up/install.md): set up Docker Compose with HTTPS in
+      two commands and two answers.
+    - [Web address and HTTPS](server/set-up/https.md): Let's Encrypt
+      automation, own certificates, replacement and nginx TLS defaults.
     - [Set up accounts and sign-in](server/set-up/accounts.md): users file,
       usernames, server admins, sign-up policy, allowlist, setup links, bot
       check and OIDC issuers.
@@ -56,6 +56,8 @@ at the [manual start page](index.md) or browse by part and group below.
       one account and manage operator acts.
     - [What is stored where](server/internals/data.md): where data is stored,
       sealing, retention, erasure, account deletion and org deletion.
+    - [Install without Docker](server/internals/install-without-docker.md):
+      native systemd setup, standalone archives, users files and process roles.
 - **[Reference](reference/index.md)**
   - **For scripts:**
     - [Command line](reference/scripts/cli.md): generated from `lorebay` and

@@ -81,6 +81,7 @@ class Suite:
         self.images = []
         self.compose_args = None
         self.compose_data = None
+        self.compose_settings = None
         self.compose_users = None
         self.compose_healthy_at = None
         self.port = None
@@ -236,7 +237,7 @@ class Suite:
     def local_files(self, directory):
         archives = directory / "release-archives" / TARGET
         self.local_image_path = directory / "release-images" / TARGET / "image"
-        for name in (*NATIVE_ARCHIVES, "lorebay-deploy.tar.gz", "SHA256SUMS"):
+        for name in (*NATIVE_ARCHIVES, "lorebay-deploy.tar.gz", "lorebay-server", "SHA256SUMS"):
             shutil.copyfile(archives / name, self.release / name)
         self.version = None
         self.say("Local release: qualifying native build output " + TARGET)
@@ -249,7 +250,7 @@ class Suite:
             digest, name = match.groups()
             require(name not in sums and name not in (".", ".."), "Duplicate or invalid release checksum entry")
             sums[name] = digest.lower()
-        expected = set(NATIVE_ARCHIVES) | {"lorebay-deploy.tar.gz"}
+        expected = set(NATIVE_ARCHIVES) | {"lorebay-deploy.tar.gz", "lorebay-server"}
         require(expected <= sums.keys(), "SHA256SUMS is missing required release files")
         for name in sorted(expected):
             with (self.release / name).open("rb") as stream:
@@ -625,9 +626,13 @@ class Suite:
         else:
             self.say(f"Failed to copy test results from {client}: {result.stderr.strip()}")
 
-    def run_playwright(self, client, project, spec):
+    def run_playwright(self, client, project, spec, extra_env=None):
+        env_args = [part for k, v in (extra_env or {}).items() for part in ("-e", f"{k}={v}")]
         try:
-            result = self.execute(
+            result = self.docker(
+                "exec",
+                "-i",
+                *env_args,
                 client,
                 "pnpm",
                 "--filter",
@@ -860,7 +865,21 @@ class Suite:
         ]
 
     def native_snapshot(self, name, exclude_db=False):
-        args = ["python3", "-B", "/srv/fixtures.py", "snapshot"]
+        args = [
+            "python3",
+            "-B",
+            "/srv/fixtures.py",
+            "snapshot",
+            "--data",
+            "/srv/data",
+            "/etc/lorebay",
+            "/opt/lorebay",
+            "/etc/nginx/lorebay-tls",
+            "/etc/systemd/system/lorebay.service",
+            "/etc/systemd/system/lorebay-web.service",
+            "/etc/nginx/conf.d",
+            "/srv/data",
+        ]
         if exclude_db:
             args.append("--exclude-db")
         return json.loads(self.execute(name, *args).stdout)
@@ -1319,11 +1338,14 @@ class Suite:
 
     def compose_inputs(self):
         data = self.data / "data"
-        users = self.data / "users.yaml"
+        settings = self.data / "settings"
+        users = settings / "users.yaml"
         self.run("sudo", "-n", "mkdir", "-m", "0700", data)
+        self.run("sudo", "-n", "mkdir", "-m", "0755", settings)
         self.run("sudo", "-n", "cp", self.root / "users.yaml", users)
         self.run("sudo", "-n", "chown", "65532:65532", data, users)
         self.run("sudo", "-n", "chmod", "0400", users)
+        self.compose_settings = settings
         self.compose_users = users
         access = self.container(
             "compose-access",
@@ -1353,22 +1375,25 @@ class Suite:
         (tls / "live").symlink_to("initial")
         config = json.loads((self.bundle / "deploy/docker/lorebayd.json").read_text())
         config["server_admins"] = self.server_admins
+        config["users_file"] = "/etc/lorebay/users.yaml"
+        config["org"] = {"slug": "journeys", "name": "Journeys"}
         config.update(JOURNEY_SETTINGS)
         config_file = self.root / "lorebayd.json"
         config_file.write_text(json.dumps(config))
-        config_file.chmod(0o644)
+        self.run("sudo", "-n", "cp", config_file, self.compose_settings / "lorebayd.json")
+        self.run("sudo", "-n", "chmod", "0644", self.compose_settings / "lorebayd.json")
         actions_key = base64.b64encode(secrets.token_bytes(32)).decode()
         self.secrets.append(actions_key)
         previews_grant_key = secrets.token_hex(32)
         self.secrets.append(previews_grant_key)
         env = self.root / "compose.env"
         env.write_text(
-            f"HASH_KEY={secrets.token_hex(32)}\nORG_SLUG=journeys\nORG_NAME=Journeys\n"
+            f"HASH_KEY={secrets.token_hex(32)}\n"
             f"ACTIONS_KEY={actions_key}\nDOMAIN={self.domain}\n"
             f"PREVIEWS_GRANT_KEY={previews_grant_key}\n"
             f"HTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
-            f"DATA_DIRECTORY={data}\nUSERS_FILE={self.compose_users}\n"
-            f"CONFIG_FILE={config_file}\nCERTIFICATE_DIRECTORY={tls}\n"
+            f"DATA_DIRECTORY={data}\nSETTINGS_DIRECTORY={self.compose_settings}\n"
+            f"CERTIFICATE_DIRECTORY={tls}\n"
         )
         app_override = {
             "image": self.server_image,
@@ -1404,7 +1429,7 @@ class Suite:
     def compose_missing_sources(self):
         details = json.loads(self.compose("config", "--format", "json").stdout)
         self.pull(details["services"]["nginx"]["image"])
-        for variable in ("DATA_DIRECTORY", "USERS_FILE", "CONFIG_FILE", "CERTIFICATE_DIRECTORY"):
+        for variable in ("DATA_DIRECTORY", "SETTINGS_DIRECTORY", "CERTIFICATE_DIRECTORY"):
             missing = self.root / ("missing-" + variable.lower())
             result = self.compose("up", "-d", env=self.environment | {variable: str(missing)}, check=False)
             require(
@@ -1498,6 +1523,318 @@ class Suite:
         for name in (self.client_a, self.client_b):
             self.docker("rm", "-f", "-v", name)
 
+    def setup_snapshot(self, host):
+        args = [
+            "python3",
+            "-B",
+            "/srv/fixtures.py",
+            "snapshot",
+            "--exclude-db",
+            "--data",
+            "/srv/lorebay/data",
+            "/srv/lorebay",
+            "/usr/local/bin/lorebay-server",
+            "/srv/lorebay/data",
+        ]
+        return json.loads(self.execute(host, *args).stdout)
+
+    def setup_container_states(self, host):
+        out = self.execute(
+            host,
+            "sh",
+            "-c",
+            "docker ps -aq | sort | xargs -r docker inspect --format '{{.Id}} {{.State.StartedAt}}'",
+        ).stdout.strip()
+        return sorted(out.splitlines())
+
+    def setup_load_images(self, host):
+        compose_text = (self.bundle / "deploy/docker/compose.yml").read_text()
+        match_app = re.search(r"^\s*image:\s*(ghcr\.io/lorebayai/lorebayd:\S+)", compose_text, re.M)
+        match_nginx = re.search(r"^\s*image:\s*(nginx:\S+)", compose_text, re.M)
+        require(match_app and match_nginx, "Could not parse images from compose.yml")
+        app_ref, nginx_ref = match_app.group(1), match_nginx.group(1)
+        self.pull(nginx_ref)
+        self.docker("tag", self.server_image, app_ref)
+        try:
+            save = subprocess.Popen(
+                ["docker", "save", app_ref, nginx_ref],
+                stdout=subprocess.PIPE,
+                env=self.environment,
+            )
+            load = subprocess.run(
+                ["docker", "exec", "-i", host, "docker", "load"],
+                stdin=save.stdout,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env=self.environment,
+            )
+            if save.stdout:
+                save.stdout.close()
+            require(save.wait(timeout=60) == 0 and load.returncode == 0, f"Image load failed: {load.stderr}")
+        finally:
+            self.docker("image", "rm", app_ref, check=False)
+
+    def setup_start_host(self):
+        self.method = "setup"
+        network = self.network("setup")
+        host_image = self.build("docker-host")
+        host = self.container(
+            "setup-host",
+            host_image,
+            "--network",
+            network,
+            "--privileged",
+            "--cgroupns=private",
+            "--security-opt",
+            "label=disable",
+            "--tmpfs",
+            "/run",
+            "--tmpfs",
+            "/run/lock",
+            "--tmpfs",
+            "/tmp:exec",
+        )
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            sys_state = self.execute(host, "systemctl", "is-system-running", check=False).stdout.strip()
+            dv = self.execute(host, "docker", "version", check=False).returncode
+            dcv = self.execute(host, "docker", "compose", "version", check=False).returncode
+            if sys_state in ("running", "degraded") and dv == 0 and dcv == 0:
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError("docker-host systemd or Docker daemon did not start")
+        self.setup_load_images(host)
+        self.execute(host, "mkdir", "-p", "/srv/archives", "/srv/inputs")
+        self.copy(self.release / "lorebay-server", host, "/srv/lorebay-server")
+        self.execute(host, "chmod", "0755", "/srv/lorebay-server")
+        for filename in ("lorebay-deploy.tar.gz", "SHA256SUMS"):
+            self.copy(self.release / filename, host, "/srv/archives/" + filename)
+        for filename in ("certificate.pem", "key.pem"):
+            self.copy(self.root / filename, host, "/srv/inputs/" + filename)
+        self.copy(HERE / "fixtures.py", host, "/srv/fixtures.py")
+        self.execute(host, "python3", "-B", "/srv/fixtures.py", "hosts", self.domain, "127.0.0.1")
+        return network, host
+
+    def setup_refusal_443(self, host):
+        hold_py = (
+            "import os, pathlib, socket; "
+            "s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+            "s.bind(('0.0.0.0', 443)); s.listen(1); "
+            "pathlib.Path('/tmp/hold443.pid').write_text(str(os.getpid())); "
+            "import signal; signal.pause()"
+        )
+        self.execute(host, "sh", "-c", f"python3 -c {shlex.quote(hold_py)} >/dev/null 2>&1 &")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            ready = self.execute(
+                host,
+                "python3",
+                "-c",
+                "import socket; s=socket.create_connection(('127.0.0.1', 443), 1); s.close()",
+                check=False,
+            ).returncode
+            if ready == 0:
+                break
+            time.sleep(0.1)
+        require(ready == 0, "Hold listener on 443 did not start")
+        try:
+            res = self.execute(
+                host,
+                "python3",
+                "-B",
+                "/srv/lorebay-server",
+                "setup",
+                "--archives",
+                "/srv/archives",
+                "--address",
+                self.domain,
+                "--admin",
+                "server-admin",
+                "--certificate",
+                "/srv/inputs/certificate.pem",
+                "--key",
+                "/srv/inputs/key.pem",
+                check=False,
+            )
+            require(
+                res.returncode != 0 and "443" in res.stdout + res.stderr,
+                "Setup did not refuse held port 443: " + res.stdout + res.stderr,
+            )
+            require(
+                self.execute(host, "test", "!", "-e", "/srv/lorebay", check=False).returncode == 0,
+                "Refused setup created /srv/lorebay",
+            )
+        finally:
+            self.execute(host, "sh", "-c", "kill $(cat /tmp/hold443.pid) 2>/dev/null || true; rm -f /tmp/hold443.pid")
+        self.say("PASS setup_refuses_port_443_and_leaves_nothing")
+
+    def setup_interrupted_and_rerun(self, host):
+        inner = (
+            "echo SETUP_SID=$(ps -o sid= -p $$); "
+            "exec python3 -B /srv/lorebay-server setup --archives /srv/archives "
+            "--certificate /srv/inputs/certificate.pem --key /srv/inputs/key.pem"
+        )
+        proc = subprocess.Popen(
+            ["docker", "exec", "-i", host, "script", "-qec", f"sh -c {shlex.quote(inner)}", "/dev/null"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=self.environment,
+        )
+        assert proc.stdin and proc.stdout
+        proc.stdin.write(f"{self.domain}\nserver-admin\n")
+        proc.stdin.flush()
+        sid = None
+        started = False
+        deadline = time.monotonic() + 60
+        try:
+            while time.monotonic() < deadline:
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                m = re.search(r"SETUP_SID=(\d+)", line)
+                if m:
+                    sid = m.group(1)
+                if "Starting Lorebay..." in line:
+                    started = True
+                    break
+            require(sid and started, "Setup did not reach start step during interrupt test")
+            self.execute(host, "pkill", "-TERM", "-s", sid, check=False)
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=15)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if self.execute(host, "pgrep", "-f", "lorebay-server|docker compose", check=False).returncode != 0:
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Interrupted setup processes did not exit")
+        self.say("PASS setup_interrupted_on_start")
+
+        rerun_cmd = (
+            "python3 -B /srv/lorebay-server setup --archives /srv/archives "
+            "--certificate /srv/inputs/certificate.pem --key /srv/inputs/key.pem"
+        )
+        rerun = self.execute(
+            host,
+            "script",
+            "-qec",
+            rerun_cmd,
+            "/dev/null",
+            input=f"{self.domain}\nserver-admin\n",
+            timeout=600,
+        )
+        out = rerun.stdout + rerun.stderr
+        require(f"Lorebay is running at https://{self.domain}" in out, "Setup rerun did not finish")
+        links = re.findall(rf"https://{re.escape(self.domain)}/sign-in/setup\?code=\S+", out)
+        require(len(links) == 1, f"Expected one setup link in output, got {len(links)}")
+        setup_link = links[0]
+        self.secrets.append(setup_link)
+        self.say(out.strip())
+        return setup_link, out
+
+    def setup_checks(self):
+        self.stage = "setup: checks"
+        self.say("BEGIN " + self.stage)
+        network, host = self.setup_start_host()
+        try:
+            self.setup_refusal_443(host)
+            setup_link, setup_out = self.setup_interrupted_and_rerun(host)
+            self.execute(host, "lorebay-server", "lorebayd", "restore", "status")
+            self.say("PASS setup_installed_cli_and_lorebayd_passthrough")
+
+            client = self.client("setup-client", network, host)
+            try:
+                self.write_pool(client)
+                self.run_playwright(client, "host", "src/installed/setup.test.ts", extra_env={"SETUP_LINK": setup_link})
+                self.execute(client, "rm", "-rf", "/pool")
+            finally:
+                self.docker("rm", "-f", "-v", client, check=False)
+                if client in self.containers:
+                    self.containers.remove(client)
+            self.say("PASS setup_signed_in_server_admin_over_https")
+
+            for path, expected in (
+                ("/srv/lorebay/lorebay.env", "0:0 600"),
+                ("/srv/lorebay/tls", "0:0 700"),
+                ("/srv/lorebay/tls/live/key.pem", "0:0 600"),
+                ("/srv/lorebay/data", "65532:65532 700"),
+            ):
+                actual = self.execute(host, "stat", "-c", "%u:%g %a", path).stdout.strip()
+                require(actual == expected, f"Mode/owner mismatch on {path}: {actual}")
+            env_text = self.execute(host, "cat", "/srv/lorebay/lorebay.env").stdout
+            for line in env_text.splitlines():
+                key, _, val = line.partition("=")
+                if key in ("HASH_KEY", "PREVIEWS_GRANT_KEY", "ACTIONS_KEY") and val:
+                    self.secrets.append(val)
+            compose_logs = self.execute(
+                host,
+                "sh",
+                "-c",
+                "docker compose --project-name lorebay --env-file /srv/lorebay/lorebay.env "
+                "-f /srv/lorebay/deploy/docker/compose.yml logs --no-color",
+            ).stdout
+            for secret in self.secrets:
+                if secret == setup_link:
+                    require(compose_logs.count(secret) == 1 and setup_out.count(secret) == 1, "Setup link leaked")
+                else:
+                    require(secret not in setup_out and secret not in compose_logs, "Secret leaked in setup or logs")
+            self.say("PASS setup_secrets_private_and_unleaked")
+
+            before_snap = self.setup_snapshot(host)
+            before_states = self.setup_container_states(host)
+            second = self.execute(host, "lorebay-server", "setup")
+            require("already set up; nothing changed" in second.stdout, "Second setup was not idempotent")
+            require(self.setup_snapshot(host) == before_snap, "Second setup modified host files")
+            require(self.setup_container_states(host) == before_states, "Second setup restarted containers")
+            self.say("PASS second_setup_changes_nothing")
+
+            orig_cfg = self.execute(host, "cat", "/srv/lorebay/settings/lorebayd.json").stdout
+            bad_cfg = json.loads(orig_cfg)
+            bad_cfg["org"] = {"slug": "Bad Slug!"}
+            self.execute(host, "sh", "-c", "cat > /srv/lorebay/settings/lorebayd.json", input=json.dumps(bad_cfg))
+            bad_restart = self.execute(host, "lorebay-server", "restart", check=False)
+            require(
+                bad_restart.returncode != 0 and "org.slug" in bad_restart.stdout + bad_restart.stderr,
+                "Restart did not refuse invalid org.slug",
+            )
+            require(self.setup_container_states(host) == before_states, "Refused restart changed containers")
+            ready = self.execute(
+                host,
+                "curl",
+                "-fsS",
+                "--cacert",
+                "/srv/inputs/certificate.pem",
+                "--resolve",
+                f"{self.domain}:443:127.0.0.1",
+                f"https://{self.domain}/readyz",
+            )
+            require(json.loads(ready.stdout)["status"] == "ok", "Server stopped answering after refused restart")
+            self.execute(host, "sh", "-c", "cat > /srv/lorebay/settings/lorebayd.json", input=orig_cfg)
+            self.execute(host, "lorebay-server", "restart")
+            self.execute(
+                host,
+                "curl",
+                "-fsS",
+                "--cacert",
+                "/srv/inputs/certificate.pem",
+                "--resolve",
+                f"{self.domain}:443:127.0.0.1",
+                f"https://{self.domain}/readyz",
+            )
+            self.say("PASS setup_restart_refuses_bad_config_and_recovers")
+        finally:
+            self.docker("rm", "-f", "-v", host, check=False)
+            if host in self.containers:
+                self.containers.remove(host)
+            self.docker("network", "rm", network, check=False)
+            if network in self.networks:
+                self.networks.remove(network)
+
 
 def main():
     if len(sys.argv) != 1:
@@ -1512,6 +1849,7 @@ def main():
         suite.release_files()
         suite.prepare()
         suite.compose_checks()
+        suite.setup_checks()
         for base in ("debian:12", "ubuntu:26.04"):
             suite.native_checks(base)
     except (Exception, KeyboardInterrupt) as error:
