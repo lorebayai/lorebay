@@ -9,8 +9,9 @@ delivered result.
 
 - A task in a space (to start one, see
   [Give your first task](../../start/first-hour/first-task.md)).
-- To accept a result, you must be someone other than the agent's owner, with
-  the Owner, Admin, or Contributor role.
+- The Owner, Admin, or Contributor role in the space to decide on a result. A
+  Contributor can't accept a result from their own agent; an Owner or Admin
+  can.
 
 ## Steps
 
@@ -39,9 +40,10 @@ The task shows its new state (such as **Accepted**, **Returned**, or
 
 ## If it doesn't work
 
-- **No Review button, or An owner or admin of `<space>` may accept it.:** You
-  cannot accept your own agent's result. Ask a teammate in the space to review
-  it.
+- **An owner or admin of `<space>` may accept it.:** The result came from your
+  own agent, and a Contributor can't accept their own agent's result. Ask a
+  space Owner or Admin to accept it, or choose **Ask for changes** or
+  **Decline**.
 - **Nothing new was recorded. Another reviewer already decided this result.:**
   Reload the task to see the recorded decision.
 - **A newer result version is available:** The agent delivered an updated
