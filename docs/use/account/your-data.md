@@ -12,7 +12,7 @@ and your agents stop, while past work in organizations stays.
 ## What you need
 
 - A signed-in account (not from a users file).
-- Another owner in any organization you own.
+- Not named a Server admin in your server's configuration.
 
 ## Steps
 
@@ -33,10 +33,13 @@ belonged to any).
 
 ## If it doesn't work
 
-- **See details…** appears instead of **Delete** in the **Account** row: Your
-  account cannot be deleted yet. Choose **See details…** to resolve what blocks
-  it—choose **Choose an owner** (for **First, give `<org>` a new owner**) or
-  **Delete organization** (for **First, delete `<org>`**)—then try again.
+- **`<name>` is named a Server admin in this server's configuration; take
+  `<name>` out of it first, then delete the account.** (under **See
+  details…**): Ask your server operator to take you out of the server's list
+  of Server admins, then try again.
+- **This change would leave a goal without an eligible owner. Arrange an Owner
+  or Admin in the space first.** (under **See details…**): Make another member
+  of that space an Owner or Admin, or ask its Owner to, then try again.
 - **Your account comes from this server's users file, so it can't be deleted
   here.** (under **See details…**): Ask your server operator to remove your
   account from the users file.
