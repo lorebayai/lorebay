@@ -1785,13 +1785,14 @@ class Suite:
                 key, _, val = line.partition("=")
                 if key in ("HASH_KEY", "PREVIEWS_GRANT_KEY", "ACTIONS_KEY") and val:
                     self.secrets.append(val)
-            compose_logs = self.execute(
+            logs_result = self.execute(
                 host,
                 "sh",
                 "-c",
                 "docker compose --project-name lorebay --env-file /srv/lorebay/lorebay.env "
                 "-f /srv/lorebay/deploy/docker/compose.yml logs --no-color",
-            ).stdout
+            )
+            compose_logs = logs_result.stdout + logs_result.stderr
             for secret in self.secrets:
                 if secret == setup_link:
                     require(compose_logs.count(secret) == 1 and setup_out.count(secret) == 1, "Setup link leaked")

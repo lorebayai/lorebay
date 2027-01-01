@@ -1,6 +1,7 @@
 """Setup command for lorebay-server: preflight checks, files, TLS, install, and start."""
 
 import base64
+import errno
 import http.server
 import json
 import os
@@ -154,9 +155,9 @@ def _bind_dual_stack(port):
     except OSError as ipv6_error:
         # Fallback only when IPv6 is disabled on the host; port-in-use errors must still fail.
         if ipv6_error.errno in (
-            getattr(socket, "EAFNOSUPPORT", 97),
-            getattr(socket, "EPROTONOSUPPORT", 93),
-            getattr(socket, "EADDRNOTAVAIL", 99),
+            errno.EAFNOSUPPORT,
+            errno.EPROTONOSUPPORT,
+            errno.EADDRNOTAVAIL,
         ):
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
