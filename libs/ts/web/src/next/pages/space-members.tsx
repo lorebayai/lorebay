@@ -444,6 +444,13 @@ async function SpaceMembersPage({
 }
 
 export default withAreas(
-  ["web.connectAi", "requests", "spaceManage", "spaces", "ui.people"],
+  [
+    "web.changeSummary",
+    "web.connectAi",
+    "requests",
+    "spaceManage",
+    "spaces",
+    "ui.people",
+  ],
   SpaceMembersPage,
 );
