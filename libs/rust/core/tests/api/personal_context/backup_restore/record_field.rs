@@ -206,7 +206,7 @@ async fn seed_captured_period_update(state: &LibraryState, clock: &StepClock, f:
         .run_write(async |w| add_goal_update(w, &f.agent, target, update).await)
         .await
         .unwrap();
-    advance_past_period(&state, clock).await;
+    advance_past_period(state, clock).await;
     recorded.id
 }
 
@@ -239,10 +239,11 @@ async fn seed_captured_blocked_period(
         .run_write(async |w| block_goal(w, &f.agent, target, block).await)
         .await
         .unwrap();
-    let RequestRead::Full(wait) = &goal.waiting[0] else {
-        panic!("expected full waiting request");
-    };
-    let req_id = wait.request.id;
+    let req_id = match &goal.waiting[0] {
+        RequestRead::Full(wait) => Some(wait.request.id),
+        RequestRead::Waiting { .. } => None,
+    }
+    .unwrap();
     advance_past_period(state, clock).await;
     req_id
 }
