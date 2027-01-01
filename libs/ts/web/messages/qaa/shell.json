@@ -104,5 +104,10 @@
   "agentPanel": {
     "title": "[qaa] Agent",
     "close": "[qaa] Close agent"
+  },
+  "dialogParts": {
+    "noMatches": "[qaa] No matches",
+    "cancel": "[qaa] Cancel",
+    "done": "[qaa] Done"
   }
 }

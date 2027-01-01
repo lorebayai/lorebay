@@ -471,7 +471,8 @@
   position: relative;
   flex: 0 1 auto;
   min-block-size: 72px;
-  overflow: clip;
+  overflow-x: auto;
+  overflow-y: clip;
   max-block-size: 38dvh;
   padding: var(--space-sm) var(--space-md);
   background: var(--color-surface-raised);

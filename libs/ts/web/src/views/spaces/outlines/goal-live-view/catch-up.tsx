@@ -20,6 +20,7 @@ import {
 import { Link } from "@lorebay/ui/link";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
+import { DialogDone } from "../../../../shell/dialog-parts";
 import {
   followRouteLink,
   isPlainLinkClick,
@@ -421,7 +422,7 @@ export function CatchUp({
             </>
           )}
         </DialogBody>
-        {latestUpdate && !noSteps && (
+        {latestUpdate && !noSteps ? (
           <DialogFooter>
             <div className={css.navigation} data-phone={phone || undefined}>
               {phone ? (
@@ -436,6 +437,10 @@ export function CatchUp({
                 </>
               )}
             </div>
+          </DialogFooter>
+        ) : (
+          <DialogFooter>
+            <DialogDone />
           </DialogFooter>
         )}
       </DialogContent>

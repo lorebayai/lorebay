@@ -29,9 +29,11 @@ import {
   DialogBody,
   DialogClose,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@lorebay/ui/dialog";
+import { DialogCancel } from "../../../../shell/dialog-parts";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
@@ -235,6 +237,10 @@ function Preferences({
       ? serverAlwaysSent.trim()
       : t("web.catchUp.notificationSettings.defaultAlwaysSent");
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [selectedMutedId, setSelectedMutedId] = useState<string | null>(null);
+  const lastMutedId = useRef<string | null>(null);
+  const closedByUnmute = useRef(false);
+  const mutedRows = useRef(new Map<string, HTMLLIElement>());
   const timeId = useId();
   const frequencyId = useId();
   const zoneId = useId();
@@ -279,6 +285,14 @@ function Preferences({
     else (alwaysSent.current ?? noEmail.current)?.focus();
   }, [mutedItems]);
 
+  function mutedButton(id: string): HTMLButtonElement | undefined {
+    return (
+      unmuteButtons.current.get(id) ??
+      mutedRows.current.get(id)?.querySelector<HTMLButtonElement>("button") ??
+      undefined
+    );
+  }
+
   function unmute(item: MutedItem, button: HTMLElement) {
     if (disabled) return;
     if (button.ownerDocument.activeElement === button) {
@@ -290,6 +304,14 @@ function Preferences({
       };
     }
     onUnmute(item.id);
+  }
+
+  const selectedMutedItem =
+    compact && selectedMutedId !== null
+      ? mutedItems.find(({ id }) => id === selectedMutedId)
+      : undefined;
+  if (selectedMutedId !== null && !selectedMutedItem) {
+    setSelectedMutedId(null);
   }
 
   function changeDigest(
@@ -546,47 +568,79 @@ function Preferences({
             >
               <ul className={styles.muteList}>
                 {mutedItems.map((item) => (
-                  <li key={item.id}>
-                    {item.kind === "agent" ? (
-                      <AgentMark
-                        variant="plain"
-                        name={item.name}
-                        harness={item.harness}
-                        tone={item.tone}
-                        nested
-                        description={item.label}
+                  <li
+                    key={item.id}
+                    ref={(node) => {
+                      if (node) mutedRows.current.set(item.id, node);
+                      else mutedRows.current.delete(item.id);
+                    }}
+                  >
+                    {compact ? (
+                      <SettingsRow
+                        leading={
+                          item.kind === "agent" ? (
+                            <AgentMark
+                              variant="plain"
+                              name={item.name}
+                              harness={item.harness}
+                              tone={item.tone}
+                              nested
+                            />
+                          ) : (
+                            <Tile icon={Target} size="sm" />
+                          )
+                        }
+                        label={item.name}
+                        value={item.kind === "agent" ? item.label : ""}
+                        activateDisabled={disabled}
+                        onActivate={() => {
+                          lastMutedId.current = item.id;
+                          closedByUnmute.current = false;
+                          setSelectedMutedId(item.id);
+                        }}
                       />
                     ) : (
-                      <div className={styles.muteGoal}>
-                        <Tile icon={Target} size="sm" />
-                        <div>
-                          <strong>{item.name}</strong>
-                          <p>{item.key}</p>
-                        </div>
-                      </div>
+                      <>
+                        {item.kind === "agent" ? (
+                          <AgentMark
+                            variant="plain"
+                            name={item.name}
+                            harness={item.harness}
+                            tone={item.tone}
+                            nested
+                            description={item.label}
+                          />
+                        ) : (
+                          <div className={styles.muteGoal}>
+                            <Tile icon={Target} size="sm" />
+                            <strong>{item.name}</strong>
+                          </div>
+                        )}
+                        <Button
+                          ref={(button) => {
+                            if (button)
+                              unmuteButtons.current.set(item.id, button);
+                            else unmuteButtons.current.delete(item.id);
+                          }}
+                          size="lg"
+                          variant="ghost"
+                          aria-label={t(
+                            "web.catchUp.notificationSettings.unmuteAria",
+                            { name: `\u2068${item.name}\u2069` },
+                          )}
+                          disabled={disabled}
+                          onBlur={() => {
+                            if (unmuteFocus.current?.id === item.id)
+                              unmuteFocus.current = null;
+                          }}
+                          onClick={(event) => {
+                            unmute(item, event.currentTarget);
+                          }}
+                        >
+                          {t("web.catchUp.notificationSettings.unmute")}
+                        </Button>
+                      </>
                     )}
-                    <Button
-                      ref={(button) => {
-                        if (button) unmuteButtons.current.set(item.id, button);
-                        else unmuteButtons.current.delete(item.id);
-                      }}
-                      size={compact ? "touch" : "lg"}
-                      variant="ghost"
-                      aria-label={t(
-                        "web.catchUp.notificationSettings.unmuteAria",
-                        { name: `\u2068${item.name}\u2069` },
-                      )}
-                      disabled={disabled}
-                      onBlur={() => {
-                        if (unmuteFocus.current?.id === item.id)
-                          unmuteFocus.current = null;
-                      }}
-                      onClick={(event) => {
-                        unmute(item, event.currentTarget);
-                      }}
-                    >
-                      {t("web.catchUp.notificationSettings.unmute")}
-                    </Button>
                   </li>
                 ))}
               </ul>
@@ -650,6 +704,72 @@ function Preferences({
             </div>
           )}
         </SettingsTray>
+      )}
+      {compact && (
+        <Dialog
+          presentation="sheet"
+          open={Boolean(selectedMutedItem)}
+          onOpenChange={(open) => {
+            if (!open) setSelectedMutedId(null);
+          }}
+        >
+          <DialogBackdrop />
+          <DialogContent
+            initialFocus="content"
+            finalFocus={() => {
+              if (closedByUnmute.current) {
+                closedByUnmute.current = false;
+                const origin = unmuteFocus.current;
+                unmuteFocus.current = null;
+                const next =
+                  (origin?.nextId && mutedButton(origin.nextId)) ||
+                  (origin?.previousId && mutedButton(origin.previousId)) ||
+                  mutedButton(mutedItems.at(-1)?.id ?? "");
+                if (next && !next.disabled) return next;
+                return alwaysSent.current ?? noEmail.current ?? null;
+              }
+              return lastMutedId.current
+                ? (mutedButton(lastMutedId.current) ?? null)
+                : null;
+            }}
+          >
+            {selectedMutedItem && (
+              <>
+                <DialogHeader>
+                  <DialogTitle>{selectedMutedItem.name}</DialogTitle>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogCancel
+                    phone
+                    onClick={() => {
+                      setSelectedMutedId(null);
+                    }}
+                  />
+                  <Button
+                    size="touch"
+                    variant="primary"
+                    disabled={disabled}
+                    onClick={() => {
+                      const index = mutedItems.findIndex(
+                        ({ id }) => id === selectedMutedItem.id,
+                      );
+                      unmuteFocus.current = {
+                        id: selectedMutedItem.id,
+                        nextId: mutedItems[index + 1]?.id,
+                        previousId: mutedItems[index - 1]?.id,
+                      };
+                      closedByUnmute.current = true;
+                      onUnmute(selectedMutedItem.id);
+                      setSelectedMutedId(null);
+                    }}
+                  >
+                    {t("web.catchUp.notificationSettings.unmute")}
+                  </Button>
+                </DialogFooter>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
       )}
       {scheduleAvailable && (
         <SettingsSheet

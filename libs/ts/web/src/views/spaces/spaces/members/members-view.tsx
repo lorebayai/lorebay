@@ -1592,13 +1592,17 @@ function Roster({
             <MembersHeading />
             <PhoneHeaderEnd>{menu}</PhoneHeaderEnd>
           </>
+        ) : phone ? (
+          <div data-space-tab-heading="">
+            <Header title={t("web.spaceManage.members.title")} actions={menu} />
+          </div>
         ) : (
           <Header
             title={t("web.spaceManage.members.title")}
             actions={
               <>
-                {!phone && !showToolbar && displayControl}
-                {!phone && (personalLine ?? primaryButton)}
+                {!showToolbar && displayControl}
+                {personalLine ?? primaryButton}
                 {menu}
               </>
             }

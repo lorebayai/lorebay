@@ -16,6 +16,7 @@ import {
 } from "@lorebay/ui/space-card";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { RefObject } from "react";
+import { DialogDone } from "../../../../shell/dialog-parts";
 import { DirectoryDialog } from "./directory-dialog";
 
 export function SpaceRecord({
@@ -86,7 +87,7 @@ export function SpaceRecord({
         : t("web.spaces.spaceRecord.join")}
     </Button>
   );
-  const footer =
+  const actionFooter =
     space.archived && canRestore && !offline ? (
       <>
         {open}
@@ -105,6 +106,15 @@ export function SpaceRecord({
     ) : (
       open || join
     );
+  const doneButton = phone ? <DialogDone variant="ghost" /> : undefined;
+  const footer = actionFooter ? (
+    <>
+      {actionFooter}
+      {doneButton}
+    </>
+  ) : (
+    doneButton
+  );
 
   return (
     <DirectoryDialog

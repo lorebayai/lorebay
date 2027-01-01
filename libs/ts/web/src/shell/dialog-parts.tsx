@@ -211,3 +211,28 @@ export function DialogCancel({
     </Button>
   );
 }
+
+export function DialogDone({
+  onClick,
+  phone = true,
+  variant = "primary",
+}: {
+  onClick?: () => void;
+  phone?: boolean;
+  variant?: "primary" | "ghost";
+}) {
+  const t = useTranslations();
+  return (
+    <DialogClose
+      render={
+        <Button
+          size={phone ? "touch" : "lg"}
+          variant={variant}
+          onClick={onClick}
+        />
+      }
+    >
+      {t("web.shell.dialogParts.done")}
+    </DialogClose>
+  );
+}

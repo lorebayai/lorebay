@@ -1,11 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
   DialogBackdrop,
   DialogClose,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@lorebay/ui/dialog";
@@ -119,6 +121,11 @@ export function FrameShortcuts({
             </Link>
           </p>
         )}
+        <DialogFooter>
+          <DialogClose render={<Button size="touch" variant="primary" />}>
+            {t("web.shell.dialogParts.done")}
+          </DialogClose>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
