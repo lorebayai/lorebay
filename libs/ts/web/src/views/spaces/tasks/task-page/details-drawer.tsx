@@ -284,7 +284,9 @@ function PhoneDetails({ view, extra }: { view: TaskView; extra?: ReactNode }) {
             <DrawerTitle>{t("web.tasks.taskPage.filesTab")}</DrawerTitle>
           </div>
           <div
-            className={`${css.filesScroll} ${scrollFadeClass}`}
+            className={[css.filesScroll, scrollFadeClass]
+              .filter(Boolean)
+              .join(" ")}
             ref={filesScroll}
           >
             <TaskFilesTab view={view} active={showFiles} adding={view.adding} />
