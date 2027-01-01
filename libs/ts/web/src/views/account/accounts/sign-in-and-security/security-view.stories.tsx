@@ -464,7 +464,7 @@ export const ReturnToLongKey: Story = {
       await dialog.findByRole("button", { name: "I've added it" }),
     );
     await userEvent.click(
-      await dialog.findByRole("button", { name: "Back", exact: true }),
+      await dialog.findByRole("button", { name: /^Back$/u }),
     );
     const copy = await dialog.findByRole("button", { name: "Copy setup key" });
     const body = copy.closest('[data-slot="dialog-body"]');
