@@ -228,6 +228,8 @@ const HTTP_DURATION_BUCKETS: &[f64] = &[
 const LONG_RUNNING_DURATION_INSTRUMENTS: &[&str] = &[
     "lorebay.mcp.tool.duration",
     "lorebay.live.outbox.drain.duration",
+    "lorebay.jobs.step.duration",
+    "lorebay.events.consumer.batch.duration",
     "lorebay.storage.orphan_scan.duration",
     "lorebay.exports.build.duration",
     "lorebay.previews.attempt.duration",

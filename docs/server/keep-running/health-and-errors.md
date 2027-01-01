@@ -152,6 +152,16 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
 | `lorebay.notifications.provider.duration` | Histogram (`s`) | `lorebay-notifications`, `class`, `outcome` | Outbound email provider send duration (`outcome`: `sent`, `retry`, or `failed`), with explicit HTTP second-based buckets. |
 | `lorebay.notifications.pending` | Gauge (`{delivery}`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Due pending notification deliveries per lane. |
+| `lorebay.jobs.restarts` | Counter | `lorebay-jobs`, `job`, `reason` | Job restarts before shutdown (`reason`: `failed`, `returned`, `stalled`, or `panicked`). |
+| `lorebay.jobs.ticks` | Counter | `lorebay-jobs`, `job`, `outcome` | Periodic job ticks (`outcome`: `ok` or `error`). |
+| `lorebay.jobs.stalls` | Counter | `lorebay-jobs`, `job` | Job steps cancelled after exceeding `capacity.advanced.job_step_time`. |
+| `lorebay.jobs.lease_losses` | Counter | `lorebay-jobs`, `job` | Leased job runs cut off by session loss or missing advisory lock on release. |
+| `lorebay.jobs.step.duration` | Histogram (`s`) | `lorebay-jobs`, `job` | Completed `JobContext::step` duration, with explicit long-running second-based buckets. |
+| `lorebay.jobs.last_success_age` | ObservableGauge (`s`) | `lorebay-jobs`, `job` | Seconds since the last `ok` periodic tick (or loop start before the first success) while the loop runs. |
+| `lorebay.events.consumer.applied` | Counter | `lorebay-core`, `consumer` | Events committed by a log consumer. |
+| `lorebay.events.consumer.batch.duration` | Histogram (`s`) | `lorebay-core`, `consumer` | Log consumer batch, retry, or replay read-and-write duration on commit, with explicit long-running second-based buckets. |
+| `lorebay.events.consumer.lag` | ObservableGauge (`s`) | `lorebay-core`, `consumer` | Age of the oldest committed event a log consumer has not applied (`0` when caught up). |
+| `lorebay.events.consumer.parked` | ObservableGauge (`{event}`) | `lorebay-core`, `consumer` | Unapplied parked events per log consumer. |
 
 ## Background jobs
 
@@ -164,7 +174,7 @@ one Postgres database must set `jobs.leases = "postgres"` and
 | --- | --- | --- |
 | `Serve` | `ClaimsRows` | `signing_keys`, `events.wake` |
 | `Work` | `ClaimsRows` | `storage.purge`, `live_outbox`, `notification_delivery`, `core.end_abandoned_stores`, `core.preview_dispatch`, `events.wake` |
-| `Work` | `Leased` | `account_changes`, `sign_in_cleanup`, `retention`, `event_retention`, `storage.orphan_scan`, `storage.restore_mark`, `notifications_digest`, `notifications_relay_copy`, `notifications_retention`, `server.retain_preview_grants`, `core.add_request_reminders`, `core.add_file_texts`, `core.settle_held_decisions`, `core.change_goal_health`, `core.change_lapsed_claims`, `core.change_quiet_flags`, `core.build_exports`, `core.revoke_exports`, `core.retain_exports`, `core.preview_backfill`, and `LogConsumerJob` consumers (audit, live hints, notifications, change index, previews) |
+| `Work` | `Leased` | `account_changes`, `sign_in_cleanup`, `retention`, `event_retention`, `events.consumer_lag` (only when `telemetry.otlp_endpoint` is set), `storage.orphan_scan`, `storage.restore_mark`, `notifications_digest`, `notifications_relay_copy`, `notifications_retention`, `server.retain_preview_grants`, `core.add_request_reminders`, `core.add_file_texts`, `core.settle_held_decisions`, `core.change_goal_health`, `core.change_lapsed_claims`, `core.change_quiet_flags`, `core.build_exports`, `core.revoke_exports`, `core.retain_exports`, `core.preview_backfill`, and `LogConsumerJob` consumers (audit, live hints, notifications, change index, previews) |
 
 `storage.restore_mark` publishes restore marks every
 `history.advanced.restore_mark_every` (default `10s`). `storage.orphan_scan`

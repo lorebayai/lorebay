@@ -8,6 +8,7 @@ use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use tokio::time::Instant;
 use tracing::error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -261,12 +262,14 @@ async fn replay_event(
         return Ok(());
     }
 
+    let mut started = Some(Instant::now());
     let read = match run.read(from_ref(event)).await {
         Ok(read) => read,
         Err(StepError::Handler(error)) => return record_failure(run, taken, row, &error).await,
         Err(StepError::Runtime(error)) => return Err(error),
     };
     while row.applied_at.is_none() && !context.is_stopping() {
+        let step_started = started.take().unwrap_or_else(Instant::now);
         let now = run.now();
         let was_published = !has_publication_gap(row);
         let write = database.write(async |transaction| {
@@ -288,8 +291,13 @@ async fn replay_event(
             }
             Err(StepError::Runtime(error)) => return Err(error),
         };
+        run.metrics
+            .record_batch_duration(&taken.consumer, step_started.elapsed());
         match applied {
-            Applied::Done => row.applied_at = Some(now.fixed_offset()),
+            Applied::Done => {
+                row.applied_at = Some(now.fixed_offset());
+                run.metrics.record_applied(&taken.consumer, 1);
+            }
             Applied::Part { last_recipient } => row.last_recipient_id = Some(last_recipient),
         }
         publish_replay(run, taken, row, event, was_published).await?;
