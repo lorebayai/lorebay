@@ -2,6 +2,7 @@ use rmcp::model::JsonObject;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -30,15 +31,17 @@ use lorebay_core::{
     TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
     find_matching_repeat, resolve_agent_space,
 };
-use lorebay_http::{IdempotencyKey, ProblemResponse, ResponseDeadline, malformed};
+use lorebay_http::{IdempotencyKey, ProblemResponse, RequestId, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
+use tracing::{Instrument, field, info_span, warn};
 
 use arguments::Arguments;
 use error::{ToolError, agent_only, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 use request_card::ReadMode;
 use request_forms::Shows;
+use telemetry::McpMetrics;
 
 pub use address::verify_call;
 pub use capacity::*;
@@ -77,6 +80,7 @@ struct McpServer {
     request_card: Arc<str>,
     tools: Arc<ToolRegistry>,
     released: Released,
+    metrics: McpMetrics,
 }
 
 impl ServerHandler for McpServer {
@@ -149,6 +153,101 @@ impl ServerHandler for McpServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let started = Instant::now();
+        let tool = telemetry::bounded_tool(
+            self.tools
+                .find(&request.name)
+                .map(|tool| tool.definition.name.as_ref()),
+        )
+        .to_owned();
+        let (http_request_id, slow_after) = context
+            .extensions
+            .get::<Parts>()
+            .map(|parts| {
+                (
+                    parts
+                        .extensions
+                        .get::<RequestId>()
+                        .map(|id| id.as_str().to_owned()),
+                    parts
+                        .extensions
+                        .get::<ResponseDeadline>()
+                        .map(ResponseDeadline::slow_after),
+                )
+            })
+            .unwrap_or((None, None));
+        let span = info_span!("mcp.tool", tool = %tool, outcome = field::Empty);
+        let result = self
+            .run_call_tool(request, context)
+            .instrument(span.clone())
+            .await;
+        let elapsed = started.elapsed();
+        let outcome = telemetry::tool_outcome(&result);
+        span.record("outcome", outcome);
+        self.metrics.record(&tool, outcome, elapsed);
+        if outcome != "ok" || slow_after.is_some_and(|threshold| elapsed > threshold) {
+            let _entered = span.enter();
+            warn!(
+                http_request_id = http_request_id.as_deref(),
+                tool = %tool,
+                duration_ms = elapsed.as_secs_f64() * 1000.0,
+                outcome,
+                "mcp tool call"
+            );
+        }
+        result
+    }
+
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CustomResult, ErrorData> {
+        if request.method != "tools/call" {
+            return Err(ErrorData::new(
+                ErrorCode::METHOD_NOT_FOUND,
+                request.method,
+                None,
+            ));
+        }
+        let mut params = request
+            .params
+            .ok_or_else(|| ErrorData::invalid_params("Expected tool arguments", None))?;
+        let arguments = params
+            .get_mut("arguments")
+            .filter(|arguments| !arguments.is_object())
+            .ok_or_else(|| ErrorData::invalid_params("Expected tool arguments", None))?;
+        *arguments = serde_json::json!({});
+        let params: CallToolRequestParams = serde_json::from_value(params)
+            .map_err(|_| ErrorData::invalid_params("Expected a tool name", None))?;
+        let tool = self
+            .tools
+            .find(&params.name)
+            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
+        let mut result = match tool.surface() {
+            Some(surface) if !self.released.contains(surface) => {
+                ToolError::feature_unsupported(surface).into_result()
+            }
+            _ => ToolError::invalid_body().into_result(),
+        };
+        if context
+            .protocol_version()
+            .is_none_or(|version| version.as_str() < ProtocolVersion::V_2026_07_28.as_str())
+        {
+            result.result_type = None;
+        }
+        let value = to_value(result)
+            .map_err(|_| ErrorData::internal_error("Cannot serialize tool result", None))?;
+        Ok(CustomResult::new(value))
+    }
+}
+
+impl McpServer {
+    async fn run_call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let tool = self
             .tools
             .find(&request.name)
@@ -206,51 +305,6 @@ impl ServerHandler for McpServer {
         Ok(result.into())
     }
 
-    async fn on_custom_request(
-        &self,
-        request: CustomRequest,
-        context: RequestContext<RoleServer>,
-    ) -> Result<CustomResult, ErrorData> {
-        if request.method != "tools/call" {
-            return Err(ErrorData::new(
-                ErrorCode::METHOD_NOT_FOUND,
-                request.method,
-                None,
-            ));
-        }
-        let mut params = request
-            .params
-            .ok_or_else(|| ErrorData::invalid_params("Expected tool arguments", None))?;
-        let arguments = params
-            .get_mut("arguments")
-            .filter(|arguments| !arguments.is_object())
-            .ok_or_else(|| ErrorData::invalid_params("Expected tool arguments", None))?;
-        *arguments = serde_json::json!({});
-        let params: CallToolRequestParams = serde_json::from_value(params)
-            .map_err(|_| ErrorData::invalid_params("Expected a tool name", None))?;
-        let tool = self
-            .tools
-            .find(&params.name)
-            .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let mut result = match tool.surface() {
-            Some(surface) if !self.released.contains(surface) => {
-                ToolError::feature_unsupported(surface).into_result()
-            }
-            _ => ToolError::invalid_body().into_result(),
-        };
-        if context
-            .protocol_version()
-            .is_none_or(|version| version.as_str() < ProtocolVersion::V_2026_07_28.as_str())
-        {
-            result.result_type = None;
-        }
-        let value = to_value(result)
-            .map_err(|_| ErrorData::internal_error("Cannot serialize tool result", None))?;
-        Ok(CustomResult::new(value))
-    }
-}
-
-impl McpServer {
     async fn attach_tool_extras(
         &self,
         (tool, caller, context): (&RegisteredTool, &Caller, &RequestContext<RoleServer>),
@@ -1085,6 +1139,7 @@ fn transport(
         display_name,
         state.settings().catalogs.offered(),
     )?);
+    let metrics = McpMetrics::new();
     Ok(StreamableHttpService::new(
         move || {
             Ok(McpServer {
@@ -1093,6 +1148,7 @@ fn transport(
                 request_card: Arc::clone(&request_card),
                 tools: Arc::clone(&tools),
                 released: released.clone(),
+                metrics: metrics.clone(),
             })
         },
         Arc::new(NeverSessionManager::default()),
@@ -1238,6 +1294,7 @@ mod request_card;
 mod request_forms;
 mod routes;
 mod state;
+mod telemetry;
 mod times;
 mod tools;
 

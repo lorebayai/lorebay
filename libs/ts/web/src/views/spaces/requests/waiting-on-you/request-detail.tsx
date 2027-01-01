@@ -873,15 +873,22 @@ export function RequestDetail({
       {details}
     </div>
   );
-  const shownActions =
-    keptAnswer && !actionOverride ? (
-      <div className={css.questionActions}>
-        {resolved}
-        <UnsentWords words={draft} phone={phone} />
-      </div>
-    ) : (
-      actions
-    );
+  // A phone shows one group of answers, so the sign-in step joins the change's own.
+  const joined =
+    phone &&
+    stepUp &&
+    canAct &&
+    request.review?.kind === "knowledge" &&
+    request.review.proposals.length === 1 &&
+    request.review.proposals.every(({ id }) => knowledgeReview?.decline(id));
+  const shownActions = joined ? undefined : keptAnswer && !actionOverride ? (
+    <div className={css.questionActions}>
+      {resolved}
+      <UnsentWords words={draft} phone={phone} />
+    </div>
+  ) : (
+    actions
+  );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
   const phoneDetailsTrigger = phone &&
     isCard &&
@@ -1366,6 +1373,7 @@ export function RequestDetail({
               proposalNotMe={notMeControl}
               revised={revised}
               declineDrafts={declineDrafts}
+              handoff={joined && actions}
               headShown
               sheet={{ why: isCard ? undefined : why }}
             />

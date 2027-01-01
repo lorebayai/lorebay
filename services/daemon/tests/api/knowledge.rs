@@ -410,7 +410,7 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
     );
     assert_eq!(
         marked["effect"],
-        "every agent reads this at session start · Rules limit 0% → 70%"
+        "Every agent reads this at session start · Rules limit 0% → 70%"
     );
     assert_eq!(read(&server, &owner, &format!("{path}?r=1")).await, first);
     let second = create(&server, &owner, "Second", "Second", &"x".repeat(3099)).await;

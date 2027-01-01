@@ -213,6 +213,9 @@ pub struct ResolveAsk<'a> {
     pub tenant_kind: TenantKind,
     pub space: Option<Uuid>,
     pub space_name: &'a str,
+    /// The asking agent, when an ask acts on a space the operation itself names.
+    #[builder(default = None)]
+    pub asker: Option<&'a Caller>,
     /// The person who would approve, whose own rules judge the references.
     pub approver: &'a Caller,
     pub arguments: Map<String, Value>,
@@ -468,6 +471,8 @@ pub struct ControlRequest {
     pub tenant_id: Uuid,
     pub space_id: Option<Uuid>,
     pub waits_on: Option<Uuid>,
+    #[builder(default = None)]
+    pub requester_agent_id: Option<Uuid>,
     pub arguments: Option<Value>,
 }
 
@@ -478,6 +483,7 @@ impl From<&space_person_request::Model> for ControlRequest {
             tenant_id: row.tenant_id,
             space_id: row.space_id,
             waits_on: row.waits_on,
+            requester_agent_id: row.requester_agent_id,
             arguments: row.arguments.clone(),
         }
     }

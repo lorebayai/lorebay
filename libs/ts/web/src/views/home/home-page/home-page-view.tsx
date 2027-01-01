@@ -88,6 +88,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "#translator";
+import { hasThisWeekDeadlines } from "@lorebay/ui/this-week";
 import type { Translate } from "@lorebay/ui/messages";
 import {
   homeSentence,
@@ -1311,18 +1312,38 @@ function HomePageContent({
             ...layout.items,
           ]
       : layout.items;
-  const items =
-    !activeEdit &&
-    !waitingFirst &&
-    waitingState === "ready" &&
-    widgetAllowed("done") &&
-    !baseItems.some(({ kind }) => kind === "done") &&
-    !secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
-      ? [
-          ...baseItems,
-          { id: "done-fallback", kind: "done", size: "M" as const },
-        ]
-      : baseItems;
+  const items = (() => {
+    if (
+      activeEdit ||
+      waitingFirst ||
+      waitingState !== "ready" ||
+      !widgetAllowed("done") ||
+      baseItems.some(({ kind }) => kind === "done") ||
+      secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
+    ) {
+      return baseItems;
+    }
+    const replaceDefaultResult =
+      layout.id === "balanced" && baseItems[0]?.kind === "changes";
+    let droppedDefaultResult = false;
+    return [
+      ...baseItems.filter((item) => {
+        if (
+          replaceDefaultResult &&
+          !droppedDefaultResult &&
+          item.kind === "results" &&
+          !item.subjectSpaceId &&
+          !item.scope?.length &&
+          !item.space
+        ) {
+          droppedDefaultResult = true;
+          return false;
+        }
+        return true;
+      }),
+      { id: "done-fallback", kind: "done", size: "M" as const },
+    ];
+  })();
   const storageSpaces = canSeeStorage
     ? (navigation.spaces ?? []).filter(({ lead }) => lead)
     : [];
@@ -1397,26 +1418,33 @@ function HomePageContent({
               const inItemScope = (spaceId?: string) =>
                 !itemScopes.length ||
                 (spaceId !== undefined && itemScopes.includes(spaceId));
-              if (item.kind === "week") {
-                const requestDue = open.some(
-                  (request) =>
-                    Boolean(request.due) && inItemScope(request.target.spaceId),
-                );
-                const goalSource =
-                  layout.id === "follow" ? widgets.allGoals : goals;
-                const goalDue = goalSource.some(
-                  (goal) => Boolean(goal.due) && inItemScope(goal.space),
-                );
-                return !requestDue && !goalDue;
-              }
+              if (item.kind === "week")
+                return !hasThisWeekDeadlines({
+                  size: item.size,
+                  phone,
+                  scope: itemScopes,
+                  waiting: widgetRequests,
+                  goals,
+                  data: widgets,
+                  filters: prefs[item.id]?.filters,
+                  followAlong: layout.id === "follow",
+                });
               if (item.kind === "results")
                 return !widgets.latestResults.some((result) =>
                   inItemScope(result.spaceId),
                 );
-              if (item.kind === "changes")
-                return !recentChanges.some((change) =>
-                  inItemScope(change.space),
+              if (item.kind === "changes") {
+                const firstSpace =
+                  firstVisit && recentChanges.length === 0
+                    ? (item.subjectSpaceId ?? newestSpaceId)
+                    : undefined;
+                return (
+                  !recentChanges.some((change) => inItemScope(change.space)) &&
+                  !currentGoals.some(
+                    ({ space }) => space === firstSpace && inItemScope(space),
+                  )
                 );
+              }
               if (item.kind === "knowledge")
                 return !widgets.knowledge.batches.some((batch) =>
                   inItemScope(batch.space.id),
@@ -1506,6 +1534,25 @@ function HomePageContent({
   }
 
   const firstGoalWidget = renderItems.find(({ kind }) => kind === "goals")?.id;
+  function widgetDestination(
+    kind: WidgetKind,
+    scopes: readonly string[],
+    subjectSpaceId: string | undefined,
+    current: string | undefined,
+  ): string | undefined {
+    if (kind === "waiting") return inboxHref;
+    if (kind === "agents" || kind === "tools") return agentsHref;
+    if (kind === "results" && subjectSpaceId)
+      return spaceRoute(subjectSpaceId, "files");
+    if (kind === "feed" || (kind === "changes" && !current))
+      return scopes.length === 1
+        ? (activityHref(scopes[0]) ?? feedHref)
+        : feedHref;
+    if (kind === "cant-open") return spaceRoute(scopes[0], "files");
+    if (current) return spaceRoute(current, "goals", undefined, "?sort=health");
+    return undefined;
+  }
+
   function renderWidget(item: LayoutItem, preview = false) {
     const spaceWidget = spaceWidgets?.[item.kind];
     if (spaceWidget)
@@ -1619,7 +1666,7 @@ function HomePageContent({
         spaceName={
           waitingLead ? spaceName(waitingLead.target.spaceId) : undefined
         }
-        hideMore={phone && waitingTotal > 1 && Boolean(inboxHref)}
+        hideMore={Boolean(inboxHref) && waitingTotal > 1}
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
         refreshing={queue.refreshing}
@@ -1676,7 +1723,8 @@ function HomePageContent({
         onOpen={preview ? undefined : onOpen}
         onAsk={!canAnswer || offline ? undefined : openRequest}
         limit={phone ? 1 : 3}
-        compact={false}
+        compact
+        hideFailedTally={!phone && !preview}
         detail={false}
         shownRequest={preview ? undefined : first?.id}
         onBring={
@@ -1750,18 +1798,31 @@ function HomePageContent({
 
     if (preview) return body;
 
-    const headerHref =
-      kind === "waiting"
-        ? inboxHref
-        : kind === "feed"
-          ? scopes.length === 1
-            ? (activityHref(scopes[0]) ?? feedHref)
-            : feedHref
-          : kind === "cant-open"
-            ? spaceRoute(scopes[0], "files")
-            : current
-              ? spaceRoute(current, "goals", undefined, "?sort=health")
-              : undefined;
+    const headerHref = widgetDestination(kind, scopes, subjectSpaceId, current);
+    const agentFailedCount =
+      kind === "agents"
+        ? sortedAgents.filter((agent) => agent.state === "Failed").length
+        : 0;
+    const headingNote =
+      kind === "agents" && !phone && agentFailedCount > 0 ? (
+        agentsHref ? (
+          <a
+            className={css.headFailedLink}
+            href={agentsHref}
+            onClick={(event) => {
+              followRouteLink(event, agentsHref, navigation.onNavigate);
+            }}
+          >
+            <span className={css.headFailedDot} aria-hidden="true" />
+            {t("web.home.view.phoneFailedCount", { count: agentFailedCount })}
+          </a>
+        ) : (
+          <span className={css.headFailedLink}>
+            <span className={css.headFailedDot} aria-hidden="true" />
+            {t("web.home.view.phoneFailedCount", { count: agentFailedCount })}
+          </span>
+        )
+      ) : undefined;
     return (
       <div
         className={css.widgetSlot}
@@ -1772,6 +1833,7 @@ function HomePageContent({
           kind={kind}
           spaces={spaces}
           title={title}
+          headingNote={headingNote}
           waiting={kind === "waiting" && !!open.length}
           hideHeader={kind === "waiting" && !!open.length && !preview}
           preview={preview}
@@ -1798,21 +1860,6 @@ function HomePageContent({
           }
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
-          prefs={preference}
-          {...widgetOptions(t, kind, optionData, format.compare, {
-            agentScope: scopes,
-          })}
-          onPrefs={
-            left ||
-            activeEdit ||
-            kind === "start" ||
-            actionsUnavailable ||
-            (kind === "waiting" && waitingFirst)
-              ? undefined
-              : (newPrefs) => {
-                  changePreferences(item.id, newPrefs);
-                }
-          }
           scopes={
             left ||
             subjectSpaceId ||
@@ -1976,19 +2023,20 @@ function HomePageContent({
           fact = t("web.home.view.phoneWorkingCount", { count: workingCount });
           factTone = "success";
         }
+      } else if (kind === "results") {
+        const newCount = widgets.latestResults.filter(
+          (result) =>
+            (!scopes.length || scopes.includes(result.spaceId)) &&
+            result.state === "to-review",
+        ).length;
+        if (newCount > 0) {
+          fact = t("web.home.view.phoneNewResultsCount", { count: newCount });
+          factTone = "muted";
+        }
       }
     }
 
-    const headerHref =
-      kind === "feed"
-        ? scopes.length === 1
-          ? (activityHref(scopes[0]) ?? feedHref)
-          : feedHref
-        : kind === "cant-open"
-          ? spaceRoute(scopes[0], "files")
-          : current
-            ? spaceRoute(current, "goals", undefined, "?sort=health")
-            : undefined;
+    const headerHref = widgetDestination(kind, scopes, subjectSpaceId, current);
 
     if (availability === "failed") {
       return (
@@ -2325,10 +2373,7 @@ function HomePageContent({
       return view;
   }
   const read = currentView(selectedRead);
-  const readPreferences =
-    read && "kind" in read
-      ? (prefs[read.itemId ?? read.kind] ?? defaultPreferences)
-      : defaultPreferences;
+
   const readGoalSpace =
     read && "kind" in read && read.kind === "changes"
       ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
@@ -2393,33 +2438,65 @@ function HomePageContent({
           !item.subjectSpaceId &&
           takesSpaces(item.kind) &&
           spaces.length > 0;
+        const applyScope = (id: string, nextSpaces: readonly string[]) => {
+          changeDraft(
+            draftItems.map((other) =>
+              other.id === id
+                ? {
+                    ...other,
+                    scope: nextSpaces.length ? [...nextSpaces] : undefined,
+                    space: nextSpaces[0],
+                  }
+                : other,
+            ),
+          );
+        };
+        const itemOptions = widgetKind(item.kind)
+          ? widgetOptions(t, item.kind, optionData, format.compare, {
+              fullList: true,
+              agentScope: item.subjectSpaceId
+                ? [item.subjectSpaceId]
+                : scopeIds,
+            })
+          : { orders: [], filters: [] };
+        const hasOptions =
+          widgetKind(item.kind) &&
+          !leftItems?.has(item.id) &&
+          !widgetActionsUnavailable(item.kind) &&
+          (itemOptions.orders.length > 0 ||
+            itemOptions.filters.length > 0 ||
+            canScope);
         return {
           id: item.id,
           kind: item.kind,
           label,
           on: true,
           lockedOn: item.kind === "waiting" && hadWaiting,
+          options: hasOptions ? (
+            <WidgetOptions
+              title={label}
+              prefs={prefs[item.id] ?? defaultPreferences}
+              onPrefs={(next) => {
+                changePreferences(item.id, next);
+              }}
+              {...itemOptions}
+              spaces={canScope ? spaces : undefined}
+              selectedSpaceIds={scopeIds}
+              onScopeChange={
+                canScope
+                  ? (nextSpaces) => {
+                      applyScope(item.id, nextSpaces);
+                    }
+                  : undefined
+              }
+              phone={isPhone}
+            />
+          ) : undefined,
           spaces: canScope
             ? spaces.map(({ id, name }) => ({ id, name }))
             : undefined,
           selectedSpaceIds: scopeIds,
-          onScopeChange: canScope
-            ? (id, nextSpaces) => {
-                changeDraft(
-                  draftItems.map((other) =>
-                    other.id === id
-                      ? {
-                          ...other,
-                          scope: nextSpaces.length
-                            ? [...nextSpaces]
-                            : undefined,
-                          space: nextSpaces[0],
-                        }
-                      : other,
-                  ),
-                );
-              }
-            : undefined,
+          onScopeChange: canScope ? applyScope : undefined,
         };
       });
     const onKinds = new Set(draftItems.map(({ kind }) => kind));
@@ -2594,16 +2671,20 @@ function HomePageContent({
   const phoneMoreInbox =
     phone && waitingTotal > 1 && inboxHref ? (
       <p className={css.phoneMore}>
-        <Link
+        <a
+          className={css.phoneMoreLink}
           href={inboxHref}
           onClick={(event) => {
             followRouteLink(event, inboxHref, navigation.onNavigate);
           }}
         >
-          {t("web.home.sentence.phoneMoreInInbox", {
-            count: waitingTotal - 1,
-          })}
-        </Link>
+          <span>
+            {t("web.home.sentence.phoneMoreInInbox", {
+              count: waitingTotal - 1,
+            })}
+          </span>
+          <Icon icon={ChevronRight} />
+        </a>
       </p>
     ) : undefined;
   const failedAgentsNotice =
@@ -3149,32 +3230,6 @@ function HomePageContent({
               <DrawerTitle tabIndex={-1} data-home-panel-title="">
                 {readTitle}
               </DrawerTitle>
-              {"kind" in read &&
-                detailAccess(read).allowed &&
-                !widgetActionsUnavailable(read.kind) && (
-                  <WidgetOptions
-                    title={readTitle}
-                    prefs={readPreferences}
-                    onPrefs={(preference) => {
-                      changePreferences(read.itemId ?? read.kind, preference);
-                    }}
-                    {...widgetOptions(
-                      t,
-                      read.kind,
-                      optionData,
-                      format.compare,
-                      {
-                        fullList: true,
-                        agentScope:
-                          readPreferences.space === undefined
-                            ? read.scopes
-                            : readPreferences.space
-                              ? [readPreferences.space]
-                              : [],
-                      },
-                    )}
-                  />
-                )}
               <IconButton
                 className={css.touchIcon}
                 icon={X}

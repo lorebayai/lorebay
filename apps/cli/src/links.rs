@@ -82,7 +82,7 @@ fn current_bases(store: &Store) -> Result<(String, Url)> {
     let saved = store.read()?;
     // Any sign-in has the server's bases, so a link opens while none is current.
     let entries = saved.on_current_server();
-    let sign_in = entries.first().ok_or_else(Failure::login_required)?;
+    let sign_in = entries.first().ok_or_else(|| saved.login_required())?;
     let web = Url::parse(&sign_in.bases.web).map_err(|_| Failure::login_required())?;
     Ok((sign_in.bases.api.clone(), web))
 }

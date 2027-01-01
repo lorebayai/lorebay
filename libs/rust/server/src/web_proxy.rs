@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{self, Duration};
 
 use anyhow::{Result, bail};
 use axum::body::{Body, Bytes};
@@ -18,9 +18,12 @@ use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use lorebay_http::{
-    Config, HttpLimits, HttpRoute, ProblemResponse, public_client_address, server_internal,
+    Config, HttpLimits, HttpRoute, ProblemResponse, REQUEST_ID_HEADER, RequestId,
+    public_client_address, server_internal,
 };
 use lorebay_types::Bases;
+use opentelemetry::global;
+use opentelemetry::metrics::{Counter, Histogram};
 use rustls::crypto::aws_lc_rs;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -43,6 +46,8 @@ pub(crate) struct WebProxy {
     native_paths: Vec<String>,
     http: Config,
     limits: HttpLimits,
+    duration: Histogram<f64>,
+    errors: Counter<u64>,
 }
 
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
@@ -61,6 +66,7 @@ impl WebProxy {
             .https_or_http()
             .enable_http1()
             .build();
+        let meter = global::meter("lorebay-server");
         Ok(Some(Self {
             client: Client::builder(TokioExecutor::new())
                 .pool_timer(TokioTimer::new())
@@ -87,6 +93,11 @@ impl WebProxy {
                 .collect(),
             http: config.http.clone(),
             limits,
+            duration: meter
+                .f64_histogram("lorebay.web_proxy.duration")
+                .with_unit("s")
+                .build(),
+            errors: meter.u64_counter("lorebay.web_proxy.errors").build(),
         }))
     }
 
@@ -97,11 +108,17 @@ impl WebProxy {
         let client = parts.extensions.get::<SocketAddr>().map(|peer| {
             public_client_address(&parts.headers, peer.ip(), &self.http.trusted_proxies)
         });
+        let request_id = parts.extensions.get::<RequestId>().cloned();
         strip_headers(&mut parts.headers);
         if let Some(client) = client {
             parts
                 .headers
                 .insert("x-forwarded-for", client.to_string().parse()?);
+        }
+        if let Some(request_id) = request_id {
+            parts
+                .headers
+                .insert(REQUEST_ID_HEADER, request_id.as_header_value().clone());
         }
         parts.headers.insert(HOST, self.authority.clone());
         let idle = self.limits.body_idle;
@@ -162,16 +179,24 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     {
         return next.run(request).await;
     }
+    let started = time::Instant::now();
+    let http_request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .map(|id| id.as_str().to_owned());
     let mut response = match proxy.forward(request).await {
         Ok(response) => response,
         Err(error) => {
+            proxy.errors.add(1, &[]);
             tracing::error!(
+                http_request_id = http_request_id.as_deref(),
                 error = format_args!("{error:#}"),
                 "web process request failed"
             );
             ProblemResponse::from(server_internal()).into_response()
         }
     };
+    proxy.duration.record(started.elapsed().as_secs_f64(), &[]);
     response.extensions_mut().insert(HttpRoute::WEB);
     response
 }
@@ -204,6 +229,7 @@ fn strip_headers(headers: &mut HeaderMap) {
         "upgrade",
         "forwarded",
         "x-real-ip",
+        REQUEST_ID_HEADER,
         "lorebay-client-address",
     ] {
         headers.remove(name);

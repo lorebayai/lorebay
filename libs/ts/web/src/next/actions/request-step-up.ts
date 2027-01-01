@@ -11,7 +11,8 @@ import {
   declineKnowledge,
   dismissKnowledge,
 } from "../../api/knowledge";
-import { goalEdits } from "../../api/decision-review";
+import { goalEdits, type StepUpEditReview } from "../../api/decision-review";
+import { goalEditReview } from "../../api/goals";
 import { targetWrites } from "../../api/inbox-decisions";
 import { createStepUp } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -617,6 +618,86 @@ export async function notYetGoalAction(
     }
     return rereadAfterDecision(token, []);
   }, "web.goalStepUp.declineUnavailable");
+}
+
+const reviewGoalEditsSchema = z.strictObject({
+  token: z.string().min(1),
+  goal: z.uuidv7(),
+  version: z.int().positive(),
+  edit: goalEdits,
+});
+
+export type GoalEditReviewActionOutcome =
+  | { kind: "ok"; review: StepUpEditReview }
+  | { kind: "invalid"; detail: string; field?: string }
+  | {
+      kind: "changed";
+      page: RequestStepUpModel;
+      detail?: string;
+      messageKey?: WebMessageKey;
+    }
+  | {
+      kind: "refused_refresh_failed";
+      detail?: string;
+      messageKey?: WebMessageKey;
+    }
+  | { kind: "redirect"; href: string }
+  | { kind: "not_found" };
+
+export async function reviewGoalEditsAction(
+  input: z.input<typeof reviewGoalEditsSchema>,
+): Promise<ActionResult<GoalEditReviewActionOutcome>> {
+  const checked = reviewGoalEditsSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { token, goal, version, edit } = checked.data;
+  const t = await getTranslations();
+  const unavailable = t("web.goalStepUp.editPreviewFailed");
+  return answerAction<GoalEditReviewActionOutcome>(async () => {
+    await requireViewer(await requestAddress());
+    await requireStepUpSurfaces();
+    const link = await resolveOrNotFound(token);
+    if (!link) return { kind: "not_found" };
+    try {
+      const review = await call(goalEditReview, {
+        namespace: link.namespaceId,
+        space: link.spaceId,
+        goal,
+        request: link.requestId,
+        version,
+        ...edit,
+      });
+      return { kind: "ok", review };
+    } catch (error) {
+      if (error instanceof WebApiError) {
+        if (
+          error.code === "validation.failed" ||
+          error.code === "goal.decider_not_allowed" ||
+          error.code === "goal.unit_mismatch"
+        ) {
+          const first = error.fieldErrors?.[0];
+          return {
+            kind: "invalid",
+            detail: first?.detail || error.detail || unavailable,
+            field: first?.field,
+          };
+        }
+        if (isChangedOrGone(error)) {
+          const outcome = await changedOutcome(token, [], error);
+          if (
+            outcome.kind === "changed" ||
+            outcome.kind === "refused_refresh_failed" ||
+            outcome.kind === "redirect" ||
+            outcome.kind === "not_found"
+          ) {
+            return outcome;
+          }
+        }
+        const moved = await sessionRedirect(error);
+        if (moved) return moved;
+      }
+      throw error;
+    }
+  }, unavailable);
 }
 
 const approveGoalChangeSchema = z.strictObject({

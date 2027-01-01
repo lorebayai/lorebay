@@ -12,14 +12,15 @@ import { formats } from "@lorebay/ui/format";
 import {
   Activity,
   BookOpen,
-  Folder,
-  Hand,
+  Bot,
   Hourglass,
+  Image,
   Newspaper,
   Pin,
   Radio,
   Tag,
   Undo2,
+  Users,
 } from "lucide-react";
 import { useState } from "react";
 import { agentName } from "../agent-name";
@@ -211,7 +212,7 @@ export function SpaceDataStory({
   const widgets: Record<string, OverviewWidget> = {
     waiting: shows(
       "Waiting on people",
-      Hand,
+      Users,
       {
         type: "waiting",
         reader: elena.name,
@@ -254,7 +255,7 @@ export function SpaceDataStory({
         setOpen("waiting");
       },
     ),
-    agents: shows("At work now", Activity, {
+    agents: shows("At work now", Bot, {
       type: "agents",
       data: {
         // Only the first request blocks its task; the others wait while their tasks go on.
@@ -318,7 +319,7 @@ export function SpaceDataStory({
         setOpen("deadlines");
       },
     ),
-    results: shows("Latest results", Folder, {
+    results: shows("Latest results", Image, {
       type: "results",
       data: {
         results: records.slice(0, 3).map(({ request, agent }, index) => ({

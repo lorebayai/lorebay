@@ -21,6 +21,7 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
+  MenuItemIndicator,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
@@ -32,16 +33,11 @@ import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { catalog, widgetIcons, type WidgetKind } from "./catalog";
+import { catalog, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import { SaveRefused, type HomeContributor, type HomeSpace } from "./model";
 
-import {
-  defaultPreferences,
-  type Filter,
-  type Option,
-  type Preferences,
-} from "./widget-options";
+import { type Filter, type Option, type Preferences } from "./widget-options";
 
 export function WidgetOptions({
   title,
@@ -49,17 +45,31 @@ export function WidgetOptions({
   onPrefs,
   orders = [],
   filters = [],
+  spaces,
+  selectedSpaceIds,
+  onScopeChange,
+  phone = false,
 }: {
   title: string;
   prefs: Preferences;
   onPrefs: (prefs: Preferences) => void;
   orders?: readonly Option[];
   filters?: readonly Filter[];
+  spaces?: readonly HomeSpace[];
+  selectedSpaceIds?: readonly string[];
+  onScopeChange?: (spaceIds: readonly string[]) => void;
+  phone?: boolean;
 }) {
   const t = useTranslations();
-  if (!orders.length && !filters.length) return null;
+  const hasSpaces = Boolean(spaces?.length && onScopeChange);
+  if (!orders.length && !filters.length && !hasSpaces) return null;
+  const scopeValue = !selectedSpaceIds?.length
+    ? ""
+    : selectedSpaceIds.length === 1
+      ? selectedSpaceIds[0]
+      : "__multiple__";
   return (
-    <Menu>
+    <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
           <IconButton
@@ -69,7 +79,7 @@ export function WidgetOptions({
           />
         }
       />
-      <MenuContent>
+      <MenuContent variant="view">
         {orders.length > 0 && (
           <MenuGroup>
             <MenuGroupLabel>{t("web.home.widgets.order")}</MenuGroupLabel>
@@ -82,6 +92,7 @@ export function WidgetOptions({
               {orders.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
+                  <MenuItemIndicator keepMounted />
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -102,15 +113,42 @@ export function WidgetOptions({
             >
               <MenuRadioItem value="">
                 {t("web.home.widgets.all")}
+                <MenuItemIndicator keepMounted />
               </MenuRadioItem>
               {options.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
+                  <MenuItemIndicator keepMounted />
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
           </MenuGroup>
         ))}
+        {hasSpaces && spaces && onScopeChange && (
+          <MenuGroup>
+            {(orders.length > 0 || filters.length > 0) && <MenuSeparator />}
+            <MenuGroupLabel>{t("web.home.widgets.spaces")}</MenuGroupLabel>
+            <MenuRadioGroup
+              value={scopeValue}
+              onValueChange={(nextSpace) => {
+                onScopeChange(
+                  nextSpace && nextSpace !== "__multiple__" ? [nextSpace] : [],
+                );
+              }}
+            >
+              <MenuRadioItem value="">
+                {t("web.home.widgets.allSpaces")}
+                <MenuItemIndicator keepMounted />
+              </MenuRadioItem>
+              {spaces.map((space) => (
+                <MenuRadioItem key={space.id} value={space.id}>
+                  {space.name}
+                  <MenuItemIndicator keepMounted />
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        )}
       </MenuContent>
     </Menu>
   );
@@ -120,14 +158,11 @@ export function WidgetCard({
   kind,
   spaces,
   title: suppliedTitle,
+  headingNote,
   children,
   onOpen,
   href,
   onNavigate,
-  prefs = defaultPreferences,
-  onPrefs,
-  orders,
-  filters,
   scopes,
   onClear,
   onRetry,
@@ -141,14 +176,11 @@ export function WidgetCard({
   kind: WidgetKind;
   spaces: readonly HomeSpace[];
   title?: string;
+  headingNote?: ReactNode;
   children: ReactNode;
   onOpen?: () => void;
   href?: string;
   onNavigate?: (href: string) => void;
-  prefs?: Preferences;
-  orders?: readonly Option[];
-  filters?: readonly Filter[];
-  onPrefs?: (prefs: Preferences) => void;
   scopes?: readonly string[];
   onClear?: (scope: string) => void;
   /** The widget couldn't load; this replaces its children with the failure. */
@@ -162,7 +194,6 @@ export function WidgetCard({
 }) {
   const t = useTranslations();
   const title = suppliedTitle ?? catalog(t)[kind].title;
-  const IconType = widgetIcons[kind];
   const titled = useRef<HTMLHeadingElement>(null);
   const [failure, setFailure] = useState<"none" | "current" | "recovered">(
     "none",
@@ -170,14 +201,17 @@ export function WidgetCard({
   if (onRetry && failure !== "current") setFailure("current");
   if (!onRetry && !loading && failure === "current") setFailure("recovered");
   const showFailure = Boolean(onRetry) || (loading && failure === "current");
+  const showAction =
+    !preview && !loading && !showFailure && Boolean(href || onOpen);
   const heading = (
     <h2
       ref={titled}
       tabIndex={-1}
       className={css.widgetTitle}
+      data-has-note={headingNote ? "" : undefined}
       aria-label={kind === "pinned" && onOpen && !preview ? title : undefined}
     >
-      {href && !preview ? (
+      {href && !preview && !loading && !showFailure ? (
         <a
           className={css.widgetTitleAction}
           href={href}
@@ -185,9 +219,12 @@ export function WidgetCard({
             followRouteLink(event, href, onNavigate);
           }}
         >
-          {title} <Icon icon={ChevronRight} className={css.headArrow} />
+          <span>{title}</span>
+          {!headingNote && (
+            <Icon icon={ChevronRight} className={css.headArrow} />
+          )}
         </a>
-      ) : onOpen && !preview ? (
+      ) : onOpen && !preview && !loading && !showFailure ? (
         <button
           className={css.widgetTitleAction}
           type="button"
@@ -198,7 +235,10 @@ export function WidgetCard({
           }
           onClick={onOpen}
         >
-          {title} <Icon icon={ChevronRight} className={css.headArrow} />
+          <span>{title}</span>
+          {!headingNote && (
+            <Icon icon={ChevronRight} className={css.headArrow} />
+          )}
         </button>
       ) : (
         <span>{title}</span>
@@ -223,18 +263,7 @@ export function WidgetCard({
         <MenuItem onSelect={onHide}>{t("web.home.widgets.hideSetup")}</MenuItem>
       </MenuContent>
     </Menu>
-  ) : (
-    onPrefs &&
-    !preview && (
-      <WidgetOptions
-        title={title}
-        prefs={prefs}
-        onPrefs={onPrefs}
-        orders={orders}
-        filters={filters}
-      />
-    )
-  );
+  ) : null;
   const content = (
     <>
       {knownScopes.length > 0 && (
@@ -297,8 +326,20 @@ export function WidgetCard({
       <Card className={waiting ? css.raisedWidget : css.traySheet}>
         {!hideHeader && (
           <header className={css.raisedHead}>
-            <Icon icon={IconType} />
             {heading}
+            {headingNote}
+            {headingNote && showAction && href && (
+              <a
+                className={css.headArrowLink}
+                href={href}
+                aria-label={title}
+                onClick={(event) => {
+                  followRouteLink(event, href, onNavigate);
+                }}
+              >
+                <Icon icon={ChevronRight} className={css.headArrow} />
+              </a>
+            )}
             {menu}
           </header>
         )}
@@ -541,7 +582,6 @@ export function WaitingContents({
       ]
     : [];
   const primaryOption = options[0];
-  const secondaryOptions = phone ? [] : options.slice(1, 4);
   const busy = Boolean(
     first && (sendingId === first.id || refreshing?.has(first.id)),
   );
@@ -634,38 +674,99 @@ export function WaitingContents({
             </div>
           ) : canPick && primaryOption ? (
             <div className={css.decisionAnswers}>
-              {phone && primaryOption.recommended && (
-                <p className={css.recommendsHint}>
-                  {t("web.home.widgets.recommends", {
-                    name: first.who ?? first.askerLabel ?? first.asker,
-                  })}
-                </p>
-              )}
+              {phone &&
+                primaryOption.recommended &&
+                (() => {
+                  const bareName = first.who ?? first.asker;
+                  const recommender =
+                    first.who ?? first.askerLabel ?? first.asker;
+                  const recommenderHarness = first.who
+                    ? undefined
+                    : first.askerHarness;
+                  return (
+                    <p className={css.recommendsHint}>
+                      <span className={css.recommendsFace} aria-hidden="true">
+                        <Tile
+                          className={css.recommendsTile}
+                          size="sm"
+                          letter={personInitials(bareName, 1)}
+                          tone={widgetTint[actor?.tint ?? 1]}
+                        />
+                        {recommenderHarness && (
+                          <span className={css.recommendsBadge}>
+                            <HarnessLogo
+                              harness={recommenderHarness}
+                              namedBy={bareName}
+                              presentation="nested"
+                            />
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        {t("web.home.widgets.recommends", {
+                          name: recommender,
+                        })}
+                      </span>
+                    </p>
+                  );
+                })()}
               <Button
                 type="button"
                 variant={quiet ? "secondary" : "primary"}
                 size={phone ? "touch" : "md"}
+                className={
+                  !phone && primaryOption.recommended
+                    ? css.primaryRecommendButton
+                    : undefined
+                }
                 disabled={busy}
                 onClick={() => {
                   pickOption(primaryOption);
                 }}
               >
-                {primaryOption.label}
+                {!phone && primaryOption.recommended
+                  ? (() => {
+                      const bareName = first.who ?? first.asker;
+                      const recommender =
+                        first.who ?? first.askerLabel ?? first.asker;
+                      const recommenderHarness = first.who
+                        ? undefined
+                        : first.askerHarness;
+                      return (
+                        <span className={css.primaryRecommendRow}>
+                          <span>{primaryOption.label}</span>
+                          <span className={css.recommendsChip}>
+                            <span
+                              className={css.recommendsFace}
+                              aria-hidden="true"
+                            >
+                              <Tile
+                                className={css.recommendsTile}
+                                size="sm"
+                                letter={personInitials(bareName, 1)}
+                                tone={widgetTint[actor?.tint ?? 1]}
+                              />
+                              {recommenderHarness && (
+                                <span className={css.recommendsBadge}>
+                                  <HarnessLogo
+                                    harness={recommenderHarness}
+                                    namedBy={bareName}
+                                    presentation="nested"
+                                  />
+                                </span>
+                              )}
+                            </span>
+                            <span>
+                              {t("web.home.widgets.recommends", {
+                                name: recommender,
+                              })}
+                            </span>
+                          </span>
+                        </span>
+                      );
+                    })()
+                  : primaryOption.label}
               </Button>
-              {secondaryOptions.map((option) => (
-                <Button
-                  key={option.id}
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  disabled={busy}
-                  onClick={() => {
-                    pickOption(option);
-                  }}
-                >
-                  {option.label}
-                </Button>
-              ))}
               {requestInboxHref &&
                 (phone ? (
                   <Button

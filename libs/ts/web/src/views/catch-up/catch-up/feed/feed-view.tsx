@@ -277,6 +277,7 @@ export function FeedView(props: FeedViewProps) {
     !props.overflow &&
     !related?.length &&
     !props.more &&
+    !earlier &&
     !pending;
 
   const showDisplay = display.filters.length > 0 || Boolean(markAll);
@@ -397,26 +398,25 @@ export function FeedView(props: FeedViewProps) {
           />
         )}
         {props.listState === "caught-up" && (
-          <div
-            className={css.stream}
-            data-earlier-adjacent={
-              earlier && !earlierDays.length ? "" : undefined
-            }
-          >
-            <EmptyState
-              className={earlierDays.length ? css.caughtWithEarlier : undefined}
-              reason="seal"
-              sealPose="approved"
-              title={
-                scope
-                  ? t.rich("web.catchUp.feed.caughtUpScope", {
-                      scope,
-                      value: (chunks) => <bdi>{chunks}</bdi>,
-                    })
-                  : t("web.catchUp.feed.caughtUp")
-              }
-              description={null}
-            />
+          <div className={css.stream}>
+            {(() => {
+              const title = scope
+                ? t.rich("web.catchUp.feed.caughtUpScope", {
+                    scope,
+                    value: (chunks) => <bdi>{chunks}</bdi>,
+                  })
+                : t("web.catchUp.feed.caughtUp");
+              return emptyPage ? (
+                <EmptyState
+                  reason="seal"
+                  sealPose="approved"
+                  title={title}
+                  description={null}
+                />
+              ) : (
+                <p className={css.caughtUp}>{title}</p>
+              );
+            })()}
             {dayGroups(earlierDays)}
             {earlier && <FeedMore continuation={earlier} earlier />}
           </div>

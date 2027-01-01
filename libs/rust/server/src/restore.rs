@@ -4,9 +4,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
+use axum::Router;
+use ipnet::IpNet;
 use lorebay_auth::{cancel_waiting_operator_acts_in, count_live_sign_ins, release_credentials};
 use lorebay_database::Database;
-use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
+use lorebay_http::{
+    ListenerKind, ProblemResponse, ProblemSettings, apply_problems, observe_requests,
+};
 use lorebay_messages::{Value, message};
 use lorebay_notifications::{EmailSettings, close_waiting_deliveries, count_waiting_sends};
 use lorebay_problem::{ErrorCode, Problem};
@@ -257,6 +261,7 @@ pub(crate) fn routers(
     blocked: RestoreBlock,
     retry: Duration,
     problems: ProblemSettings,
+    trusted_proxies: Arc<[IpNet]>,
 ) -> Routers {
     let problem = match blocked {
         RestoreBlock::Waiting(_) => fallback::unavailable().into_problem(),
@@ -270,16 +275,21 @@ pub(crate) fn routers(
         }
     };
     let refuse = move || ready(ProblemResponse::from(problem.clone()));
-    let router = apply_problems(
-        health::routes(readiness)
+    let listener = |kind| {
+        let refused = Router::new()
             .fallback(refuse.clone())
-            .method_not_allowed_fallback(refuse),
-        problems,
-    );
+            .method_not_allowed_fallback(refuse.clone());
+        apply_problems(
+            observe_requests(refused, kind, trusted_proxies.clone())
+                .merge(health::routes(readiness.clone()))
+                .method_not_allowed_fallback(refuse.clone()),
+            problems.clone(),
+        )
+    };
     Routers {
-        public: router.clone(),
-        internal: router.clone(),
-        render: router,
+        public: listener(ListenerKind::Public),
+        internal: listener(ListenerKind::Internal),
+        render: listener(ListenerKind::Render),
     }
 }
 

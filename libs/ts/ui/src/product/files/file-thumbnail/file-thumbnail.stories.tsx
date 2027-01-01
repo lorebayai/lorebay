@@ -2,10 +2,12 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  AudioLines,
   FileArchive,
   FileCode,
   FileText,
   Files,
+  Film,
   GitPullRequest,
   Image,
   Presentation,
@@ -30,6 +32,11 @@ import {
   enlargedFrame,
   phoneViewport,
 } from "../../shared/shared-parts.story-harness";
+import {
+  fileThumbnailInvalidUri,
+  fileThumbnailPreviewExamples,
+  fileThumbnailStillUri,
+} from "../../story-data/file-thumbnail-examples";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { rightToLeft } from "../../story-data/right-to-left";
 import { world } from "../../story-data/world";
@@ -416,6 +423,263 @@ function Gallery({
     </div>
   );
 }
+
+const previewStates: readonly Specimen[] = [
+  {
+    name: fileThumbnailPreviewExamples.still.name,
+    title: fileThumbnailPreviewExamples.still.title,
+    caption: fileThumbnailPreviewExamples.still.caption,
+    preview: {
+      kind: "still",
+      src: fileThumbnailStillUri,
+      fallback: {
+        icon: FileText,
+        extension: fileThumbnailPreviewExamples.still.extension,
+        size: fileThumbnailPreviewExamples.still.size,
+      },
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.still.worst.name,
+      preview: {
+        kind: "still",
+        src: fileThumbnailStillUri,
+        fallback: {
+          icon: FileText,
+          extension: fileThumbnailPreviewExamples.still.extension,
+          size: fileThumbnailPreviewExamples.still.worst.size,
+        },
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.stillFallback.name,
+    title: fileThumbnailPreviewExamples.stillFallback.title,
+    caption: fileThumbnailPreviewExamples.stillFallback.caption,
+    preview: {
+      kind: "still",
+      src: fileThumbnailInvalidUri,
+      fallback: {
+        icon: Image,
+        extension: fileThumbnailPreviewExamples.stillFallback.extension,
+        size: fileThumbnailPreviewExamples.stillFallback.size,
+      },
+      onRenew: () => Promise.resolve("refused"),
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.stillFallback.worst.name,
+      preview: {
+        kind: "still",
+        src: fileThumbnailInvalidUri,
+        fallback: {
+          icon: Image,
+          extension: fileThumbnailPreviewExamples.stillFallback.extension,
+          size: fileThumbnailPreviewExamples.stillFallback.worst.size,
+        },
+        onRenew: () => Promise.resolve("refused"),
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.videoPoster.name,
+    title: fileThumbnailPreviewExamples.videoPoster.title,
+    caption: fileThumbnailPreviewExamples.videoPoster.caption,
+    preview: {
+      kind: "still",
+      src: fileThumbnailStillUri,
+      video: true,
+      duration: fileThumbnailPreviewExamples.videoPoster.duration,
+      fallback: {
+        icon: Film,
+        extension: fileThumbnailPreviewExamples.videoPoster.extension,
+        size: fileThumbnailPreviewExamples.videoPoster.size,
+      },
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.videoPoster.worst.name,
+      preview: {
+        kind: "still",
+        src: fileThumbnailStillUri,
+        video: true,
+        duration: fileThumbnailPreviewExamples.videoPoster.worst.duration,
+        fallback: {
+          icon: Film,
+          extension: fileThumbnailPreviewExamples.videoPoster.extension,
+          size: fileThumbnailPreviewExamples.videoPoster.worst.size,
+        },
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.sheetCounts.name,
+    title: fileThumbnailPreviewExamples.sheetCounts.title,
+    caption: fileThumbnailPreviewExamples.sheetCounts.caption,
+    preview: {
+      kind: "sheet",
+      rows: fileThumbnailPreviewExamples.sheetCounts.rows,
+      cols: fileThumbnailPreviewExamples.sheetCounts.cols,
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.sheetCounts.worst.name,
+      preview: {
+        kind: "sheet",
+        rows: fileThumbnailPreviewExamples.sheetCounts.worst.rows,
+        cols: fileThumbnailPreviewExamples.sheetCounts.worst.cols,
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.audio.name,
+    title: fileThumbnailPreviewExamples.audio.title,
+    caption: fileThumbnailPreviewExamples.audio.caption,
+    preview: {
+      kind: "audio",
+      icon: AudioLines,
+      duration: fileThumbnailPreviewExamples.audio.duration,
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.audio.worst.name,
+      preview: {
+        kind: "audio",
+        icon: AudioLines,
+        duration: fileThumbnailPreviewExamples.audio.worst.duration,
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.archive.name,
+    title: fileThumbnailPreviewExamples.archive.title,
+    caption: fileThumbnailPreviewExamples.archive.caption,
+    preview: {
+      kind: "archive",
+      icon: FileArchive,
+      entries: fileThumbnailPreviewExamples.archive.entries,
+    },
+    worst: {
+      name: fileThumbnailPreviewExamples.archive.worst.name,
+      preview: {
+        kind: "archive",
+        icon: FileArchive,
+        entries: fileThumbnailPreviewExamples.archive.worst.entries,
+      },
+    },
+  },
+  {
+    name: fileThumbnailPreviewExamples.preparing.name,
+    title: fileThumbnailPreviewExamples.preparing.title,
+    caption: fileThumbnailPreviewExamples.preparing.caption,
+    preview: { kind: "preparing", icon: Sheet },
+    worst: {
+      name: fileThumbnailPreviewExamples.preparing.worst.name,
+      preview: { kind: "preparing", icon: Sheet },
+    },
+  },
+];
+
+export const PreviewStates: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <div className={styles.stage}>
+      <div className={styles.gallery} data-width="240">
+        {previewStates.map((specimen) => (
+          <figure className={styles.item} key={specimen.title}>
+            <FileThumbnail
+              preview={specimen.preview}
+              aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+            />
+            <figcaption className={styles.caption}>
+              <span>
+                <strong>{specimen.title}</strong>
+                <span className={styles.how}> · {specimen.caption}</span>
+              </span>
+              <Filename name={specimen.name} />
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  ),
+};
+
+export const PreviewStatesCompact: Story = {
+  render: () => (
+    <div className={styles.stage}>
+      <div className={styles.gallery} data-width="32">
+        {previewStates.map((specimen) => (
+          <figure className={styles.item} key={specimen.title}>
+            <FileThumbnail
+              preview={specimen.preview}
+              size="xs"
+              aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+            />
+            <figcaption className={styles.caption}>
+              <strong>{specimen.title}</strong>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  ),
+};
+
+const widePreviewStates: readonly {
+  title: string;
+  name: string;
+  preview: FileThumbnailPreview;
+}[] = [
+  ...previewStates.map(({ title, name, preview }) => ({
+    title,
+    name,
+    preview,
+  })),
+  {
+    title: fileThumbnailPreviewExamples.linkCover.title,
+    name: fileThumbnailPreviewExamples.linkCover.name,
+    preview: {
+      kind: "cover",
+      file: {
+        kind: "link",
+        monogram: fileThumbnailPreviewExamples.linkCover.monogram,
+      },
+    },
+  },
+];
+
+const wideSlots = [
+  { id: "hit", label: "Search hit (80×48)" },
+  { id: "home-phone", label: "Home phone cover (220×68)" },
+  { id: "home-desktop", label: "Home desktop cover (220×80)" },
+  { id: "overview", label: "Overview preview well (240×94)" },
+  { id: "grid", label: "Files desktop grid (222×133)" },
+] as const;
+
+export const PreviewStatesWide: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <div className={cx(styles.stage, styles.wideMatrix)}>
+      {wideSlots.map((slot) => (
+        <section className={styles.wideGroup} key={slot.id}>
+          <h3 className={styles.wideHeading}>{slot.label}</h3>
+          <div className={styles.wideRow}>
+            {widePreviewStates.map((specimen) => (
+              <span
+                className={styles.wideSlot}
+                data-size={slot.id}
+                key={specimen.title}
+                title={specimen.title}
+              >
+                <FileThumbnail
+                  preview={specimen.preview}
+                  fit="wide"
+                  aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+                />
+              </span>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  ),
+};
 
 export const RenderedMiniatures: Story = { render: () => <Gallery /> };
 export const Compact: Story = { render: () => <Gallery initialWidth="120" /> };

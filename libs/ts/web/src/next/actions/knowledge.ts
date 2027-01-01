@@ -113,7 +113,13 @@ const eraseProposalSchema = z.strictObject({
   ...eraseBase,
   proposal: z.uuidv7(),
 });
-const approveSchema = z.strictObject(proposalTarget);
+const approveSchema = z
+  .strictObject({
+    ...proposalTarget,
+    reader: reader.optional(),
+    edit: approveKnowledge.input.shape.edit,
+  })
+  .refine((input) => !input.edit || Boolean(input.reader));
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
 const notMeTarget = z.discriminatedUnion("kind", [
@@ -211,7 +217,7 @@ export type KnowledgeActionAnswer =
       conflict?: KnowledgeConflict;
     };
 export type KnowledgeProposalOutcome =
-  | { kind: "done" }
+  | { kind: "done"; removed?: string[] }
   | {
       kind: "waiting";
       waitingOn: string;
@@ -620,7 +626,10 @@ export async function approveProposalAction(
               ? {}
               : { messageKey: "web.knowledge.refusal.waiting" as const }),
           }
-        : { kind: "done" };
+        : {
+            kind: "done",
+            removed: answer.removed,
+          };
     },
   );
 }

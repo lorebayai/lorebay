@@ -133,7 +133,7 @@
   },
   "widgetOptions": {
     "orders": {
-      "waitingBlocking": "Blocking first",
+      "waitingBlocking": "Holds up work first",
       "waitingOldest": "Oldest waiting",
       "waitingKind": "By kind",
       "bySpace": "By space",
@@ -231,7 +231,7 @@
     "goalOn": "<goal>{name}</goal> <status>is on track</status>",
     "withClauses": "<g>greeting</g> <c>clauses</c>",
     "one": "<first><firstBody>clause</firstBody>.</first>",
-    "two": "<first><firstBody>first</firstBody>;</first> <second><secondBody>second</secondBody>.</second>"
+    "two": "<first><firstBody>first</firstBody>.</first> <second><secondBody>second</secondBody>.</second>"
   },
   "pagination": {
     "pages": "Pages",
@@ -293,6 +293,8 @@
     "hideSetup": "Hide",
     "order": "Order",
     "all": "All",
+    "spaces": "Spaces",
+    "allSpaces": "All spaces",
     "seeAllPins": "{title}, see all pins",
     "clearFilter": "Clear {space} filter",
     "asks": "<actor>actor</actor> asks",
@@ -306,8 +308,8 @@
     "answer": "Answer",
     "open": "Open",
     "review": "Review",
-    "blocking": "Blocking",
-    "spaceBlocking": "{space}, blocking",
+    "blocking": "Holds up work",
+    "spaceBlocking": "{space}, holds up work",
     "answered": "Answered {answer}",
     "moreAnswers": "More answers",
     "recommends": "{name} recommends",
@@ -346,7 +348,7 @@
     "stillLoading": "Still loading…",
     "lastUpdated": "Last updated <ageMark>{age}</ageMark>",
     "openTitle": "Open <titleMark>{title}</titleMark>",
-    "waitingFacts": "{waitingNumber, plural, one {{waiting} waiting} other {{waiting} waiting}} · {blockingNumber, plural, one {{blocking} blocking} other {{blocking} blocking}} · Oldest {oldest}",
+    "waitingFacts": "{waitingNumber, plural, one {{waiting} waiting} other {{waiting} waiting}} · {blockingNumber, plural, one {{blocking} holds up work} other {{blocking} hold up work}} · Oldest {oldest}",
     "waitingKindQuestion": "{count, plural, one {# question} other {# questions}}",
     "waitingKindApproval": "{count, plural, one {# approval} other {# approvals}}",
     "waitingKindReview": "{count, plural, one {# review} other {# reviews}}",
@@ -377,6 +379,7 @@
     "phoneAtRiskCount": "{count, plural, one {# at risk} other {# at risk}}",
     "phoneMissingCount": "{count, plural, one {# update missing} other {# update missing}}",
     "phoneOnTrack": "On track",
+    "phoneNewResultsCount": "{count, plural, one {# new} other {# new}}",
     "phoneLoadFailed": "Couldn’t load"
   }
 }

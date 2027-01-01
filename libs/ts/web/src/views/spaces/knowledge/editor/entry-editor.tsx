@@ -166,15 +166,24 @@ function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
   return rows;
 }
 
+export type EntryConflict = {
+  latest: EntryParts;
+  who?: string;
+  date: string;
+  /** Words for a change that isn't a new version of the entry. */
+  heading?: string;
+  unchanged?: string;
+};
+
 function ConflictSection({
-  conflict: { latest, who, date },
+  conflict: { latest, who, date, ...words },
   initial,
   draft,
   phone,
   entryLinks,
   onResolve,
 }: {
-  conflict: { latest: EntryParts; who?: string; date: string };
+  conflict: EntryConflict;
   initial: Draft;
   draft: Draft;
   phone: boolean;
@@ -208,7 +217,7 @@ function ConflictSection({
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = t("web.library.editor.conflictHeading");
+  const heading = words.heading ?? t("web.library.editor.conflictHeading");
   return (
     <section className={css.conflict} aria-label={heading}>
       <h2>{heading}</h2>
@@ -242,7 +251,7 @@ function ConflictSection({
           ]}
         />
       ) : (
-        <p>{t("web.library.editor.conflictUnchanged")}</p>
+        <p>{words.unchanged ?? t("web.library.editor.conflictUnchanged")}</p>
       )}
       {lost.length > 0 ? (
         <>
@@ -379,6 +388,7 @@ export function EntryEditor({
   canMarkRule = true,
   namesFolder = false,
   skipDuplicateCheck = false,
+  allowUnchanged = false,
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -390,7 +400,7 @@ export function EntryEditor({
   phone: boolean;
   canAttach: boolean;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -411,6 +421,7 @@ export function EntryEditor({
   namesFolder?: boolean;
   /** Lets a retry whose first try got no answer reach the server. */
   skipDuplicateCheck?: boolean;
+  allowUnchanged?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -477,7 +488,7 @@ export function EntryEditor({
         .filter(({ id, proposed, canonicalPath }) => {
           if (proposed) return false;
           if (draft.folderPath !== undefined && canonicalPath !== undefined) {
-            return sameFolderPaths(canonicalPath, draft.folderPath);
+            return sameFolderPaths(canonicalPath, draft.folderPath, true);
           }
           return folderOf(id) === draft.folder;
         })
@@ -887,7 +898,8 @@ export function EntryEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!hasDraftChanges(draft, initial) || blocked) return;
+        if (!(allowUnchanged || hasDraftChanges(draft, initial)) || blocked)
+          return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
           refuse(t("web.library.editor.missingFields"));
           return;
@@ -904,10 +916,13 @@ export function EntryEditor({
           refuse(t("web.library.editor.chooseFolder"));
           return;
         }
-        const intendedSlug = slugifyKnowledgeSegment(draft.name);
+        // A proposed entry keeps the path it was proposed at, whatever its title.
+        const intendedSlug =
+          initial.path?.split("/").at(-1)?.toLowerCase() ??
+          slugifyKnowledgeSegment(draft.name);
         if (
           !skipDuplicateCheck &&
-          (creating || !sameEntryPath(draft, initial)) &&
+          ((creating && !initial.path) || !sameEntryPath(draft, initial)) &&
           entries.some(({ id, name, slug, canonicalPath }) => {
             if (
               sameEntryPath(
