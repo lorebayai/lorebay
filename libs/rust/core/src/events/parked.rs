@@ -293,9 +293,11 @@ async fn replay_event(
         };
         run.metrics
             .record_batch_duration(&taken.consumer, step_started.elapsed());
-        run.metrics.record_applied(&taken.consumer, 1);
         match applied {
-            Applied::Done => row.applied_at = Some(now.fixed_offset()),
+            Applied::Done => {
+                row.applied_at = Some(now.fixed_offset());
+                run.metrics.record_applied(&taken.consumer, 1);
+            }
             Applied::Part { last_recipient } => row.last_recipient_id = Some(last_recipient),
         }
         publish_replay(run, taken, row, event, was_published).await?;

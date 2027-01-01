@@ -441,6 +441,7 @@ impl ConsumerRun<'_> {
         let mut commit = BatchCommit {
             progress: taken.applied,
             applied: Vec::new(),
+            completed: 0,
             parked: Vec::new(),
         };
         for event in events {
@@ -448,7 +449,11 @@ impl ConsumerRun<'_> {
                 Handling::Apply => {
                     let after = commit.progress.fan_out.map(|(_, recipient)| recipient);
                     commit.applied.push(event.clone());
-                    apply_part(self.handler, transaction, event, read, after).await?
+                    let applied = apply_part(self.handler, transaction, event, read, after).await?;
+                    if matches!(applied, Applied::Done) {
+                        commit.completed += 1;
+                    }
+                    applied
                 }
                 Handling::Ignore if commit.progress.fan_out.is_none() => Applied::Done,
                 // A build that stops handling a partially applied kind must keep its saved cursor.
@@ -537,6 +542,7 @@ impl ConsumerRun<'_> {
             BatchCommit {
                 progress,
                 applied: Vec::new(),
+                completed: 0,
                 parked: vec![parking],
             },
         )
@@ -546,7 +552,7 @@ impl ConsumerRun<'_> {
     async fn after_commit(&self, taken: &mut Taken, commit: BatchCommit) -> Result<()> {
         taken.applied = commit.progress;
         self.metrics
-            .record_applied(&taken.consumer, commit.applied.len() as u64);
+            .record_applied(&taken.consumer, commit.completed);
         for parked in commit.parked {
             error!(consumer = taken.consumer, event_id = %parked.event_id, code = parked.code, "event parked");
         }
@@ -706,6 +712,7 @@ pub(super) fn failure_code(error: &anyhow::Error) -> String {
 struct BatchCommit {
     progress: Progress,
     applied: Vec<Event>,
+    completed: u64,
     parked: Vec<Parking>,
 }
 
