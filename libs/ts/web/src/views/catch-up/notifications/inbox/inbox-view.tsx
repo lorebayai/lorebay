@@ -1904,7 +1904,16 @@ function InboxContent(projection: InboxViewProps) {
         closedPane?.reason === "no-access"
           ? undefined
           : (positionLabel ??
-            (phonePosition?.id === currentId ? phonePosition.label : undefined))
+            (phonePosition?.id === currentId
+              ? phonePosition.label
+              : undefined) ??
+            (phone &&
+            selectedOutcome &&
+            !heldPicks[currentId] &&
+            (current?.kind === "Question" ||
+              (current?.kind === "Approval" && !current.review))
+              ? t("web.catchUp.inbox.title")
+              : undefined))
       }
       moreActions={phone ? <span ref={setPhoneMoreEl} /> : undefined}
       status={closedPane ? undefined : view.destinationStatus}

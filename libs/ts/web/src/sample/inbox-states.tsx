@@ -355,7 +355,9 @@ export function InboxStatesStory({
         linkedClosed={
           staleAddress && !leftClosedAddress && !selected ? "stale" : undefined
         }
-        onLeaveLinkedClosed={() => setLeftClosedAddress(true)}
+        onLeaveLinkedClosed={() => {
+          setLeftClosedAddress(true);
+        }}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {
