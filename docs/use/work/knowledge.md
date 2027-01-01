@@ -62,5 +62,3 @@ Knowledge, and Delete](../../images/use/knowledge-personal-context.png)
 - **Entry changed since you opened it:** Someone published a newer version
   while you were editing. Read what changed, then choose **Use latest version**
   or **Keep my draft**.
-- **Rule limit message:** The space is at or near its Rules limit. Shorten an
-  existing Rule or ask a space Owner or Admin for help.
