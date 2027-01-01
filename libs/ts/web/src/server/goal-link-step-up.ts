@@ -260,10 +260,6 @@ export async function readGoalLinkStepUp(
           ...(spend.budget ? spend.other_units.map(({ words }) => words) : []),
         ]
       : [];
-  spendDetails.push(
-    ...spend.figures.map(({ by, words }) => `${by.name} · ${words}`),
-  );
-
   return {
     kind: "goal",
     goalLink: {
