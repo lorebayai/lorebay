@@ -1807,9 +1807,6 @@ function FileRecordView({
     setAnnouncement(file.filename);
   };
   const actionSize = phone || staged ? "page-action" : "sm";
-  const transferLabel = canShare
-    ? t("web.files.fileView.shareOrSave")
-    : t("web.files.fileView.download");
   async function transfer() {
     if (!canShare || !transferHref || !mimeType) {
       download();
@@ -2053,6 +2050,12 @@ function FileRecordView({
   }
 
   const canDownload = opening && onDownload && !comparisonDownloadsCopy;
+  const canTransfer = canDownload || (canShare && onDownload);
+  const transferLabel = canShare
+    ? comparisonDownloadsCopy
+      ? t("web.files.fileView.shareOrSaveVersion", { version: copy.number })
+      : t("web.files.fileView.shareOrSave")
+    : t("web.files.fileView.download");
   const downloadButton = canDownload && (
     <Button
       size={actionSize}
@@ -2063,7 +2066,7 @@ function FileRecordView({
       {t("web.files.fileView.download")}
     </Button>
   );
-  const primary = opening && (reviewing || canDownload) && (
+  const primary = opening && (reviewing || canTransfer) && (
     <Button
       size={phone && comparing ? size : actionSize}
       variant="primary"
@@ -2141,7 +2144,7 @@ function FileRecordView({
   }
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
-  const transferInMenu = phone && reviewing && canDownload;
+  const transferInMenu = phone && reviewing && canTransfer;
   if (previews && opening && !comparing && !file.preview && doc) {
     const label = t("web.files.fileView.renderedPreview");
     previewActions.push({

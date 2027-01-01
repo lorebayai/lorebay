@@ -202,7 +202,7 @@ export const RestoredVersionListPhone: Story = {
     );
     await expect(
       within(versions).queryByRole("button", {
-        name: /^Use version|More actions for file/u,
+        name: /^Use this version again|More actions for file/u,
       }),
     ).not.toBeInTheDocument();
     await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
@@ -271,7 +271,7 @@ export const RestoreWithDeletedLatest: Story = {
     );
     await userEvent.click(
       within(reopened).getByRole("button", {
-        name: "Use version 2 again",
+        name: "Use this version again, version 2",
       }),
     );
     const dialog = within(canvasElement.ownerDocument.body).getByRole(
@@ -300,7 +300,7 @@ export const RefusedRestore: Story = {
     } else {
       await userEvent.click(
         within(versions).getByRole("button", {
-          name: "Use version 1 again",
+          name: "Use this version again, version 1",
         }),
       );
     }

@@ -137,8 +137,9 @@
     "nextFile": "Next file",
     "hiddenRunsLeftOut": "{count, plural, one {# hidden run left out.} other {# hidden runs left out.}}",
     "filePreviewLabel": "File preview",
-    "restoreVersionLabel": "Use version {version} again",
+    "restoreVersionLabel": "Use this version again, version {version}",
     "shareOrSave": "Share or save",
+    "shareOrSaveVersion": "Share or save version {version}",
     "compareWith": "Compare with",
     "now": "Now",
     "noPreviewDescriptionNoSize": "{kind} ({extra}). No preview for this kind."

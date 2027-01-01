@@ -387,6 +387,9 @@
 .compareTools {
   margin-block-end: var(--space-sm);
 }
+.root[data-phone] .compareTools > [data-variant="primary"]:only-child {
+  flex: 1;
+}
 .sourceText pre {
   max-inline-size: 800px;
   margin: 0 auto;

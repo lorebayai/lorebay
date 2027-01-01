@@ -128,13 +128,15 @@ export const WrongFileScope: Story = {
 export const ReadOnlyAction: Story = {
   ...story("read-only", "File mutation in a read-only space"),
   name: "File mutation in a read-only space",
-  play: async ({ canvas, userEvent }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     await expect(canvas.getByText("This space is read-only.")).toBeVisible();
     await userEvent.click(
       canvas.getByRole("button", { name: "More file actions" }),
     );
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Copy link")).toBeVisible();
     await expect(
-      canvas.queryByText(/^Use version|^Delete version/),
+      page.queryByText(/^(?:Use this version again|Delete version)/u),
     ).not.toBeInTheDocument();
   },
 };

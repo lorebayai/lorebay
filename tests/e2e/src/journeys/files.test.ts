@@ -350,7 +350,7 @@ async function openFileDetails(page: Page) {
 async function restoreAfterLosingReply(page: Page, address: URL) {
   const versions = await openVersions(page);
   const restore = versions.getByRole("button", {
-    name: "Use version 1 again",
+    name: "Use this version again, version 1",
   });
   await restore.click();
   const dialog = page.getByRole("alertdialog", {
@@ -421,7 +421,7 @@ async function readPublishedComparison(reader: Page, address: URL) {
   await expect(preview.getByText(/^- .*Draft.*count:.*12/u)).toBeVisible();
   await expect(preview.getByText(/^\+ .*Published.*count:.*9/u)).toBeVisible();
   await expect(
-    reader.getByRole("button", { name: /^Use version/u }),
+    reader.getByRole("button", { name: /^Use this version again/u }),
   ).toHaveCount(0);
   await reader.reload();
   await expect(reader).toHaveURL(
