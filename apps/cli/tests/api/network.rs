@@ -66,6 +66,7 @@ const ANSWER_HELD_CHANGED: u8 = 91;
 const LOSE_REFUSED_ANSWER: u8 = 92;
 const REFUSED_ANSWER_OUTCOME: u8 = 93;
 const LOSE_AGENT_DECLINE: u8 = 94;
+const LOSE_KNOWLEDGE_ERASE: u8 = 95;
 const HELD_CHANGED_DETAIL: &str = "Nothing was changed. Another answer is held on R-1: 'Stable'.";
 
 #[derive(Debug, Default)]
@@ -320,7 +321,10 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
             || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
             || (path.contains("/files/versions?superseded=true")
-                && take_fault(&state.fault, LOSE_FILE_TRIM))))
+                && take_fault(&state.fault, LOSE_FILE_TRIM))
+            || (path.contains("/knowledge/")
+                && path.contains("/history ")
+                && take_fault(&state.fault, LOSE_KNOWLEDGE_ERASE))))
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
@@ -609,6 +613,9 @@ async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || (headers.starts_with("POST ") && headers.contains("/comments "))
         || headers.starts_with(&format!("DELETE /api{}", api("/namespaces/team/people/")))
+        || (headers.starts_with("DELETE ")
+            && headers.contains("/knowledge/")
+            && headers.contains("/history "))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
         })
@@ -1877,6 +1884,119 @@ async fn goal_approve_checks_the_reviewed_request_after_a_lost_reply() {
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 2, "{requests:?}");
     assert_outcome_lookups(&requests, &[200]);
+}
+
+#[tokio::test]
+async fn knowledge_erase_replays_pending_write_for_target_namespace() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let org_b_ns_id = Uuid::now_v7().to_string();
+    let history_path = mount_org_b_knowledge_erase(&proxy.server, &org_b_ns_id).await;
+    add_secondary_sign_in(&proxy.server, "org-b", &org_b_ns_id);
+
+    let confirm_args = [
+        "knowledge",
+        "erase",
+        "Guide",
+        "--space",
+        "org-b/docs",
+        "--name",
+        "Guide",
+        "--yes",
+        "--confirmation",
+        "erase-tok",
+        "--json",
+    ];
+    proxy.fault.store(LOSE_KNOWLEDGE_ERASE, Ordering::SeqCst);
+    let lost = proxy.server.run(&confirm_args).await;
+    assert_eq!(lost.status.code(), Some(8));
+    assert_eq!(pending_writes_for(&proxy.server, "team").len(), 0);
+    assert_eq!(pending_writes_for(&proxy.server, "org-b").len(), 1);
+
+    let replayed = proxy.server.run(&confirm_args).await;
+    assert_success(&replayed);
+    assert_eq!(pending_writes_for(&proxy.server, "org-b").len(), 0);
+
+    let requests = proxy.requests.lock().await;
+    let expected_line = format!("DELETE {history_path} HTTP/1.1");
+    let deletes: Vec<_> = requests
+        .iter()
+        .filter(|req| req["path"].as_str() == Some(expected_line.as_str()))
+        .collect();
+    assert_eq!(deletes.len(), 2, "{requests:?}");
+    assert!(!deletes[0]["key"].as_str().unwrap_or_default().is_empty());
+    assert_eq!(deletes[0]["key"], deletes[1]["key"]);
+    assert_eq!(deletes[0]["body"], deletes[1]["body"]);
+}
+
+fn add_secondary_sign_in(server: &FakeServer, namespace: &str, namespace_id: &str) {
+    let path = server.home.home().join(CREDENTIALS_FILE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut other = saved["sign_ins"][0].clone();
+    other["id"] = json!(Uuid::now_v7());
+    other["namespace"] = json!(namespace);
+    other["namespace_id"] = json!(namespace_id);
+    other["pending"] = json!([]);
+    saved["sign_ins"].as_array_mut().unwrap().push(other);
+    fs::write(path, saved.to_string()).unwrap();
+}
+
+fn pending_writes_for(server: &FakeServer, namespace: &str) -> Vec<Value> {
+    let path = server.home.home().join(CREDENTIALS_FILE);
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    saved["sign_ins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["namespace"] == namespace)
+        .unwrap()["pending"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+async fn mount_org_b_knowledge_erase(server: &FakeServer, org_b_ns_id: &str) -> String {
+    use wiremock::matchers::body_json;
+    let space_id = Uuid::now_v7().to_string();
+    let entry_id = Uuid::now_v7().to_string();
+    let entry_path = format!(
+        "/api{}/spaces/docs/knowledge/Guide",
+        api("/namespaces/org-b")
+    );
+    Mock::given(method("GET"))
+        .and(path(&entry_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": entry_id,
+            "key": "K-1",
+            "path": "Guide",
+            "name": "Guide",
+            "version": 1,
+            "space": {"id": space_id},
+        })))
+        .up_to_n_times(1)
+        .mount(&server.server)
+        .await;
+    server
+        .mount_json(
+            "GET",
+            &entry_path,
+            404,
+            json!({"code": "not_found.generic", "status": 404, "exit_code": 4, "detail": "Not found."}),
+        )
+        .await;
+    let history_path = format!(
+        "/api{}/spaces/{space_id}/knowledge/{entry_id}/history",
+        api(&format!("/namespaces/{org_b_ns_id}"))
+    );
+    Mock::given(method("DELETE"))
+        .and(path(&history_path))
+        .and(body_json(
+            json!({"confirm": true, "name": "Guide", "confirmation": "erase-tok"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&server.server)
+        .await;
+    history_path
 }
 
 async fn mount_goal_replay_approval(fake: &FakeServer) {

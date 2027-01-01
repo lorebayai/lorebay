@@ -4,7 +4,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::addressing::{Space, resolve_sign_in};
+use crate::addressing::Space;
 use crate::args::OutputMode;
 use crate::constants::{
     CLI_CANCELLED, CLI_USAGE, KNOWLEDGE_CONFIRM_MISMATCH, KNOWLEDGE_GROUP, REQUEST_PREVIEW_CHANGED,
@@ -44,14 +44,46 @@ pub(super) async fn erase(
         )
         .await;
     }
-    let session = resolve_sign_in(store, KNOWLEDGE_GROUP).await?;
+    erase_as_person(
+        store,
+        (supplied, entry, proposal),
+        (version, name),
+        (yes, confirmation, target, completion, view),
+    )
+    .await
+}
+
+async fn erase_as_person(
+    store: &Store,
+    (supplied, entry, proposal): (Option<String>, Option<String>, Option<String>),
+    (version, name): (Option<i64>, Option<String>),
+    (yes, confirmation, target, completion, view): (
+        bool,
+        Option<String>,
+        &str,
+        &'static str,
+        PreviewRender,
+    ),
+) -> Result<Outcome> {
+    let (space, path, target_id, entry) = erase_path_inner(
+        store,
+        supplied.as_deref(),
+        (entry, proposal.clone(), version),
+        false,
+    )
+    .await?;
     if let Some((write, saved)) =
-        WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
+        WriteKey::saved_with_target(&space.session.store, &space.session.sign_in, None).await?
     {
-        return replay_saved_erase(&session, write, saved, completion, view).await;
+        return replay_saved_erase(&space.session, write, saved, completion, view).await;
     }
-    let (space, path, target_id, entry) =
-        erase_path_with_id(store, supplied.as_deref(), (entry, proposal, version)).await?;
+    let (space, path, target_id, entry) = match entry {
+        Some(entry) if proposal.is_none() => {
+            let (space, entry) = pinned(&space, &entry).await?;
+            entry_erase_target(&space, &entry, version)?
+        }
+        _ => (space, path, target_id, entry),
+    };
     let http = Http::for_session(&space.session)?;
     if let (Some(name_val), Some(token)) = (name.as_deref(), confirmation.as_deref()) {
         return erase_explicit(
@@ -66,7 +98,7 @@ pub(super) async fn erase(
     let (preview, token) = read_preview(&http, &space.session, &path).await?;
     if yes || !io::stdin().is_terminal() {
         return Err(erase_needs_confirmation(
-            mode,
+            view.mode,
             preview,
             token,
             name.is_none(),
@@ -384,12 +416,15 @@ async fn erase_path(
     Ok((space, path, entry))
 }
 
-async fn erase_path_with_id(
-    store: &Store,
-    supplied: Option<&str>,
-    (entry, proposal, version): (Option<String>, Option<String>, Option<i64>),
+fn entry_erase_target(
+    space: &Space,
+    entry: &str,
+    version: Option<i64>,
 ) -> Result<(Space, String, Uuid, Option<String>)> {
-    erase_path_inner(store, supplied, (entry, proposal, version), true).await
+    let uuid = Uuid::parse_str(entry).unwrap_or_else(|_| Uuid::nil());
+    let suffix = version.map_or_else(|| "history".to_owned(), |n| format!("versions/{n}"));
+    let path = space.knowledge_path(entry, Some(&suffix))?;
+    Ok((space.clone(), path, uuid, Some(entry.to_owned())))
 }
 
 async fn erase_path_inner(
@@ -419,8 +454,5 @@ async fn erase_path_inner(
     } else {
         (space, entry)
     };
-    let uuid = Uuid::parse_str(&entry).unwrap_or_else(|_| Uuid::nil());
-    let suffix = version.map_or_else(|| "history".to_owned(), |n| format!("versions/{n}"));
-    let path = space.knowledge_path(&entry, Some(&suffix))?;
-    Ok((space, path, uuid, Some(entry)))
+    entry_erase_target(&space, &entry, version)
 }
