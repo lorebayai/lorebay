@@ -43,8 +43,8 @@ pub(crate) struct RecoveryLinkStateRequest {
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(crate) enum RecoveryLinkStateResponse {
-    Live { email: String, account_id: String },
     Ended,
+    Live { email: String, account_id: String },
 }
 
 #[utoipa::path(
@@ -83,7 +83,11 @@ pub(crate) async fn state(
         .await
         .map_err(anyhow::Error::from)?;
     let link = read_recovery_in(&tx, &state.identity.hash_key, &request.code, now).await;
-    tx.rollback().await.map_err(anyhow::Error::from)?;
+    if link.is_err() {
+        let _ = tx.rollback().await;
+    } else {
+        tx.rollback().await.map_err(anyhow::Error::from)?;
+    }
     let response = match link? {
         Some(live) => RecoveryLinkStateResponse::Live {
             email: live.email,

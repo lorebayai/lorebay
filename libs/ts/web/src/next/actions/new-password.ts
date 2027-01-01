@@ -166,17 +166,28 @@ export async function recoveryLinkAction(
     if ("failure" in used) return carried(used.failure, unconfirmed);
     opened = used.opened;
   }
-  if (
-    parsedExpected?.success &&
-    !(await matchesExpectedAccount(opened, parsedExpected.data))
-  ) {
-    await host.auth.signOut(liveCookies(opened)).catch(() => undefined);
-    if (fromHeld) {
-      const store = await cookies();
-      for (const cookie of forgetRecovery(await readCookies()))
-        store.set(cookie);
+  if (parsedExpected?.success) {
+    const verdict = await matchesExpectedAccount(opened, parsedExpected.data);
+    if (verdict === "unavailable") {
+      // Keep the opened session held so the person can retry without burning the link.
+      if (!fromHeld) {
+        const store = await cookies();
+        for (const cookie of holdRecovery(link.data, opened)) store.set(cookie);
+      }
+      return carried(
+        { ok: false, code: "unavailable", key: previous?.key },
+        unconfirmed,
+      );
     }
-    return carried({ ok: false, code: "sign_in.failed" }, unconfirmed);
+    if (verdict === "mismatch") {
+      await host.auth.signOut(liveCookies(opened)).catch(() => undefined);
+      if (fromHeld) {
+        const store = await cookies();
+        for (const cookie of forgetRecovery(await readCookies()))
+          store.set(cookie);
+      }
+      return carried({ ok: false, code: "sign_in.failed" }, unconfirmed);
+    }
   }
   // Dated before the save: dating it afterwards would outlast the proof's own end.
   const held = holdRecovery(link.data, opened);

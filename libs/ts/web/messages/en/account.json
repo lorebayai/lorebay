@@ -196,7 +196,6 @@
     "confirmSignInLead": "Press Confirm to finish signing in. The link works once.",
     "confirmRecoveryTitle": "Set a new password",
     "confirmRecoveryLead": "Press Confirm to go on. The link works once.",
-    "confirmRecoveryForAccount": "For <address></address>. Press Confirm to go on. The link works once.",
     "confirmRecoverySwitchesBrowser": "Confirming switches this browser to this account.",
     "confirmEmailChangeTitle": "Confirm your new email",
     "confirmEmailChangeLead": "Press Confirm to go on. The link works once.",

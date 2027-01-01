@@ -338,15 +338,17 @@ export function ConfirmEmailLinkView({
 
   return (
     <AccountFocused
+      align={newAccount ? undefined : "center"}
       title={t(title)}
       titleSize={kind === "recovery" ? "headline" : "section"}
       description={
         kind === "recovery" && !newAccount && accountEmail ? (
           <FocusedPageLead
             lines={[
-              t.rich("web.account.emailLink.confirmRecoveryForAccount", {
+              t.rich("web.account.newPassword.forAccount", {
                 address: () => <EmailAddress address={accountEmail} />,
               }),
+              t(lead),
               ...(switchesBrowser
                 ? [t("web.account.emailLink.confirmRecoverySwitchesBrowser")]
                 : []),

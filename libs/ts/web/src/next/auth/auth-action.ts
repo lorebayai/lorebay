@@ -434,23 +434,30 @@ export function liveCookies(changes: readonly CookieChange[]): SessionCookies {
   );
 }
 
+export type AccountMatch = "match" | "mismatch" | "unavailable";
+
 /** Verifies an opened session matches the account the reset page named without installing cookies. */
 export async function matchesExpectedAccount(
   opened: readonly CookieChange[],
   expected: ExpectedAccount,
-): Promise<boolean> {
+): Promise<AccountMatch> {
   const session = await host.session.read(liveCookies(opened));
-  if (session.kind !== "signed_in") return false;
-  if (expected.accountId) return session.userId === expected.accountId;
-  if (!isReleased("profile", await readReleasedSurfaces())) return false;
+  if (session.kind === "unreachable") return "unavailable";
+  if (session.kind !== "signed_in") return "mismatch";
+  if (expected.accountId)
+    return session.userId === expected.accountId ? "match" : "mismatch";
+  if (!isReleased("profile", await readReleasedSurfaces())) return "mismatch";
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
-    return (
-      profile.email !== null &&
+    return profile.email !== null &&
       profile.email.toLowerCase() === expected.email.toLowerCase()
-    );
+      ? "match"
+      : "mismatch";
   } catch (error) {
-    if (error instanceof WebApiError) return false;
+    if (error instanceof WebApiError)
+      return error.kind !== "problem" || error.status >= 500
+        ? "unavailable"
+        : "mismatch";
     throw error;
   }
 }
@@ -465,7 +472,7 @@ export async function localAuthAction(
     /** Set when the built-in minimum-length rule applies, to flag a server minimum refusal without comparing words. */
     builtInPassword?: string;
     /** Rejects an opened session before replacing the current browser session or writing cookies. */
-    verifySession?: (cookies: readonly CookieChange[]) => Promise<boolean>;
+    verifySession?: (cookies: readonly CookieChange[]) => Promise<AccountMatch>;
   } = {},
 ): Promise<AuthState<AuthFlow> & { signUp?: string }> {
   let answer: RecoveryAnswer;
@@ -511,15 +518,15 @@ export async function localAuthAction(
     )
       return { ok: false, code: "unavailable" };
 
-    if (
-      options.verifySession &&
-      result.kind === "signed_in" &&
-      !(await options.verifySession(result.changes.cookies))
-    ) {
-      await host.auth
-        .signOut(liveCookies(result.changes.cookies))
-        .catch(() => undefined);
-      return { ok: false, code: "sign_in.failed" };
+    if (options.verifySession && result.kind === "signed_in") {
+      const verdict = await options.verifySession(result.changes.cookies);
+      if (verdict === "unavailable") return { ok: false, code: "unavailable" };
+      if (verdict === "mismatch") {
+        await host.auth
+          .signOut(liveCookies(result.changes.cookies))
+          .catch(() => undefined);
+        return { ok: false, code: "sign_in.failed" };
+      }
     }
 
     const replaced =

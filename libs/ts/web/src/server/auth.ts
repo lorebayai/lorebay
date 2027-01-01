@@ -201,7 +201,7 @@ export type RecoveryAnswer =
     }
   | { kind: "password_saved"; changes?: CookieChanges };
 
-/** What a recovery link does without using it up. */
+/** What a recovery link does without using it up. `accountId` must match `WebSession.read`'s `userId`. */
 export type RecoveryLinkState =
   | { kind: "live"; email: string; accountId?: string }
   | { kind: "ended" }
@@ -303,6 +303,7 @@ export interface WebAuth {
   /**
    * Reads what a recovery link does without consuming it.
    * Optional: a host without this method leaves the page as today (`not_known`).
+   * `accountId` must be the exact `userId` returned by `WebSession.read`.
    * Adapters supporting a second step or running without the `profile` surface must include `accountId`.
    * Never log `code` or `email`, and keep both out of URLs and error messages.
    */

@@ -11,6 +11,7 @@ import {
 import { call, WebApiError } from "../../server/caller";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
+import { heldRecovery } from "../../server/held-recovery";
 import { slotContext } from "../../slots";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import { confirmAuthAction } from "../actions/auth-confirm";
@@ -22,7 +23,12 @@ import {
   recoveryOffered,
   releasedEntryAddress,
 } from "../auth/account-entry";
-import { confirmationKind, opaqueCode } from "../auth/auth-action";
+import {
+  confirmationKind,
+  liveCookies,
+  opaqueCode,
+  readCookies,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -73,9 +79,14 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   }
   const link = { code: code.data, kind: kind.data };
   const recoveryMode = discovery.capabilities.flow_modes.recovery;
+  // A consumed link whose first save failed still holds a usable session in cookies.
+  const held =
+    kind.data === "recovery" && recoveryMode === "hosted"
+      ? heldRecovery(await readCookies(), code.data)
+      : undefined;
   const recoveryState =
-    kind.data === "recovery"
-      ? await host.auth.readRecoveryLink?.(code.data)
+    kind.data === "recovery" && !held
+      ? await readRecoveryState(code.data)
       : undefined;
   if (recoveryState?.kind === "ended") {
     return wrap(
@@ -86,8 +97,28 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       />,
     );
   }
+  const heldSession = held
+    ? await host.session.read(liveCookies(held))
+    : undefined;
+  const heldEmail =
+    heldSession?.kind === "signed_in" && isReleased("profile", released)
+      ? await call(getProfile, {}, { token: heldSession.accessToken })
+          .then((profile) => profile.email ?? undefined)
+          .catch((error: unknown) => {
+            if (error instanceof WebApiError) return undefined;
+            throw error;
+          })
+      : undefined;
   const liveRecovery =
-    recoveryState?.kind === "live" ? recoveryState : undefined;
+    recoveryState?.kind === "live"
+      ? recoveryState
+      : heldEmail && heldSession?.kind === "signed_in"
+        ? {
+            kind: "live" as const,
+            email: heldEmail,
+            accountId: heldSession.userId,
+          }
+        : undefined;
   let switchesBrowser = false;
   if (liveRecovery && access.viewer) {
     if (liveRecovery.accountId) {
@@ -185,3 +216,11 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
 });
 
 export default withAreas(["account"], Page);
+
+async function readRecoveryState(code: string) {
+  try {
+    return await host.auth.readRecoveryLink?.(code);
+  } catch {
+    return { kind: "not_known" as const };
+  }
+}
