@@ -183,7 +183,7 @@
   },
   "name": {
     "knowledgeTarget": "The change to {path}",
-    "knowledgeChangesFrom": "{count, plural, one {# Knowledge change from {key}} other {# Knowledge changes from {key}}}",
+    "knowledgeChangesFrom": "{count, plural, one {# Knowledge change from {title}} other {# Knowledge changes from {title}}}",
     "proposes": "{count, plural, one {{name} proposes # Knowledge change} other {{name} proposes # Knowledge changes}}",
     "asked": "{kind, select, question {{name}'s question} other {{name}'s approval}}",
     "joinSpace": "{name}'s request to work in {space}",

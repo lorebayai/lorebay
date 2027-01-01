@@ -14,10 +14,12 @@ import {
 } from "@lorebay/ui/dialog";
 import {
   FileInput,
+  defaultImageMaxSize,
   type FileInputImage,
   type FileInputPhotoLabels,
   type FileInputPreview,
 } from "@lorebay/ui/file-input";
+import { useFormats } from "@lorebay/ui/format";
 import {
   ImageCropper,
   type ImageCropperFrame,
@@ -34,6 +36,7 @@ export function ProfilePhotoEditor({
   lifecycle,
   name,
   photo,
+  maxSize = defaultImageMaxSize,
   compact,
   container,
   save,
@@ -44,6 +47,7 @@ export function ProfilePhotoEditor({
   lifecycle: OverlayLifecycle;
   name: string;
   photo?: string;
+  maxSize?: number;
   compact: boolean;
   container: HTMLElement;
   save?: ProfileSave;
@@ -52,12 +56,14 @@ export function ProfilePhotoEditor({
   finalFocus: () => HTMLElement | null;
 }) {
   const t = useTranslations();
+  const formats = useFormats();
+  const limit = formats.decimalSize(maxSize, "exact");
   const photoLabels: FileInputPhotoLabels = useMemo(
     () => ({
       upload: t("web.account.profile.photo.upload"),
       replace: t("web.account.profile.photo.replace"),
       remove: t("web.account.profile.photo.clear"),
-      hint: t("web.account.profile.photo.hint"),
+      hint: t("web.account.profile.photo.hint", { limit: isolate(limit) }),
       dropHint: t("web.account.profile.photo.dropHint"),
       uploading: t("web.account.profile.photo.opening"),
       uploadingFile: (fileName) =>
@@ -66,9 +72,10 @@ export function ProfilePhotoEditor({
         }),
       progress: t("web.account.profile.photo.progress"),
       errors: {
-        tooLarge: ({ name: fileName }) =>
+        tooLarge: ({ name: fileName, limit }) =>
           t("web.account.profile.photo.errorTooLarge", {
             name: isolate(fileName),
+            limit: isolate(limit),
           }),
         notImage: ({ name: fileName }) =>
           t("web.account.profile.photo.errorNotImage", {
@@ -84,7 +91,7 @@ export function ProfilePhotoEditor({
           }),
       },
     }),
-    [t],
+    [limit, t],
   );
   const [selected, setSelected] = useState<FileInputImage | null>(
     photo ? { src: photo, name: "", size: 0 } : null,
@@ -102,11 +109,17 @@ export function ProfilePhotoEditor({
   );
   const [crop, setCrop] = useState<{ src: string; objectUrl: boolean }>();
   const [cropFrame, setCropFrame] = useState<ImageCropperFrame>();
+  const [cropTooLarge, setCropTooLarge] = useState(false);
   const adjust = useRef<HTMLButtonElement>(null);
   const cropBody = useRef<HTMLDivElement>(null);
   const cropPreviouslyOpened = useRef(false);
   const saving = save?.state === "saving";
   const message = save?.state === "error" ? save.message : undefined;
+  const cropMessage = cropTooLarge
+    ? t("web.account.profile.photo.errorCropTooLarge", {
+        limit: isolate(limit),
+      })
+    : message;
 
   useEffect(() => {
     if (crop) cropBody.current?.focus();
@@ -124,7 +137,17 @@ export function ProfilePhotoEditor({
     cropPreviouslyOpened.current = true;
     const objectUrl = image instanceof File;
     setCropFrame(undefined);
+    setCropTooLarge(false);
     setCrop({ src: objectUrl ? URL.createObjectURL(image) : src, objectUrl });
+  }
+
+  function saveCrop(file: File) {
+    if (file.size > maxSize) {
+      setCropTooLarge(true);
+      return;
+    }
+    setCropTooLarge(false);
+    onSave(file);
   }
 
   return (
@@ -172,7 +195,7 @@ export function ProfilePhotoEditor({
                 onCancel={() => {
                   setCrop(undefined);
                 }}
-                onSave={onSave}
+                onSave={saveCrop}
               />
             </div>
           ) : (
@@ -180,6 +203,7 @@ export function ProfilePhotoEditor({
               label={name}
               labels={photoLabels}
               fallbackAppearance="filled"
+              maxSize={maxSize}
               value={displayedSelected}
               disabled={saving}
               size={compact ? "phone" : "desktop"}
@@ -203,9 +227,9 @@ export function ProfilePhotoEditor({
               {t("web.account.profile.photo.saving")}
             </p>
           )}
-          {crop && message && (
+          {crop && cropMessage && (
             <Notice role="alert" tone="danger">
-              {message}
+              {cropMessage}
             </Notice>
           )}
         </DialogBody>

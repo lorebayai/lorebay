@@ -66,6 +66,7 @@ function ExportStory({
       screen={kind === "org" ? "host:org_export" : "profile"}
       settingsNavItems={navItems}
       title={title}
+      width="sheet"
     >
       {(compact) => {
         const row = exportRow({
@@ -117,7 +118,7 @@ export const ReadyToStart: Story = {
   args: { state: "ready-to-start", kind: "personal" },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Export…" }));
+    await userEvent.click(await page.findByRole("button", { name: "Start" }));
     const dialog = await page.findByRole("dialog", {
       name: "Export your spaces?",
     });

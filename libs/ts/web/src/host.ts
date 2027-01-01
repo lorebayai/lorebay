@@ -203,6 +203,10 @@ export interface Host {
   /** The org roles the role picker lists, in order, worded in `locale`. */
   readonly roles: (locale: string) => readonly HostRole[];
   readonly roleAdapter?: HostRoleAdapter;
+  /** A browser-loadable logo URL for the displayed namespace ID, or no URL for its initial. */
+  readonly namespaceLogo?: (
+    namespaceId: string,
+  ) => string | null | undefined | Promise<string | null | undefined>;
   readonly slots: Slots;
   readonly routes: readonly HostRoute[];
   readonly restrictedTo?: NavMode;

@@ -118,8 +118,10 @@ mod tests {
 
     #[test]
     fn configuration_page_export_every_matches_code_default() {
-        let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/configuration.md");
-        let text = fs::read_to_string(&page).expect("read docs/configuration.md");
+        let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../docs/reference/server-owners/configuration.md");
+        let text =
+            fs::read_to_string(&page).expect("read docs/reference/server-owners/configuration.md");
         let default = table_default(&text, "telemetry.export_every");
 
         let mut default_checks = Checks::new(Vec::new());
@@ -146,7 +148,9 @@ mod tests {
                 let second = cells.next()?;
                 (first.strip_prefix('`')?.strip_suffix('`')? == key).then_some(second)
             })
-            .unwrap_or_else(|| panic!("missing row for {key} in docs/configuration.md"));
+            .unwrap_or_else(|| {
+                panic!("missing row for {key} in docs/reference/server-owners/configuration.md")
+            });
         row.strip_prefix('`')
             .and_then(|s| s.strip_suffix('`'))
             .filter(|s| !s.contains('`'))

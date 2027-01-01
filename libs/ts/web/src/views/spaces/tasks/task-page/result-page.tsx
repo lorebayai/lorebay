@@ -6,6 +6,7 @@ import { PromptCopyAction } from "../../prompt-copy-action";
 import { PhoneAskHeader, PhoneTaskScreen } from "./phone-task-screen";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
 import { CommentThread } from "@lorebay/ui/comment-thread";
 import {
@@ -414,6 +415,9 @@ function useResultChecksOpen(view: TaskView) {
   return [checksOpen, setChecksOpen] as const;
 }
 
+const observeChecksScroll = (node: HTMLDivElement | null) =>
+  node ? observeBlockScrollEdges(node) : undefined;
+
 function ResultChecks({
   view,
   open,
@@ -465,7 +469,7 @@ function ResultChecks({
       onOpenChange={onOpenChange}
       lead={hiddenCount > 0 || unavailableHidden ? lead : undefined}
     >
-      <div className={css.checksScroll}>
+      <div ref={observeChecksScroll} className={css.checksScroll}>
         <TestedContent
           view={view}
           onOpenEvidence={(file) => {

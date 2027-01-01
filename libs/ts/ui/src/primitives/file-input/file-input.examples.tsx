@@ -11,6 +11,7 @@ import {
 } from "../dialog";
 import {
   FileInput,
+  defaultImageMaxSize,
   type FileInputErrors,
   type FileInputImage,
   type FileInputLogoLabels,
@@ -58,10 +59,8 @@ function withArticle(kind: string) {
 }
 
 const errors: FileInputErrors = {
-  tooLarge: ({ name, size }) =>
-    size === "5 MB"
-      ? `${name} is over 5 MB. Choose a smaller file.`
-      : `${name} is ${size}. Use one up to 5 MB.`,
+  tooLarge: ({ name, size, limit }) =>
+    `${name} is ${size}. Use one up to ${limit}.`,
   notImage: ({ name }) => `${name} isn't a photo. Use PNG, JPG or WebP.`,
   wrongType: ({ name, extension }) =>
     `${name} is ${withArticle(fileKinds[extension] ?? extension.toUpperCase())} file. Use PNG, JPG or WebP.`,
@@ -209,7 +208,7 @@ function useLogoFixture(worst: boolean) {
         name: worst
           ? "rowanfield-corporation-brand-refresh-2026-primary-logo-full-color-on-transparent.png"
           : "rowanfield-logo.png",
-        size: worst ? 4.9 * 1024 * 1024 : 48 * 1024,
+        size: worst ? defaultImageMaxSize : 48 * 1024,
       });
     }
     load();

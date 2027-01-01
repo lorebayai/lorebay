@@ -115,13 +115,13 @@
 
 @media (prefers-reduced-motion: no-preference) {
   :global(:root:not([data-motion="reduce"])) .summary[data-request-arrived] {
-    animation: request-arrive var(--duration-fast) var(--easing-out);
+    animation: request-arrive var(--question-sheet-fade-size) var(--easing-out);
   }
 }
 
 @keyframes request-arrive {
   from {
-    opacity: 0.55;
+    opacity: 0;
   }
   to {
     opacity: 1;

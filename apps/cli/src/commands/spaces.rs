@@ -12,25 +12,29 @@ use crate::args::{
     AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceAdders, SpaceCommand,
     SpaceView, SpaceVisibility,
 };
-use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CODE, NAMESPACES, NOT_FOUND_GENERIC, SPACE_GROUP, SPACES,
-    VALIDATION_FAILED,
-};
+use crate::constants::{CLI_CANCELLED, CODE, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
-use crate::writes::WriteKey;
 
-use super::space_members::{print_preview, space_member_output};
+use super::space_members::{
+    ConfirmPrompt, ConfirmTarget, PreviewRender, confirmed_write, print_preview,
+    render_member_preview, replay_saved_confirmation, space_member_output,
+};
 use super::{Listing, api_path, page_outcome, read_page};
 
 pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    use SpaceCommand::*;
     match command {
-        SpaceCommand::Archive { space, yes } => archive(store, &space, yes, mode).await,
-        SpaceCommand::Delete { space, name, yes } => delete(store, &space, name, yes, mode).await,
-        SpaceCommand::Restore { space } => restore(store, &space).await,
-        SpaceCommand::Change {
+        Archive {
+            space,
+            yes,
+            confirmation,
+        } => archive(store, &space, (yes, confirmation), mode).await,
+        Delete { space, name, yes } => delete(store, &space, name, yes, mode).await,
+        Restore { space } => restore(store, &space).await,
+        Change {
             space,
             name,
             about,
@@ -40,50 +44,69 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             joining_role,
             adders,
         } => {
-            change(
+            change_fields(
                 store,
                 &space,
-                space_request(
-                    name,
-                    about,
-                    (agent_ok, agent_role),
-                    (visibility, joining_role, adders),
-                ),
+                (name, about),
+                (agent_ok, agent_role),
+                (visibility, joining_role, adders),
             )
             .await
         }
-        SpaceCommand::Create {
+        Create {
             name,
             slug,
             agent_ok,
             agent_role,
             visibility,
-        } => {
-            let request = new_space(name, slug, (agent_ok, agent_role), visibility);
-            create(store, request).await
-        }
-        SpaceCommand::Join { space } => join(store, &space).await,
-        SpaceCommand::JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
-        SpaceCommand::JoinPrompt {
+        } => create_fields(store, name, slug, (agent_ok, agent_role), visibility).await,
+        Join { space } => join(store, &space).await,
+        JoinAsOwner { space, yes } => join_as_owner(store, &space, yes, mode).await,
+        JoinPrompt {
             space,
             tool,
             prompt_only,
         } => join_prompt(store, &space, tool, prompt_only).await,
-        SpaceCommand::Leave {
+        Leave {
             space,
             goals,
             requests,
             yes,
-        } => leave(store, &space, (goals, requests), (yes, mode)).await,
-        SpaceCommand::List {
+            confirmation,
+        } => leave(store, &space, (goals, requests), (yes, confirmation, mode)).await,
+        List {
             page,
             view,
             visibility,
         } => list(store, page, view, visibility).await,
-        SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
-        SpaceCommand::Show { space } => show(store, &space).await,
-        SpaceCommand::Use { space } => super::space_use::run(store, &space).await,
+        RotateJoinCode { space } => rotate_prompt(store, &space).await,
+        Show { space } => show(store, &space).await,
+        Use { space } => super::space_use::run(store, &space).await,
     }
+}
+
+async fn change_fields(
+    store: &Store,
+    space: &str,
+    (name, about): (Option<String>, Option<String>),
+    agent: (Option<bool>, Option<AddedRole>),
+    access: (
+        Option<SpaceVisibility>,
+        Option<JoiningRole>,
+        Option<SpaceAdders>,
+    ),
+) -> Result<Outcome> {
+    change(store, space, space_request(name, about, agent, access)).await
+}
+
+async fn create_fields(
+    store: &Store,
+    name: String,
+    slug: Option<String>,
+    agent: (Option<bool>, Option<AddedRole>),
+    visibility: Option<SpaceVisibility>,
+) -> Result<Outcome> {
+    create(store, new_space(name, slug, agent, visibility)).await
 }
 
 pub(super) async fn read(space: &Space, member_only: bool) -> Result<Outcome> {
@@ -321,7 +344,7 @@ async fn leave(
     store: &Store,
     space: &str,
     (goals, requests): (Vec<String>, Option<String>),
-    (yes, mode): (bool, OutputMode),
+    (yes, confirmation, mode): (bool, Option<String>, OutputMode),
 ) -> Result<Outcome> {
     let goals = parse_goal_recipients(&goals)?;
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
@@ -341,53 +364,45 @@ async fn leave(
             .await?;
         return Ok(Outcome::completion_with_body(answer, "Left the space."));
     }
-    let space = super::pin_space_for_retry(&http, &space).await?;
-    let path = space.path(&["leave"])?;
-    body["confirm"] = json!(false);
-    let preview = preview_leave(&http, &space, &path, &body).await?;
-    if let Some(preview) = preview {
-        super::space_members::confirm_list(
-            preview,
-            (mode, yes),
-            " leaves",
-            ("Leave", &space.slug),
-        )?;
+    let view = PreviewRender {
+        mode,
+        agent_verb: " leaves",
+        render: render_member_preview,
+    };
+    if let Some(answer) =
+        replay_saved_confirmation(&space.session, Method::POST, &body, view).await?
+    {
+        return Ok(Outcome::completion_with_body(answer, "Left the space."));
     }
-    body["confirm"] = json!(true);
-    let answer = http
-        .authorized(&space.session, Method::POST, &path, Some(&body))
-        .await?;
+    let space = super::pin_space_for_retry(&http, &space).await?;
+    let space_id = space_uuid(&space)?;
+    let path = space.path(&["leave"])?;
+    let answer = confirmed_write(
+        ConfirmTarget {
+            session: &space.session,
+            method: Method::POST,
+            path: &path,
+            id: space_id,
+            base_body: body,
+            confirmation,
+        },
+        ConfirmPrompt {
+            action: "Leave",
+            target: &space.slug,
+            yes,
+            view,
+        },
+    )
+    .await?;
     Ok(Outcome::completion_with_body(answer, "Left the space."))
 }
 
-async fn preview_leave(
-    http: &Http,
-    space: &Space,
-    path: &str,
-    body: &Value,
-) -> Result<Option<Value>> {
-    match http
-        .authorized_without_key(&space.session, Method::POST, path, Some(body))
-        .await
-    {
-        Ok(_) => Err(Failure::local(
-            CLI_CONNECTION,
-            "The server did not return a confirmation preview.",
-        )),
-        Err(Failure::Server { body, .. })
-            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            Ok(Some(body["preview"].clone()))
-        }
-        Err(Failure::Server { body, .. })
-            if body["code"] == NOT_FOUND_GENERIC
-                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
-                    .await? =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
+fn space_uuid(space: &Space) -> Result<Uuid> {
+    space
+        .id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)
 }
 
 fn parse_goal_recipients(entries: &[String]) -> Result<serde_json::Map<String, Value>> {
@@ -632,7 +647,12 @@ fn archive_mark(body: &Value) -> Option<String> {
 
 const ARCHIVED: &str = "Space archived and read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.";
 
-async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
+async fn archive(
+    store: &Store,
+    target: &str,
+    (yes, confirmation): (bool, Option<String>),
+    mode: OutputMode,
+) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::for_session(&space.session)?;
     // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
@@ -646,87 +666,80 @@ async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Re
             "Archive approval requested.",
         ));
     }
-    let (space, _) = super::pin_target(&http, &space, None).await?;
-    let path = space.path(&["archive"])?;
-    let response = http
-        .authorized_without_key(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"confirm": false})),
-        )
-        .await;
-    match response {
-        Ok(body) => return Ok(Outcome::completion_with_body(body, ARCHIVED)),
-        Err(Failure::Server { body, .. })
-            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            confirm_archive(&body["preview"], &space.slug, yes, mode)?;
-        }
-        Err(error) => return Err(error),
+    let view = PreviewRender {
+        mode,
+        agent_verb: "",
+        render: render_archive_preview,
+    };
+    if let Some(body) =
+        replay_saved_confirmation(&space.session, Method::POST, &json!({}), view).await?
+    {
+        return Ok(Outcome::completion_with_body(body, ARCHIVED));
     }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"confirm": true})),
-        )
-        .await?;
+    let (space, _) = super::pin_target(&http, &space, None).await?;
+    let space_id = space_uuid(&space)?;
+    let path = space.path(&["archive"])?;
+    let body = confirmed_write(
+        ConfirmTarget {
+            session: &space.session,
+            method: Method::POST,
+            path: &path,
+            id: space_id,
+            base_body: json!({}),
+            confirmation,
+        },
+        ConfirmPrompt {
+            action: "Archive",
+            target: &space.slug,
+            yes,
+            view,
+        },
+    )
+    .await?;
     Ok(Outcome::completion_with_body(body, ARCHIVED))
 }
 
-fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) -> Result<()> {
-    if matches!(mode, OutputMode::Json) && (yes || io::stdin().is_terminal()) {
-        writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
-    } else if !matches!(mode, OutputMode::Json) {
-        let counts = &preview[0];
-        let mut stderr = io::stderr().lock();
-        writeln!(
-            stderr,
-            "Archiving makes this space read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected."
-        )?;
-        writeln!(
-            stderr,
-            "Agents to disconnect: {}",
-            counts["agents_disconnected"]
-        )?;
-        for agent in counts["agents"].as_array().into_iter().flatten() {
-            if let Some(name) = agent["name"].as_str() {
-                writeln!(stderr, "  {}", output::safe(name))?;
-            }
-        }
-        writeln!(stderr, "Tasks to cancel: {}", counts["tasks_canceled"])?;
-        writeln!(
-            stderr,
-            "Planned tasks to return: {}",
-            counts["planned_tasks_returned"]
-        )?;
-        writeln!(
-            stderr,
-            "Requests to withdraw: {}",
-            counts["requests_withdrawn"]
-        )?;
-        writeln!(stderr, "Goals to freeze: {}", counts["goals_frozen"])?;
-        for goal in counts["goals"].as_array().into_iter().flatten() {
-            if let Some(key) = goal["key"].as_str() {
-                let key = output::safe(key);
-                let title = output::safe(goal["title"].as_str().unwrap_or_default());
-                let separator = if title.is_empty() { "" } else { " " };
-                writeln!(stderr, "  {key}{separator}{title}")?;
-            }
-        }
-    }
-    if yes {
+fn render_archive_preview(preview: &Value, mode: OutputMode, _: &str) -> Result<()> {
+    if matches!(mode, OutputMode::Json) {
         return Ok(());
     }
-    confirm("Archive", space).map_err(|error| {
-        if matches!(mode, OutputMode::Json) {
-            error.local_with_preview(preview.clone())
-        } else {
-            error
+    let counts = &preview[0];
+    let mut stderr = io::stderr().lock();
+    writeln!(
+        stderr,
+        "Archiving makes this space read-only. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected."
+    )?;
+    writeln!(
+        stderr,
+        "Agents to disconnect: {}",
+        counts["agents_disconnected"]
+    )?;
+    for agent in counts["agents"].as_array().into_iter().flatten() {
+        if let Some(name) = agent["name"].as_str() {
+            writeln!(stderr, "  {}", output::safe(name))?;
         }
-    })
+    }
+    writeln!(stderr, "Tasks to cancel: {}", counts["tasks_canceled"])?;
+    writeln!(
+        stderr,
+        "Planned tasks to return: {}",
+        counts["planned_tasks_returned"]
+    )?;
+    writeln!(
+        stderr,
+        "Requests to withdraw: {}",
+        counts["requests_withdrawn"]
+    )?;
+    writeln!(stderr, "Goals to freeze: {}", counts["goals_frozen"])?;
+    for goal in counts["goals"].as_array().into_iter().flatten() {
+        if let Some(key) = goal["key"].as_str() {
+            let key = output::safe(key);
+            let title = output::safe(goal["title"].as_str().unwrap_or_default());
+            let separator = if title.is_empty() { "" } else { " " };
+            writeln!(stderr, "  {key}{separator}{title}")?;
+        }
+    }
+    Ok(())
 }
 
 async fn delete(

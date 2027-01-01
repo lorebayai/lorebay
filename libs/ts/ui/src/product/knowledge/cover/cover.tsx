@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
 import { cx } from "../../../styles/cx";
 import { coverColors } from "./cover-colors";
 import styles from "./cover.module.css";
@@ -22,6 +23,7 @@ export interface CoverProps {
   phoneBack?: {
     label: string;
     name?: string;
+    iconOnly?: boolean;
     href?: string;
     onBack: (event: MouseEvent<HTMLElement>) => void;
   };
@@ -48,20 +50,34 @@ export function Cover({
       data-slot="knowledge-cover"
       data-variant={variant}
     >
-      <div className={styles.inner} data-back={phoneBack ? "" : undefined}>
-        {phoneBack && (
-          <Button
-            className={styles.back}
-            variant="ghost"
-            size="touch"
-            leadingIcon={ArrowLeft}
-            aria-label={phoneBack.name}
-            render={phoneBack.href ? <a href={phoneBack.href} /> : undefined}
-            onClick={phoneBack.onBack}
-          >
-            {phoneBack.label}
-          </Button>
-        )}
+      <div
+        className={styles.inner}
+        data-back={phoneBack ? "" : undefined}
+        data-back-icon-only={phoneBack?.iconOnly || undefined}
+      >
+        {phoneBack &&
+          (phoneBack.iconOnly ? (
+            <IconButton
+              className={styles.backIcon}
+              size="touch"
+              icon={ArrowLeft}
+              label={phoneBack.name ?? phoneBack.label}
+              render={phoneBack.href ? <a href={phoneBack.href} /> : undefined}
+              onClick={phoneBack.onBack}
+            />
+          ) : (
+            <Button
+              className={styles.back}
+              variant="ghost"
+              size="touch"
+              leadingIcon={ArrowLeft}
+              aria-label={phoneBack.name}
+              render={phoneBack.href ? <a href={phoneBack.href} /> : undefined}
+              onClick={phoneBack.onBack}
+            >
+              {phoneBack.label}
+            </Button>
+          ))}
         <div
           className={styles.title}
           data-long={Array.from(title).length > 40 || undefined}

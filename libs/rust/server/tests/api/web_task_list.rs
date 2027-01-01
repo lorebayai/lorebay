@@ -380,19 +380,32 @@ async fn web_task_list_prefers_readers_own_request_behind_older_one() {
     assert_eq!(carol["items"][0]["waiting_request"]["id"], older);
 
     // Demote Bob to Viewer while his request stays open: he must see needs_a_look, not waiting_on_you.
-    let demote = format!("{SPACES}/{space}/members/bob");
-    json_call(
-        world.internal,
-        ("PATCH", &demote),
-        &world.alice,
-        json!({"role": "viewer", "confirm": true}),
-        200,
-    )
-    .await;
+    demote_member_confirmed(&world, &space, "bob").await;
     let bob = json_call(world.internal, ("GET", &path), &world.bob, Value::Null, 200).await;
     assert_eq!(bob["items"][0]["group"], "needs_a_look");
     assert_eq!(bob["items"][0]["waiting_request"]["id"], older);
     world.stop().await;
+}
+
+async fn demote_member_confirmed(world: &World, space: &str, member: &str) {
+    let demote = format!("{SPACES}/{space}/members/{member}");
+    let preview = json_call(
+        world.internal,
+        ("PATCH", &demote),
+        &world.alice,
+        json!({"role": "viewer", "confirm": false}),
+        422,
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
+    json_call(
+        world.internal,
+        ("PATCH", &demote),
+        &world.alice,
+        json!({"role": "viewer", "confirm": true, "confirmation": confirmation}),
+        200,
+    )
+    .await;
 }
 
 async fn seed_hidden_tasks(world: &World, secret: &str, agent: &str) {
