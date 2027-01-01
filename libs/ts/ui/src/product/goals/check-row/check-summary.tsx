@@ -1,5 +1,3 @@
-"use client";
-
 import { useTranslations } from "#translator";
 import { Check } from "lucide-react";
 import { useId, type ReactNode } from "react";

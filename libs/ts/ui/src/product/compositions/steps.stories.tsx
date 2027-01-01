@@ -422,11 +422,18 @@ export const Phone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-const spaceChoices = world.spaces.map(({ id, name }) => ({
-  value: id,
-  label: name,
+const connectSpaces = ["crew", "research"] as const;
+const connectTools = ["codex", "claude-code"] as const;
+type ConnectSpace = (typeof connectSpaces)[number];
+type ConnectTool = (typeof connectTools)[number];
+const spaceChoices = connectSpaces.map((value) => ({
+  value,
+  label: space(value)?.name ?? world.org.name,
 }));
-const toolChoices = toolIds.map((id) => ({ value: id, label: tools[id].name }));
+const toolChoices = connectTools.map((value) => ({
+  value,
+  label: tools[value].name,
+}));
 
 function ConnectTitle({
   phone = false,
@@ -445,17 +452,35 @@ function ConnectTitle({
   arabic?: boolean;
   oneSpace?: boolean;
 }) {
-  const [tool, setTool] = useState<Tool>("codex");
+  const [tool, setTool] = useState<ConnectTool>("codex");
   const [reading, setReading] = useState(false);
+  const [place, setPlace] = useState<ConnectSpace>(long ? "research" : "crew");
   const messageId = useId();
-  const text = tool === "claude-app" ? address : messages[tool];
+  const places: typeof spaceChoices = arabic
+    ? [
+        { value: "crew", label: rightToLeft.titles.short },
+        { value: "research", label: rightToLeft.titles.long },
+      ]
+    : spaceChoices;
+  const target = oneSpace ? "research" : place;
+  const placeLabel =
+    places.find(({ value }) => value === target)?.label ?? world.org.name;
+  const text = exampleConnectMessage(
+    tool,
+    { name: placeLabel, slug: target },
+    world.org,
+    exampleJoinCodes[target],
+  );
+  const title = arabic
+    ? `اربط ${tools[tool].name} بمساحة ${placeLabel}`
+    : `Connect ${tools[tool].name} to ${placeLabel}`;
 
   return (
     <main className={styles.connectStage}>
       <Card className={styles.connectSheet} data-phone={phone || undefined}>
-        <h1 className={styles.connectTitle}>
+        <h1 className={styles.connectTitle} aria-label={title}>
           {arabic ? "اربط" : "Connect"}{" "}
-          <Select<Tool>
+          <Select<ConnectTool>
             value={tool}
             items={toolChoices}
             presentation={phone ? "sheet" : "popover"}
@@ -482,19 +507,12 @@ function ConnectTitle({
           {oneSpace ? (
             research?.name
           ) : (
-            <Select
-              defaultValue={long ? research?.id : "crew"}
-              items={
-                arabic
-                  ? [
-                      { value: "crew", label: rightToLeft.titles.short },
-                      {
-                        value: research?.id ?? "research",
-                        label: rightToLeft.titles.long,
-                      },
-                    ]
-                  : spaceChoices
-              }
+            <Select<ConnectSpace>
+              value={place}
+              items={places}
+              onValueChange={(value) => {
+                if (value != null) setPlace(value);
+              }}
               defaultOpen={open}
               presentation={phone ? "sheet" : "popover"}
             >
@@ -546,14 +564,14 @@ function ConnectTitle({
                       {arabic ? "اقرأ الرسالة" : "Read the message"}
                     </Link>
                   </div>
-                  <div id={messageId} hidden={!reading}>
-                    {reading && (
-                      <ManualCopy
-                        value={text}
-                        label={arabic ? "الرسالة" : "Message"}
-                      />
-                    )}
-                  </div>
+                  <pre
+                    id={messageId}
+                    hidden={!reading}
+                    className={styles.connectMessage}
+                    dir="ltr"
+                  >
+                    {text}
+                  </pre>
                   {refused && (
                     <p className={styles.reason} role="status">
                       Copy didn't work. Use “Read the message” to copy it by

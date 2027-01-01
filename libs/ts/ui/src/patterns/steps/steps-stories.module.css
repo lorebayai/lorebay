@@ -273,6 +273,16 @@
   gap: var(--space-sm) var(--space-lg);
 }
 
+.connectMessage {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .connectCopy {
   inline-size: min(100%, var(--steps-story-action-width));
 }

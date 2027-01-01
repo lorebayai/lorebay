@@ -1,5 +1,3 @@
-"use client";
-
 import { useEffect, useRef, type ReactNode } from "react";
 import { QuestionSheet, type QuestionSheetProps } from "./question-sheet";
 import styles from "./question-sheet.module.css";
