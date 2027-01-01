@@ -512,7 +512,11 @@ async function readRuleStepUpImpl(
               space: space.id,
               goal,
             })
-              .then((found) => found.terms ?? undefined)
+              .then((found) =>
+                found.terms?.version === proposal.base_version
+                  ? found.terms
+                  : undefined,
+              )
               .catch(() => undefined)
           : undefined;
       if (baseGoal) {
@@ -615,10 +619,7 @@ async function readRuleStepUpImpl(
             change: {
               ...baseChange,
               difference: serverEdit.review.difference,
-              fields: diffGoalTerms(
-                currentGoalTerms,
-                serverEdit.review.terms ?? baseGoal?.terms,
-              ),
+              fields: diffGoalTerms(currentGoalTerms, serverEdit.review.terms),
               effects: serverEdit.review.effects,
               preview,
               freshSignIn: requiresStepUp,

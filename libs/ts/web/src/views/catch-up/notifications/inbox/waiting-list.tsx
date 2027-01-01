@@ -268,9 +268,8 @@ export function WaitingList({
               ),
               alsoEnd,
             )}
-          {(resolved.length > 0 ||
-            Boolean(view.head?.resolved) ||
-            view.resolvedFilter === "relayed") &&
+          {((view.resolvedFilter !== "relayed" && resolved.length > 0) ||
+            Boolean(view.head?.resolved)) &&
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),

@@ -381,6 +381,8 @@ function removedKnowledgeFromRow(
   });
 }
 
+const paymentAction =
+  /^\s*(pay|reimburse|wire|send\s+(?:a\s+)?payment|transfer\s+(?:funds|money))\b/iu;
 const amountKey = /^amount$/iu;
 const currencyAmount = /^[+-]?[$€£¥₹]\s*\d|^[A-Z]{3}\s+\d/u;
 const payeeKey = /^payee$/iu;
@@ -389,12 +391,14 @@ const purposeKey = /^(for|purpose)$/iu;
 
 export function approvalPayment(
   values: readonly { name: string; value: string }[],
+  action?: string,
 ): {
   amount?: string;
   payee?: string;
   approvalPeriod?: string;
   approvalPurpose?: string;
 } {
+  if (!action || !paymentAction.test(action)) return {};
   const amount = values.find(
     (entry) =>
       amountKey.test(entry.name.trim()) &&
@@ -613,7 +617,7 @@ export function requestView(
             ),
           }
         : undefined,
-    ...("action" in words ? approvalPayment(words.values) : {}),
+    ...("action" in words ? approvalPayment(words.values, words.action) : {}),
     serverWorded:
       "action" in words ? Boolean(words.server_worded) || undefined : undefined,
     serverActed:

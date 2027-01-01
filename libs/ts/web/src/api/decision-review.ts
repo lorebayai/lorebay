@@ -513,11 +513,17 @@ type SelectedGoalChange = z.output<typeof selectedGoalChange>;
 type GoalTermField = SelectedGoalChange["fields"][number];
 type ComparableGoalTerms = Pick<
   z.output<typeof goalTerms>,
-  "deadline" | "period" | "cadence" | "outcome" | "constraints" | "budget"
+  | "deadline"
+  | "period"
+  | "cadence"
+  | "outcome"
+  | "constraints"
+  | "budget"
+  | "gates"
 > & {
   checks: readonly Pick<
     z.output<typeof goalTerms>["checks"][number],
-    "id" | "key" | "wording"
+    "id" | "key" | "wording" | "evidence_needed" | "kind" | "target" | "decider"
   >[];
 };
 
@@ -528,12 +534,46 @@ function sameGoalText(
   return goalTextPlain(left) === goalTextPlain(right);
 }
 
-/** Projects structured term differences between a goal's current terms and a proposed snapshot. */
+function sameGates(
+  current: ComparableGoalTerms["gates"],
+  proposed: ComparableGoalTerms["gates"],
+): boolean {
+  if (current.length !== proposed.length) return false;
+  const byId = new Map(current.map((gate) => [gate.id, gate]));
+  return proposed.every((gate) => {
+    const before = byId.get(gate.id);
+    return (
+      before !== undefined &&
+      before.person.id === gate.person.id &&
+      sameGoalText(before.wording, gate.wording)
+    );
+  });
+}
+
+function sameCheckMetadata(
+  before: ComparableGoalTerms["checks"][number],
+  after: ComparableGoalTerms["checks"][number],
+): boolean {
+  if ((before.kind ?? null) !== (after.kind ?? null)) return false;
+  if (!sameGoalText(before.evidence_needed, after.evidence_needed))
+    return false;
+  if (JSON.stringify(before.target) !== JSON.stringify(after.target))
+    return false;
+  return (
+    (before.decider?.id ?? null) === (after.decider?.id ?? null) &&
+    (before.decider?.name ?? null) === (after.decider?.name ?? null) &&
+    (before.decider?.in_place?.words ?? null) ===
+      (after.decider?.in_place?.words ?? null)
+  );
+}
+
+/** Projects structured term differences when every changed field can be shown without losing detail. */
 export function diffGoalTerms(
   current: ComparableGoalTerms | null | undefined,
   proposed: ComparableGoalTerms | null | undefined,
 ): GoalTermField[] | undefined {
   if (!current || !proposed) return undefined;
+  if (!sameGates(current.gates, proposed.gates)) return undefined;
   const fields: GoalTermField[] = [];
   if ((current.deadline ?? null) !== (proposed.deadline ?? null)) {
     fields.push({
@@ -575,11 +615,14 @@ export function diffGoalTerms(
       tag: null,
     });
   }
+  const currentBudgetWords = goalTextPlain(current.budget?.words);
+  const proposedBudgetWords = goalTextPlain(proposed.budget?.words);
+  if (currentBudgetWords !== proposedBudgetWords) return undefined;
   const currentBudget = current.budget
-    ? `${String(current.budget.amount)}:${current.budget.unit}:${goalTextPlain(current.budget.words)}`
+    ? `${String(current.budget.amount)}:${current.budget.unit}`
     : "";
   const proposedBudget = proposed.budget
-    ? `${String(proposed.budget.amount)}:${proposed.budget.unit}:${goalTextPlain(proposed.budget.words)}`
+    ? `${String(proposed.budget.amount)}:${proposed.budget.unit}`
     : "";
   if (currentBudget !== proposedBudget) {
     fields.push({
@@ -601,7 +644,10 @@ export function diffGoalTerms(
     const token = after.id;
     seen.add(token);
     const before = currentChecks.get(token);
+    if (before && !sameCheckMetadata(before, after)) return undefined;
     if (!before || !sameGoalText(before.wording, after.wording)) {
+      if (!before && (after.target || after.decider || after.evidence_needed))
+        return undefined;
       fields.push({
         field: "Checks",
         before: before?.wording ?? null,

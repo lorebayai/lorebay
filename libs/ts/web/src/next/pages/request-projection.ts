@@ -677,7 +677,7 @@ export function projectFocusedRequest(
       : undefined;
   const payment =
     kind === "Approval" && words && "values" in words
-      ? approvalPayment(words.values)
+      ? approvalPayment(words.values, words.action)
       : {};
   const serverWorded =
     words && "values" in words

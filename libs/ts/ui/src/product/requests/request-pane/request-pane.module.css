@@ -296,7 +296,7 @@
 .phonePaneBody .paneCard .decisionFoot {
   border-block-start: 0;
   background: var(--color-surface);
-  max-block-size: min(70dvh, var(--request-pane-foot-height));
+  max-block-size: 70dvh;
 }
 
 .phonePaneBody .paneBody,

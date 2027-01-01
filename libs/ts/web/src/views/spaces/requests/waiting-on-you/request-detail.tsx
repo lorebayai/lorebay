@@ -566,13 +566,16 @@ export function RequestDetail({
         detail={currentReceipt.detail}
         action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
-      {!closed && !notice && (
-        <p className={css.subdued} dir="auto">
-          {t("web.requests.requestDetail.hearsAtNextCall", {
-            asker: shortAsker,
-          })}
-        </p>
-      )}
+      {!closed &&
+        !notice &&
+        actor.type !== "person" &&
+        !receipt?.trail?.pickedUp && (
+          <p className={css.subdued} dir="auto">
+            {t("web.requests.requestDetail.hearsAtNextCall", {
+              asker: shortAsker,
+            })}
+          </p>
+        )}
       {!notice && nextButton}
     </div>
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
@@ -646,13 +649,16 @@ export function RequestDetail({
             : undefined
         }
       />
-      {!held && !closed && (
-        <p className={css.subdued} dir="auto">
-          {t("web.requests.requestDetail.hearsAtNextCall", {
-            asker: shortAsker,
-          })}
-        </p>
-      )}
+      {!held &&
+        !closed &&
+        actor.type !== "person" &&
+        !receipt?.trail?.pickedUp && (
+          <p className={css.subdued} dir="auto">
+            {t("web.requests.requestDetail.hearsAtNextCall", {
+              asker: shortAsker,
+            })}
+          </p>
+        )}
       {nextButton}
     </div>
   ) : undefined;
@@ -1004,6 +1010,7 @@ export function RequestDetail({
       shownActions ||
       phoneDetailsTrigger ||
       declineRemaining ||
+      details ||
       afterActions) ? (
       <>
         {error && (
@@ -1023,6 +1030,7 @@ export function RequestDetail({
         )}
         {!isQuestionCard && detailsDisclosure}
         {keptDecline && resolved}
+        {details && <div className={css.hostDetails}>{details}</div>}
         {shownActions}
         {phoneDetailsTrigger}
         {declineRemaining}
@@ -1069,7 +1077,11 @@ export function RequestDetail({
     : declineDraft.text.trim()
       ? declineDraft.text
       : "";
-  const hasDraftWords = unsentClosedText ? "yes" : "no";
+  const hasDraftWords = draft.trim()
+    ? "yes"
+    : declineDraft.text.trim()
+      ? "decline"
+      : "no";
   const closedForm = request.kind === "Approval" ? "approval" : "question";
   const closedLine = closed
     ? closed.reason === "withdrawn"
@@ -1133,14 +1145,8 @@ export function RequestDetail({
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
-        closed ||
-        (!recovered &&
-          !footer &&
-          (inlineDesktopQuestionActions || !details)) ? undefined : (
+        closed || (!recovered && !footer) ? undefined : (
           <>
-            {!inlineDesktopQuestionActions && details && (
-              <div className={css.hostDetails}>{details}</div>
-            )}
             {recovered}
             {footer}
           </>

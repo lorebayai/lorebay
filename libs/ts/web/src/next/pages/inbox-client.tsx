@@ -893,12 +893,7 @@ export function InboxClient({
           ? query.resolvedFilter === "relayed"
             ? (rows.find((item) => "relayed" in item) ??
               rows.find((item) => "row" in item && item.row.state === "open"))
-            : (rows.find(
-                (item) => "row" in item && item.row.state === "open",
-              ) ??
-              (current.newWork?.[0]
-                ? ({ update: current.newWork[0] } satisfies InboxItem)
-                : undefined))
+            : rows.find((item) => "row" in item && item.row.state === "open")
           : rows[0]
         : undefined));
   const selectedId = selected ? itemId(selected) : undefined;
@@ -1108,7 +1103,8 @@ export function InboxClient({
         : selected;
     const startedOpen =
       "row" in openedItem &&
-      openedItem.row.kind === "question" &&
+      (openedItem.row.kind === "question" ||
+        openedItem.row.kind === "approval") &&
       openedItem.row.state === "open";
     void networkResult(() => focusInbox(scope, readFocus(selected))).then(
       (result) => {
@@ -1129,6 +1125,7 @@ export function InboxClient({
                 entry.intent.kind === "decision" &&
                 !entry.intent.undo &&
                 (entry.intent.operation === "answer_request" ||
+                  entry.intent.operation === "approve_request" ||
                   entry.intent.operation === "decline_request"),
             );
             if (
@@ -1189,7 +1186,11 @@ export function InboxClient({
             closeRequest(selected.row.id);
             return;
           }
-          if ("row" in selected && selected.row.kind === "question") {
+          if (
+            "row" in selected &&
+            (selected.row.kind === "question" ||
+              selected.row.kind === "approval")
+          ) {
             const reason = closedQuestionReason(result.code);
             if (reason) {
               pinClosedCard(selected, reason, selected.row.asker.name);
@@ -1944,7 +1945,7 @@ export function InboxClient({
           intent.kind === "decision" &&
           !intent.undo &&
           openRow?.id === row &&
-          openRow.kind === "question"
+          (openRow.kind === "question" || openRow.kind === "approval")
             ? closedQuestionReason(response.code)
             : undefined;
         if (reason && openRow && selectedRef.current) {
