@@ -60,7 +60,16 @@
 
 .backIcon {
   --icon-button-text-color: var(--cover-ink);
+  --icon-button-hover-background-color: color-mix(
+    in srgb,
+    var(--cover-ink) 12%,
+    transparent
+  );
   --icon-button-hover-text-color: var(--cover-ink);
+}
+
+.backIcon:focus-visible {
+  outline-color: var(--cover-ink);
 }
 
 .cover[data-variant="folder"] .inner {
