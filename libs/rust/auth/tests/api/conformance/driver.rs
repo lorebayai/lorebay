@@ -134,7 +134,7 @@ impl IdentityDriver {
             .build();
         let files = tempfile::tempdir()?;
         let mut driver =
-            Self::base(db, store.clone(), (config, sign_in), files, None, step_up).await?;
+            Self::base(db, store.clone(), (config, sign_in), files, (None, step_up)).await?;
         driver.harness.bind_database_accounts(&store).await?;
         driver.password = password.to_owned();
         for username in ["alice", "bob"] {
@@ -163,8 +163,7 @@ impl IdentityDriver {
             store.clone(),
             (config, SignInConfig::default()),
             files,
-            None,
-            false,
+            (None, false),
         )
         .await?;
         let org = Uuid::now_v7();
@@ -192,7 +191,7 @@ impl IdentityDriver {
             .build();
         let server = (config, SignInConfig::default());
         let files = tempfile::tempdir()?;
-        let mut driver = Self::base(db, store.clone(), server, files, callback, false).await?;
+        let mut driver = Self::base(db, store.clone(), server, files, (callback, false)).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
         store.use_clock(driver.state().clock.clone());
         driver.hosted = Some(HostedFixture {
@@ -224,8 +223,7 @@ impl IdentityDriver {
         store: Arc<dyn AccountStore>,
         (config, sign_in): (Config, SignInConfig),
         files: TempDir,
-        callback: Option<Arc<dyn SetupLinkUsedCallback>>,
-        step_up: bool,
+        (callback, step_up): (Option<Arc<dyn SetupLinkUsedCallback>>, bool),
     ) -> Result<Self> {
         let captured_keys = CapturingKeys::builder()
             .inner(Arc::new(LocalKeyFile::new(Some(files.path().join("keys"))))

@@ -816,8 +816,7 @@ impl AuthHarness {
             records.clone(),
             hold.clone(),
             Vec::new(),
-            &parts,
-            false,
+            (&parts, false),
         )?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
@@ -1053,8 +1052,7 @@ impl AuthHarness {
             self.records.clone(),
             self.hold.clone(),
             consumers,
-            parts,
-            self.step_up,
+            (parts, self.step_up),
         )?);
         self.state = auth_state(parts)?;
         Ok(())
@@ -2621,8 +2619,7 @@ fn build_library_state_with_consumers(
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
-    parts: &Parts,
-    step_up: bool,
+    (parts, step_up): (&Parts, bool),
 ) -> Result<LibraryState> {
     build_library_state_with(
         database,
