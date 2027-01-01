@@ -32,6 +32,8 @@ export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
   variant?: "centered" | "leading";
   titleSize?: "headline" | "section";
   trust?: ReactNode;
+  /** Preview shown before the card inside its tray. */
+  beforeCard?: ReactNode;
   children?: ReactNode;
   primaryAction?: ReactNode;
   secondaryAction?: ReactNode;
@@ -58,6 +60,7 @@ export function FocusedPage({
   variant = "centered",
   titleSize = variant === "leading" ? "section" : "headline",
   trust,
+  beforeCard,
   children,
   primaryAction,
   secondaryAction,
@@ -146,6 +149,7 @@ export function FocusedPage({
             <div className={styles.center} data-slot="focused-page-center">
               {carded ? (
                 <Tray className={styles.tray} data-slot="focused-page-tray">
+                  {beforeCard}
                   <Card className={styles.card} data-slot="focused-page-card">
                     {body}
                   </Card>

@@ -20,6 +20,7 @@ const approvalEdit = z.strictObject({
   content: z.string().optional(),
 });
 const goal = space.extend({ goal: id, request: id });
+const goalConfirmation = goal.partial({ request: true });
 const reason = z.string().optional();
 
 export const writeKeyOutcome = endpoint({
@@ -189,8 +190,8 @@ export const targetWrites = {
   confirm_goal: write(
     goalPath + "/confirm",
     z.union([
-      goal.strict(),
-      goal
+      goalConfirmation.strict(),
+      goalConfirmation
         .extend({
           revision: version,
           passes: z.array(z.string()),
@@ -201,7 +202,7 @@ export const targetWrites = {
   ),
   not_yet_goal: write(
     goalPath + "/not-yet",
-    goal.extend({ revision: version, reason: text }).strict(),
+    goalConfirmation.extend({ revision: version, reason: text }).strict(),
   ),
   accept_goal: write(goalPath + "/accept", goal.strict()),
   decline_goal: write(

@@ -84,7 +84,6 @@ export type StepUpShared = {
   namespaceId: string;
   namespaceSlug: string;
   spaceId: string;
-  requestId: string;
   requestKey: string | null;
   status: PersonRequestDetail["status"];
   reason?: string | null;
@@ -105,11 +104,15 @@ export type StepUpShared = {
 
 export type RuleStepUpModel = StepUpShared & {
   kind: "rule";
+  requestId: string;
   knowledgeEntries?: Readonly<
     Record<string, { readonly href: string; readonly title: string }>
   >;
   changes: RuleStepUpChange[];
 };
+export type GoalCheckCredit =
+  { kind: "you" } | { kind: "verifier" | "proof"; id: string; name: string };
+
 export type GoalStepUpModel = StepUpShared & {
   kind: "goal";
   changes: [];
@@ -120,9 +123,35 @@ export type GoalStepUpModel = StepUpShared & {
   resolution: PersonRequestDetail["resolution"];
   decidedAt: string | null;
   time: string;
-};
+} & (
+    | { requestId: string; goalLink?: undefined }
+    | {
+        requestId?: undefined;
+        goalLink: {
+          ownerName: string;
+          checkNoLongerPasses?: boolean;
+          credits: Partial<Record<string, GoalCheckCredit>>;
+          claimants: Partial<Record<string, RuleStepUpAsker>>;
+          spendDetails: string[];
+          fileEvidence: Partial<
+            Record<
+              string,
+              {
+                name: string;
+                href: string;
+                still?: { src: string; token?: string };
+              }
+            >
+          >;
+          receipt?: { kind: "confirmed" } | { kind: "notYet"; date?: string };
+          confirmedPursuer?: Extract<RuleStepUpAsker, { kind: "agent" }>;
+          recoveryHref?: string;
+        };
+      }
+  );
 export type GoalDecisionStepUpModel = StepUpShared & {
   kind: "goal-change" | "goal-proposal";
+  requestId: string;
   changes: [];
   goal: string;
   proposalVersion: number;
@@ -148,6 +177,7 @@ export type GoalDecisionStepUpModel = StepUpShared & {
 };
 export type ApprovalStepUpModel = StepUpShared & {
   kind: "approval";
+  requestId: string;
   changes: [];
   action: string;
   gate: string;
@@ -167,6 +197,12 @@ export type RequestStepUpModel =
   | GoalStepUpModel
   | GoalDecisionStepUpModel
   | ApprovalStepUpModel;
+
+export function stepUpCardId(model: RequestStepUpModel): string {
+  return model.kind === "goal"
+    ? (model.requestId ?? model.goal)
+    : model.requestId;
+}
 
 export function isGoalStepUp(
   model: RequestStepUpModel,
