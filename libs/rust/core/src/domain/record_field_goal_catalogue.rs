@@ -1159,46 +1159,28 @@ async fn select_proposal_version_field(
     match rest {
         ["rationale"] => {
             ensure!(!named.rationale.is_empty(), "nothing to erase");
-            let keys: Vec<RowKey> = all
-                .iter()
-                .filter(|v| !v.rationale.is_empty())
-                .map(|v| RowKey::ProposalVersion {
-                    request_id: v.request_id,
-                    version: v.version,
-                })
-                .collect();
-            Ok(SelectedField {
-                rows: FieldRows::builder()
-                    .table(FieldTable::GoalProposalVersion)
-                    .column(FieldColumn::Rationale)
-                    .keys(keys)
-                    .build(),
-                writer_person: Some(named.author_person_id),
-                writer_agent: named.author_agent_id,
-            })
+            select_proposal_version_text(
+                named,
+                FieldColumn::Rationale,
+                all.iter()
+                    .filter(|v| !v.rationale.is_empty())
+                    .map(proposal_version_key)
+                    .collect(),
+            )
         }
         ["drop_reason"] => {
             ensure!(
                 named.drop_reason.as_deref().is_some_and(|s| !s.is_empty()),
                 "nothing to erase"
             );
-            let keys: Vec<RowKey> = all
-                .iter()
-                .filter(|v| v.drop_reason.as_deref().is_some_and(|s| !s.is_empty()))
-                .map(|v| RowKey::ProposalVersion {
-                    request_id: v.request_id,
-                    version: v.version,
-                })
-                .collect();
-            Ok(SelectedField {
-                rows: FieldRows::builder()
-                    .table(FieldTable::GoalProposalVersion)
-                    .column(FieldColumn::DropReason)
-                    .keys(keys)
-                    .build(),
-                writer_person: Some(named.author_person_id),
-                writer_agent: named.author_agent_id,
-            })
+            select_proposal_version_text(
+                named,
+                FieldColumn::DropReason,
+                all.iter()
+                    .filter(|v| v.drop_reason.as_deref().is_some_and(|s| !s.is_empty()))
+                    .map(proposal_version_key)
+                    .collect(),
+            )
         }
         ["draft", goal_field @ ..] => {
             if req.kind == "goal_proposal" {
@@ -1211,6 +1193,29 @@ async fn select_proposal_version_field(
         }
         _ => bail!("unknown field; fields: {}", goal_family_fields("request")),
     }
+}
+
+fn proposal_version_key(v: &proposal_version::Model) -> RowKey {
+    RowKey::ProposalVersion {
+        request_id: v.request_id,
+        version: v.version,
+    }
+}
+
+fn select_proposal_version_text(
+    named: &proposal_version::Model,
+    column: FieldColumn,
+    keys: Vec<RowKey>,
+) -> Result<SelectedField> {
+    Ok(SelectedField {
+        rows: FieldRows::builder()
+            .table(FieldTable::GoalProposalVersion)
+            .column(column)
+            .keys(keys)
+            .build(),
+        writer_person: Some(named.author_person_id),
+        writer_agent: named.author_agent_id,
+    })
 }
 
 async fn select_proposal_draft_field(

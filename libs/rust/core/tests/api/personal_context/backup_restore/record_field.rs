@@ -103,6 +103,19 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
     let f = &store.fixture;
     f.space().await;
     let (h, mut snaps) = Snaps::setup(f);
+    let (state, clock) = period_health_state(f, &h);
+    let update_id = seed_captured_period_update(&state, &clock, f).await;
+    let exports = fresh_state(store, Gates::default());
+    let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
+    let (between, restored) = snaps.take(&f.database).await;
+    erase_field(&state, &f.database, &update_id.to_string(), "headline").await;
+    assert_period_history_erased(&state, f).await;
+    assert_period_exports_erased(store, &exports, &before_export.id.to_string()).await;
+    assert_eq!(snaps.replay(&between).await, 1);
+    assert_period_history_erased(&restored, f).await;
+}
+
+fn period_health_state(f: &Fixture, h: &super::Harness) -> (LibraryState, Arc<StepClock>) {
     let clock = Arc::new(StepClock::at(SystemTime::from(
         DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
     )));
@@ -112,7 +125,11 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
         personal_context_erasure: Some(f.personal_context_erasure.clone()),
         ..Gates::default()
     });
-    admit(&state, &f.agent, SPACE).await;
+    (state, clock)
+}
+
+async fn seed_captured_period_update(state: &LibraryState, clock: &StepClock, f: &Fixture) -> Uuid {
+    admit(state, &f.agent, SPACE).await;
     let mut goal = goal_input();
     goal.due.clear();
     goal.period = Some("day".into());
@@ -148,42 +165,42 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
             break;
         }
     }
-    let exports = fresh_state(store, Gates::default());
-    let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
-    let (between, restored) = snaps.take(&f.database).await;
-    erase_field(&state, &f.database, &recorded.id.to_string(), "headline").await;
+    recorded.id
+}
 
-    let live = get_goal(&state, &f.person, SPACE, "G-1", None)
+async fn assert_period_history_erased(state: &LibraryState, f: &Fixture) {
+    let goal = get_goal(state, &f.person, SPACE, "G-1", None)
         .await
         .unwrap();
     assert!(
-        live.goal.health.history[0]
+        goal.goal.health.history[0]
             .reason
             .contains("says at risk · Erased by the server's operator"),
         "{:?}",
-        live.goal.health.history
+        goal.goal.health.history
     );
     assert!(
-        !live.goal.health.history[0]
+        !goal.goal.health.history[0]
             .reason
             .contains("Secret period headline")
     );
+}
 
-    let refused = read_export_content(
-        &exports,
-        &store.streams,
-        &f.person,
-        &before_export.id.to_string(),
-        None,
-    )
-    .await;
+async fn assert_period_exports_erased(
+    store: &StoreFixture,
+    exports: &LibraryState,
+    before_export_id: &str,
+) {
+    let f = &store.fixture;
+    let refused =
+        read_export_content(exports, &store.streams, &f.person, before_export_id, None).await;
     assert_eq!(
         refused.err().unwrap().problem().unwrap().code.code,
         "export.voided"
     );
-    let fresh_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
+    let fresh_export = build_export(store, exports, &f.person, ExportScope::Space(SPACE)).await;
     let downloaded = read_export_content(
-        &exports,
+        exports,
         &store.streams,
         &f.person,
         &fresh_export.id.to_string(),
@@ -199,23 +216,6 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
     }
     assert!(archive_text.contains("says at risk · Erased by the server's operator"));
     assert!(!archive_text.contains("Secret period headline"));
-
-    assert_eq!(snaps.replay(&between).await, 1);
-    let replayed = get_goal(&restored, &f.person, SPACE, "G-1", None)
-        .await
-        .unwrap();
-    assert!(
-        replayed.goal.health.history[0]
-            .reason
-            .contains("says at risk · Erased by the server's operator"),
-        "{:?}",
-        replayed.goal.health.history
-    );
-    assert!(
-        !replayed.goal.health.history[0]
-            .reason
-            .contains("Secret period headline")
-    );
 }
 
 async fn scenario_gate_approval_snapshot(store: &StoreFixture) {

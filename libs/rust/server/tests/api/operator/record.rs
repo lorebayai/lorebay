@@ -1382,13 +1382,7 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         .as_str()
         .context("alice member id")?;
     let (goal_id, proposal_req_id) = propose_gate_goal(t, agent, space, alice_id).await?;
-    let copied = Box::pin(run_cmd(
-        t.cfg.clone(),
-        command(&proposal_req_id, "versions.1.draft.title", None)?,
-    ))
-    .await
-    .unwrap_err();
-    assert!(format!("{copied:#}").contains("copy"), "{copied:#}");
+    assert_proposal_draft_copy_refused(t, &proposal_req_id).await?;
     let approved = t
         .api(
             (
@@ -1435,14 +1429,34 @@ async fn assert_historical_proposal_gate_erase(t: &Test, agent: &str, space: &st
         text.contains("Privatefirstgate") && !text.contains("p99 latency"),
         "{text}"
     );
-    Box::pin(t.cli(&goal_id, "title", Some(&goal_id))).await?;
+    assert_proposal_title_erased_via_goal(t, &goal_id, &proposal_req_id).await?;
+    assert_approval_gate_kept_pending(t, &goal_id, &approval_req_id, version).await
+}
+
+async fn assert_proposal_draft_copy_refused(t: &Test, proposal_req_id: &str) -> Result<()> {
+    let copied = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(proposal_req_id, "versions.1.draft.title", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(format!("{copied:#}").contains("copy"), "{copied:#}");
+    Ok(())
+}
+
+async fn assert_proposal_title_erased_via_goal(
+    t: &Test,
+    goal_id: &str,
+    proposal_req_id: &str,
+) -> Result<()> {
+    Box::pin(t.cli(goal_id, "title", Some(goal_id))).await?;
     assert_erased_request(
         t,
         &format!("/v1/namespaces/team/spaces/team/requests/{proposal_req_id}"),
         "Gate shift goal",
     )
     .await?;
-    assert_approval_gate_kept_pending(t, &goal_id, &approval_req_id, version).await
+    Ok(())
 }
 
 async fn assert_approval_gate_kept_pending(
