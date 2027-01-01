@@ -29,28 +29,31 @@ that renews it twice daily and reloads nginx automatically.
 sudo python3 lorebay-server setup --certificate /path/to/cert.pem --key /path/to/key.pem
 ```
 
-2. Replace the certificate later from `/srv/lorebay/deploy` with one line:
+2. Replace the certificate later:
 
 ```bash
-sudo python3 -B common/replace-certificate.py --domain DOMAIN --certificate /srv/new.pem --key /srv/new-key.pem --directory /srv/lorebay/tls --container lorebay-nginx-1
+sudo lorebay-server replace-certificate /srv/new.pem /srv/new-key.pem
 ```
 
-On a native install without Docker, omit `--directory` and `--container` (see
-[Install without Docker](../internals/install-without-docker.md)).
+On a native install without Docker, see
+[Install without Docker](../internals/install-without-docker.md).
 
 ## What you see now
 
 nginx serves `TLSv1.2` and `TLSv1.3` on port `443`, drops mismatched SNI or
 `Host` (`444`), and rejects unknown names via `ssl_reject_handshake on`.
-`replace-certificate.py` checks the new certificate, validates `nginx -t`,
-reloads nginx, verifies the served certificate, and deletes the previous pair
-(restoring it on failure).
+Replacing a certificate prints
+`Certificate activated and served; previous pair removed`, checks the new
+certificate, validates `nginx -t`, reloads nginx, verifies the served
+certificate, and deletes the previous pair (restoring it on failure).
 
 ## If it doesn't work
 
-- **Wrong domain or key mismatch:** Verify the certificate covers the exact
-  `DOMAIN` and matches the unencrypted key.
+- **Wrong domain or key mismatch:** Verify the certificate covers your server
+  address and matches the unencrypted key.
 - **Renewal refuses on an own-certificate install:** `lorebay-server renew`
-  only renews Let's Encrypt installs; use `replace-certificate.py` above.
-- **Nonstandard HTTPS port:** Pass `--connect` with a reachable address that
-  serves nginx on port `443` when calling `replace-certificate.py`.
+  only renews Let's Encrypt installs; use `lorebay-server replace-certificate`
+  above.
+- **Nonstandard HTTPS port:** Run `deploy/common/replace-certificate.py` from
+  `/srv/lorebay/deploy` with `--connect` pointing to an address that serves
+  nginx on port `443`.

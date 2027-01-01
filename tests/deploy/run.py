@@ -1611,7 +1611,7 @@ class Suite:
         self.execute(host, "chmod", "0755", "/srv/lorebay-server")
         for filename in ("lorebay-deploy.tar.gz", "SHA256SUMS"):
             self.copy(self.release / filename, host, "/srv/archives/" + filename)
-        for filename in ("certificate.pem", "key.pem"):
+        for filename in ("authority.pem", "certificate.pem", "key.pem", "replacement.pem", "replacement.key"):
             self.copy(self.root / filename, host, "/srv/inputs/" + filename)
         self.copy(HERE / "fixtures.py", host, "/srv/fixtures.py")
         self.execute(host, "python3", "-B", "/srv/fixtures.py", "hosts", self.domain, "127.0.0.1")
@@ -1744,6 +1744,7 @@ class Suite:
         try:
             self.setup_refusal_443(host)
             setup_link, setup_out = self.setup_interrupted_and_rerun(host)
+            self.execute(host, "lorebay-server", "lorebayd", "--version")
             self.execute(host, "lorebay-server", "lorebayd", "restore", "status")
             self.say("PASS setup_installed_cli_and_lorebayd_passthrough")
 
@@ -1827,6 +1828,24 @@ class Suite:
                 f"https://{self.domain}/readyz",
             )
             self.say("PASS setup_restart_refuses_bad_config_and_recovers")
+            self.execute(
+                host,
+                "lorebay-server",
+                "replace-certificate",
+                "/srv/inputs/replacement.pem",
+                "/srv/inputs/replacement.key",
+            )
+            self.execute(
+                host,
+                "curl",
+                "-fsS",
+                "--cacert",
+                "/srv/inputs/authority.pem",
+                "--resolve",
+                f"{self.domain}:443:127.0.0.1",
+                f"https://{self.domain}/readyz",
+            )
+            self.say("PASS setup_replace_certificate")
         finally:
             self.docker("rm", "-f", "-v", host, check=False)
             if host in self.containers:

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from helpers import fail
 
-from server.commands import run_lorebayd, run_renew, run_restart
+from server.commands import run_lorebayd, run_renew, run_replace_certificate, run_restart
 from server.setup import run_setup
 
 
@@ -39,6 +39,11 @@ def _build_parser():
 
     renew_cmd = sub.add_parser("renew", help="Renew the Let's Encrypt certificate if due.")
     renew_cmd.set_defaults(handler=run_renew)
+
+    replace_cmd = sub.add_parser("replace-certificate", help="Replace the server's own TLS certificate.")
+    replace_cmd.add_argument("certificate", type=Path, help="New TLS certificate PEM file.")
+    replace_cmd.add_argument("key", type=Path, help="New TLS private key PEM file.")
+    replace_cmd.set_defaults(handler=run_replace_certificate)
     return parser
 
 

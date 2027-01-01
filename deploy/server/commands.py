@@ -1,4 +1,4 @@
-"""Operational commands for lorebay-server: restart, lorebayd passthrough, and renew."""
+"""Operational commands for lorebay-server: restart, lorebayd passthrough, renew, and replace-certificate."""
 
 import argparse
 import subprocess
@@ -53,11 +53,28 @@ def run_lorebayd(args):
     return subprocess.run(exec_cmd, check=False).returncode
 
 
+def _activate_certificate(state, cert_path, key_path):
+    nginx_id = output(*compose_command(state), "ps", "-q", "nginx")
+    if not nginx_id:
+        fail("nginx container is not running")
+    replace_certificate.replace(
+        argparse.Namespace(
+            domain=state["address"],
+            certificate=cert_path,
+            key=key_path,
+            directory=TLS_DIR,
+            container=nginx_id,
+            nginx_directory=None,
+            connect="127.0.0.1",
+        )
+    )
+
+
 def run_renew(_args):
     state = require_done_state()
     if state.get("tls") != "letsencrypt":
         fail(
-            "This installation uses its own certificate. Replace it with replace-certificate.py (see Web address and HTTPS)."
+            "This installation uses its own certificate. Replace it with sudo lorebay-server replace-certificate <cert> <key>."
         )
     address = state["address"]
     run(
@@ -80,18 +97,18 @@ def run_renew(_args):
         fail(f"Renewed certificate pair is missing under {live_le}")
     if current_cert.is_file() and cert_path.read_bytes() == current_cert.read_bytes():
         return 0
-    nginx_id = output(*compose_command(state), "ps", "-q", "nginx")
-    if not nginx_id:
-        fail("nginx container is not running")
-    replace_certificate.replace(
-        argparse.Namespace(
-            domain=address,
-            certificate=cert_path,
-            key=key_path,
-            directory=TLS_DIR,
-            container=nginx_id,
-            nginx_directory=None,
-            connect="127.0.0.1",
+    _activate_certificate(state, cert_path, key_path)
+    return 0
+
+
+def run_replace_certificate(args):
+    state = require_done_state()
+    if state.get("tls") == "letsencrypt":
+        fail(
+            "This installation uses Let's Encrypt; certificates are renewed automatically with sudo lorebay-server renew."
         )
-    )
+    for path in (args.certificate, args.key):
+        if not path.is_file():
+            fail(f"Required certificate input file is missing: {path}")
+    _activate_certificate(state, args.certificate, args.key)
     return 0
