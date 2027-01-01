@@ -791,6 +791,7 @@ export function buildRemovalData(
     label: goal.title,
     defaultId: goal.recipient.id,
     defaultName: goal.recipient.name,
+    defaultUsername: goal.recipient.username,
   }));
 
   const requestGroups = preview.requests
@@ -803,6 +804,7 @@ export function buildRemovalData(
       count: group.count,
       defaultId: group.recipient.id,
       defaultName: group.recipient.name,
+      defaultUsername: group.recipient.username,
     }));
 
   return {
@@ -854,6 +856,7 @@ export function buildLeaveData(
     label: goal.title,
     defaultId: goal.recipient.id,
     defaultName: goal.recipient.name,
+    defaultUsername: goal.recipient.username,
     recipients,
   }));
 
@@ -870,6 +873,7 @@ export function buildLeaveData(
     count: group.count,
     defaultId: group.recipient.id,
     defaultName: group.recipient.name,
+    defaultUsername: group.recipient.username,
   }));
   const requestOverride =
     totalRequests > 0 || Boolean(overrideRequestRecipient)

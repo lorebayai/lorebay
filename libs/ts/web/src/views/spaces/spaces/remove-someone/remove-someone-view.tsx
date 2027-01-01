@@ -47,6 +47,7 @@ type Recipient = Pick<
   ChangeSummaryPerson,
   "id" | "name" | "photo" | "username"
 >;
+const agentTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 export interface MemberHandoff {
   id: string;
@@ -54,6 +55,7 @@ export interface MemberHandoff {
   count?: number;
   defaultId?: string;
   defaultName?: string;
+  defaultUsername?: string;
   note?: string;
   recipients?: readonly Recipient[];
 }
@@ -89,13 +91,21 @@ export interface RemoveSomeoneViewProps {
   onRestorePreview?: () => void;
 }
 
-function RecipientValue({ name, photo }: Recipient) {
+function RecipientValue({
+  name,
+  photo,
+  showInitials = true,
+}: Pick<Recipient, "name" | "photo"> & { showInitials?: boolean }) {
   return (
     <span className={css.recipientValue}>
-      <Avatar size="xs" aria-hidden="true">
-        {photo && <AvatarImage src={photo} alt="" />}
-        <AvatarFallback>{personInitials(name)}</AvatarFallback>
-      </Avatar>
+      {(photo || showInitials) && (
+        <Avatar size="xs" aria-hidden="true">
+          {photo && <AvatarImage src={photo} alt="" />}
+          {showInitials && (
+            <AvatarFallback>{personInitials(name)}</AvatarFallback>
+          )}
+        </Avatar>
+      )}
       <bdi>{name}</bdi>
     </span>
   );
@@ -238,7 +248,11 @@ export function RemoveSomeoneView({
     const match = handoff.recipients?.find(({ id }) => id === selectedId);
     if (match) return match;
     if (handoff.defaultId && handoff.defaultName) {
-      return { id: handoff.defaultId, name: handoff.defaultName };
+      return {
+        id: handoff.defaultId,
+        name: handoff.defaultName,
+        username: handoff.defaultUsername,
+      };
     }
     return undefined;
   }
@@ -298,7 +312,7 @@ export function RemoveSomeoneView({
                   key={recipient.id}
                   label={recipient.name}
                 >
-                  <RecipientValue {...recipient} />
+                  <RecipientValue {...recipient} showInitials={false} />
                 </SelectItem>
               ))}
             </SelectList>
@@ -394,7 +408,7 @@ export function RemoveSomeoneView({
       id,
       name,
       harness,
-      tone: tint ? (`tint-${tint}` as const) : undefined,
+      tone: tint ? agentTones[tint] : undefined,
       ...work,
     }));
   const stops = changeStops(t, stoppingAgents, {}, 0);
@@ -402,6 +416,7 @@ export function RemoveSomeoneView({
     fixedRecipients.length || handoffs.length || stoppingAgents.length,
   );
   const closedStops = closedChangeStops(t, format, { ...stops, agents: [] });
+  const { tasksCanceled, requestsWithdrawn } = stops.totalWork;
   const desktopFacts = changeSummaryFacts(
     undefined,
     {
@@ -413,18 +428,53 @@ export function RemoveSomeoneView({
         : "",
       value: handoffTargetText,
     },
-    closedStops.fact,
+    tasksCanceled || requestsWithdrawn
+      ? { label: "", value: "" }
+      : closedStops.fact,
   );
+  if (
+    demoting &&
+    affected.length &&
+    handoffTotal &&
+    tasksCanceled &&
+    requestsWithdrawn
+  ) {
+    desktopFacts.unshift([
+      t("web.changeSummary.canceled", { count: tasksCanceled }),
+      t("web.changeSummary.withdrawn", { count: requestsWithdrawn }),
+      "stopped-work",
+    ]);
+  } else {
+    if (requestsWithdrawn) {
+      desktopFacts.unshift([
+        t("web.spaceManage.removeSomeone.withdrawnRequestsRow", {
+          count: requestsWithdrawn,
+        }),
+        t("web.spaceManage.removeSomeone.withdrawn"),
+        "withdrawn-requests",
+      ]);
+    }
+    if (tasksCanceled) {
+      desktopFacts.unshift([
+        t("web.spaceManage.removeSomeone.canceledTasksRow", {
+          count: tasksCanceled,
+        }),
+        t("web.spaceManage.removeSomeone.canceled"),
+        "canceled-tasks",
+      ]);
+    }
+  }
   if (demoting && affected.length) {
-    const label = singleAffected ? (
-      <span className={css.agentFact}>
-        <Agent {...singleAffected} label />
-      </span>
-    ) : (
-      t("web.spaceManage.removeSomeone.agentCount", { count: affected.length })
-    );
     const agentRow: ConfirmDialogRow = [
-      label,
+      <span className={css.agentFact}>
+        {singleAffected ? (
+          <Agent {...singleAffected} label />
+        ) : (
+          t("web.spaceManage.removeSomeone.agentCount", {
+            count: affected.length,
+          })
+        )}
+      </span>,
       t("web.spaceManage.removeSomeone.readsOnly"),
       "agents",
     ];
@@ -483,7 +533,6 @@ export function RemoveSomeoneView({
         : t("web.spaceManage.removeSomeone.phoneTargetPeople", {
             count: recipientValues.length,
           });
-  const { tasksCanceled, requestsWithdrawn } = stops.totalWork;
   const phoneWork =
     tasksCanceled && requestsWithdrawn
       ? t("web.spaceManage.removeSomeone.phoneOutcomeBoth", {
@@ -569,7 +618,7 @@ export function RemoveSomeoneView({
       {...presence}
       title={title}
       description={description}
-      facts={questionPhone ? undefined : desktopFacts}
+      facts={questionPhone ? undefined : desktopFacts.slice(0, 3)}
       changes={
         hasChanges ? (
           <ChangeSummary

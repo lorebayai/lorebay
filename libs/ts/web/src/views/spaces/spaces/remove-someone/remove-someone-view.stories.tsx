@@ -103,13 +103,18 @@ export const MemberDetails: Story = {
 
 export const Roster: Story = { name: "Members", args: { state: "default" } };
 
+async function dialogQueries(canvasElement: HTMLElement) {
+  const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+    "alertdialog",
+  );
+  return within(dialog);
+}
+
 const openChanges: NonNullable<Story["play"]> = async ({
   canvasElement,
   userEvent,
 }) => {
-  const dialog = within(canvasElement.ownerDocument.body).getByRole(
-    "alertdialog",
-  );
+  const dialog = await dialogQueries(canvasElement);
   await userEvent.click(
     await dialog.findByRole("button", { name: "See what changes" }),
   );
@@ -186,13 +191,11 @@ export const Large: Story = {
   render: () => <RemovalExample state="large" />,
   play: async (context) => {
     await openChanges(context);
-    const dialog = within(context.canvasElement.ownerDocument.body).getByRole(
-      "alertdialog",
-    );
+    const dialog = await dialogQueries(context.canvasElement);
     await expect(dialog.getByRole("button", { name: "6 more" })).toBeVisible();
     await expectInViewport(dialog.getByRole("button", { name: "Cancel" }));
     await expectInViewport(
-      dialog.getByRole("button", { name: "Remove", exact: true }),
+      dialog.getByRole("button", { name: /^Remove$/u }),
     );
   },
 };
@@ -201,14 +204,12 @@ export const LargePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <RemovalExample state="large" />,
   play: async (context) => {
-    const dialog = within(context.canvasElement.ownerDocument.body).getByRole(
-      "alertdialog",
-    );
+    const dialog = await dialogQueries(context.canvasElement);
     await expectInViewport(
       await dialog.findByRole("button", { name: "Cancel" }),
     );
     await expectInViewport(
-      dialog.getByRole("button", { name: "Remove", exact: true }),
+      dialog.getByRole("button", { name: /^Remove$/u }),
     );
     await openChanges(context);
     await expectInViewport(dialog.getByRole("button", { name: "Back" }));
@@ -217,6 +218,11 @@ export const LargePhone: Story = {
 
 export const ViewerOpened: Story = {
   args: { state: "viewer" },
+  play: openChanges,
+};
+
+export const LeaveOpened: Story = {
+  args: { state: "leave" },
   play: openChanges,
 };
 

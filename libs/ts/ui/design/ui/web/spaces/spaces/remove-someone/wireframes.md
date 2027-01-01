@@ -35,6 +35,7 @@ Stories in Storybook
 - Remove with work
 - Remove Work Phone
 - Ownership Recipient
+- Leave Opened
 - Preview Pending
 - Preview Error
 - Last Owner
@@ -58,7 +59,7 @@ Stories in Storybook
 
 Removal, leaving and Viewer confirmations open as bottom sheets with a short
 summary of losses and handoffs in the sentence, stacked 48px actions (main on
-top), and "See what changes" under the buttons opening a "What changes" view
+top), and "See what changes" above the buttons opening a "What changes" view
 with Back. The list stacks each item above its full-width picker. Recipient
 pickers open as phone sheets.
 
