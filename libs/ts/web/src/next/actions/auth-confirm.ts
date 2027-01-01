@@ -15,13 +15,16 @@ import {
 import { hostedSignUpLink } from "../auth/account-entry";
 import {
   confirmationKind,
+  expectedAccountSchema,
   formText,
   localAuthAction,
+  matchesExpectedAccount,
   opaqueCode,
   readAuthPreamble,
   validationFailure,
   type AuthFlow,
   type AuthState,
+  type ExpectedAccount,
 } from "../auth/auth-action";
 
 const confirmation = z.object({ code: opaqueCode, kind: confirmationKind });
@@ -31,12 +34,23 @@ export type ConfirmResult = AuthState<AuthFlow, { name?: string }> & {
 };
 
 export async function confirmAuthAction(
-  link: { code: string; kind: ConfirmationKind; email?: string },
+  link: {
+    code: string;
+    kind: ConfirmationKind;
+    email?: string;
+    expected?: ExpectedAccount;
+  },
   _previous: ConfirmResult | null,
   form: FormData,
 ): Promise<ConfirmResult> {
   const input = confirmation.safeParse(link);
   if (!input.success) return { ok: false, code: "link.invalid" };
+  const parsedExpected =
+    link.expected === undefined
+      ? undefined
+      : expectedAccountSchema.safeParse(link.expected);
+  if (parsedExpected && !parsedExpected.success)
+    return { ok: false, code: "link.invalid" };
   const name = formText(form, "name");
   const draft = name === undefined ? undefined : { name };
   const read = await readAuthPreamble(async () => ({
@@ -49,9 +63,18 @@ export async function confirmAuthAction(
   if (!hostedSignUpLink(input.data.kind, read.discovery)) {
     const languages =
       input.data.kind === "email_change" ? undefined : await signInLanguages();
+    const expected =
+      input.data.kind === "recovery" && parsedExpected?.success
+        ? parsedExpected.data
+        : undefined;
     const result = await localAuthAction(
       () => host.auth.recover({ ...confirm, ...(languages && { languages }) }),
-      { device: true },
+      {
+        device: true,
+        ...(expected && {
+          verifySession: (opened) => matchesExpectedAccount(opened, expected),
+        }),
+      },
     );
     return input.data.kind === "email_change"
       ? { ...result, signedIn: Boolean(read.access.viewer) }

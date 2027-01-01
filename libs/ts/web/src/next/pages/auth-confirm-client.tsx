@@ -62,6 +62,17 @@ export function InvalidAuthLink({
   );
 }
 
+export function EndedAuthLink({
+  href,
+  signInHref,
+}: {
+  href?: string;
+  signInHref?: string;
+}) {
+  useStripCode();
+  return <ExpiredEmailLinkView href={href} signInHref={signInHref} />;
+}
+
 type NewAccount = {
   email: string;
   notice?: ReactNode;
@@ -78,6 +89,8 @@ export function AuthConfirmClient({
   newLinkHref,
   signInHref,
   profileHref,
+  accountEmail,
+  switchesBrowser,
   newAccount,
 }: {
   action: (
@@ -88,6 +101,8 @@ export function AuthConfirmClient({
   newLinkHref?: string;
   signInHref?: string;
   profileHref?: string;
+  accountEmail?: string;
+  switchesBrowser?: boolean;
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
@@ -153,6 +168,8 @@ export function AuthConfirmClient({
       />
       <ConfirmEmailLinkView
         kind={kind}
+        accountEmail={accountEmail}
+        switchesBrowser={switchesBrowser}
         newAccount={
           newAccount && {
             email: newAccount.email,

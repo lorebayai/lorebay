@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
-    Fixture, ListenerAddresses, browser_session, join_space_agent, json_call, mcp_tool_call,
-    oauth_agent_connection, users_file_builder, write_users_file,
+    Fixture, ListenerAddresses, browser_session, join_space_agent, json_call, mcp_team_path,
+    mcp_tool_call, oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
 
@@ -275,6 +275,40 @@ async fn mcp_tool_refusal_stays_english_when_person_prefers_qaa() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn read_request_card_serves_escaped_locale_tables() {
+    let fixture = language_fixture(&["alice"]).await;
+    let (serving, addresses) = serve(users_file_builder(fixture.config.clone())).await;
+    let (public, agent, _) = agent_of_fixture_language(addresses).await;
+    let result = mcp_read_resource(public, &agent, "ui://requests/request-card.html").await;
+    let html = result["contents"][0]["text"].as_str().unwrap();
+    let (_, after_open) = html
+        .split_once("<script type=\"application/json\" id=\"messages\">")
+        .unwrap();
+    let (raw, _) = after_open.split_once("</script>").unwrap();
+    for forbidden in ['<', '>', '&', '\u{2028}', '\u{2029}'] {
+        assert!(!raw.contains(forbidden), "unescaped {forbidden:?} in {raw}");
+    }
+    let parsed: Value = serde_json::from_str(raw).unwrap();
+    assert_eq!(parsed["en"]["waitUnderMinute"], "<1 min");
+    let qaa = parsed["qaa"].as_object().unwrap();
+    assert!(!qaa.is_empty());
+    for (key, value) in qaa {
+        match value {
+            Value::String(_) => assert_fixture_text(value),
+            Value::Object(forms) => {
+                for form in forms.values() {
+                    assert_fixture_text(form);
+                }
+            }
+            other => panic!("unexpected {key} value: {other}"),
+        }
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
 async fn language_fixture(people: &[&str]) -> Fixture {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
@@ -342,6 +376,24 @@ async fn agent_of_fixture_language(
 
 async fn mcp_result(public: SocketAddr, agent: &str, tool: &str, args: Value) -> Value {
     let response = mcp_tool_call(public, agent, tool, args).await;
+    mounted_body(&response, 200)["result"].clone()
+}
+
+async fn mcp_read_resource(public: SocketAddr, token: &str, uri: &str) -> Value {
+    let path = mcp_team_path(token);
+    let payload =
+        json!({"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":uri}}).to_string();
+    let response = mounted_request(
+        public,
+        (
+            "POST",
+            &path,
+            Some(token),
+            "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: resources/read\r\n",
+            &payload,
+        ),
+    )
+    .await;
     mounted_body(&response, 200)["result"].clone()
 }
 

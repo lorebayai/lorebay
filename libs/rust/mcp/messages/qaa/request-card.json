@@ -1,0 +1,67 @@
+{
+  "title": "[qaa] Request card",
+  "loading": "[qaa] Loading request",
+  "unreachable": "[qaa] Can’t reach the server.",
+  "unreachableNamed": "[qaa] Can’t reach {product}.",
+  "kindProposal": "[qaa] Proposal",
+  "kindOffer": "[qaa] Offer",
+  "offerWaiting": "[qaa] Waiting on recipient",
+  "offerOpen": "[qaa] Open in Lorebay",
+  "offerAnswered": "[qaa] Answered",
+  "offerWithdrawn": "[qaa] Withdrawn",
+  "actionRowCreate": "[qaa] New entry",
+  "actionRowDelete": "[qaa] Removal",
+  "actionSummaryCreate": "[qaa] Create {entry}",
+  "actionSummaryChange": "[qaa] Change {entry}",
+  "actionSummaryDelete": "[qaa] Remove {entry}",
+  "moreEntries": {
+    "one": "[qaa] and {count} more",
+    "other": "[qaa] and {count} more"
+  },
+  "knowledgeChanges": {
+    "one": "[qaa] {count} Knowledge change",
+    "other": "[qaa] {count} Knowledge changes"
+  },
+  "changes": {
+    "one": "[qaa] {count} change",
+    "other": "[qaa] {count} changes"
+  },
+  "waitUnderMinute": "[qaa] <1 min",
+  "waitMinutes": {
+    "one": "[qaa] {count} min",
+    "other": "[qaa] {count} min"
+  },
+  "waitHours": {
+    "one": "[qaa] {count} h",
+    "other": "[qaa] {count} h"
+  },
+  "waitDays": {
+    "one": "[qaa] {count} d",
+    "other": "[qaa] {count} d"
+  },
+  "outcomeDecided": "[qaa] Decided",
+  "outcomeApproved": "[qaa] Approved",
+  "outcomeDeclined": "[qaa] Declined",
+  "outcomeApprovedBy": "[qaa] {name} approved",
+  "outcomeDeclinedBy": "[qaa] {name} declined",
+  "outcomeApprovedCount": {
+    "one": "[qaa] {count} approved",
+    "other": "[qaa] {count} approved"
+  },
+  "outcomeDeclinedCount": {
+    "one": "[qaa] {count} declined",
+    "other": "[qaa] {count} declined"
+  },
+  "outcomeApprovedByCount": {
+    "one": "[qaa] {name} approved {count}",
+    "other": "[qaa] {name} approved {count}"
+  },
+  "outcomeDeclinedByCount": {
+    "one": "[qaa] {name} declined {count}",
+    "other": "[qaa] {name} declined {count}"
+  },
+  "outcomeWithdrawnCount": {
+    "one": "[qaa] {count} withdrawn",
+    "other": "[qaa] {count} withdrawn"
+  }
+}

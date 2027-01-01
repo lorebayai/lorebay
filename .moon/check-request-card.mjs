@@ -18,8 +18,22 @@ const html = await readFile(source, "utf8");
 const scripts = [
   ...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi),
 ];
-if (scripts.length !== 1 || scripts[0][1] !== ' type="module"') {
-  throw new Error("The request card must contain one inline module");
+if (
+  scripts.length !== 2 ||
+  scripts[0][1] !== ' type="application/json" id="messages"' ||
+  scripts[1][1] !== ' type="module"'
+) {
+  throw new Error(
+    "The request card must contain one messages JSON script and one inline module",
+  );
+}
+const parsedMessages = JSON.parse(scripts[0][2]);
+if (
+  !parsedMessages ||
+  typeof parsedMessages !== "object" ||
+  Array.isArray(parsedMessages)
+) {
+  throw new Error("The request card messages script must hold a JSON object");
 }
 
 await checkFormat(source, html);
@@ -48,7 +62,7 @@ try {
     "include": ["request-card.js"]
   }`,
   );
-  await writeFile(join(directory, "request-card.js"), scripts[0][2]);
+  await writeFile(join(directory, "request-card.js"), scripts[1][2]);
   execFileSync(
     process.execPath,
     [require.resolve("typescript/bin/tsc"), "--project", tsconfig],
