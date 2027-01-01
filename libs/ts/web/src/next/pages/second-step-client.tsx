@@ -217,7 +217,7 @@ export function SecondStepClient({
                   : undefined,
           }}
           busy={pending}
-          notice={wrong || lockVisible ? undefined : refusalNotice(result)}
+          notice={wrong || rawLocked ? undefined : refusalNotice(result)}
           controls={controls({ intent: "finish" })}
           backHref={backHref}
           onQrOpenChange={setQrOpen}
