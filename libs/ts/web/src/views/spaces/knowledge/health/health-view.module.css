@@ -37,6 +37,10 @@
   padding-block-end: 0;
 }
 
+.page:has(> .emptyState) {
+  padding-block-start: 0;
+}
+
 .emptyState {
   display: grid;
   flex: 1 1 auto;
@@ -45,17 +49,10 @@
   min-block-size: 0;
   padding: var(--space-2xl);
   box-sizing: border-box;
-  background: var(--color-surface-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sheet);
 }
 
 .page[data-phone] .emptyState {
-  min-block-size: 0;
   padding-inline: var(--space-md);
-  background: transparent;
-  border-radius: 0;
-  box-shadow: none;
 }
 
 .sheet {

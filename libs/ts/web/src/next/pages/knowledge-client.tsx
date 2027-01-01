@@ -4660,6 +4660,7 @@ function KnowledgeWorkspace({
             ruleUse={0}
             spacePageLayout
             spaceBanner={spaceBanner}
+            creatingEntry={editor?.creating && !editor.proposal}
             entryEditorName={editor?.proposal ? editor.base.name : undefined}
             entryEditor={
               editor ? (

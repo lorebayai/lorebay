@@ -421,6 +421,14 @@
   padding-block-start: 0;
 }
 
+.page:has(> [data-review-view][data-bare]) {
+  padding-block-start: 0;
+}
+
+.page:has(> [data-review-view][data-bare]) .header {
+  display: none;
+}
+
 .page[data-phone] .header {
   display: flex;
   flex-wrap: wrap;

@@ -155,6 +155,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   personalContext?: PersonalContextProps;
   onBackToSpaces?: () => void;
   entryEditor?: React.ReactNode;
+  creatingEntry?: boolean;
   /** The edited entry's name, where the address is not that entry's. */
   entryEditorName?: string;
   entryHistory?: React.ReactNode;
@@ -786,7 +787,8 @@ function KnowledgeLibrary(
           key={`${pathKey}:${order}`}
           folder={at}
           depth={path.length}
-          {...{ path, entry, opened, limit, order }}
+          {...{ path, opened, limit, order }}
+          entry={props.creatingEntry ? undefined : entry}
           rowHref={rowHref}
           options={columnOptions}
           onStep={step}
@@ -1168,9 +1170,11 @@ function KnowledgeLibrary(
           )}
           <div className={styles.pane} data-knowledge-pane="">
             <VisuallyHidden render={<h2 />}>
-              {props.entryEditorName ??
-                entry?.name ??
-                t("web.library.view.newEntry")}
+              {props.creatingEntry
+                ? t("web.library.view.newEntry")
+                : (props.entryEditorName ??
+                  entry?.name ??
+                  t("web.library.view.newEntry"))}
             </VisuallyHidden>
             {props.entryEditor}
           </div>

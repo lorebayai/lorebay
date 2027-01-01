@@ -14,6 +14,16 @@
   padding-block-end: 0;
 }
 
+.page[data-bare] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.page[data-bare] > [data-variant="seal"] {
+  margin-block: auto;
+}
+
 .sheet {
   display: flex;
   flex: 1 1 auto;

@@ -2806,6 +2806,7 @@ function KnowledgeRecordStory({
             spacePageLayout
             versionCount={versions[0]?.n}
             provenanceOpen={state === "provenance"}
+            creatingEntry={mode === "edit" && creating}
             entryEditor={
               mode === "edit" ? (
                 <EntryEditorPage
