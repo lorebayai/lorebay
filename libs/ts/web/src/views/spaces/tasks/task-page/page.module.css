@@ -122,7 +122,6 @@
   flex: none;
   inline-size: var(--disclosure-row-size);
   block-size: var(--disclosure-row-size);
-  scale: var(--inline-direction-sign) 1;
 }
 
 .page[data-single] {
@@ -166,18 +165,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
-}
-
-.versionControls[data-phone] {
-  --button-label-wrap: anywhere;
-
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-}
-
-.versionControls[data-phone] > button {
-  min-inline-size: 0;
 }
 
 .detailsBody {

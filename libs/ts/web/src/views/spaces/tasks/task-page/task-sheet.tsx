@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TaskFold, TaskFoldLabel } from "../tasks-list/task-fold";
@@ -138,7 +139,7 @@ export function TaskFolds({
         >
           <span className={css.filesTriggerContent}>
             <TaskFoldLabel label={filesLabel} count={fileCount || undefined} />
-            <ChevronRight aria-hidden="true" />
+            <Icon icon={ChevronRight} />
           </span>
         </Button>
       )}
@@ -167,10 +168,7 @@ export function TaskFolds({
             open={versionsOpen}
             onOpenChange={setVersionsOpen}
           >
-            <div
-              className={css.versionControls}
-              data-phone={view.phone || undefined}
-            >
+            <div className={css.versionControls}>
               <VersionSwitcher view={view} align="start" />
               {view.documents.some((doc) => !doc.singleVersion) && (
                 <Button

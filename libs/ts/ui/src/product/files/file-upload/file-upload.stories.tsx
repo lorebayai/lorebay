@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect } from "storybook/test";
 import {
   fileUploadExamples,
   fileUploadWords,
@@ -50,6 +51,14 @@ export const Refused: Story = {
   name: "Refused",
   args: {
     ...fileUploadExamples.refused,
+  },
+  play: async ({ canvasElement }) => {
+    const tile = canvasElement.querySelector("svg:has(text)");
+    const page = tile?.querySelector("path");
+    if (!tile || !page) throw new Error("Expected an extension thumbnail");
+    await expect(getComputedStyle(page).fill).toBe(
+      getComputedStyle(tile).backgroundColor,
+    );
   },
 };
 

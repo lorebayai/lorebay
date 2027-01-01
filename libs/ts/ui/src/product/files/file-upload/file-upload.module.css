@@ -44,8 +44,8 @@
 }
 
 .extension path {
-  fill: var(--color-surface-raised);
-  stroke: var(--color-outline-strong);
+  fill: var(--color-paper);
+  stroke: var(--color-paper-outline);
 }
 
 .extension text {

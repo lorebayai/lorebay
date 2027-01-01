@@ -128,7 +128,6 @@
 .filesHead button > svg {
   inline-size: var(--space-icon-md);
   block-size: var(--space-icon-md);
-  transform: scaleX(var(--inline-direction-sign));
 }
 
 .filesFoot button {
