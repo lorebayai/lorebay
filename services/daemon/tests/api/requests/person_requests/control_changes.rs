@@ -835,24 +835,12 @@ async fn change_space_control_approval_steps_up_and_same_key_applies() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let space = namespace_space_path("team");
-    let asked = waiting(
-        request(
-            &server,
-            &agent,
-            Method::PATCH,
-            &space,
-            json!({"name": "Crew"}),
-        )
-        .await,
-    )
-    .await;
+    let patch = json!({"name": "Crew"});
+    let asked = waiting(request(&server, &agent, Method::PATCH, &space, patch).await).await;
     let id = asked["request"]["id"].as_str().unwrap();
     let short_link = asked["request"]["short_link"].as_str().unwrap();
     assert_eq!(asked["destination"], short_link);
-    assert!(
-        asked["detail"].as_str().unwrap().contains(short_link),
-        "{asked}"
-    );
+    assert!(asked["detail"].as_str().unwrap().contains(short_link));
 
     let read = read_browser_request(&server, &browser, id).await;
     let decisions = read["step_up"]["decisions"].as_array().unwrap();
@@ -869,40 +857,15 @@ async fn change_space_control_approval_steps_up_and_same_key_applies() {
 
     let key = Uuid::now_v7().to_string();
     let body = approval(&server, &browser, &by_key(id)).await;
-    let wait = send(
-        &server,
-        &browser,
-        (Method::POST, &approve_path(id), &key),
-        body.clone(),
-    )
-    .await;
-    assert_eq!(wait.status(), StatusCode::ACCEPTED);
-    let wait_body: Value = wait.json().await.unwrap();
-    assert_eq!(
-        (
-            wait_body["outcome"].as_str(),
-            wait_body["destination"].as_str()
-        ),
-        (Some("waiting"), Some(short_link))
-    );
-    let detail = wait_body["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("Scout asked for") && detail.contains(short_link),
-        "{detail}"
-    );
+    assert_control_step_up_wait(&server, &browser, (id, &key, short_link), &body).await;
     assert_eq!(
         list_page(&server, &owner, &space, &[]).await["name"],
         "Team"
     );
 
     step_up_approval(&server, &browser, id).await;
-    let applied = send(
-        &server,
-        &browser,
-        (Method::POST, &approve_path(id), &key),
-        body,
-    )
-    .await;
+    let path = approve_path(id);
+    let applied = send(&server, &browser, (Method::POST, &path, &key), body).await;
     assert_eq!(applied.status(), StatusCode::OK);
     let applied_body: Value = applied.json().await.unwrap();
     assert_eq!(applied_body["status"], "resolved");
@@ -911,6 +874,25 @@ async fn change_space_control_approval_steps_up_and_same_key_applies() {
         "Crew"
     );
     server.stop().await;
+}
+
+async fn assert_control_step_up_wait(
+    server: &Server,
+    browser: &Value,
+    (id, key, short_link): (&str, &str, &str),
+    body: &Value,
+) {
+    let path = approve_path(id);
+    let wait = send(server, browser, (Method::POST, &path, key), body.clone()).await;
+    assert_eq!(wait.status(), StatusCode::ACCEPTED);
+    let wait_body: Value = wait.json().await.unwrap();
+    assert_eq!(wait_body["outcome"].as_str(), Some("waiting"));
+    assert_eq!(wait_body["destination"].as_str(), Some(short_link));
+    let detail = wait_body["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Scout asked for") && detail.contains(short_link),
+        "{detail}"
+    );
 }
 
 #[tokio::test]
