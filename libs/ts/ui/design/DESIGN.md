@@ -178,6 +178,8 @@ colors:
   illustration-object-shade: "#bfa77f"
 typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
+  manual-home-title: {fontFamily: Fraunces, fontSize: 54px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
+  manual-home-title-phone: {fontFamily: Fraunces, fontSize: 44px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
@@ -185,6 +187,8 @@ typography:
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
+  manual-step-link: {fontFamily: Instrument Sans, fontSize: 18px, fontWeight: 400, lineHeight: 1.4}
+  manual-group-link-first: {fontFamily: Instrument Sans, fontSize: 20px, fontWeight: 400, lineHeight: 1.45}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
   member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}

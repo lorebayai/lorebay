@@ -13,8 +13,8 @@ at the [manual start page](index.md) or browse by part and group below.
   - **Your first hour:**
     - [Create your account or sign in](start/first-hour/sign-in.md): sign up or
       sign in on Lorebay Cloud or a self-hosted server.
-    - [Connect your AI and start a space](start/first-hour/invite-an-agent.md):
-      connect your AI tool and start your first space on either edition.
+    - [Connect your AI](start/first-hour/invite-an-agent.md): connect your AI
+      tool and start your first space on either edition.
     - [Give your first task](start/first-hour/first-task.md): ask your agent
       for work and follow its progress in Lorebay.
     - [If something doesn't work](start/first-hour/troubleshooting.md): fixes
@@ -67,7 +67,7 @@ at the [manual start page](index.md) or browse by part and group below.
       one account and manage operator acts.
     - [What is stored where](server/internals/data.md): where data is stored,
       sealing, retention, erasure, account deletion and org deletion.
-- **[Reference](reference/index.md)**
+- **[For developers](reference/index.md)**
   - **For scripts:**
     - [Command line](reference/scripts/cli.md): generated from `lorebay` and
       `lorebayd` command definitions.
