@@ -294,14 +294,16 @@ async fn foreign_namespace_file_is_hidden_from_other_namespace() {
     let tok = browser["access_token"].as_str().unwrap();
     let client = server.register_client("Personal files").await;
     let alice_id = server.namespace_id(Some(tok), "alice").await;
-    internal_record(
-        &server,
-        &browser,
-        Method::POST,
-        "/v1/namespaces/alice/spaces",
-        json!({"name":"Boundary"}),
-    )
-    .await;
+    for ns in ["team", "alice"] {
+        internal_record(
+            &server,
+            &browser,
+            Method::POST,
+            &format!("/v1/namespaces/{ns}/spaces"),
+            json!({"name":"Boundary"}),
+        )
+        .await;
+    }
     let res = format!("{}/alice/{alice_id}", server.mcp_resource);
     let code = server.approve_code_for(&client, tok, Some(&res)).await;
     let agent = server
