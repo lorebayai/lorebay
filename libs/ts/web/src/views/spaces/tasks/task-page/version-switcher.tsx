@@ -161,14 +161,18 @@ export function VersionSwitcher({
     if (choice.key === current.key) return;
     view.chooseChoice(choice);
   };
+  const triggerClassName = [
+    align === "start" ? css.startTrigger : css.trigger,
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const trigger = (
     <Button
       variant="ghost"
       size={view.phone ? "touch" : "md"}
       trailingIcon={ChevronDown}
-      className={[align === "start" ? css.startTrigger : css.trigger, className]
-        .filter(Boolean)
-        .join(" ")}
+      className={triggerClassName}
       disabled={loadingVersion !== undefined}
       data-result-version=""
       onPointerDown={() => {
@@ -204,7 +208,7 @@ export function VersionSwitcher({
             variant="ghost"
             size="touch"
             trailingIcon={ChevronDown}
-            className={[css.trigger, className].filter(Boolean).join(" ")}
+            className={triggerClassName}
             disabled={loadingVersion !== undefined}
             aria-haspopup="dialog"
             data-result-version=""
