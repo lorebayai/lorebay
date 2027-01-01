@@ -3,7 +3,13 @@
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 
 import type { WebMessageKey } from "../../../messages";
 import type {
@@ -26,6 +32,14 @@ export type SecurityMessage = {
   retryAt?: string;
 };
 
+/** Rounds a valid ISO timestamp up to the next minute so retrying at the shown time isn't refused. */
+export function nextMinuteMs(retryAt: string): number | undefined {
+  const parsed = Date.parse(retryAt);
+  if (!Number.isFinite(parsed)) return undefined;
+  // Rounded up, so a try at the shown minute isn't refused.
+  return Math.ceil(parsed / 60_000) * 60_000;
+}
+
 /** Formats a lock retry timestamp in the viewer's zone, or UTC with a suffix when none is available. */
 export function formatLockedRetry(
   t: Translate,
@@ -34,10 +48,8 @@ export function formatLockedRetry(
   retryAt: string,
   key: "web.account.signIn.locked" | "web.account.secondStep.locked",
 ): string | undefined {
-  const parsed = Date.parse(retryAt);
-  if (!Number.isFinite(parsed)) return undefined;
-  // Rounded up, so a try at the shown minute isn't refused.
-  const at = Math.ceil(parsed / 60_000) * 60_000;
+  const at = nextMinuteMs(retryAt);
+  if (at === undefined) return undefined;
   const clock =
     format.isoDay(at) === format.isoDay(Date.now())
       ? format.time(at)
@@ -79,7 +91,7 @@ export function useSecondStepSettings({
   dialog?: SecurityDialog;
   setDialog: Dispatch<SetStateAction<SecurityDialog | undefined>>;
   setFeedback: (feedback: SecurityFeedbackState | undefined) => void;
-  setError: (error: SecurityMessage | undefined) => void;
+  setError: Dispatch<SetStateAction<SecurityMessage | undefined>>;
 }) {
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -88,10 +100,53 @@ export function useSecondStepSettings({
   // A refresh with the connection down replaces the page, so it waits for the dialog to close.
   const unread = useRef(false);
   const [starting, setStarting] = useState(false);
+  const [lockUntil, setLockUntil] = useState<number>();
   const issue = useRef(0);
   const emailed = showSecurityEmails
     ? ({ kind: "two-step-emailed" } as const)
     : undefined;
+  const lockOpen =
+    dialog?.kind === "setup"
+      ? dialog.setup.verification?.status === "locked"
+      : dialog?.kind === "remove" || dialog?.kind === "new"
+        ? dialog.verification?.status === "locked"
+        : false;
+
+  useEffect(() => {
+    if (!lockOpen || lockUntil === undefined) return;
+    let timer: number | undefined;
+    const maxDelay = 2_147_483_647;
+    const tick = () => {
+      const remaining = lockUntil - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
+        return;
+      }
+      setLockUntil(undefined);
+      setError((current) => (current?.locked ? undefined : current));
+      setDialog((current) => {
+        if (current?.kind === "setup") {
+          if (current.setup.verification?.status !== "locked") return current;
+          return {
+            ...current,
+            setup: { ...current.setup, verification: undefined },
+          };
+        }
+        if (current?.kind === "remove" || current?.kind === "new") {
+          if (current.verification?.status !== "locked") return current;
+          return { ...current, verification: undefined };
+        }
+        return current;
+      });
+    };
+    timer = window.setTimeout(
+      tick,
+      Math.max(0, Math.min(lockUntil - Date.now(), maxDelay)),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [lockOpen, lockUntil, setDialog, setError]);
 
   function run(change: SecondStepChange): Promise<SecondStepSettingsResult> {
     return networkResult(() =>
@@ -119,6 +174,7 @@ export function useSecondStepSettings({
 
   function open(kind: "setup" | "remove" | "new") {
     setError(undefined);
+    setLockUntil(undefined);
     if (kind !== "setup") {
       setDialog({ kind, codeRule });
       return;
@@ -165,6 +221,7 @@ export function useSecondStepSettings({
   function saved() {
     setDialog(undefined);
     setError(undefined);
+    setLockUntil(undefined);
     setFeedback(emailed);
     // Setting up signed the other browsers out.
     refresh();
@@ -173,6 +230,7 @@ export function useSecondStepSettings({
   function submit(kind: "setup" | "remove" | "new", code: string) {
     if (pending.current) return;
     setError(undefined);
+    setLockUntil(undefined);
     if (dialog?.kind === "setup") setDialog({ ...dialog, busy: true });
     else showCode({ value: code, status: "verifying" });
     const change =
@@ -210,6 +268,13 @@ export function useSecondStepSettings({
                   result.retryAt !== undefined && { retryAt: result.retryAt }),
               },
         );
+        const until =
+          !lost && locked && result.retryAt
+            ? nextMinuteMs(result.retryAt)
+            : undefined;
+        setLockUntil(
+          until !== undefined && until > Date.now() ? until : undefined,
+        );
         showCode({ value: code, status: !lost && locked ? "locked" : "wrong" });
         if (!unavailable) router.refresh();
         return;
@@ -235,6 +300,7 @@ export function useSecondStepSettings({
   }
 
   function closed() {
+    setLockUntil(undefined);
     if (!unread.current) return;
     unread.current = false;
     refresh();

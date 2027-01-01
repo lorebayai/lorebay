@@ -29,7 +29,7 @@ export interface WebAuthHarness {
   secondStep: boolean;
   /** A provider ID configured for this host's OIDC sign-in. */
   oidcProvider?: string;
-  /** Optional second-step refusal probes when `secondStep` is true. */
+  /** Required when `secondStep` is true (omitted when false). */
   secondStepRefusals?: {
     /** Calls a second-step write with a wrong code and returns the adapter's answer. */
     wrongCode(): Promise<SecondStepAnswer>;
@@ -251,7 +251,7 @@ function secondStepRefusalCases(
   ];
 }
 
-/** Checks password and OIDC sign-in, sign-out, and unsupported second-step calls. */
+/** Checks password and OIDC sign-in, sign-out, and supported or unsupported second-step calls. */
 export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
   const { oidcProvider } = h;
   return [

@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,7 +29,7 @@ import {
   useHydrated,
 } from "../auth/auth-forms";
 import { useAuthSubmission } from "../auth/use-auth-submission";
-import { formatLockedRetry } from "./use-second-step-settings";
+import { formatLockedRetry, nextMinuteMs } from "./use-second-step-settings";
 
 type Props = {
   webBase: string;
@@ -84,6 +85,7 @@ export function SecondStepClient({
   const [qrOpen, setQrOpen] = useState(false);
   // An account store can answer `validation.failed` for a typed code too, not only for an empty one.
   const [sent, setSent] = useState("");
+  const [expiredFor, setExpiredFor] = useState<SecondStepResult | null>(null);
   const value = result?.ok ? result.value : undefined;
   const codes = value?.kind === "backup_codes" ? value.codes : undefined;
   const signOut = useSignOutRedirect(webBase, {
@@ -92,7 +94,11 @@ export function SecondStepClient({
   });
   const setup = value?.kind === "set_up" ? value : result?.setup;
   const invalid = result?.ok === false && result.code === "validation.failed";
-  const locked = result?.ok === false && result.reason === "too_many_codes";
+  const rawLocked = result?.ok === false && result.reason === "too_many_codes";
+  const lockExpired = rawLocked && expiredFor === result;
+  const locked = rawLocked && !lockExpired;
+  const lockUntil =
+    locked && result.retryAt ? nextMinuteMs(result.retryAt) : undefined;
   const wrong =
     result?.ok === false &&
     (result.reason === "wrong_code" ||
@@ -110,6 +116,24 @@ export function SecondStepClient({
       refusal ||
       t("web.account.security.code.locked")
     : undefined;
+
+  useEffect(() => {
+    if (!locked || lockUntil === undefined || lockUntil <= Date.now()) return;
+    let timer: number | undefined;
+    const maxDelay = 2_147_483_647;
+    const tick = () => {
+      const remaining = lockUntil - Date.now();
+      if (remaining > 0) {
+        timer = window.setTimeout(tick, Math.min(remaining, maxDelay));
+        return;
+      }
+      setExpiredFor(result);
+    };
+    timer = window.setTimeout(tick, Math.min(lockUntil - Date.now(), maxDelay));
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [lockUntil, locked, result]);
 
   const screen = codes
     ? "codes"
@@ -177,7 +201,9 @@ export function SecondStepClient({
                   : undefined,
           }}
           busy={pending}
-          notice={wrong || locked ? undefined : refusalNotice(result)}
+          notice={
+            wrong || locked || lockExpired ? undefined : refusalNotice(result)
+          }
           controls={controls({ intent: "finish" })}
           backHref={backHref}
           onQrOpenChange={setQrOpen}
@@ -194,7 +220,9 @@ export function SecondStepClient({
           notice={
             locked
               ? { tone: "warning", message: lockedMessage }
-              : refusalNotice(result)
+              : lockExpired
+                ? undefined
+                : refusalNotice(result)
           }
           controls={controls({ intent: "start" })}
           backHref={backHref}
