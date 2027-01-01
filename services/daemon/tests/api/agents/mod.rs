@@ -1661,3 +1661,54 @@ async fn decline_agent_fails_when_agent_is_not_waiting() {
     assert_problem(response, StatusCode::CONFLICT, "agent.not_waiting").await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn decide_agent_join_refuses_contributor() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    let bob = api_helpers::create_password_session_for(&server, "bob", DEVICE_A).await;
+    let (space, join_code) =
+        create_ok_space_prompt(&server, &person, ("Contributor refusal", "open")).await;
+    let client = server.register_client("Join worker").await;
+    let worker = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
+    let slug = space["slug"].as_str().unwrap();
+    let pending = submit_pending_join(&server, &worker, slug, "Join worker", &join_code).await;
+    let agent = pending["agent"]["id"].as_str().unwrap();
+    let space_id = space["id"].as_str().unwrap();
+    let members = format!("{}/members", namespace_space_path(space_id));
+    let add = request(
+        &server,
+        &person,
+        Method::POST,
+        &members,
+        json!({"person": "bob", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add.status(), StatusCode::CREATED);
+    let scoped = json!({"space": space_id});
+    for (action, body, status, code) in [
+        (
+            "ok",
+            scoped.clone(),
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (
+            "decline",
+            scoped,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (
+            "decline",
+            json!({}),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+    ] {
+        let path = format!("{}/{agent}/{action}", agents_path());
+        let resp = request(&server, &bob, Method::POST, &path, body).await;
+        assert_problem(resp, status, code).await;
+    }
+    server.stop().await;
+}
