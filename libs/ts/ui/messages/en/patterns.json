@@ -71,7 +71,6 @@
     "actions": "Selection actions"
   },
   "confirmDialog": {
-    "close": "Close",
     "seeChanges": "See what changes",
     "hideChanges": "Hide changes",
     "whatChanges": "What changes",

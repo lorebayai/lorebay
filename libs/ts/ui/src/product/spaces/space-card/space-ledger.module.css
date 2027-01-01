@@ -185,3 +185,13 @@
 .layout[data-phone] .end {
   gap: var(--space-xs);
 }
+
+@container space-ledger (inline-size < 22rem) {
+  .heading,
+  .name {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

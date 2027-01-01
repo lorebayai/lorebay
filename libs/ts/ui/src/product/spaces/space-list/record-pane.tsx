@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "../../../primitives/button";
+import { DrawerClose } from "../../../primitives/drawer";
 import { cx } from "../../../styles/cx";
 import {
   FormSheet,
@@ -167,7 +168,15 @@ export function RecordPane({
         >
           {children}
         </div>
-        {footer && <div className={css.paneFooter}>{footer}</div>}
+        {footer ? (
+          <div className={css.paneFooter}>{footer}</div>
+        ) : (
+          <div className={css.paneFooter}>
+            <DrawerClose render={<Button size="touch" variant="primary" />}>
+              {t("ui.spaces.toolbar.done")}
+            </DrawerClose>
+          </div>
+        )}
       </PointerSheet>
     );
   }

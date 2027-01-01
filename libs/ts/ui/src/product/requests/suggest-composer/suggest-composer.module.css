@@ -98,15 +98,6 @@
 .sheet .heading {
   min-block-size: var(--space-row-table);
   margin-block-start: var(--space-sm);
-  padding-inline-end: var(--space-2xl);
-}
-
-.sheet .close {
-  inset-block-start: calc(
-    var(--space-xl) - var(--space-border) +
-      (var(--space-row-table) - var(--icon-button-size)) / 2
-  );
-  inset-inline-end: max(var(--space-sm), env(safe-area-inset-right));
 }
 
 .draft,
@@ -201,6 +192,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px var(--space-sm);
+}
+
+.sheet .footer {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.sheet .footer > :is(button, a) {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
 }
 
 .hint {

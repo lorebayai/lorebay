@@ -56,7 +56,7 @@
 
 .badge[data-placement="phone"] {
   inset-block-start: calc(-1 * var(--space-2xs));
-  inset-inline-start: calc(50% + var(--space-2xs));
+  inset-inline-start: calc(50% + var(--space-icon-md) / 2);
 
   --count-height: var(--badge-phone-height);
   --count-padding: var(--space-2xs);
@@ -64,12 +64,8 @@
 
 @container badge-host (inline-size > 0px) {
   .badge[data-placement="phone"] {
-    inset-inline: auto 0;
-    /* Use the pill's width so enlarged numerals stay inside the host's hit area. */
-    translate: calc(
-      min(0px, calc(100% - 50cqi + var(--space-2xs))) *
-        var(--inline-direction-sign)
-    );
+    /* Anchor at the icon's outer edge so enlarged numerals never pull back over the glyph. */
+    inset-inline: calc(50% + var(--space-icon-md) / 2) auto;
   }
 }
 

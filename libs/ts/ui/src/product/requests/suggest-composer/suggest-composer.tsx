@@ -527,7 +527,7 @@ function Composer({
     </div>
   ) : (
     <div className={styles.draft}>
-      {closeControl}
+      {!sheet && closeControl}
       {renderAnchors && (
         <div className={styles.anchorSlot}>
           <AnchorSlot
@@ -608,6 +608,13 @@ function Composer({
             labels.send
           )}
         </Button>
+        {sheet && (
+          <DrawerClose
+            render={<Button size="lg" variant="ghost" disabled={sending} />}
+          >
+            {t("ui.compositions.suggestComposer.cancel")}
+          </DrawerClose>
+        )}
         <p className={styles.hint}>{nextCall}</p>
       </div>
     </div>
