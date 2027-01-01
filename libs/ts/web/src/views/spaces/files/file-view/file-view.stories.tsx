@@ -911,3 +911,10 @@ export const PreviewLoadFailure: Story = {
   name: "Preview load failure",
   args: { records: [faultedFile], plainPreview: faultedPreview },
 };
+
+export const PreviewLoadFailurePhone: Story = {
+  ...PreviewLoadFailure,
+  name: "Preview load failure on a phone",
+  args: { ...PreviewLoadFailure.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

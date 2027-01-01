@@ -475,6 +475,9 @@ export async function startServerUntilClose(
         HOSTNAME: "127.0.0.1",
         PORT: String(at.ports[3]),
         ...webEnvironment(at),
+        ...(options.previewBase && {
+          WEB__BASES__PREVIEWS: options.previewBase,
+        }),
         NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       },
       folder,

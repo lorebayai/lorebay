@@ -140,3 +140,4 @@ not load. Download is available from the sheet or the phone dock.
 Stories in Storybook
 
 - Preview load failure
+- Preview load failure on a phone

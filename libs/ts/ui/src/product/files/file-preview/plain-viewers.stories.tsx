@@ -1,7 +1,8 @@
 "use client";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
+import { expect, waitFor } from "storybook/test";
+import { Card } from "../../../primitives/card";
 import { taskFileMedia } from "../../story-data/task-file-media";
 import { fileThumbnailStillUri } from "../../story-data/file-thumbnail-examples";
 import { world } from "../../story-data/world";
@@ -33,6 +34,19 @@ export const ZoomableImage: Story = {
       />
     </main>
   ),
+  play: async ({ canvas }) => {
+    const region = canvas.getByRole("region", { name: "Image preview" });
+    const picture = canvas.getByRole("img", { name: "Crew launch photograph" });
+    await waitFor(async () => {
+      await expect(picture.clientWidth).toBeGreaterThan(0);
+      await expect(region.scrollHeight).toBeLessThanOrEqual(
+        region.clientHeight + 1,
+      );
+      await expect(region.scrollWidth).toBeLessThanOrEqual(
+        region.clientWidth + 1,
+      );
+    });
+  },
 };
 
 export const PageImages: Story = {
@@ -99,19 +113,25 @@ export const ArchiveListing: Story = {
 export const NumberedCode: Story = {
   render: () => (
     <main className={styles.stage}>
-      <CodeLinesPreview
-        showHidden
-        lines={files.map(({ name }, index) => ({
-          number: index + 1,
-          spans: [
-            { text: "include ", marks: [], token: "keyword" },
-            { text: JSON.stringify(name), marks: [], token: "string" },
-          ],
-        }))}
-      />
-      <CutNotice
-        cut={{ unit: "lines", shown: files.length, total: world.files.length }}
-      />
+      <Card className={styles.plainCode}>
+        <CodeLinesPreview
+          showHidden
+          lines={files.map(({ name }, index) => ({
+            number: index + 1,
+            spans: [
+              { text: "include ", marks: [], token: "keyword" },
+              { text: JSON.stringify(name), marks: [], token: "string" },
+            ],
+          }))}
+        />
+        <CutNotice
+          cut={{
+            unit: "lines",
+            shown: files.length,
+            total: world.files.length,
+          }}
+        />
+      </Card>
     </main>
   ),
 };

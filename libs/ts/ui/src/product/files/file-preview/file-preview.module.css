@@ -868,11 +868,27 @@
 }
 
 .naturalFrame {
+  container-type: inline-size;
+  height: auto;
   background: transparent;
 }
 
 .naturalFrame .imageView {
-  container-type: inline-size;
+  --image-vertical-padding: calc(
+    var(--file-preview-image-inset-height) + var(--space-lg)
+  );
+  --image-fit-width: max(
+    0px,
+    min(
+      var(--image-natural-width),
+      100cqi - 2 * var(--space-lg),
+      (var(--file-preview-frame-height) - var(--image-vertical-padding)) *
+        var(--image-ratio)
+    )
+  );
+  height: calc(
+    var(--image-fit-width) / var(--image-ratio) + var(--image-vertical-padding)
+  );
   padding-block-start: var(--file-preview-image-inset-height);
 }
 

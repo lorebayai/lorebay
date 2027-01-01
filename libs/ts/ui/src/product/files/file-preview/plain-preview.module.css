@@ -66,8 +66,14 @@
     var(--file-preview-paper-height);
 }
 
-.stripButton:hover {
-  border-color: var(--color-outline-strong);
+@media (hover: hover) and (pointer: fine) {
+  .stripButton:hover {
+    border-color: var(--color-outline-strong);
+  }
+}
+
+.stripButton:active {
+  background: var(--color-button-hover);
 }
 
 .stripButton[aria-current="page"] {

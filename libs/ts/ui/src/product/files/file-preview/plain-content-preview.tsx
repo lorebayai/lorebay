@@ -132,7 +132,9 @@ function MarkdownBlock({
       );
     case "html_as_text":
       return showHidden ||
-        block.spans.some(({ marks }) => !marks.includes("hidden")) ? (
+        block.spans.some(
+          ({ marks, text }) => text.trim() && !marks.includes("hidden"),
+        ) ? (
         <pre>{content}</pre>
       ) : null;
     case "rule":

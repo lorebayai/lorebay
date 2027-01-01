@@ -769,7 +769,8 @@ section > .sheetVersions > :is(:first-child, :last-child) {
 }
 
 @container file-view (width <= 720px) {
-  .plainPaper {
+  .plainPaper,
+  .root[data-phone] .plainPaper {
     padding: var(--space-sm);
   }
 }

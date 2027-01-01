@@ -3,8 +3,11 @@ import type { FilePreviewText } from "../../api/previews";
 type MarkdownCut = Extract<FilePreviewText, { form: "markdown" }>["cut"];
 
 export class MarkdownSourceError extends Error {
-  constructor(readonly status: number) {
+  readonly status: number;
+
+  constructor(status: number) {
     super("Could not read Markdown source");
+    this.status = status;
   }
 }
 

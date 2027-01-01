@@ -12,6 +12,10 @@ export const plainMarkdownFile = {
   goal: undefined,
 };
 export const plainMarkdownSource = copy.source ?? "";
+const lead = plainMarkdownSource
+  .split("\n\n")
+  .find((paragraph) => !paragraph.startsWith("#") && paragraph.trim());
+
 export const plainMarkdownPreview: PlainFilePreview = {
   kind: "markdown",
   fault: false,
@@ -29,7 +33,7 @@ export const plainMarkdownPreview: PlainFilePreview = {
       {
         type: "paragraph",
         children: [],
-        spans: [{ text: record.description ?? record.title, marks: [] }],
+        spans: [{ text: lead ?? record.title, marks: [] }],
       },
       {
         type: "html_as_text",

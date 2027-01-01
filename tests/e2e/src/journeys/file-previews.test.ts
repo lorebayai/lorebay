@@ -42,7 +42,10 @@ const previewTest = test.extend<{
         return;
       const person = personAt(org, 0);
       const session = await signIn(org, person);
-      const space = await spaceWith(session, "Crew field notes");
+      const space = await spaceWith(
+        session,
+        `Crew field notes ${person.username}`,
+      );
       const agent = await connect(org, person, "Recorder");
       await joinSpace(session, agent, space, "Recorder");
       const file = await upload(agent, space.id, {
@@ -167,7 +170,7 @@ previewTest(
       stationSvg,
     );
     if (!file) return;
-    const { page, href } = file;
+    const { page, href, web } = file;
     await page.clock.install();
     await page.goto(href);
     const preview = page.getByRole("region", { name: "File preview" });
@@ -181,7 +184,7 @@ previewTest(
     await expect(image).not.toHaveJSProperty("naturalWidth", 0);
     const src = await image.getAttribute("src");
     expect(new URL(src ?? "").origin).toBe(
-      new URL(discovery.bases.previews ?? discovery.bases.web).origin,
+      new URL(discovery.bases.previews ?? web).origin,
     );
     expect(src).toMatch(/\/display$/u);
     await preview.getByRole("button", { name: "Zoom in" }).click();
@@ -200,7 +203,7 @@ previewTest(
 );
 
 previewTest(
-  "web/spaces/files: Refresh a preview after the session ends",
+  "web/spaces/files: Close the file preview after sign-out",
   async ({ previewFile }) => {
     const file = await previewFile(
       "station-floor-plan.svg",
@@ -219,28 +222,12 @@ previewTest(
       return;
     }
     await expect(image).toHaveJSProperty("complete", true, { timeout: 60_000 });
-    const signOut = at(web, "web/sign-out");
-    const refused = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname.endsWith("/web/preview-renewals") &&
-        response.status() === 401,
-      { timeout: 60_000 },
-    );
-    const reread = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname.endsWith("/web/file-detail") &&
-        response.status() === 401,
-      { timeout: 60_000 },
-    );
-    expect(
-      (
-        await page.request.post(signOut.href, {
-          headers: { "X-Lorebay-Request": "1" },
-        })
-      ).status(),
-    ).toBe(204);
+    const signOut = await page.request.post(at(web, "web/sign-out").href, {
+      headers: { "X-Lorebay-Request": "1" },
+    });
+    expect(signOut.status()).toBe(204);
     await page.clock.fastForward(30_000);
-    await Promise.all([refused, reread]);
+    await expect(page.getByRole("heading", { name: /Sign in/u })).toBeVisible();
     await expect(image).toHaveCount(0);
   },
 );

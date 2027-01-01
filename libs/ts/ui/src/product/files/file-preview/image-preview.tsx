@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { ZoomIn, ZoomOut } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { useFormats } from "../../../format";
 import { IconButton } from "../../../primitives/icon-button";
 import { cx } from "../../../styles/cx";
@@ -31,7 +31,7 @@ export function ImagePreview({
   const t = useTranslations();
   const format = useFormats();
   const [zoom, setZoom] = useState(100);
-  const [naturalWidth, setNaturalWidth] = useState(0);
+  const [naturalSize, setNaturalSize] = useState({ width: 0, ratio: 1 });
   return (
     <div className={cx(styles.frame, naturalAspect && styles.naturalFrame)}>
       <div
@@ -64,21 +64,36 @@ export function ImagePreview({
         tabIndex={0}
         role="region"
         aria-label={imagePreview ?? t("ui.files.imagePreview.imagePreview")}
+        style={
+          naturalAspect
+            ? ({
+                "--image-natural-width": `${String(naturalSize.width)}px`,
+                "--image-ratio": naturalSize.ratio,
+              } as CSSProperties)
+            : undefined
+        }
       >
         <div
           className={naturalAspect ? styles.naturalImage : styles.image}
           onLoadCapture={
             naturalAspect
               ? (event) => {
-                  if (event.target instanceof HTMLImageElement) {
-                    setNaturalWidth(event.target.naturalWidth);
+                  if (
+                    event.target instanceof HTMLImageElement &&
+                    event.target.naturalHeight > 0
+                  ) {
+                    const { naturalWidth, naturalHeight } = event.target;
+                    setNaturalSize({
+                      width: naturalWidth,
+                      ratio: naturalWidth / naturalHeight,
+                    });
                   }
                 }
               : undefined
           }
           style={{
             width: naturalAspect
-              ? `calc(min(100cqi, ${String(naturalWidth)}px) * ${String(zoom / 100)})`
+              ? `calc(var(--image-fit-width) * ${String(zoom / 100)})`
               : `calc(var(--file-preview-image-width) * ${String(zoom / 100)})`,
           }}
         >
