@@ -610,7 +610,7 @@ function Composer({
         </Button>
         {sheet && (
           <DrawerClose
-            render={<Button size="lg" variant="ghost" disabled={sending} />}
+            render={<Button size="lg" variant="secondary" disabled={sending} />}
           >
             {t("ui.compositions.suggestComposer.cancel")}
           </DrawerClose>

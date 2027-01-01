@@ -578,6 +578,11 @@ function Preferences({
                     {compact ? (
                       <SettingsRow
                         leading={
+                          item.kind === "goal" ? (
+                            <Tile icon={Target} size="sm" />
+                          ) : undefined
+                        }
+                        label={
                           item.kind === "agent" ? (
                             <AgentMark
                               variant="plain"
@@ -587,10 +592,9 @@ function Preferences({
                               nested
                             />
                           ) : (
-                            <Tile icon={Target} size="sm" />
+                            item.name
                           )
                         }
-                        label={item.name}
                         value={item.kind === "agent" ? item.label : ""}
                         activateDisabled={disabled}
                         onActivate={() => {

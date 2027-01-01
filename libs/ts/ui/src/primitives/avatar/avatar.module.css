@@ -3,8 +3,8 @@
   display: inline-flex;
   flex: none;
   width: max(var(--avatar-size), 2.1em);
-  height: max(var(--avatar-size), 2.1em);
   max-width: 100%;
+  aspect-ratio: 1;
   overflow: hidden;
   border: 0;
   padding: 0;
@@ -17,22 +17,18 @@
 }
 .avatar[data-size="xs"] {
   width: max(var(--avatar-xs-size), 2.1em);
-  height: max(var(--avatar-xs-size), 2.1em);
   font: var(--avatar-xs-typography);
 }
 .avatar[data-size="sm"] {
   width: max(var(--avatar-sm-size), 2.1em);
-  height: max(var(--avatar-sm-size), 2.1em);
   font: var(--avatar-sm-typography);
 }
 .avatar[data-size="lg"] {
   width: max(var(--avatar-lg-size), 2.1em);
-  height: max(var(--avatar-lg-size), 2.1em);
   font: var(--avatar-lg-typography);
 }
 .avatar[data-size="profile"] {
   width: max(var(--space-3xl), 2.1em);
-  height: max(var(--space-3xl), 2.1em);
   font: var(--avatar-lg-typography);
 }
 .avatar[data-variant="hollow"] {
