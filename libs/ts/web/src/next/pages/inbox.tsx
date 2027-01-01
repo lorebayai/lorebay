@@ -111,6 +111,10 @@ async function inboxPage(query: Search) {
   };
   const addressed =
     typeof query.request === "string" ? query.request : undefined;
+  const notMe =
+    resolvedFilter === "relayed" && typeof query["not-me"] === "string"
+      ? query["not-me"]
+      : undefined;
   const relayedCursor =
     resolvedFilter === "relayed" &&
     typeof query.cursor === "string" &&
@@ -155,6 +159,7 @@ async function inboxPage(query: Search) {
     initialAgent,
     permissions: namespace.permissions,
     addressed,
+    notMe,
     linked: linkedRead && "id" in linkedRead ? linkedRead : undefined,
     linkedClosed:
       linkedRead && !("id" in linkedRead) ? linkedRead.state : undefined,

@@ -106,6 +106,7 @@ export default function AgentClient({
   nowMs,
   backHref: initialBackHref,
   agentViewLines,
+  askToDisconnect = false,
 }: {
   layout: "page" | "panel";
   namespace: { id: string; slug: string; name: string };
@@ -119,6 +120,8 @@ export default function AgentClient({
   nowMs: number;
   backHref?: string;
   agentViewLines?: ReactNode;
+  /** The address asks to disconnect the agent, as the new sign-in email's does. */
+  askToDisconnect?: boolean;
 }) {
   const [confirmed, setConfirmed] = useState<{
     source: AgentDetail;
@@ -451,6 +454,12 @@ export default function AgentClient({
   });
 
   const canAct = mapped.isSponsor && detail.disconnected === null;
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!askToDisconnect || !canAct || asked.current) return;
+    asked.current = true;
+    void openOne({ id: detail.id, name: detail.name, isSponsor: true });
+  }, [askToDisconnect, canAct, detail.id, detail.name, openOne]);
   const agentsHref = allowedRouteHref(
     webBase,
     navigation,

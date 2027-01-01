@@ -79,6 +79,7 @@ async function readAgentPage(
     // Where a disconnected agent comes back: a space the reader may write in.
     rejoinSpaceId: spaces.find(({ role }) => role !== "viewer")?.id,
     nowMs: Date.now(),
+    askToDisconnect: search.action === "disconnect",
   };
 }
 
@@ -129,6 +130,7 @@ export async function AgentRoute({
     managedSpaceIds,
     rejoinSpaceId,
     nowMs,
+    askToDisconnect,
   } = result.value;
 
   const agentViewLines = host.slots.agentViewLines?.(
@@ -159,6 +161,7 @@ export async function AgentRoute({
         nowMs={nowMs}
         backHref={basedRouteHref(host.bases.web, "my_agents")}
         agentViewLines={agentViewLines}
+        askToDisconnect={askToDisconnect}
       />
     </>
   );

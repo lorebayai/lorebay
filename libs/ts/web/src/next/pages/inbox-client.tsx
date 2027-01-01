@@ -245,9 +245,10 @@ function addressedRecord(
 ): SelectedRecord | undefined {
   if (!address) return;
   const source =
-    windowItems(data, tab).find(
-      (item) =>
-        "row" in item && (item.row.id === address || item.row.key === address),
+    windowItems(data, tab).find((item) =>
+      "row" in item
+        ? item.row.id === address || item.row.key === address
+        : "relayed" in item && item.relayed.id === address,
     ) ?? (linked?.id === address ? { row: linked } : undefined);
   if (source)
     return {
@@ -257,7 +258,8 @@ function addressedRecord(
         section:
           tab === "all"
             ? "all"
-            : "row" in source && source.row.state !== "open"
+            : "relayed" in source ||
+                ("row" in source && source.row.state !== "open")
               ? "resolved"
               : "queue",
       },
@@ -734,6 +736,7 @@ export function InboxClient({
   permissions,
   webBase,
   addressed,
+  notMe,
   linked,
   linkedClosed,
   actions,
@@ -755,6 +758,8 @@ export function InboxClient({
   permissions: ReadonlySet<string>;
   webBase: string;
   addressed?: string;
+  /** The relayed answer the address asks to take back, as its email's Not me does. */
+  notMe?: string;
   linked?: InboxRequest;
   linkedClosed?: "stale" | "withdrawn";
   inboxBanner?: ReactNode;
@@ -794,7 +799,7 @@ export function InboxClient({
     matches: true,
   });
   const [selection, select] = useState(() =>
-    addressedRecord(data, filters.tab, addressed, linked),
+    addressedRecord(data, filters.tab, addressed ?? notMe, linked),
   );
   const [leftClosedAddress, setLeftClosedAddress] = useState<string>();
   const [focus, setFocus] = useState<FocusState>();
@@ -953,6 +958,37 @@ export function InboxClient({
     setFocusAttempt((before) => before + 1);
   }
   const detail = stale ? undefined : cachedDetail;
+  const linkedAnswer =
+    detail?.kind === "relayed" && detail.item.id === notMe
+      ? detail.item
+      : undefined;
+  const linkedTakeBack =
+    linkedAnswer?.not_me?.state === "available"
+      ? {
+          subject: {
+            namespaceId: scope.namespaceId,
+            id: linkedAnswer.id,
+            spaceId: linkedAnswer.space.id,
+          },
+          binding: reversalBinding(linkedAnswer.not_me),
+          // A held take-back is sent at once, so it waits for a press here.
+          held:
+            linkedAnswer.not_me.operation === "not_me_request" &&
+            linkedAnswer.not_me.mode === "hold",
+        }
+      : undefined;
+  const [heldQuestionClosed, setHeldQuestionClosed] = useState(false);
+  const heldQuestion =
+    linkedTakeBack?.held && !heldQuestionClosed ? linkedTakeBack : undefined;
+  const previewed = useRef(false);
+  const previewLinkedTakeBack = useEffectEvent(() => {
+    if (previewed.current || !linkedTakeBack || linkedTakeBack.held) return;
+    previewed.current = true;
+    void reversal(linkedTakeBack.subject, linkedTakeBack.binding, false);
+  });
+  useEffect(() => {
+    previewLinkedTakeBack();
+  }, [detail]);
 
   function publishWindow(next: typeof windowState) {
     latest.current = next;
@@ -3207,7 +3243,28 @@ export function InboxClient({
             />
           ),
         }
-      : undefined;
+      : heldQuestion
+        ? {
+            id: heldQuestion.subject.id,
+            content: (
+              <TakeBackDialog
+                effects={[]}
+                phone={phone}
+                onConfirm={() => {
+                  setHeldQuestionClosed(true);
+                  void reversal(
+                    heldQuestion.subject,
+                    heldQuestion.binding,
+                    false,
+                  );
+                }}
+                onClose={() => {
+                  setHeldQuestionClosed(true);
+                }}
+              />
+            ),
+          }
+        : undefined;
   const writeRetries = failedWrites
     .filter(
       ({ accepted }) =>
@@ -3530,7 +3587,7 @@ export function InboxClient({
       takenBack={takenBackSet}
       decisions={decisions}
       shortcutsEnabled={frame.singleKeyShortcuts}
-      initiallyOpen={Boolean(addressed && selection)}
+      initiallyOpen={Boolean((addressed ?? notMe) && selection)}
       initiallyResolved={query.resolvedFilter === "relayed"}
       older={older}
       onTabChange={(tab) => {
