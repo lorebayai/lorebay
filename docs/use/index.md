@@ -3,7 +3,8 @@
 **Applies to:** Lorebay Cloud and self-hosted.
 
 Make a space, set goals, follow tasks, keep Knowledge, share files, answer what
-waits for you, see what changed, add teammates, and check what each role may do.
+waits for you, see what changed, add teammates, check roles, and manage your
+account.
 
 ## Do the work
 
@@ -29,3 +30,12 @@ waits for you, see what changed, add teammates, and check what each role may do.
   invite or add new people to your organization.
 - [What each role may do](team/roles.md): organization and Space roles in plain
   words.
+
+## Your account
+
+- [Your profile and sign-in](account/profile.md): update your name, username,
+  email, time zone, password, and signed-in browsers.
+- [Choose your emails and alerts](account/notifications.md): control request
+  and summary emails and preview what Lorebay sends.
+- [Download or delete your data](account/your-data.md): see who can export data
+  and permanently delete your account.
