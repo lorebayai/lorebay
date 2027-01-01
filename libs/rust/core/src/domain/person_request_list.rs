@@ -36,6 +36,7 @@ use super::knowledge::{policy_readable_entries, readable_entries, readable_entri
 use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::{KnowledgeProposalEntryFile, review_entry_links};
+use super::latest_results::allowed_space_files;
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
@@ -260,6 +261,10 @@ pub struct ApprovalWords {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub gate: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub gate_wording: Option<String>,
     pub action: String,
     pub values: Vec<ApprovalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1134,8 +1139,27 @@ async fn load_approval_files(
     let readable = fut
         .await
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let pairs: Vec<(String, String)> = readable
+        .iter()
+        .map(|(version, _)| (version.space_id.to_string(), version.file_id.to_string()))
+        .collect();
+    let allowed_fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(allowed_space_files(
+        state,
+        tx,
+        reader,
+        pairs
+            .iter()
+            .map(|(space, file)| (space.as_str(), file.as_str())),
+    ));
+    let (allowed_spaces, allowed_files) = allowed_fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let by_version: HashMap<_, _> = readable
         .into_iter()
+        .filter(|(version, _)| {
+            allowed_spaces.contains(&version.space_id.to_string())
+                && allowed_files.contains(&version.file_id.to_string())
+        })
         .map(|(version, name)| (version.id, (version, name)))
         .collect();
     Ok(refs
@@ -4114,6 +4138,7 @@ impl RequestProjection<'_> {
         }
         Ok(RequestWords::Approval(ApprovalWords {
             gate: None,
+            gate_wording: None,
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
@@ -4792,6 +4817,10 @@ fn request_words(
             gate: goal
                 .map(|goal| approval_gate_words(row, goal))
                 .transpose()?,
+            gate_wording: goal
+                .map(|_| approval_gate_wording(row))
+                .transpose()?
+                .flatten(),
             action: row.prompt.clone().unwrap_or_default(),
             values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
@@ -5269,6 +5298,16 @@ fn request_due(row: &space_person_request::Model) -> Option<ApiTime> {
     row.acknowledged_for
         .or(row.if_no_answer_at)
         .map(|at| ApiTime(at.to_utc()))
+}
+
+fn approval_gate_wording(
+    row: &space_person_request::Model,
+) -> Result<Option<String>, PersonRequestError> {
+    let Some(gate) = &row.gate else {
+        return Ok(None);
+    };
+    let wording = super::goals::gate_wording(&gate["wording"]).map_err(anyhow::Error::from)?;
+    Ok(Some(wording))
 }
 
 fn approval_gate_words(

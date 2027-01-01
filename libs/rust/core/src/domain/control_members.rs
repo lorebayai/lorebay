@@ -170,6 +170,7 @@ pub(super) fn pending_leave_words(
     clean_control_words(&mut sanitizer, &mut action, &mut values, "the approval");
     Ok(Some(ApprovalWords {
         gate: None,
+        gate_wording: None,
         action,
         values,
         meanwhile: row.meanwhile.clone(),
