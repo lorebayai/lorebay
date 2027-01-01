@@ -41,9 +41,10 @@ at the [manual start page](index.md) or browse by part and group below.
     - [What each role may do](use/team/roles.md): organization and Space roles
       in plain words.
   - **Your account:**
-    - [Your profile and sign-in](use/account/profile.md): name, password, sign-outs.
-    - [Choose your emails and alerts](use/account/notifications.md): which emails come.
-    - [Download or delete your data](use/account/your-data.md): exports, deleting.
+    - [Your profile and sign-in](use/account/profile.md): name, email, password.
+    - [Choose your emails and alerts](use/account/notifications.md):
+      which emails come.
+    - [Download or delete your data](use/account/your-data.md): export, delete.
 - **[Connect your AI](connect/index.md)**
   - **Pick your tool:**
     - [Claude Code, Codex and other coding tools](connect/tools/coding-tools.md):
