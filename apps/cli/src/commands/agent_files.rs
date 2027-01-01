@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
-use lorebay_types::shown_characters;
+use lorebay_types::{sha256_hex, shown_characters};
 use reqwest::header::CONTENT_DISPOSITION;
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
@@ -11,7 +11,10 @@ use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::agent_shell;
-use crate::args::{AgentFileCommand, FileSearchOptions, OutputMode, Page};
+use crate::args::{
+    AgentFileCommand, FileLinkOptions, FileSearchOptions, FileUploadOptions, LinkAudience,
+    OutputMode, Page,
+};
 use crate::constants::{
     AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE, VALIDATION_FAILED,
 };
@@ -25,6 +28,11 @@ use uuid::Uuid;
 use super::person_remove::and_list;
 use super::records::{self, RecordKind};
 use super::search::Lines;
+use super::tasks::task_named;
+use super::uploads::{
+    TaskUploadSpec, UploadKind, UploadedTaskFile, check_upload_path, prepare_upload,
+    removed_strings, start_and_upload_task_file,
+};
 use super::{
     Listing, display_day, display_field, display_time, display_value, page_outcome, person_name,
     read_page,
@@ -43,21 +51,6 @@ pub(super) async fn run(
             from,
             to,
         } => compare(store, (space.as_deref(), &file), (from, to)).await,
-        AgentFileCommand::Delete {
-            space,
-            file,
-            version,
-            superseded,
-            reason,
-            yes,
-        } => {
-            if superseded {
-                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
-            }
-            let file = file.ok_or_else(invalid_response)?;
-            let target = (space.as_deref(), file.as_str());
-            delete(store, target, (version, reason), (mode, yes)).await
-        }
         AgentFileCommand::Download {
             space,
             file,
@@ -68,6 +61,41 @@ pub(super) async fn run(
         AgentFileCommand::List { space, task, page } => {
             list(store, space.as_deref(), task, page).await
         }
+        AgentFileCommand::Search {
+            words,
+            space,
+            options,
+        } => search(store, space.as_deref(), &words.join(" "), options).await,
+        AgentFileCommand::Show { space, file } => show_named(store, space.as_deref(), &file).await,
+        AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
+        other => run_write(other, store, mode).await,
+    }
+}
+
+async fn run_write(command: AgentFileCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
+    match command {
+        AgentFileCommand::Delete {
+            space,
+            file,
+            version,
+            superseded,
+            reason,
+            yes,
+        } => {
+            delete_command(
+                store,
+                space.as_deref(),
+                (file, version, superseded, reason),
+                (mode, yes),
+            )
+            .await
+        }
+        AgentFileCommand::Link {
+            space,
+            task,
+            url,
+            options,
+        } => link_file(store, (space.as_deref(), &task), url, options, mode).await,
         AgentFileCommand::Remove { space, file, yes } => {
             remove_command(store, space.as_deref(), &file, (yes, mode)).await
         }
@@ -79,17 +107,36 @@ pub(super) async fn run(
             file,
             version,
         } => restore_named(store, (space.as_deref(), &file), version).await,
-        AgentFileCommand::Search {
-            words,
+        AgentFileCommand::Upload {
             space,
+            task,
+            path,
             options,
-        } => search(store, space.as_deref(), &words.join(" "), options).await,
-        AgentFileCommand::Show { space, file } => show_named(store, space.as_deref(), &file).await,
-        AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
+        } => upload_file(store, (space.as_deref(), &task), &path, options, mode).await,
         AgentFileCommand::WithdrawReport { space, file } => {
             report_link(store, space.as_deref(), &file, "withdraw-report").await
         }
+        _ => Err(invalid_response()),
     }
+}
+
+async fn delete_command(
+    store: &Store,
+    space: Option<&str>,
+    (file, version, superseded, reason): (Option<String>, Option<i64>, bool, String),
+    (mode, yes): (OutputMode, bool),
+) -> Result<Outcome> {
+    if superseded {
+        return super::file_trim::run(store, space, reason, (mode, yes)).await;
+    }
+    let file = file.ok_or_else(invalid_response)?;
+    delete(
+        store,
+        (space, file.as_str()),
+        (version, reason),
+        (mode, yes),
+    )
+    .await
 }
 
 async fn download_named(
@@ -811,6 +858,196 @@ async fn download(
         .ok_or_else(invalid_download)?;
     save(response, to, &filename, replace).await?;
     Ok(Outcome::completion("File downloaded."))
+}
+
+async fn upload_file(
+    store: &Store,
+    (space, task): (Option<&str>, &str),
+    path: &Path,
+    options: FileUploadOptions,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    check_upload_path(path)?;
+    let (space, task) = task_named(store, space, task).await?;
+    space
+        .session
+        .sign_in
+        .ensure_limits(&space.session.store)
+        .await?;
+    let inline_limit = space.session.sign_in.limits().inline_upload;
+    let prepared = prepare_upload(path, inline_limit)?;
+    let spec = TaskUploadSpec::builder()
+        .description(options.description)
+        .role(options.role)
+        .text(options.text)
+        .kind(UploadKind::TaskFile)
+        .build();
+    let (start_key, uploaded) =
+        start_and_upload_task_file((&space, &task), (&prepared, path), spec, mode).await?;
+    start_key.finish(&space.session.store, 0).await?;
+    Ok(upload_output(&task, uploaded))
+}
+
+fn upload_output(task: &str, uploaded: UploadedTaskFile) -> Outcome {
+    let body = uploaded.file;
+    let name = display_field(&body, "name");
+    let version = display_field(&body, "version");
+    let role = display_field(&body, "role");
+    let added_by = body["added_by"]["name"].as_str().map(|_| {
+        let adder = &body["added_by"];
+        format!(
+            " · by {}",
+            person_name(&adder["name"], adder["former"] == true)
+        )
+    });
+    let saved = format!(
+        "{task}/{name} v{version} · {role}{}",
+        added_by.as_deref().unwrap_or_default()
+    );
+    let mut values = vec![Field::SingleLine("Saved", saved)];
+    for item in body["missing"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        values.push(Field::SingleLine("Missing", item.to_owned()));
+    }
+    if let Some(short) = body["short_link"].as_str() {
+        values.push(Field::SingleLine("Link", short.to_owned()));
+    }
+    let removed = if uploaded.start_removed.is_empty() {
+        removed_strings(&body["removed"])
+    } else {
+        uploaded.start_removed
+    };
+    for line in removed {
+        values.push(Field::SingleLine("Removed", line));
+    }
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+async fn link_file(
+    store: &Store,
+    (space, task): (Option<&str>, &str),
+    url: String,
+    options: FileLinkOptions,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    if !options.person.is_empty() && options.audience != Some(LinkAudience::People) {
+        return Err(Failure::local(
+            CLI_USAGE,
+            "--person requires --audience people.",
+        ));
+    }
+    if let Some(copy_path) = &options.copy {
+        check_upload_path(copy_path)?;
+    }
+    let (space, task) = task_named(store, space, task).await?;
+    let mut request = link_request_body(url, &options);
+    if let (Some(copy_path), Some(taken_at)) = (&options.copy, options.taken_at) {
+        space
+            .session
+            .sign_in
+            .ensure_limits(&space.session.store)
+            .await?;
+        let inline_limit = space.session.sign_in.limits().inline_upload;
+        let prepared = prepare_upload(copy_path, inline_limit)?;
+        let spec = TaskUploadSpec::builder().kind(UploadKind::Capture).build();
+        let (copy_key, uploaded) =
+            start_and_upload_task_file((&space, &task), (&prepared, copy_path), spec, mode).await?;
+        let result = match required_text(&uploaded.file, "id") {
+            Ok(copy_id) => {
+                request["capture"] = json!({ "file_id": copy_id, "taken_at": taken_at });
+                send_link(&space, &task, &request).await
+            }
+            Err(error) => Err(error),
+        };
+        copy_key
+            .finish(
+                &space.session.store,
+                result.as_ref().err().map_or(0, Failure::exit_code),
+            )
+            .await?;
+        return result;
+    }
+    send_link(&space, &task, &request).await
+}
+
+async fn send_link(space: &Space, task: &str, request: &Value) -> Result<Outcome> {
+    let serialized = serde_json::to_string(request).map_err(|_| invalid_response())?;
+    let digest = sha256_hex(&serialized);
+    let path = space.path(&["tasks", task, "link"])?;
+    let body = Http::for_session(&space.session)?
+        .authorized_input(
+            &space.session,
+            (Method::POST, &path),
+            Some(request),
+            Some(&digest),
+        )
+        .await?;
+    Ok(link_answer_output(task, body))
+}
+
+fn link_request_body(url: String, options: &FileLinkOptions) -> Value {
+    let mut request = json!({ "address": url });
+    for (field, value) in [
+        ("source", options.source.as_deref()),
+        ("source_kind", options.source_kind.as_deref()),
+        ("title", options.title.as_deref()),
+        ("summary", options.summary.as_deref()),
+        ("version", options.version.as_deref()),
+        ("status", options.status.as_deref()),
+        ("status_at", options.status_at.as_deref()),
+    ] {
+        if let Some(value) = value {
+            request[field] = json!(value);
+        }
+    }
+    if let Some(role) = options.role {
+        request["role"] = json!(role.as_str());
+    }
+    if let Some(audience) = options.audience {
+        request["audience"] = match audience {
+            LinkAudience::People => json!({ "kind": "people", "people": options.person }),
+            other => json!({ "kind": other.as_str() }),
+        };
+    }
+    request
+}
+
+fn link_answer_output(task: &str, body: Value) -> Outcome {
+    let link = &body["link"];
+    let mut values = vec![Field::SingleLine("Key", display_field(&body, "key"))];
+    insert_short_link(&body, &mut values);
+    if let Some(title) = link["title"].as_str() {
+        values.push(Field::SingleLine("Title", title.to_owned()));
+    }
+    if let Some(summary) = body["summary"].as_str() {
+        values.push(Field::SingleLine("Summary", summary.to_owned()));
+    }
+    push_link_metadata(link, &mut values);
+    values.push(Field::SingleLine(
+        "Agent name",
+        display_field(&body, "agent_name"),
+    ));
+    values.push(Field::SingleLine("Task", task.to_owned()));
+    let omitted: Vec<_> = body["omitted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !omitted.is_empty() {
+        values.push(Field::SingleLine("Omitted", omitted.join(", ")));
+    }
+    if let Some(prompt) = body["version_prompt"].as_str() {
+        values.push(Field::SingleLine("Next", prompt.to_owned()));
+    }
+    for line in removed_strings(&body["removed"]) {
+        values.push(Field::SingleLine("Removed", line));
+    }
+    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 async fn list(

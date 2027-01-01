@@ -28,6 +28,7 @@ MULTI_GROUP_COMMANDS = {
 EXTRA_NOTES = {
     ("lorebay", "agent", "sign-ins"): "Conditional requirement: `--sponsor` requires `<AGENT>`.",
     ("lorebay", "audit", "list"): "Conflict: `--csv` cannot be combined with `--json` or `--after`.",
+    ("lorebay", "file", "link"): "Conditional requirements: `--person` requires `--audience people`; `--copy` requires `--taken-at` and `--taken-at` requires `--copy`.",
     ("lorebay", "goal", "change"): "Conflict: `--budget` cannot be combined with `--no-budget`.",
     ("lorebay", "goal", "gate"): "Requirements: requires `--add`, `--edit`, or `--remove`; `--add` requires `--person`.",
     ("lorebay", "goal", "propose"): "Requirements: a new proposal requires `--outcome`, `--due`, and at least one check; changing an existing goal requires `--rationale`; each `--gate` requires `--person`. Conflict: `--budget` cannot be combined with `--no-budget`.",

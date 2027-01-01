@@ -40,7 +40,7 @@ cargo run -p lorebay-cli -- task ask-sponsor T-1 --space acme/team --words 'Is t
 cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps 3/7 --space acme/team # or: task start --title 'Refund letter' --space acme/team, task create --parent T-1 --title 'Check amount', task claim T-2
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
-cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
+cargo run -p lorebay-cli -- file upload T-1 ./deck.pptx --description 'Launch deck' --space acme/team # or: file link T-1 https://example.com/spec, file download F-1 --to ./downloads, file delete F-1 --version 1 --reason 'No longer needed' --yes
 cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
@@ -85,6 +85,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions. `file report F-1` says a link doesn't open for you and `file withdraw-report F-1` takes it back.
+`file upload` stores task files (resuming on rerun); `file link` adds `--copy`.
 Knowledge opens old paths with the current path in `moved_notice`; History shows path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration

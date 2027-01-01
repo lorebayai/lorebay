@@ -4,7 +4,7 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use httpdate::parse_http_date;
-use reqwest::header::{ACCEPT, RETRY_AFTER};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use lorebay_types::Secret;
@@ -14,7 +14,7 @@ use reqwest::{Certificate, Client, ClientBuilder, Method, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
-use url::{Host, Url};
+use url::{Host, Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::agent_shell::AgentShell;
@@ -395,6 +395,26 @@ impl Http {
                 .path(path)
                 .body(body)
                 .write(Some(write))
+                .build(),
+        )
+        .await
+        .map(|(_, body)| body)
+    }
+
+    pub async fn authorized_bytes(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        bytes: &[u8],
+    ) -> Result<Value> {
+        self.execute(
+            session,
+            ApiRequest::builder()
+                .method(method)
+                .path(path)
+                .body(None)
+                .bytes(Some(bytes))
+                .write(None)
                 .build(),
         )
         .await
@@ -842,6 +862,10 @@ impl Http {
         }
         if let Some(body) = request.body {
             outgoing = outgoing.json(body);
+        } else if let Some(bytes) = request.bytes {
+            outgoing = outgoing
+                .header(CONTENT_TYPE, "application/octet-stream")
+                .body(bytes.to_vec());
         }
         if let Some(write) = request.write {
             outgoing = outgoing.header(IDEMPOTENCY_KEY, write.key.to_string());
@@ -937,6 +961,37 @@ pub(crate) fn on_bases(bases: &Bases, address: &str) -> Result<()> {
         return Err(outside_bases());
     }
     Ok(())
+}
+
+/// Verifies `address` sits under `bases.api` and returns its relative API path without `key`.
+pub(crate) fn upload_api_path(bases: &Bases, address: &str) -> Result<String> {
+    on_bases(bases, address)?;
+    let api = Url::parse(&bases.api).map_err(|_| invalid_response())?;
+    let url = Url::parse(address).map_err(|_| invalid_response())?;
+    if !allowed(&api) || url.origin() != api.origin() {
+        return Err(outside_bases());
+    }
+    let base_path = api.path().trim_end_matches('/');
+    let rest_path = if base_path.is_empty() {
+        url.path()
+    } else {
+        url.path()
+            .strip_prefix(base_path)
+            .filter(|rest| rest.starts_with('/'))
+            .ok_or_else(outside_bases)?
+    };
+    let mut serializer = form_urlencoded::Serializer::new(String::new());
+    for (name, value) in url.query_pairs() {
+        if name != "key" {
+            serializer.append_pair(&name, &value);
+        }
+    }
+    let query = serializer.finish();
+    if query.is_empty() {
+        Ok(rest_path.to_owned())
+    } else {
+        Ok(format!("{rest_path}?{query}"))
+    }
 }
 
 pub(crate) fn sign_in_from_tokens(
@@ -1081,6 +1136,8 @@ struct ApiRequest<'a> {
     method: Method,
     path: &'a str,
     body: Option<&'a Value>,
+    #[builder(default = None)]
+    bytes: Option<&'a [u8]>,
     write: Option<&'a WriteKey>,
     #[builder(default = InProgress::Replay)]
     in_progress: InProgress,
