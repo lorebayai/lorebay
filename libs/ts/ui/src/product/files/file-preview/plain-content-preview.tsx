@@ -312,7 +312,9 @@ function SheetGrid({ sheet }: { sheet: Sheet }) {
         <table className={styles.grid}>
           <thead>
             <tr>
-              <th scope="col">{t("ui.files.plainPreview.row")}</th>
+              <th scope="col" className={styles.rowHeading}>
+                {t("ui.files.plainPreview.row")}
+              </th>
               {numbers.map((number) => (
                 <th scope="col" key={number}>
                   {format.number(number)}

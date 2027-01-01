@@ -261,6 +261,10 @@
   white-space: nowrap;
 }
 
+.rowHeading {
+  white-space: nowrap;
+}
+
 .archivePath {
   font: var(--type-mono-sm);
 }
