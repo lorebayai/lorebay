@@ -20,10 +20,9 @@
 }
 
 .amount .value {
-  display: block;
+  display: inline-block;
   font: var(--amount-figure-typography);
   font-variation-settings: var(--type-headline-lg-variation);
-  text-align: match-parent;
 }
 
 .value {
