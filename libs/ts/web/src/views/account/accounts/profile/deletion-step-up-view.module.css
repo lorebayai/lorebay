@@ -114,9 +114,6 @@
   }
 }
 .terminal {
-  display: flex;
-  gap: var(--space-3xs);
-  align-items: baseline;
   justify-self: start;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -127,9 +124,11 @@
 }
 
 .terminal bdi {
-  min-inline-size: 0;
+  display: inline-block;
+  max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: bottom;
   white-space: nowrap;
 }
 
