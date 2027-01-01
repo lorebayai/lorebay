@@ -22,9 +22,10 @@ address is a company or self-hosted server.
 
 2. Enter your **Email** and choose **Create account**, or choose **Continue with
    Google** or **Continue with GitHub**.
-3. If Lorebay emails you a confirmation link, open it and choose **Confirm**.
-4. If asked, enter your **Name** and **Password** or pick a **Username**, then
-   choose **Confirm**.
+3. If you used your email, open the link Lorebay sends you, enter your
+   **Name** and a **Password**, and choose **Confirm**.
+4. If asked to **Choose your username**, enter a **Username** and choose
+   **Confirm**.
 5. Next time you visit, open **lorebay.ai**, choose **Sign in**, and sign in the
    same way.
 
