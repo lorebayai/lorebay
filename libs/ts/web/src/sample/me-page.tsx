@@ -168,6 +168,7 @@ type ProfileScenario =
   | "delete"
   | "delete-small"
   | "delete-large"
+  | "delete-recent-large"
   | "only-owner"
   | "worst-case"
   | "loading"
@@ -202,6 +203,7 @@ const firstPanel: Partial<Record<ProfileScenario, ProfilePanel>> = {
   delete: "delete",
   "delete-small": "delete",
   "delete-large": "delete",
+  "delete-recent-large": "delete",
   "only-owner": "delete",
   "delete-recent": "delete",
   "delete-failed": "delete",
@@ -273,7 +275,9 @@ export function ProfileStory({
   const { navigate, destination, onBack, scope, openRecord, recordPage } =
     useSettingsStoryNavigation(released);
   const freshRequired =
-    initial !== "delete-recent" && initial !== "delete-failed";
+    initial !== "delete-recent" &&
+    initial !== "delete-recent-large" &&
+    initial !== "delete-failed";
   const [scenario, setScenario] = useState(initial);
   const [account, setAccount] = useState(() => {
     if (initial === "worst-case") return worstProfile;
@@ -354,7 +358,7 @@ export function ProfileStory({
           freshRequired,
           initial === "delete-small"
             ? "small"
-            : initial === "delete-large"
+            : initial === "delete-large" || initial === "delete-recent-large"
               ? "large"
               : undefined,
         );

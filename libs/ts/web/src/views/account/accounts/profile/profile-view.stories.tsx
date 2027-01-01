@@ -548,7 +548,7 @@ export const DeletionScope: Story = {
 };
 
 export const DeletionTyped: Story = {
-  ...DeleteYourAccount,
+  ...story("delete-recent-large"),
   name: "Delete your account, email typed",
   play: async ({ userEvent, canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
