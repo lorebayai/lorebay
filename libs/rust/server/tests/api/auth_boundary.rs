@@ -1570,8 +1570,8 @@ async fn assert_deleted_tenant_person_states(
 
 #[tokio::test]
 async fn oauth_refresh_rotation_keeps_lock_order_and_ends_on_late_replay() {
-    with_postgres_mounted(async |fixture, mounted, observer| {
-        let (auth, source_parts) = (&mounted.auth, &mounted.parts);
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
         let session = sign_in_session(auth).await?;
@@ -1583,7 +1583,7 @@ async fn oauth_refresh_rotation_keeps_lock_order_and_ends_on_late_replay() {
             StatusCode::OK,
         )
         .await?;
-        let missing = credential_refusal(fixture, (auth, source_parts), &tokens, &client).await?;
+        let missing = missing_org_auth(auth)?;
         let refresh = json!({"grant_type":"refresh_token", "client_id":client, "refresh_token":tokens["refresh_token"]});
 
         set_tenant_deleted(&observer, &org, deleted_at).await?;
@@ -1612,13 +1612,13 @@ async fn oauth_refresh_rotation_keeps_lock_order_and_ends_on_late_replay() {
 }
 
 #[tokio::test]
-async fn cli_refresh_rotation_keeps_lock_order_timeout_and_idle_refusals() {
-    with_postgres_mounted(async |fixture, mounted, observer| {
-        let (auth, source_parts) = (&mounted.auth, &mounted.parts);
+async fn cli_refresh_rotation_keeps_lock_order_timeout_and_grace() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
         let cli_tokens = cli_credentials(auth, "alice").await?;
-        let cli_missing = credential_refusal(fixture, (auth, source_parts), &cli_tokens, "lorebay-cli").await?;
+        let cli_missing = missing_org_auth(auth)?;
         let cli_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_tokens["refresh_token"]});
 
         let timed = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh.clone(), None), StatusCode::SERVICE_UNAVAILABLE).await?;
@@ -1634,120 +1634,111 @@ async fn cli_refresh_rotation_keeps_lock_order_timeout_and_idle_refusals() {
         age_rotated_at(auth, cli_refresh["refresh_token"].as_str().unwrap()).await?;
         let cli_replay = credential_step(auth, &observer, (Method::POST, "/oauth/token", cli_refresh, None), StatusCode::BAD_REQUEST).await?;
         assert_eq!(cli_replay["error"], "invalid_grant");
-        assert_cli_ended_after_reuse(auth, &cli_missing, &observer, &org, &cli_rotated).await?;
-        assert_idle_cli_removed_and_erased(auth, &observer, &org).await
+        Ok(())
     })
     .await;
 }
 
-async fn assert_cli_ended_after_reuse(
-    auth: &AuthState,
-    cli_missing: &AuthState,
-    observer: &DatabaseConnection,
-    org: &str,
-    cli_rotated: &Value,
-) -> Result<()> {
-    let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-    let bearer = Some(credential_bearer(cli_rotated));
-    let ended_resp = credential_request(auth, (Method::GET, PEOPLE, json!({}), bearer)).await?;
-    assert_eq!(ended_resp.headers()["www-authenticate"], "Bearer");
-    let ended_cli = credential_body(ended_resp, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(ended_cli["code"], "cli_sign_in.ended");
-    assert_eq!(ended_cli["exit_code"], 3);
-    let ended_detail = ended_cli["detail"].as_str().unwrap();
-    assert!(ended_detail.contains("ended because its refresh token was reused"));
+#[tokio::test]
+async fn cli_ended_after_refresh_reuse_refuses_access_and_refresh() {
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let org = auth.org_tenant.get().context("missing org")?.to_owned();
+        let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+        let cli_tokens = cli_credentials(auth, "alice").await?;
+        let cli_missing = missing_org_auth(auth)?;
+        let cli_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_tokens["refresh_token"]});
+        let cli_rotated = credential_body(credential_request(auth, (Method::POST, "/oauth/token", cli_refresh.clone(), None)).await?, StatusCode::OK).await?;
+        age_rotated_at(auth, cli_refresh["refresh_token"].as_str().unwrap()).await?;
+        let cli_replay = credential_body(credential_request(auth, (Method::POST, "/oauth/token", cli_refresh, None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(cli_replay["error"], "invalid_grant");
 
-    set_tenant_deleted(observer, org, deleted_at).await?;
-    let missing_resp =
-        credential_request(cli_missing, (Method::GET, PEOPLE, json!({}), bearer)).await?;
-    let ended_on_missing = credential_body(missing_resp, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(ended_on_missing["code"], "cli_sign_in.ended");
-    let refresh = &cli_rotated["refresh_token"];
-    let rotated_refresh = json!({"grant_type": "refresh_token", "client_id": "lorebay-cli", "refresh_token": refresh});
-    credential_grant_refusal(
-        cli_missing,
-        rotated_refresh,
-        StatusCode::BAD_REQUEST,
-        "invalid_grant",
-    )
-    .await?;
-    let direct_req = (
-        Method::POST,
-        "/me/sessions/refresh",
-        json!({"refresh_token": refresh}),
-        None,
-    );
-    let direct_refresh_resp = credential_request(cli_missing, direct_req).await?;
-    assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
-    let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(direct_refresh["code"], "auth.unauthorized");
-    assert_eq!(direct_refresh["exit_code"], 3);
-    set_tenant_deleted(observer, org, None).await
+        let bearer = Some(credential_bearer(&cli_rotated));
+        let ended_resp = credential_request(auth, (Method::GET, PEOPLE, json!({}), bearer)).await?;
+        assert_eq!(ended_resp.headers()["www-authenticate"], "Bearer");
+        let ended_cli = credential_body(ended_resp, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(ended_cli["code"], "cli_sign_in.ended");
+        assert_eq!(ended_cli["exit_code"], 3);
+        assert!(ended_cli["detail"].as_str().unwrap().contains("ended because its refresh token was reused"));
+
+        set_tenant_deleted(&observer, &org, deleted_at).await?;
+        let missing_resp = credential_request(&cli_missing, (Method::GET, PEOPLE, json!({}), bearer)).await?;
+        assert_eq!(credential_body(missing_resp, StatusCode::UNAUTHORIZED).await?["code"], "cli_sign_in.ended");
+        let rotated_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":&cli_rotated["refresh_token"]});
+        credential_grant_refusal(&cli_missing, rotated_refresh, StatusCode::BAD_REQUEST, "invalid_grant").await?;
+        let direct_req = (Method::POST, "/me/sessions/refresh", json!({"refresh_token":&cli_rotated["refresh_token"]}), None);
+        let direct_refresh_resp = credential_request(&cli_missing, direct_req).await?;
+        assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
+        let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(direct_refresh["code"], "auth.unauthorized");
+        assert_eq!(direct_refresh["exit_code"], 3);
+        set_tenant_deleted(&observer, &org, None).await
+    })
+    .await;
 }
 
-async fn assert_idle_cli_removed_and_erased(
-    auth: &AuthState,
-    observer: &DatabaseConnection,
-    org: &str,
-) -> Result<()> {
+#[tokio::test]
+async fn idle_cli_sign_in_refuses_after_person_removal_and_erasure() {
     use crate::sign_in_cleanup::timestamp_from;
-    let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-    let person = people_in_tenant(auth.database.connection(), org)
-        .await?
-        .remove(0);
-    let idle_cli = cli_credentials(auth, "alice").await?;
-    let idle_hash = lorebay_types::sha256_hex(idle_cli["refresh_token"].as_str().unwrap());
-    let idle_at = timestamp_from(auth.clock.now() - Duration::from_secs(90 * 86_400))?;
-    observer
-        .execute(
-            Query::update()
-                .table(Alias::new("person_sign_in"))
-                .value(Alias::new("last_used_at"), idle_at)
-                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone())),
-        )
-        .await?;
-    auth.library
-        .run_write(async |write| lorebay_core::remove_person(write, org, &person.id).await)
-        .await?;
-    set_tenant_deleted(observer, org, deleted_at).await?;
-    let idle_removed = credential_request(
-        auth,
-        (
-            Method::GET,
-            PEOPLE,
-            json!({}),
-            Some(credential_bearer(&idle_cli)),
-        ),
-    )
-    .await?;
-    assert_eq!(idle_removed.headers()["www-authenticate"], "Bearer");
-    assert_eq!(
-        credential_body(idle_removed, StatusCode::UNAUTHORIZED).await?["code"],
-        "auth.unauthorized"
-    );
-    observer
-        .execute(
-            Query::delete()
-                .from_table(Alias::new("person_sign_in"))
-                .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash)),
-        )
-        .await?;
-    let idle_erased = credential_request(
-        auth,
-        (
-            Method::GET,
-            PEOPLE,
-            json!({}),
-            Some(credential_bearer(&idle_cli)),
-        ),
-    )
-    .await?;
-    assert_eq!(idle_erased.headers()["www-authenticate"], "Bearer");
-    assert_eq!(
-        credential_body(idle_erased, StatusCode::UNAUTHORIZED).await?["code"],
-        "auth.unauthorized"
-    );
-    Ok(())
+    with_postgres_mounted(async |_, mounted, observer| {
+        let auth = &mounted.auth;
+        let org = auth.org_tenant.get().context("missing org")?.to_owned();
+        let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
+        let person = people_in_tenant(auth.database.connection(), &org)
+            .await?
+            .remove(0);
+        let idle_cli = cli_credentials(auth, "alice").await?;
+        let idle_hash = lorebay_types::sha256_hex(idle_cli["refresh_token"].as_str().unwrap());
+        let idle_at = timestamp_from(auth.clock.now() - Duration::from_secs(90 * 86_400))?;
+        observer
+            .execute(
+                Query::update()
+                    .table(Alias::new("person_sign_in"))
+                    .value(Alias::new("last_used_at"), idle_at)
+                    .and_where(Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone())),
+            )
+            .await?;
+        auth.library
+            .run_write(async |write| lorebay_core::remove_person(write, &org, &person.id).await)
+            .await?;
+        set_tenant_deleted(&observer, &org, deleted_at).await?;
+        for erase in [false, true] {
+            if erase {
+                observer
+                    .execute(
+                        Query::delete()
+                            .from_table(Alias::new("person_sign_in"))
+                            .and_where(
+                                Expr::col(Alias::new("refresh_token_hash")).eq(idle_hash.clone()),
+                            ),
+                    )
+                    .await?;
+            }
+            let resp = credential_request(
+                auth,
+                (
+                    Method::GET,
+                    PEOPLE,
+                    json!({}),
+                    Some(credential_bearer(&idle_cli)),
+                ),
+            )
+            .await?;
+            assert_eq!(resp.headers()["www-authenticate"], "Bearer");
+            let body = credential_body(resp, StatusCode::UNAUTHORIZED).await?;
+            assert_eq!(body["code"], "auth.unauthorized");
+            assert_eq!(body["exit_code"], 3);
+        }
+        Ok(())
+    })
+    .await;
+}
+
+fn missing_org_auth(auth: &AuthState) -> Result<AuthState> {
+    let mut target = auth.clone();
+    target.org_tenant = OrgTenant::default();
+    target.org_tenant.set(Uuid::now_v7().to_string())?;
+    Ok(target)
 }
 
 pub(super) async fn credential_grant_refusal(
@@ -1851,9 +1842,7 @@ async fn credential_refusal(
     tokens: &Value,
     client: &str,
 ) -> Result<AuthState> {
-    let mut target = auth.clone();
-    target.org_tenant = OrgTenant::default();
-    target.org_tenant.set(Uuid::now_v7().to_string())?;
+    let target = missing_org_auth(auth)?;
     let bearer = credential_bearer(tokens);
     let parts = caller_parts(fixture, (auth, source_parts), target.org_tenant.clone()).await?;
     let mut headers = HeaderMap::new();
