@@ -279,6 +279,13 @@ impl Server {
         self.task.wait_for_worker_event(message).await
     }
 
+    pub async fn wait_for_worker_event_matching(
+        &mut self,
+        matches: impl Fn(&WorkerEvent) -> bool,
+    ) -> WorkerEvent {
+        self.task.wait_for_worker_event_matching(matches).await
+    }
+
     pub fn worker_events_so_far(&mut self) -> Vec<WorkerEvent> {
         let mut events: Vec<_> = self.task.buffered.drain(..).collect();
         while let Ok(event) = self.task.logs.try_recv() {
@@ -674,14 +681,19 @@ impl ServerTask {
     }
 
     async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
-        timeout(
-            TEST_TIMEOUT,
-            self.take_worker_event(|event| {
-                event.get("message").is_some_and(|value| value == message)
-            }),
-        )
+        self.wait_for_worker_event_matching(|event| {
+            event.get("message").is_some_and(|value| value == message)
+        })
         .await
-        .expect("expected worker event before the deadline")
+    }
+
+    async fn wait_for_worker_event_matching(
+        &mut self,
+        matches: impl Fn(&WorkerEvent) -> bool,
+    ) -> WorkerEvent {
+        timeout(TEST_TIMEOUT, self.take_worker_event(matches))
+            .await
+            .expect("expected worker event before the deadline")
     }
 
     fn assert_running(&mut self) {
@@ -856,7 +868,9 @@ async fn read_addresses(
 ) -> Result<[SocketAddr; 3]> {
     let mut startup_logs = Vec::new();
     while let Some(line) = lines.next_line().await? {
-        if !record_worker_event(&line, events) {
+        let is_error =
+            serde_json::from_str::<Value>(&line).is_ok_and(|entry| entry["level"] == "ERROR");
+        if !record_worker_event(&line, events) || is_error {
             startup_logs.push(line.clone());
         }
         if let Ok(entry) = serde_json::from_str::<Value>(&line)

@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::ListenerKind;
 use crate::contract::problem_code;
+use crate::error_slot::scope_server_error;
 
 /// Header name carrying the request correlation ID.
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -138,6 +139,7 @@ struct RequestLog {
     slow_after: Option<Duration>,
     listener: &'static str,
     error_code: Option<&'static str>,
+    error: Option<String>,
 }
 
 impl RequestLog {
@@ -156,6 +158,13 @@ impl RequestLog {
     }
 
     fn emit(self) {
+        let slow = self
+            .slow_after
+            .is_some_and(|threshold| self.duration > threshold);
+        let is_error = self.status.is_server_error()
+            && self.status != StatusCode::SERVICE_UNAVAILABLE
+            && self.status != StatusCode::NOT_IMPLEMENTED;
+        let request_error = is_error.then_some(self.error.as_deref()).flatten();
         macro_rules! finished {
             ($level:expr) => {{
                 event!(
@@ -169,20 +178,26 @@ impl RequestLog {
                     duration_ms = self.duration.as_secs_f64() * 1000.0,
                     listener = self.listener,
                     error_code = self.error_code,
+                    error = request_error,
                     "request finished"
                 );
             }};
         }
-        let slow = self
-            .slow_after
-            .is_some_and(|threshold| self.duration > threshold);
         match self.status {
             StatusCode::SERVICE_UNAVAILABLE => finished!(Level::WARN),
-            status if status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED => {
-                finished!(Level::ERROR)
-            }
+            _ if is_error => finished!(Level::ERROR),
             _ if slow => finished!(Level::WARN),
             _ => finished!(Level::INFO),
+        }
+        if !is_error && let Some(error) = self.error.as_deref() {
+            event!(
+                Level::ERROR,
+                http_request_id = %self.http_request_id,
+                trace_id = self.trace_ids.as_ref().map(|ids| ids.0.as_str()),
+                span_id = self.trace_ids.as_ref().map(|ids| ids.1.as_str()),
+                error,
+                "server error"
+            );
         }
     }
 }
@@ -211,7 +226,8 @@ async fn observe(State(state): State<ObserveState>, mut request: Request, next: 
             KeyValue::new("listener", state.kind.label()),
         ],
     );
-    let mut response = next.run(request).instrument(span.clone()).await;
+    let (mut response, error) =
+        scope_server_error(next.run(request).instrument(span.clone())).await;
     let elapsed = started.elapsed();
     drop(active);
     let route = response
@@ -239,6 +255,7 @@ async fn observe(State(state): State<ObserveState>, mut request: Request, next: 
         slow_after,
         listener: state.kind.label(),
         error_code,
+        error,
     }
     .finish(&state.duration, &request_method, state.kind);
     response

@@ -55,22 +55,23 @@ Process lifecycle and panic logs:
   `database` (`sqlite` or `postgres`), `blob_store` (`local` or `s3`),
   `live_bus`, `leases`, `otlp` and `renderer` (adapter kinds and booleans only,
   never URLs or keys).
-- Shutdown emits a `stopped` line with `drain_ms` (measured from shutdown
-  start) and `deadline_reached` (`true` if connections or jobs hit the shutdown
-  deadline).
+- Shutdown emits a `stopped` line with `drain_ms` (whole milliseconds from
+  shutdown start) and `deadline_reached` (`true` if connections or jobs hit the
+  shutdown deadline).
 - Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
   only, never the panic payload.
 
 HTTP requests, except `/healthz` and `/readyz`, emit a `request finished`
 summary with `http_request_id`, `method`, `http.route`, `status`, `duration_ms`,
-`listener`, `error_code` for problem responses, and `trace_id`/`span_id` when
-the request span has a sampled OpenTelemetry context. `request finished` logs
-at `WARN` on `503` or when `duration_ms` exceeds half the request's deadline,
-`ERROR` on other `5xx` statuses except `501`, and `INFO` otherwise; problem
-refusals log at `DEBUG` (`request refused`), and `WebProxy` upstream failures
-log at `ERROR` with `http_request_id`. MCP tool failures and slow calls
-exceeding half the request's deadline log `WARN` with `http_request_id`, `tool`,
-`duration_ms`, and `outcome` (never tool arguments).
+`listener`, `error_code` for problem responses, `error` (the failed operation
+and its cause) on `ERROR` lines, and `trace_id`/`span_id` when the request span
+has a sampled OpenTelemetry context. `request finished` logs at `WARN` on `503`
+or when `duration_ms` exceeds half the request's deadline, `ERROR` on other
+`5xx` statuses except `501` (with no separate `ERROR` line for that request),
+and `INFO` otherwise; problem refusals log at `DEBUG` (`request refused`). MCP
+tool failures and slow calls exceeding half the request's deadline log `WARN`
+with `http_request_id`, `tool`, `duration_ms`, and `outcome` (never tool
+arguments).
 
 Request correlation uses `X-Request-Id`:
 
@@ -212,7 +213,7 @@ inside the Compose container from the extracted bundle directory):
 | Preview grants return `500`, preview images return `403` | `previews.grant_key` is unset while `previews` is on. | Set `previews.grant_key` to 64 lowercase hex characters and restart. |
 | Office uploads fail with `file.scan_unfinished` or `file.store_ended` | Renderer sidecar unreachable/down, or `files.advanced.unfinished_upload` shorter than the retry window. | Check `previews.renderer_url`, `previews.render_source_url`, `render_listen_address`, and renderer logs. |
 | `503 render.busy` or `503 render.unavailable` | All renderer slots busy, or sandbox container failed to start. | Check `sandbox.max_concurrent`, `sandbox.docker_host`, `sandbox.image`, and `sandbox.runtime`. |
-| Agent ask for approval is refused | `web_process_url` unset, `release.web` disabled, or required page surface missing (`inbox` for org-level approvals such as `change_person`; `inbox` or `space_pages` for space-scoped approvals). | Set `web_process_url`, enable `release.web`, and enable `inbox` (or `space_pages` for space-scoped approvals only). An unreachable web upstream instead logs `web process request failed` on page requests. |
+| Agent ask for approval is refused | `web_process_url` unset, `release.web` disabled, or required page surface missing (`inbox` for org-level approvals such as `change_person`; `inbox` or `space_pages` for space-scoped approvals). | Set `web_process_url`, enable `release.web`, and enable `inbox` (or `space_pages` for space-scoped approvals only). An unreachable web upstream instead logs a `request finished` `ERROR` line whose `error` starts with `web process request:` on page requests. |
 | Password recovery or sign-up confirmation fails | Either using `users_file` (offers no recovery or confirmation flows), or database accounts lack Security email. | Check account mode first; on database accounts, configure `notifier.security_from` and delivery credentials. |
 | Occasional failed proxied requests to web process | `capacity.advanced.proxy.idle` set above `5s` (Node may close the idle socket). | Keep `capacity.advanced.proxy.idle` at `4s` (default) or at most `5s`. |
 | All Docker clients share one rate limit | Userland proxy, address-specific publishes, or IPv6 without Docker IPv6 hides real client IPs. | Check nginx access logs for client addresses and fix Docker networking. |
