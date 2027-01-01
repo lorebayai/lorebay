@@ -196,13 +196,17 @@ function LinkedRequestEnd({
 }) {
   const [draft] = useKeptDraft(id, "answer", "");
   const [decline] = useKeptDraft(id, "decline", emptyReason);
+  const words = draft.trim() ? draft : decline.text;
   return (
-    <RequestEnd closed phone={phone} pageHeading title={title} action={action}>
-      <UnsentWords
-        words={draft.trim() ? draft : decline.text}
-        phone={phone}
-        scrollable
-      />
+    <RequestEnd
+      closed
+      phone={phone}
+      pageHeading
+      title={title}
+      action={action}
+      keepActionVisible={Boolean(words.trim())}
+    >
+      <UnsentWords words={words} phone={phone} scrollable />
     </RequestEnd>
   );
 }
@@ -973,8 +977,10 @@ function InboxContent(projection: InboxViewProps) {
   const activity = tab === "all" ? activeAll : picked;
   const currentId = activity?.id ?? current?.id;
   const selectedOutcome = currentId ? outcomes[currentId] : undefined;
+  const phonePane =
+    phone && open && !vanished && !showEffects && !closingEffects;
   const centeredEnd =
-    !phone &&
+    (!phone || phonePane) &&
     Boolean(
       current &&
       (view.closed?.id === current.id ||
@@ -987,8 +993,6 @@ function InboxContent(projection: InboxViewProps) {
     );
   const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
   const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
-  const phonePane =
-    phone && open && !vanished && !showEffects && !closingEffects;
   const loading = view.status === "loading";
   const listError = view.status === "list-error";
   const offlineUnloaded = view.offline && (loading || listError);
@@ -1827,7 +1831,10 @@ function InboxContent(projection: InboxViewProps) {
       </div>
     );
   const nestedDialog =
-    phonePane && currentId && view.recordDialog?.id === currentId
+    phonePane &&
+    !centeredEnd &&
+    currentId &&
+    view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
   const closedPane =
@@ -2081,8 +2088,11 @@ function InboxContent(projection: InboxViewProps) {
         data-page-column="record"
         data-empty={emptyPage || undefined}
         data-only-resolved={onlyResolvedPage || undefined}
+        data-centered-end={centeredEnd || undefined}
       >
-        {phone && showControls && <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>}
+        {phone && showControls && !centeredEnd && (
+          <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>
+        )}
         {phone && <VisuallyHidden>{title}</VisuallyHidden>}
         {view.offline ? (
           <OfflineNotice
@@ -2181,7 +2191,9 @@ function InboxContent(projection: InboxViewProps) {
             >
               {t("web.catchUp.inbox.title")}
             </Button>
-            {content}
+            <div ref={phone ? detail : undefined} className={css.endRecord}>
+              {content}
+            </div>
           </div>
         )}
         <InboxTabs
@@ -2473,7 +2485,7 @@ function InboxContent(projection: InboxViewProps) {
         </InboxTabs>
       </div>
       {/* Keep the record’s modal mounted while the list refreshes. */}
-      {phone && pane}
+      {phone && !centeredEnd && pane}
       {!nestedDialog && view.recordDialog?.content}
       <ConfirmDialogPresence
         presentation={effectsPresentation}

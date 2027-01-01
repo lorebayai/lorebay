@@ -313,12 +313,24 @@
   block-size: var(--space-target-touch);
 }
 
+.page {
+  --inbox-list-width: 340px;
+  --inbox-pane-gap: 28px;
+  --inbox-pane-width: 820px;
+}
+
+.page:not([data-phone]):has(.split > [data-waiting-list]) {
+  --page-column: calc(
+    var(--inbox-list-width) + var(--inbox-pane-gap) + var(--inbox-pane-width)
+  );
+}
+
 .split {
   --pane-offset: var(--space-md);
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: var(--inbox-list-width) minmax(0, 1fr);
   align-items: start;
-  gap: 28px;
+  gap: var(--inbox-pane-gap);
   min-width: 0;
 }
 
@@ -340,7 +352,7 @@
   );
 
   max-block-size: var(--pane-height);
-  max-inline-size: 820px;
+  max-inline-size: var(--inbox-pane-width);
   margin-inline: auto;
   inline-size: 100%;
 }
@@ -541,12 +553,7 @@
   flex-direction: column;
 }
 
-.page:not([data-phone]) .queueScroll[data-waiting-list] {
-  min-block-size: max(0px, 100dvh - var(--pane-start, 6rem) - var(--space-lg));
-}
-
 .resolved {
-  margin-block-start: auto;
   padding-block-start: var(--space-md);
 }
 
@@ -811,6 +818,7 @@
 
 .page[data-phone] .closedAddress button {
   inline-size: 100%;
+  min-block-size: var(--request-pane-action-phone-height);
 }
 
 .centeredEnd {
@@ -820,6 +828,20 @@
   min-block-size: calc(100dvh - 5rem);
 }
 
-.centeredEnd > section {
+.endRecord {
+  display: grid;
   inline-size: 100%;
+  min-block-size: 0;
+}
+
+.page[data-phone][data-centered-end] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 100%;
+  padding-block-end: 0;
+}
+
+.page[data-phone] .centeredEnd {
+  flex: 1;
+  min-block-size: 0;
 }

@@ -141,7 +141,7 @@
     "dismissQuestion": "Dismiss",
     "seeDetails": "See details",
     "asks": "{name} asks",
-    "asksInSpace": "{name} asks · {space}",
+    "asksInSpace": "{name} asks · <place>{space}</place>",
     "asked": "{name} asked",
     "asksApproval": "{name} asks for your approval",
     "askedApproval": "{name} asked for your approval",

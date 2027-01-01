@@ -327,6 +327,7 @@ export const ResolvedPage: Story = {
     provenance: focusedHarbor.provenance,
     initialOutcome: focusedResolvedOutcome,
     initialReceipt: focusedResolvedReceipt,
+    advance: { label: "Back to Inbox", run: () => undefined },
     allowedVerbs: [],
   },
 };
@@ -437,6 +438,8 @@ export const WithdrawnPage: Story = {
     space: focusedCrewSpace,
     provenance: focusedHarbor.provenance,
     notice: focusedWithdrawnNotice,
+    closedQuestion: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+    advance: { label: "Back to Inbox", run: () => undefined },
     allowedVerbs: [],
   },
 };

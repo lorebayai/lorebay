@@ -961,13 +961,14 @@ here.
   "Undo"; approvals never have Undo.
 - **Request row.** One line in the list (tile, title ending in `…`, wait time
   at the end once over a day). Desktop Inbox exception: the 340px list beside
-  the open card uses two-line titles and shows who asked. Phone Inbox titles wrap
-  to two lines, too.
+  the open card uses wrapping titles and shows who asked. Phone Inbox titles wrap,
+  including at enlarged text sizes.
 - **Inbox.** Title, tabs and Display in one line; 340px list beside the open
   card. "New for you" stays open with linked task names. "Holding up work" and
-  "Other requests" use two-line titles and no dividers. The first blocking request
-  on a phone is a raised card with a serif title. "You can also decide", "Resolved"
-  and "Recorded by agents" are quiet end folds with leading chevrons.
+  "Other requests" use titles that wrap without clipping and no dividers. The
+  first blocking request on a phone is a raised card with a serif title.
+  "You can also decide", "Resolved" and "Recorded by agents" are quiet end folds
+  with leading chevrons.
 - **Own-agent Approvals.** Show the agent's wanted act, full recipient set,
   destination, role and cost line inside the one 560px waiting card, with
   "Decline" and "Approve" at the foot (stacked on a phone, Approve on top).

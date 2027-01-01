@@ -320,7 +320,6 @@
   }
 }
 
-.phonePaneBody .paneBody:has(> [data-question-center]),
 .phonePaneBody
   .paneCard:not([data-plain-approval])
   .paneBody:has(> [data-card-center]),

@@ -189,12 +189,6 @@
   min-inline-size: 0;
 }
 
-.questionCenter[data-phone] {
-  min-block-size: 100%;
-  align-content: center;
-  padding-block: var(--space-lg);
-}
-
 .cardHead {
   position: static;
   display: grid;
@@ -230,6 +224,12 @@
 .askerTile {
   inline-size: var(--space-target-touch);
   block-size: var(--space-target-touch);
+}
+
+.plainApproval :is(.askerMark, .askerTile),
+.questionCenter :is(.askerMark, .askerTile) {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
 }
 
 .askerToolBadge {

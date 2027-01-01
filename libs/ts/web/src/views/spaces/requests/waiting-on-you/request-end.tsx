@@ -10,6 +10,7 @@ export function RequestEnd({
   closed,
   pageHeading,
   action,
+  keepActionVisible,
   hint,
   children,
 }: {
@@ -18,6 +19,7 @@ export function RequestEnd({
   closed?: boolean;
   pageHeading?: boolean;
   action?: ReactNode;
+  keepActionVisible?: boolean;
   hint?: ReactNode;
   children?: ReactNode;
 }) {
@@ -26,7 +28,7 @@ export function RequestEnd({
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
   }, [closed]);
-  const atFoot = phone || !closed;
+  const atFoot = !closed || (phone && keepActionVisible);
   return (
     <RequestPane
       className={css.endPane}

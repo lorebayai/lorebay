@@ -27,7 +27,7 @@ export function RequestCardHead({
 }: {
   actor: KindActor;
   shortAsker: string;
-  asksLine: string;
+  asksLine: ReactNode;
   askerSubline?: string;
   question: string;
   wrapValues: boolean;

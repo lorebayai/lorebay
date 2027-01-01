@@ -433,8 +433,7 @@
 
 .indexEntry[data-inbox-row] :is(.indexWords, .shortenedWords) {
   display: block;
-  max-block-size: 2lh;
-  text-overflow: clip;
+  overflow: visible;
   overflow-wrap: anywhere;
 }
 

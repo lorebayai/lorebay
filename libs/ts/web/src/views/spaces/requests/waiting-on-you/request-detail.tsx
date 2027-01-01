@@ -665,6 +665,7 @@ export function RequestDetail({
         phone={phone}
         closed={Boolean(endReason)}
         action={nextButton}
+        keepActionVisible={Boolean(unsentText)}
         hint={nextHint}
       >
         {!noAccess && (
@@ -1106,6 +1107,7 @@ export function RequestDetail({
     actions
   );
   const inlineDesktopQuestionActions = isQuestionCard && !phone;
+  const detailsInBody = plainApproval || isQuestionCard;
   const phoneDetailsTrigger = phone &&
     isCard &&
     !(isQuestionCard && isTrueAnswer) && (
@@ -1115,6 +1117,7 @@ export function RequestDetail({
           variant="ghost"
           size="sm"
           className={css.detailsPhoneButton}
+          trailingIcon={ChevronDown}
           onClick={() => {
             setPhoneDetailsOpen(true);
           }}
@@ -1164,7 +1167,7 @@ export function RequestDetail({
       blocked ||
       (!isQuestionCard && !plainApproval && detailsDisclosure) ||
       shownActions ||
-      (!plainApproval && phoneDetailsTrigger) ||
+      (!detailsInBody && phoneDetailsTrigger) ||
       declineRemaining ||
       details ||
       afterActions) ? (
@@ -1185,7 +1188,7 @@ export function RequestDetail({
           </CapabilityLine>
         )}
         {!isQuestionCard && !plainApproval && detailsDisclosure}
-        {!plainApproval && phoneDetailsTrigger}
+        {!detailsInBody && phoneDetailsTrigger}
         {keptDecline && resolved}
         {details && <div className={css.hostDetails}>{details}</div>}
         {shownActions}
@@ -1234,15 +1237,13 @@ export function RequestDetail({
         : space.label
       : undefined;
   const asksLine = plainApproval
-    ? t(
-        space
-          ? "web.requests.requestDetail.asksInSpace"
-          : "web.requests.requestDetail.asks",
-        {
+    ? space
+      ? t.rich("web.requests.requestDetail.asksInSpace", {
           name: isolatedApprovalAsker,
-          space: space ? `⁨${space.label}⁩` : "",
-        },
-      )
+          space: space.label,
+          place: (chunks) => <bdi className={css.askerSpace}>{chunks}</bdi>,
+        })
+      : t("web.requests.requestDetail.asks", { name: isolatedApprovalAsker })
     : request.goalAction === "confirm"
       ? t(
           outcome || closed
@@ -1306,7 +1307,6 @@ export function RequestDetail({
         <div
           ref={cardHeadRef}
           className={isQuestionCard ? css.questionCenter : css.cardHead}
-          data-question-center={isQuestionCard ? "" : undefined}
           data-card-center={hasPinnedQuestion ? "" : undefined}
           data-phone={phone || undefined}
         >
@@ -1329,7 +1329,7 @@ export function RequestDetail({
           )}
           {request.movedReason && <Notice>{request.movedReason}</Notice>}
           {showOfferNote && why}
-          {isQuestionCard && detailsDisclosure}
+          {isQuestionCard && (phoneDetailsTrigger || detailsDisclosure)}
           {inlineDesktopQuestionActions && (
             <div className={css.inlineQuestionActions}>
               {error && (
