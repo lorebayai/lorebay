@@ -18,13 +18,15 @@ line.
    when?, More settings, and Create goal](../../images/use/goals-new-goal.png)
 
 3. Under **What should be true?**, describe the outcome. A **Short name** fills
-   in below it; choose the edit button beside it if you want a different title.
+   in below it; choose **Edit short name** beside it if you want a different
+   title.
 4. Under **How will we know?**, write a check that proves the goal is met
    (choose **Add another check** to add more).
 5. Choose **Until when?** to pick a due date, or choose **Repeats** at the
    bottom of the date picker for a standing goal.
-6. Open **More settings** only if you want optional fields such as **Proof to
-   look for**, constraints, updates, or a budget, then choose **Create goal**.
+6. If you want, open **More settings** for **Proof to look for**, constraints,
+   updates, or a budget.
+7. Choose **Create goal**.
 
 ## What you see now
 
