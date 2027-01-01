@@ -14,7 +14,7 @@
     "button": "Archive…",
     "confirmTitle": "Archive {space}?",
     "confirmLabel": "Archive the space",
-    "cancelLabel": "Keep the space",
+    "cancelLabel": "Cancel",
     "confirmLoadingLabel": "Archiving…",
     "archivedReceipt": "{space} was archived."
   },
@@ -335,7 +335,7 @@
     "deleteTitle": "Delete {name} for good?",
     "deleteDescription": "This happens now. There is no trash or restore window.",
     "deleteConfirm": "Delete for good",
-    "deleteCancel": "Keep the space",
+    "deleteCancel": "Cancel",
     "deleteNameLabel": "Space name",
     "deleteInstruction": "Type {name} exactly to confirm.",
     "deleting": "Deleting…",

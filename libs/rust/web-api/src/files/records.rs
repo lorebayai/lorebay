@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileRead, AttachmentCheck, AttachmentEntry, AttachmentGoal, FileAdder, FileAt,
-    FileDetailBody, FileGroup, FileGroupHeading, FileTaskIdentity, FileVersion, FileVersionAuthor,
-    KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile, SpaceFileFilters,
-    SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, get_file_storage, list_space_file_tasks,
-    list_space_files, list_space_files_ranked, read_space_file,
+    AgentFileRead, AttachmentCheck, AttachmentEntry, AttachmentGoal, EvidenceFor, FileAdder,
+    FileAt, FileDetailBody, FileGroup, FileGroupHeading, FileTaskIdentity, FileVersion,
+    FileVersionAuthor, KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile,
+    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, get_file_storage,
+    list_space_file_tasks, list_space_files, list_space_files_ranked, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_messages::message;
@@ -263,6 +263,8 @@ pub(crate) struct LiveFileDetailResponse {
     hidden_runs: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text_cut: Option<String>,
+    #[builder(default = Vec::new())]
+    evidence_for: Vec<EvidenceFor>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -433,6 +435,7 @@ impl TryFrom<AgentFileRead> for FileDetailResponse {
                     .collect::<Result<_, _>>()?,
                 hidden_runs: read.hidden_runs,
                 text_cut: read.text_cut,
+                evidence_for: detail.evidence_for,
             }))),
         }
     }

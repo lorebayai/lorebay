@@ -60,6 +60,10 @@ Process lifecycle and panic logs:
 - Shutdown emits a `stopped` line with `drain_ms` (whole milliseconds from
   shutdown start) and `deadline_reached` (`true` if connections or jobs hit the
   shutdown deadline).
+- Refused credentials or rate limits (`429` responses and device-flow
+  `slow_down`) in sign-in, OAuth token, device-code, and step-up flows emit a
+  `WARN` `auth refused` line with `http_request_id` (when present), `flow`, and
+  `outcome` (never logins, passwords, tokens, codes, or email addresses).
 - Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
   only, never the panic payload.
 
@@ -119,6 +123,8 @@ and metrics. The renderer sidecar exports the same way with
 | `http.server.active_requests` | UpDownCounter (`{request}`) | `lorebay-http`, `http.request.method`, `listener` | Requests waiting for response heads, excluding health probes. |
 | `lorebay.http.active_connections` | UpDownCounter (`{connection}`) | `lorebay-http`, `listener` | Accepted HTTP connections until their tasks finish. |
 | `lorebay.http.admission.rejected` | Counter (`{request}`) | `lorebay-http`, `listener`, `key` | Requests or connections rejected by admission control (`capacity.requests_at_once` or `capacity.connections_at_once`). |
+| `lorebay.rate_limit.decisions` | Counter (`{decision}`) | `lorebay-auth`, `bucket`, `decision` | Auth rate-limit decisions (`decision`: `allowed`, `limited`, or `unavailable`), counting every `hit` answer and `check` answers that refuse. |
+| `lorebay.auth.events` | Counter (`{event}`) | `lorebay-auth`, `flow`, `outcome` | Auth flow outcomes (`flow`: `sign_in`, `oauth_token`, `device_code`, `step_up`, `bot_check`, `session_end`, or `caller_auth`; `outcome`: `ok`, `invalid_credentials`, `rate_limited`, `denied`, or `expired`). |
 | `lorebay.web_proxy.duration` | Histogram (`s`) | `lorebay-server` | Time to the web upstream response head (or failure), with explicit HTTP second-based buckets. |
 | `lorebay.web_proxy.errors` | Counter | `lorebay-server` | Web proxy upstream request failures. |
 | `lorebay.mcp.tool.calls` | Counter | `lorebay-mcp`, `tool`, `outcome` | MCP `call_tool` calls; `tool` is the registered name or `_unknown`, and `outcome` is `ok`, `client_error`, `auth_error`, `timeout`, `internal_error`, or `unsupported`. |
@@ -152,6 +158,16 @@ and metrics. The renderer sidecar exports the same way with
 | `lorebay.notifications.deliveries.outcomes` | Counter | `lorebay-notifications`, `state`, `reason` | Notification delivery outcomes. |
 | `lorebay.notifications.provider.duration` | Histogram (`s`) | `lorebay-notifications`, `class`, `outcome` | Outbound email provider send duration (`outcome`: `sent`, `retry`, or `failed`), with explicit HTTP second-based buckets. |
 | `lorebay.notifications.pending` | Gauge (`{delivery}`) | `lorebay-notifications`, `lane` (`priority`, `standard`) | Due pending notification deliveries per lane. |
+| `lorebay.jobs.restarts` | Counter | `lorebay-jobs`, `job`, `reason` | Job restarts before shutdown (`reason`: `failed`, `returned`, `stalled`, or `panicked`). |
+| `lorebay.jobs.ticks` | Counter | `lorebay-jobs`, `job`, `outcome` | Periodic job ticks (`outcome`: `ok` or `error`). |
+| `lorebay.jobs.stalls` | Counter | `lorebay-jobs`, `job` | Job steps cancelled after exceeding `capacity.advanced.job_step_time`. |
+| `lorebay.jobs.lease_losses` | Counter | `lorebay-jobs`, `job` | Leased job runs cut off by session loss or missing advisory lock on release. |
+| `lorebay.jobs.step.duration` | Histogram (`s`) | `lorebay-jobs`, `job` | Completed `JobContext::step` duration, with explicit long-running second-based buckets. |
+| `lorebay.jobs.last_success_age` | ObservableGauge (`s`) | `lorebay-jobs`, `job` | Seconds since the last `ok` periodic tick (or loop start before the first success) while the loop runs. |
+| `lorebay.events.consumer.applied` | Counter | `lorebay-core`, `consumer` | Events committed by a log consumer. |
+| `lorebay.events.consumer.batch.duration` | Histogram (`s`) | `lorebay-core`, `consumer` | Log consumer batch, retry, or replay read-and-write duration on commit, with explicit long-running second-based buckets. |
+| `lorebay.events.consumer.lag` | ObservableGauge (`s`) | `lorebay-core`, `consumer` | Age of the oldest committed event a log consumer has not applied (`0` when caught up). |
+| `lorebay.events.consumer.parked` | ObservableGauge (`{event}`) | `lorebay-core`, `consumer` | Unapplied parked events per log consumer. |
 
 ## Background jobs
 
@@ -164,7 +180,7 @@ one Postgres database must set `jobs.leases = "postgres"` and
 | --- | --- | --- |
 | `Serve` | `ClaimsRows` | `signing_keys`, `events.wake` |
 | `Work` | `ClaimsRows` | `storage.purge`, `live_outbox`, `notification_delivery`, `core.end_abandoned_stores`, `core.preview_dispatch`, `events.wake` |
-| `Work` | `Leased` | `account_changes`, `sign_in_cleanup`, `retention`, `event_retention`, `storage.orphan_scan`, `storage.restore_mark`, `notifications_digest`, `notifications_relay_copy`, `notifications_retention`, `server.retain_preview_grants`, `core.add_request_reminders`, `core.add_file_texts`, `core.settle_held_decisions`, `core.change_goal_health`, `core.change_lapsed_claims`, `core.change_quiet_flags`, `core.build_exports`, `core.revoke_exports`, `core.retain_exports`, `core.preview_backfill`, and `LogConsumerJob` consumers (audit, live hints, notifications, change index, previews) |
+| `Work` | `Leased` | `account_changes`, `sign_in_cleanup`, `retention`, `event_retention`, `events.consumer_lag` (only when `telemetry.otlp_endpoint` is set), `storage.orphan_scan`, `storage.restore_mark`, `notifications_digest`, `notifications_relay_copy`, `notifications_retention`, `server.retain_preview_grants`, `core.add_request_reminders`, `core.add_file_texts`, `core.settle_held_decisions`, `core.change_goal_health`, `core.change_lapsed_claims`, `core.change_quiet_flags`, `core.build_exports`, `core.revoke_exports`, `core.retain_exports`, `core.preview_backfill`, and `LogConsumerJob` consumers (audit, live hints, notifications, change index, previews) |
 
 `storage.restore_mark` publishes restore marks every
 `history.advanced.restore_mark_every` (default `10s`). `storage.orphan_scan`

@@ -23,7 +23,8 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Your first hour",
-      collapsed: true,
+      collapsed: false,
+      customProps: { id: "first-hour" },
       items: [
         {
           type: "doc",
@@ -33,7 +34,7 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "start/first-hour/invite-an-agent",
-          label: "Connect your AI and start a space",
+          label: "Connect your AI",
         },
         {
           type: "doc",
@@ -53,7 +54,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Do the work",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",
@@ -68,7 +69,7 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "use/work/tasks",
-          label: "Follow and check tasks",
+          label: "Follow tasks",
         },
         {
           type: "doc",
@@ -78,7 +79,24 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "use/work/files",
-          label: "Share files and choose who sees them",
+          label: "Share files",
+        },
+      ],
+    },
+    {
+      type: "category",
+      label: "Keep up",
+      collapsed: true,
+      items: [
+        {
+          type: "doc",
+          id: "use/keep-up/requests",
+          label: "Answer what waits for you",
+        },
+        {
+          type: "doc",
+          id: "use/keep-up/catch-up",
+          label: "See what changed",
         },
       ],
     },
@@ -87,6 +105,11 @@ const sidebars: SidebarsConfig = {
       label: "Your team",
       collapsed: true,
       items: [
+        {
+          type: "doc",
+          id: "use/team/add-people",
+          label: "Add people to your team",
+        },
         {
           type: "doc",
           id: "use/team/roles",
@@ -100,7 +123,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Pick your tool",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",
@@ -120,7 +143,7 @@ const sidebars: SidebarsConfig = {
     {
       type: "category",
       label: "Set it up",
-      collapsed: true,
+      collapsed: false,
       items: [
         { type: "doc", id: "server/set-up/install", label: "Install" },
         {
@@ -186,11 +209,11 @@ const sidebars: SidebarsConfig = {
     },
   ],
   reference: [
-    { type: "doc", id: "reference/index", label: "Reference" },
+    { type: "doc", id: "reference/index", label: "For developers" },
     {
       type: "category",
       label: "For scripts",
-      collapsed: true,
+      collapsed: false,
       items: [
         {
           type: "doc",

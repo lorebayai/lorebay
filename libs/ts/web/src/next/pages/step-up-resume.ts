@@ -12,8 +12,10 @@ export type RuleStepUpScope = {
   readonly token: string;
   readonly namespaceId: string;
   readonly spaceId?: string;
-  readonly requestId: string;
-};
+} & (
+  | { readonly requestId: string; readonly goalId?: undefined }
+  | { readonly requestId?: undefined; readonly goalId: string }
+);
 
 export type RuleStepUpResumeEntry = RuleStepUpScope & {
   readonly key: string;
@@ -54,7 +56,9 @@ export type RuleStepUpResumeEntry = RuleStepUpScope & {
   );
 
 export const attemptCard = (entry: RuleStepUpResumeEntry) =>
-  entry.action === "approveRule" ? entry.proposal : entry.requestId;
+  entry.action === "approveRule" ? entry.proposal : stepUpScopeId(entry);
+export const stepUpScopeId = (scope: RuleStepUpScope) =>
+  scope.requestId ?? scope.goalId;
 export const attemptShown = (entry: RuleStepUpResumeEntry) =>
   entry.action === "approveRule" ? entry.shown : [];
 
@@ -108,7 +112,12 @@ function isHeldApproval(raw: unknown): raw is RuleStepUpResumeEntry {
     typeof entry.token === "string" &&
     typeof entry.namespaceId === "string" &&
     (entry.spaceId === undefined || typeof entry.spaceId === "string") &&
-    typeof entry.requestId === "string" &&
+    ((typeof entry.requestId === "string" && entry.goalId === undefined) ||
+      (entry.requestId === undefined &&
+        entry.action === "confirmGoal" &&
+        typeof entry.goalId === "string" &&
+        typeof entry.spaceId === "string" &&
+        entry.goalId === entry.goal)) &&
     typeof entry.viewerId === "string" &&
     typeof entry.sent === "boolean" &&
     typeof entry.made === "number" &&
@@ -124,7 +133,8 @@ export function matchesRuleStepUpScope(
     entry.token === scope.token &&
     entry.namespaceId === scope.namespaceId &&
     entry.spaceId === scope.spaceId &&
-    entry.requestId === scope.requestId
+    entry.requestId === scope.requestId &&
+    entry.goalId === scope.goalId
   );
 }
 

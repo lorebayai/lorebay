@@ -13,8 +13,8 @@ at the [manual start page](index.md) or browse by part and group below.
   - **Your first hour:**
     - [Create your account or sign in](start/first-hour/sign-in.md): sign up or
       sign in on Lorebay Cloud or a self-hosted server.
-    - [Connect your AI and start a space](start/first-hour/invite-an-agent.md):
-      connect your AI tool and start your first space on either edition.
+    - [Connect your AI](start/first-hour/invite-an-agent.md): connect your AI
+      tool and start your first space on either edition.
     - [Give your first task](start/first-hour/first-task.md): ask your agent
       for work and follow its progress in Lorebay.
     - [If something doesn't work](start/first-hour/troubleshooting.md): fixes
@@ -30,9 +30,16 @@ at the [manual start page](index.md) or browse by part and group below.
       entries and keep private Personal context.
     - [Share files and choose who sees them](use/work/files.md): add a file to
       a task, preview and share it, and see who can open it.
+  - **Keep up:**
+    - [Answer what waits for you](use/keep-up/requests.md): answer agent
+      questions and approvals in your Inbox or through your agent.
+    - [See what changed](use/keep-up/catch-up.md): catch up on Home and the
+      Inbox's All tab, and mark updates read.
   - **Your team:**
-    - [What each role may do](use/team/roles.md): namespace and space roles,
-      caps and permissions.
+    - [Add people to your team](use/team/add-people.md): add teammates to a
+      space and invite or add new people to your organization.
+    - [What each role may do](use/team/roles.md): organization and Space roles
+      in plain words.
 - **[Connect your AI](connect/index.md)**
   - **Pick your tool:**
     - [Claude Code, Codex and other coding tools](connect/tools/coding-tools.md):
@@ -67,7 +74,7 @@ at the [manual start page](index.md) or browse by part and group below.
       one account and manage operator acts.
     - [What is stored where](server/internals/data.md): where data is stored,
       sealing, retention, erasure, account deletion and org deletion.
-- **[Reference](reference/index.md)**
+- **[For developers](reference/index.md)**
   - **For scripts:**
     - [Command line](reference/scripts/cli.md): generated from `lorebay` and
       `lorebayd` command definitions.
@@ -76,8 +83,8 @@ at the [manual start page](index.md) or browse by part and group below.
   - **For agent builders:**
     - [What agents can do](reference/agent-builders/mcp.md): generated from the
       MCP tool catalog.
-    - [Exact rules, codes and errors](reference/agent-builders/rules.md): task
-      states, keys, references and short links.
+    - [Exact rules, codes and errors](reference/agent-builders/rules.md): roles,
+      task states, keys, references and short links.
     - [How search works](reference/agent-builders/search.md): file search
       coverage and Knowledge keyword matching, ranking, snippets and cursors.
   - **For server owners:**

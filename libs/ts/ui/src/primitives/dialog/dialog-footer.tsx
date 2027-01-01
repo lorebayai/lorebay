@@ -25,6 +25,7 @@ export type DialogFooterProps = PartProps<"div"> & {
   align?: "start";
   /** Keeps the caller's order instead of moving the main action to its place. */
   keepOrder?: boolean;
+  onStackedChange?: (stacked: boolean) => void;
 };
 
 type ActionProps = {
@@ -114,6 +115,7 @@ export function DialogFooter({
   className,
   align,
   keepOrder,
+  onStackedChange,
   children,
   ...props
 }: DialogFooterProps) {
@@ -123,8 +125,9 @@ export function DialogFooter({
     (next: boolean, focused: HTMLElement | null) => {
       focusedAction.current = focused;
       setStacked(next);
+      onStackedChange?.(next);
     },
-    [],
+    [onStackedChange],
   );
   // Moving a focused button to its new place in the DOM can drop its focus.
   useLayoutEffect(() => {

@@ -1425,6 +1425,24 @@ async fn preview(
         ("checks".to_owned(), json!(checks)),
         ("effects".to_owned(), json!(effect_words)),
         (
+            "decision_effects".to_owned(),
+            json!(
+                ending_preview_lines(goal, pursuer.as_ref(), &open, PreviewCase::ConfirmationCard)
+                    .iter()
+                    .map(|effect| {
+                        json!({
+                            "kind": if effect.id() == Some("goal-confirm-card-cancel") {
+                                "cancel"
+                            } else {
+                                "other"
+                            },
+                            "words": effect.english(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (
             "spend".to_owned(),
             json!(super::spend_words::preview(write, caller, goal).await?),
         ),

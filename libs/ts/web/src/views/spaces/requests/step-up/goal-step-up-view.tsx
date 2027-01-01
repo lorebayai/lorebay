@@ -12,12 +12,14 @@ import { channelWords } from "../goal-outcome";
 import { initials } from "../../../people/members/model";
 import { ProofCheck, SheetDetails } from "./evidence";
 import { claimedChecks, matchedClaimPasses } from "./model";
-import type {
-  GoalStepUpModel,
-  RuleStepUpCardState,
-  RuleStepUpSignInNotice,
+import {
+  stepUpCardId,
+  type GoalStepUpModel,
+  type RuleStepUpCardState,
+  type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
 import { Receipt } from "./step-up-view";
+import { GoalLinkQuestion } from "./goal-step-up-link-view";
 import {
   resolveDeclineError,
   SheetActions,
@@ -30,7 +32,40 @@ import {
 import css from "./step-up.module.css";
 import cardCss from "./rule-step-up.module.css";
 
-export function GoalStepUpView({
+export type GoalStepUpViewProps = {
+  model: GoalStepUpModel;
+  webBase: string;
+  phone: boolean;
+  online: boolean;
+  refreshFailed?: boolean;
+  signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
+  navigation: RouteNavigation;
+  card: RuleStepUpCardState;
+  passes: ReadonlySet<string>;
+  onPasses: (key: string, checked: boolean) => void;
+  onConfirm: () => void;
+  onNotYet: (reason: string) => void;
+  onMode: (mode: RuleStepUpCardState["mode"]) => void;
+  onPassword: (value: string) => void;
+  onClearError: () => void;
+  onRenewEvidence?: (
+    token: string,
+    signal: AbortSignal,
+  ) => Promise<"renewed" | "refused" | "fault">;
+  onRetryOnline?: () => void;
+  onReload?: () => void;
+};
+
+export function GoalStepUpView(props: GoalStepUpViewProps) {
+  return props.model.goalLink ? (
+    <GoalLinkQuestion {...props} link={props.model.goalLink} />
+  ) : (
+    <RequestGoalQuestion {...props} />
+  );
+}
+
+function RequestGoalQuestion({
   model,
   webBase,
   phone,
@@ -49,31 +84,13 @@ export function GoalStepUpView({
   onClearError,
   onRetryOnline,
   onReload,
-}: {
-  model: GoalStepUpModel;
-  webBase: string;
-  phone: boolean;
-  online: boolean;
-  refreshFailed?: boolean;
-  signInNotice?: RuleStepUpSignInNotice;
-  decisionStatus?: WriteOutcome;
-  navigation: RouteNavigation;
-  card: RuleStepUpCardState;
-  passes: ReadonlySet<string>;
-  onPasses: (key: string, checked: boolean) => void;
-  onConfirm: () => void;
-  onNotYet: (reason: string) => void;
-  onMode: (mode: RuleStepUpCardState["mode"]) => void;
-  onPassword: (value: string) => void;
-  onClearError: () => void;
-  onRetryOnline?: () => void;
-  onReload?: () => void;
-}) {
+}: GoalStepUpViewProps) {
   const t = useTranslations();
+  const cardId = stepUpCardId(model);
   const pending = model.status === "pending";
   const { bindCard, pendingFocusRef } = useStepUpCardFocus(
-    [{ id: model.requestId, kind: pending ? "open" : "decided" }],
-    { [model.requestId]: card },
+    [{ id: cardId, kind: pending ? "open" : "decided" }],
+    { [cardId]: card },
   );
   const preview = model.preview;
   const left = preview
@@ -83,7 +100,7 @@ export function GoalStepUpView({
   const detailRows = useRequestFactRows(model.opener, model.hears);
   const resolution = model.resolution;
   const move = (target: "confirm" | "decline" | "continue" | "settled") => {
-    pendingFocusRef.current = { changeId: model.requestId, target };
+    pendingFocusRef.current = { changeId: cardId, target };
   };
   return (
     <StepUpShell
@@ -98,7 +115,7 @@ export function GoalStepUpView({
       onRetryOnline={onRetryOnline}
     >
       {(model.status !== "withdrawn" || card.refusal) && (
-        <div ref={bindCard(model.requestId)} className={cardCss.change}>
+        <div ref={bindCard(cardId)} className={cardCss.change}>
           {preview && (
             <>
               <SheetBand>

@@ -21,14 +21,20 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{
-    FieldRows, FieldTable, SelectedField, apply_rows, logical_field_rows, select_field,
+    FieldRows, FieldTable, RowKey, SelectedField, apply_rows, logical_field_rows, select_field,
 };
 use super::record_field_copies::{derived_copies, rewrite_names};
+use super::record_field_goal_copies::{apply_goal_family_copies, collect_goal_extra_rows};
 use super::stored::{stored_time, wire_time};
-use crate::entity::{space_checkpoint as checkpoint, space_task, space_task_result as result};
+use crate::entity::{
+    space_checkpoint as checkpoint, space_goal, space_person_request as request, space_task,
+    space_task_result as result,
+};
 use crate::messages;
 use crate::operation::object_refs;
-use crate::repository::{MemberRepository, SpaceRepository, TaskRepository};
+use crate::repository::{
+    GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
+};
 use crate::{
     RECORD_FIELD_ERASED, TARGET_PUBLIC_ID, TenantError, Write, WriteOperation,
     lock_tenant_for_write, require_live_tenant,
@@ -73,7 +79,7 @@ pub async fn pending_record_field_acts(
         .collect())
 }
 
-/// Replaces a field and all its stored copies under its task lock, bypassing space holds and archive.
+/// Replaces a field and all its stored copies under its outermost lock, bypassing space holds and archive.
 pub async fn erase_record_field(
     write: &mut Write<'_>,
     record: &OperatorRecord,
@@ -82,14 +88,21 @@ pub async fn erase_record_field(
 ) -> Result<ErasedRecordField> {
     write.begin_server_operation_as(WriteOperation::EraseRecordField)?;
     let tx = write.transaction();
-    let task = lock_record(tx, record).await?;
-    write.mark_space_open(record.space_id)?;
+    let outermost = lock_record(tx, record).await?;
+    if let Some(space_id) = record.space_id {
+        write.mark_space_open(space_id)?;
+    }
     let SelectedField {
         rows,
         writer_person,
         writer_agent,
     } = select_field(tx, record, field).await?;
-    let source_draft = snapshot_source_draft(tx, record, &task).await?;
+    let source_draft = match &outermost {
+        OutermostRow::Task(task) => snapshot_source_draft(tx, record, task).await?,
+        _ => None,
+    };
+    let mut part_rows = vec![rows];
+    part_rows.extend(collect_goal_extra_rows(tx, record, field).await?);
     let part = RecordFieldPart {
         tenant: record.tenant_id,
         space: record.space_id,
@@ -97,50 +110,82 @@ pub async fn erase_record_field(
         id: record.db_id,
         outermost: record.outermost_id,
         field: field.into(),
-        rows: vec![rows],
+        rows: part_rows,
         source_draft,
         erased_at_millis: erased_at,
         act,
     };
     apply_field_erasure(tx, &part).await?;
-    let mut people: Vec<Uuid> = MemberRepository::builder()
-        .connection(tx)
-        .build()
-        .active_in_space(&record.tenant_id.to_string(), &record.space_id.to_string())
-        .await?
-        .into_iter()
-        .filter(|member| member.role == "owner")
-        .map(|member| member.account_id)
-        .collect();
+    let mut people: Vec<Uuid> = if let Some(space_id) = record.space_id {
+        MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .active_in_space(&record.tenant_id.to_string(), &space_id.to_string())
+            .await?
+            .into_iter()
+            .filter(|member| member.role == "owner")
+            .map(|member| member.account_id)
+            .collect()
+    } else {
+        Vec::new()
+    };
     if writer_agent.is_none() {
         people.extend(writer_person);
     }
     record_tombstone(write, &part).await?;
-    record_erased_event(write, &task, act, field);
+    record_erased_event(write, &outermost, act, field);
     Ok(ErasedRecordField {
         people,
         writer_agent,
     })
 }
 
-fn record_erased_event(write: &mut Write<'_>, task: &space_task::Model, act: Uuid, field: &str) {
-    let metadata = BTreeMap::from([
+enum OutermostRow {
+    Goal(space_goal::Model),
+    Request(request::Model),
+    Task(space_task::Model),
+}
+
+fn record_erased_event(write: &mut Write<'_>, outermost: &OutermostRow, act: Uuid, field: &str) {
+    let mut metadata = BTreeMap::from([
         ("operator_act".into(), json!(act)),
         ("field".into(), json!(field)),
-        (
-            TARGET_PUBLIC_ID.into(),
-            json!(crate::encode_task_id(task.random_id)),
-        ),
     ]);
-    let mut reference = object_refs("task", task.id, Some(task.space_id));
-    if let Some(record) = reference.record.as_mut() {
-        record.key = Some(format_key(KeyKind::Task, task.number));
-        record.token = Some(task.link_token.clone());
-    }
+    let (tenant_id, mut reference) = match outermost {
+        OutermostRow::Task(task) => {
+            metadata.insert(
+                TARGET_PUBLIC_ID.into(),
+                json!(crate::encode_task_id(task.random_id)),
+            );
+            let mut refs = object_refs("task", task.id, Some(task.space_id));
+            if let Some(record) = refs.record.as_mut() {
+                record.key = Some(format_key(KeyKind::Task, task.number));
+                record.token = Some(task.link_token.clone());
+            }
+            (task.tenant_id, refs)
+        }
+        OutermostRow::Goal(goal) => {
+            let mut refs = object_refs("goal", goal.id, Some(goal.space_id));
+            if let Some(record) = refs.record.as_mut() {
+                record.key = Some(format_key(KeyKind::Goal, goal.number));
+                record.token = Some(goal.link_token.clone());
+            }
+            (goal.tenant_id, refs)
+        }
+        OutermostRow::Request(req) => {
+            let mut refs = object_refs("request", req.id, req.space_id);
+            if let Some(record) = refs.record.as_mut() {
+                record.key = req.number.map(|n| format_key(KeyKind::Request, n));
+                record.token = Some(req.link_token.clone());
+            }
+            (req.tenant_id, refs)
+        }
+    };
+    let _ = &mut reference;
     write.record_kind_metadata(
         WriteOperation::EraseRecordField,
         RECORD_FIELD_ERASED,
-        &task.tenant_id.to_string(),
+        &tenant_id.to_string(),
         (vec![reference], metadata),
     );
 }
@@ -161,7 +206,7 @@ struct SnapshotSourceDraft {
 #[builder(field_defaults(setter(into)))]
 struct RecordFieldPart {
     tenant: Uuid,
-    space: Uuid,
+    space: Option<Uuid>,
     kind: String,
     id: Uuid,
     outermost: Uuid,
@@ -215,34 +260,71 @@ async fn snapshot_source_draft(
     }))
 }
 
-async fn lock_record(
-    tx: &DatabaseTransaction,
-    record: &OperatorRecord,
-) -> Result<space_task::Model> {
+async fn lock_record(tx: &DatabaseTransaction, record: &OperatorRecord) -> Result<OutermostRow> {
     lock_tenant_for_write(tx, &record.tenant_id.to_string()).await?;
-    SpaceRepository::builder()
-        .connection(tx)
-        .build()
-        .lock_by_id(&record.space_id.to_string())
-        .await?
-        .context("record not found")?;
-    SpaceRepository::builder()
-        .connection(tx)
-        .build()
-        .live_by_id(&record.space_id.to_string())
-        .await?
-        .context("record not found")?;
-    let task = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .lock_by_id_with(&record.outermost_id.to_string(), LockType::NoKeyUpdate)
-        .await?
-        .context("record not found")?;
-    ensure!(
-        task.tenant_id == record.tenant_id && task.space_id == record.space_id,
-        "record not found"
-    );
-    Ok(task)
+    if let Some(space_id) = record.space_id {
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .lock_by_id(&space_id.to_string())
+            .await?
+            .context("record not found")?;
+        SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .live_by_id(&space_id.to_string())
+            .await?
+            .context("record not found")?;
+    }
+    lock_outermost(tx, record).await
+}
+
+async fn lock_outermost(tx: &DatabaseTransaction, record: &OperatorRecord) -> Result<OutermostRow> {
+    match record.outermost_kind.as_str() {
+        "task" => {
+            let task = TaskRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_by_id_with(&record.outermost_id.to_string(), LockType::NoKeyUpdate)
+                .await?
+                .context("record not found")?;
+            ensure!(
+                task.tenant_id == record.tenant_id && Some(task.space_id) == record.space_id,
+                "record not found"
+            );
+            Ok(OutermostRow::Task(task))
+        }
+        "goal" => {
+            let goal = GoalRepository::builder()
+                .connection(tx)
+                .build()
+                .lock_by_ids(&[record.outermost_id])
+                .await?
+                .into_iter()
+                .next()
+                .context("record not found")?;
+            ensure!(
+                goal.tenant_id == record.tenant_id && Some(goal.space_id) == record.space_id,
+                "record not found"
+            );
+            Ok(OutermostRow::Goal(goal))
+        }
+        _ => {
+            let req = PersonRequestRepository::builder()
+                .connection(tx)
+                .build()
+                .locked_ids(&[record.outermost_id])
+                .await?
+                .into_iter()
+                .next()
+                .context("record not found")?;
+            ensure!(
+                req.tenant_id == record.tenant_id && req.space_id == record.space_id,
+                "record not found"
+            );
+            Ok(OutermostRow::Request(req))
+        }
+    }
 }
 
 async fn record_tombstone(write: &mut Write<'_>, part: &RecordFieldPart) -> Result<()> {
@@ -253,7 +335,7 @@ async fn record_tombstone(write: &mut Write<'_>, part: &RecordFieldPart) -> Resu
             id: part.act,
         })
         .tenant_id(Some(part.tenant))
-        .space_id(Some(part.space))
+        .space_id(part.space)
         .covers_record(Some(part.outermost))
         .cause(ErasureCause::Removal)
         .class(PurgeClass::Hour)
@@ -264,28 +346,18 @@ async fn record_tombstone(write: &mut Write<'_>, part: &RecordFieldPart) -> Resu
     Ok(())
 }
 
+fn outermost_kind_for(kind: &str) -> &'static str {
+    match kind {
+        "task" | "checkpoint" | "result" => "task",
+        "goal" | "plan" | "round" | "update" => "goal",
+        _ => "request",
+    }
+}
+
 async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -> Result<()> {
-    match require_live_tenant(tx, &part.tenant.to_string()).await {
-        Ok(()) => {}
-        Err(TenantError::NotFound) => return Ok(()),
-        Err(error) => return Err(error.into()),
-    }
-    if SpaceRepository::builder()
-        .connection(tx)
-        .build()
-        .live_by_id(&part.space.to_string())
-        .await?
-        .is_none()
-    {
+    let Some(outer_kind) = replay_target_live(tx, part).await? else {
         return Ok(());
-    }
-    if space_task::Entity::find_by_id(part.outermost)
-        .one(tx)
-        .await?
-        .is_none()
-    {
-        return Ok(());
-    }
+    };
     let date = DateTime::<Utc>::from_timestamp_millis(part.erased_at_millis)
         .context("invalid erasure date")?;
     let text = message!(
@@ -294,6 +366,8 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
         date = MessageValue::Text(date.format("%b %-d").to_string())
     )
     .english();
+    // Lock referenced requests before mutating proposal versions or request rows (`goal -> request -> proposal_version`).
+    lock_part_requests(tx, &part.rows).await?;
     for rows in &part.rows {
         apply_rows(tx, part.tenant, rows, &text).await?;
     }
@@ -303,6 +377,7 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
         public_id: String::new(),
         tenant_id: part.tenant,
         space_id: part.space,
+        outermost_kind: outer_kind.into(),
         outermost_id: part.outermost,
         key: String::new(),
     };
@@ -313,13 +388,80 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     if let Some(extra) = apply_snapshot_source_draft(tx, &record, part, &text).await? {
         copy_rows.push(extra);
     }
-    for copy in derived_copies(tx, &record, &part.field, &copy_rows).await? {
-        apply_rows(tx, part.tenant, &copy, &text).await?;
+    let copies = derived_copies(tx, &record, &part.field, &copy_rows).await?;
+    lock_part_requests(tx, &copies).await?;
+    for copy in &copies {
+        apply_rows(tx, part.tenant, copy, &text).await?;
     }
     if part.kind == "task" && part.field == "title" {
         rewrite_names(tx, part.tenant, part.outermost, &text).await?;
     }
+    apply_goal_family_copies(tx, &record, &part.field, &part.rows, &text).await?;
     Ok(())
+}
+
+async fn lock_part_requests(tx: &DatabaseTransaction, rows: &[FieldRows]) -> Result<()> {
+    let mut req_ids = Vec::new();
+    for field_rows in rows {
+        match field_rows.table {
+            FieldTable::Request => req_ids.extend(field_rows.ids.iter().copied()),
+            FieldTable::GoalProposalVersion => {
+                for key in &field_rows.keys {
+                    if let RowKey::ProposalVersion { request_id, .. } = key {
+                        req_ids.push(*request_id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    req_ids.sort_unstable();
+    req_ids.dedup();
+    if !req_ids.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .locked_ids(&req_ids)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn replay_target_live(
+    tx: &DatabaseTransaction,
+    part: &RecordFieldPart,
+) -> Result<Option<&'static str>> {
+    match require_live_tenant(tx, &part.tenant.to_string()).await {
+        Ok(()) => {}
+        Err(TenantError::NotFound) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    if let Some(space_id) = part.space
+        && SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .live_by_id(&space_id.to_string())
+            .await?
+            .is_none()
+    {
+        return Ok(None);
+    }
+    let outer_kind = outermost_kind_for(&part.kind);
+    let exists = match outer_kind {
+        "task" => space_task::Entity::find_by_id(part.outermost)
+            .one(tx)
+            .await?
+            .is_some(),
+        "goal" => space_goal::Entity::find_by_id(part.outermost)
+            .one(tx)
+            .await?
+            .is_some(),
+        _ => request::Entity::find_by_id(part.outermost)
+            .one(tx)
+            .await?
+            .is_some(),
+    };
+    Ok(exists.then_some(outer_kind))
 }
 
 async fn apply_snapshot_source_draft(
@@ -356,11 +498,11 @@ async fn apply_snapshot_source_draft(
         return Ok(None);
     };
     if matches!(first.table, FieldTable::Result) {
-        let rows = FieldRows {
-            table: FieldTable::Result,
-            column: first.column,
-            ids: vec![draft.id],
-        };
+        let rows = FieldRows::builder()
+            .table(FieldTable::Result)
+            .column(first.column)
+            .ids(vec![draft.id])
+            .build();
         apply_rows(tx, part.tenant, &rows, text).await?;
         return Ok(Some(rows));
     }

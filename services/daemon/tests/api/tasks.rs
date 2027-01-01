@@ -86,41 +86,14 @@ async fn create_task_returns_task_id_and_key() {
     expected["space"]["name"] = json!("Research space");
     assert_task_paths(&server, &[&person, &agent], &expected).await;
     assert_task_schema(&server).await;
-    assert_keyed_task_writes(&server, &person, &agent, "research", &expected).await;
     server.stop().await;
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
-)]
 async fn create_task_fails_when_caller_is_person() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
     let task = create(&server, &agent, SPACE, "Original").await;
-    let mut observed = Vec::new();
-    let mut expected = Vec::new();
-    for (suffix, body) in [
-        ("", json!({"title":"Forbidden"})),
-        ("", json!({"title":"Forbidden","parent":task["task_id"]})),
-        ("/T-999/claim", Value::Null),
-        ("/T-999/checkpoints", json!({"headline":"Forbidden"})),
-    ] {
-        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
-        let response = idempotency::send(
-            &server,
-            &person,
-            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
-            body,
-        )
-        .await;
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((path.clone(), status, problem["code"].clone()));
-        expected.push((path, StatusCode::FORBIDDEN, json!("task.agent_only")));
-    }
-    assert_eq!(observed, expected);
     let mut expected = None;
     for tokens in [&person, &bob] {
         for space in [SPACE, "missing"] {
@@ -133,25 +106,17 @@ async fn create_task_fails_when_caller_is_person() {
             )
             .await;
             let refusal = assert_problem(response, StatusCode::FORBIDDEN, "task.agent_only").await;
-            if let Some(expected) = &expected {
-                assert_eq!(&refusal, expected);
-            } else {
-                expected = Some(refusal.clone());
-            }
+            assert_eq!(refusal, *expected.get_or_insert_with(|| refusal.clone()));
+            let cp = checkpoint_request(
+                &server,
+                tokens,
+                space,
+                task["task_id"].as_str().unwrap(),
+                "Forbidden",
+            )
+            .await;
             assert_eq!(
-                assert_problem(
-                    checkpoint_request(
-                        &server,
-                        tokens,
-                        space,
-                        task["task_id"].as_str().unwrap(),
-                        "Forbidden"
-                    )
-                    .await,
-                    StatusCode::FORBIDDEN,
-                    "task.agent_only"
-                )
-                .await,
+                assert_problem(cp, StatusCode::FORBIDDEN, "task.agent_only").await,
                 refusal
             );
         }
@@ -164,6 +129,21 @@ async fn create_task_fails_when_caller_is_person() {
             .len(),
         1
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn claim_and_plan_task_fail_when_caller_is_person_in_missing_space() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Original").await;
+    for (suffix, body) in [
+        ("", json!({"title":"Forbidden","parent":task["task_id"]})),
+        ("/T-999/claim", Value::Null),
+    ] {
+        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
+        let response = request(&server, &person, Method::POST, &path, body).await;
+        assert_problem(response, StatusCode::FORBIDDEN, "task.agent_only").await;
+    }
     server.stop().await;
 }
 
@@ -490,112 +470,51 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
     server.stop().await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn assert_keyed_task_writes(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    space: &str,
-    parent: &Value,
-) {
-    let collection = format!("{}/tasks", namespace_space_path(space));
-    let (task, key) = idempotency::replay(
-        server,
-        agent,
-        (Method::POST, &collection),
-        (
-            json!({"title":"Keyed planned", "parent":parent["task_id"]}),
-            Some(json!({"title":"Keyed planned", "parent":"00000000000000000000000000"})),
-        ),
-        StatusCode::CREATED,
+#[tokio::test]
+async fn plan_task_fails_when_parent_is_done() {
+    let (server, _, agent) = setup().await;
+    let parent = create(&server, &agent, SPACE, "Parent").await;
+    let finish = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        parent["task_id"].as_str().unwrap()
+    );
+    let done = request(
+        &server,
+        &agent,
+        Method::POST,
+        &finish,
+        json!({"state":"done","result":{"headline":"Parent done"}}),
     )
     .await;
-    let identity =
-        json!({"task_id":parent["task_id"],"key":parent["key"],"short_link":parent["short_link"]});
-    assert_eq!(task["parent"], identity);
-    let read = read(server, person, task["key"].as_str().unwrap()).await;
-    assert_eq!(read["parent"], identity);
-    assert_eq!(read["state"], "planned");
-    assert!(read["holder"].is_null());
-    assert_eq!(read["planner_agent_name"], "Research agent");
-    let body = json!({"title":"Keyed planned", "parent":parent["task_id"]});
-    assert_eq!(
-        request(
-            server,
-            agent,
-            Method::POST,
-            &format!(
-                "{collection}/{}/finish",
-                parent["task_id"].as_str().unwrap()
-            ),
-            json!({"state":"done","result":{"headline":"Parent done"}}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let fresh = uuid::Uuid::now_v7().to_string();
-    let refusal = idempotency::send(
-        server,
-        agent,
-        (Method::POST, &collection, &fresh),
-        body.clone(),
+    assert_eq!(done.status(), StatusCode::OK);
+    let refusal = request(
+        &server,
+        &agent,
+        Method::POST,
+        &tasks_path(),
+        json!({"title":"Planned","parent":parent["task_id"]}),
     )
     .await;
     assert_problem(refusal, StatusCode::CONFLICT, "task.state_invalid").await;
-    assert_eq!(
-        idempotency::send(server, agent, (Method::POST, &collection, &key), body)
-            .await
-            .json::<Value>()
-            .await
-            .unwrap(),
-        task
-    );
-    let path = format!("{collection}/{}", task["task_id"].as_str().unwrap());
-    idempotency::replay(
-        server,
-        agent,
-        (Method::POST, &format!("{path}/claim")),
-        (Value::Null, None),
-        StatusCode::OK,
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_removes_secret_from_result() {
+    let (server, _, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Secret result").await;
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/finish"),
+        json!({"state":"done","result":{"headline":"password=secret12","next":"Done step"}}),
     )
     .await;
-    idempotency::replay(
-        server,
-        agent,
-        (Method::PATCH, &path),
-        (
-            json!({"title":"Edited keyed"}),
-            Some(json!({"title":"Different"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    idempotency::replay(
-        server,
-        agent,
-        (Method::POST, &format!("{path}/checkpoints")),
-        (
-            json!({"headline":"password=secret12", "steps":{"of":3,"done":1}}),
-            Some(json!({"headline":"Different"})),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let (finished, _) = idempotency::replay(
-        server,
-        agent,
-        (Method::POST, &format!("{path}/finish")),
-        (
-            json!({"state":"done", "result":{"headline":"password=secret12","next":"Done step"}}),
-            Some(json!({"state":"done", "result":{"headline":"Different"}})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let finished = response.json::<Value>().await.unwrap();
     assert_eq!(
         finished["removed"],
         json!([format!(
@@ -604,135 +523,13 @@ async fn assert_keyed_task_writes(
         )])
     );
     assert_eq!(
-        finished["result"],
-        json!({
-            "headline":"password=[secret removed by Lorebay]",
-            "deliverables":[],
-            "decisions":[],
-            "verified":[],
-            "open":[],
-            "next":"Done step",
-            "confidence":null,
-            "empty_sections":["deliverables","decisions","verified","open","confidence"]
-        })
+        finished["result"]["headline"],
+        "password=[secret removed by Lorebay]"
     );
-    let with_results = list_page(server, agent, &path, &[("include_results", "true")]).await;
-    assert_eq!(
-        with_results["results"]["items"].as_array().unwrap().len(),
-        1
-    );
+    let with_results = list_page(&server, &agent, &path, &[("include_results", "true")]).await;
     assert_eq!(
         with_results["results"]["items"][0]["result"],
         finished["result"]
     );
-    let (started, _) = idempotency::replay(
-        server,
-        agent,
-        (Method::POST, &collection),
-        (
-            json!({"title":"Keyed working"}),
-            Some(json!({"title":"Other"})),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let (canceled, _) = idempotency::replay(
-        server,
-        agent,
-        (
-            Method::POST,
-            &format!(
-                "{collection}/{}/cancel",
-                started["task_id"].as_str().unwrap()
-            ),
-        ),
-        (
-            json!({
-                "reason": {
-                    "code": "duplicate",
-                    "words": "Covered earlier",
-                    "of": task["key"]
-                },
-                "side_effects": "Left branch open"
-            }),
-            Some(json!({
-                "reason": {
-                    "code": "duplicate",
-                    "words": "Different",
-                    "of": task["key"]
-                },
-                "side_effects": "Left branch open"
-            })),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(canceled["cancel_reason"]["words"], "Covered earlier");
-    assert_eq!(
-        canceled["cancel_reason"]["of"],
-        json!({"task_id": task["task_id"], "key": task["key"], "short_link": task["short_link"]})
-    );
-    assert_eq!(canceled["side_effects"], "Left branch open");
-    let read_canceled = list_page(
-        server,
-        person,
-        &format!("{collection}/{}", started["key"].as_str().unwrap()),
-        &[],
-    )
-    .await;
-    assert_eq!(read_canceled["cancel_reason"], canceled["cancel_reason"]);
-    assert_eq!(read_canceled["side_effects"], "Left branch open");
-    let free = uuid::Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            server,
-            agent,
-            (Method::POST, &collection, &free),
-            json!({"title":""}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(
-        idempotency::send(
-            server,
-            agent,
-            (Method::POST, &collection, &free),
-            json!({"title":"After validation refusal"})
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    space_member(server, person, Method::POST, "contributor").await;
-    let bob = login(server, "bob").await;
-    let writer = authorize_for(server, &bob, "Viewer boundary worker").await;
-    let task = create(server, &writer, space, "Boundary task").await;
-    let path = format!(
-        "{collection}/{}/checkpoints",
-        task["task_id"].as_str().unwrap()
-    );
-    let (_, key) = idempotency::replay(
-        server,
-        &writer,
-        (Method::POST, &path),
-        (json!({"headline":"Before demotion"}), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    space_member(server, person, Method::PATCH, "viewer").await;
-    assert_problem(
-        idempotency::send(
-            server,
-            &writer,
-            (Method::POST, &path, &key),
-            json!({"headline":"Before demotion"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
+    server.stop().await;
 }

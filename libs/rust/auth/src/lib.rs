@@ -159,6 +159,7 @@ mod sign_in;
 mod sign_up_policy;
 mod space_rows_purge;
 mod state;
+mod telemetry;
 mod tenant_rows_purge;
 mod token_verifier;
 

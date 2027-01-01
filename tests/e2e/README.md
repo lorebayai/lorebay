@@ -1,15 +1,13 @@
 # @lorebay/e2e
 
 The end-to-end suite, on Playwright Test. Journeys reach a Lorebay server
-only through a `Target`, which holds what discovery can't say: the surface
-bases, the CLI under test, the trusted authority, the mailbox, the
+only through a `Target`, which holds the surface bases, CLI under test, trusted authority, mailbox,
 capabilities the server must publish, its timers, ways to make and rename an
 org, and the web adapters and fixtures for the conformance cases.
-A host's own suite builds its config with `coreConfig` and writes its
-journeys with this package's `test`. The `lorebayd` target starts this
-checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
-generated users file, and another pair for each org a journey asks to have
-on a server of its own. The package also holds the story sweep (every story of
+A host builds its config with `coreConfig` and uses this package's `test`.
+The `lorebayd` target starts this checkout's server and `@lorebay/app` with
+generated users, plus a separate pair for each org that needs its own server.
+The package also holds the story sweep (every story of
 both Storybooks in Chromium) and `docs-shots` (manual PNGs in `docs/images/<part>/`).
 
 ## Usage
@@ -31,8 +29,8 @@ moon run tests/e2e:install-chromium
 The launcher and app use `WEB__LOCALE__FIXTURE=true`, and the servers listen on loopback.
 The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
 
-`root:journeys-reference-host` runs org joining on `reference_host` with a Node
-identity provider. Nightly runs it after `root:journeys`, on its own database.
+Nightly runs `root:journeys-reference-host` after `root:journeys`. It tests org
+joining on `reference_host` with a Node identity provider and its own database.
 The host-page journeys build `@lorebay/host-pages` and start it on loopback.
 
 Run on SQLite with `DATABASE_URL` unset.
@@ -83,6 +81,8 @@ moon run tests/e2e:docs-shots
 | --- | --- | --- |
 | `LOREBAY_DOCS_STORYBOOK` | `libs/ts/web/storybook-static` | Built Storybook folder for `docs-shots` (relative paths resolve from the repo root). |
 | `LOREBAY_E2E_PORT` | `27180` | The first of twelve consecutive loopback ports, up to 65524 (four each for the shared, own-org, and database-accounts servers) |
+| `LOREBAY_E2E_ACHIEVEMENT_REQUESTS` | server default | Set to `false` for goal short-link decisions. |
+| `LOREBAY_E2E_SIGN_IN_FRESH_FOR` | server default | Set to `0s` with Achievement requests disabled to exercise per-action password proof in the goal short-link journeys. |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 | `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
 | `LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL` | none | A third empty database on `DATABASE_URL`'s server, for an isolated database-accounts server. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |

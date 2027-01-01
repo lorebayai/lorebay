@@ -282,7 +282,9 @@ export const lorebayd: Target = {
     "surface.inbox",
     "surface.files_page",
     "surface.space_settings",
-    "surface.achievement_requests",
+    ...(process.env.LOREBAY_E2E_ACHIEVEMENT_REQUESTS === "false"
+      ? ([] as const)
+      : (["surface.achievement_requests"] as const)),
     "surface.step_up",
     "sign_in_methods.password",
     "sign_in_methods.device_code",

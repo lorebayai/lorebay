@@ -158,12 +158,8 @@
 }
 
 .footer {
-  display: flex;
   flex: none;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-xs);
   padding: var(--space-sm) 20px;
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   background: var(--color-surface);
@@ -173,13 +169,8 @@
   background: var(--color-surface-raised);
 }
 
-.overlay
-  .footer:has(> :is(button, a) + :is(button, a)):not(
-    :has(> :is(button, a) ~ :is(button, a) ~ :is(button, a))
-  )
-  > :is(button, a) {
-  flex: 1 1 0;
-  min-inline-size: 0;
+.footer:not([data-actions], [data-measuring]) {
+  flex-wrap: wrap;
 }
 
 .body {
@@ -304,7 +295,7 @@
       max(var(--space-md), env(safe-area-inset-right));
   }
 
-  .pushPanel .footer:not(:has(+ .phoneFooter)) {
+  .pushPanel .footer:not(:has(~ .phoneFooter)) {
     padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
   }
 
@@ -339,11 +330,8 @@
 }
 
 :is(.overlay[data-record][data-phone] .footer, .overlay[data-phone] .actions) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
   padding-block: var(--space-md)
     max(var(--space-md), env(safe-area-inset-bottom));
-  --button-touch-height: var(--space-2xl);
 }
 
 .overlay.overlay[data-variant="overlay"] .actions:empty {
@@ -351,11 +339,8 @@
 }
 
 .inlineActions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-xs);
   padding-block-end: env(safe-area-inset-bottom);
-  --button-touch-height: var(--space-2xl);
+  --button-touch-height: var(--button-answer-height);
 }
 
 .inlineActions:empty {

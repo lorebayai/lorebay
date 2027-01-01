@@ -16,7 +16,7 @@ pub(super) fn reworded(base: &Draft, draft: &Draft) -> bool {
     })
 }
 
-pub(super) async fn named_lines(
+pub(in crate::domain) async fn named_lines(
     tx: &DatabaseTransaction,
     tenant: &str,
     base: &Draft,

@@ -870,18 +870,30 @@ export const createStepUp = {
     }),
     z.object({
       namespace: z.string().min(1),
+      space: z.string().min(1),
+      goal: z.string().min(1),
+      decision: z.literal("confirm"),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
       request: z.string().min(1),
       decision: z.literal("approve"),
       password: z.string().min(1).optional(),
     }),
   ]),
-  answer: z.object({
-    outcome: z.literal("done"),
-    id: z.string(),
-    decision: z.string(),
-    request: z.string(),
-    expires_at: z.iso.datetime({ offset: true }),
-  }),
+  answer: z
+    .object({
+      outcome: z.literal("done"),
+      id: z.string(),
+      decision: z.string(),
+      request: z.string().optional(),
+      goal: z.string().optional(),
+      expires_at: z.iso.datetime({ offset: true }),
+    })
+    .refine(
+      ({ request, goal }) => (request === undefined) !== (goal === undefined),
+    ),
   surface: "step_up",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

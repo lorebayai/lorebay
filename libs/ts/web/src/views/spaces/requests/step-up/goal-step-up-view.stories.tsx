@@ -1,10 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, fn } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
   sampleGoalStepUp,
+  sampleGoalLink,
   sampleRevisedGoalStepUp,
   goalStepUpReceipt,
 } from "../../../../sample/goal-step-up";
@@ -200,4 +201,222 @@ export const Withdrawn: Story = {
       canNotYet: false,
     },
   },
+};
+
+export const GoalLink: Story = {
+  name: "Goal link",
+  args: { model: sampleGoalLink() },
+  play: async ({ args, canvas, canvasElement, userEvent }) => {
+    await expect(canvasElement.innerText).not.toContain(
+      "Each agent's own tool enforces its limits.",
+    );
+    const count = { name: "6 of 6 checks passed" };
+    const seeDetails = canvas.getByRole("button", { name: "See details" });
+    if (!args.phone)
+      await expect(canvas.queryByRole("button", count)).not.toBeInTheDocument();
+    await userEvent.click(seeDetails);
+    await expect(
+      canvas.getByText("Each agent's own tool enforces its limits."),
+    ).toBeVisible();
+    await expect(
+      canvas.getAllByRole("link", { name: "crew-launch-preview.key" }),
+    ).toHaveLength(6);
+    const hideDetails = canvas.getByRole("button", { name: "Hide details" });
+    const openedCount = canvas.getByRole("button", count);
+    await expect(hideDetails).toBeVisible();
+    await expect(openedCount).toHaveAttribute("aria-expanded", "true");
+    await expect(openedCount).toHaveAttribute(
+      "aria-controls",
+      requiredFixture(
+        hideDetails.getAttribute("aria-controls"),
+        "check evidence panel",
+      ),
+    );
+    await expect(
+      canvas.getAllByText(/one planned task|1 planned task/u),
+    ).toHaveLength(1);
+    await expect(
+      canvas.getByRole("link", { name: "See the goal" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: /^Confirm$/u }),
+    ).toBeVisible();
+    if (!args.phone) {
+      openedCount.focus();
+      await userEvent.keyboard("{Enter}");
+      await expect(seeDetails).toHaveFocus();
+      await userEvent.click(seeDetails);
+    }
+  },
+};
+export const GoalLinkPhone: Story = {
+  name: "Goal link on a phone",
+  args: { model: sampleGoalLink({ count: 8 }), phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, userEvent }) => {
+    const checks = canvas.getByRole("button", { name: "8 of 8 checks passed" });
+    await expect(checks).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(checks);
+    await expect(
+      canvas.getByText("Print contract is signed", { exact: true }),
+    ).toBeVisible();
+    const hide = canvas.getByRole("button", { name: "Hide details" });
+    await expect(hide).toHaveAttribute("aria-expanded", "true");
+    await expect(hide).toHaveAttribute(
+      "aria-controls",
+      requiredFixture(
+        checks.getAttribute("aria-controls"),
+        "check evidence panel",
+      ),
+    );
+    await userEvent.click(hide);
+    await expect(checks).toHaveAttribute("aria-expanded", "false");
+  },
+};
+export const GoalLinkManyChecks: Story = {
+  name: "Goal link with many checks",
+  args: { model: sampleGoalLink({ count: 11, noPursuer: true }) },
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByText("11 of 11", { exact: true })).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: /^11 of 11/u }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(
+      canvas.getByRole("link", { name: "See the goal" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getAllByRole("link", { name: "crew-launch-preview.key" }),
+    ).toHaveLength(11);
+    await expect(
+      canvas.queryByText(/checked by Miles/u),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Hide details" }));
+  },
+};
+export const GoalLinkOneCheck: Story = {
+  name: "Goal link with one check",
+  args: { model: sampleGoalLink({ count: 1 }) },
+};
+export const GoalLinkClaimed: Story = {
+  name: "Goal link claimed checks",
+  args: { model: sampleGoalLink({ claimed: 2 }) },
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: "Yes, ready" }));
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "The launch page is ready" }),
+      ).toHaveFocus(),
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "Print contract is signed" }),
+      ).toHaveFocus(),
+    );
+  },
+};
+export const GoalLinkClaimedWithFile: Story = {
+  name: "Goal link claimed check with a file",
+  args: { model: sampleGoalLink({ claimed: 1, file: true }) },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: "crew-rollout-checklist.pdf" }),
+    ).toBeVisible();
+  },
+};
+const goalLinkPasswordModel = sampleGoalLink({ claimed: 1, password: true });
+const goalLinkPassword = {
+  ...password,
+  model: goalLinkPasswordModel,
+  passes: new Set(
+    claimedChecks(
+      requiredFixture(
+        goalLinkPasswordModel.preview,
+        "goal link password preview",
+      ),
+    ),
+  ),
+};
+export const GoalLinkPassword: Story = {
+  name: "Goal link password",
+  args: goalLinkPassword,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const count = canvas.getByRole("button", { name: "6 of 6 checks passed" });
+    await userEvent.click(count);
+    await expect(
+      canvas.getAllByRole("link", { name: "crew-launch-preview.key" }),
+    ).toHaveLength(6);
+    const field = canvas.getByLabelText("Your password");
+    const confirm = canvas.getByRole("button", { name: /^Confirm$/u });
+    const back = canvas.getByRole("button", { name: /^Back$/u });
+    const viewport = requiredFixture(
+      canvasElement.ownerDocument.defaultView,
+      "story window",
+    );
+    await waitFor(async () => {
+      await expect(field.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+      await expect(confirm.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport.innerHeight,
+      );
+      await expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport.innerHeight,
+      );
+    });
+    await expect(
+      canvas.queryByText("Each agent's own tool enforces its limits."),
+    ).not.toBeInTheDocument();
+    await userEvent.click(count);
+  },
+};
+export const GoalLinkWrongPassword: Story = {
+  name: "Goal link wrong password",
+  args: { ...goalLinkPassword, card: WrongPassword.args?.card },
+  play: async ({ canvas }) => {
+    const password = canvas.getByLabelText("Your password", { exact: true });
+    await expect(password).toHaveAttribute("aria-invalid", "true");
+    await expect(password).toHaveAccessibleDescription(
+      /password doesn't match/iu,
+    );
+    await expect(canvas.queryByText(/this request is still open/iu)).toBeNull();
+  },
+};
+export const GoalLinkNotYet: Story = {
+  name: "Goal link Not yet",
+  args: {
+    model: sampleGoalLink(),
+    card: { ...initialCardState, mode: "declining" },
+  },
+};
+export const GoalLinkConfirmed: Story = {
+  name: "Goal link confirmed receipt",
+  args: { model: sampleGoalLink({ receipt: "confirmed" }) },
+};
+export const GoalLinkNotYetReceipt: Story = {
+  name: "Goal link Not yet receipt",
+  args: { model: sampleGoalLink({ receipt: "notYet" }) },
+};
+export const GoalLinkRevised: Story = {
+  name: "Goal link revised checks",
+  args: { ...RevisedChecks.args, model: sampleGoalLink({ claimed: 1 }) },
+};
+export const GoalLinkClosed: Story = {
+  name: "Goal link closed after a check changed",
+  args: { ...RevisedChecks.args, model: sampleGoalLink({ closed: true }) },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", { name: /^Launch Crew$/u }),
+    ).toBeVisible();
+    await expect(canvas.getByText("A check no longer passes.")).toHaveAttribute(
+      "role",
+      "status",
+    );
+    await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
+    await expect(canvas.getByRole("link", { name: "See goal" })).toBeVisible();
+  },
+};
+export const GoalLinkLongNames: Story = {
+  name: "Goal link long names",
+  args: { model: sampleGoalLink({ long: true }) },
 };

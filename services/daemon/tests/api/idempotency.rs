@@ -117,23 +117,10 @@ pub(crate) fn strip_notices(value: &mut Value, notices: &[&str]) {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn cross_tenant_and_cross_account_idempotency_isolation() {
+async fn cross_tenant_idempotency_isolates_spaces_and_tasks() {
     let server = api_helpers::two_people_with_personal_spaces().await;
     let alice = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
-    let bob_response = server
-        .create_session(
-            "127.0.0.1",
-            Some(api_helpers::DEVICE_A),
-            None,
-            api_helpers::password_session("bob", api_helpers::TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(bob_response.status(), StatusCode::CREATED);
-    let bob = bob_response.json::<Value>().await.unwrap();
+    let bob = api_helpers::create_password_session_for(&server, "bob", api_helpers::DEVICE_A).await;
     let path = "/v1/namespaces/alice/spaces";
     let (space, key) = replay(
         &server,
@@ -185,6 +172,14 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
         )
         .await;
     }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn cross_account_idempotency_isolates_me_routes() {
+    let server = api_helpers::two_people_with_personal_spaces().await;
+    let alice = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
+    let bob = api_helpers::create_password_session_for(&server, "bob", api_helpers::DEVICE_A).await;
     let key = Uuid::now_v7().to_string();
     for (tokens, namespace) in [(&alice, "alice"), (&bob, "bob")] {
         let response = send(
@@ -225,17 +220,14 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
             "/v1/me/device-requests/{}",
             code["user_code"].as_str().unwrap()
         );
-        assert_eq!(
-            send(
-                &server,
-                tokens,
-                (Method::POST, &path, &key),
-                json!({"decision":"confirm", "namespace":namespace})
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
+        let response = send(
+            &server,
+            tokens,
+            (Method::POST, &path, &key),
+            json!({"decision":"confirm", "namespace":namespace}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
     }
     server.stop().await;
 }

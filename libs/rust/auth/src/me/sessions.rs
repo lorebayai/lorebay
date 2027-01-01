@@ -29,6 +29,7 @@ use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, internal_problem, not_found_problem};
 use crate::repository::device::{DevicePage, DeviceRepository};
 use crate::repository::session::SessionRepository;
+use crate::telemetry::{AuthFlow, record_problem_result};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -190,6 +191,18 @@ pub(crate) async fn delete_current(
 }
 
 async fn delete_named(
+    state: &AuthState,
+    caller: SignedInAccount,
+    session: &str,
+    key: Option<IdempotencyKey>,
+    credential: Option<Secret<String>>,
+) -> Result<Response, AuthProblem> {
+    let result = end_named_session(state, caller, session, key, credential).await;
+    record_problem_result(AuthFlow::SessionEnd, &result, None);
+    result
+}
+
+async fn end_named_session(
     state: &AuthState,
     caller: SignedInAccount,
     session: &str,

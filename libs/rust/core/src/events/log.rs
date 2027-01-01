@@ -273,6 +273,25 @@ pub(super) async fn events_by_id(
         .collect()
 }
 
+pub(super) async fn next_event_timestamp(
+    connection: &impl ConnectionTrait,
+    after: Position,
+) -> Result<Option<(Uuid, DateTime<Utc>)>, DbErr> {
+    let backend = connection.get_database_backend();
+    let row = Entity::find()
+        .select_only()
+        .columns([Column::Id, Column::OccurredAt])
+        .filter(committed_prefix(backend))
+        .filter(after_position(backend, after))
+        .order_by_asc(Column::Xid)
+        .order_by_asc(Column::Seq)
+        .limit(1)
+        .into_tuple::<(Uuid, DateTime<FixedOffset>)>()
+        .one(connection)
+        .await?;
+    Ok(row.map(|(id, occurred_at)| (id, occurred_at.with_timezone(&Utc))))
+}
+
 pub(crate) fn committed_prefix(backend: DbBackend) -> Condition {
     let condition = Condition::all();
     if backend == DbBackend::Postgres {

@@ -19,7 +19,10 @@ pub enum HashKeyError {
 
 /// A keyed hash suitable for a rate-limit store key.
 #[derive(Clone, Debug)]
-pub struct LimiterKey(String);
+pub struct LimiterKey {
+    hash: String,
+    bucket: &'static str,
+}
 
 impl HashKey {
     fn from_bytes(bytes: &[u8]) -> Self {
@@ -50,8 +53,11 @@ impl HashKey {
         Ok(Self::from_bytes(&bytes))
     }
 
-    pub fn limiter_key(&self, label: &str, value: &str) -> LimiterKey {
-        LimiterKey(self.keyed_hash(label, value))
+    pub fn limiter_key(&self, label: &'static str, value: &str) -> LimiterKey {
+        LimiterKey {
+            hash: self.keyed_hash(label, value),
+            bucket: label,
+        }
     }
 
     /// HMAC-SHA-256 of the length-prefixed label and value, as lowercase hex.
@@ -83,7 +89,11 @@ impl fmt::Debug for HashKey {
 
 impl LimiterKey {
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.hash
+    }
+
+    pub fn bucket(&self) -> &'static str {
+        self.bucket
     }
 }
 

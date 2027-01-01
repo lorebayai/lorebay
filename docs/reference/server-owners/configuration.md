@@ -667,7 +667,7 @@ the provider accepted the message, which does not guarantee inbox delivery.
 | `telemetry.log_filter` | `info` | `EnvFilter` directives | Tracing filter directives applied to stdout logs and exported spans. |
 | `telemetry.log_format` | `json` | `json` or `text` | Format used for stdout logs. |
 | `telemetry.otlp_endpoint` | unset | HTTP(S) collector base URL | OTLP/HTTP endpoint for exporting traces and metrics (`unset` disables export). |
-| `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry. |
+| `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry; also how often consumer lag and parked rows are sampled. |
 | `telemetry.trace_sample_ratio` | `1.0` | `0` to `1` | Fraction of root traces sampled for OTLP export. |
 
 ### Release

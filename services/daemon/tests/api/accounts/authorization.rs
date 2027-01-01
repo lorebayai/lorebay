@@ -218,10 +218,6 @@ async fn server_with_outsider() -> (Server, Value, Value) {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "full consent metadata, zero-agent exchange and first join"
-)]
 async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     let server = Server::configured(|config| {
         config["bases"]["web"] = json!("https://lorebay.test:8443/");
@@ -234,12 +230,42 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     ));
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let cli = server.tokens().await;
+    assert!(server.agent_names(&cli).await.is_empty());
+    input["decision"] = json!("connect");
+    input["posts"] = json!(true);
+    let query = decide(&server, "team", input.clone(), &session).await;
+    assert_eq!(query["tenant"], "example");
+    assert_eq!(query["state"], STATE);
+    assert!(!query.contains_key("error"));
+    let exchanged = successful_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", input["client_id"].as_str().unwrap()),
+                ("code", &query["code"]),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ])
+            .await,
+    )
+    .await;
+    assert!(server.agent_names(&cli).await.is_empty());
+    join_authorized_agent(&server, &cli, &exchanged).await;
+    assert_eq!(server.agent_names(&cli).await, ["Example client"]);
+    assert_posting_provenance_decisions(&server, &session, &cli).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn create_sign_in_refuses_unknown_namespace_missing_posts_and_wrong_method() {
+    let server = Server::start().await;
+    let input = registered_request(&server).await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
     let body = json!({"request": input, "decision": "connect", "posts": true});
     for (namespace, consent) in [(TEST_USERNAME, body.clone()), ("unknown", json!({}))] {
         let response = decision(&server, namespace, consent, Some(&session)).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
-    assert!(server.agent_names(&cli).await.is_empty());
     assert_invalid(
         decision(
             &server,
@@ -264,28 +290,6 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
         "validation.method_not_allowed",
     )
     .await;
-    input["decision"] = json!("connect");
-    input["posts"] = json!(true);
-    let query = decide(&server, "team", input.clone(), &session).await;
-    assert_eq!(query["tenant"], "example");
-    assert_eq!(query["state"], STATE);
-    assert!(!query.contains_key("error"));
-    let exchanged = successful_tokens(
-        server
-            .token_request(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", input["client_id"].as_str().unwrap()),
-                ("code", &query["code"]),
-                ("redirect_uri", REDIRECT_URI),
-                ("code_verifier", PKCE_VERIFIER),
-            ])
-            .await,
-    )
-    .await;
-    assert!(server.agent_names(&cli).await.is_empty());
-    join_authorized_agent(&server, &cli, &exchanged).await;
-    assert_eq!(server.agent_names(&cli).await, ["Example client"]);
-    assert_posting_provenance_decisions(&server, &session, &cli).await;
     server.stop().await;
 }
 

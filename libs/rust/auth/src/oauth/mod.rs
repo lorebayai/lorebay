@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
-use error::OAuthError;
+pub(crate) use error::OAuthError;
 use lorebay_http::{JSON_MEDIA_TYPE, RouteLimits, apply_limits};
 use typed_builder::TypedBuilder;
 
