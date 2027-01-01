@@ -272,9 +272,7 @@ export function useSecondStepSettings({
           !lost && locked && result.retryAt
             ? nextMinuteMs(result.retryAt)
             : undefined;
-        setLockUntil(
-          until !== undefined && until > Date.now() ? until : undefined,
-        );
+        setLockUntil(until);
         showCode({ value: code, status: !lost && locked ? "locked" : "wrong" });
         if (!unavailable) router.refresh();
         return;

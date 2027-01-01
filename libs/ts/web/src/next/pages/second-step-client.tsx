@@ -118,7 +118,7 @@ export function SecondStepClient({
     : undefined;
 
   useEffect(() => {
-    if (!locked || lockUntil === undefined || lockUntil <= Date.now()) return;
+    if (!locked || lockUntil === undefined) return;
     let timer: number | undefined;
     const maxDelay = 2_147_483_647;
     const tick = () => {
@@ -129,7 +129,10 @@ export function SecondStepClient({
       }
       setExpiredFor(result);
     };
-    timer = window.setTimeout(tick, Math.min(lockUntil - Date.now(), maxDelay));
+    timer = window.setTimeout(
+      tick,
+      Math.max(0, Math.min(lockUntil - Date.now(), maxDelay)),
+    );
     return () => {
       window.clearTimeout(timer);
     };
