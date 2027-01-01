@@ -1983,19 +1983,23 @@ here.
   each. Use 64px figures (48px on phones) and stack when space runs out. An
   amount is 56px, or 40px from ten digits, and says what it is for. A quote
   includes quotation marks, uses 34px type and has 1.16 line height.
-- **Checks.** Put a 6px bar below the 40px serif count and its small gray
-  noun. The bar fills once in 300ms and appears immediately with reduced
-  motion. A plain row has a 12–16px mark, the check name, a state word at
-  the end and 12px block padding. A tick means done. Passed checks can fold
-  under their count. On wide screens the open check and its real file stand
-  48px beside the 316px list.
+- **Checks.** Put a 6px bar with a quiet neutral track below the 40px serif
+  count and its small gray noun. The bar fills once in 300ms and appears
+  immediately with reduced motion. A plain row has a 12–16px mark on the
+  first line, the check name, a state word at the end and 12px block padding.
+  A tick and muted name mean done. The selected name uses full ink. Passed
+  checks can fold under a count aligned with the names. On wide screens
+  the open check and its real file stand 48px beside the 316px list.
 - **Gone page.** A 48px title (36px on phones) says what happened. One line
-  gives the actor, date and reason. One button at least 260px by 48px leads
-  on as the primary action and fills the width on phones. Show “See details” beneath the button
-  when there are details to read. At enlarged text sizes, cap the phone title
-  by the available width. The page uses words alone on its surface.
+  in 16px type gives the actor, date and reason. One button at least 260px
+  by 48px leads on as the primary action and fills the width on phones. Center
+  “See details” beneath the button in both states. At enlarged text sizes,
+  cap the title by the available width on phones and computers. The page
+  uses words alone on its surface.
 - **Steps.** Use 34px serif numbers and hairlines between steps. The active
-  step uses 28px serif text and holds the button. Completed steps stay quiet.
+  step uses 28px serif text and holds the button. Completed steps keep their
+  numeral in muted ink. Cap the title and numeral in narrow columns at
+  enlarged text sizes so the step title wraps at word breaks.
 - **Choice in a sentence.** An underlined picker takes the height and weight
   of its title. A long value wraps, and the chevron stays at its end. The
   options open beside the title or in the select sheet on a small touch screen.
@@ -2335,10 +2339,9 @@ components:
   entity-picker-active-mark: {width: "{spacing.3xs}", height: 18px}
   entity-picker-chip: {height: 26px}
   entity-picker-field-icon: {size: 14px}
-  steps-number: {width: 2.5rem, typography: "600 2.125rem/1 var(--font-fraunces)"}
-  steps-active: {typography: "600 1.75rem/1.15 var(--font-fraunces)"}
+  steps-number: {width: 2.5rem, size: 2.125rem, typography: "600 var(--steps-number-size)/1 var(--font-fraunces)"}
+  steps-active: {size: 1.75rem, typography: "600 var(--steps-active-size)/1.15 var(--font-fraunces)"}
   steps-quiet: {typography: "{typography.body-lg}"}
-  steps-check: {size: 1.125rem}
   steps-story: {width: 616px}
   steps-story-action: {width: 200px}
   steps-story-tool: {size: 0.8em}
@@ -2917,7 +2920,7 @@ components:
   select-sheet-fade: {size: 150ms}
   select-handle: {height: 5px}
   select-chevron: {width: 14px}
-  select-title-chevron: {size: 0.5em}
+  select-title-chevron: {size: 0.65em}
   combobox: {width: 288px, rounded: 12px}
   combobox-trigger: {width: 280px}
   combobox-list: {height: 316px}
@@ -3441,10 +3444,10 @@ components:
   checks-layout-list: {width: 316px}
   checks-layout-gap: {size: "{spacing.2xl}"}
   gone-page: {width: 640px}
-  gone-page-title: {typography: "600 3rem/1.08 var(--font-fraunces)"}
+  gone-page-title: {size: 3rem, typography: "600 var(--gone-page-title-size)/1.08 var(--font-fraunces)"}
   gone-page-phone-title: {size: 2.25rem, typography: "600 var(--gone-page-phone-title-size)/1.12 var(--font-fraunces)"}
   gone-page-action: {width: 260px}
-  meter-goal: {height: 6px, backgroundColor: "{colors.bar-soft}"}
+  meter-goal: {height: 6px, backgroundColor: "{colors.outline-subtle}"}
   meter-compact: {backgroundColor: "{colors.outline-subtle}", width: 64px, height: 6px}
   meter-compact-indicator: {backgroundColor: "{colors.on-surface}"}
   meter-default: {backgroundColor: "{colors.primary}"}

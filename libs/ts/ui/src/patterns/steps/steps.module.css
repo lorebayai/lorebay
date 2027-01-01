@@ -18,12 +18,6 @@
   padding-block: var(--space-md);
 }
 
-@container steps (width <= 14rem) {
-  .step {
-    grid-template-columns: minmax(1ch, max-content) minmax(0, 1fr);
-  }
-}
-
 .step + .step {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
@@ -34,15 +28,11 @@
   color: var(--color-on-surface-subtle);
   font: var(--steps-number-typography);
   font-variant-numeric: tabular-nums;
+  font-variation-settings: var(--type-headline-lg-variation);
 }
 
 .step[data-state="current"] .marker {
   color: var(--color-primary);
-}
-
-.marker .check {
-  inline-size: var(--steps-check-size);
-  block-size: var(--steps-check-size);
 }
 
 .heading {
@@ -60,6 +50,21 @@
 .step[data-state="current"] .title {
   color: var(--color-on-surface);
   font: var(--steps-active-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+@container steps (width <= 14rem) {
+  .step {
+    grid-template-columns: minmax(1ch, max-content) minmax(0, 1fr);
+  }
+
+  .marker {
+    font-size: clamp(1.5rem, 12cqi, var(--steps-number-size));
+  }
+
+  .step[data-state="current"] .title {
+    font-size: clamp(1.25rem, 11cqi, var(--steps-active-size));
+  }
 }
 
 .body {

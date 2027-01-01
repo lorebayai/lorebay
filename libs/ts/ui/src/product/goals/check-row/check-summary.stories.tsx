@@ -1,5 +1,7 @@
+import { IntlProvider } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { expect, within } from "storybook/test";
 import { Button } from "../../../primitives/button";
 import { FilePreview } from "../../files/file-preview";
 import { AgentQuote } from "../../shared/agent-quote";
@@ -110,17 +112,15 @@ function GoalChecks({
             className={styles.evidence}
             data-answering={answering || refused || working || undefined}
           >
-            <div className={styles.preview}>
-              {fold ? (
-                <AgentQuote variant="display" text={checkHelpDesk.quote} />
-              ) : (
+            {!fold && (
+              <div className={styles.preview}>
                 <FilePreview
                   {...storyDecisionFiles.policy}
                   copy={filePreviewCopy}
                   embedded
                 />
-              )}
-            </div>
+              </div>
+            )}
             <div className={styles.answerTeaser}>
               <QuestionSheet
                 title={question}
@@ -146,6 +146,12 @@ function GoalChecks({
               <QuestionSheet
                 title={question}
                 asker={storyDecision.file.asker}
+                emphasis={fold ? "figure" : undefined}
+                lead={
+                  fold && (
+                    <AgentQuote variant="display" text={checkHelpDesk.quote} />
+                  )
+                }
                 actions={
                   <>
                     <Button
@@ -237,7 +243,18 @@ export const Arabic: Story = {
   tags: ["!rtl"],
   render: () => (
     <main className={styles.stage}>
-      <CheckProgress done={3} total={6} noun="فحوص" />
+      <IntlProvider
+        locale="ar-EG"
+        messages={{
+          ui: {
+            goalChecks: {
+              checkSummary: { count: "<n>{done}</n> من <n>{total}</n>" },
+            },
+          },
+        }}
+      >
+        <CheckProgress done={3} total={6} noun="فحوص" />
+      </IntlProvider>
       <CheckPlainList>
         <CheckPlainRow
           mark="failed"
@@ -247,4 +264,9 @@ export const Arabic: Story = {
       </CheckPlainList>
     </main>
   ),
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByRole("meter", { name: "فحوص" }),
+    ).toHaveAttribute("aria-valuetext", "٣ من ٦");
+  },
 };

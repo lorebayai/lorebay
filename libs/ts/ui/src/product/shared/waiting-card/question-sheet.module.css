@@ -28,7 +28,7 @@
   min-inline-size: 0;
 }
 
-.sheet:is(:not([data-slim]), :has(.face)) > .content {
+.sheet:not([data-slim]) > .content {
   container: question-content / inline-size;
 }
 

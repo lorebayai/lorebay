@@ -33,18 +33,21 @@ export function CheckProgress({
   const t = useTranslations();
   const { number } = useFormats();
   const labelId = useId();
-  const count = t("ui.goalChecks.checkSummary.count", {
+  const count = {
     done: number(done),
     total: number(total),
-  });
+  };
 
   return (
     <div className={styles.progress}>
       <div className={styles.progressLine}>
         <p className={styles.progressCount}>
-          <LtrValue className={styles.count} aria-hidden="true">
-            {count}
-          </LtrValue>{" "}
+          <span className={styles.count} aria-hidden="true" dir="auto">
+            {t.rich("ui.goalChecks.checkSummary.count", {
+              ...count,
+              n: (value) => <LtrValue>{value}</LtrValue>,
+            })}
+          </span>
           <span id={labelId} className={styles.noun}>
             {noun}
           </span>
@@ -57,7 +60,10 @@ export function CheckProgress({
         max={Math.max(1, total)}
         value={done}
         aria-labelledby={labelId}
-        aria-valuetext={count}
+        aria-valuetext={t.markup("ui.goalChecks.checkSummary.count", {
+          ...count,
+          n: (value) => value,
+        })}
       >
         <MeterTrack>
           <MeterIndicator />

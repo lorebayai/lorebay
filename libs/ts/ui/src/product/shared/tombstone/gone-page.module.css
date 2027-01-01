@@ -26,10 +26,16 @@
   inline-size: 100%;
   margin: 0;
   font: var(--gone-page-title-typography);
+  font-size: clamp(1.75rem, 10cqi, var(--gone-page-title-size));
+  font-variation-settings: var(--type-headline-lg-variation);
   text-wrap: balance;
 }
 
-.line,
+.line {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-lg);
+}
+
 .note {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
@@ -51,6 +57,7 @@
 .detailsTrigger[data-variant="detail"] {
   inline-size: auto;
   gap: var(--space-2xs);
+  margin-inline: auto;
 }
 
 .detailsTrigger[data-variant="detail"] > span {
@@ -69,6 +76,7 @@
   .title {
     font: var(--gone-page-phone-title-typography);
     font-size: clamp(1.5rem, 12cqi, var(--gone-page-phone-title-size));
+    font-variation-settings: var(--type-headline-lg-variation);
   }
 
   .action {

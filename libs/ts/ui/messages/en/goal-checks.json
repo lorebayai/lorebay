@@ -1,6 +1,6 @@
 {
   "checkSummary": {
-    "count": "{done} of {total}",
+    "count": "<n>{done}</n> of <n>{total}</n>",
     "passedFold": "<n>{count}</n> passed",
     "waiting": "Waiting on you",
     "passed": "Passed",

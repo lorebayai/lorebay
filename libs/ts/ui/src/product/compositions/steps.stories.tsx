@@ -12,7 +12,13 @@ import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { CopyButton } from "../../primitives/copy-button";
 import { Link } from "../../primitives/link";
-import { Select, SelectContent, SelectTrigger } from "../../primitives/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+} from "../../primitives/select";
 import { Tray } from "../../primitives/tray";
 import { HarnessLogo } from "../agents/harness-logo";
 import { ManualCopy } from "../shared/manual-copy";
@@ -500,7 +506,13 @@ function ConnectTitle({
                 />
               }
             />
-            <SelectContent sheetTitle={arabic ? "الأداة" : "Tool"} />
+            <SelectContent sheetTitle={arabic ? "الأداة" : "Tool"}>
+              <SelectList>
+                {toolChoices.map((choice) => (
+                  <SelectItem key={choice.value} {...choice} />
+                ))}
+              </SelectList>
+            </SelectContent>
           </Select>
           <br />
           {arabic ? "بمساحة" : "to"}{" "}
@@ -520,7 +532,13 @@ function ConnectTitle({
                 variant="title"
                 aria-label={arabic ? "المساحة" : "Space"}
               />
-              <SelectContent wrap sheetTitle={arabic ? "المساحة" : "Space"} />
+              <SelectContent wrap sheetTitle={arabic ? "المساحة" : "Space"}>
+                <SelectList>
+                  {places.map((choice) => (
+                    <SelectItem key={choice.value} {...choice} />
+                  ))}
+                </SelectList>
+              </SelectContent>
             </Select>
           )}
         </h1>

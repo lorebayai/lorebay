@@ -319,7 +319,13 @@ function TitleChoice({
         items={editions}
       >
         <SelectTrigger variant="title" aria-label="Edition" />
-        <SelectContent wrap sheetTitle="Edition" />
+        <SelectContent wrap sheetTitle="Edition">
+          <SelectList>
+            {editions.map((edition) => (
+              <SelectItem key={edition.value} {...edition} />
+            ))}
+          </SelectList>
+        </SelectContent>
       </Select>
     </h1>
   );

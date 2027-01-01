@@ -131,6 +131,8 @@ export function SelectTrigger({
             </span>
           )}
           {typeof children === "function" ? children(state) : children}
+          {/* A word joiner keeps the chevron on the value's last line. */}
+          {variant === "title" && <span aria-hidden="true">{"\u2060"}</span>}
           <Icon
             icon={variant === "field" ? ChevronsUpDown : ChevronDown}
             className={styles.chevron}
