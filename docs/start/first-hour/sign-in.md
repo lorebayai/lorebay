@@ -7,7 +7,8 @@ Create an account or sign in to open Lorebay.
 ## What you need
 
 - A web browser.
-- Your server address and setup link or sign-in details, if self-hosted.
+- On a company or self-hosted server: a setup link, or a username and
+  password, from your admin. No account yet? Ask your admin for one.
 
 Check the address in your browser: **lorebay.ai** is Lorebay Cloud; any other
 address is a company or self-hosted server.
@@ -31,24 +32,20 @@ address is a company or self-hosted server.
 
 ## On a company or self-hosted server
 
-1. If your admin sent you a setup link, open it in your browser.
-2. On **Set a new password**, enter a **New password** (and **Confirm new
-   password**, if shown) and choose **Save password**, or fill in **Create your
-   account** and choose **Create account** for an invitation link. You are
-   signed in at once.
+1. Open the setup link your admin sent you, or your server's web address if
+   you were given a username and password.
+2. With a setup link, fill in **New password** (or the **Create your
+   account** form) and choose **Save password** (or **Create account**). You
+   are signed in at once.
 
    ![Set a new password screen from a setup
    link](../../images/start/sign-in-setup-password.png)
 
-3. Otherwise, open your server's web address in your browser.
+3. Otherwise, enter your **Username or email** and **Password** and choose
+   **Sign in**, or choose your company's sign-in button if shown.
 
    ![Sign in screen with Username or email and
    Password](../../images/start/sign-in-self-hosted.png)
-
-4. Enter your **Username or email** and **Password** and choose **Sign in**, or
-   choose your company's sign-in button if shown.
-5. If you have no account or setup link yet, ask your server admin to send you
-   one.
 
 ## What you see now
 
