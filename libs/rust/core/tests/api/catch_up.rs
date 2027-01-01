@@ -18,12 +18,11 @@ use lorebay_core::{
     DisplayNameChange, Event, FeedError, FeedFilters, FeedPosition, Hint, KnowledgeChanges,
     KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler,
     NewKnowledgeEntry, NewTask, Position, Presence, RESYNC_KIND, RecordRef, Refs, Refusal,
-    RefusalKind, RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead, SpaceAccessError,
-    States, TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation,
-    catch_up_purge_functions, change_index_consumer, change_knowledge_entry, check_live_scopes,
-    create_knowledge_entry, create_task, delete_task, finish_task, get_since_you_looked, list_feed,
-    mark_seen, read_events, remove_space_member, resolve_live_open, resolve_task_viewer,
-    resolve_viewer_scopes_in_namespace, space_of_target,
+    RefusalKind, Scope, SeenMark, SeenMutes, SeenRead, SpaceAccessError, States, TargetKind,
+    TaskError, VersionedKnowledgeTarget, WriteOperation, catch_up_purge_functions,
+    change_index_consumer, change_knowledge_entry, check_live_scopes, create_knowledge_entry,
+    create_task, delete_task, finish_task, get_since_you_looked, list_feed, mark_seen, read_events,
+    resolve_live_open, resolve_task_viewer, resolve_viewer_scopes_in_namespace, space_of_target,
 };
 
 use lorebay_core::{
@@ -1394,8 +1393,7 @@ async fn resolve_task_viewer_names_only_space_members() {
         let other = mk_space(state, owner, "other").await;
         let (_, outsider) = org_member(state, &resolver, owner, "outsider", &[&other]).await;
         let (_, former) = org_member(state, &resolver, owner, "former", &[SPACE]).await;
-        let confirmation = RemovalConfirmation::Confirmed;
-        remove_space_member(state, owner, SPACE, "former", confirmation)
+        super::helpers::remove_space_member_confirmed(state, owner, SPACE, "former")
             .await
             .unwrap();
         let foreign = other_tenant(fixture).await.person_id;
@@ -2631,15 +2629,9 @@ async fn check_agent_space_intersection(fixture: &Fixture) {
     let _ = new_task_in_space(&fixture.state, &harbor, SPACE, "Shared task").await;
     let _ = new_task_in_space(&fixture.state, &sam_other, &left, "Left task").await;
     let _ = new_task_in_space(&fixture.state, &sam_other, &unjoined, "Unjoined task").await;
-    remove_space_member(
-        &fixture.state,
-        owner,
-        &left,
-        "sam",
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    super::helpers::remove_space_member_confirmed(&fixture.state, owner, &left, "sam")
+        .await
+        .unwrap();
     index_feed(fixture, 3, |record| record.kind == "task").await;
     let page = list_feed(
         &fixture.state,

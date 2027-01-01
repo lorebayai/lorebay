@@ -1,11 +1,12 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use lorebay_core::{
     ActorChannel, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalHealthValue, HandOff,
     LibraryState, PersonRequestTarget, REQUEST_REMINDER_DUE, WaitingRequestFilters, ack_goal,
-    add_request_reminders, answer_goal, archive_space, block_goal, goal_updates_due,
-    hand_off_request, list_relayed_decisions, not_me_request, read_person_request,
-    record_request_opening_if_needed, withdraw_person_request,
+    add_request_reminders, answer_goal, block_goal, goal_updates_due, hand_off_request,
+    list_relayed_decisions, not_me_request, read_person_request, record_request_opening_if_needed,
+    withdraw_person_request,
 };
 use lorebay_http::ApiTime;
 
@@ -350,7 +351,7 @@ async fn departure_clears_blocked_health() {
                 .unwrap();
             assert_eq!(blocked.health.health, Some(GoalHealthValue::BlockedGoal));
             if cause == "archive" {
-                archive_space(&f.state, &f.person, SPACE, true)
+                helpers::archive_space_confirmed(&f.state, &f.person, SPACE)
                     .await
                     .unwrap();
             } else {

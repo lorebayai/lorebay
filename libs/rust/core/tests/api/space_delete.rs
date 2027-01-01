@@ -1,3 +1,4 @@
+use crate::helpers;
 use lorebay_core::SpaceInputError;
 use lorebay_core::{AgentStorage, PersonStorage, StorageTotals};
 use std::iter::once;
@@ -15,9 +16,9 @@ use lorebay_core::{
     PersonRequestRevision, PursuitTarget, RecordedPlanRevision, SPACE_DELETED, Space,
     SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, TaskAccessError, TaskEnding,
     TaskError, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, add_finding,
-    add_goal_update, add_round, archive_space, change_goal, change_space, change_space_template,
-    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
-    delete_space, drop_goal, finish_task, get_personal_context, join_goal, list_namespace_tasks,
+    add_goal_update, add_round, change_goal, change_space, change_space_template, claim_task,
+    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
+    drop_goal, finish_task, get_personal_context, join_goal, list_namespace_tasks,
     load_agent_list_facts, mark_knowledge_up_to_date, plan_task, pursue_goal,
     read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
     read_task, remove_agent, revise_person_request, revise_plan, set_goal,
@@ -130,7 +131,9 @@ async fn delete_space_deletes_archived_space_and_answers_generic_after() {
 
 async fn archive_for_review(f: &Fixture, space: &str) {
     let (state, owner) = (&f.state, &f.person);
-    archive_space(state, owner, space, true).await.unwrap();
+    helpers::archive_space_confirmed(state, owner, space)
+        .await
+        .unwrap();
     let scope = SpaceHoldScope::Space(uid(space));
     hold_for_review(state, &owner.tenant_id, scope)
         .await
@@ -1272,7 +1275,7 @@ async fn create_named_space(f: &Fixture, name: &str) -> Space {
 }
 
 async fn archive(f: &Fixture) -> Space {
-    archive_space(&f.state, &f.person, SPACE, true)
+    helpers::archive_space_confirmed(&f.state, &f.person, SPACE)
         .await
         .unwrap()
 }

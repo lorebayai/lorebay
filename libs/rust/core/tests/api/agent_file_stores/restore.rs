@@ -1,4 +1,4 @@
-use lorebay_core::archive_space;
+use crate::helpers;
 use lorebay_core::{
     AgentFileCompleted, CompareFile, FileAt, FileDetailBody, FileTrimStart, FileVersion,
     FileVersionState, SpaceHoldScope, TRIM_SURFACE, compare_file, plan_file_trim,
@@ -345,7 +345,7 @@ async fn restore_refuses_archived_space() {
         let (task, first) = two_versions(store).await;
         let fixture = &store.fixture;
         finish_with_deliverables(fixture, &task).await;
-        archive_space(&fixture.state, &fixture.person, SPACE, true)
+        helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
             .await
             .unwrap();
         assert_restore_refusal(store, &first, "space.archived").await;

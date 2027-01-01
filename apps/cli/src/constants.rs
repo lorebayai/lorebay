@@ -142,6 +142,7 @@ pub(crate) const REQUEST_ALREADY_DECIDED: &str = "request.already_decided";
 pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
+pub(crate) const REQUEST_PREVIEW_CHANGED: &str = "request.preview_changed";
 
 const WEB_API_GROUPS: [&str; 23] = [
     ACCOUNT_GROUP,

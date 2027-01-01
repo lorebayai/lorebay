@@ -8,7 +8,7 @@ use crate::agents::agent_files::helpers::prepare;
 use crate::agents::agent_files::records::erase_version;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, create_password_session_for,
-    create_password_session_ok, namespace_space_path, request,
+    create_password_session_ok, remove_space_member_confirmed,
 };
 use crate::preview_grants::{KEY_1, add_viewer, assert_refused_item, issue_ok, renew_ok};
 use crate::previews::{preview, ready_state, rendition_state, store_inline};
@@ -68,10 +68,7 @@ async fn read_preview_media_refuses_after_access_or_version_ends() {
     assert_problem(still, StatusCode::NOT_FOUND, "not_found.generic").await;
     let played = read_media(&server, Method::GET, &picture, None).await;
     assert_problem(played, StatusCode::NOT_FOUND, "not_found.generic").await;
-    let member = format!("{}/members/bob", namespace_space_path(SPACE));
-    let confirm = json!({"confirm": true});
-    let removed = request(&server, &person, Method::DELETE, &member, confirm).await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    remove_space_member_confirmed(&server, &person, SPACE, "bob").await;
     assert_media_ended(&server, &bob, &media).await;
     add_viewer(&server, &person, "bob").await;
     assert_media_plays(&server, &media).await;
