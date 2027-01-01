@@ -66,11 +66,6 @@
   overflow-wrap: anywhere;
 }
 
-.content p {
-  margin: 0;
-  font: var(--type-body-md);
-}
-
 .actions {
   display: flex;
   flex-direction: row;
@@ -102,6 +97,12 @@
   .page [data-slot="focused-page-center"] > div {
     padding: 0;
     border: 0;
+  }
+
+  .page
+    [data-slot="focused-page-center"]
+    > div:has(.question[data-confirming]) {
+    gap: var(--space-xs);
   }
 
   .content {

@@ -92,16 +92,18 @@
 }
 
 .value svg,
-.textButton svg,
+.actionText svg,
 .access svg {
   flex: none;
-  inline-size: var(--space-sm);
-  block-size: var(--space-sm);
+}
+
+.value svg,
+.actionText svg {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
 }
 
 .value svg {
-  inline-size: var(--space-icon-md);
-  block-size: var(--space-icon-md);
   color: var(--color-on-surface-muted);
 }
 
@@ -384,9 +386,9 @@
       white-space: nowrap;
     }
 
-    .faces:not([data-single], [data-stack]) .personName[data-compact] {
+    .faces[data-compact]:not([data-single], [data-stack]) .personName {
       overflow: visible;
-      font-size: 0.875rem;
+      font: var(--confirm-dialog-detail-heading-typography);
       white-space: normal;
       overflow-wrap: anywhere;
     }

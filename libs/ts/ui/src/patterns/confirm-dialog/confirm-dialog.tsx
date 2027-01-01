@@ -119,7 +119,7 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   thirdAnswer?: ReactNode;
   /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
   notice?: ReactNode;
-  /** Keeps the line about what stays in view when the impact list scrolls. */
+  /** Keeps the note in view on desktop and scrolls it with the impacts on phone sheets. */
   effectsNote?: ReactNode;
   children?: ReactNode;
   confirmLabel?: ReactNode;

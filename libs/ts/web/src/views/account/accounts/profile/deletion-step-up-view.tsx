@@ -5,6 +5,7 @@ import { ImpactFace, ImpactSummary } from "@lorebay/ui/change-summary";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldLabel } from "@lorebay/ui/field";
+import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -26,6 +27,8 @@ import {
 } from "./model";
 import impactStyles from "./deletion-content.module.css";
 import styles from "./deletion-step-up-view.module.css";
+
+const PHONE_SHEET_MEDIA = "(width < 600px)";
 
 function observeChanges(node: HTMLDivElement | null) {
   return node ? observeBlockScrollEdges(node) : undefined;
@@ -76,6 +79,7 @@ export function DeletionStepUpView({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const phone = useMedia(PHONE_SHEET_MEDIA);
   const [draft, setDraft] = useState({
     typed: "",
     target: deletion?.confirmation,
@@ -114,6 +118,11 @@ export function DeletionStepUpView({
     previousTitle.current = title;
   }, [canConfirm, title]);
   const confirmation = action && deletionConfirmation(t, action);
+  const effectsNote = action && (
+    <p className={impactStyles.stays}>
+      {t("web.account.profile.delete.impactStays")}
+    </p>
+  );
   const expected =
     action && normalizeConfirmationValue(action.confirmation, action.by);
   const blocked = Boolean(
@@ -202,14 +211,11 @@ export function DeletionStepUpView({
                 viewerId: account?.id ?? action.accountId,
               })}
             />
+            {phone && effectsNote}
           </>
         )}
       </div>
-      {action && (
-        <p className={impactStyles.stays}>
-          {t("web.account.profile.delete.impactStays")}
-        </p>
-      )}
+      {!phone && effectsNote}
       {action && confirmation && (
         <form
           id={formId}

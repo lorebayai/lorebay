@@ -209,37 +209,6 @@ function focusRevealed(row: HTMLLIElement | null) {
   row?.focus();
 }
 
-function TakeoverName({
-  children,
-  title,
-}: {
-  children: string;
-  title?: string;
-}) {
-  const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const name = ref.current;
-    if (!name) return;
-    const fit = () => {
-      name.removeAttribute("data-compact");
-      name.toggleAttribute("data-compact", name.scrollWidth > name.clientWidth);
-    };
-    const resize = new ResizeObserver(fit);
-    resize.observe(name);
-    name.ownerDocument.fonts.addEventListener("loadingdone", fit);
-    fit();
-    return () => {
-      resize.disconnect();
-      name.ownerDocument.fonts.removeEventListener("loadingdone", fit);
-    };
-  }, [children]);
-  return (
-    <bdi className={styles.personName} ref={ref} title={title}>
-      {children}
-    </bdi>
-  );
-}
-
 function ImpactPeople({
   people,
   open,
@@ -259,6 +228,29 @@ function ImpactPeople({
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const faceRow = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = faceRow.current;
+    if (!row) return;
+    const names = [...row.getElementsByClassName(styles.personName ?? "")];
+    const fit = () => {
+      row.removeAttribute("data-compact");
+      row.toggleAttribute(
+        "data-compact",
+        names.some((name) => name.scrollWidth > name.clientWidth),
+      );
+    };
+    const resize = new ResizeObserver(fit);
+    resize.observe(row);
+    for (const name of names) resize.observe(name);
+    const fonts = row.ownerDocument.fonts;
+    fonts.addEventListener("loadingdone", fit);
+    fit();
+    return () => {
+      resize.disconnect();
+      fonts.removeEventListener("loadingdone", fit);
+    };
+  }, [people, t]);
   const firstNames = people.map((person) => personFirstName(person.name));
   const visiblePeople = people.slice(0, initialRows);
   const others = people.slice(initialRows);
@@ -290,9 +282,9 @@ function ImpactPeople({
         <span className={styles.personContent} aria-hidden="true">
           <ImpactFace {...person} />
           <span className={styles.personWords}>
-            <TakeoverName title={person.name}>
+            <bdi className={styles.personName} title={person.name}>
               {person.isYou ? t("ui.shared.impactSummary.you") : shortName}
-            </TakeoverName>
+            </bdi>
             {person.organization && <small>{person.organization}</small>}
           </span>
         </span>
@@ -343,6 +335,7 @@ function ImpactPeople({
         </Heading>
       )}
       <div
+        ref={faceRow}
         className={styles.faces}
         data-single={people.length === 1 || undefined}
         data-stack={stacked || undefined}
@@ -364,7 +357,9 @@ function ImpactPeople({
               <span className={styles.more}>
                 {`+${format.number(others.length)}`}
               </span>{" "}
-              <TakeoverName>{t("ui.shared.impactSummary.others")}</TakeoverName>
+              <bdi className={styles.personName}>
+                {t("ui.shared.impactSummary.others")}
+              </bdi>
             </span>
           </Button>
         )}
