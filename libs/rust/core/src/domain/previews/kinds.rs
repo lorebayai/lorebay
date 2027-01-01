@@ -244,7 +244,7 @@ pub(super) fn source_media_type(name: &str) -> &'static str {
     }
 }
 
-pub(super) fn file_kind(name: &str) -> Option<PreviewFileKind> {
+pub(in crate::domain) fn file_kind(name: &str) -> Option<PreviewFileKind> {
     use PreviewFileKind::*;
     Some(match extension(name).as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" => Image,

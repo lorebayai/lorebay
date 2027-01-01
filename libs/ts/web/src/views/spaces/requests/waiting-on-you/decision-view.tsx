@@ -472,16 +472,16 @@ function decisionsFor(
     };
   if (request.kind === "Approval") {
     const values =
-      request.amount && request.payee
+      !request.approval && request.amount && request.payee
         ? t("web.requests.decisionView.amountToPayee", {
             amount: request.amount,
             payee: `\u2068${request.payee}\u2069`,
           })
-        : request.payee
+        : !request.approval && request.payee
           ? t("web.requests.decisionView.toPayee", {
               payee: `\u2068${request.payee}\u2069`,
             })
-          : (request.amount ?? "");
+          : (!request.approval && request.amount) || "";
     const yes = paymentWords?.approve ?? t("web.requests.decisionView.approve");
     return {
       yes,
@@ -493,7 +493,11 @@ function decisionsFor(
         {
           label:
             paymentWords?.decline ??
-            t("web.requests.decisionView.declineEllipsis"),
+            t(
+              request.approval
+                ? "web.requests.decisionView.decline"
+                : "web.requests.decisionView.declineEllipsis",
+            ),
           verb: "Declined",
           form: paymentWords?.reason ?? {
             label: t("web.requests.decisionView.whyDecline"),
@@ -501,8 +505,8 @@ function decisionsFor(
             options: [],
             placeholder: t("web.requests.decisionView.goesBackTo", { asker }),
             submit: t(
-              request.amount
-                ? "web.requests.decisionView.declinePayment"
+              request.approval
+                ? "web.requests.decisionView.decline"
                 : "web.requests.decisionView.declineApproval",
             ),
           },

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
 use lorebay_messages::AccountLanguage;
 use lorebay_types::{Secret, unix_millis};
@@ -13,7 +13,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::access::tenant_kind;
-use crate::domain::session::session_idle_cutoff;
+use crate::domain::session::{RECOVERY_METHOD, session_idle_cutoff};
+use crate::domain::stored::stored_time;
 use crate::entity::{agent_sign_in, person_sign_in, session};
 use crate::repository::account::{AccountEmailRow, AccountRepository};
 use crate::repository::account_identity::AccountIdentityRepository;
@@ -206,6 +207,29 @@ pub async fn live_sessions_in(
         .connection(connection)
         .build()
         .live_ids_in(session_ids, cutoff)
+        .await?)
+}
+
+/// Whether the account started a recovery sign-in at or after `since`, ended or not, while its record is kept.
+pub async fn signed_in_by_recovery_since_in(
+    connection: &impl ConnectionTrait,
+    account: Uuid,
+    since: DateTime<Utc>,
+) -> Result<bool, InboundError> {
+    let millis = since.timestamp_millis();
+    // Stored times use whole milliseconds; round sub-millisecond inputs up so earlier sign-ins never match.
+    let rounded = if since.timestamp_subsec_nanos() % 1_000_000 != 0 {
+        millis
+            .checked_add(1)
+            .ok_or_else(|| DbErr::Type(format!("Invalid stored Unix milliseconds: {millis}")))?
+    } else {
+        millis
+    };
+    let since = stored_time(rounded)?;
+    Ok(SessionRepository::builder()
+        .connection(connection)
+        .build()
+        .signed_in_with_since(account, RECOVERY_METHOD, since)
         .await?)
 }
 

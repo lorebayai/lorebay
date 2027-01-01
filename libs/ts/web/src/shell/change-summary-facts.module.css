@@ -1,9 +1,0 @@
-.label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.warning {
-  color: var(--color-warning);
-}

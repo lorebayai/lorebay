@@ -20,8 +20,9 @@ use lorebay_core::RoleChange::{Changed, Unchanged};
 use lorebay_core::WriteOperation::{ChangePerson, ChangePersonGrants};
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, Caller, CallerPolicy, Event, Namespace,
-    OrgRole, Person, PersonGrantChanges, RefusalKind, RoleChange, TenantDetails, TenantError,
-    TenantKind, Write, WriteOperation, change_person_grants, person_by_id, read_namespace,
+    NewSpace, OrgRole, Person, PersonGrantChanges, RefusalKind, RoleChange, SpaceVisibility,
+    TenantDetails, TenantError, TenantKind, Write, WriteOperation, change_person_grants,
+    create_space_as_owner, get_space_join_prompt, person_by_id, read_namespace,
 };
 use lorebay_database::begin_read;
 use sea_orm::sea_query::Query;
@@ -33,7 +34,8 @@ use uuid::Uuid;
 use super::account_deletion::{PeopleEntitlements, org_person_identity, seed_org_goal};
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request, auth_request_with_headers,
-    create_browser_session, person_id_in, response_json, token, wait_for_events, with_database,
+    create_browser_session, person_id_in, resolve_agent, response_json, token, wait_for_events,
+    with_database,
 };
 use super::org_creation::{TestHostRows, create_host_rows, host_row_count};
 use super::tokens::token_caller;
@@ -693,7 +695,7 @@ async fn insert_host_row(tx: &DatabaseTransaction, id: Uuid) -> Result<(), OrgPe
 #[tokio::test]
 async fn remove_person_preview_includes_agent_vendor() -> Result<()> {
     with_database(async |db| {
-        let (harness, auth, _) = super::named_agents::agent_org(db, &["alice", "bob"]).await?;
+        let (harness, auth, parts) = super::named_agents::agent_org(db, &["alice", "bob"]).await?;
         let alice = super::helpers::cli_sign_in(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         super::named_agents::seed_org_admin(&harness, &owner.person_id).await?;
@@ -702,6 +704,24 @@ async fn remove_person_preview_includes_agent_vendor() -> Result<()> {
         let tool = super::named_agents::connection(&auth, token(&bob)?, "Claude Code").await?;
         let agent_id =
             super::named_agents::seed_joined_agent(&auth, &prompt, &tool, "Harbor").await?;
+        let sponsor = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let private =
+            NewSpace::new("Private room".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let private = create_space_as_owner(&auth.library, &sponsor, private).await?;
+        let private_prompt = get_space_join_prompt(&auth.library, &sponsor, &private.id).await?;
+        super::named_agents::seed_joined_agent(&auth, &private_prompt, &tool, "Harbor").await?;
+        let caller = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("agent caller")?;
+        super::named_agents::create_named_task(
+            &auth.library,
+            &caller,
+            &prompt.space.id,
+            "Visible work",
+        )
+        .await?;
+        super::named_agents::create_named_task(&auth.library, &caller, &private.id, "Private work")
+            .await?;
         let expected = space_agent_vendor(&auth, &owner, &prompt.space.id, &agent_id).await?;
         let bob_id = person_id_in(&harness, Uuid::parse_str(&owner.tenant_id)?, "bob").await?;
         let mut accounts = auth.clone();
@@ -724,9 +744,22 @@ async fn remove_person_preview_includes_agent_vendor() -> Result<()> {
             .find(|item| item["kind"] == "agent" && item["agent_id"] == agent_id)
             .context("agent preview item")?;
         assert_eq!(agent["vendor"], serde_json::to_value(&expected)?);
-        Ok(())
+        assert_readable_task_names(&preview, agent, &private.slug)
     })
     .await
+}
+
+fn assert_readable_task_names(preview: &Value, agent: &Value, private_slug: &str) -> Result<()> {
+    let tasks = agent["canceled_tasks"]
+        .as_array()
+        .context("canceled tasks")?;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["title"], "Visible work");
+    assert_eq!(tasks[0]["space_slug"], "team");
+    let serialized = preview.to_string();
+    assert!(!serialized.contains("Private work"));
+    assert!(!serialized.contains(private_slug));
+    Ok(())
 }
 
 async fn space_agent_vendor(

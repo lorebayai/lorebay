@@ -89,7 +89,6 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
     cross_space_task_is_hidden(fixture, &bob).await?;
     concurrent_openings(fixture, &bob).await?;
     task_batch(fixture, &bob).await?;
-    withdrawal_paths(fixture, &bob).await?;
     decide(fixture, &bob, &first.proposal_ids[0]).await?;
     assert_request_event_kinds(
         fixture,
@@ -1362,6 +1361,7 @@ async fn assert_departure_owner_preview(
     );
     let hidden = preview.private_space_owners.unwrap();
     assert_eq!((hidden.spaces, hidden.yours), (2, 1));
+    assert_eq!((hidden.access_for_you, hidden.access_for_others), (1, 0));
     assert!(preview.private_requests.is_none());
     let private_work = preview.private_work.as_ref().unwrap();
     assert_eq!(
@@ -2520,163 +2520,225 @@ async fn assert_ownerless_waiting(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scenario checks withdrawal transitions and complete batch outcomes"
-)]
-async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result<()> {
-    let sibling = fixture.agent_named(&fixture.person, "Sibling").await;
-    let outsider = person(fixture, "outsider").await?;
-    for (index, decide_first) in [false, true].into_iter().enumerate() {
-        let task = fixture.task("Withdraw batch").await;
-        let mut ids = Vec::new();
-        let mut parent = String::new();
-        for part in 0..3 {
-            let submitted = fixture
-                .state
-                .run_write(async |write| {
-                    submit_person_request(
-                        write,
-                        &fixture.agent,
-                        PersonRequestSource::Task(target(&task)),
-                        create(&format!("Withdraw {index}-{part}"))?,
-                    )
-                    .await
-                })
-                .await?;
-            parent = submitted.person_request.details.id;
-            ids.extend(submitted.proposal_ids);
-        }
-        let waiter = read_person_request(&fixture.state, &fixture.person, SPACE, &parent)
-            .await?
-            .details
-            .waits_on
-            .unwrap()
-            .id;
-        let withdraw = async |caller: &Caller, proposal: Option<&str>| {
-            fixture
-                .state
-                .run_write(async |write| {
-                    withdraw_person_request(
-                        write,
-                        caller,
-                        PersonRequestTarget::Id(&parent),
-                        proposal,
-                    )
-                    .await
-                })
-                .await
-        };
-        for caller in [&fixture.person, decider, &sibling] {
-            assert_eq!(
-                withdraw(caller, None).await.unwrap_err().code(),
-                "access.role_not_allowed"
-            );
-        }
-        assert!(matches!(
-            withdraw(&outsider, None).await,
-            Err(PersonRequestError::NotFound)
-        ));
-        assert_eq!(
-            withdraw(&fixture.agent, Some("wrong"))
-                .await
-                .unwrap_err()
-                .code(),
-            "validation.failed"
-        );
-        let partial = withdraw(&fixture.agent, Some(&ids[0])).await?;
-        assert_eq!(partial.details.status, PersonRequestStatus::Pending);
-        assert_eq!(
-            partial.details.proposals[1].status,
-            PersonRequestStatus::Pending
-        );
-        assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
-        assert_withdrawn_proposal(fixture, decider, &parent, &ids[0]).await?;
-        assert_eq!(
-            withdraw(&fixture.agent, Some(&ids[0]))
-                .await
-                .unwrap_err()
-                .code(),
-            "validation.failed"
-        );
-        if decide_first {
-            decide(fixture, &browser(decider), &ids[1]).await?;
-        } else {
-            withdraw(&fixture.agent, Some(&ids[1])).await?;
-        }
-        let closed = withdraw(&fixture.agent, Some(&ids[2])).await?;
-        if decide_first {
-            let resolution = closed.details.resolution.as_ref().unwrap();
-            assert_eq!(resolution.channel_code.as_deref(), Some("web"));
-        }
-        assert_eq!(
-            closed.details.status,
-            if decide_first {
-                PersonRequestStatus::Resolved
-            } else {
-                PersonRequestStatus::Withdrawn
-            }
-        );
-        let agent = fixture.agent.agent.as_ref().map(|agent| agent.name.clone());
-        assert_eq!(closed.details.proposals[0].decided_by, agent);
-        assert_eq!(
-            closed.details.proposals[1].decided_by != agent,
-            decide_first
-        );
-        assert_eq!(closed.decided_by == agent, !decide_first);
-        assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
-        let terminal = if decide_first {
-            "request.resolved"
-        } else {
-            "request.withdrawn"
-        };
-        assert_request_event_kinds(
-            fixture,
-            &parent,
-            &[
-                "knowledge.proposed",
-                "request.created",
-                "knowledge.proposed",
-                "knowledge.proposed",
-                "request.revised",
-                if decide_first {
-                    "knowledge.approved"
-                } else {
-                    "request.revised"
-                },
-                terminal,
-            ],
-            (&fixture.agent, &waiter, false),
-        )
-        .await?;
-        let error = withdraw(&fixture.agent, None).await;
-        if decide_first {
-            assert_eq!(error.unwrap_err().code(), "request.already_decided");
-        } else {
-            assert_eq!(
-                serde_json::to_value(error?)?,
-                serde_json::to_value(&closed)?
-            );
-        }
-        assert_withdrawn_proposal(fixture, decider, &parent, &ids[2]).await?;
-        fixture
-            .state
+async fn withdraw_proposal(
+    state: &LibraryState,
+    caller: &Caller,
+    parent: &str,
+    proposal: Option<&str>,
+) -> Result<PersonRequest, PersonRequestError> {
+    state
+        .run_write(async |write| {
+            withdraw_person_request(write, caller, PersonRequestTarget::Id(parent), proposal).await
+        })
+        .await
+}
+
+async fn submit_task_batch(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    names: &[&str],
+) -> anyhow::Result<(String, String, Vec<String>)> {
+    let mut parent = String::new();
+    let mut waiter = String::new();
+    let mut ids = Vec::new();
+    for name in names {
+        let submitted = state
             .run_write(async |write| {
-                create_knowledge_entry(
+                submit_person_request(
                     write,
-                    &fixture.person,
-                    SPACE,
-                    NewKnowledgeEntry::new(
-                        format!("Withdraw {index}-0"),
-                        None,
-                        "Reusable".into(),
-                        "Body".into(),
-                    )?,
+                    caller,
+                    PersonRequestSource::Task(target(task)),
+                    create(name)?,
                 )
                 .await
             })
             .await?;
+        parent = submitted.person_request.details.id;
+        waiter = submitted
+            .person_request
+            .details
+            .waits_on
+            .map_or_else(String::new, |p| p.id);
+        ids.extend(submitted.proposal_ids);
     }
+    Ok((parent, waiter, ids))
+}
+
+#[tokio::test]
+async fn withdraw_person_request_refuses_non_submitter_and_unknown_proposal() {
+    with_postgres(async |fixture| withdraw_refusals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraw_refusals(fixture).await.unwrap()).await;
+}
+
+async fn withdraw_refusals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let sibling = fixture.agent_named(&fixture.person, "Sibling").await;
+    let outsider = person(fixture, "outsider").await?;
+    let task = fixture.task("Withdraw refusals").await;
+    let (parent, _) = submit_task_proposal(&fixture.state, &fixture.agent, &task, "Refuse").await?;
+    for caller in [&fixture.person, &bob, &sibling] {
+        assert_eq!(
+            withdraw_proposal(&fixture.state, caller, &parent, None)
+                .await
+                .unwrap_err()
+                .code(),
+            "access.role_not_allowed"
+        );
+    }
+    assert!(matches!(
+        withdraw_proposal(&fixture.state, &outsider, &parent, None).await,
+        Err(PersonRequestError::NotFound)
+    ));
+    assert_eq!(
+        withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some("wrong"))
+            .await
+            .unwrap_err()
+            .code(),
+        "validation.failed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdraw_person_request_partial_leaves_parent_pending_and_locks_proposal() {
+    with_postgres(async |fixture| partial_withdraw(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| partial_withdraw(fixture).await.unwrap()).await;
+}
+
+async fn partial_withdraw(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let task = fixture.task("Partial withdraw").await;
+    let (parent, _, ids) =
+        submit_task_batch(&fixture.state, &fixture.agent, &task, &["P0", "P1"]).await?;
+    let partial = withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[0])).await?;
+    assert_eq!(partial.details.status, PersonRequestStatus::Pending);
+    assert_eq!(
+        partial.details.proposals[1].status,
+        PersonRequestStatus::Pending
+    );
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    assert_withdrawn_proposal(fixture, &bob, &parent, &ids[0]).await?;
+    let repeat = withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[0]))
+        .await
+        .unwrap_err();
+    assert_eq!(repeat.code(), "validation.failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdraw_person_request_all_children_closes_parent_and_releases_name() {
+    with_postgres(async |fixture| withdraw_all_children(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraw_all_children(fixture).await.unwrap()).await;
+}
+
+async fn withdraw_all_children(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let task = fixture.task("Withdraw batch").await;
+    let (parent, waiter, ids) = submit_task_batch(
+        &fixture.state,
+        &fixture.agent,
+        &task,
+        &["Withdraw 0", "Withdraw 1"],
+    )
+    .await?;
+    withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[0])).await?;
+    let closed = withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[1])).await?;
+    assert_eq!(closed.details.status, PersonRequestStatus::Withdrawn);
+    let agent = fixture.agent.agent.as_ref().map(|agent| agent.name.clone());
+    assert_eq!(closed.details.proposals[0].decided_by, agent);
+    assert_eq!(closed.decided_by, agent);
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    let expected = [
+        "knowledge.proposed",
+        "request.created",
+        "knowledge.proposed",
+        "request.revised",
+        "request.withdrawn",
+    ];
+    assert_request_event_kinds(
+        fixture,
+        &parent,
+        &expected,
+        (&fixture.agent, &waiter, false),
+    )
+    .await?;
+    let replay = withdraw_proposal(&fixture.state, &fixture.agent, &parent, None).await?;
+    assert_eq!(
+        serde_json::to_value(replay)?,
+        serde_json::to_value(&closed)?
+    );
+    assert_withdrawn_proposal(fixture, &bob, &parent, &ids[1]).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Withdraw 0")?).await
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdraw_person_request_last_child_resolves_parent_when_another_was_approved() {
+    with_postgres(async |fixture| withdraw_mixed_batch(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraw_mixed_batch(fixture).await.unwrap()).await;
+}
+
+async fn withdraw_mixed_batch(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let task = fixture.task("Withdraw mixed batch").await;
+    let (parent, waiter, ids) = submit_task_batch(
+        &fixture.state,
+        &fixture.agent,
+        &task,
+        &["Mixed 0", "Mixed 1", "Mixed 2"],
+    )
+    .await?;
+    withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[0])).await?;
+    decide(fixture, &browser(&bob), &ids[1]).await?;
+    let closed = withdraw_proposal(&fixture.state, &fixture.agent, &parent, Some(&ids[2])).await?;
+    let resolution = closed.details.resolution.as_ref().unwrap();
+    assert_eq!(resolution.channel_code.as_deref(), Some("web"));
+    assert_eq!(closed.details.status, PersonRequestStatus::Resolved);
+    let agent = fixture.agent.agent.as_ref().map(|agent| agent.name.clone());
+    assert_eq!(closed.details.proposals[0].decided_by, agent);
+    assert_ne!(closed.details.proposals[1].decided_by, agent);
+    assert_ne!(closed.decided_by, agent);
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    assert_request_event_kinds(
+        fixture,
+        &parent,
+        &[
+            "knowledge.proposed",
+            "request.created",
+            "knowledge.proposed",
+            "knowledge.proposed",
+            "request.revised",
+            "knowledge.approved",
+            "request.resolved",
+        ],
+        (&fixture.agent, &waiter, false),
+    )
+    .await?;
+    let already = withdraw_proposal(&fixture.state, &fixture.agent, &parent, None)
+        .await
+        .unwrap_err();
+    assert_eq!(already.code(), "request.already_decided");
+    assert_withdrawn_proposal(fixture, &bob, &parent, &ids[2]).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Mixed 0")?).await
+        })
+        .await?;
     Ok(())
 }
 

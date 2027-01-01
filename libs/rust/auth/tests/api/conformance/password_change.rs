@@ -6,9 +6,10 @@ use axum::response::Response;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_auth::{
     AuthState, FlowMode, NewOrg, create_org, delete_account, deleting_accounts_in,
-    give_server_admin_link, keyed_hash,
+    give_server_admin_link, keyed_hash, signed_in_by_recovery_since_in,
 };
 use lorebay_core::{ActorChannel, Event, TenantDetails, TenantSlug};
+use lorebay_database::begin_read;
 use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_types::Secret;
 use sea_orm::ConnectionTrait;
@@ -29,6 +30,7 @@ const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 struct Recovery {
     bearer: Secret<String>,
     claims: Value,
+    created: Value,
     reference: String,
 }
 
@@ -74,6 +76,7 @@ async fn recover(driver: &IdentityDriver, username: &str) -> Result<Recovery> {
     Ok(Recovery {
         bearer,
         claims,
+        created,
         reference,
     })
 }
@@ -627,6 +630,67 @@ async fn change_password_clears_proof_on_kept_session() -> Result<()> {
             "session.fresh_sign_in_required",
         )
         .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+async fn profile_account_id(driver: &IdentityDriver, bearer: &Secret<String>) -> Result<Uuid> {
+    let profile = auth_json(
+        driver.state(),
+        (Method::GET, "/me/profile"),
+        Value::Null,
+        Some(bearer.expose()),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(Uuid::parse_str(
+        profile["id"].as_str().context("profile id")?,
+    )?)
+}
+
+#[tokio::test]
+async fn signed_in_by_recovery_since_reads_recovery_sign_ins_of_one_account() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let start = DateTime::<Utc>::from(driver.state().clock.now());
+        let (alice_bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let (bob_bearer, _, _) = sign_in_hosted(&driver, "bob").await?;
+        let alice = profile_account_id(&driver, &alice_bearer).await?;
+        let bob = profile_account_id(&driver, &bob_bearer).await?;
+        let connection = driver.state().database.connection();
+        let tx = begin_read(connection).await?;
+        assert!(!signed_in_by_recovery_since_in(&tx, alice, start).await?);
+        tx.commit().await?;
+
+        let recovery = recover(&driver, "alice").await?;
+        let signed_in_at: ApiTime =
+            serde_json::from_value(recovery.created["session"]["signed_in_at"].clone())?;
+        let signed_in_at = signed_in_at.0;
+        let tx = begin_read(connection).await?;
+        assert!(signed_in_by_recovery_since_in(&tx, alice, signed_in_at).await?);
+        assert!(
+            !signed_in_by_recovery_since_in(&tx, alice, signed_in_at + TimeDelta::nanoseconds(1))
+                .await?
+        );
+        assert!(
+            !signed_in_by_recovery_since_in(&tx, alice, signed_in_at + TimeDelta::milliseconds(1))
+                .await?
+        );
+        assert!(!signed_in_by_recovery_since_in(&tx, bob, start).await?);
+        tx.commit().await?;
+
+        auth_json(
+            driver.state(),
+            (Method::DELETE, "/me/sessions/current"),
+            Value::Null,
+            Some(recovery.bearer.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        let tx = begin_read(connection).await?;
+        assert!(signed_in_by_recovery_since_in(&tx, alice, signed_in_at).await?);
+        tx.commit().await?;
         driver.finish().await
     })
     .await

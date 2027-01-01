@@ -33,7 +33,12 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
+import {
+  activityTime,
+  ifNoAnswerBy,
+  projectApprovalFile,
+  verbForRequest,
+} from "./inbox-projection";
 import { movedReasonForRequest } from "./request-move";
 import {
   knowledgeBatchOutcome,
@@ -355,6 +360,7 @@ function buildResolvedState(
     ),
   );
   const isReader = Boolean(ctx.reader && res.by?.id === ctx.reader);
+  const when = clockAt(res.resolved_at, ctx);
   const verb = batch
     ? "Resolved"
     : (verbForRequest(req, res.decision) ?? "Resolved");
@@ -378,11 +384,13 @@ function buildResolvedState(
     : {
         verb,
         actor: isReader ? undefined : res.by?.name,
+        byReader: isReader,
+        when,
+        pickedUp: Boolean(req.receipts?.picked_up_at),
         answer: res.outcome_bare ? "" : res.outcome,
         channel: res.channel,
         message: res.by ? undefined : res.outcome,
       };
-  const when = clockAt(res.resolved_at, ctx);
   const stale = staleDecisionText(t, req, ctx);
   const who = resolutionActor(res, ctx.reader);
   // The server decided, so no person or channel can be named: its words are the receipt.
@@ -660,7 +668,19 @@ export function projectFocusedRequest(
 
   const approval =
     kind === "Approval" && words && "values" in words
-      ? { values: words.values, gate: words.gate }
+      ? {
+          values: words.values,
+          gate: words.gate,
+          gateWording: words.gate_wording,
+          file: req.space
+            ? projectApprovalFile(words.file, {
+                webBase: ctx.webBase,
+                namespaceId: ctx.namespaceId,
+                spaceId: req.space.id,
+                spaceSlug: req.space.slug,
+              })
+            : undefined,
+        }
       : undefined;
   const serverWorded =
     words && "values" in words

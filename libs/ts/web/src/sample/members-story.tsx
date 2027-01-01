@@ -579,6 +579,14 @@ function MembersScenario({
         }
       : undefined;
   const removal =
+    (state === "last-owner"
+      ? {
+          agents: [],
+          goals: [],
+          refusal: englishTranslator("web.spaceManage.leave.ownerFirstDetail"),
+          refusalCode: "space.last_owner",
+        }
+      : undefined) ??
     countRemoval ??
     (changing && dialog && "id" in dialog
       ? memberRemoval(
@@ -2221,8 +2229,14 @@ export function OrgMembersStory({
                 }),
               );
       const sponsoredAgents = state === "no-agent-tiles" ? [] : sponsored;
+      const signedInRemovalAdmin =
+        id === "elena" &&
+        actorId === id &&
+        (state === "many-effects" || state === "removal-standard");
       const sampleRole =
-        state === "role-saved" && id === "priya" ? "Admin" : role;
+        signedInRemovalAdmin || (state === "role-saved" && id === "priya")
+          ? "Admin"
+          : role;
       const coreRoleId =
         (override ?? sampleRole) === "Admin" ? "admin" : "member";
       return [
@@ -2238,7 +2252,7 @@ export function OrgMembersStory({
           left: removed ? false : null,
           agents: sponsored.length,
           sponsoredAgents,
-          photo: null,
+          photo: who.photo ?? null,
         },
       ];
     },

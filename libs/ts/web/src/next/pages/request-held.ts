@@ -24,7 +24,7 @@ const words = {
   { kind: WriteOutcome["kind"]; key: string }
 >;
 
-type Status = keyof typeof words | "sending";
+type Status = keyof typeof words | "sending" | "unverifiable_target";
 type Records = {
   byId: ReadonlyMap<string, Status>;
   lockedIds: ReadonlySet<string>;
@@ -65,7 +65,13 @@ function subscribe(listener: () => void) {
 }
 
 function locked(status: Status | undefined) {
-  return status === "sending" || status === "asking" || status === "offline";
+  return (
+    status === "sending" ||
+    status === "asking" ||
+    status === "offline" ||
+    status === "unverifiable" ||
+    status === "unverifiable_target"
+  );
 }
 
 function setStatus(
@@ -78,6 +84,7 @@ function setStatus(
   for (const id of ids) {
     if (status && (outcomeId === undefined || id === outcomeId))
       records.set(id, status);
+    else if (status === "unverifiable") records.set(id, "unverifiable_target");
     else records.delete(id);
   }
   const lockedIds = new Set(
@@ -196,9 +203,14 @@ export function useDecisionOutcomes(namespace: string) {
   }
 
   function describe(state: Status | undefined): WriteOutcome | undefined {
-    if (!state || state === "sending") return;
+    if (!state || state === "sending" || state === "unverifiable_target")
+      return;
     const { kind, key } = words[state];
-    return { kind, message: t(key, { brand: t("brand") }) };
+    return {
+      kind,
+      message: t(key, { brand: t("brand") }),
+      reload: state === "unverifiable" || undefined,
+    };
   }
 
   function outcome(id: string | undefined) {

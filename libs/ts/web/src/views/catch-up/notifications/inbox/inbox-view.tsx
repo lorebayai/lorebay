@@ -6,9 +6,16 @@ import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import { MenuItem } from "@lorebay/ui/menu";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
+import { emptyReason } from "../../../spaces/requests/waiting-on-you/decision-reason";
+import {
+  RequestEnd,
+  RequestEndMenu,
+} from "../../../spaces/requests/waiting-on-you/request-end";
+import { ArrowLeft } from "lucide-react";
 import { UnsentWords } from "@lorebay/ui/unsent-words";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
@@ -59,6 +66,7 @@ import { useDraftMoveHold } from "../../../../shell/hold-move";
 import {
   useForgetKeptDraft,
   useKeptEntries,
+  useKeptDraft,
 } from "../../../../shell/kept-draft";
 import {
   ConfirmDialogPresence,
@@ -121,6 +129,7 @@ export function inboxEmptyTitle(t: Translate, name?: string, waitsOn?: string) {
 const onePage = 25;
 
 function InboxTabs({
+  hidden,
   allTab,
   tab,
   count,
@@ -129,6 +138,7 @@ function InboxTabs({
   onChange,
   children,
 }: {
+  hidden?: boolean;
   allTab: boolean;
   tab: InboxViewProps["tab"];
   count?: number;
@@ -139,6 +149,7 @@ function InboxTabs({
 }) {
   const t = useTranslations();
   const fmt = useFormats();
+  if (hidden) return null;
   if (!allTab) {
     return (
       <>
@@ -173,6 +184,59 @@ function InboxTabs({
       </div>
       {children}
     </Tabs>
+  );
+}
+
+function InboxEndBar({
+  phone,
+  back,
+  children,
+}: {
+  phone: boolean;
+  back: () => void;
+  children?: ReactNode;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={css.endBar} data-phone-header={phone || undefined}>
+      <Button
+        variant="ghost"
+        size={phone ? "touch" : undefined}
+        leadingIcon={ArrowLeft}
+        onClick={back}
+      >
+        {t("web.catchUp.inbox.title")}
+      </Button>
+      {children}
+    </div>
+  );
+}
+
+function LinkedRequestEnd({
+  id,
+  title,
+  phone,
+  action,
+}: {
+  id: string;
+  title: string;
+  phone: boolean;
+  action: ReactNode;
+}) {
+  const [draft] = useKeptDraft(id, "answer", "");
+  const [decline] = useKeptDraft(id, "decline", emptyReason);
+  const words = draft.trim() ? draft : decline.text;
+  return (
+    <RequestEnd
+      closed
+      phone={phone}
+      pageHeading
+      title={title}
+      action={action}
+      keepActionVisible={Boolean(words.trim())}
+    >
+      <UnsentWords words={words} phone={phone} scrollable copyInHeading />
+    </RequestEnd>
   );
 }
 
@@ -297,16 +361,16 @@ function matchesDecision(
   local: InboxDecisionResult,
 ) {
   const server = view.outcomes[id];
-  if (server && view.remoteOutcome === id && !view.heldPicks[id]) return true;
+  if (!server) return false;
+  const held = view.heldPicks[id];
+  if (!held && (!local.held || view.remoteOutcome === id)) return true;
   if (
-    !server ||
     server.verb !== local.outcome.verb ||
     server.answer !== local.outcome.answer ||
     server.actor !== local.outcome.actor ||
     server.channel !== local.outcome.channel
   )
     return false;
-  const held = view.heldPicks[id];
   if (!held) return true;
   const undo = view.decisions?.[id]?.undo;
   return (
@@ -417,6 +481,13 @@ function InboxContent(projection: InboxViewProps) {
   const t = useTranslations();
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
+  const advanceAttempt = useRef<symbol>(undefined);
+  const advancing = useRef(false);
+  const [dismissedPane, setDismissedPane] = useState<string>();
+  const [phonePosition, setPhonePosition] = useState<{
+    id: string;
+    label: string;
+  }>();
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
   const [foldSelection, setFoldSelection] = useState<FoldSelection>();
   const [showEffects, setShowEffects] = useState(
@@ -430,9 +501,10 @@ function InboxContent(projection: InboxViewProps) {
   const [discardOpen, setDiscardOpen] = useState(false);
   const effectsPresentation = phone ? "sheet" : "dialog";
   const [zones, setZones] = useState(() => [
-    ...(projection.initiallyResolved || projection.resolvedFilter === "relayed"
+    ...(projection.initiallyResolved && projection.resolvedFilter !== "relayed"
       ? ["resolved"]
       : []),
+    ...(projection.resolvedFilter === "relayed" ? ["relayed"] : []),
     ...(projection.initiallyAlsoDecide ? ["also"] : []),
   ]);
   const [lastResolvedFilter, setLastResolvedFilter] = useState(
@@ -440,8 +512,13 @@ function InboxContent(projection: InboxViewProps) {
   );
   if (lastResolvedFilter !== projection.resolvedFilter) {
     setLastResolvedFilter(projection.resolvedFilter);
-    if (projection.resolvedFilter === "relayed" && !zones.includes("resolved"))
-      setZones([...zones, "resolved"]);
+    if (projection.resolvedFilter === "relayed" && !zones.includes("relayed"))
+      setZones([...zones.filter((zone) => zone !== "resolved"), "relayed"]);
+    else if (
+      projection.resolvedFilter !== "relayed" &&
+      zones.includes("relayed")
+    )
+      setZones(zones.filter((zone) => zone !== "relayed"));
   }
   const [allNew, setAllNew] = useState(false);
   const displayKey = projection.viewerId
@@ -838,12 +915,16 @@ function InboxContent(projection: InboxViewProps) {
     ...also.map(({ id }) => ({ id, section: "queue" as const })),
     ...resolvedRows.map(({ id }) => ({ id, section: "resolved" as const })),
   ];
+  const linkedNext =
+    tab === "waiting" && view.linkedClosed
+      ? displayedWaitingRows.find(canAdvance)
+      : undefined;
   const rowNavigation: InboxSelection[] =
     tab === "all"
       ? allRows.map(({ id }) => ({ id, section: "all" }))
       : waitingOrder.filter(({ id, section }) =>
           section === "resolved"
-            ? zones.includes("resolved")
+            ? zones.includes("resolved") || zones.includes("relayed")
             : !also.some((request) => request.id === id) ||
               zones.includes("also"),
         );
@@ -880,11 +961,14 @@ function InboxContent(projection: InboxViewProps) {
       ? (requests.find(({ id }) => id === selectedId) ??
         also.find(({ id }) => id === selectedId))
       : undefined;
-  const queueRecord = view.linkedClosed
-    ? undefined
-    : picked
-      ? picked.request
-      : (selectedRow ?? keptRequest ?? focused?.request ?? rows[0]);
+  const paneDismissed =
+    dismissedPane !== undefined && selectedId === dismissedPane;
+  const queueRecord =
+    view.linkedClosed || paneDismissed
+      ? undefined
+      : picked
+        ? picked.request
+        : (selectedRow ?? keptRequest ?? focused?.request ?? rows[0]);
   const pickedAlso = Boolean(
     !phone && queueRecord && also.some(({ id }) => id === queueRecord.id),
   );
@@ -906,10 +990,11 @@ function InboxContent(projection: InboxViewProps) {
     (open ? activities : allRows).find(({ id }) => id === selectedId) ??
     focused ??
     (open && addressed?.id === selectedId ? addressed : undefined);
+  const allRecord = keptActivity ?? allRows[0];
   const activeAll =
-    !view.linkedClosed && (keptActivity || allRows.length || (phone && open))
-      ? (keptActivity ?? allRows[0])
-      : undefined;
+    view.linkedClosed || allRecord?.id === dismissedPane
+      ? undefined
+      : allRecord;
   const vanished =
     open &&
     selectedId &&
@@ -926,10 +1011,23 @@ function InboxContent(projection: InboxViewProps) {
   const current = tab === "all" ? activeAll?.request : queueRecord;
   const activity = tab === "all" ? activeAll : picked;
   const currentId = activity?.id ?? current?.id;
-  const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
-  const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
+  const selectedOutcome = currentId ? outcomes[currentId] : undefined;
   const phonePane =
     phone && open && !vanished && !showEffects && !closingEffects;
+  const centeredEnd =
+    (!phone || phonePane) &&
+    Boolean(
+      current &&
+      (view.closed?.id === current.id ||
+        ((current.kind === "Question" ||
+          (current.kind === "Approval" && !current.review)) &&
+          (selectedOutcome?.verb === "Withdrawn" ||
+            selectedOutcome?.verb === "Out of date" ||
+            (selectedOutcome?.byReader === false &&
+              !activity?.receipt?.takeBack)))),
+    );
+  const paneKey = view.editor?.id === currentId ? view.editor?.key : currentId;
+  const panePlacement = phone ? "phone" : allTab ? tab : "without-tabs";
   const loading = view.status === "loading";
   const listError = view.status === "list-error";
   const offlineUnloaded = view.offline && (loading || listError);
@@ -1095,6 +1193,9 @@ function InboxContent(projection: InboxViewProps) {
     section: InboxSelection["section"],
     keyboard: boolean,
   ) {
+    advanceAttempt.current = undefined;
+    setDismissedPane(undefined);
+    setPhonePosition(undefined);
     endClosed(id);
     view.onSelect({ id, section });
     setOpen(true);
@@ -1125,7 +1226,7 @@ function InboxContent(projection: InboxViewProps) {
     return request && canAdvance(request);
   }
 
-  function nextWaitingTarget(id: string) {
+  function nextWaitingTarget(id: string, wrap: boolean) {
     const position = rowNavigation.findIndex(
       (row) => row.id === id && row.section !== "resolved",
     );
@@ -1133,22 +1234,42 @@ function InboxContent(projection: InboxViewProps) {
       rowNavigation
         .slice(position + 1)
         .find((row) => advanceAvailable(row, id)) ??
-      rowNavigation
-        .slice(0, Math.max(0, position))
-        .findLast((row) => advanceAvailable(row, id))
+      (wrap
+        ? rowNavigation
+            .slice(0, Math.max(0, position))
+            .findLast((row) => advanceAvailable(row, id))
+        : undefined)
     );
   }
 
-  function next(id: string) {
-    view.onLeaveOutcome(id);
-    const remaining = nextWaitingTarget(id);
+  const filterKey = JSON.stringify(view.filters);
+  useLayoutEffect(() => {
+    return () => {
+      advanceAttempt.current = undefined;
+    };
+  }, [tab, currentId, open, filterKey]);
+
+  async function next(id: string, wrap = true) {
+    if (advancing.current) return;
+    const attempt = Symbol();
+    advanceAttempt.current = attempt;
+    let remaining = nextWaitingTarget(id, false);
+    if (!remaining && view.onLoadNextWaiting) {
+      advancing.current = true;
+      const loadedId = await view.onLoadNextWaiting().finally(() => {
+        advancing.current = false;
+      });
+      if (attempt !== advanceAttempt.current || loadedId === undefined) return;
+      if (loadedId) remaining = { id: loadedId, section: "queue" };
+    }
+    remaining ??= wrap ? nextWaitingTarget(id, true) : undefined;
     if (remaining) {
-      setOpen(true);
-      view.onSelect(remaining);
-      focusPane();
-    } else {
-      setOpen(false);
-      heading.current?.focus();
+      view.onLeaveOutcome(id);
+      pick(remaining.id, remaining.section, true);
+    } else if (wrap) {
+      view.onLeaveOutcome(id);
+      setDismissedPane(id);
+      closePane(id);
     }
   }
 
@@ -1207,7 +1328,12 @@ function InboxContent(projection: InboxViewProps) {
           action.operation === "dismiss_knowledge"
         )
           return true;
-        if (!willHold) forgetDraft(request.recordId ?? request.id);
+        if (
+          !willHold &&
+          action.operation !== "approve_request" &&
+          action.operation !== "decline_request"
+        )
+          forgetDraft(request.recordId ?? request.id);
         if (!willHold && action.operation === "answer_request") {
           dropWritten(subject.id);
           setSentDrafts((prior) => new Set(prior).add(subject.id));
@@ -1438,6 +1564,7 @@ function InboxContent(projection: InboxViewProps) {
   }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
+    advanceAttempt.current = undefined;
     if (view.closed?.id === id) {
       endClosed();
       view.onCloseClosed?.(id);
@@ -1511,7 +1638,11 @@ function InboxContent(projection: InboxViewProps) {
                   const nextRow = positionRows[navIndex + 1];
                   if (nextRow) pick(nextRow.id, nextRow.section, true);
                 }
-              : undefined,
+              : view.onLoadNextWaiting
+                ? () => {
+                    if (current) void next(current.id, false);
+                  }
+                : undefined,
         }
       : undefined;
   const positionLabel =
@@ -1521,22 +1652,37 @@ function InboxContent(projection: InboxViewProps) {
           total: cardTotal,
         })
       : undefined;
-  const canShowNextWaiting =
-    tab === "waiting" && current && view.selected?.section !== "resolved";
+  if (
+    phone &&
+    phonePane &&
+    currentId &&
+    positionLabel &&
+    (currentId !== phonePosition?.id || positionLabel !== phonePosition.label)
+  ) {
+    setPhonePosition({ id: currentId, label: positionLabel });
+  }
+  const canShowNextWaiting = tab === "waiting" && current;
   const onNextWaiting = canShowNextWaiting
     ? () => {
-        next(current.id);
+        void next(current.id);
       }
     : undefined;
-  const hasNextWaiting = canShowNextWaiting
-    ? Boolean(nextWaitingTarget(current.id))
+  const nextWaitingRow = canShowNextWaiting
+    ? nextWaitingTarget(current.id, !view.onLoadNextWaiting)
     : undefined;
+  const hasNextWaiting = canShowNextWaiting
+    ? Boolean(nextWaitingRow || view.onLoadNextWaiting)
+    : undefined;
+  const nextWaitingTitle =
+    rows.find(({ id }) => id === nextWaitingRow?.id)?.question ??
+    also.find(({ id }) => id === nextWaitingRow?.id)?.question;
   const content = (current || activity) && (
     <InboxRecord
       key={paneKey}
       cardPosition={cardPosition}
       onNextWaiting={onNextWaiting}
       hasNextWaiting={hasNextWaiting}
+      nextWaitingTitle={nextWaitingTitle}
       phoneMoreTarget={phone ? phoneMoreEl : null}
       inSplit={!phone}
       view={{
@@ -1624,7 +1770,9 @@ function InboxContent(projection: InboxViewProps) {
       takeBack={takeBack}
       readChange={readChange}
       busy={busy}
-      next={next}
+      next={(id) => {
+        void next(id);
+      }}
       decide={decide}
       showEffects={viewEffects}
       writeManagement={writeManagement}
@@ -1733,7 +1881,10 @@ function InboxContent(projection: InboxViewProps) {
       </div>
     );
   const nestedDialog =
-    phonePane && currentId && view.recordDialog?.id === currentId
+    phonePane &&
+    !centeredEnd &&
+    currentId &&
+    view.recordDialog?.id === currentId
       ? view.recordDialog.content
       : undefined;
   const closedPane =
@@ -1750,11 +1901,21 @@ function InboxContent(projection: InboxViewProps) {
       open={phonePane}
       detail={detail}
       positionLabel={
-        closedPane?.reason === "no-access" ? undefined : positionLabel
+        closedPane?.reason === "no-access"
+          ? undefined
+          : (positionLabel ??
+            (phonePosition?.id === currentId
+              ? phonePosition.label
+              : undefined) ??
+            (phone &&
+            selectedOutcome &&
+            !heldPicks[currentId] &&
+            (current?.kind === "Question" ||
+              (current?.kind === "Approval" && !current.review))
+              ? t("web.catchUp.inbox.title")
+              : undefined))
       }
-      moreActions={
-        phone && !closedPane ? <span ref={setPhoneMoreEl} /> : undefined
-      }
+      moreActions={phone ? <span ref={setPhoneMoreEl} /> : undefined}
       status={closedPane ? undefined : view.destinationStatus}
       initialFocus={closedPane ? undefined : paneFocus}
       title={
@@ -1941,6 +2102,31 @@ function InboxContent(projection: InboxViewProps) {
         (view.resolvedFilter === "relayed" &&
           ((view.relayedTotal ?? 0) > onePage ||
             Boolean(view.relayedOlder && view.relayedOlder !== "done"))));
+  function advanceLinkedEnd() {
+    if (linkedNext) pick(linkedNext.id, "queue", true);
+    else view.onLeaveLinkedClosed?.();
+  }
+
+  const linkedEnd = view.linkedClosed && (
+    <LinkedRequestEnd
+      id={view.linkedClosedId ?? ""}
+      phone={phone}
+      title={t(
+        view.linkedClosed === "stale"
+          ? "web.catchUp.inbox.linkedRequestStale"
+          : "web.catchUp.inbox.linkedRequestWithdrawn",
+      )}
+      action={
+        <Button variant="primary" size="touch" onClick={advanceLinkedEnd}>
+          {t(
+            linkedNext
+              ? "web.catchUp.inbox.nextRequest"
+              : "web.catchUp.inbox.backToInbox",
+          )}
+        </Button>
+      }
+    />
+  );
   return (
     <InboxFrame
       view={view}
@@ -1987,8 +2173,13 @@ function InboxContent(projection: InboxViewProps) {
         data-page-column="record"
         data-empty={emptyPage || undefined}
         data-only-resolved={onlyResolvedPage || undefined}
+        data-centered-end={
+          centeredEnd || (phone && Boolean(linkedEnd)) || undefined
+        }
       >
-        {phone && showControls && <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>}
+        {phone && showControls && !centeredEnd && !linkedEnd && (
+          <PhoneHeaderEnd>{controls}</PhoneHeaderEnd>
+        )}
         {phone && <VisuallyHidden>{title}</VisuallyHidden>}
         {view.offline ? (
           <OfflineNotice
@@ -2026,16 +2217,25 @@ function InboxContent(projection: InboxViewProps) {
           </Notice>
         )}
         {view.inboxBanner}
-        {view.linkedClosed && (
-          <Notice
-            tone={view.linkedClosed === "stale" ? "stale" : "info"}
-            role="status"
-          >
-            {view.linkedClosed === "stale"
-              ? t("web.catchUp.inbox.linkedRequestStale")
-              : t("web.catchUp.inbox.linkedRequestWithdrawn")}
-          </Notice>
-        )}
+        {linkedEnd &&
+          (phone ? (
+            <div className={css.centeredEnd}>
+              <InboxEndBar phone back={() => view.onLeaveLinkedClosed?.()}>
+                {linkedNext && (
+                  <RequestEndMenu>
+                    <MenuItem value="next" onSelect={advanceLinkedEnd}>
+                      {t("web.catchUp.inbox.nextRequest")}
+                    </MenuItem>
+                  </RequestEndMenu>
+                )}
+              </InboxEndBar>
+              <div className={css.endRecord}>
+                <div className={css.closedAddress}>{linkedEnd}</div>
+              </div>
+            </div>
+          ) : (
+            <div className={css.closedAddress}>{linkedEnd}</div>
+          ))}
         {leftList.length > 0 && (
           <div className={css.unsentBlock}>
             {leftList.map(({ id, text, title }) => (
@@ -2054,7 +2254,26 @@ function InboxContent(projection: InboxViewProps) {
             ))}
           </div>
         )}
+        {centeredEnd && (
+          <div className={css.centeredEnd}>
+            <InboxEndBar
+              phone={phone}
+              back={() => {
+                if (currentId) {
+                  setDismissedPane(currentId);
+                  closePane(currentId);
+                }
+              }}
+            >
+              {phone && <span ref={setPhoneMoreEl} />}
+            </InboxEndBar>
+            <div ref={phone ? detail : undefined} className={css.endRecord}>
+              {content}
+            </div>
+          </div>
+        )}
         <InboxTabs
+          hidden={Boolean(view.linkedClosed || centeredEnd)}
           allTab={allTab}
           tab={tab}
           title={phone ? undefined : title}
@@ -2181,7 +2400,41 @@ function InboxContent(projection: InboxViewProps) {
                             undo={undo}
                             undoTakeBack={(item) => takeBack(item, true)}
                             zones={zones}
-                            toggle={setZones}
+                            toggle={(next) => {
+                              const openedRelayed =
+                                next.includes("relayed") &&
+                                !zones.includes("relayed");
+                              const closedRelayed =
+                                !next.includes("relayed") &&
+                                zones.includes("relayed");
+                              const openedResolved =
+                                next.includes("resolved") &&
+                                !zones.includes("resolved");
+                              if (openedRelayed) {
+                                setZones(
+                                  next.filter((zone) => zone !== "resolved"),
+                                );
+                                view.onResolvedFilterChange?.("relayed");
+                                return;
+                              }
+                              if (closedRelayed) {
+                                setZones(next);
+                                if (view.resolvedFilter === "relayed")
+                                  view.onResolvedFilterChange?.("recent");
+                                return;
+                              }
+                              if (
+                                openedResolved &&
+                                view.resolvedFilter === "relayed"
+                              ) {
+                                setZones(
+                                  next.filter((zone) => zone !== "relayed"),
+                                );
+                                view.onResolvedFilterChange?.("recent");
+                                return;
+                              }
+                              setZones(next);
+                            }}
                             pick={pick}
                             receipt={(item) =>
                               receiptOf(
@@ -2308,7 +2561,7 @@ function InboxContent(projection: InboxViewProps) {
         </InboxTabs>
       </div>
       {/* Keep the record’s modal mounted while the list refreshes. */}
-      {phone && pane}
+      {phone && !centeredEnd && pane}
       {!nestedDialog && view.recordDialog?.content}
       <ConfirmDialogPresence
         presentation={effectsPresentation}

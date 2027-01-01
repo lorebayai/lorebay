@@ -8,7 +8,7 @@ use lorebay_config::{Checks, SectionsError};
 use opentelemetry::metrics::noop::NoopMeterProvider;
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry::trace::TracerProvider;
-use opentelemetry::{KeyValue, global};
+use opentelemetry::{Key, KeyValue, global};
 use opentelemetry_otlp::{
     ExporterBuildError, MetricExporter, Protocol, SpanExporter, WithExportConfig,
 };
@@ -211,6 +211,35 @@ fn install_panic_hook() {
     }));
 }
 
+// Only reviewed keys with code-bounded values are exported, so IDs, tokens, addresses and URLs never reach the collector.
+const METRIC_ATTRIBUTE_KEYS: &[&str] = &[
+    "backend",
+    "bucket",
+    "class",
+    "consumer",
+    "decision",
+    "end_reason",
+    "error.type",
+    "error_kind",
+    "flow",
+    "http.request.method",
+    "http.response.status_code",
+    "http.route",
+    "job",
+    "key",
+    "kind",
+    "lane",
+    "listener",
+    "operation",
+    "outcome",
+    "pool",
+    "preview_kind",
+    "reason",
+    "rendition_kind",
+    "result",
+    "state",
+    "tool",
+];
 const TRACER_SCOPE: &str = env!("CARGO_PKG_NAME");
 const TRACES_PATH: &str = "/v1/traces";
 const METRICS_PATH: &str = "/v1/metrics";
@@ -300,46 +329,56 @@ fn providers(
         .with_resource(resource.clone())
         .build();
     let meter_provider = SdkMeterProvider::builder()
-        .with_view(http_duration_view)
-        .with_view(long_running_duration_view)
-        .with_view(database_duration_view)
+        .with_view(metric_view)
         .with_reader(reader)
         .with_resource(resource)
         .build();
     Ok((tracer_provider, meter_provider))
 }
 
-fn bucket_view(instrument: &Instrument, names: &[&str], buckets: &[f64]) -> Option<Stream> {
-    if !names.contains(&instrument.name()) {
-        return None;
+fn allowed_attribute_keys() -> impl Iterator<Item = Key> {
+    METRIC_ATTRIBUTE_KEYS
+        .iter()
+        .copied()
+        .map(Key::from_static_str)
+}
+
+fn duration_buckets(name: &str) -> Option<&'static [f64]> {
+    [
+        (HTTP_DURATION_INSTRUMENTS, HTTP_DURATION_BUCKETS),
+        (
+            LONG_RUNNING_DURATION_INSTRUMENTS,
+            LONG_RUNNING_DURATION_BUCKETS,
+        ),
+        (DATABASE_DURATION_INSTRUMENTS, DATABASE_DURATION_BUCKETS),
+    ]
+    .into_iter()
+    .find_map(|(names, buckets)| names.contains(&name).then_some(buckets))
+}
+
+fn metric_view(instrument: &Instrument) -> Option<Stream> {
+    if let Some(buckets) = duration_buckets(instrument.name()) {
+        match Stream::builder()
+            .with_allowed_attribute_keys(allowed_attribute_keys())
+            .with_aggregation(Aggregation::ExplicitBucketHistogram {
+                boundaries: buckets.to_vec(),
+                record_min_max: true,
+            })
+            .build()
+        {
+            Ok(stream) => return Some(stream),
+            Err(error) => error!(
+                %error,
+                instrument = instrument.name(),
+                "failed to build metric bucket stream"
+            ),
+        }
     }
+    // Returning `None` falls back to the SDK default stream, which drops the attribute allowlist.
     Stream::builder()
-        .with_aggregation(Aggregation::ExplicitBucketHistogram {
-            boundaries: buckets.to_vec(),
-            record_min_max: true,
-        })
+        .with_allowed_attribute_keys(allowed_attribute_keys())
         .build()
         .ok()
-}
-
-fn http_duration_view(instrument: &Instrument) -> Option<Stream> {
-    bucket_view(instrument, HTTP_DURATION_INSTRUMENTS, HTTP_DURATION_BUCKETS)
-}
-
-fn long_running_duration_view(instrument: &Instrument) -> Option<Stream> {
-    bucket_view(
-        instrument,
-        LONG_RUNNING_DURATION_INSTRUMENTS,
-        LONG_RUNNING_DURATION_BUCKETS,
-    )
-}
-
-fn database_duration_view(instrument: &Instrument) -> Option<Stream> {
-    bucket_view(
-        instrument,
-        DATABASE_DURATION_INSTRUMENTS,
-        DATABASE_DURATION_BUCKETS,
-    )
 }
 
 fn signal_endpoint(base: &Url, signal_path: &str) -> String {

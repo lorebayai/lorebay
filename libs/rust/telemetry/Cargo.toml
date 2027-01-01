@@ -12,7 +12,7 @@ publish.workspace = true
 lorebay-config = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-otlp = { workspace = true }
-opentelemetry_sdk = { workspace = true }
+opentelemetry_sdk = { workspace = true, features = ["spec_unstable_metrics_views"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

@@ -179,9 +179,10 @@ export const requests = [
     approval: {
       values: [
         { name: "Payee", value: "Tidewater Print" },
-        { name: "Amount", value: payment.fig },
+        { name: "Amount", value: "$1,240.00" },
         { name: "Period", value: "October" },
       ],
+      gateWording: "ask me over $1,000",
     },
     due: 240,
     meanwhile: "Holding the print order.",
@@ -1529,6 +1530,7 @@ type BaseInboxState =
   | "undo-offline"
   | "decision-not-received"
   | "answer-unknown"
+  | "decision-unverifiable"
   | "decision-refused"
   | "lost"
   | "resolved-elsewhere"
@@ -1627,11 +1629,19 @@ const decisionStories = {
   "declining-approval": { base: "decision", reason: 0 },
   "approval-approved": {
     base: "decision",
-    outcome: decisionFixture("Approved", "$1,240 to Tidewater Print"),
+    outcome: {
+      ...decisionFixture("Approved", "$1,240.00"),
+      byReader: true,
+      when: "10:42 AM",
+    },
   },
   "approval-declined": {
     base: "decision",
-    outcome: decisionFixture("Declined", "$1,240 to Tidewater Print"),
+    outcome: {
+      ...decisionFixture("Declined", "Confirm the revised quote first."),
+      byReader: true,
+      when: "10:42 AM",
+    },
   },
   "declining-knowledge": { base: "knowledge-review", knowledgeDecline: true },
   "knowledge-approved": {

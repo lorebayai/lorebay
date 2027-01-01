@@ -2,6 +2,8 @@ use crate::{LibrarySettings, TextSettings};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::future::Future;
+use std::pin::Pin;
 use std::slice::from_ref;
 
 use lorebay_http::{ApiTime, present};
@@ -21,9 +23,11 @@ use super::control_operations::{
     self, ControlOperation, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
 };
 use super::key::{KeyKind, format_key};
+use super::latest_results::allowed_space_files;
 use super::people::people_names;
 use super::person_request_list::effective_requests;
 use super::person_requests::{add_control_target, is_asking_agent, person_request_result};
+use super::previews::readable_versions;
 use super::request_decide::{
     end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
@@ -47,8 +51,9 @@ use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::PinLockRepository;
 use crate::repository::{
-    GoalPursuitRepository, GoalRepository, MemberRepository, PersonRepository,
-    PersonRequestRepository, SpaceRepository, SpaceSlugRepository, TaskRepository,
+    AgentFileRepository, AgentFileVersionRepository, GoalPursuitRepository, GoalRepository,
+    MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
+    SpaceSlugRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
@@ -117,6 +122,19 @@ pub struct AskQuestion {
     pub wait: bool,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskApprovalFile {
+    /// The file's UUID in the request's space.
+    pub id: String,
+    /// Optional version UUID to pin; omit to pin the latest live completed version.
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    #[schema(nullable = false)]
+    pub version_id: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -132,6 +150,9 @@ pub struct AskApproval {
     #[serde(default)]
     #[builder(default = Vec::new())]
     pub values: Vec<ApprovalValue>,
+    #[serde(default)]
+    #[builder(default = None, setter(strip_option))]
+    pub file: Option<AskApprovalFile>,
     #[builder(default = None)]
     pub meanwhile: Option<String>,
     #[builder(default = None)]
@@ -489,6 +510,16 @@ pub async fn ask_approval(
         "approval",
     )
     .await?;
+    let file = match row.space_id {
+        Some(space_id) => {
+            resolve_approval_file(write, caller, space_id, input.file.as_ref()).await?
+        }
+        None if input.file.is_some() => return Err(PersonRequestError::NotFound),
+        None => None,
+    };
+    if let Some(stored) = file {
+        row.details = Some(serde_json::to_value(stored).map_err(anyhow::Error::from)?);
+    }
     let cleaner = prepare_approval(&mut row, input, &write.state().settings().core.texts)?;
     row.blocking = row.gate.is_some()
         || task
@@ -1077,6 +1108,121 @@ pub async fn control_wait(
             },
         )
         .await
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredApprovalFileBody {
+    id: Uuid,
+    version_id: Uuid,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredApprovalDetails {
+    file: StoredApprovalFileBody,
+}
+
+pub(super) fn stored_approval_file(row: &space_person_request::Model) -> Option<(Uuid, Uuid)> {
+    if row.operation.is_some() {
+        return None;
+    }
+    let stored: StoredApprovalDetails = serde_json::from_value(row.details.clone()?).ok()?;
+    Some((stored.file.id, stored.file.version_id))
+}
+
+async fn resolve_approval_file(
+    write: &Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    file: Option<&AskApprovalFile>,
+) -> Result<Option<StoredApprovalDetails>, PersonRequestError> {
+    let Some(file) = file else {
+        return Ok(None);
+    };
+    let tx = write.transaction();
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let (file_id, version_id) = lookup_approval_file_ids(tx, (tenant, space_id), file).await?;
+    let version_ids = [version_id];
+    let fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(readable_versions(
+        (tx, write.state()),
+        caller,
+        "get_request",
+        (tenant, &version_ids),
+    ));
+    let readable = fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if !readable
+        .iter()
+        .any(|(row, _)| row.id == version_id && row.file_id == file_id)
+    {
+        return Err(PersonRequestError::NotFound);
+    }
+    let space_key = space_id.to_string();
+    let file_key = file_id.to_string();
+    let allowed_fut: Pin<Box<dyn Future<Output = _> + Send>> = Box::pin(allowed_space_files(
+        write.state(),
+        tx,
+        caller,
+        [(space_key.as_str(), file_key.as_str())],
+    ));
+    let (allowed_spaces, allowed_files) = allowed_fut
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if !allowed_spaces.contains(&space_key) || !allowed_files.contains(&file_key) {
+        return Err(PersonRequestError::NotFound);
+    }
+    Ok(Some(
+        StoredApprovalDetails::builder()
+            .file(
+                StoredApprovalFileBody::builder()
+                    .id(file_id)
+                    .version_id(version_id)
+                    .build(),
+            )
+            .build(),
+    ))
+}
+
+async fn lookup_approval_file_ids(
+    tx: &DatabaseTransaction,
+    (tenant, space_id): (Uuid, Uuid),
+    file: &AskApprovalFile,
+) -> Result<(Uuid, Uuid), PersonRequestError> {
+    let file_id = stored_id(&file.id).ok_or(PersonRequestError::NotFound)?;
+    let found = AgentFileRepository::builder()
+        .connection(tx)
+        .build()
+        .in_tenant(tenant, &[file_id])
+        .await?
+        .into_iter()
+        .find(|row| {
+            row.id == file_id
+                && row.space_id == space_id
+                && row.link_address.is_none()
+                && row.file_name.is_some()
+        })
+        .ok_or(PersonRequestError::NotFound)?;
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    let version_id = match file.version_id.as_deref() {
+        Some(raw) => {
+            let id = stored_id(raw).ok_or(PersonRequestError::NotFound)?;
+            versions
+                .in_tenant_by_id((tenant, id), None)
+                .await?
+                .filter(|row| row.file_id == found.id && row.space_id == space_id)
+                .map(|row| row.id)
+                .ok_or(PersonRequestError::NotFound)?
+        }
+        None => versions
+            .latest_live_for_files(from_ref(&found))
+            .await?
+            .get(&found.id)
+            .map(|row| row.id)
+            .ok_or(PersonRequestError::NotFound)?,
+    };
+    Ok((found.id, version_id))
 }
 
 pub(super) fn invalid(field: &'static str, detail: Message) -> PersonRequestError {
@@ -2316,6 +2462,7 @@ fn prepare_host_words(
                 to: None,
                 action,
                 values,
+                file: None,
                 meanwhile,
                 task_id: None,
             },

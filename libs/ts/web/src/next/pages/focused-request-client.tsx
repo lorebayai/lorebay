@@ -3,6 +3,7 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { useProposalNotMe } from "./proposal-not-me";
 
+import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -13,15 +14,21 @@ import {
   useEffect,
   useState,
   useTransition,
+  type ReactNode,
 } from "react";
 import { useForgetKeptDraft } from "../../shell/kept-draft";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import { RecentVisit } from "../../shell/recent-visits";
-import type { RouteNavigation } from "../../shell/route-navigation";
+import { FrameWebBase } from "../../shell/app-frame";
+import {
+  basedRouteHref,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
-import { notMeRequestAction } from "../actions/request";
+import { nextWaitingRequest, notMeRequestAction } from "../actions/request";
 import type {
   ClosedQuestion,
   DecisionDetails,
@@ -92,6 +99,7 @@ function showClientError(
 }
 
 type OptimisticOutcome = {
+  when?: string;
   verb: string;
   answer: string;
   reason?: string;
@@ -152,6 +160,7 @@ export function FocusedRequestClient({
   back,
   onClose,
   finalFocus,
+  inboxPaneDetails,
 }: {
   variant: "page" | "drawer";
   model: FocusedRequestModel | undefined;
@@ -163,8 +172,14 @@ export function FocusedRequestClient({
   back?: { href: string; label: string };
   onClose?: () => void;
   finalFocus?: string;
+  inboxPaneDetails?: ReactNode;
 }) {
   const t = useTranslations();
+  const fmt = useFormats();
+  const webBase = useContext(FrameWebBase);
+  const inboxHref = routeIsVisible(navigation, "inbox")
+    ? basedRouteHref(webBase, "inbox")
+    : undefined;
   const notMeMessages = useNotMeMessages();
   const forgetDraft = useForgetKeptDraft();
   const router = useRouter();
@@ -196,10 +211,51 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
-  const [recoveredDecision, setRecoveredDecision] = useState<string>();
+  const [recordedDecision, setRecordedDecision] = useState<string>();
   const [closedCard, setClosedCard] = useState<
-    ClosedQuestion & { id: string }
-  >();
+    (ClosedQuestion & { id: string }) | undefined
+  >(() =>
+    model &&
+    model.status !== "pending" &&
+    (model.request.kind === "Question" || model.request.kind === "Approval") &&
+    (model.status === "withdrawn" || model.status === "stale")
+      ? closedCardFor(model.id, model.status, model.request.asker)
+      : undefined,
+  );
+  const [nextWaiting, setNextWaiting] = useState<{
+    forRequest: string;
+    id: string;
+    title?: string;
+  }>();
+  const nextFrom = model?.id;
+  const nextNamespace = model?.writeTarget.namespace;
+  const simple =
+    model &&
+    (model.request.kind === "Question" ||
+      (model.request.kind === "Approval" &&
+        !model.request.review &&
+        !model.request.ownAgentApproval));
+  const canLookAhead = Boolean(
+    inboxHref &&
+    simple &&
+    (model.status !== "pending" || optimisticOutcome || closedCard),
+  );
+  useEffect(() => {
+    if (!canLookAhead || !nextFrom || !nextNamespace) return;
+    let active = true;
+    void nextWaitingRequest(nextNamespace, nextFrom).then(
+      (next) => {
+        if (active)
+          setNextWaiting(next ? { forRequest: nextFrom, ...next } : undefined);
+      },
+      () => {
+        if (active) setNextWaiting(undefined);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [canLookAhead, nextFrom, nextNamespace]);
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [errorIntent, setErrorIntent] = useState<WriteIntent["kind"]>();
@@ -215,7 +271,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setErrorIntent(undefined);
       setAcceptedSend(undefined);
-      setRecoveredDecision(undefined);
+      setRecordedDecision(undefined);
       setClosedCard(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
@@ -225,14 +281,15 @@ export function FocusedRequestClient({
         model &&
         tracked?.status === "pending" &&
         model.status !== "pending" &&
-        model.request.kind === "Question" &&
+        (model.request.kind === "Question" ||
+          model.request.kind === "Approval") &&
         (model.status === "withdrawn" ||
           (!busy &&
             acceptedSend !== model.id &&
             !optimisticOutcome &&
             !hold &&
             !heldNotes.locked(model.id) &&
-            recoveredDecision !== model.id))
+            recordedDecision !== model.id))
       ) {
         setClosedCard(
           closedCardFor(
@@ -342,6 +399,8 @@ export function FocusedRequestClient({
   const renderedOptimistic: Outcome | undefined = optimisticOutcome
     ? {
         verb: optimisticOutcome.verb,
+        byReader: true,
+        when: optimisticOutcome.when,
         answer: optimisticOutcome.answer,
         message:
           optimisticOutcome.reason !== undefined
@@ -361,14 +420,20 @@ export function FocusedRequestClient({
     setError(undefined);
     setErrorCode(undefined);
     setErrorIntent(undefined);
-    setRecoveredDecision(undefined);
+    setRecordedDecision(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
       const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
       if (!result || result === "accepted") {
         if (result === "accepted") {
-          if (intent.kind !== "undo") setRecoveredDecision(currentModel.id);
+          if (intent.kind !== "undo") setRecordedDecision(currentModel.id);
+          if (intent.kind === "decline") intent.onRecorded?.();
+          setClosedCard((before) =>
+            before?.id === currentModel.id && before.reason === "decided"
+              ? undefined
+              : before,
+          );
           if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           if (intent.kind === "text") setAcceptedSend(currentModel.id);
           else if (intent.kind === "undo" || intent.kind === "option")
@@ -377,7 +442,7 @@ export function FocusedRequestClient({
             setHold(undefined);
             setOptimisticOutcome(undefined);
           }
-          if (intent.kind === "text" || intent.kind === "decline")
+          if (intent.kind === "text")
             forgetDraft(
               currentModel.request.recordId ?? currentModel.request.id,
             );
@@ -387,7 +452,9 @@ export function FocusedRequestClient({
       }
       if (!result.ok) {
         const closedReason =
-          intent.kind !== "undo" && currentModel.request.kind === "Question"
+          intent.kind !== "undo" &&
+          (currentModel.request.kind === "Question" ||
+            currentModel.request.kind === "Approval")
             ? closedQuestionReason(result.code)
             : undefined;
         if (closedReason) {
@@ -418,13 +485,10 @@ export function FocusedRequestClient({
       setClosedCard((before) =>
         before?.id === currentModel.id ? undefined : before,
       );
-      // A pick can be undone and a Knowledge decision is one change's, so their request keeps its words.
-      if (
-        intent.kind === "text" ||
-        intent.kind === "approve" ||
-        intent.kind === "decline"
-      )
+      if (intent.kind === "text")
         forgetDraft(currentModel.request.recordId ?? currentModel.request.id);
+      if (intent.kind === "approve" || intent.kind === "decline")
+        setRecordedDecision(currentModel.id);
       switch (intent.kind) {
         case "undo":
           setHold(undefined);
@@ -436,31 +500,43 @@ export function FocusedRequestClient({
           if (nextHold) {
             setHold(nextHold);
             setOptimisticOutcome({
+              when: fmt.time(new Date()),
               verb: "Answered",
               answer: nextHold.optionLabel,
             });
             return;
           }
           setAcceptedSend(currentModel.id);
-          setOptimisticOutcome({ verb: "Answered", answer: intent.label });
+          setOptimisticOutcome({
+            when: fmt.time(new Date()),
+            verb: "Answered",
+            answer: intent.label,
+          });
           router.refresh();
           return;
         }
         case "text":
           setAcceptedSend(currentModel.id);
-          setOptimisticOutcome({ verb: "Answered", answer: intent.text });
+          setOptimisticOutcome({
+            when: fmt.time(new Date()),
+            verb: "Answered",
+            answer: intent.text,
+          });
           router.refresh();
           return;
         case "approve":
           setOptimisticOutcome({
+            when: fmt.time(new Date()),
             verb: "Approved",
             answer: currentModel.request.question,
           });
           router.refresh();
           return;
         case "decline": {
+          intent.onRecorded?.();
           const verb = intent.dismiss ? "Dismissed" : "Declined";
           setOptimisticOutcome({
+            when: fmt.time(new Date()),
             verb,
             answer: currentModel.request.question,
             reason: intent.reason || undefined,
@@ -821,6 +897,33 @@ export function FocusedRequestClient({
           }
       : undefined;
 
+  const nextRequest =
+    nextWaiting?.forRequest === currentModel.id ? nextWaiting : undefined;
+  const advance = inboxHref
+    ? {
+        label: t(
+          nextRequest
+            ? "web.requests.requestDetail.nextRequest"
+            : "web.requests.requestDetail.backToInbox",
+        ),
+        run: () => {
+          const search = new URLSearchParams({
+            namespace: currentModel.writeTarget.namespace,
+          });
+          if (nextRequest) search.set("request", nextRequest.id);
+          onNavigate(`${inboxHref}?${search}`);
+        },
+        nextTitle: nextRequest?.title,
+      }
+    : back
+      ? {
+          label: back.label,
+          run: () => {
+            onNavigate(back.href);
+          },
+        }
+      : undefined;
+
   const view = (
     <FocusedRequestView
       variant={variant}
@@ -859,6 +962,8 @@ export function FocusedRequestClient({
       closedQuestion={
         closedCard?.id === currentModel.id ? closedCard : undefined
       }
+      inboxPaneDetails={inboxPaneDetails}
+      advance={advance}
     />
   );
   return (
