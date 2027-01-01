@@ -188,7 +188,7 @@ pub(super) async fn withdraw_org_joins(
     Ok(attached)
 }
 
-pub(super) async fn host_requests_with_pending_joins(
+pub(crate) async fn host_requests_with_pending_joins(
     transaction: &DatabaseTransaction,
     requests: &[Uuid],
 ) -> Result<BTreeSet<Uuid>, sea_orm::DbErr> {

@@ -48,7 +48,10 @@ async fn hold_kind_and_waiter(
         sponsor: require_stored_id(caller.person_id())?,
         space: None,
     };
-    let waiter = kind.route(tx, &ask).await?;
+    let waiter = kind
+        .route(tx, &ask)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Host kind `{}` named no recipient", held.kind))?;
     Ok((kind, waiter))
 }
 

@@ -415,6 +415,14 @@ fn describe(item: &Value) -> Option<String> {
         }
         Some("requests") => passing(item, count, &space),
         Some("private_requests") => private_requests(item, count),
+        Some("outside_requests") => {
+            let verb = if count == 1 { "goes" } else { "go" };
+            let drawn = if count == 1 { "is" } else { "are" };
+            format!(
+                "{} outside spaces {verb} to the person the server names next, or {drawn} withdrawn",
+                many(count, "request")
+            )
+        }
         Some("goal") => passing_goal(item, &space),
         Some("private_goals") => private_goals(item),
         Some("private_space_owners") => return private_owner_lines(item),

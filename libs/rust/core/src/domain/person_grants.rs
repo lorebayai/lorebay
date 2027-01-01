@@ -89,6 +89,7 @@ pub async fn change_person_grants(
     model.reach = Set(after.reach);
     let model = repository.update(model).await?;
     record_grants(write, &model, before, after);
+    write.note_outside_reroute(tenant, model.id, "role_changed");
     Ok(model.into())
 }
 

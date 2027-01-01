@@ -100,8 +100,8 @@ impl HostRequestKind for FreshHostKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
-        ready(Ok(ask.sponsor)).boxed()
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
+        ready(Ok(Some(ask.sponsor))).boxed()
     }
 }
 

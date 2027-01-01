@@ -112,6 +112,8 @@ pub use notification_reads::*;
 pub use pagination::{Page, PageOptions, PageSizeError};
 pub use people::*;
 pub use person_grants::*;
+mod outside_reroutes;
+pub(crate) use outside_reroutes::{flush_outside_reroutes, open_outside_waiters};
 mod latest_results;
 mod personal_context;
 mod personal_context_erasure;

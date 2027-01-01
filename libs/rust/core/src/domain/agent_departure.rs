@@ -43,7 +43,7 @@ use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentFileVersionRepository, DepartureSpaces, GoalPursuitRepository,
     GoalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    OutsideAsker, PersonRepository, PersonRequestRepository, RequestHoldRepository,
+    OutsideParty, PersonRepository, PersonRequestRepository, RequestHoldRepository,
     SpaceRepository, TaskRepository,
 };
 use crate::{
@@ -543,7 +543,7 @@ pub(super) async fn preview_departure(
     rows.requests.retain(|row| Some(row.id) != approval);
     let mut departure = rows.effective_counts(transaction, now).await?;
     if disconnects(input) {
-        let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
+        let asker = OutsideParty::Agent(require_stored_id(&input.agent_id)?);
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
         let others = outside.iter().filter(|row| Some(row.id) != approval);
         departure.requests += others.count() as u64;
@@ -559,7 +559,7 @@ fn disconnects(input: &AgentDepartureInput) -> bool {
 pub(crate) async fn open_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = PersonRequestRepository::builder()
         .connection(transaction)
@@ -585,7 +585,7 @@ pub(crate) async fn open_outside_requests(
 pub(crate) async fn pending_outside_requests(
     transaction: &DatabaseTransaction,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
     now: DateTime<Utc>,
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = open_outside_requests(transaction, tenant, asker).await?;
@@ -607,7 +607,7 @@ pub(crate) async fn pending_outside_requests(
 pub(crate) async fn withdraw_outside_requests(
     write: &mut Write<'_>,
     tenant: &str,
-    asker: OutsideAsker,
+    asker: OutsideParty,
     (cause, reason): (&str, Option<&StoredReason>),
 ) -> anyhow::Result<u64> {
     let found = open_outside_requests(write.transaction(), tenant, asker).await?;
@@ -724,7 +724,7 @@ pub(crate) async fn apply_agent_departure(
             .expire_agent_stores(require_stored_id(tenant)?, agent, stored_time(input.now)?)
             .await
             .map_err(SpaceAccessError::from)?;
-        let asker = OutsideAsker::Agent(agent);
+        let asker = OutsideParty::Agent(agent);
         let words = (input.cause.as_str(), Some(&input.reason));
         departure.requests += withdraw_outside_requests(write, tenant, asker, words).await?;
     }
@@ -3939,7 +3939,7 @@ pub async fn lock_agent_control_departure(
     let mut extra = vec![approved];
     if space.is_none() {
         extra.extend(
-            open_outside_requests(tx, tenant, OutsideAsker::Agent(agent))
+            open_outside_requests(tx, tenant, OutsideParty::Agent(agent))
                 .await?
                 .into_iter()
                 .map(|row| row.id),

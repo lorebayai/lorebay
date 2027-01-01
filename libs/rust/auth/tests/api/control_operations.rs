@@ -1,26 +1,34 @@
 use std::collections::HashSet;
+use std::future::ready;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
-    ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    CreateStepUpInput, DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails,
-    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
-    RequestApproval, SpaceRole, SpaceVisibility, StepUpTarget, TaskState, TaskTitle, TenantKind,
-    WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
-    ask_control_operation, create_space_as_owner, create_step_up, create_task,
-    list_waiting_requests, read_person_request_by_id, read_task, submit_person_request,
+    ActorChannel, AgentIdentity, AllowAll, ApproveRequestOutcome, AskControlOperation,
+    AskHostRequest, Caller, CallerError, CreateStepUpInput, DecisionBound, HostRequestKind,
+    HostRequestWords, KindDecision, KindDecisionAsk, KindOperation, NewKnowledgeEntry, NewSpace,
+    PageOptions, PersonDetails, PersonRequestContent, PersonRequestError, PersonRequestSource,
+    PersonRequestStatus, Refusal, RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceRole,
+    SpaceVisibility, StepUpTarget, TaskState, TaskTitle, TenantKind, WaitingRequestFilters, Write,
+    WriteOperation, add_space_member, approve_request_in_namespace, ask_control_operation,
+    ask_request, create_space_as_owner, create_step_up, create_task, list_waiting_requests,
+    read_person_request_by_id, read_task, submit_person_request,
 };
 use lorebay_http::PageSizes;
+use lorebay_messages::message;
 use lorebay_types::{Released, Surface};
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::account_deletion::seed_goal;
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, resolve_agent,
-    token, with_database,
+    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, messages,
+    resolve_agent, token, with_database,
 };
 use super::named_agents::{
     agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, team_prompt,
@@ -598,6 +606,96 @@ async fn approve_request_is_refused_when_role_it_sets_changed_since_read() -> Re
         let preview = read_preview(&auth, &person, &request).await;
         assert!(preview.is_some());
         seed_org_admin(&harness, &target.person_id).await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        Ok(())
+    })
+    .await
+}
+
+struct TestOutsideKind;
+
+impl HostRequestKind for TestOutsideKind {
+    fn name(&self) -> &'static str {
+        "test.outside"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![KindDecision {
+            operation: KindOperation::Approve,
+            label: message!(messages, "test-approve"),
+            required_parts: Vec::new(),
+        }]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, Result<Option<Uuid>>> {
+        ready(Ok(Some(ask.sponsor))).boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        ready(Ok(())).boxed()
+    }
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_passes_an_outside_request_not_read() -> Result<()>
+{
+    with_database(async |db| {
+        let (harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let kinds = RequestKinds::from(vec![Arc::new(TestOutsideKind) as Arc<dyn HostRequestKind>]);
+        let auth = harness.with_policy_and_kinds(&auth, Arc::new(AllowAll), kinds)?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "remove_person",
+            json!({"person": target.person_id}),
+        )
+        .await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        let outside = AskHostRequest {
+            kind: "test.outside".into(),
+            space: None,
+            to: target.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: "Allow outside action".into(),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        auth.library
+            .run_write(async |write| ask_request(write, &agent, outside).await)
+            .await?;
         let error = approve_as_read(&auth, &person, (&request, preview))
             .await
             .unwrap_err();
