@@ -3297,10 +3297,19 @@ async fn pending_hand_off(
     Ok((short_link, request))
 }
 
+struct HarborSpace {
+    harness: AuthHarness,
+    auth: AuthState,
+    parts: Parts,
+    alice_token: String,
+    owner: Caller,
+    prompt: SpaceJoinPrompt,
+}
+
 async fn setup_harbor_space(
     db: &TestDatabase,
     pause: Option<Arc<WriteEventPause>>,
-) -> Result<(AuthHarness, AuthState, Parts, Caller, SpaceJoinPrompt)> {
+) -> Result<HarborSpace> {
     let mut harness = AuthHarness::new(db).await?;
     if let Some(pause) = pause {
         harness
@@ -3315,17 +3324,22 @@ async fn setup_harbor_space(
     harness.create_org(org, "org-a").await?;
     let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
     let person = cli_sign_in(&auth, "alice").await?;
-    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    let alice_token = token(&person)?.to_owned();
+    let owner = token_caller(&auth, &alice_token, "org-a").await?;
     create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-    Ok((harness, auth, parts, owner, prompt))
+    Ok(HarborSpace {
+        harness,
+        auth,
+        parts,
+        alice_token,
+        owner,
+        prompt,
+    })
 }
 
 async fn join_harbor_agent(
-    auth: &AuthState,
-    parts: &Parts,
-    owner: &Caller,
-    prompt: &SpaceJoinPrompt,
+    space: &HarborSpace,
     at: SystemTime,
 ) -> Result<(
     AgentCaller,
@@ -3333,32 +3347,29 @@ async fn join_harbor_agent(
     JoinSpaceInput,
     lorebay_http::KeyedWrite,
 )> {
-    let first_connection = connection(
-        auth,
-        &cli_sign_in(auth, "alice")
-            .await
-            .and_then(|v| token(&v).map(str::to_owned))?,
-        "Workbench",
-    )
-    .await?;
-    let connected = agent_caller(auth, token(&first_connection)?).await?;
+    let first_connection = connection(&space.auth, &space.alice_token, "Workbench").await?;
+    let connected = agent_caller(&space.auth, token(&first_connection)?).await?;
     let input = JoinSpaceInput::builder()
         .name("Harbor")
-        .join_code(prompt.join_code.clone())
-        .target_space(Some(prompt.space.id.clone()))
+        .join_code(space.prompt.join_code.clone())
+        .target_space(Some(space.prompt.space.id.clone()))
         .build();
     let join_key = test_join_key(&connected, &input, at)?;
-    let joined =
-        lorebay_auth::join_space(auth, &connected, input.clone(), Some(join_key.clone())).await?;
+    let joined = lorebay_auth::join_space(
+        &space.auth,
+        &connected,
+        input.clone(),
+        Some(join_key.clone()),
+    )
+    .await?;
     let agent_id = joined.agent.context("named agent")?.id;
-    let caller = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?
+    let caller = lorebay_auth::caller_resolver(&space.parts, lorebay_auth::WEB_API_SURFACE)?
         .select_agent(
             &VerifiedCaller::Agent(connected.clone()).library_caller(),
             Some(&agent_id),
             None,
         )
         .await?;
-    let _ = owner;
     Ok((connected, caller, input, join_key))
 }
 
@@ -3462,11 +3473,11 @@ async fn start_harbor_upload(
 #[tokio::test]
 async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> Result<()> {
     with_database(async |db| {
-        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let space = setup_harbor_space(db, None).await?;
         let t0 = aligned_now()?;
-        harness.clock.set(t0);
-        let (connected, caller, input, join_key) =
-            join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        space.harness.clock.set(t0);
+        let (connected, caller, input, join_key) = join_harbor_agent(&space, t0).await?;
+        let (harness, auth) = (&space.harness, &space.auth);
         let org = caller.tenant_id.parse()?;
         let new_space = NewSpace::new("Agent space".into(), None)?;
         let key =
@@ -3520,11 +3531,11 @@ async fn named_agent_write_limit_blocks_over_budget_and_resets_next_minute() -> 
 async fn named_agent_write_limit_releases_debit_on_rollback_and_cancel() -> Result<()> {
     with_database(async |db| {
         let pause = Arc::new(WriteEventPause::default());
-        let (harness, auth, parts, owner, prompt) =
-            setup_harbor_space(db, Some(pause.clone())).await?;
+        let space = setup_harbor_space(db, Some(pause.clone())).await?;
         let t0 = aligned_now()?;
-        harness.clock.set(t0);
-        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        space.harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&space, t0).await?;
+        let auth = &space.auth;
         let task_id = create_harbor_task(&auth.library, &caller, "Limited task").await?;
         // A missing task refuses after the common write entry, so its debit must roll back.
         let missing = add_harbor_checkpoint(&auth.library, &caller, "T-999999", "Missing")
@@ -3554,12 +3565,13 @@ async fn named_agent_write_limit_releases_debit_on_rollback_and_cancel() -> Resu
 #[tokio::test]
 async fn agent_file_upload_completes_at_write_limit() -> Result<()> {
     with_database(async |db| {
-        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let space = setup_harbor_space(db, None).await?;
         let t0 = aligned_now()?;
-        harness.clock.set(t0);
-        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        space.harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&space, t0).await?;
+        let auth = &space.auth;
         let task_id = create_harbor_task(&auth.library, &caller, "Upload task").await?;
-        let streams = harbor_file_streams(&harness, &auth, &parts)?;
+        let streams = harbor_file_streams(&space.harness, auth, &space.parts)?;
         for _ in 0..57 {
             add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
         }
@@ -3599,12 +3611,13 @@ async fn agent_file_upload_completes_at_write_limit() -> Result<()> {
 #[tokio::test]
 async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Result<()> {
     with_database(async |db| {
-        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let space = setup_harbor_space(db, None).await?;
         let t0 = aligned_now()?;
-        harness.clock.set(t0);
-        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        space.harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&space, t0).await?;
+        let (harness, auth) = (&space.harness, &space.auth);
         let task_id = create_harbor_task(&auth.library, &caller, "Upload task").await?;
-        let streams = harbor_file_streams(&harness, &auth, &parts)?;
+        let streams = harbor_file_streams(harness, auth, &space.parts)?;
         for _ in 0..58 {
             add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
         }
@@ -3633,10 +3646,11 @@ async fn refused_agent_file_upload_at_write_limit_keeps_next_file_key() -> Resul
 #[tokio::test]
 async fn deliver_session_skips_repeat_write_and_delete_org_clears_delivery_rows() -> Result<()> {
     with_database(async |db| {
-        let (harness, auth, parts, owner, prompt) = setup_harbor_space(db, None).await?;
+        let space = setup_harbor_space(db, None).await?;
         let t0 = aligned_now()?;
-        harness.clock.set(t0);
-        let (_, caller, _, _) = join_harbor_agent(&auth, &parts, &owner, &prompt, t0).await?;
+        space.harness.clock.set(t0);
+        let (_, caller, _, _) = join_harbor_agent(&space, t0).await?;
+        let (harness, auth, owner) = (&space.harness, &space.auth, &space.owner);
         let task_id = create_harbor_task(&auth.library, &caller, "Delivery task").await?;
         for _ in 0..58 {
             add_harbor_checkpoint(&auth.library, &caller, &task_id, "Progress").await?;
