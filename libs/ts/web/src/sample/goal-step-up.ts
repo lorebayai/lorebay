@@ -431,8 +431,8 @@ const goalLinkProof = requiredFixture(
   "launch preview",
 );
 const goalLinkChecklist = requiredFixture(
-  recordsFor("mixed", false).find(({ id }) => id === "pdf"),
-  "rollout checklist",
+  recordsFor("mixed", false).find(({ id }) => id === "pdf")?.filename,
+  "rollout checklist filename",
 );
 const goalLinkChecklistStill = new URL(
   "./task-assets/crew-rollout-checklist-page.png",
@@ -496,7 +496,7 @@ export function sampleGoalLink(
         {
           label:
             options.file && index === 0
-              ? goalLinkChecklist.filename
+              ? goalLinkChecklist
               : goalLinkProof.name,
           url: goalLinkFileHref,
           attached: null,
@@ -562,7 +562,7 @@ export function sampleGoalLink(
       fileEvidence: options.file
         ? {
             "C-1": {
-              name: goalLinkChecklist.filename,
+              name: goalLinkChecklist,
               href: goalLinkFileHref,
               still: { src: goalLinkChecklistStill },
             },
