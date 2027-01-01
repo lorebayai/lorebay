@@ -128,6 +128,8 @@ export type GoalStepUpModel = StepUpShared & {
     | {
         requestId?: undefined;
         goalLink: {
+          ownerName: string;
+          checkNoLongerPasses?: boolean;
           credits: Partial<Record<string, GoalCheckCredit>>;
           claimants: Partial<Record<string, RuleStepUpAsker>>;
           spendDetails: string[];

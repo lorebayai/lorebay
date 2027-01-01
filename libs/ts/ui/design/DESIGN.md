@@ -388,7 +388,8 @@ page's question, never a row of numbers.
 - **Disclosures and counts:** one closed gray facts line per view (arrow down in place above buttons
   on computer; arrow to side on phone — opens a page, or from a question opens a second sheet with
   `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight.
-  On goal confirmation, reported spend and its stop and limit guidance sit together in details. Whole texts to read
+  On goal confirmation, See details opens check evidence in place. An expandable count opens the same evidence.
+  Reported spend and its stop and limit guidance sit together in details. Whole texts to read
   and closed sections with a count ("Activity 24"; empty ones omit) are not such a line. One count
   per page (title or tabs); breakdowns in filter menus; count rows only on figure pages (usage or
   dashboard). Questions count loss or moves, never internals. Approvals lead with the biggest thing;

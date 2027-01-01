@@ -12,6 +12,11 @@
   gap: var(--space-sm);
 }
 
+.reviewDetails {
+  display: grid;
+  gap: var(--space-sm);
+}
+
 .asker {
   display: flex;
   align-items: center;
@@ -33,6 +38,7 @@
 .lead,
 .effect,
 .evidence p,
+.closedReason,
 .receipt,
 .notYetDate {
   margin: 0;
@@ -41,6 +47,7 @@
 .lead,
 .effect,
 .evidence,
+.closedReason,
 .receipt,
 .notYetDate {
   font: var(--type-body-md);
@@ -60,7 +67,8 @@
 }
 
 .receipt time,
-.notYetDate {
+.notYetDate,
+.closedReason {
   color: var(--color-on-surface-muted);
 }
 
@@ -152,8 +160,7 @@
   display: block;
   align-self: start;
   overflow: clip;
-  border-start-start-radius: var(--radius-xl);
-  border-start-end-radius: var(--radius-xl);
+  border-radius: var(--radius-xl);
   background: var(--color-surface-tray);
 }
 
@@ -175,12 +182,6 @@
   grid-template-rows: auto auto;
 }
 
-.withFile[data-appearance="sheet"][data-full-screen]
-  [data-slot="focused-page-card"] {
-  border-start-start-radius: 0;
-  border-start-end-radius: 0;
-}
-
 .actions {
   margin-block-start: var(--space-xs);
 }
@@ -192,7 +193,38 @@
 .actions:not(:has(> form)) {
   position: sticky;
   inset-block-end: 0;
+  padding-block: var(--space-md) var(--sheet-pad);
+  margin-block: calc(var(--space-xs) - var(--space-md))
+    calc(-1 * var(--sheet-pad));
   background: var(--color-surface-raised);
+  mask-image: linear-gradient(
+    transparent,
+    var(--color-on-surface) var(--space-md)
+  );
+}
+
+@media (width > 640px) {
+  .actions:not(:has(> form)) {
+    /* Cover the focused page's lower gutter when the evidence scrolls. */
+    inset-block-end: calc(-1 * var(--sheet-pad));
+  }
+
+  .withFile[data-appearance="sheet"] [data-slot="focused-page-tray"] {
+    overflow: clip;
+    border-radius: var(--radius-xl);
+    background: var(--color-surface-raised);
+    box-shadow: var(--shadow-sheet);
+  }
+
+  .withFile .filePreview {
+    margin: var(--space-md) var(--sheet-pad) 0;
+    box-shadow: var(--shadow-sheet);
+  }
+
+  .withFile[data-appearance="sheet"] [data-slot="focused-page-card"] {
+    border-radius: 0;
+    box-shadow: none;
+  }
 }
 
 @media (width <= 640px) {
@@ -231,15 +263,11 @@
   }
 
   .actions {
-    margin-block-start: auto;
     padding-block-start: var(--space-md);
   }
 
   .actions:not(:has(> form)) {
-    mask-image: linear-gradient(
-      transparent,
-      var(--color-on-surface) var(--space-md)
-    );
+    margin-block-start: auto;
   }
 
   .actions:has(> form) {
@@ -264,7 +292,6 @@
   .withFile .filePreview {
     align-self: center;
     margin: var(--space-md);
-    border-radius: var(--radius-xl);
     box-shadow: var(--shadow-sheet);
   }
 
@@ -278,8 +305,8 @@
 
   .withFile .actions:not(:has(> form)) {
     position: static;
-    padding-block-start: var(--space-xs);
-    margin-block-start: 0;
+    padding-block: var(--space-xs) 0;
+    margin-block: 0;
     background: none;
     mask-image: none;
   }

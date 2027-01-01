@@ -463,8 +463,10 @@ export function sampleGoalLink(
     count?: number;
     claimed?: number;
     file?: boolean;
+    closed?: boolean;
     long?: boolean;
     password?: boolean;
+    noPursuer?: boolean;
     receipt?: "confirmed" | "notYet";
   } = {},
 ): GoalStepUpModel {
@@ -520,6 +522,7 @@ export function sampleGoalLink(
     ]),
   );
   const receipt = options.receipt;
+  const closed = Boolean(receipt || options.closed);
   const showEffects = options.count === undefined;
   const agentName = request.asker.name;
   const reportedSpend = "Spend $310 of $350";
@@ -538,7 +541,7 @@ export function sampleGoalLink(
       title: options.long ? world.worstCase.spaceName : "Launch Crew",
     },
     asker:
-      receipt === "confirmed"
+      receipt === "confirmed" || options.noPursuer
         ? {
             kind: "person",
             name: world.me.name,
@@ -551,6 +554,8 @@ export function sampleGoalLink(
             }
           : sampleGoalStepUp.asker,
     goalLink: {
+      ownerName: world.me.name,
+      checkNoLongerPasses: options.closed,
       credits,
       claimants: Object.fromEntries(
         checks
@@ -574,7 +579,7 @@ export function sampleGoalLink(
           ? sampleGoalStepUp.asker
           : undefined,
     },
-    preview: receipt
+    preview: closed
       ? undefined
       : {
           revision: 2,
@@ -605,8 +610,14 @@ export function sampleGoalLink(
           spend: showEffects ? [reportedSpend, ...spendGuidance] : [],
         },
     status:
-      receipt === "confirmed" ? "approved" : receipt ? "rejected" : "pending",
-    canNotYet: !receipt,
+      receipt === "confirmed"
+        ? "approved"
+        : receipt
+          ? "rejected"
+          : options.closed
+            ? "stale"
+            : "pending",
+    canNotYet: !closed,
     reason: receipt === "notYet" ? "The mail still says $39." : undefined,
     decidedAt: receipt ? "2026-11-25T10:42:00.000Z" : null,
     time: receipt ? "10:42 AM" : "",

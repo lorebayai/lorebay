@@ -183,7 +183,8 @@ async function changedOutcome(
   const goalChanged =
     !error ||
     error.code === "goal.version_changed" ||
-    (goalLink && error.code === "goal.check_changed");
+    (goalLink &&
+      (error.code === "goal.check_changed" || error.code === "goal.not_ready"));
   const changedRefusal = goalChanged
     ? { messageKey: "web.goalStepUp.goalChanged" as const }
     : error.status === 409 && error.detail

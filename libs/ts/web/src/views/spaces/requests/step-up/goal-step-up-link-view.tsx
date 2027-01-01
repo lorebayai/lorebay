@@ -10,11 +10,10 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Link } from "@lorebay/ui/link";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
-import { Notice } from "@lorebay/ui/notice";
 import { LargeNumber } from "@lorebay/ui/stat-figure";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { ArrowLeft, Check } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { goalTextPlain } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { basedRouteHref } from "../../../../shell/route-navigation";
@@ -106,74 +105,159 @@ function CheckEvidence({
   );
 }
 
-function CheckOverview({
+type CheckEvidenceContext = Omit<Parameters<typeof CheckEvidence>[0], "check">;
+
+function CheckSummary({
+  checks,
+  credits,
+  grouped,
+}: {
+  checks: readonly Check[];
+  credits: LinkDetails["credits"];
+  grouped: boolean;
+}) {
+  const t = useTranslations();
+  if (!grouped)
+    return (
+      <ul className={css.checkList}>
+        {checks.map((check) => (
+          <li key={check.key}>
+            <Check className={css.checkMark} aria-hidden="true" />
+            <bdi>{goalTextPlain(check.wording)}</bdi>
+          </li>
+        ))}
+      </ul>
+    );
+  return (
+    <ul className={css.creditList}>
+      {checkCredits(checks, credits).map(({ credit, count }) => (
+        <li
+          key={
+            credit && credit.kind !== "you"
+              ? `${credit.kind}:${credit.id}`
+              : (credit?.kind ?? "other")
+          }
+        >
+          <strong>{t("web.goalStepUp.linkCreditCount", { count })}</strong>
+          {credit?.kind === "verifier"
+            ? t("web.goalStepUp.linkCheckedBy", { name: credit.name })
+            : credit?.kind === "proof"
+              ? t("web.goalStepUp.linkProvedBy", { name: credit.name })
+              : credit?.kind === "you"
+                ? t("web.goalStepUp.linkCheckedByYou")
+                : t("web.goalStepUp.linkOtherChecks")}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function GoalReviewDetails({
   preview,
   passed,
   phone,
+  password,
   credits,
-  showBreakdown,
-  showSummary,
+  spend,
+  href,
+  open,
+  onOpenChange,
   evidence,
 }: {
   preview: GoalConfirmation;
   passed: number;
   phone: boolean;
+  password: boolean;
   credits: LinkDetails["credits"];
-  showBreakdown: boolean;
-  showSummary: boolean;
-  evidence: Omit<Parameters<typeof CheckEvidence>[0], "check">;
+  spend: readonly string[];
+  href?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  evidence: CheckEvidenceContext;
 }) {
   const t = useTranslations();
-  const total = preview.checks.length;
+  const panelId = useId();
+  const { checks } = preview;
+  const total = checks.length;
   const count = { passed, total };
-  const compact = total <= detailedCheckLimit;
-  const [open, setOpen] = useState(false);
-  const summary = (
-    <LargeNumber
-      value={t("web.goalStepUp.linkCheckNumber", count)}
-      noun={t("web.goalStepUp.linkChecksPassed", { total })}
-    />
+  const grouped = total > detailedCheckLimit;
+  const expandableCount = password || (phone && !grouped);
+  const number = t("web.goalStepUp.linkCheckNumber", count);
+  const noun = t(
+    grouped && !password
+      ? "web.goalStepUp.linkChecks"
+      : "web.goalStepUp.linkChecksPassed",
+    { total },
   );
-  const checkList = (
-    <ul className={css.checkList}>
-      {preview.checks.map((check) => (
-        <li key={check.key}>
-          <Check className={css.checkMark} aria-hidden="true" />
-          <bdi>{goalTextPlain(check.wording)}</bdi>
-        </li>
-      ))}
-    </ul>
-  );
-  const meter = (
-    <Meter
-      max={total}
-      value={passed}
-      aria-label={t("web.goalStepUp.linkProgress", count)}
-    >
-      <MeterTrack>
-        <MeterIndicator />
-      </MeterTrack>
-    </Meter>
-  );
-  if (!showBreakdown)
-    return (
-      <>
-        {summary}
-        {meter}
-      </>
-    );
+  const lines = [
+    ...(preview.decision_effects
+      ?.filter(({ kind }) => kind === "other")
+      .map(({ words }) => words) ?? []),
+    ...spend,
+  ];
+
   return (
-    <Disclosure open={open} onOpenChange={setOpen}>
-      <DisclosureTrigger variant="detail" className={css.countTrigger}>
-        <span className={css.countNumber}>
-          {t("web.goalStepUp.linkCheckNumber", count)}
-        </span>{" "}
-        {t("web.goalStepUp.linkChecksPassed", { total })}
-      </DisclosureTrigger>
-      {meter}
-      <DisclosurePanel>
+    <Disclosure
+      className={css.reviewDetails}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      {expandableCount ? (
+        <DisclosureTrigger
+          variant="detail"
+          className={css.countTrigger}
+          aria-controls={panelId}
+        >
+          <span className={css.countNumber}>{number}</span> {noun}
+        </DisclosureTrigger>
+      ) : (
+        <LargeNumber value={number} noun={noun} />
+      )}
+      <Meter
+        max={total}
+        value={passed}
+        aria-label={t("web.goalStepUp.linkProgress", count)}
+      >
+        <MeterTrack>
+          <MeterIndicator />
+        </MeterTrack>
+      </Meter>
+      {!open && !password && (grouped || !phone) && (
+        <CheckSummary checks={checks} credits={credits} grouped={grouped} />
+      )}
+      <DecisionEffects preview={preview} />
+      {open && !password && lines.length > 0 && (
+        <div>
+          {lines.map((words) => (
+            <p key={words} className={css.effect} dir="auto">
+              {words}
+            </p>
+          ))}
+        </div>
+      )}
+      {!password && (
+        <div className={css.detailsActions}>
+          <DisclosureTrigger
+            variant="detail"
+            className={css.detailsTrigger}
+            aria-controls={panelId}
+          >
+            {t(
+              open
+                ? "web.goalStepUp.linkHideDetails"
+                : "web.goalStepUp.linkSeeDetails",
+            )}
+          </DisclosureTrigger>
+          {open && href && (
+            <Link variant="place" href={href}>
+              {t("web.goalStepUp.linkSeeTheGoal")}
+            </Link>
+          )}
+        </div>
+      )}
+      <DisclosurePanel id={panelId} keepMounted>
         <ul className={css.detailChecks}>
-          {preview.checks.map((check) => (
+          {checks.map((check) => (
             <li key={check.key}>
               <strong dir="auto">{goalTextPlain(check.wording)}</strong>
               <CheckEvidence check={check} {...evidence} />
@@ -181,29 +265,6 @@ function CheckOverview({
           ))}
         </ul>
       </DisclosurePanel>
-      {!open && showSummary && compact && !phone && checkList}
-      {!open && showSummary && !compact && (
-        <ul className={css.creditList}>
-          {checkCredits(preview.checks, credits).map(({ credit, count }) => (
-            <li
-              key={
-                credit && credit.kind !== "you"
-                  ? `${credit.kind}:${credit.id}`
-                  : (credit?.kind ?? "other")
-              }
-            >
-              <strong>{t("web.goalStepUp.linkCreditCount", { count })}</strong>
-              {credit?.kind === "verifier"
-                ? t("web.goalStepUp.linkCheckedBy", { name: credit.name })
-                : credit?.kind === "proof"
-                  ? t("web.goalStepUp.linkProvedBy", { name: credit.name })
-                  : credit?.kind === "you"
-                    ? t("web.goalStepUp.linkCheckedByYou")
-                    : t("web.goalStepUp.linkOtherChecks")}
-            </li>
-          ))}
-        </ul>
-      )}
     </Disclosure>
   );
 }
@@ -240,14 +301,12 @@ export function GoalLinkQuestion({
   const heading = useRef<HTMLHeadingElement>(null);
   const continueButton = useRef<HTMLButtonElement>(null);
   const [reason, setReason] = useState(emptyReason);
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const details = [
-    ...(preview?.decision_effects
-      ?.filter(({ kind }) => kind === "other")
-      .map(({ words }) => words) ?? []),
-    ...link.spendDetails,
-  ];
-  const showDetails = details.length > 0 && detailsOpen;
+  const [detailsMode, setDetailsMode] = useState<"review" | "password" | null>(
+    null,
+  );
+  const mode = card.needsPassword ? "password" : "review";
+  const detailsOpen = detailsMode === mode;
+  const showOwner = detailsOpen && mode === "review";
   const claims =
     preview?.checks.filter(({ state }) => state === "claimed_pass") ?? [];
   const nextClaim = claims.findIndex(({ key }) => !passes.has(key));
@@ -268,6 +327,7 @@ export function GoalLinkQuestion({
     if (readyAfterSignIn) continueButton.current?.focus();
   }, [readyAfterSignIn]);
   const receipt = link.receipt;
+  const closed = !preview && !receipt;
   const asker =
     claim && !declining
       ? link.claimants[claim.key]
@@ -310,27 +370,32 @@ export function GoalLinkQuestion({
       : receipt?.kind === "notYet"
         ? t("web.goalStepUp.linkReasonQuote", { reason: model.reason ?? "" })
         : !preview
-          ? t("web.goalStepUp.linkNoLongerWaiting")
+          ? model.target.title
           : declining
             ? t("web.goalStepUp.linkMissing")
             : claim
               ? goalTextPlain(claim.wording)
               : t("web.goalStepUp.linkGoalTitle", { goal: model.target.title });
-  const askerLine = receipt
-    ? agent &&
-      t(
-        receipt.kind === "confirmed"
-          ? "web.goalStepUp.linkFreeAgain"
-          : "web.goalStepUp.linkWorksOnIt",
-        { name: askerName },
-      )
-    : declining
-      ? agent && t("web.goalStepUp.linkTell", { name: askerName })
-      : claim
-        ? t("web.goalStepUp.linkClaimed", { name: claim.source })
-        : agent
-          ? t("web.goalStepUp.linkSaysReached", { name: askerName })
-          : model.target.space;
+  const ownerLine = showOwner
+    ? t("web.goalStepUp.linkForOwner", { name: link.ownerName })
+    : undefined;
+  const askerLine = closed
+    ? undefined
+    : receipt
+      ? agent &&
+        t(
+          receipt.kind === "confirmed"
+            ? "web.goalStepUp.linkFreeAgain"
+            : "web.goalStepUp.linkWorksOnIt",
+          { name: askerName },
+        )
+      : declining
+        ? agent && t("web.goalStepUp.linkTell", { name: askerName })
+        : claim
+          ? t("web.goalStepUp.linkClaimed", { name: claim.source })
+          : agent
+            ? t("web.goalStepUp.linkSaysReached", { name: askerName })
+            : (ownerLine ?? model.target.space);
 
   function focusNextHeading() {
     requestAnimationFrame(() => heading.current?.focus());
@@ -455,14 +520,13 @@ export function GoalLinkQuestion({
       allDecided={!preview}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
-      decisionStatus={decisionStatus}
+      decisionStatus={closed ? undefined : decisionStatus}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
       frame={{
         className: [css.page, still && css.withFile].filter(Boolean).join(" "),
         heading,
         showWordmark: false,
-        status: !preview && !receipt ? title : undefined,
         beforeCard:
           file && still && fileSource ? (
             <ClaimFileStill
@@ -529,7 +593,12 @@ export function GoalLinkQuestion({
                   ) : (
                     !receipt &&
                     !declining &&
-                    agent && <bdi>{model.target.space}</bdi>
+                    agent &&
+                    (ownerLine ? (
+                      <span>{ownerLine}</span>
+                    ) : (
+                      <bdi>{model.target.space}</bdi>
+                    ))
                   )}
                 </div>
               </div>
@@ -572,37 +641,37 @@ export function GoalLinkQuestion({
               shownFile={still ? file?.href : undefined}
             />
           ) : (
-            <>
-              <CheckOverview
-                preview={preview}
-                credits={link.credits}
-                passed={passed}
-                phone={phone}
-                showBreakdown={!card.needsPassword}
-                showSummary={!showDetails}
-                evidence={evidenceProps}
-              />
-              <DecisionEffects preview={preview} />
-              {!card.needsPassword && (
-                <DecisionDetails
-                  lines={details}
-                  href={model.target.href}
-                  open={showDetails}
-                  onOpenChange={setDetailsOpen}
-                />
-              )}
-            </>
+            <GoalReviewDetails
+              preview={preview}
+              passed={passed}
+              phone={phone}
+              password={card.needsPassword}
+              credits={link.credits}
+              spend={link.spendDetails}
+              href={model.target.href}
+              open={detailsOpen}
+              onOpenChange={(open) => {
+                setDetailsMode(open ? mode : null);
+              }}
+              evidence={evidenceProps}
+            />
           ))}
-        {!preview && !receipt && (
-          <Notice tone="stale" role="status" tabIndex={-1}>
-            {t("web.goalStepUp.linkReviewEnded")}
-          </Notice>
+        {closed && (
+          <p className={css.closedReason} role="status" tabIndex={-1}>
+            {t(
+              link.checkNoLongerPasses
+                ? "web.goalStepUp.linkCheckNoLongerPasses"
+                : "web.goalStepUp.linkReviewEnded",
+            )}
+          </p>
         )}
-        <StepUpRefusal
-          refusal={passwordRefusal ? undefined : card.refusal}
-          onReload={onReload}
-          request={false}
-        />
+        {!closed && (
+          <StepUpRefusal
+            refusal={passwordRefusal ? undefined : card.refusal}
+            onReload={onReload}
+            request={false}
+          />
+        )}
         <div ref={passwordField} className={css.actions}>
           {actions}
         </div>
@@ -679,52 +748,4 @@ function DecisionEffects({ preview }: { preview: GoalConfirmation }) {
       {line}
     </p>
   ));
-}
-
-function DecisionDetails({
-  lines,
-  href,
-  open,
-  onOpenChange,
-}: {
-  lines: readonly string[];
-  href?: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const t = useTranslations();
-  if (!lines.length) {
-    return href ? (
-      <div className={css.detailsActions}>
-        <Link variant="place" href={href}>
-          {t("web.goalStepUp.linkSeeTheGoal")}
-        </Link>
-      </div>
-    ) : null;
-  }
-  return (
-    <Disclosure open={open} onOpenChange={onOpenChange}>
-      <DisclosurePanel>
-        {lines.map((words) => (
-          <p key={words} className={css.effect} dir="auto">
-            {words}
-          </p>
-        ))}
-      </DisclosurePanel>
-      <div className={css.detailsActions}>
-        <DisclosureTrigger variant="detail" className={css.detailsTrigger}>
-          {t(
-            open
-              ? "web.goalStepUp.linkHideDetails"
-              : "web.goalStepUp.linkSeeDetails",
-          )}
-        </DisclosureTrigger>
-        {open && href && (
-          <Link variant="place" href={href}>
-            {t("web.goalStepUp.linkSeeTheGoal")}
-          </Link>
-        )}
-      </div>
-    </Disclosure>
-  );
 }

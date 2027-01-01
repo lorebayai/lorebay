@@ -646,6 +646,10 @@ test("web/spaces/goals: Owner confirms independent passes at the goal short link
     ),
   ).toBe(true);
   await tab.goto(goal.short_link);
+  await tab.getByRole("button", { name: "See details" }).click();
+  await expect(
+    tab.getByRole("link", { name: "https://ci.example.com/runs/1" }),
+  ).toBeVisible();
   await tab.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(tab.getByText("You confirmed it")).toBeVisible();
   await expect(tab.getByText("Led this goal")).toBeVisible();
@@ -843,8 +847,12 @@ test("web/spaces/goals: A changed check closes the decision on its short link", 
   );
   await confirm.click();
   await expect(
-    tab.getByRole("heading", { name: "This goal is no longer waiting" }),
+    tab.getByRole("heading", { name: goal.title, exact: true }),
   ).toBeVisible();
+  await expect(tab.getByText("A check no longer passes.")).toBeFocused();
+  await expect(tab.getByRole("link", { name: "See goal" })).toBeVisible();
+  await expect(tab.locator("main")).not.toContainText(goal.key);
+  await expect(tab.locator("main")).not.toContainText("C-1");
   await expect(tab).toHaveURL(goal.short_link);
   expect((await ctx.show(goal.id)).state).toBe("active");
 });

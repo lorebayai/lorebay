@@ -266,6 +266,13 @@ export async function readGoalLinkStepUp(
   return {
     kind: "goal",
     goalLink: {
+      ownerName: goal.owner.name,
+      checkNoLongerPasses:
+        goal.state === "active" &&
+        !preview &&
+        goal.checks.some(
+          ({ state }) => state === "failed" || state === "unchecked",
+        ),
       credits,
       claimants,
       spendDetails,
