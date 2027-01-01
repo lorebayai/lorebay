@@ -23,8 +23,9 @@ agent to relay your answer. For task result reviews, see
    with the recommended answer first; choose **More answers** to see the rest.
 3. For a **Question**, choose one of the options, or choose **Write another
    answer**, type your reply, and choose **Send**.
-4. For an **Approval**, read what the agent plans to do and its values, then
-   choose **Approve**. To turn it down, choose **Decline**, add an optional
+4. For an **Approval**, read what the agent plans to do and its values. Choose
+   **Approve** (or **Continue to approval**, where Lorebay asks you to confirm
+   your sign-in first). To turn it down, choose **Decline**, add an optional
    reason under **Why decline? (optional)**, and choose **Decline approval**.
 
    ![Approval request page showing the proposed action, values, Approve, and
