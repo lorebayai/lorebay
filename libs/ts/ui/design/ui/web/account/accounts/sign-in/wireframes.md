@@ -128,9 +128,10 @@ again before the destination opens. Use the centered sign-in frame and
 the [same setup steps](../sign-in-and-security/wireframes.md#set-up-two-step-sign-in).
 Set up a new authenticator explains why the person is here. Back to sign
 in replaces Cancel. The scan step opens on entry when the session still
-needs setup. The code step shows a lock and restores empty boxes at its
-deadline. Without script, the start button opens one page with the QR
-code, key, plain field and native submit.
+needs setup. A lock before key issuance disables Set up authenticator
+until the store’s retry time, when supplied. The code step shows a lock
+and restores empty boxes at its deadline. Without script, the start button
+opens one page with the QR code, key, plain field and native submit.
 
 - Signed in with a backup code
 - New authenticator

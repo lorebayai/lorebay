@@ -561,12 +561,12 @@ export const PhoneWithNumberKeys: Story = {
     const dialog = within(await page.findByRole("dialog"));
     const turnOn = await dialog.findByRole("button", { name: "Turn on" });
     const back = dialog.getByRole("button", { name: "Back" });
-    await waitFor(() => {
+    await waitFor(async () => {
       const available = window.visualViewport?.height ?? window.innerHeight;
-      expect(turnOn.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      await expect(turnOn.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         available,
       );
-      expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      await expect(back.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         available,
       );
     });

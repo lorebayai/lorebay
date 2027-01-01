@@ -31,7 +31,7 @@ import { PersonalSection } from "./personal-section";
 import {
   formatSecondStepRetry,
   useSecondStepClock,
-} from "./use-second-step-lock";
+} from "./use-second-step-clock";
 import {
   useSecondStepSettings,
   type SecurityFeedbackState,

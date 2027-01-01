@@ -14,7 +14,7 @@ import {
   type SecondStepSettingsResult,
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
-import { useSecondStepLock } from "./use-second-step-lock";
+import { useSecondStepLock } from "../../views/account/accounts/use-second-step-lock";
 import { useAppRefresh } from "../../shell/navigation";
 
 export type SecurityMessage = {

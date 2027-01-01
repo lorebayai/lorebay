@@ -5,7 +5,7 @@ import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
-import { useSecondStepLock } from "../next/pages/use-second-step-lock";
+import { useSecondStepLock } from "../views/account/accounts/use-second-step-lock";
 
 import {
   storyAppearance,

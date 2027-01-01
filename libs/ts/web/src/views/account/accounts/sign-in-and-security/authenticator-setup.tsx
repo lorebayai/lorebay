@@ -222,7 +222,9 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
             progressId={native ? undefined : `${progressId} ${titleId}`}
             preservedCode={earlyCode}
             onNativeEdit={setEarlyCode}
-            onAccepted={() => setEarlyCode(undefined)}
+            onAccepted={() => {
+              setEarlyCode(undefined);
+            }}
             {...props}
           />
         )

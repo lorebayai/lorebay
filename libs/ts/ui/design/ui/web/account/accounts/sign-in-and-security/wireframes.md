@@ -37,14 +37,16 @@ Set up opens a centered 460px dialog on a computer and a bottom sheet on a
 phone. Put Two-step sign-in above the progress bars and use a separate
 heading for each step. Phone sheets keep one scrolling body at large text
 sizes. The first two steps can swipe closed. Closing drops the setup key.
+If the store returns a lock before issuing a key, show the retry notice
+on the settings page and disable Set up until a supplied deadline.
 
 **Scan.** Show the QR on a white plate in both themes. Can’t scan it? opens
-the grouped key and brings its Copy action into view. On a computer or wider touch screen,
-Open it follows the key. A phone leads with Open my app and offers I’ve
-added it below. Cancel sits beside the progress label on a phone. If the
-store supplies no link, show the key plate under Connect an authenticator
-app and use Cancel and Continue.
-Back from the code step keeps the same key.
+the grouped key and brings its Copy action into view. On a computer or
+wider touch screen, Open it follows the key. A phone leads with Open my app
+and offers I’ve added it below. Cancel sits beside the progress label on a
+phone. If the store supplies no link, show the key plate under Connect an
+authenticator app and use Cancel and Continue. Back from the code step
+keeps the same key.
 
 **Enter the authenticator code.** Keep the warning about other browsers
 above the input. Six digits start checking automatically and Turn on also

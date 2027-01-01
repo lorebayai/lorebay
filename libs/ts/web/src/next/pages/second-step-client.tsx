@@ -20,6 +20,7 @@ import {
   SecondStepView,
   SetUpAgainView,
 } from "../../views/account/accounts/sign-in/second-step-view";
+import { useSecondStepLock } from "../../views/account/accounts/use-second-step-lock";
 import type { SecondStepResult } from "../actions/second-step";
 import {
   DocumentContinuation,
@@ -31,8 +32,7 @@ import { useAuthSubmission } from "../auth/use-auth-submission";
 import {
   formatSecondStepRetry,
   useSecondStepClock,
-  useSecondStepLock,
-} from "./use-second-step-lock";
+} from "./use-second-step-clock";
 
 type Props = {
   webBase: string;

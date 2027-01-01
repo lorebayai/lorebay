@@ -538,7 +538,7 @@ test("web/account/accounts: Keep a recovery code typed before hydration", async 
   const { page } = await signIn(org, personAt(org, 0));
   hostRun.backend.set({ secondStep: "backup" });
   const chunks = "**/_next/static/chunks/**/*.js";
-  const scripts = Promise.withResolvers<void>();
+  const scripts = Promise.withResolvers<undefined>();
   await page.route(chunks, async (route) => {
     await scripts.promise;
     await route.continue();
@@ -550,7 +550,7 @@ test("web/account/accounts: Keep a recovery code typed before hydration", async 
     await page.getByRole("button", { name: "Set up authenticator" }).click();
     await fillCode(page, codeLabel, secondStepFixture.code);
   } finally {
-    scripts.resolve();
+    scripts.resolve(undefined);
   }
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByLabel(codeLabel)).toHaveValue(secondStepFixture.code);
