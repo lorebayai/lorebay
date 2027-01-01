@@ -22,8 +22,7 @@ line.
    title.
 4. Under **How will we know?**, write a check that proves the goal is met
    (choose **Add another check** to add more).
-5. Choose **Until when?** to pick a due date, or choose **Repeats** at the
-   bottom of the date picker for a standing goal.
+5. Choose **Until when?** to pick a due date.
 6. If you want, open **More settings** for **Proof to look for**, constraints,
    updates, or a budget.
 7. Choose **Create goal**.
