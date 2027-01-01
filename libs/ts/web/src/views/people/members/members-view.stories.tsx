@@ -986,6 +986,23 @@ export const RemovalNamedWithdrawal: Story = {
     await expect(page.queryByRole("button", { name: /Show all/u })).toBeNull();
   },
 };
+export const RemovalPrivateWithdrawal: Story = {
+  name: "Remove a member with a private withdrawal",
+  args: { state: "removal-private-withdrawal", addressedUsername: "miles" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "1 Task canceled" }),
+    );
+    const consequence = await page.findByText("1 request withdrawn", {
+      exact: true,
+    });
+    await expect(consequence).toBeVisible();
+    await expect(consequence.closest("li")).toHaveTextContent(
+      "In private spaces",
+    );
+  },
+};
 export const RemovalFromUsersFile: Story = {
   name: "Remove a member, Users file",
   args: { state: "removal-outside", addressedUsername: "priya" },

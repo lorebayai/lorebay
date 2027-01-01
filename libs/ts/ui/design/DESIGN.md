@@ -1948,6 +1948,7 @@ here.
   with a numbered control to reveal the rest. Following effects and the one
   private summary row appear directly below this control. The private row
   pairs compact counts with their meanings and announces the full consequences.
+  A lone private request under Tasks canceled keeps “request withdrawn” visible.
   Rows are at least 36px high. The badge and consequence tag stay visible
   while an overlong name ends in an ellipsis and retains its full accessible name.
   Who takes over shows up to three 52px faces with a name beside a lone face

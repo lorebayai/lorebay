@@ -216,6 +216,20 @@ export function sampleOperation(
         confirm,
       };
     }
+    case "removal-private-withdrawal":
+      return {
+        kind: "removal",
+        intent: removal,
+        impact: {
+          agents: manyAgents.slice(0, 1).map((agent) => ({
+            agent,
+            tasks: 1,
+            canceledTasks: departureTasks.slice(0, 1),
+          })),
+          privateTasks: { tasks: 0, taskRequests: 1, spaces: 1 },
+        },
+        confirm,
+      };
     case "many-effects":
       return {
         kind: "removal",

@@ -175,12 +175,15 @@ function figureRows(
     },
   );
   if (privateLosses.length > 0) {
+    const onlyLoss = privateLosses.length === 1 ? privateLosses[0] : undefined;
     summaryRows.push({
       id: `${main.id}:private`,
       label: t("web.changeSummary.inPrivateSpaces"),
       detail:
-        privateLosses.length === 1 && main.privateCount ? (
-          format.number(main.privateCount)
+        onlyLoss?.id === main.id ? (
+          format.number(onlyLoss.count)
+        ) : onlyLoss?.id === "withdrawn" ? (
+          t("web.changeSummary.withdrawn", { count: onlyLoss.count })
         ) : (
           <>
             <span aria-hidden="true">
