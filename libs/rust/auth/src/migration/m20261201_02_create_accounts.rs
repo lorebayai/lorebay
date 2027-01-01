@@ -880,6 +880,13 @@ fn personal_token_foreign_keys(table: &mut TableCreateStatement) {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("personal_token_tenant_id_person_id_fkey")
+                .from(PersonalToken::Table, (TenantId, PersonId))
+                .to(SpacePerson::Table, (SpacePerson::TenantId, SpacePerson::Id))
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
                 .name("personal_token_person_id_fkey")
                 .from(PersonalToken::Table, PersonId)
                 .to(AccountPerson::Table, AccountPerson::PersonId)
