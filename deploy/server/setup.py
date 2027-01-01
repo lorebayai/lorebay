@@ -253,15 +253,23 @@ def _check_ports_and_address(address):
 
 
 def _extract_bundle(archive_path, destination):
+    dest_root = destination.resolve()
     with tarfile.open(archive_path, "r:gz") as archive:
         members = archive.getmembers()
         for member in members:
             name = member.name.rstrip("/")
             if not name or member.name.startswith("/") or any(p in ("", ".", "..") for p in name.split("/")):
                 fail(f"Deployment bundle contains an unsafe path: {member.name}")
-            if member.issym() or member.islnk():
+            if member.islnk():
                 fail(f"Deployment bundle contains an unsupported link: {member.name}")
-            if not (member.isfile() or member.isdir()):
+            if member.issym():
+                link = member.linkname
+                if not link or link.startswith("/"):
+                    fail(f"Deployment bundle contains an unsafe symlink: {member.name}")
+                target = (dest_root / Path(name).parent / link).resolve()
+                if not target.is_relative_to(dest_root):
+                    fail(f"Deployment bundle contains an escaping symlink: {member.name}")
+            elif not (member.isfile() or member.isdir()):
                 fail(f"Deployment bundle contains an unsupported entry: {member.name}")
         extract_kwargs = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
         archive.extractall(destination, **extract_kwargs)
@@ -272,7 +280,7 @@ def _extract_bundle(archive_path, destination):
 def _install_deploy_tree(extracted_deploy):
     staged = ROOT_DIR / f".deploy-new-{uuid.uuid4().hex}"
     previous = ROOT_DIR / f".deploy-old-{uuid.uuid4().hex}"
-    shutil.copytree(extracted_deploy, staged)
+    shutil.copytree(extracted_deploy, staged, symlinks=True)
     if DEPLOY_DIR.exists():
         os.replace(DEPLOY_DIR, previous)
     os.replace(staged, DEPLOY_DIR)
