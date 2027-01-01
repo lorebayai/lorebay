@@ -30,6 +30,7 @@ import {
   MenuItem,
   MenuTrigger,
 } from "../../../primitives/menu";
+import { Notice } from "../../../primitives/notice";
 import { cx } from "../../../styles/cx";
 import { Agent, Face, Group, Row } from "../../spaces/space-list/rows";
 import {
@@ -207,6 +208,12 @@ export interface ReadingProps {
     href: string;
     variant?: "primary" | "quiet";
   };
+  /** When set, shows the local draft band above the byline to resume editing. */
+  onResumeDraft?: () => void;
+  /** Read-only count of tasks that read this entry. */
+  usedByTasks?: number;
+  /** Shown beside attachments when opening an attachment fails (for example offline). */
+  attachmentError?: string;
   fix?: {
     text: string;
     action?: string;
@@ -322,6 +329,9 @@ export function Reading({
   changeWaitingText,
   changeWaitingActor,
   changeLink,
+  onResumeDraft,
+  usedByTasks,
+  attachmentError,
   fix,
   menu,
   detailRows,
@@ -471,10 +481,19 @@ export function Reading({
                   </Button>
                 ))}
             </div>
-            <p className={styles.note}>
-              {t("ui.knowledge.reading.agentsReadThisVersion")}
-            </p>
           </>
+        )}
+        {onResumeDraft && (
+          <div className={styles.draftBand}>
+            <p>{t("ui.knowledge.reading.yourDraft")}</p>
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "md"}
+              onClick={onResumeDraft}
+            >
+              {t("ui.knowledge.reading.goOn")}
+            </Button>
+          </div>
         )}
         <Byline
           {...byline}
@@ -507,6 +526,11 @@ export function Reading({
       <div className={styles.article} onClick={followAddress}>
         {text}
         {!hasLinks && trailingMenu}
+        {attachmentError && (
+          <Notice tone="warning" role="status">
+            {attachmentError}
+          </Notice>
+        )}
         {!!attachments?.length && (
           <EntryAttachments attachments={attachments} />
         )}
@@ -553,6 +577,17 @@ export function Reading({
           )}
           {!hasLinks && brokenCount > 0 && (
             <p className={styles.note}>{linksTitle}</p>
+          )}
+          {usedByTasks !== undefined && usedByTasks > 0 && (
+            <div className={styles.usedBy}>
+              <span>{t("ui.knowledge.reading.usedBy")}</span>
+              <span>
+                {t("ui.knowledge.reading.usedByTasks", {
+                  count: usedByTasks,
+                  formatted: formats.number(usedByTasks),
+                })}
+              </span>
+            </div>
           )}
           {onVersions && (
             <Button

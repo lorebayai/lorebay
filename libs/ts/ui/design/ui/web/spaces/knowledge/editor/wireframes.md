@@ -5,12 +5,17 @@ The Editor screen's text wireframes, one state per heading. [Knowledge screens](
 ## Editor
 
 Contributors can change the title, summary, folder, kind and Markdown body.
-The title is editable in the colored cover. In one sentence sits directly
-below it, followed by Folder, a row of formatting tools, and a Markdown
-field that grows with the text. The cover's options hold Kind, Preview,
-and the available attachment and review date actions.
-Send for approval opens the difference and Preview as approved before
-sending the proposal.
+The title is editable in the colored cover, alongside `Draft saved` when a
+draft of an existing entry is kept in this browser, `⋯`, `✕` and the action
+button. Search and New entry stay visible while editing. In one sentence sits
+directly below the cover. A new entry shows `Folder` in the body from the
+start; an existing entry keeps `Folder` and `Delete draft` inside `⋯`. A row
+of working formatting tools sits above a Markdown field that grows with the
+text. Closing an existing entry's draft with `✕` keeps it in this browser
+for the current person and shows `Your draft` with `Go on` on the entry.
+Send for approval, Publish (`Publish?`), Restore (`Restore this version?`)
+and `Review my edits` open in the shared 460px question modal on a computer
+and bottom sheet on a phone.
 
 Stories in Storybook
 

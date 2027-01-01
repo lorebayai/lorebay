@@ -33,6 +33,13 @@
   color: var(--cover-ink);
 }
 
+.draftSaved {
+  color: var(--cover-ink);
+  font: var(--type-body-sm);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
 .editorPublish {
   --button-primary-background-color: var(--color-surface-raised);
   --button-primary-hover-background-color: var(--color-surface-hover);
@@ -532,65 +539,23 @@
   align-self: start;
 }
 
-.historyTitle,
-.confirmationHead h2 {
+.historyTitle {
   margin: 0;
   font: var(--type-headline-sm);
-}
-
-.confirmationHead h2 {
-  font: var(--confirm-dialog-question-typography);
-  font-variation-settings: var(--type-headline-lg-variation);
 }
 
 .historyHeading p {
   margin: 0;
 }
 
-.confirmation {
-  display: grid;
-  min-inline-size: 0;
-  gap: var(--space-md);
-  padding: var(--space-lg);
-}
-
-.confirmationHead,
-.confirmationActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.confirmationHead {
-  justify-content: space-between;
-}
-
-.confirmationHead h2:focus,
 .removalNotice:focus {
   outline: none;
 }
 
-.confirmationActions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .confirmationForm {
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
-}
-
-.confirmationForm {
-  display: grid;
-  gap: var(--space-md);
-  min-inline-size: 0;
-}
-
-.confirmation > p,
-.fileChanges p {
-  margin: 0;
 }
 
 .fileChanges {
@@ -598,10 +563,10 @@
   gap: var(--space-xs);
 }
 
-.revision p {
-  margin: var(--space-xs) 0 0;
+.fileChanges p {
+  margin: 0;
 }
 
-.confirmation + .page[data-workflow="history"] {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.revision p {
+  margin: var(--space-xs) 0 0;
 }

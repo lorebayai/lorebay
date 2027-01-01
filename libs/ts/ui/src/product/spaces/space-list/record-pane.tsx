@@ -349,6 +349,7 @@ export function Modal({
       <DialogBackdrop />
       <DialogContent
         className={css.modal}
+        data-question={question || undefined}
         data-scroll-body={scrollBody || undefined}
         initialFocus="content"
         style={insets}

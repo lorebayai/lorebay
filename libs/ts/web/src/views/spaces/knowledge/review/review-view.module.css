@@ -6,11 +6,17 @@
   overflow-wrap: anywhere;
 }
 
+.page:not([data-phone]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
 .sheet {
   display: flex;
-  min-block-size: max(480px, calc(100dvh - 184px));
+  flex: 1 1 auto;
+  min-block-size: 480px;
   min-inline-size: 0;
-  margin-block-end: var(--space-lg);
   overflow: clip;
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);

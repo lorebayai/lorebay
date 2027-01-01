@@ -887,6 +887,9 @@ export type EntryEditorPageProps = SceneNavigation & {
   onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
   focusTitle?: boolean;
+  draftSaved?: boolean;
+  hasSavedDraft?: boolean;
+  onDeleteDraft?: () => void;
 };
 
 export function EntryEditorPage({
@@ -926,6 +929,9 @@ export function EntryEditorPage({
   onBack,
   onDialog,
   focusTitle,
+  draftSaved = false,
+  hasSavedDraft = false,
+  onDeleteDraft,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
@@ -968,6 +974,11 @@ export function EntryEditorPage({
           }
         >
           <div className={css.editorControls}>
+            {draftSaved && (
+              <span role="status" className={css.draftSaved}>
+                {t("web.library.editor.draftSaved")}
+              </span>
+            )}
             {options}
             {!phone && actions}
           </div>
@@ -990,6 +1001,8 @@ export function EntryEditorPage({
       namesFolder={namesFolder}
       skipDuplicateCheck={skipDuplicateCheck}
       allowUnchanged={allowUnchanged}
+      hasSavedDraft={hasSavedDraft}
+      onDeleteDraft={onDeleteDraft}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -1813,9 +1826,9 @@ export function EntryConfirmation({
     </form>
   );
 
-  return phone ? (
+  return (
     <Modal
-      phone
+      phone={phone}
       scrollBody
       question
       title={title}
@@ -1825,66 +1838,5 @@ export function EntryConfirmation({
     >
       {details}
     </Modal>
-  ) : (
-    <InlineConfirmation
-      title={title}
-      description={description}
-      action={action}
-      onClose={sendingPublish ? undefined : onClose}
-    >
-      {details}
-    </InlineConfirmation>
-  );
-}
-
-function InlineConfirmation({
-  title,
-  description,
-  action,
-  onClose,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  action: ReactNode;
-  onClose?: () => void;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
-  const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <section
-      className={css.confirmation}
-      aria-labelledby={id}
-      onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.nativeEvent.isComposing &&
-          !event.defaultPrevented
-        ) {
-          event.stopPropagation();
-          onClose?.();
-        }
-      }}
-    >
-      <div className={css.confirmationHead}>
-        <h2 id={id} tabIndex={-1} ref={heading}>
-          {title}
-        </h2>
-        <IconButton
-          label={t("web.library.confirm.close")}
-          icon={X}
-          disabled={!onClose}
-          onClick={onClose}
-        />
-      </div>
-      {description && <p>{description}</p>}
-      {children}
-      <div className={css.confirmationActions}>{action}</div>
-    </section>
   );
 }

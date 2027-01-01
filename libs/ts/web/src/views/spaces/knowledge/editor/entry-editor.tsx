@@ -394,6 +394,8 @@ export function EntryEditor({
   namesFolder = false,
   skipDuplicateCheck = false,
   allowUnchanged = false,
+  hasSavedDraft = false,
+  onDeleteDraft,
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -427,6 +429,8 @@ export function EntryEditor({
   /** Lets a retry whose first try got no answer reach the server. */
   skipDuplicateCheck?: boolean;
   allowUnchanged?: boolean;
+  hasSavedDraft?: boolean;
+  onDeleteDraft?: () => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -442,7 +446,7 @@ export function EntryEditor({
       update({ ...draft, summary });
     },
   );
-  const folderInBody = !header || !phone || creating;
+  const folderInBody = !header || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
   const alert = useRef<HTMLParagraphElement>(null);
@@ -838,6 +842,15 @@ export function EntryEditor({
           </PopoverClose>
         )}
         {extraControls}
+        {hasSavedDraft && onDeleteDraft && (
+          <PopoverClose
+            render={
+              <Button variant="ghost" size={size} onClick={onDeleteDraft} />
+            }
+          >
+            {t("web.library.editor.deleteDraft")}
+          </PopoverClose>
+        )}
       </PopoverContent>
     </Popover>
   );

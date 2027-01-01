@@ -49,24 +49,21 @@ test("core/spaces/knowledge: Keep the publish confirmation through resize and na
     await writer.keyboard.press("Escape");
     await expect(confirmation).toBeVisible();
     await writer.setViewportSize({ width: 1280, height: 844 });
-    const inline = writer.getByRole("region", { name: "Publish this change?" });
+    const modal = writer.getByRole("dialog", { name: "Publish?" });
     await expect(
-      inline.getByRole("button", { name: "Publishing…" }),
+      modal.getByRole("button", { name: "Publishing…" }),
     ).toBeVisible();
-    await expect(inline.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(modal.getByRole("button", { name: "Cancel" })).toBeDisabled();
     const acceptLeave = (dialog: Dialog) => dialog.accept();
     writer.on("dialog", acceptLeave);
-    await inline.getByRole("link", { name: "Read the handoff" }).click();
+    await modal.getByRole("link", { name: "Read the handoff" }).click();
     writer.off("dialog", acceptLeave);
-    await expect(inline).toBeVisible();
+    await expect(modal).toBeVisible();
 
     await writer.goBack();
-    await expect(inline).toBeVisible();
-    await writer
-      .getByRole("link", { name: /^Handoff\b/u })
-      .first()
-      .click();
-    await expect(inline).toBeVisible();
+    await expect(modal).toBeVisible();
+    await writer.keyboard.press("Escape");
+    await expect(modal).toBeVisible();
   });
   await knowledge.expectEntryText(written);
 });

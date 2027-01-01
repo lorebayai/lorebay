@@ -1899,7 +1899,7 @@ function KnowledgeRecordStory({
     setCreating(false);
     setReceipt(
       creating
-        ? "Sent for approval. It isn’t visible to readers until it’s approved."
+        ? "Sent for approval. Readers don’t see the entry until it’s approved."
         : "Sent for approval. Readers still see the current version.",
     );
   }
@@ -2464,8 +2464,6 @@ function KnowledgeRecordStory({
       }
     },
   };
-  const inlineConfirmation =
-    !phone && (dialog === "publish" || dialog === "restore");
   const reviewConfirmation =
     dialog === "erase-proposal" && !phone && mode === "review";
   const confirmation:
@@ -2510,16 +2508,6 @@ function KnowledgeRecordStory({
         }
         onClose={() => {
           setDialog(undefined);
-          if (inlineConfirmation) {
-            const kind = dialog === "restore" ? "restore" : "publish";
-            requestAnimationFrame(() => {
-              document
-                .querySelector<HTMLButtonElement>(
-                  `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
-                )
-                ?.focus({ preventScroll: true });
-            });
-          }
         }}
         onConfirm={(path, subject) => {
           if (
@@ -2542,11 +2530,13 @@ function KnowledgeRecordStory({
     ) : undefined;
   const confirmationPresence = (
     <ConfirmDialogPresence
-      selection={inlineConfirmation ? undefined : confirmation}
+      selection={confirmation}
       presentation={({ props: { dialog } }) =>
         phone &&
         (dialog.startsWith("erase") ||
           dialog === "remove" ||
+          dialog === "publish" ||
+          dialog === "restore" ||
           dialog === "discard")
           ? "sheet"
           : "dialog"
@@ -2817,95 +2807,87 @@ function KnowledgeRecordStory({
             provenanceOpen={state === "provenance"}
             entryEditor={
               mode === "edit" ? (
-                inlineConfirmation ? (
-                  confirmation
-                ) : (
-                  <EntryEditorPage
-                    {...scopedNavigation}
-                    phone={phone}
-                    formId={formId}
-                    hue={
-                      levelsAt(projected, draft.folderPath ?? location.path).at(
-                        -1,
-                      )?.hue
-                    }
-                    spaceName={spaceName}
-                    base={base}
-                    draft={draft}
-                    entries={available.filter(({ removed }) => !removed)}
-                    folders={folderNames}
-                    creating={creating}
-                    canSetReviewDate={!contributor}
-                    impact={editorImpact}
-                    today={knowledgeDate}
-                    removedSecrets={state === "secret-removed" ? 1 : undefined}
-                    conflict={conflict}
-                    onResolveConflict={(keep) => {
-                      if (!conflict) return;
-                      const next = rebaseDraft(
-                        draft,
-                        base,
-                        conflict.latest,
-                        keep,
-                      );
-                      setRebased(next.base);
-                      setDraft(next.draft);
-                    }}
-                    folderOf={publishedFolderOf}
-                    entryHref={entryHref}
-                    entryLinks={entryLinks}
-                    actions={<EntryEditorActions {...editorActions} />}
-                    contributor={editorActions.contributor}
-                    overlay={phone ? confirmationPresence : undefined}
-                    onBack={() => {
-                      editorActions.onClose(hasDraftChanges(draft, base));
-                    }}
-                    onUpdate={setDraft}
-                    onDialog={setDialog}
-                  />
-                )
+                <EntryEditorPage
+                  {...scopedNavigation}
+                  phone={phone}
+                  formId={formId}
+                  hue={
+                    levelsAt(projected, draft.folderPath ?? location.path).at(
+                      -1,
+                    )?.hue
+                  }
+                  spaceName={spaceName}
+                  base={base}
+                  draft={draft}
+                  entries={available.filter(({ removed }) => !removed)}
+                  folders={folderNames}
+                  creating={creating}
+                  canSetReviewDate={!contributor}
+                  impact={editorImpact}
+                  today={knowledgeDate}
+                  removedSecrets={state === "secret-removed" ? 1 : undefined}
+                  conflict={conflict}
+                  onResolveConflict={(keep) => {
+                    if (!conflict) return;
+                    const next = rebaseDraft(
+                      draft,
+                      base,
+                      conflict.latest,
+                      keep,
+                    );
+                    setRebased(next.base);
+                    setDraft(next.draft);
+                  }}
+                  folderOf={publishedFolderOf}
+                  entryHref={entryHref}
+                  entryLinks={entryLinks}
+                  actions={<EntryEditorActions {...editorActions} />}
+                  contributor={editorActions.contributor}
+                  overlay={phone ? confirmationPresence : undefined}
+                  onBack={() => {
+                    editorActions.onClose(hasDraftChanges(draft, base));
+                  }}
+                  onUpdate={setDraft}
+                  onDialog={setDialog}
+                />
               ) : undefined
             }
             entryHistory={
               mode === "history" ? (
-                inlineConfirmation ? (
-                  confirmation
-                ) : (
-                  <EntryHistory
-                    {...scopedNavigation}
-                    hue={
-                      levelsAt(projected, location.path).at(-1)?.hue ?? "rules"
-                    }
-                    entry={{
-                      ...currentEntry,
-                      approver: (chosen ?? versions[0])?.relayApproval,
-                    }}
-                    versions={versions}
-                    currentVersion={
-                      versions.find(
-                        ({ kind }) =>
-                          kind !== "erased" &&
-                          (active.removed
-                            ? kind === "removed"
-                            : kind !== "removed"),
-                      )?.n
-                    }
-                    selected={selected}
-                    phone={phone}
-                    canRestore={canEdit}
-                    asProposal={contributor}
-                    canErase={hasEraseAuthority}
-                    eraseDisabled={!canErase}
-                    canVoid={canVoid}
-                    disabled={off}
-                    entryLinks={entryLinks}
-                    onSelect={setSelected}
-                    onBack={() => {
-                      setMode("read");
-                    }}
-                    onDialog={handleHistoryDialog}
-                  />
-                )
+                <EntryHistory
+                  {...scopedNavigation}
+                  hue={
+                    levelsAt(projected, location.path).at(-1)?.hue ?? "rules"
+                  }
+                  entry={{
+                    ...currentEntry,
+                    approver: (chosen ?? versions[0])?.relayApproval,
+                  }}
+                  versions={versions}
+                  currentVersion={
+                    versions.find(
+                      ({ kind }) =>
+                        kind !== "erased" &&
+                        (active.removed
+                          ? kind === "removed"
+                          : kind !== "removed"),
+                    )?.n
+                  }
+                  selected={selected}
+                  phone={phone}
+                  canRestore={canEdit}
+                  asProposal={contributor}
+                  canErase={hasEraseAuthority}
+                  eraseDisabled={!canErase}
+                  canVoid={canVoid}
+                  disabled={off}
+                  entryLinks={entryLinks}
+                  onSelect={setSelected}
+                  onBack={() => {
+                    setMode("read");
+                  }}
+                  onDialog={handleHistoryDialog}
+                />
               ) : undefined
             }
             root={projected}

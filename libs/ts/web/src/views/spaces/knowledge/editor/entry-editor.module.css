@@ -25,15 +25,8 @@
       calc((100cqi - var(--knowledge-pane-width)) / 2 + var(--space-2xl))
     );
 
-    grid-template-columns:
-      var(--editor-gutter)
-      minmax(0, var(--knowledge-pane-reading-width))
-      minmax(
-        calc(
-          var(--knowledge-pane-side-width) + var(--space-3xl) +
-            var(--editor-gutter)
-        ),
-        1fr
+    grid-template-columns: var(--editor-gutter) minmax(0, 1fr) var(
+        --editor-gutter
       );
   }
 }

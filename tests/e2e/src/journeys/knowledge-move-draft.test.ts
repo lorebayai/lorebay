@@ -64,10 +64,12 @@ test("core/spaces/knowledge: Keep an unsaved draft open when the entry moves und
   await expect(body).toHaveValue("Unsaved paragraph.");
 
   await writer.getByRole("button", { name: "Close", exact: true }).click();
-  await writer
-    .getByRole("alertdialog", { name: "Discard unsaved changes?", exact: true })
-    .getByRole("button", { name: "Discard changes", exact: true })
-    .click();
   await expect(writer).toHaveURL(/\/knowledge\/Team%20Guides\/Guide$/u);
+  await expect(writer.getByText("Your draft", { exact: true })).toBeVisible();
+  await expect(
+    writer.getByRole("button", { name: "Go on", exact: true }),
+  ).toBeVisible();
   await knowledge.expectEntryText("Original text.");
+  await writer.getByRole("button", { name: "Go on", exact: true }).click();
+  await expect(body).toHaveValue("Unsaved paragraph.");
 });

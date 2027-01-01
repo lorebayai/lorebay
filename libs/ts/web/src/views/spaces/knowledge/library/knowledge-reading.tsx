@@ -69,6 +69,8 @@ export function KnowledgeReading({
   provenanceOpen,
   changeLink,
   versionCount,
+  onResumeDraft,
+  attachmentError,
 }: {
   entry: Entry;
   hue: Folder["hue"];
@@ -99,6 +101,8 @@ export function KnowledgeReading({
   provenanceOpen?: boolean;
   changeLink?: ChangeLink;
   versionCount?: number;
+  onResumeDraft?: () => void;
+  attachmentError?: string;
 }) {
   const locale = useLocale();
   const t = useTranslations();
@@ -406,6 +410,13 @@ export function KnowledgeReading({
           variant: changeLink.variant,
         }
       }
+      onResumeDraft={onResumeDraft}
+      usedByTasks={
+        entry.agentReads && entry.agentReads.tasks > 0
+          ? entry.agentReads.tasks
+          : undefined
+      }
+      attachmentError={attachmentError}
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}

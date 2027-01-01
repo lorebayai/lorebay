@@ -130,6 +130,10 @@ export interface KnowledgeViewProps extends SceneNavigation {
   own?: { waiting: number; redo: number };
   /** Where the open entry's waiting line leads this reader. */
   changeLink?: ChangeLink;
+  /** Opens the editor with a browser-saved draft for the current entry. */
+  onResumeDraft?: () => void;
+  /** Shown beside attachments when opening an attachment fails (for example offline). */
+  attachmentError?: string;
   /** The open entry's latest version number, which is also how many History lists. */
   versionCount?: number;
   entryComments?: { entryId: string; record: RecordComments };
@@ -680,6 +684,8 @@ function KnowledgeLibrary(
           waiting,
           waitingActor: props.waitingActor,
           changeLink: props.changeLink,
+          onResumeDraft: props.onResumeDraft,
+          attachmentError: props.attachmentError,
           versionCount: props.versionCount,
           asOf,
           baseHref,
@@ -857,7 +863,7 @@ function KnowledgeLibrary(
   }
 
   const banner = edge === "readonly" && props.readOnlyNotice;
-  const canCreate = canEdit && canWrite && !props.entryEditor;
+  const canCreate = canEdit && canWrite;
   const hasReadFigures =
     !phone &&
     !entry &&
@@ -948,7 +954,7 @@ function KnowledgeLibrary(
         key={pathKey}
         {...{ phone, onQuery }}
         newEntryInPage={newEntryInPage || emptyFolder}
-        searchable={searchable && !props.entryEditor}
+        searchable={searchable}
         onAction={runAction}
         query={shownQuery}
         blocked={listBlocked}

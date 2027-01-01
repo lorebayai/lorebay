@@ -1326,14 +1326,23 @@ here.
   mixed lightly into the sheet sits above the Byline: the actor's mark and
   short words (`<name> wants to change this`) when known, then `Review` (or a
   quiet `See your change` link for the sender) on the same row. It wraps only
-  on very narrow panes or enlarged text, and a quiet line notes that agents
-  read this version. A Rule's line stays before it.
+  on very narrow panes or enlarged text. No extra line repeats the notice or
+  adds "Agents read this version." A Rule's line stays before it. When a
+  browser-saved draft exists for the entry, a quiet `"Your draft"` band with
+  `"Go on"` sits above the Byline.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
-  "Versions N", "Details"). At a pane width of 1000px, the prose grows to
+  "Versions N", "Details"). The "Used by" row is omitted when zero tasks have
+  read the entry. At a pane width of 1000px, the prose grows to
   18px with a 1.65 line height and a 740px measure. The sections move beside
   it, with Contents first. Contents and Links stay open in that column.
-  The editor writes on the reading column.
+  The raised sheet fills the window height on every Knowledge page, and the
+  editor writes full-width inside its cover with a symmetric reading column
+  and no empty side column. Search and New entry remain visible while editing.
+  Entry questions ("Publish?", "Ask for approval?", "Restore this version?",
+  and "Review my edits") use the shared 460px centered question modal on a
+  computer and a bottom sheet on a phone (large serif title, equal buttons, no
+  close button on a phone).
 - **Object references.** Link the title with an `outline-strong` underline and
   use `primary` on fine-pointer hover. Keys and version numbers appear only in
   Details, and in Search when someone typed one. Unavailable and deleted

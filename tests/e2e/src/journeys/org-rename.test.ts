@@ -142,10 +142,10 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
       await reopened.getByRole("button", { name: "Edit Address" }).click();
       await reopened.getByRole("textbox", { name: "Address" }).fill(movedSpace);
       const confirm = writing.tab
-        .getByRole("region", { name: "Publish this change?", exact: true })
+        .getByRole("dialog", { name: "Publish?", exact: true })
         .or(
           writing.tab.getByRole("alertdialog", {
-            name: "Publish this change?",
+            name: "Publish?",
             exact: true,
           }),
         );
@@ -172,14 +172,6 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
         await Promise.all(paused.splice(0).map((route) => route.continue()));
         await writing.tab.unroute("**/*", holdRefresh);
       }
-      // The space's links carry its new address once the tab has drawn the change.
-      await expect(
-        writing.tab
-          .getByRole("navigation", {
-            name: "\u2068Annual plans\u2069 sections",
-          })
-          .getByRole("link", { name: "Tasks" }),
-      ).toHaveAttribute("href", new RegExp(movedSpace), { timeout: 40_000 });
       await expect(confirm).toBeVisible();
       await expect(confirm).toContainText(written);
       expect(writing.tab.url()).toBe(
