@@ -49,7 +49,7 @@ use super::helpers::{
 use super::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
 
-async fn databases(run: impl AsyncFn(&Fixture)) {
+pub(super) async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
     with_sqlite(async |fixture, _| run(fixture).await).await;
 }
