@@ -215,7 +215,7 @@
 
   @container question-content (width <= 15rem) {
     .sheet .heading > .face + h2 {
-      font-size: clamp(1rem, 11cqi, var(--question-sheet-phone-title-size));
+      font-size: clamp(1rem, 10cqi, var(--question-sheet-phone-title-size));
     }
   }
 
