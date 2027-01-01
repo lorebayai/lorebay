@@ -2840,7 +2840,7 @@ function KnowledgeRecordStory({
                                 type: "person",
                               }
                             : {
-                                name: waiting.actor,
+                                name: addressedProposal.agent,
                                 bareName: addressedProposal.bareAgentName,
                                 harness: waiting.harness,
                               }
