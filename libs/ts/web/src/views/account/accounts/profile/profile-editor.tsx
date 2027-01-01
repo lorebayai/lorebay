@@ -18,15 +18,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
 import type { Translate } from "@lorebay/ui/messages";
 import { SlugInput, slugFromName, slugShape } from "@lorebay/ui/slug-field";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type SubmitEvent,
-} from "react";
+import { useId, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { isReservedRoot } from "../../../../routes/reserved";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import { usernameWebBase } from "../sign-in/username-view";
@@ -89,11 +81,7 @@ function profileFieldLabel(t: Translate, field: ProfileField) {
   }
 }
 
-function sheetTitle(
-  t: Translate,
-  field: Exclude<ProfileField, "zone">,
-  compact?: boolean,
-) {
+function sheetTitle(t: Translate, field: ProfileField, compact?: boolean) {
   switch (field) {
     case "name":
       return t(
@@ -107,6 +95,8 @@ function sheetTitle(
           ? "web.account.profile.editor.titleUsernamePhone"
           : "web.account.profile.editor.titleUsername",
       );
+    case "zone":
+      return t("web.account.profile.editField.zone");
     case "email":
       return t(
         compact
@@ -182,6 +172,7 @@ export function ProfileEditor({
     : undefined;
   const message =
     error ?? (!edited && save?.state === "error" ? save.message : undefined);
+  const showsSavedZone = field === "zone" && !sameTimeZone(draft, value);
   const label =
     field === "email"
       ? t("web.account.profile.editor.newEmail")
@@ -207,12 +198,8 @@ export function ProfileEditor({
     readOnly: saving,
     onValueChange: change,
     autoComplete: field,
-    "data-confirm-field": field === "zone" ? undefined : "",
+    "data-confirm-field": "",
   };
-
-  useEffect(() => {
-    if (field === "zone") control.current?.focus({ preventScroll: true });
-  }, [field]);
 
   function change(next: string) {
     setDraft(next);
@@ -253,52 +240,139 @@ export function ProfileEditor({
         )
       : t("web.account.profile.editor.save");
 
-  if (field !== "zone") {
-    const description =
-      field === "email"
-        ? t(
-            confirmBoth === true
-              ? "web.account.profile.editor.emailDescriptionBoth"
-              : confirmBoth === false
-                ? "web.account.profile.editor.emailDescriptionOne"
-                : "web.account.profile.editor.emailDescriptionNeutral",
-          )
-        : field === "username"
-          ? t("web.account.profile.editor.usernameDescription", {
-              connections,
-            })
-          : undefined;
-    const startValue = field === "email" ? "" : value;
-    return (
-      <ConfirmDialog
-        open={presence?.open ?? true}
-        onOpenChangeComplete={presence?.onOpenChangeComplete}
-        role="dialog"
-        presentation={compact ? "sheet" : "dialog"}
-        title={sheetTitle(t, field, compact)}
-        description={description}
-        cancelLabel={t("web.account.profile.editor.cancel")}
-        confirmLabel={confirmLabel}
-        confirmLoading={saving}
-        confirmLoadingLabel={t("web.account.profile.editor.saving")}
-        dismissible={!saving}
-        keepOnOutsidePress={draft !== startValue}
-        finalFocus={finalFocus}
-        onOpenChange={(open, details) => {
-          if (open || saving) return;
-          if (details.returnValue !== "confirm") {
-            onCancel();
-            return;
-          }
-          details.cancel();
-          submit();
-        }}
-      >
-        <form
-          className={styles.sheetForm}
-          noValidate
-          onSubmit={handleFormSubmit}
-        >
+  const description =
+    field === "email"
+      ? t(
+          confirmBoth === true
+            ? "web.account.profile.editor.emailDescriptionBoth"
+            : confirmBoth === false
+              ? "web.account.profile.editor.emailDescriptionOne"
+              : "web.account.profile.editor.emailDescriptionNeutral",
+        )
+      : field === "username"
+        ? t("web.account.profile.editor.usernameDescription", {
+            connections,
+          })
+        : undefined;
+  const startValue = field === "email" ? "" : value;
+  return (
+    <ConfirmDialog
+      open={presence?.open ?? true}
+      onOpenChangeComplete={presence?.onOpenChangeComplete}
+      role="dialog"
+      presentation={compact ? "sheet" : "dialog"}
+      title={sheetTitle(t, field, compact)}
+      description={description}
+      cancelLabel={t("web.account.profile.editor.cancel")}
+      confirmLabel={confirmLabel}
+      confirmLoading={saving}
+      confirmLoadingLabel={t("web.account.profile.editor.saving")}
+      dismissible={!saving}
+      keepOnOutsidePress={draft !== startValue}
+      finalFocus={finalFocus}
+      onOpenChange={(open, details) => {
+        if (open || saving) return;
+        if (details.returnValue !== "confirm") {
+          onCancel();
+          return;
+        }
+        details.cancel();
+        submit();
+      }}
+    >
+      <form className={styles.sheetForm} noValidate onSubmit={handleFormSubmit}>
+        {field === "zone" ? (
+          <Field className={styles.zoneField} invalid={!!message}>
+            <FieldLabel id={id} render={<span />}>
+              {label}
+            </FieldLabel>
+            <Combobox
+              value={draft}
+              open={zoneOpen}
+              onOpenChange={(open) => {
+                setZoneOpen(open);
+                if (!open) setZoneQuery("");
+              }}
+              query={zoneQuery}
+              onQueryChange={(next, details) => {
+                if (details.reason === "input-change") setZoneQuery(next);
+              }}
+              itemToLabel={timeZoneLabel}
+              presentation={compact ? "sheet" : "auto"}
+              disabled={saving}
+              onValueChange={(next) => {
+                if (typeof next === "string") change(next);
+              }}
+            >
+              <ComboboxTrigger
+                ref={(node) => {
+                  control.current = node;
+                  setZoneButton(node);
+                }}
+                className={[styles.control, styles.zoneTrigger]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-confirm-field=""
+                aria-labelledby={`${id} ${id}-value`}
+                aria-describedby={
+                  [showsSavedZone && `${id}-saved`, message && `${id}-error`]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                aria-invalid={!!message || undefined}
+              >
+                <span id={`${id}-value`} className={styles.zoneValue}>
+                  <ComboboxValue />
+                </span>
+              </ComboboxTrigger>
+              <ComboboxContent
+                anchor={zoneButton}
+                aria-label={label}
+                className={styles.zoneOptions}
+              >
+                <ComboboxInput
+                  autoFocus
+                  aria-label={t("web.account.profile.editor.findZone")}
+                  placeholder={t("web.account.profile.editor.searchZone")}
+                />
+                <ComboboxList aria-label={label}>
+                  {zoneOptions.map((option) => (
+                    <ComboboxItem
+                      key={option.value}
+                      value={option.value}
+                      label={option.label}
+                      keywords={option.keywords}
+                      trailing={
+                        option.offset ? (
+                          <span className={styles.zoneOffset}>
+                            {option.offset}
+                          </span>
+                        ) : undefined
+                      }
+                    />
+                  ))}
+                </ComboboxList>
+                <ComboboxEmpty>
+                  {t.rich("web.account.profile.editor.noZoneMatch", {
+                    query: () => <bdi>{zoneQuery.trim()}</bdi>,
+                  })}
+                </ComboboxEmpty>
+              </ComboboxContent>
+            </Combobox>
+            {showsSavedZone && (
+              <p id={`${id}-saved`} className={styles.savedZone}>
+                {t("web.account.profile.savedZone", {
+                  zone: timeZoneLabel(value),
+                })}
+              </p>
+            )}
+            {message && (
+              <p id={`${id}-error`} className={styles.fieldError} role="alert">
+                {message}
+              </p>
+            )}
+          </Field>
+        ) : (
           <Field invalid={!!message}>
             <FieldLabel>{label}</FieldLabel>
             {field === "username" ? (
@@ -336,120 +410,8 @@ export function ProfileEditor({
                 </Button>
               )}
           </Field>
-        </form>
-      </ConfirmDialog>
-    );
-  }
-
-  return (
-    <form
-      className={styles.editor}
-      noValidate
-      onSubmit={handleFormSubmit}
-      onKeyDown={(event) => {
-        if (
-          event.key !== "Escape" ||
-          event.nativeEvent.isComposing ||
-          saving ||
-          zoneOpen ||
-          event.defaultPrevented
-        )
-          return;
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }}
-    >
-      <div className={styles.zoneField}>
-        <VisuallyHidden id={id}>{label}</VisuallyHidden>
-        <Combobox
-          value={draft}
-          open={zoneOpen}
-          onOpenChange={(open) => {
-            setZoneOpen(open);
-            if (!open) setZoneQuery("");
-          }}
-          query={zoneQuery}
-          onQueryChange={(next, details) => {
-            if (details.reason === "input-change") setZoneQuery(next);
-          }}
-          itemToLabel={timeZoneLabel}
-          presentation={compact ? "sheet" : "auto"}
-          disabled={saving}
-          onValueChange={(next) => {
-            if (typeof next === "string") change(next);
-          }}
-        >
-          <ComboboxTrigger
-            ref={(node) => {
-              control.current = node;
-              setZoneButton(node);
-            }}
-            className={[styles.control, styles.zoneTrigger]
-              .filter(Boolean)
-              .join(" ")}
-            aria-labelledby={`${id} ${id}-value`}
-            aria-describedby={message ? `${id}-error` : undefined}
-            aria-invalid={!!message || undefined}
-          >
-            <span id={`${id}-value`} className={styles.zoneValue}>
-              <ComboboxValue />
-            </span>
-          </ComboboxTrigger>
-          <ComboboxContent anchor={zoneButton} aria-label={label}>
-            <ComboboxInput
-              autoFocus
-              aria-label={t("web.account.profile.editor.findZone")}
-              placeholder={t("web.account.profile.editor.searchZone")}
-            />
-            <ComboboxList aria-label={label}>
-              {zoneOptions.map((option) => (
-                <ComboboxItem
-                  key={option.value}
-                  value={option.value}
-                  label={option.label}
-                  keywords={option.keywords}
-                  trailing={
-                    option.offset ? (
-                      <span className={styles.zoneOffset}>{option.offset}</span>
-                    ) : undefined
-                  }
-                />
-              ))}
-            </ComboboxList>
-            <ComboboxEmpty>
-              {t.rich("web.account.profile.editor.noZoneMatch", {
-                query: () => <bdi>{zoneQuery.trim()}</bdi>,
-              })}
-            </ComboboxEmpty>
-          </ComboboxContent>
-        </Combobox>
-        {message && (
-          <p id={`${id}-error`} className={styles.fieldError} role="alert">
-            {message}
-          </p>
         )}
-      </div>
-      <div className={styles.actions}>
-        <Button
-          size="lg"
-          variant="primary"
-          type="submit"
-          loading={saving}
-          loadingLabel={t("web.account.profile.editor.saving")}
-        >
-          {confirmLabel}
-        </Button>
-        <Button
-          size="lg"
-          variant={compact ? "secondary" : "ghost"}
-          type="button"
-          disabled={saving}
-          onClick={onCancel}
-        >
-          {t("web.account.profile.editor.cancel")}
-        </Button>
-      </div>
-    </form>
+      </form>
+    </ConfirmDialog>
   );
 }

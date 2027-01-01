@@ -204,13 +204,16 @@ export function StagedSheet({
                   open={expanded}
                   onOpenChange={change}
                 >
-                  <DisclosureTrigger variant="detail">
+                  <DisclosureTrigger
+                    className={css.detailsTrigger}
+                    variant="detail"
+                  >
                     {expanded
                       ? t("web.files.stagedSheet.hideDetails")
                       : t("web.files.stagedSheet.seeDetails")}
                   </DisclosureTrigger>
                   <DisclosurePanel className={css.detailPanel}>
-                    {details}
+                    <div className={css.detailContent}>{details}</div>
                   </DisclosurePanel>
                 </Disclosure>
               )}

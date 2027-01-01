@@ -16,6 +16,7 @@ use tracing::{error, warn};
 use typed_builder::TypedBuilder;
 
 use crate::entity::job_lease;
+use crate::metrics::JobMetrics;
 use crate::supervisor::Supervisor;
 use crate::{Job, JobContext, JobLeases, JobLimits, LeaseKey, ProcessRole, RunMode};
 
@@ -77,16 +78,24 @@ impl JobRunner {
             }
         }
 
+        let metrics = JobMetrics::new();
         let supervisor = if leased.is_empty() {
             None
         } else {
             register_leases(&settings.database, &leased).await?;
-            let supervisor = Supervisor::new(&settings, stop.clone(), leased);
+            let supervisor = Supervisor::new(&settings, stop.clone(), leased, metrics.clone());
             Some(supervisor.start().await)
         };
         let claims = claims
             .into_iter()
-            .map(|job| tokio::spawn(run_claims(job, settings.clone(), stop.clone())))
+            .map(|job| {
+                tokio::spawn(run_claims(
+                    job,
+                    settings.clone(),
+                    stop.clone(),
+                    metrics.clone(),
+                ))
+            })
             .collect();
         Ok(RunningJobs {
             stop,
@@ -168,10 +177,17 @@ pub(crate) async fn run_job_once(
     job: Arc<dyn Job>,
     settings: RunnerSettings,
     stop: CancellationToken,
+    metrics: Arc<JobMetrics>,
 ) -> RunOutcome {
     // Each run owns its stall receiver, so a report can only cancel the run that sent it.
     let (stalls, mut reports) = unbounded_channel();
-    let context = JobContext::new(settings, stop, stalls, job.key().to_owned());
+    let context = JobContext::new(
+        settings,
+        stop,
+        stalls,
+        job.key().to_owned(),
+        metrics.clone(),
+    );
     if context.is_stopping() {
         return RunOutcome::Ended;
     }
@@ -179,12 +195,23 @@ pub(crate) async fn run_job_once(
         biased;
         Some(key) = reports.recv() => {
             error!(job = %key, "job step stalled");
+            if !context.is_stopping() {
+                metrics.record_restart(&key, "stalled");
+            }
             RunOutcome::Stalled
         }
         result = job.run(&context) => {
             match result {
-                Err(error) => error!(job = job.key(), %error, "job failed"),
-                Ok(()) if !context.is_stopping() => warn!(job = job.key(), "job returned before shutdown"),
+                Err(error) => {
+                    error!(job = job.key(), %error, "job failed");
+                    if !context.is_stopping() {
+                        metrics.record_restart(job.key(), "failed");
+                    }
+                }
+                Ok(()) if !context.is_stopping() => {
+                    warn!(job = job.key(), "job returned before shutdown");
+                    metrics.record_restart(job.key(), "returned");
+                }
                 Ok(()) => {}
             }
             RunOutcome::Ended
@@ -298,18 +325,31 @@ fn check_lease_bindings(
     Ok(())
 }
 
-async fn run_claims(job: Arc<dyn Job>, settings: RunnerSettings, stop: CancellationToken) {
+async fn run_claims(
+    job: Arc<dyn Job>,
+    settings: RunnerSettings,
+    stop: CancellationToken,
+    metrics: Arc<JobMetrics>,
+) {
     let mut backoff = RestartBackoff::new(&settings.limits);
     let mut running = JoinSet::new();
     while !stop.is_cancelled() {
         let started = Instant::now();
-        running.spawn(run_job_once(job.clone(), settings.clone(), stop.clone()));
+        running.spawn(run_job_once(
+            job.clone(),
+            settings.clone(),
+            stop.clone(),
+            metrics.clone(),
+        ));
         if let Some(Err(error)) = running.join_next().await {
             error!(
                 job = job.key(),
                 reason = join_failure_reason(&error),
                 "claims-rows job task failed"
             );
+            if error.is_panic() && !stop.is_cancelled() {
+                metrics.record_restart(job.key(), "panicked");
+            }
         }
         let delay = backoff.next_delay(started.elapsed());
         tokio::select! {

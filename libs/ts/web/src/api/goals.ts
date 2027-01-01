@@ -42,6 +42,7 @@ const goalFinding = z.object({
   sets_state: z.boolean(),
   source: z.object({
     by: person,
+    token: person.nullish(),
     vendor: z.string().nullable(),
     sponsor: person.nullable(),
   }),
@@ -128,6 +129,7 @@ export const goalRead = z.object({
     figures: z.array(amount.extend({ words: z.string(), by: person })),
     coverage: z.boolean().nullable(),
     stopped: z.array(z.object({ words: z.string() })),
+    bounds: z.object({ words: z.string(), stop_route: z.string() }).nullish(),
   }),
   proposed: reqRead(
     z.object({
@@ -218,6 +220,16 @@ export const goalRead = z.object({
 export type GoalRead = z.output<typeof goalRead>;
 export type GoalReadCheck = z.output<typeof goalCheck>;
 export type GoalReadWaiting = z.output<typeof goalWaiting>;
+
+export function hasGoalBackedWait(goal: GoalRead): boolean {
+  return (
+    goal.confirmation !== null &&
+    "label" in goal.confirmation &&
+    !goal.waiting.some(
+      (wait) => "request" in wait && wait.kind === "achievement",
+    )
+  );
+}
 
 export const getGoalPage = {
   method: "GET",

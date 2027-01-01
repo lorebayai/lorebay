@@ -44,6 +44,7 @@ use crate::{Caller, RemovalConfirmation, TASK_CANCELED, Write, WriteOperation, m
 /// Whether ending preview lines join into one sentence or stand on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PreviewCase {
+    ConfirmationCard,
     Joined,
     Separate,
 }
@@ -232,6 +233,9 @@ pub(super) fn ending_preview_lines(
             held.push(task);
         }
     }
+    if case == PreviewCase::ConfirmationCard {
+        return confirmation_lines(pursuer.map(|(name, _)| name.as_str()), planned, held.len());
+    }
     let place = |first: bool| {
         let kind = if first || case == PreviewCase::Separate {
             "first"
@@ -273,6 +277,32 @@ pub(super) fn ending_preview_lines(
         ));
     }
     preview
+}
+
+fn confirmation_lines(pursuer: Option<&str>, planned: usize, working: usize) -> Vec<Message> {
+    let mut lines = Vec::new();
+    if planned > 0 {
+        lines.push(message!(
+            messages,
+            "goal-confirm-card-cancel",
+            count = MessageValue::Count(i64::try_from(planned).unwrap_or(i64::MAX)),
+        ));
+    }
+    if let Some(agent) = pursuer {
+        lines.push(message!(
+            messages,
+            "goal-confirm-card-release",
+            agent = MessageValue::Text(agent.to_owned()),
+        ));
+    }
+    if working > 0 {
+        lines.push(message!(
+            messages,
+            "goal-confirm-card-tell",
+            count = MessageValue::Count(i64::try_from(working).unwrap_or(i64::MAX)),
+        ));
+    }
+    lines
 }
 
 /// Finishes an active goal: its pursuit and planned tasks end, and its agents are told.

@@ -358,7 +358,7 @@ pub(super) async fn draft(
     draft_at(tx, row, row.terms_version).await
 }
 
-pub(super) async fn draft_at(
+pub(in crate::domain) async fn draft_at(
     tx: &sea_orm::DatabaseTransaction,
     row: &space_goal::Model,
     version: i64,

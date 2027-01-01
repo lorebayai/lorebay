@@ -64,7 +64,7 @@ import {
 } from "./task-projection";
 import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
-import { taskFileContentUrl } from "./task-texts";
+import { fileContentUrl } from "./files-data";
 import { useDevice } from "./use-phone";
 
 const noop = () => {};
@@ -504,12 +504,11 @@ export function TaskLiveClient({
       }),
       requestHref: (key) => links.route("request", key),
       download: (file, version) =>
-        taskFileContentUrl(
+        fileContentUrl(
           {
             webBase,
             namespace: scene.namespace,
             space: scene.spaceSlug,
-            task: detail.task_id,
           },
           file,
           version,

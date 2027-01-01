@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, within } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { UnsentWords } from "./unsent-words";
 
 const meta = {
@@ -39,6 +39,10 @@ export const Blank: Story = {
   play: async ({ canvasElement }) => {
     await expect(canvasElement.querySelector("[data-unsent-words]")).toBeNull();
   },
+};
+
+export const WithDismiss: Story = {
+  args: { words: sampleMultiLine, onDismiss: fn() },
 };
 
 export const LongPhone: Story = {

@@ -34,6 +34,7 @@ export function LanguageForm({
   const t = useTranslations();
   const id = useId();
   if (header && options.length < 2) return null;
+  const applyOnChange = header || autoSubmit;
 
   const label = t("web.account.appearance.language");
   const saveButton = (
@@ -61,12 +62,12 @@ export function LanguageForm({
           aria-label={header ? label : undefined}
           key={selected}
           name="language"
-          disabled={offline || (autoSubmit && pending)}
+          disabled={offline || (applyOnChange && pending)}
           defaultValue={
             options.some(({ tag }) => tag === selected) ? selected : ""
           }
           onChange={
-            autoSubmit
+            applyOnChange
               ? (event) => {
                   if (offline || pending) return;
                   event.currentTarget.form?.requestSubmit();
@@ -83,7 +84,7 @@ export function LanguageForm({
             </option>
           ))}
         </NativeSelect>
-        {autoSubmit && !refusal ? (
+        {applyOnChange && !refusal ? (
           <noscript>{saveButton}</noscript>
         ) : (
           saveButton

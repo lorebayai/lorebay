@@ -2123,53 +2123,41 @@ fn attach_task_person_refs(
 
 fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
     let markdown = task_markdown(&entry, space_files)?;
-    let ExportTask {
-        db_id,
-        deliverable_scopes,
-        id,
-        link_token,
-        result_ids,
-        task,
-        planner_person,
-        state_changed_person,
-        checkpoints,
-        results,
-        people,
-        ..
-    } = entry;
+    let goal_scope = entry
+        .task
+        .goal
+        .as_ref()
+        .map(|goal| (ScopeKind::Record, goal.id));
+    let scopes = build_task_scopes(
+        entry.db_id,
+        goal_scope,
+        entry.open_question_ids,
+        &entry.result_ids,
+        entry.deliverable_scopes,
+    );
     let mut exported = json!({
-        "task": task,
-        "checkpoints": checkpoints,
-        "results": results,
-        "people": people,
+        "task": entry.task,
+        "checkpoints": entry.checkpoints,
+        "results": entry.results,
+        "people": entry.people,
     });
     strip_short_links(&mut exported);
     strip_task_reason_codes(&mut exported["task"]);
     attach_task_person_refs(
         &mut exported["task"],
-        planner_person.as_ref(),
-        state_changed_person.as_ref(),
+        entry.planner_person.as_ref(),
+        entry.state_changed_person.as_ref(),
     );
     let data = serde_json::to_vec_pretty(&exported)?;
-    let parts = vec!["tasks".to_owned(), task.key.clone()];
-    let mut item = manifest_item(id, task.key, task.title);
-    item.token = Some(link_token);
-    let scopes = once((ScopeKind::Record, db_id))
-        .chain(
-            result_ids
-                .iter()
-                .copied()
-                .map(|id| (ScopeKind::Version, id)),
-        )
-        .chain(deliverable_scopes)
-        .map(ExportContent::from)
-        .collect();
-    let comment_target = (!result_ids.is_empty()).then(|| ExportCommentTarget {
+    let parts = vec!["tasks".to_owned(), entry.task.key.clone()];
+    let mut item = manifest_item(entry.id, entry.task.key, entry.task.title);
+    item.token = Some(entry.link_token);
+    let comment_target = (!entry.result_ids.is_empty()).then(|| ExportCommentTarget {
         kind: CommentRecordKind::Result,
-        db_id,
-        id,
+        db_id: entry.db_id,
+        id: entry.id,
         key: item.key.clone(),
-        version_ids: result_ids,
+        version_ids: entry.result_ids,
     });
     Ok(Entry::Text(Box::new(TextEntry {
         scopes,
@@ -2178,8 +2166,33 @@ fn task_entry(entry: ExportTask, space_files: &SpaceFiles) -> Result<Entry> {
         data,
         markdown: Some(markdown),
         comment_target,
-        people,
+        people: entry.people,
     })))
+}
+
+fn build_task_scopes(
+    db_id: Uuid,
+    goal_scope: Option<(ScopeKind, Uuid)>,
+    open_question_ids: Vec<Uuid>,
+    result_ids: &[Uuid],
+    deliverable_scopes: Vec<(ScopeKind, Uuid)>,
+) -> Vec<ExportContent> {
+    once((ScopeKind::Record, db_id))
+        .chain(goal_scope)
+        .chain(
+            open_question_ids
+                .into_iter()
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .chain(
+            result_ids
+                .iter()
+                .copied()
+                .map(|id| (ScopeKind::Version, id)),
+        )
+        .chain(deliverable_scopes)
+        .map(ExportContent::from)
+        .collect()
 }
 
 fn format_ms(ms: i64) -> String {
@@ -2882,7 +2895,7 @@ fn request_entry(
     request_decisions_data(&mut data, &row, proposals, &taken_back, verdict_reason);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
-        scopes: request_scopes(&row, task_keys, proposals),
+        scopes: request_scopes(&row, task_keys, goals, proposals),
         parts,
         item: manifest_item(row.id, key, title),
         data: serde_json::to_vec_pretty(&data)?,
@@ -2920,12 +2933,18 @@ fn request_decisions_data(
 fn request_scopes(
     row: &request::Model,
     task_keys: &HashMap<Uuid, String>,
+    goals: &HashMap<Uuid, String>,
     proposals: &[KnowledgeRequestProposal],
 ) -> Vec<ExportContent> {
     once((ScopeKind::Record, row.id))
         .chain(
             row.from_task_id
                 .filter(|id| task_keys.contains_key(id))
+                .map(|id| (ScopeKind::Record, id)),
+        )
+        .chain(
+            row.goal_id
+                .filter(|id| goals.contains_key(id))
                 .map(|id| (ScopeKind::Record, id)),
         )
         .chain(

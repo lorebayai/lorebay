@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Textarea } from "@lorebay/ui/textarea";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useEffect,
   useId,
@@ -59,9 +60,11 @@ export type DecisionReason = {
 };
 
 export type FocusedReason = {
+  backFirst?: boolean;
   disabled?: boolean;
   currentTaskKey?: string;
   focusOnOpen?: boolean;
+  hideLabel?: boolean;
 };
 
 export type ReasonDraft = {
@@ -126,6 +129,7 @@ function FocusedReasonFields({
   duplicateError,
   choiceLabel,
   countId,
+  hideLabel,
 }: {
   form: DecisionReason;
   phone: boolean;
@@ -137,6 +141,7 @@ function FocusedReasonFields({
   duplicateError?: string;
   choiceLabel?: string;
   countId: string;
+  hideLabel?: boolean;
 }) {
   const t = useTranslations();
   const hintId = useId();
@@ -148,13 +153,19 @@ function FocusedReasonFields({
         ? "web.requests.reasonForm.tag"
         : "web.requests.reasonForm.reason",
     );
+  const label =
+    form.variant === "optional"
+      ? t("web.requests.reasonForm.optionalLabel", { label: form.label })
+      : form.label;
   const field = (
     <Field className={css.focusedField}>
-      <FieldLabel>
-        {form.variant === "optional"
-          ? t("web.requests.reasonForm.optionalLabel", { label: form.label })
-          : form.label}
-      </FieldLabel>
+      {hideLabel ? (
+        <VisuallyHidden>
+          <FieldLabel>{label}</FieldLabel>
+        </VisuallyHidden>
+      ) : (
+        <FieldLabel>{label}</FieldLabel>
+      )}
       <Textarea
         aria-describedby={form.hint ? `${hintId} ${countId}` : countId}
         rows={3}
@@ -457,8 +468,8 @@ export function ReasonForm({
   );
   const actions = Footer ? (
     <Footer>
-      {submit}
-      {safe}
+      {focused?.backFirst ? safe : submit}
+      {focused?.backFirst ? submit : safe}
     </Footer>
   ) : dialog && dialogShell ? (
     <>
@@ -604,6 +615,7 @@ export function ReasonForm({
           duplicateError={error ?? (duplicate ? invalidMessage : undefined)}
           choiceLabel={compactTaskKey && !form.written ? form.label : undefined}
           countId={countId}
+          hideLabel={focused?.hideLabel}
         />
       ) : (
         <ReasonField

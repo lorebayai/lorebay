@@ -206,12 +206,12 @@ impl Identity {
             .build())
     }
 
-    pub(crate) fn address_limit_key(&self, prefix: &str, address: IpAddr) -> LimiterKey {
+    pub(crate) fn address_limit_key(&self, prefix: &'static str, address: IpAddr) -> LimiterKey {
         self.hash_key
             .limiter_key(prefix, &address_key(address, self.settings.ipv6_group))
     }
 
-    pub(crate) fn username_limit_key(&self, prefix: &str, username: &str) -> LimiterKey {
+    pub(crate) fn username_limit_key(&self, prefix: &'static str, username: &str) -> LimiterKey {
         self.hash_key.limiter_key(prefix, username)
     }
 }

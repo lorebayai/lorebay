@@ -331,8 +331,6 @@
 }
 
 .passwordActions {
-  display: grid;
-  gap: var(--space-xs);
   margin-block-start: auto;
 }
 
