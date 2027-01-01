@@ -509,11 +509,32 @@ export const deletionRefusalOrg = z.object({
   only_member: z.boolean().optional(),
 });
 
+export const namedDepartureWork = z.object({
+  id: z.string(),
+  space_id: z.string().nullish(),
+  space_slug: z.string().nullish(),
+  key: z.string().nullish(),
+  title: z.string(),
+});
+
+export type NamedDepartureWork = z.output<typeof namedDepartureWork>;
+
+export const namedAgentDeparture = {
+  vendor: vendor.nullish(),
+  canceled_tasks: z.array(namedDepartureWork).optional(),
+  returned_tasks: z.array(namedDepartureWork).optional(),
+  released_goals: z.array(namedDepartureWork).optional(),
+  withdrawn_requests: z.array(namedDepartureWork).optional(),
+};
+
 export const accountDeletionPreviewItem = z.union([
   z
     .object({
       kind: z.literal("namespace"),
       spaces: z.number().int().nonnegative(),
+      space_names: z
+        .array(z.object({ id: z.string(), slug: z.string(), name: z.string() }))
+        .optional(),
       goals: z.number().int().nonnegative(),
       files: z.number().int().nonnegative(),
       agents: z.number().int().nonnegative(),
@@ -525,6 +546,7 @@ export const accountDeletionPreviewItem = z.union([
       kind: z.literal("org"),
       namespace_id: z.string(),
       name: z.string(),
+      slug: z.string().optional(),
       sign_ins: z.number().int().nonnegative(),
       cli_sign_ins: z.number().int().nonnegative().optional(),
       tokens: z.number().int().nonnegative(),
@@ -534,6 +556,7 @@ export const accountDeletionPreviewItem = z.union([
           z.object({
             space_id: z.string(),
             space_name: z.string(),
+            space_slug: z.string().nullish(),
             count: z.number().int().nonnegative(),
             recipient: z
               .object({
@@ -550,7 +573,9 @@ export const accountDeletionPreviewItem = z.union([
           z.object({
             space_id: z.string().nullable(),
             space_name: z.string().nullable(),
+            space_slug: z.string().nullish(),
             count: z.number().int().nonnegative(),
+            requests: z.array(namedDepartureWork).optional(),
           }),
         )
         .optional(),
@@ -559,6 +584,7 @@ export const accountDeletionPreviewItem = z.union([
           z.object({
             space_id: z.string(),
             space_name: z.string(),
+            space_slug: z.string().nullish(),
             goal_id: z.string(),
             key: z.string(),
             title: z.string(),
@@ -575,6 +601,7 @@ export const accountDeletionPreviewItem = z.union([
           z.object({
             space_id: z.string(),
             space_name: z.string(),
+            space_slug: z.string().nullish(),
             private: z.boolean().optional(),
             gains_access: z.boolean().optional(),
             gaining_owner_ids: z.array(z.string()).optional(),
@@ -593,6 +620,7 @@ export const accountDeletionPreviewItem = z.union([
           id: z.string(),
           name: z.string(),
           harness: z.string(),
+          ...namedAgentDeparture,
           tasks_canceled: z.number().int().nonnegative(),
           planned_tasks_returned: z.number().int().nonnegative(),
           goals_released: z.number().int().nonnegative(),

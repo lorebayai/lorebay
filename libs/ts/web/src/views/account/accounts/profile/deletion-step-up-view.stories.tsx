@@ -15,8 +15,10 @@ import { DeletionStepUpView } from "./deletion-step-up-view";
 function DeletionStory({
   state = "preview",
   size,
+  terminal = "named",
 }: {
   size?: "small" | "large";
+  terminal?: "named" | "unnamed" | "long";
   state?: "preview" | "mismatch" | "refusal" | "interrupted";
 }) {
   const t = useTranslations();
@@ -30,6 +32,14 @@ function DeletionStory({
   return (
     <DeletionStepUpView
       deletion={deletionSample(profileAccount, false, size)}
+      account={profileAccount}
+      terminalName={
+        terminal === "long"
+          ? deletionStepUpSample.longTerminalName
+          : terminal === "named"
+            ? deletionStepUpSample.terminalName
+            : undefined
+      }
       webBase={sampleBases.web}
       exportHref={profileExportHref()}
       error={error}
@@ -55,7 +65,7 @@ type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
 export const DeleteFromCli: Story = {
   name: "Delete your account from the CLI",
-  args: { state: "preview" },
+  args: { state: "preview", size: "large" },
   tags: ["rtl"],
 };
 export const DeleteFromCliPhone: Story = {
@@ -79,7 +89,7 @@ export const DeleteFromCliLarge: Story = {
     const viewport = canvasElement.ownerDocument.documentElement.clientHeight;
     for (const action of [
       canvas.getByRole("link", { name: "Cancel" }),
-      canvas.getByRole("button", { name: "Enter your email" }),
+      canvas.getByRole("button", { name: "Type your email first" }),
     ]) {
       await expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         viewport,
@@ -118,4 +128,16 @@ export const DeleteFromCliInterruptedPhone: Story = {
   ...DeleteFromCliInterrupted,
   name: "CLI deletion, fresh sign-in interrupted on a phone",
   globals: phone,
+};
+
+export const DeleteFromUnnamedCli: Story = {
+  ...DeleteFromCli,
+  name: "Delete your account from an unnamed terminal",
+  args: { ...DeleteFromCli.args, terminal: "unnamed" },
+};
+
+export const DeleteFromLongNamedCli: Story = {
+  ...DeleteFromCli,
+  name: "Delete your account from a terminal with a long name",
+  args: { ...DeleteFromCli.args, terminal: "long" },
 };

@@ -579,6 +579,14 @@ function MembersScenario({
         }
       : undefined;
   const removal =
+    (state === "last-owner"
+      ? {
+          agents: [],
+          goals: [],
+          refusal: englishTranslator("web.spaceManage.leave.ownerFirstDetail"),
+          refusalCode: "space.last_owner",
+        }
+      : undefined) ??
     countRemoval ??
     (changing && dialog && "id" in dialog
       ? memberRemoval(
@@ -2238,7 +2246,7 @@ export function OrgMembersStory({
           left: removed ? false : null,
           agents: sponsored.length,
           sponsoredAgents,
-          photo: null,
+          photo: who.photo ?? null,
         },
       ];
     },

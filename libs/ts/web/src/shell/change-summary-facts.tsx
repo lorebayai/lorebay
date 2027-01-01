@@ -1,67 +1,267 @@
-import { Icon } from "@lorebay/ui/icon";
-import type { ConfirmDialogRow } from "@lorebay/ui/confirm-dialog";
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type {
   ChangeSummaryAgent,
   ChangeSummaryRecipient,
+  ImpactFigure,
+  ImpactRow,
+  ImpactSummaryProps,
 } from "@lorebay/ui/change-summary";
-import { ArrowRight, Ban, Lock, type LucideIcon } from "lucide-react";
-import styles from "./change-summary-facts.module.css";
+import type { NamedDepartureWork } from "../api/accounts";
+import { basedRouteHref } from "./route-navigation";
+import { personFirstName } from "@lorebay/ui/person-initials";
 
-export function visiblePrivateAccess(
-  recipients: readonly ChangeSummaryRecipient[],
+type ImpactAgent = ChangeWork & {
+  id: string;
+  name: string;
+  harness?: string;
+  tone?: NonNullable<ImpactRow["agent"]>["tone"];
+  namespace?: string;
+  canceledTasks?: readonly NamedDepartureWork[];
+  returnedTasks?: readonly NamedDepartureWork[];
+  releasedGoals?: readonly NamedDepartureWork[];
+  withdrawnRequests?: readonly NamedDepartureWork[];
+};
+
+type NamedWithdrawal = {
+  namespace?: string;
+  requests?: readonly NamedDepartureWork[];
+  count: number;
+};
+
+export function departureHref(
+  webBase: string,
+  namespace: string | undefined,
+  space: string | null | undefined,
+  record?: { kind: "task" | "goal" | "request"; key?: string | null },
 ) {
-  for (const { person, items } of recipients) {
-    const space = items.find(
-      (item) => item.kind === "space" && item.gainsAccess,
-    );
-    if (space) return { person, space };
-  }
+  if (!namespace || !space || (record && !record.key)) return undefined;
+  return record?.key
+    ? basedRouteHref(webBase, record.kind, {
+        namespace,
+        space,
+        key: record.key,
+      })
+    : basedRouteHref(webBase, "space", { namespace, space });
 }
 
-export function changeSummaryFacts(
-  access: { label: string; value: string } | undefined,
-  passes: { label: string; value: string },
-  stops: { label: string; value: string },
-): ConfirmDialogRow[] {
-  const facts: ConfirmDialogRow[] = [];
-  function add(icon: LucideIcon, label: string, value: string, id: string) {
-    if (!label) return;
-    const warning = id === "private-access" ? styles.warning : undefined;
-    facts.push([
-      <span className={styles.label}>
-        <Icon icon={icon} className={warning} />
-        <bdi className={warning}>{label}</bdi>
-      </span>,
-      value && <bdi className={warning}>{value}</bdi>,
-      id,
-    ]);
-  }
-  if (access) add(Lock, access.label, access.value, "private-access");
-  add(ArrowRight, passes.label, passes.value, "passes");
-  add(Ban, stops.label, stops.value, "stops");
-  return facts;
+type FigureKind =
+  "spaces" | "tasks" | "agents" | "needsAgent" | "needsPerson" | "withdrawn";
+
+function namedImpactRows(
+  webBase: string,
+  namespace: string | undefined,
+  kind: "task" | "goal" | "request",
+  items: readonly NamedDepartureWork[] = [],
+  detail?: string,
+): ImpactRow[] {
+  return items
+    .filter((item) => item.title)
+    .map((item) => ({
+      id: `${kind}:${item.id}`,
+      label: item.title,
+      detail,
+      href: departureHref(webBase, namespace, item.space_slug, {
+        kind,
+        key: item.key,
+      }),
+    }));
 }
 
-export function changeAccessLine(
+function withPrivateImpact(
   t: Translate,
   format: Formats,
-  { signIns = 0, cliSignIns = 0, tokens = 0, webhooks = 0 },
+  rows: readonly ImpactRow[],
+  count: number,
 ) {
-  const entries = [
-    signIns > 0 && t("web.changeSummary.signIns", { count: signIns }),
-    cliSignIns > 0 && t("web.changeSummary.cliSignIns", { count: cliSignIns }),
-    tokens > 0 && t("web.changeSummary.tokens", { count: tokens }),
-    webhooks > 0 && t("web.changeSummary.webhooks", { count: webhooks }),
-  ].filter(Boolean) as string[];
-  const total = signIns + cliSignIns + tokens + webhooks;
-  return total
-    ? t("web.changeSummary.accessEnds", {
-        entries: format.list(entries, "and"),
-        total,
-      })
-    : undefined;
+  return count > 0 && rows.length > 0
+    ? [
+        ...rows,
+        {
+          id: "private",
+          label: t("web.changeSummary.inPrivateSpaces"),
+          detail: format.number(count),
+        },
+      ]
+    : rows;
+}
+
+function takeoverImpact(
+  t: Translate,
+  recipients: readonly ChangeSummaryRecipient[],
+) {
+  const takeovers = recipients.map(({ person, items }) => ({
+    ...person,
+    rows: items.map((item) => ({
+      id: item.id,
+      label: item.label,
+      href: item.href,
+      detail:
+        item.kind === "goal" || item.kind === "space"
+          ? t("web.changeSummary.impactTag", { kind: item.kind })
+          : undefined,
+    })),
+  }));
+  const firstNames = recipients.map(({ person }) =>
+    personFirstName(person.name),
+  );
+  const access = recipients.flatMap(({ person, items }) =>
+    items
+      .filter((item) => item.gainsAccess)
+      .map((item) => ({
+        id: `${person.id}:${item.id}`,
+        label:
+          firstNames.filter((name) => name === personFirstName(person.name))
+            .length > 1
+            ? person.name
+            : personFirstName(person.name),
+        detail:
+          item.kind === "private_spaces"
+            ? t("web.changeSummary.aPrivateSpace")
+            : item.label,
+        href: item.href,
+      })),
+  );
+  return { takeovers, access };
+}
+
+export function buildImpactSummaryModel(
+  t: Translate,
+  format: Formats,
+  {
+    webBase,
+    agents,
+    privateWork,
+    withdrawals = [],
+    recipients,
+    spaces,
+    personalAgents = 0,
+    unassigned = 0,
+    unassignedRows = [],
+  }: {
+    webBase: string;
+    agents: readonly ImpactAgent[];
+    privateWork: ChangeWork;
+    withdrawals?: readonly NamedWithdrawal[];
+    recipients: readonly ChangeSummaryRecipient[];
+    spaces?: { count: number; rows: readonly ImpactRow[] };
+    personalAgents?: number;
+    unassigned?: number;
+    unassignedRows?: readonly ImpactRow[];
+  },
+): ImpactSummaryProps {
+  const total = sumChangeWork([...agents, privateWork]);
+  const withdrawnCount =
+    total.requestsWithdrawn +
+    withdrawals.reduce((sum, item) => sum + item.count, 0);
+  const withdrawn = t("web.changeSummary.impactTag", { kind: "withdrawn" });
+  const needsAgent = t("web.changeSummary.impactTag", { kind: "needsAgent" });
+  const needsPerson = t("web.changeSummary.impactTag", { kind: "needsPerson" });
+  const figures: ImpactFigure[] = [];
+  const add = (
+    kind: FigureKind,
+    count: number,
+    rows: readonly ImpactRow[] = [],
+  ) => {
+    if (count <= 0) return;
+    figures.push({
+      id: kind,
+      count,
+      label: t("web.changeSummary.impactLabel", { kind, count }),
+      tone:
+        kind === "needsAgent" || kind === "needsPerson" ? "muted" : undefined,
+      rows,
+    });
+  };
+  const requestRows = [...agents, ...withdrawals].flatMap((entry) =>
+    namedImpactRows(
+      webBase,
+      entry.namespace,
+      "request",
+      "id" in entry ? entry.withdrawnRequests : entry.requests,
+      withdrawn,
+    ),
+  );
+  const agentRows = agents.flatMap((agent) => [
+    ...namedImpactRows(
+      webBase,
+      agent.namespace,
+      "task",
+      agent.returnedTasks,
+      needsAgent,
+    ),
+    ...namedImpactRows(
+      webBase,
+      agent.namespace,
+      "goal",
+      agent.releasedGoals,
+      needsAgent,
+    ),
+  ]);
+  const privateAgents =
+    (privateWork.plannedTasksReturned ?? 0) + (privateWork.goalsReleased ?? 0);
+  const needsAgentCount = total.plannedTasksReturned + total.goalsReleased;
+  const firstCount =
+    Number(Boolean(spaces?.count)) +
+    Number(total.tasksCanceled > 0) +
+    Number(agents.length + personalAgents > 0);
+  const agentFits = firstCount < 3;
+  const personFits = firstCount + Number(agentFits && needsAgentCount > 0) < 3;
+  if (spaces) add("spaces", spaces.count, spaces.rows);
+  add(
+    "tasks",
+    total.tasksCanceled,
+    withPrivateImpact(
+      t,
+      format,
+      [
+        ...agents.flatMap((agent) =>
+          namedImpactRows(
+            webBase,
+            agent.namespace,
+            "task",
+            agent.canceledTasks,
+          ),
+        ),
+        ...(!agentFits ? agentRows : []),
+        ...(!personFits
+          ? unassignedRows.map((row) => ({ ...row, detail: needsPerson }))
+          : []),
+        ...requestRows,
+      ],
+      (privateWork.tasksCanceled ?? 0) +
+        (privateWork.requestsWithdrawn ?? 0) +
+        (!agentFits ? privateAgents : 0),
+    ),
+  );
+  add(
+    "agents",
+    agents.length + personalAgents,
+    agents.map((agent) => ({
+      id: `agent:${agent.namespace ?? ""}:${agent.id}`,
+      label: agent.name,
+      agent,
+      href: basedRouteHref(webBase, "agent", { name: agent.id }),
+    })),
+  );
+  if (total.tasksCanceled === 0)
+    add(
+      "withdrawn",
+      withdrawnCount,
+      withPrivateImpact(
+        t,
+        format,
+        requestRows,
+        privateWork.requestsWithdrawn ?? 0,
+      ),
+    );
+  add(
+    "needsAgent",
+    needsAgentCount,
+    withPrivateImpact(t, format, agentRows, privateAgents),
+  );
+  add("needsPerson", unassigned, unassignedRows);
+  return { figures, ...takeoverImpact(t, recipients) };
 }
 
 export type ChangeWork = {

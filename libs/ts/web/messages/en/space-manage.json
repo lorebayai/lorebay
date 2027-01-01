@@ -19,6 +19,10 @@
     "archivedReceipt": "{space} was archived."
   },
   "leave": {
+    "ownerFirst": "First, give {space} a new owner",
+    "ownerFirstDetail": "You are its only owner. After that you can leave.",
+    "chooseOwner": "Choose an owner",
+    "close": "Close",
     "loadError": "{brand} couldn’t load the leave details.",
     "confirmError": "{brand} couldn’t leave this space.",
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",

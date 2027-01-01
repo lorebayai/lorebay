@@ -86,3 +86,28 @@
     min-block-size: var(--confirm-dialog-sheet-action-height);
   }
 }
+.terminal {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: var(--confirm-dialog-reading-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-body-sm);
+}
+
+.question {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.question > [data-slot="avatar"] {
+  inline-size: var(--confirm-dialog-question-size);
+  block-size: var(--confirm-dialog-question-size);
+}
+.page {
+  --impact-inline-padding: var(--confirm-dialog-impact-padding);
+}

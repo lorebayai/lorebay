@@ -1,4 +1,5 @@
 import { personInitials } from "@lorebay/ui/person-initials";
+import type { NamedDepartureWork } from "../../../../api/accounts";
 import type { SettingsFrameData } from "../../../../shell/settings-frame";
 import type { DeletedAccountViewProps } from "../sign-in/deleted-account-view";
 import type {
@@ -84,13 +85,16 @@ export type DeletionRefusalOrg = {
 
 export type DeletionRequestGroup = {
   spaceId: string | null;
+  spaceSlug?: string | null;
   spaceName: string | null;
   count: number;
+  requests?: readonly NamedDepartureWork[];
   recipient?: { id: string; username: string; name: string } | null;
 };
 
 export type DeletionPassingGoal = {
   spaceId: string;
+  spaceSlug?: string | null;
   spaceName: string;
   goalId: string;
   key: string;
@@ -100,6 +104,7 @@ export type DeletionPassingGoal = {
 
 export type DeletionSpaceOwner = {
   spaceId: string;
+  spaceSlug?: string | null;
   spaceName: string;
   private: boolean;
   gainsAccess: boolean;
@@ -109,11 +114,13 @@ export type DeletionSpaceOwner = {
 
 export type DeleteAccount = {
   accountId: string;
+  username?: string;
   confirmation: string;
   by: "email" | "username";
   freshSignInRequired: boolean;
   personal?: {
     spaces: number;
+    spaceNames?: readonly { id: string; slug: string; name: string }[];
     goals: number;
     files: number;
     agents: number;
@@ -123,6 +130,7 @@ export type DeleteAccount = {
   organizations: readonly {
     id: string;
     name: string;
+    slug?: string;
     signIns: number;
     cliSignIns?: number;
     tokens: number;
@@ -140,6 +148,10 @@ export type DeleteAccount = {
       plannedTasksReturned: number;
       goalsReleased: number;
       requests: number;
+      canceledTasks?: readonly NamedDepartureWork[];
+      returnedTasks?: readonly NamedDepartureWork[];
+      releasedGoals?: readonly NamedDepartureWork[];
+      withdrawnRequests?: readonly NamedDepartureWork[];
     }[];
     privateWork?: {
       tasksCanceled: number;

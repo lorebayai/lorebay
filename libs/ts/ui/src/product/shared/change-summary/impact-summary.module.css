@@ -1,0 +1,235 @@
+.summary {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  container: impact / inline-size;
+}
+
+.summary .access {
+  margin-inline: calc(-1 * var(--impact-inline-padding));
+  padding-inline: var(--impact-inline-padding);
+}
+
+.figures {
+  display: flex;
+  gap: var(--space-sm);
+}
+
+.figure,
+.figure[data-slot] {
+  display: block;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: auto;
+  padding: 0 0 var(--space-xs);
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 calc(-1 * var(--impact-summary-line-height)) transparent;
+  color: var(--color-danger);
+  text-align: start;
+}
+
+.figure[data-tone="muted"] {
+  color: var(--color-on-surface-muted);
+}
+
+.figure[aria-expanded="true"] {
+  box-shadow: inset 0 calc(-1 * var(--impact-summary-line-height)) currentcolor;
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  font: var(--impact-summary-figure-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.value svg,
+.textButton svg,
+.access svg {
+  flex: none;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.label {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-size: var(--impact-summary-label-size);
+  overflow-wrap: anywhere;
+}
+
+.figureContent {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.people {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--color-outline-subtle);
+  padding-block-start: var(--space-xs);
+}
+
+.faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.person[data-slot] {
+  inline-size: fit-content;
+  min-inline-size: var(--impact-summary-face-size);
+  max-inline-size: 100%;
+  block-size: auto;
+  padding: var(--space-3xs);
+}
+
+.personContent {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.face[data-slot],
+.more {
+  inline-size: var(--impact-summary-face-size);
+  block-size: var(--impact-summary-face-size);
+  flex: none;
+}
+
+.more {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-surface-sunken);
+}
+
+.person[aria-expanded="true"] :is(.face, .more) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.faces[data-single] .personContent {
+  display: flex;
+}
+
+.textButton[data-slot] {
+  justify-self: start;
+  padding-inline: 0;
+  block-size: auto;
+  color: var(--color-primary);
+  font: var(--type-body-sm);
+  font-weight: 600;
+}
+
+.actionText {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.list {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.list > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  min-block-size: var(--impact-summary-row-height);
+  font: var(--type-body-md);
+  font-size: var(--impact-summary-row-size);
+}
+
+.list li > :is(a, span):not([data-slot]) {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list li > a {
+  color: inherit;
+}
+
+.list li > a:is(:hover, :focus-visible) {
+  color: var(--color-primary);
+}
+
+.listTitle,
+.access h3 {
+  margin: 0;
+  font: var(--type-body-sm);
+  font-weight: 600;
+}
+
+.detail {
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.access {
+  padding-block: var(--space-xs);
+  background: var(--color-warning-subtle);
+}
+
+.access h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-warning);
+}
+
+.access .detail {
+  color: inherit;
+  margin-inline-start: var(--space-sm);
+}
+
+.figures[data-stack] {
+  flex-direction: column;
+}
+
+.figures[data-stack] .figureContent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+@container impact (width < 23rem) {
+  .value {
+    font: var(--impact-summary-phone-figure-typography);
+  }
+
+  .label {
+    font-size: var(--impact-summary-phone-label-size);
+  }
+}
+
+@container impact (width < 19rem) {
+  .figures,
+  .faces {
+    flex-direction: column;
+  }
+
+  .figureContent,
+  .personContent {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+  }
+}

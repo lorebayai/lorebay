@@ -15,6 +15,7 @@ export type DeletionPreviewRead = {
   deletion?: DeleteAccount;
   deletionRefusal?: string;
   deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
+  deletionReadFailed?: boolean;
 };
 
 function parseRefusalOrgs(
@@ -66,6 +67,7 @@ function parseDeletionPreview(
     if (entry.kind === "namespace") {
       personal = {
         spaces: entry.spaces,
+        spaceNames: entry.space_names,
         goals: entry.goals,
         files: entry.files,
         agents: entry.agents,
@@ -75,23 +77,28 @@ function parseDeletionPreview(
       organizations.push({
         id: entry.namespace_id,
         name: entry.name,
+        slug: entry.slug,
         signIns: entry.sign_ins,
         cliSignIns: entry.cli_sign_ins,
         tokens: entry.tokens,
         staysAsFormerMember: entry.stays_as_former_member,
         passingRequests: entry.passing_requests?.map((group) => ({
           spaceId: group.space_id,
+          spaceSlug: group.space_slug,
           spaceName: group.space_name,
           count: group.count,
           recipient: group.recipient,
         })),
         withdrawnRequests: entry.withdrawn_requests?.map((group) => ({
           spaceId: group.space_id,
+          spaceSlug: group.space_slug,
           spaceName: group.space_name,
           count: group.count,
+          requests: group.requests,
         })),
         passingGoals: entry.passing_goals?.map((goal) => ({
           spaceId: goal.space_id,
+          spaceSlug: goal.space_slug,
           spaceName: goal.space_name,
           goalId: goal.goal_id,
           key: goal.key,
@@ -100,6 +107,7 @@ function parseDeletionPreview(
         })),
         spaceOwners: entry.space_owners?.map((space) => ({
           spaceId: space.space_id,
+          spaceSlug: space.space_slug,
           spaceName: space.space_name,
           private: space.private ?? false,
           gainsAccess: space.gains_access ?? false,
@@ -109,11 +117,15 @@ function parseDeletionPreview(
         agents: entry.agents.map((agent) => ({
           id: agent.id,
           name: agent.name,
-          harness: agent.harness,
+          harness: agent.vendor?.name ?? agent.harness,
           tasksCanceled: agent.tasks_canceled,
           plannedTasksReturned: agent.planned_tasks_returned,
           goalsReleased: agent.goals_released,
           requests: agent.requests,
+          canceledTasks: agent.canceled_tasks,
+          returnedTasks: agent.returned_tasks,
+          releasedGoals: agent.released_goals,
+          withdrawnRequests: agent.withdrawn_requests,
         })),
         ...(entry.private_work
           ? {
@@ -139,6 +151,7 @@ function parseDeletionPreview(
   return {
     deletion: {
       accountId: profile.id,
+      username: profile.username,
       confirmation,
       by,
       freshSignInRequired: false,

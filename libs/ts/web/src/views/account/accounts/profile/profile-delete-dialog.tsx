@@ -1,29 +1,29 @@
 import { useTranslations } from "#translator";
-import { ChangeSummary } from "@lorebay/ui/change-summary";
+import { ImpactFace, ImpactSummary } from "@lorebay/ui/change-summary";
 import { useFormats } from "@lorebay/ui/format";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
-import { useRef, type MouseEvent } from "react";
-import {
-  changeSummaryFacts,
-  closedChangeStops,
-} from "../../../../shell/change-summary-facts";
+import { useRef } from "react";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import type { DeleteAccount, DeletionRefusalOrg } from "./model";
+import type {
+  DeleteAccount,
+  DeletionRefusalOrg,
+  ProfileAccount,
+} from "./model";
 import {
-  deletionChangeSummary,
-  deletionRequiredContent,
   deletionConfirmation,
+  deletionImpact,
+  deletionWaiting,
 } from "./deletion-content";
+import styles from "./deletion-content.module.css";
 
 const PHONE_SHEET_MEDIA = "(width < 600px)";
 
 export function ProfileDeleteDialog({
   deletion,
-  includeWebhooks,
+  account,
   exportHref,
-  onFollow,
   webBase,
   compact,
   refusal,
@@ -35,10 +35,9 @@ export function ProfileDeleteDialog({
   finalFocus,
   presence,
 }: {
-  deletion: DeleteAccount;
-  includeWebhooks: boolean;
+  deletion?: DeleteAccount;
+  account: ProfileAccount;
   exportHref?: string;
-  onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
   webBase: string;
   compact: boolean;
   refusal?: string;
@@ -52,131 +51,62 @@ export function ProfileDeleteDialog({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const { summary, newlyReadable, stops } = deletionChangeSummary(
-    t,
-    format,
-    deletion,
-    {
-      includeWebhooks,
-      exportHref,
-      onFollow,
-    },
-  );
-  const passes = format.list(
-    (
-      [
-        [
-          "spaces",
-          deletion.organizations.reduce(
-            (sum, org) => sum + (org.spaceOwners?.length ?? 0),
-            0,
-          ),
-        ],
-        [
-          "goals",
-          deletion.organizations.reduce(
-            (sum, org) => sum + (org.passingGoals?.length ?? 0),
-            0,
-          ),
-        ],
-        [
-          "requests",
-          deletion.organizations.reduce(
-            (sum, org) =>
-              sum +
-              (org.passingRequests ?? []).reduce(
-                (count, row) => count + (row.recipient ? row.count : 0),
-                0,
-              ),
-            0,
-          ),
-        ],
-      ] as const
-    ).flatMap(([kind, count]) =>
-      count > 0 ? [t("web.changeSummary.count", { kind, count })] : [],
-    ),
-    "comma",
-  );
-  const closedStops = closedChangeStops(t, format, stops);
-  const privateWarning = newlyReadable && {
-    label: newlyReadable.space.label,
-    value: t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
-  };
-  const phoneWarning =
-    newlyReadable &&
-    t("web.changeSummary.canReadSpace", {
-      name: `\u2068${newlyReadable.person.name}\u2069`,
-      space: `\u2068${newlyReadable.space.label}\u2069`,
-    });
   const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
-  const useSheet = belowPhoneSheet && compact;
-  const timing = t("web.account.profile.delete.timingSentence");
-  const phoneEffects = [phoneWarning, closedStops.phone]
-    .filter(Boolean)
-    .join(" ");
-  const typedRef = useRef("");
-  const readOnly = Boolean(refusal);
-  const variantProps = readOnly
-    ? { variant: "with-consequences" as const }
-    : {
+  const typed = useRef("");
+  const waiting = refusal
+    ? deletionWaiting(t, refusal, refusalOrgs ?? [], webBase)
+    : undefined;
+  const action = waiting ? undefined : deletion;
+  const variantProps = action
+    ? {
         variant: "type-to-confirm" as const,
-        ...deletionConfirmation(t, deletion),
+        ...deletionConfirmation(t, action),
         onValueChange: (value: string) => {
-          typedRef.current = value;
+          typed.current = value;
         },
-      };
+      }
+    : { variant: "with-consequences" as const };
+
   return (
     <ConfirmDialog
       {...presence}
       {...variantProps}
+      layout="impact"
+      width={waiting ? "question" : "reading"}
       dismissible={!deleting}
-      presentation={useSheet ? "sheet" : "dialog"}
+      presentation={belowPhoneSheet && compact ? "sheet" : "dialog"}
       tone="danger"
-      title={t("web.account.profile.delete.title")}
-      description={
-        useSheet && !readOnly && phoneEffects
-          ? t("web.changeSummary.phoneSummary", {
-              timing,
-              effects: phoneEffects,
-            })
-          : timing
-      }
-      facts={
-        useSheet || readOnly
-          ? undefined
-          : changeSummaryFacts(
-              privateWarning,
-              { label: passes, value: t("web.changeSummary.passOn") },
-              closedStops.fact,
-            )
-      }
-      consequences={deletionRequiredContent(
-        t,
-        deletion,
-        onFollow,
-        webBase,
-        refusal,
-        refusalOrgs,
-      )}
-      changes={readOnly ? undefined : <ChangeSummary {...summary} />}
+      focusTitleOnChange
+      title={waiting?.title ?? t("web.account.profile.delete.title")}
+      face={action && <ImpactFace {...account} />}
+      description={waiting?.detail}
+      primaryAction={waiting?.primaryAction}
       notice={
-        error && (
-          <Notice role="alert" tone="danger">
-            {error}
-          </Notice>
-        )
+        error || deletion?.lines?.length ? (
+          <div className={styles.deletionNotice}>
+            {deletion?.lines?.map((line, index) => (
+              <p key={index}>{line}</p>
+            ))}
+            {error && (
+              <Notice role="alert" tone="danger">
+                {error}
+              </Notice>
+            )}
+          </div>
+        ) : undefined
       }
-      confirmLoading={readOnly ? undefined : deleting}
-      confirmLabel={t(
-        deleting
-          ? "web.account.profile.delete.deleting"
-          : deletion.freshSignInRequired
+      confirmLoading={action ? Boolean(deleting) : undefined}
+      confirmLabel={
+        action &&
+        t(
+          action.freshSignInRequired
             ? "web.account.profile.delete.continueToSignIn"
             : "web.account.profile.delete.confirm",
-      )}
-      confirmDisabled={readOnly || deleting}
+        )
+      }
+      confirmLoadingLabel={t("web.account.profile.delete.deleting")}
       cancelLabel={t(
-        readOnly
+        waiting
           ? "web.account.profile.delete.close"
           : "web.account.profile.delete.cancel",
       )}
@@ -185,8 +115,26 @@ export function ProfileDeleteDialog({
         if (!open && details.reason !== "action" && !deleting) onClose();
       }}
       onConfirm={() => {
-        if (!readOnly && !deleting) onDelete(deletion, typedRef.current);
+        if (action && !deleting) onDelete(action, typed.current);
+        return false;
       }}
-    />
+    >
+      {waiting?.rows}
+      {action && (
+        <>
+          <ImpactSummary
+            {...deletionImpact(t, format, action, {
+              webBase,
+              exportHref,
+              account,
+              viewerId: account.id,
+            })}
+          />
+          <p className={styles.stays}>
+            {t("web.account.profile.delete.impactStays")}
+          </p>
+        </>
+      )}
+    </ConfirmDialog>
   );
 }

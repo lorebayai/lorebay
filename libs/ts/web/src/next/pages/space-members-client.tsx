@@ -312,6 +312,7 @@ export function SpaceMembersClient({
         setRemoval({
           agents: [],
           goals: [],
+          refusalCode: answer.code,
           refusal: memberActionRefusal(
             t,
             answer,
@@ -751,6 +752,20 @@ export function SpaceMembersClient({
         }
         writeUnresolvedRef.current = false;
         confirmKeyRef.current = undefined;
+        if (answer.code === "space.last_owner") {
+          setRemoval({
+            agents: [],
+            goals: [],
+            refusalCode: answer.code,
+            refusal: memberActionRefusal(
+              t,
+              answer,
+              t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
+              { action: "leave", spaceName: space.name },
+            ),
+          });
+          return;
+        }
         setConfirmError(
           memberActionRefusal(
             t,

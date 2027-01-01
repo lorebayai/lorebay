@@ -156,6 +156,7 @@ export function removalImpactFromPreview(
   let privateRequests: RemovalImpact["privateRequests"];
   let privateSpaceOwners: RemovalImpact["privateSpaceOwners"];
   let refusal: string | undefined;
+  let refusalCode: string | undefined;
 
   for (const item of preview.items) {
     if (item.kind === "agent") {
@@ -163,6 +164,8 @@ export function removalImpactFromPreview(
         agent: knownAgents.get(item.agent_id) ?? {
           id: item.agent_id,
           name: item.agent_name,
+          harness: item.vendor?.name,
+          vendor: item.vendor?.code,
           tone: "tint-1",
         },
         ...(item.goals_released > 0 && { pursuits: item.goals_released }),
@@ -173,17 +176,23 @@ export function removalImpactFromPreview(
         ...(item.requests_withdrawn > 0 && {
           taskRequests: item.requests_withdrawn,
         }),
+        canceledTasks: item.canceled_tasks,
+        returnedTasks: item.returned_tasks,
+        releasedGoals: item.released_goals,
+        withdrawnRequests: item.withdrawn_requests,
       });
     } else if (item.kind === "withdrawn_requests" && item.count > 0) {
       withdrawnRequests.push({
         id: item.space_id ?? "outside",
         ...(item.space_name !== null && { spaceName: item.space_name }),
         count: item.count,
+        requests: item.requests,
       });
     } else if (item.kind === "requests" && item.count > 0) {
       requests.push({
         id: `${item.space_id}:${item.recipient?.id ?? "none"}`,
         spaceId: item.space_id,
+        spaceSlug: item.space_slug,
         name: item.space_name,
         count: item.count,
         recipient: item.recipient?.name ?? null,
@@ -197,7 +206,9 @@ export function removalImpactFromPreview(
         id: `${item.space_id}:${item.goal_id}`,
         name: item.title,
         spaceId: item.space_id,
+        spaceSlug: item.space_slug,
         spaceName: item.space_name,
+        key: item.key,
         recipient: item.recipient.name,
         recipientId: item.recipient.id,
         ...(item.recipient.username && {
@@ -240,6 +251,7 @@ export function removalImpactFromPreview(
       spaceOwners.push({
         id: item.space_id,
         name: item.space_name,
+        spaceSlug: item.space_slug,
         owners: visibleOwners(item.owners),
         ...(item.private ? { private: true } : {}),
         ...(item.gains_access ? { gainsAccess: true } : {}),
@@ -257,6 +269,7 @@ export function removalImpactFromPreview(
       if (item.webhooks) webhooks = item.webhooks;
     } else if (item.kind === "refusal") {
       refusal = item.sentence;
+      refusalCode = item.code;
     }
   }
 
@@ -276,5 +289,6 @@ export function removalImpactFromPreview(
     ...(privateSpaceOwners && { privateSpaceOwners }),
     ...(preview.hostLines.length > 0 && { hostLines: preview.hostLines }),
     ...(refusal !== undefined && { refusal }),
+    ...(refusalCode !== undefined && { refusalCode }),
   };
 }

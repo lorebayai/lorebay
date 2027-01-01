@@ -6,7 +6,7 @@ import { storyDecision } from "../../story-data/decision-examples";
 import { EnlargedText } from "../../story-data/enlarged-text";
 import { scenarioPeople } from "../../story-data/scenario-cast";
 import { personFirstName } from "../person-initials";
-import { LossRows, TakeoverRows } from "../change-summary";
+import { ImpactSummary } from "../change-summary";
 import { QuestionSheet } from "../waiting-card";
 import scene from "../waiting-card/question-sheet.stories.module.css";
 import { PasswordStep } from "./password-step";
@@ -74,15 +74,11 @@ function PasswordQuestion({
           )
         }
       >
-        <LossRows items={removal.losses} />
-        <TakeoverRows
-          people={removal.takeover.map((row) => ({
-            ...row,
-            face: (
-              <Avatar size="md">
-                <AvatarFallback>{removal.taker.initial}</AvatarFallback>
-              </Avatar>
-            ),
+        <ImpactSummary
+          figures={removal.losses.map(({ id, count, text }) => ({
+            id,
+            count,
+            label: text,
           }))}
         />
       </QuestionSheet>

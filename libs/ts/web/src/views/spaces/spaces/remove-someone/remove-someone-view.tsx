@@ -67,6 +67,7 @@ export interface RemovalData {
   requestOverride?: MemberHandoff;
   serverLines?: readonly string[];
   refusal?: string;
+  refusalCode?: string;
   confirmation?: string;
   changed?: boolean;
 }

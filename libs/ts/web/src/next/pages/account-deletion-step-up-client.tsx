@@ -1,11 +1,15 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRef } from "react";
 import { useAccountDeletion } from "./account-deletion";
+import { useDeletionPreview } from "./use-deletion-preview";
+import { useAppRefresh } from "../../shell/navigation";
 import { DeletionStepUpView } from "../../views/account/accounts/profile/deletion-step-up-view";
 import type {
   DeleteAccount,
   DeletionRefusalOrg,
+  ProfileAccount,
 } from "../../views/account/accounts/profile/model";
 
 export function AccountDeletionStepUpClient({
@@ -16,6 +20,9 @@ export function AccountDeletionStepUpClient({
   deletionRefusal,
   deletionRefusalOrgs,
   exportHref,
+  account,
+  terminalName,
+  deletionReadFailed,
 }: {
   viewerId: string;
   webBase: string;
@@ -24,21 +31,36 @@ export function AccountDeletionStepUpClient({
   deletionRefusal?: string;
   deletionRefusalOrgs?: readonly DeletionRefusalOrg[];
   exportHref?: string;
+  account: Pick<ProfileAccount, "id" | "name" | "photo">;
+  terminalName?: string;
+  deletionReadFailed?: boolean;
 }) {
+  const t = useTranslations();
+  const refresh = useAppRefresh();
+  const preview = useDeletionPreview(
+    viewerId,
+    { deletion, deletionRefusal, deletionRefusalOrgs, deletionReadFailed },
+    true,
+    refresh,
+  );
   const submittingRef = useRef(false);
   const { deleteError, deleting, onDelete } = useAccountDeletion({
     viewerId,
     webBase,
     returnPath,
-    initialDeletion: deletion,
+    initialDeletion: preview.deletion,
     submittingRef,
   });
   return (
     <DeletionStepUpView
-      deletion={deletion}
-      deletionRefusal={deletionRefusal}
-      deletionRefusalOrgs={deletionRefusalOrgs}
-      error={deleteError}
+      {...preview}
+      account={account}
+      terminalName={terminalName}
+      error={
+        deletionReadFailed
+          ? t("web.account.profile.delete.refreshFailed")
+          : deleteError
+      }
       deleting={deleting}
       webBase={webBase}
       exportHref={exportHref}

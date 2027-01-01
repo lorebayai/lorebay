@@ -1,23 +1,29 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChangeSummary } from "@lorebay/ui/change-summary";
+import { ImpactFace, ImpactSummary } from "@lorebay/ui/change-summary";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
+import { Field, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { routePath } from "../../../../routes";
 import { AccountFocused } from "../sign-up/account-parts";
 import {
-  deletionChangeSummary,
-  deletionRequiredContent,
   deletionConfirmation,
+  deletionImpact,
+  deletionWaiting,
 } from "./deletion-content";
-import type { DeleteAccount, DeletionRefusalOrg } from "./model";
+import {
+  normalizeConfirmationValue,
+  type DeleteAccount,
+  type DeletionRefusalOrg,
+  type ProfileAccount,
+} from "./model";
+import impactStyles from "./deletion-content.module.css";
 import styles from "./deletion-step-up-view.module.css";
 
 function observeChanges(node: HTMLDivElement | null) {
@@ -49,6 +55,8 @@ export function DeletionStepUpView({
   webBase,
   exportHref,
   cancelHref,
+  account,
+  terminalName,
   onDelete,
 }: {
   deletion?: DeleteAccount;
@@ -59,101 +67,136 @@ export function DeletionStepUpView({
   webBase: string;
   exportHref?: string;
   cancelHref?: string;
+  account?: Pick<ProfileAccount, "id" | "name" | "photo">;
+  terminalName?: string;
   onDelete: (deletion: DeleteAccount, typed: string) => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [typed, setTyped] = useState("");
+  const [draft, setDraft] = useState({
+    typed: "",
+    target: deletion?.confirmation,
+    refusal: deletionRefusal,
+  });
+  if (
+    draft.target !== deletion?.confirmation ||
+    draft.refusal !== deletionRefusal
+  ) {
+    setDraft({
+      typed: "",
+      target: deletion?.confirmation,
+      refusal: deletionRefusal,
+    });
+  }
+  const { typed } = draft;
   const formId = useId();
-  const confirmation = deletion && deletionConfirmation(t, deletion);
-  const canConfirm = Boolean(deletion && !deletionRefusal);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const previousTitle = useRef<string | undefined>(undefined);
+  const waiting = deletionRefusal
+    ? deletionWaiting(t, deletionRefusal, deletionRefusalOrgs ?? [], webBase)
+    : undefined;
+  const title = waiting?.title ?? t("web.account.profile.delete.stepUpTitle");
+  useEffect(() => {
+    if (previousTitle.current && previousTitle.current !== title)
+      titleRef.current?.focus({ preventScroll: true });
+    previousTitle.current = title;
+  }, [title]);
+  const action = waiting ? undefined : deletion;
+  const confirmation = action && deletionConfirmation(t, action);
+  const expected =
+    action && normalizeConfirmationValue(action.confirmation, action.by);
+  const blocked = Boolean(
+    action &&
+    !action.freshSignInRequired &&
+    (!expected || normalizeConfirmationValue(typed, action.by) !== expected),
+  );
   const resolvedCancel = safeCancelHref(webBase, cancelHref);
-  const emptyPrompt =
-    canConfirm &&
-    confirmation &&
-    !deletion.freshSignInRequired &&
-    typed.trim().length === 0;
-  const confirmButtonLabel = emptyPrompt
-    ? confirmation.blockedLabel
-    : t(
-        deletion?.freshSignInRequired
-          ? "web.account.profile.delete.continueToSignIn"
-          : "web.account.profile.delete.confirm",
-      );
-
   return (
     <AccountFocused
-      title={t("web.account.profile.delete.stepUpTitle")}
-      description={t("web.account.profile.delete.timingSentence")}
+      title={
+        <span className={styles.question} tabIndex={-1} ref={titleRef}>
+          {action && account && <ImpactFace {...account} />}
+          <span>{title}</span>
+        </span>
+      }
+      trust={
+        <span className={styles.terminal} title={terminalName}>
+          {terminalName
+            ? t("web.account.profile.delete.terminalNamed", {
+                name: `\u2068${terminalName}\u2069`,
+              })
+            : t("web.account.profile.delete.terminalUnnamed")}
+        </span>
+      }
+      description={waiting?.detail}
       className={styles.page}
       width="reading"
       variant="leading"
       titleSize="section"
+      status={false}
       primaryAction={
         <div className={styles.actions}>
           <Button
             variant="secondary"
             size="lg"
+            disabled={deleting}
             render={<a href={resolvedCancel} />}
           >
-            {t("web.account.profile.delete.cancel")}
+            {t(
+              waiting
+                ? "web.account.profile.delete.close"
+                : "web.account.profile.delete.cancel",
+            )}
           </Button>
-          {canConfirm && (
+          {waiting?.primaryAction}
+          {action && (
             <Button
-              variant={emptyPrompt ? "secondary" : "danger"}
+              variant={blocked ? "secondary" : "danger"}
               size="lg"
               type="submit"
               form={formId}
-              disabled={emptyPrompt || deleting}
+              disabled={blocked || deleting}
               focusableWhenDisabled
               loading={deleting}
               loadingLabel={t("web.account.profile.delete.deleting")}
             >
-              {confirmButtonLabel}
+              {blocked
+                ? confirmation?.blockedLabel
+                : t(
+                    action.freshSignInRequired
+                      ? "web.account.profile.delete.continueToSignIn"
+                      : "web.account.profile.delete.confirm",
+                  )}
             </Button>
           )}
         </div>
       }
     >
       <div className={styles.content} ref={observeChanges}>
-        {!deletion && deletionRefusal && (
-          <Notice role="alert" tone="danger">
-            {deletionRefusal}
-          </Notice>
-        )}
-        {deletion && (
+        {waiting?.rows}
+        {action && (
           <>
-            {deletionRequiredContent(
-              t,
-              deletion,
-              () => {},
-              webBase,
-              deletionRefusal,
-              deletionRefusalOrgs,
-            )}
-            {!deletionRefusal && (
-              <ChangeSummary
-                {...deletionChangeSummary(t, format, deletion, { exportHref })
-                  .summary}
-                headingLevel="h2"
-              />
-            )}
+            <ImpactSummary
+              {...deletionImpact(t, format, action, {
+                webBase,
+                exportHref,
+                account,
+                viewerId: account?.id ?? action.accountId,
+              })}
+            />
+            <p className={impactStyles.stays}>
+              {t("web.account.profile.delete.impactStays")}
+            </p>
           </>
         )}
       </div>
-      {error && (
-        <Notice role="alert" tone="danger">
-          {error}
-        </Notice>
-      )}
-      {canConfirm && confirmation && (
+      {action && confirmation && (
         <form
           id={formId}
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (emptyPrompt || deleting) return;
-            onDelete(deletion, typed);
+            if (!blocked && !deleting) onDelete(action, typed);
           }}
         >
           <Field>
@@ -161,17 +204,22 @@ export function DeletionStepUpView({
             <Input
               dir={confirmation.inputMode === "email" ? "ltr" : "auto"}
               value={typed}
-              onValueChange={setTyped}
+              onValueChange={(typed) => setDraft({ ...draft, typed })}
               inputMode={confirmation.inputMode}
               required
               autoComplete="off"
               disabled={deleting}
             />
-            <FieldDescription>
-              {confirmation.confirmationDescription}
-            </FieldDescription>
           </Field>
         </form>
+      )}
+      {deletion?.lines?.map((line, index) => (
+        <p key={index}>{line}</p>
+      ))}
+      {error && (
+        <Notice role="alert" tone="danger">
+          {error}
+        </Notice>
       )}
     </AccountFocused>
   );

@@ -13,6 +13,7 @@ export { profileExportHref } from "./personal-settings-links";
 export const profileAccount: ProfileAccount = {
   id: "acct-demo-elena",
   name: world.me.name,
+  photo: world.me.photo,
   username: world.me.personal,
   email: world.me.email,
   zone: "Europe/Berlin",
@@ -25,6 +26,7 @@ export const ownerProfile: ProfileAccount = {
   ...profileAccount,
   id: "acct-demo-jordan",
   name: jordan.name,
+  photo: undefined,
   username: jordan.id,
   email: jordan.email,
 };
@@ -33,6 +35,7 @@ export const worstProfile: ProfileAccount = {
   ...profileAccount,
   id: "acct-demo-long",
   name: world.worstCase.longNonLatinName,
+  photo: undefined,
   username: world.worstCase.long.personal,
   email: world.worstCase.long.email,
 };
@@ -105,11 +108,23 @@ export function deletionSample(
   if (!owner) throw new Error("The Rowanfield fixture is missing Jordan.");
   return {
     accountId: account.id,
+    username: account.username,
     confirmation: account.email || account.username,
     by: account.email ? "email" : "username",
     freshSignInRequired,
     personal: {
-      spaces: size === "large" ? 1 : 0,
+      spaces: size === "large" ? 2 : 0,
+      spaceNames:
+        size === "large"
+          ? [
+              { id: "personal-notes", slug: "notes", name: "Elena’s notes" },
+              {
+                id: "apartment-search",
+                slug: "apartment-search",
+                name: "Apartment search",
+              },
+            ]
+          : [],
       goals: 0,
       files: 0,
       agents: 0,
@@ -120,6 +135,7 @@ export function deletionSample(
       {
         id: world.org.id,
         name: world.org.name,
+        slug: world.org.slug,
         staysAsFormerMember: true,
         signIns: new Set(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),
@@ -130,19 +146,27 @@ export function deletionSample(
             ? []
             : size === "large"
               ? fullDeparture.spaceOwners.map(
-                  ({ id, name, owners, private: hidden, gainingOwnerIds }) => ({
+                  ({
+                    id,
+                    name,
+                    owners,
+                    private: hidden,
+                    gainingOwnerIds,
+                    spaceSlug,
+                  }) => ({
                     spaceId: id,
                     spaceName: name,
+                    spaceSlug,
                     owners: owners.map((recipient) =>
                       recipient.id === account.username
                         ? { id: owner.id, name: owner.name, username: owner.id }
                         : recipient,
                     ),
-                    private: hidden,
-                    gainingOwnerIds: gainingOwnerIds.map((id) =>
+                    private: hidden ?? false,
+                    gainingOwnerIds: (gainingOwnerIds ?? []).map((id) =>
                       id === account.username ? owner.id : id,
                     ),
-                    gainsAccess: gainingOwnerIds.length > 0,
+                    gainsAccess: Boolean(gainingOwnerIds?.length),
                   }),
                 )
               : [
@@ -176,7 +200,7 @@ export function deletionSample(
               ],
         agents:
           size === "large"
-            ? fullDeparture.agents.map(({ agent, tasks, taskRequests }) => ({
+            ? fullDeparture.agents.map(({ agent, tasks, canceledTasks }) => ({
                 id: agent.id,
                 name: agent.name,
                 harness: agent.harness ?? "",
@@ -184,7 +208,8 @@ export function deletionSample(
                 tasksCanceled: tasks,
                 plannedTasksReturned: 0,
                 goalsReleased: 0,
-                requests: taskRequests,
+                requests: 0,
+                canceledTasks,
               }))
             : sampleRoster
                 .slice(0, size === "small" ? 1 : undefined)
@@ -209,4 +234,7 @@ export function deletionSample(
 
 export const deletionStepUpSample = {
   mismatch: `Type ${profileAccount.email || profileAccount.username} to delete your account.`,
+  terminalName: "work-laptop",
+  longTerminalName:
+    "work-laptop-for-invoice-reconciliation-and-quarterly-research",
 };

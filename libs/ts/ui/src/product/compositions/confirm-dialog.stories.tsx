@@ -12,7 +12,6 @@ import {
   eraseVersion,
   ReasonStory,
 } from "../../patterns/confirm-dialog/confirm-dialog.examples";
-import { Avatar, AvatarFallback } from "../../primitives/avatar";
 import { Link } from "../../primitives/link";
 import { usePhonePreference } from "../../primitives/popover/use-opens-as-sheet";
 import { Notice } from "../../primitives/notice";
@@ -21,14 +20,7 @@ import { CopyButton } from "../../primitives/copy-button";
 import { ManualCopy } from "../shared/manual-copy";
 import { MemberRoster } from "../people/member-row";
 import { coreRoles } from "../people/role-picker";
-import { AgentMark } from "../shared/agent-mark";
-import {
-  ChangeSummary,
-  LossRows,
-  TakeoverRows,
-  type LossRowItem,
-} from "../shared/change-summary";
-import { personInitials } from "../shared/person-initials";
+import { ImpactFace, ImpactSummary } from "../shared/change-summary";
 import { rightToLeft } from "../story-data/right-to-left";
 import { person, world } from "../story-data/world";
 import { StatusLabel } from "../shared/status-label";
@@ -225,22 +217,6 @@ const sampleRoster = [world.worstCase.long, ...world.people].map(
   },
 );
 
-function Face({ name, large }: { name: string; large?: boolean }) {
-  return (
-    <Avatar aria-hidden="true" size={large ? "lg" : "md"}>
-      <AvatarFallback>{personInitials(name)}</AvatarFallback>
-    </Avatar>
-  );
-}
-
-const counted = (id: string, count: number, text: string): LossRowItem => ({
-  id,
-  count,
-  text,
-  sentence: `${count.toLocaleString("en")} ${text}`,
-  tone: "loss",
-});
-
 function Removal({
   presentation = "auto",
   example = "normal",
@@ -269,103 +245,33 @@ function Removal({
     : long
       ? [jordan, miles]
       : [jordan];
-  const goalCounts = example === "long" ? [9, 3] : [];
-  const people = namedTakeovers.map(({ id, name }, index) => ({
-    id,
-    face: <Face name={rtl ? rtlRecipient : name} />,
-    text: rtl
-      ? `${rtlRecipient} يتولى هدفين`
-      : `${firstName(name)} takes over ${String(goalCounts[index] ?? 2)} goals`,
-  }));
-  const extraPeople = large ? people.length - 3 : 2;
-  const extraTakeovers = large
-    ? "more people take over 2 goals each"
-    : "more take over 1 goal each";
   const tasksCanceled = large ? 1284 : long ? 128 : 2;
-  const closed = [
-    counted(
-      "spaces",
-      zero ? 0 : long ? 14 : 3,
-      rtl ? "مساحات أُغلقت" : `spaces closed to ${first}`,
-    ),
-    counted(
-      "tasks",
-      zero ? 0 : tasksCanceled,
-      rtl
-        ? "مهمات أُلغيت"
-        : example === "long"
-          ? "tasks canceled, 12 agents stop"
-          : `tasks canceled, ${quill.name} stops`,
-    ),
-    counted(
-      "requests",
-      zero || example === "long" ? 0 : 1,
-      rtl ? "طلب سُحب" : "request withdrawn",
-    ),
-  ];
-  if (long) {
-    closed.push({
-      id: "private",
-      count: 1,
-      text: `private space opens to ${firstName(jordan.name)}`,
-      sentence: `1 private space opens to ${firstName(jordan.name)}`,
-      tone: "warning",
-    });
-  }
-  const expanded = (
-    <ChangeSummary
-      groups={[
+  const taskRows = world.tasks
+    .slice(0, 4)
+    .map((task) => ({ id: task.id, label: task.title }));
+  const figures = zero
+    ? []
+    : [
         {
-          id: subject.id,
-          heading: `${first} leaves`,
-          face: narrow ? <Face name={name} /> : undefined,
-          items: [
-            counted("spaces", long ? 14 : 3, "spaces closed"),
-            counted("tools", 1, "terminal signed out"),
-            counted("connections", 1, "token and 1 webhook end"),
-          ],
+          id: "tasks",
+          count: tasksCanceled,
+          label: rtl ? "مهمات أُلغيت" : "Tasks canceled",
+          rows: taskRows,
         },
         {
-          id: quill.id,
-          heading: `${quill.name} stops`,
-          face: (
-            <AgentMark
-              badge="corner"
-              harness={quill.harness}
-              hideName
-              name={quill.name}
-              size="md"
-            />
-          ),
-          items: [
-            counted("tasks", tasksCanceled, "tasks canceled"),
-            counted("requests", 1, "request withdrawn"),
-            { id: "goal", text: "1 goal needs a new agent" },
-          ],
+          id: "agents",
+          count: long ? 12 : 1,
+          label: rtl ? "وكيل توقف" : long ? "Agents stop" : "Agent stops",
+          rows: [{ id: quill.id, label: quill.name }],
         },
-        {
-          id: jordan.id,
-          heading: `${firstName(jordan.name)} takes over`,
-          face: <Face name={jordan.name} />,
-          items: [
-            ...takeoverGoals.map(({ id, name }) => ({ id, text: name })),
-            { id: "requests", text: "1 open request" },
-          ],
-        },
-        {
-          id: "retained-work",
-          heading: `${first}’s work stays`,
-          muted: true,
-          items: [
-            {
-              id: "work",
-              text: "Everyone still sees it, as a former member’s.",
-            },
-          ],
-        },
-      ]}
-    />
-  );
+      ];
+  const takeovers = zero
+    ? []
+    : namedTakeovers.map((person) => ({
+        ...person,
+        name: rtl ? rtlRecipient : person.name,
+        rows: takeoverGoals.map(({ id, name }) => ({ id, label: name })),
+      }));
 
   return (
     <>
@@ -393,26 +299,9 @@ function Removal({
           )
         }
         tone="danger"
-        face={<Face name={name} large />}
-        lossRows={<LossRows items={closed} />}
-        takeovers={
-          !zero && (
-            <TakeoverRows
-              people={people}
-              overflow={
-                long
-                  ? {
-                      id: "more",
-                      count: extraPeople,
-                      text: extraTakeovers,
-                      sentence: `${String(extraPeople)} ${extraTakeovers}`,
-                    }
-                  : undefined
-              }
-            />
-          )
-        }
-        changes={zero ? undefined : expanded}
+        face={<ImpactFace name={name} photo={long ? undefined : priya.photo} />}
+        layout="impact"
+        width="reading"
         confirmLabel={rtl ? `إزالة ${first}` : `Remove ${first}`}
         cancelLabel={rtl ? "إلغاء" : "Cancel"}
         confirmLoading={example === "working"}
@@ -436,7 +325,10 @@ function Removal({
           setRefusal(true);
           return Promise.reject(new Error("A new owner is required."));
         }}
-      />
+      >
+        <ImpactSummary figures={figures} takeovers={takeovers} />
+        <p>Past work stays. Sign-ins and tokens end.</p>
+      </ConfirmDialog>
     </>
   );
 }
@@ -463,45 +355,25 @@ export const RemovalOpen: Story = {
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(
       "alertdialog",
     );
-    const fold = within(dialog).getByRole("button", {
-      name: "See what changes",
+    const figure = within(dialog).getByRole("button", {
+      name: /2 Tasks canceled/u,
     });
-    await userEvent.click(fold);
-    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(figure);
+    await expect(figure).toHaveAttribute("aria-expanded", "true");
     await expect(
-      within(dialog).getByRole("heading", { name: "Priya leaves" }),
+      within(dialog).getByText(sample(world.tasks[0]).title),
     ).toBeVisible();
   },
 };
 
 export const RemovalOpenOnPhone: Story = {
   ...RemovalOnPhone,
-  play: async ({ canvasElement, userEvent }) => {
-    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
-      "alertdialog",
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "See what changes" }),
-    );
-    await expect(
-      within(dialog).getByRole("button", { name: "Back" }),
-    ).toBeVisible();
-  },
+  play: RemovalOpen.play,
 };
 
 export const RemovalLongName: Story = {
   ...removal,
   render: () => <Removal example="long" />,
-  play: async ({ canvasElement }) => {
-    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
-      "alertdialog",
-    );
-    await waitFor(async () => {
-      await expect(
-        within(dialog).getByText("more take over 1 goal each", { exact: true }),
-      ).toBeVisible();
-    });
-  },
 };
 export const RemovalLongNameOnPhone: Story = {
   ...RemovalLongName,

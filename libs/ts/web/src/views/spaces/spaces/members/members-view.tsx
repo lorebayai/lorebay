@@ -15,6 +15,7 @@ import {
   SpaceMemberRowGroup,
 } from "@lorebay/ui/space-member-row";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { useWebSettings } from "../../../../shell/web-settings";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -605,6 +606,7 @@ function Roster({
   const origin = useRef<HTMLElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLElement>(null);
+  const ownerChoice = useRef(false);
   const [displaySheetOpen, setDisplaySheetOpen] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const restoreFormerFocusRef = useRef(false);
@@ -1577,6 +1579,7 @@ function Roster({
   return (
     <section
       ref={section}
+      tabIndex={-1}
       data-section-search=""
       className={css.page}
       data-space-phone={phone || undefined}
@@ -1991,8 +1994,13 @@ function Roster({
           />
         )}
         <ConfirmDialogPresence
-          presentation={({ data }) =>
-            questionPhone && !data.refusal ? "sheet" : "dialog"
+          presentation={({ data, dialog }) =>
+            questionPhone &&
+            (!data.refusal ||
+              (dialog.kind === "leave" &&
+                data.refusalCode === "space.last_owner"))
+              ? "sheet"
+              : "dialog"
           }
           selection={
             (!personal || changingAgent) &&
@@ -2021,32 +2029,75 @@ function Roster({
               : undefined
           }
         >
-          {({ dialog, person, data, confirm }, presence) => (
-            <RemoveSomeoneView
-              key={`${dialog.kind}:${dialog.id}`}
-              phone={phone}
-              space={space}
-              change={dialog}
-              person={person}
-              readerId={readerId}
-              data={data}
-              presence={presence}
-              confirmPending={confirmPending}
-              confirmError={confirmError}
-              previewPending={previewPending}
-              previewError={previewError}
-              previewReset={previewReset}
-              onClose={() => {
-                onDialog();
-              }}
-              onConfirm={(recipients) => {
-                confirm(dialog, recipients);
-              }}
-              onRefreshPreview={onRefreshPreview}
-              onRetryPreview={onRetryPreview}
-              onRestorePreview={onRestorePreview}
-            />
-          )}
+          {({ dialog, person, data, confirm }, presence) =>
+            dialog.kind === "leave" &&
+            data.refusalCode === "space.last_owner" ? (
+              <ConfirmDialog
+                {...presence}
+                role="dialog"
+                layout="impact"
+                presentation={questionPhone ? "sheet" : "dialog"}
+                title={t("web.spaceManage.leave.ownerFirst", {
+                  space: `\u2068${space}\u2069`,
+                })}
+                description={t("web.spaceManage.leave.ownerFirstDetail")}
+                cancelLabel={t("web.spaceManage.leave.close")}
+                confirmLabel={t("web.spaceManage.leave.chooseOwner")}
+                onConfirm={() => {
+                  ownerChoice.current = true;
+                  onAddress({
+                    ...address,
+                    show: "people",
+                    record: undefined,
+                    page: 0,
+                    query: "",
+                    filters: {},
+                  });
+                  onDialog();
+                }}
+                onOpenChange={(open) => {
+                  if (!open) onDialog();
+                }}
+                finalFocus={() => {
+                  if (!ownerChoice.current) return null;
+                  ownerChoice.current = false;
+                  return (
+                    Array.from(
+                      section.current?.querySelectorAll<HTMLElement>(
+                        "[data-member]",
+                      ) ?? [],
+                    ).find((row) => row.dataset.member !== readerId) ??
+                    section.current
+                  );
+                }}
+              />
+            ) : (
+              <RemoveSomeoneView
+                key={`${dialog.kind}:${dialog.id}`}
+                phone={phone}
+                space={space}
+                change={dialog}
+                person={person}
+                readerId={readerId}
+                data={data}
+                presence={presence}
+                confirmPending={confirmPending}
+                confirmError={confirmError}
+                previewPending={previewPending}
+                previewError={previewError}
+                previewReset={previewReset}
+                onClose={() => {
+                  onDialog();
+                }}
+                onConfirm={(recipients) => {
+                  confirm(dialog, recipients);
+                }}
+                onRefreshPreview={onRefreshPreview}
+                onRetryPreview={onRetryPreview}
+                onRestorePreview={onRestorePreview}
+              />
+            )
+          }
         </ConfirmDialogPresence>
       </div>
     </section>

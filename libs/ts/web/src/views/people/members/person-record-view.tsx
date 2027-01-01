@@ -1355,7 +1355,9 @@ function Record({
           viewerId={viewerId}
           viewer={viewer}
           name={person.name}
-          organization={person.organization}
+          photo={member.photo}
+          namespaceSlug={namespace.slug}
+          webBase={navigation.webBase}
           impact={
             isReleased("webhooks", navigation.released)
               ? removalReview.impact

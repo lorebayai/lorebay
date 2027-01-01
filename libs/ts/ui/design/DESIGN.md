@@ -1927,25 +1927,27 @@ here.
   no keyboard footer.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
-  to read details. The question is 32px serif on a computer and 27px on a phone, with one 48px face when it
-  concerns a person or agent. A face and a long name leave room for the name to
-  wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
-  and one hairline between them. Red means something stops or is lost, ink
-  means it moves or stays. Use semibold `accent` text where someone can newly
-  read something, with the number in ink. A row reads as a full sentence.
-  Omit zero rows. Each takeover
-  gets a 32px face and a 58px minimum row beside one sentence, up to three
-  rows and a final count for the rest.
-  “See what changes” precedes its contents in reading order. Details group
-  short lines under who or what they affect, with dividers and two columns
-  on desktop. On a phone the 20px-corner bottom sheet keeps losses and
-  takeovers in sight. Its fold opens a second sheet, “What changes”, with
-  Back. The confirmation field, refusal notice and actions stay in sight
-  above the scroll edge. Focus starts on Cancel or the field. Back and Escape
-  from the details return focus to the fold. While working, Cancel, Back,
-  Escape, outside click and swipe leave the question open. Outside press
-  leaves a draft open. Leaving an organization uses a sheet header with
-  Close.
+  when it shows impacts. The question is 32px serif on a computer and 27px
+  on a phone, with one 48px face when it concerns a person or agent. Show
+  up to three figures at 60px on a computer and 48px on a phone, with 16px
+  and 15px labels respectively. Use danger ink for losses and muted ink for
+  work that needs someone or stays. Omit zero figures. A number with names
+  opens a list below it and gets a 3px underline. Show the first three names
+  with a control to reveal the rest. Rows are at least 36px high and include
+  the full name in the accessible label, with ellipsis when it does not fit.
+  Who takes over shows up to three 52px faces with a name beside a lone face
+  and below each face in a group. The selected face has a ring and its list
+  opens underneath. Use one edge-to-edge `warning-subtle` band for new
+  private access, with a lock beside the heading and a person and space per
+  row. The gray line says what stays and which access ends.
+  On a phone the 20px-corner sheet opens lists in place. The confirmation
+  field, refusal notice and answers stay in sight above the scroll edge at
+  normal text sizes. At large text sizes or narrow widths, figures and faces
+  stack as needed and the sheet allows the answers to scroll into view. Focus
+  starts on Cancel or the field. While working, Cancel, Escape, outside
+  click and swipe leave the question open. A waiting box shows what comes
+  first and has no destructive action. Leaving an organization uses a sheet
+  header with Close.
 - **Question sheet.** Without a file, start the sheet at the same height
   each time, center it in the free space and size it to its content. It is
   up to 820px wide with 40px block padding and 48px inline padding. The
@@ -3614,17 +3616,20 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  confirm-dialog-impact: {padding: 24px}
+  confirm-dialog-impact-sheet: {padding: 20px}
+  impact-summary-figure: {typography: "600 3.75rem/1 var(--font-fraunces)"}
+  impact-summary-phone-figure: {typography: "600 3rem/1 var(--font-fraunces)"}
+  impact-summary-label: {size: 1rem}
+  impact-summary-phone-label: {size: 0.9375rem}
+  impact-summary-face: {size: 52px}
+  impact-summary-line: {height: 3px}
+  impact-summary-row: {height: 36px, size: 1rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
   confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
-  confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
-  confirm-dialog-loss-text: {typography: "400 1.0625rem/1.35 var(--font-instrument-sans)"}
-  confirm-dialog-loss-before: {padding: 11px}
-  confirm-dialog-loss-after: {padding: "{spacing.sm}"}
-  confirm-dialog-takeover: {height: 58px}
   confirm-dialog-scale: {size: 0.97}
   change-summary: {width: 42%}
-  change-summary-group-heading: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   change-summary-picker: {width: 14rem}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
   confirm-dialog-summary-sheet: {size: 1rem}

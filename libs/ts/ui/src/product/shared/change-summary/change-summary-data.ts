@@ -11,6 +11,7 @@ export type ChangeSummaryItem = {
   id: string;
   kind: "space" | "private_spaces" | "goal" | "requests";
   label: string;
+  href?: string;
   spaceId?: string;
   spaceName?: string;
   isPrivate?: boolean;

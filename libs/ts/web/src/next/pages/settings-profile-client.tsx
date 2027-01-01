@@ -52,6 +52,7 @@ import {
   isDeleteAccountResume,
   type DeleteAccountResume,
 } from "./account-deletion";
+import { useDeletionPreview } from "./use-deletion-preview";
 import {
   recordOfferedTimeZoneAction,
   updateProfileAction,
@@ -198,6 +199,7 @@ export function SettingsProfileClient({
   initialDeletion,
   initialDeletionRefusal,
   initialDeletionRefusalOrgs,
+  deletionReadFailed,
 }: {
   viewerId: string;
   webBase: string;
@@ -213,6 +215,7 @@ export function SettingsProfileClient({
   initialDeletion?: DeleteAccount;
   initialDeletionRefusal?: string;
   initialDeletionRefusalOrgs?: readonly DeletionRefusalOrg[];
+  deletionReadFailed?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -273,11 +276,22 @@ export function SettingsProfileClient({
   const openDeletion = useCallback(() => {
     setPanel("delete");
   }, []);
+  const deletionPreview = useDeletionPreview(
+    viewerId,
+    {
+      deletion: initialDeletion,
+      deletionRefusal: initialDeletionRefusal,
+      deletionRefusalOrgs: initialDeletionRefusalOrgs,
+      deletionReadFailed,
+    },
+    panel === "delete",
+    refresh,
+  );
   const { deleteError, deleting, clearHeldDeletion, setDeleteError, onDelete } =
     useAccountDeletion({
       viewerId,
       returnPath,
-      initialDeletion,
+      initialDeletion: deletionPreview.deletion,
       webBase: initialWebBase,
       submittingRef,
       onOpen: openDeletion,
@@ -384,7 +398,7 @@ export function SettingsProfileClient({
               username: result.value.username,
               email: result.value.email ?? "",
               zone: result.value.time_zone,
-              photo: undefined,
+              photo: result.value.photo ?? undefined,
             });
             const nextEmailChange = toEmailChange(
               result.value.email_change,
@@ -570,10 +584,12 @@ export function SettingsProfileClient({
             }}
             exportHref={exportHref}
             downloadRefusal={downloadRefusal}
-            deletion={initialDeletion}
-            deletionRefusal={initialDeletionRefusal}
-            deletionRefusalOrgs={initialDeletionRefusalOrgs}
-            deleteError={deleteError}
+            {...deletionPreview}
+            deleteError={
+              deletionReadFailed && deletionPreview.deletionRefusalOrgs?.length
+                ? t("web.account.profile.delete.refreshFailed")
+                : deleteError
+            }
             deleting={deleting}
             onDelete={guardChange((deletion: DeleteAccount, typed: string) => {
               onDelete(deletion, typed);

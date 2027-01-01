@@ -6,18 +6,17 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
 import {
-  ChangeSummary,
+  ImpactFace,
+  ImpactSummary,
   groupChangeRecipients,
   type ChangeSummaryItem,
   type ChangeSummaryPerson,
 } from "@lorebay/ui/change-summary";
 import { useFormats } from "@lorebay/ui/format";
+import { personFirstName } from "@lorebay/ui/person-initials";
 import {
-  changeAccessLine,
-  changeSummaryFacts,
-  changeStops,
-  closedChangeStops,
-  visiblePrivateAccess,
+  buildImpactSummaryModel,
+  departureHref,
 } from "../../../shell/change-summary-facts";
 import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
@@ -29,6 +28,8 @@ function* recipientItems(
   t: Translate,
   impact: RemovalImpact,
   viewerId: string,
+  namespace: string | undefined,
+  webBase: string,
 ): Iterable<[ChangeSummaryPerson, ChangeSummaryItem]> {
   for (const space of impact.spaceOwners ?? []) {
     for (const owner of space.owners) {
@@ -43,6 +44,7 @@ function* recipientItems(
           kind: "space",
           spaceId: space.id,
           label: peopleText(t, space.name),
+          href: departureHref(webBase, namespace, space.spaceSlug),
           isPrivate: space.private,
           gainsAccess:
             space.private && space.gainingOwnerIds?.includes(owner.id),
@@ -63,6 +65,10 @@ function* recipientItems(
         kind: "goal",
         spaceId: goal.spaceId,
         label: peopleText(t, goal.name),
+        href: departureHref(webBase, namespace, goal.spaceSlug, {
+          kind: "goal",
+          key: goal.key,
+        }),
         spaceName: goal.spaceName && peopleText(t, goal.spaceName),
       },
     ];
@@ -84,6 +90,7 @@ function* recipientItems(
           count: request.count ?? 1,
         }),
         spaceName: peopleText(t, request.name),
+        href: departureHref(webBase, namespace, request.spaceSlug),
       },
     ];
   }
@@ -94,7 +101,9 @@ export function MemberEffects({
   viewerId,
   viewer,
   name,
-  organization,
+  photo,
+  namespaceSlug,
+  webBase = "",
   impact,
   outcome,
   previewChanged,
@@ -106,37 +115,35 @@ export function MemberEffects({
   viewerId: string;
   viewer?: Pick<ChangeSummaryPerson, "name" | "photo">;
   name: string;
-  organization: string;
+  photo?: string | null;
+  organization?: string;
+  namespaceSlug?: string;
+  webBase?: string;
   impact: RemovalImpact;
   outcome?: WriteOutcome;
   previewChanged?: boolean;
   onClose: () => void;
-  /** Resolves with whether the person was removed; the dialog stays open until then. */
   onConfirm: () => Promise<boolean>;
   finalFocus: () => HTMLElement | null;
 }) {
   const t = useTranslations();
-  const names = {
-    name: isolate(t, name),
-    organization: isolate(t, organization),
-  };
   const format = useFormats();
-  const entries = [...recipientItems(t, impact, viewerId)];
+  const firstName = isolate(t, personFirstName(name));
+  const usersFile = impact.refusalCode === "person.users_file";
+  const waiting = usersFile || Boolean(impact.refusal);
+  const entries = [
+    ...recipientItems(t, impact, viewerId, namespaceSlug, webBase),
+  ];
   const privateYours = impact.privateSpaceOwners?.yours ?? 0;
-  if (privateYours > 0) {
+  if (viewer && privateYours > 0) {
     entries.push([
-      entries.find(([person]) => person.id === viewerId)?.[0] ?? {
-        id: viewerId,
-        name: "",
-        isYou: true,
-      },
+      { ...viewer, id: viewerId, isYou: true },
       {
         id: "private-spaces",
         kind: "private_spaces",
         label: t("web.people.memberEffects.privateSpaceCount", {
           count: privateYours,
         }),
-        isPrivate: true,
         gainsAccess: true,
       },
     ]);
@@ -146,197 +153,111 @@ export function MemberEffects({
       ? { ...recipient, person: { ...recipient.person, ...viewer } }
       : recipient,
   );
-  const otherOwner = [
-    [
-      Math.max(0, (impact.privateSpaceOwners?.spaces ?? 0) - privateYours),
-      "web.people.memberEffects.privateSpaces",
-    ],
-    [impact.privateGoals?.goals ?? 0, "web.people.memberEffects.privateGoals"],
-    [
-      impact.privateRequests?.requests ?? 0,
-      "web.people.memberEffects.privateRequests",
-    ],
-  ] as const;
-  const privateHandoffs = otherOwner
-    .flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : []))
-    .join(" ");
   const agents = (impact.agents ?? []).map(
-    ({ agent, tasks, taskRequests, plannedTasks, pursuits }) => ({
+    ({ agent, tasks, taskRequests, plannedTasks, pursuits, ...work }) => ({
       ...agent,
+      ...work,
       name: peopleText(t, agent.name),
+      namespace: namespaceSlug,
       tasksCanceled: tasks,
       requestsWithdrawn: taskRequests,
       plannedTasksReturned: plannedTasks,
       goalsReleased: pursuits,
     }),
   );
-  const otherWork = {
-    tasksCanceled: impact.privateTasks?.tasks,
-    plannedTasksReturned: impact.privateTasks?.plannedTasks,
-    goalsReleased: impact.privateTasks?.pursuits,
-    requestsWithdrawn:
-      (impact.privateTasks?.taskRequests ?? 0) +
-      (impact.withdrawnRequests ?? []).reduce(
-        (sum, item) => sum + item.count,
-        0,
-      ),
-  };
-  const unassigned =
-    (impact.privateRequests?.unassigned ?? 0) +
-    (impact.requests ?? []).reduce(
-      (sum, item) => sum + (item.recipient === null ? (item.count ?? 1) : 0),
-      0,
-    );
-  const accessLine = changeAccessLine(t, format, impact);
-  const effects = changeStops(t, agents, otherWork, unassigned, accessLine);
-  const closedStops = closedChangeStops(t, format, effects);
-  const hasChanges = Boolean(
-    recipients.length ||
-    privateHandoffs ||
-    agents.length ||
-    effects.counts.length ||
-    accessLine,
+  const unassigned = (impact.requests ?? []).filter(
+    ({ recipient }) => recipient === null,
   );
-  const newlyReadable = visiblePrivateAccess(recipients);
-  const privateWarning = newlyReadable
-    ? {
-        label: newlyReadable.space.label,
-        value: newlyReadable.person.isYou
-          ? t("web.changeSummary.youCanRead")
-          : t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
-      }
-    : privateYours
-      ? {
-          label: t("web.people.memberEffects.privateSpaceCount", {
-            count: privateYours,
-          }),
-          value: t("web.changeSummary.youCanRead"),
-        }
-      : undefined;
-  const phoneEffects = [
-    closedStops.phone || accessLine,
-    newlyReadable &&
-      t(
-        newlyReadable.person.isYou
-          ? "web.changeSummary.youCanReadSpace"
-          : "web.changeSummary.canReadSpace",
-        {
-          name: isolate(t, newlyReadable.person.name),
-          space: isolate(t, newlyReadable.space.label),
-        },
-      ),
-    privateYours > 0 &&
-      t("web.people.memberEffects.privateYours", { count: privateYours }),
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const transfers = format.list(
-    (
-      [
-        [
-          (impact.spaceOwners?.length ?? 0) +
-            (impact.privateSpaceOwners?.spaces ?? 0),
-          "web.people.memberEffects.spaces",
-        ],
-        [
-          (impact.goals?.length ?? 0) + (impact.privateGoals?.goals ?? 0),
-          "web.people.memberEffects.goals",
-        ],
-        [
-          (impact.privateRequests?.requests ?? 0) +
-            (impact.requests ?? []).reduce(
-              (sum, item) =>
-                sum + (item.recipient === null ? 0 : (item.count ?? 1)),
-              0,
-            ),
-          "web.people.memberEffects.requests",
-        ],
-      ] as const
-    ).flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : [])),
-    "comma",
-  );
-  const description = impact.access
-    ? peopleText(t, impact.access)
-    : t("web.people.memberEffects.losesAccess", names);
-  const showFooterNotice = Boolean(
+  const model = buildImpactSummaryModel(t, format, {
+    webBase,
+    agents,
+    recipients,
+    privateWork: {
+      tasksCanceled: impact.privateTasks?.tasks,
+      plannedTasksReturned: impact.privateTasks?.plannedTasks,
+      goalsReleased: impact.privateTasks?.pursuits,
+      requestsWithdrawn: impact.privateTasks?.taskRequests,
+    },
+    withdrawals: impact.withdrawnRequests?.map((row) => ({
+      ...row,
+      namespace: namespaceSlug,
+    })),
+    unassigned:
+      (impact.privateRequests?.unassigned ?? 0) +
+      unassigned.reduce((sum, row) => sum + (row.count ?? 1), 0),
+    unassignedRows: unassigned.map((row) => ({
+      id: row.id,
+      label: row.name,
+      href: departureHref(webBase, namespaceSlug, row.spaceSlug),
+    })),
+  });
+  const pending = outcome?.kind === "pending";
+  const hostLines = impact.hostLines ?? [];
+  const showNotice =
     previewChanged ||
-    (outcome && (outcome.kind !== "pending" || outcome.message)),
-  );
-  const hostLines =
-    impact.hostLines && impact.hostLines.length > 0 ? (
-      <p className={styles.effectLines}>
-        {peopleText(t, impact.hostLines.join("\n"))}
-      </p>
-    ) : undefined;
-
+    hostLines.length > 0 ||
+    (!waiting && outcome && (!pending || outcome.message));
   return (
     <ConfirmDialog
       open
+      layout="impact"
+      width={waiting ? "question" : "reading"}
       presentation={phone ? "sheet" : "dialog"}
       tone="danger"
-      title={t("web.people.memberEffects.removeFrom", names)}
+      face={<ImpactFace name={name} photo={photo} />}
+      title={
+        usersFile
+          ? t("web.people.memberEffects.usersFileTitle", { name: firstName })
+          : t("web.people.memberEffects.removeFrom", { name: isolate(t, name) })
+      }
       description={
-        impact.refusal && !hasChanges && !impact.access
-          ? undefined
-          : phone && phoneEffects
-            ? t("web.changeSummary.phoneSummary", {
-                timing: description,
-                effects: phoneEffects,
-              })
-            : description
-      }
-      facts={
-        phone || !hasChanges
-          ? undefined
-          : changeSummaryFacts(
-              privateWarning,
-              { label: transfers, value: t("web.people.memberEffects.owners") },
-              closedStops.fact.label
-                ? closedStops.fact
-                : { label: accessLine ?? "", value: "" },
-            )
-      }
-      consequences={hostLines}
-      changes={
-        hasChanges ? (
-          <ChangeSummary
-            passesOn={{ recipients, otherOwner: privateHandoffs }}
-            stops={effects}
-            stays={t("web.people.memberEffects.stays")}
-          />
-        ) : undefined
+        usersFile
+          ? t("web.people.memberEffects.usersFileDetail", { name: firstName })
+          : impact.refusal
       }
       notice={
-        showFooterNotice ? (
+        showNotice ? (
           <div className={styles.removalAnswer}>
+            {hostLines.map((line, index) => (
+              <p key={index}>{peopleText(t, line)}</p>
+            ))}
             {previewChanged && (
               <Notice tone="warning">
-                {t("web.people.roleChange.previewChanged")}
+                {t("web.people.memberEffects.changed")}
               </Notice>
             )}
-            <OutcomeLine outcome={outcome} />
+            {!waiting && <OutcomeLine outcome={outcome} />}
           </div>
         ) : undefined
       }
-      cancelLabel={t("web.people.memberEffects.keepName")}
-      confirmLabel={t("web.people.memberEffects.removeName")}
-      confirmDisabled={outcome?.kind === "unknown" || Boolean(impact.refusal)}
-      confirmLoading={outcome?.kind === "pending"}
+      cancelLabel={t(
+        waiting
+          ? "web.people.memberEffects.close"
+          : "web.people.memberEffects.keepName",
+      )}
+      confirmLabel={
+        waiting
+          ? undefined
+          : t("web.people.memberEffects.removeFirstName", { name: firstName })
+      }
+      confirmDisabled={outcome?.kind === "unknown"}
+      confirmLoading={pending}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
-        if (!open && details.reason !== "action") {
-          if (outcome?.kind === "pending") {
-            details.cancel();
-            return;
-          }
-          onClose();
-        }
+        if (!open && details.reason !== "action") onClose();
       }}
       onConfirm={async () => {
-        // A rejected action keeps the dialog open.
         if (!(await onConfirm())) throw new Error("The person wasn't removed.");
       }}
-    />
+    >
+      {!waiting && (
+        <>
+          <ImpactSummary {...model} />
+          <p className={styles.impactStays}>
+            {t("web.people.memberEffects.stays")}
+          </p>
+        </>
+      )}
+    </ConfirmDialog>
   );
 }

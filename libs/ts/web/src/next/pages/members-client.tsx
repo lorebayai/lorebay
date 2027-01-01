@@ -950,6 +950,22 @@ export function MembersClient({
     if (!previewResult.ok || previewResult.value.kind !== "preview") {
       dropResume(entry.key);
       stripResumeParam();
+      if (!previewResult.ok && previewResult.code === "person.users_file") {
+        setResumed({
+          id: `users-file:${entry.key}`,
+          personId: target.personId,
+          operation: {
+            kind: "removal",
+            intent,
+            impact: {
+              refusalCode: previewResult.code,
+              refusal: previewResult.detail,
+            },
+            confirm: async () => ({ refusal: "" }),
+          },
+        });
+        return;
+      }
       setResumed({
         id: `preview-refused:${entry.key}`,
         personId: target.personId,
@@ -1068,6 +1084,19 @@ export function MembersClient({
               kind: "refused",
               ...resumeRefusalText(removalRefusal(result, true)),
             },
+          },
+        });
+        return;
+      }
+      if (result.code === "person.users_file") {
+        setResumed({
+          id: `users-file:${entry.key}`,
+          personId: target.personId,
+          operation: {
+            kind: "removal",
+            intent,
+            impact: { refusalCode: result.code, refusal: result.detail },
+            confirm,
           },
         });
         return;
@@ -1240,6 +1269,7 @@ export function MembersClient({
         };
       }
       return {
+        refusalCode: result.code,
         refusal: result.messageKey
           ? t(result.messageKey, { brand: t("brand") })
           : (result.detail ??
@@ -1282,6 +1312,14 @@ export function MembersClient({
     }
     if (!previewResult || !previewResult.ok) {
       if (previewResult?.code === "not_found.generic") return noLongerInOrg();
+      if (previewResult?.code === "person.users_file") {
+        return {
+          impact: {
+            refusalCode: previewResult.code,
+            refusal: previewResult.detail,
+          },
+        };
+      }
       if (!previewResult || previewResult.code === "unavailable") {
         return {
           refusal: "",
@@ -1343,6 +1381,11 @@ export function MembersClient({
       });
       if (result && !result.ok) {
         restore?.();
+        if (result.code === "person.users_file") {
+          return {
+            impact: { refusalCode: result.code, refusal: result.detail },
+          };
+        }
         if (result.code === "session.fresh_sign_in_required" && result.held) {
           clearRemovalResumes(accountId, namespace.id);
           let saved = false;

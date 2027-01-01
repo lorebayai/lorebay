@@ -1,9 +1,5 @@
-.refusal {
-  display: grid;
-  gap: var(--space-xs);
-}
-
-.organizations {
+.organizations,
+.deletionNotice {
   display: grid;
   gap: var(--space-xs);
   margin: 0;
@@ -12,29 +8,23 @@
 }
 
 .organization {
-  display: grid;
-  gap: var(--space-3xs);
-  justify-items: start;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+  border-block-start: 1px solid var(--color-outline-subtle);
 }
 
-.instruction {
+.organization p,
+.deletionNotice p,
+.stays {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
 
-@media (pointer: coarse) {
-  .organizations {
-    gap: var(--space-2xs);
-  }
-
-  .organization {
-    min-block-size: var(--space-target-touch);
-    align-content: center;
-  }
-
-  .organization:has(> .instruction) {
-    --link-touch-hit-area-origin: 0%;
-    align-content: start;
-  }
+.stays {
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--color-outline-subtle);
 }
