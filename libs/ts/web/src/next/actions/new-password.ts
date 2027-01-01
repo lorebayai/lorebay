@@ -1,7 +1,7 @@
 "use server";
 
 import { host } from "@host";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect, RedirectType, unstable_rethrow } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { z } from "zod";
@@ -22,6 +22,7 @@ import {
   forgetRecovery,
   heldRecovery,
   holdRecovery,
+  rememberRecoveryAccount,
 } from "../../server/held-recovery";
 import {
   passwordRefusalAddress,
@@ -167,6 +168,7 @@ export async function recoveryLinkAction(
     opened = used.opened;
   }
   if (parsedExpected?.success) {
+    rememberRecoveryAccount(await headers(), parsedExpected.data);
     const verdict = await matchesExpectedAccount(opened, parsedExpected.data);
     if (verdict === "unavailable") {
       // Keep the opened session held so the person can retry without burning the link.

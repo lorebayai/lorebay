@@ -57,3 +57,22 @@ export function forgetRecovery(cookies: SessionCookies): CookieChange[] {
     .filter((name) => name === linkCookie || name.startsWith(prefix))
     .map((name) => cookieChange(name, "", 0));
 }
+
+// An action and the page render after it share request headers; a fresh load has its own.
+const actionAccounts = new WeakMap<
+  object,
+  { email: string; accountId?: string }
+>();
+
+/** Records the expected account for the page render that follows a recovery action. */
+export function rememberRecoveryAccount(
+  requestHeaders: object,
+  account: { email: string; accountId?: string },
+) {
+  actionAccounts.set(requestHeaders, account);
+}
+
+/** Reads the expected account handed over by the recovery action in this request. */
+export function readRememberedRecoveryAccount(requestHeaders: object) {
+  return actionAccounts.get(requestHeaders);
+}

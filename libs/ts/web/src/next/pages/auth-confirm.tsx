@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { headers } from "next/headers";
 import { getLocale } from "next-intl/server";
 import type { ReactNode } from "react";
 
@@ -11,7 +12,10 @@ import {
 import { call, WebApiError } from "../../server/caller";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
-import { heldRecovery } from "../../server/held-recovery";
+import {
+  heldRecovery,
+  readRememberedRecoveryAccount,
+} from "../../server/held-recovery";
 import { AccountStoreUnreachable } from "../../server/session";
 import { slotContext } from "../../slots";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
@@ -81,24 +85,26 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const link = { code: code.data, kind: kind.data };
   const recoveryMode = discovery.capabilities.flow_modes.recovery;
   const hasReadRecoveryLink = host.auth.readRecoveryLink !== undefined;
+  const remembered =
+    kind.data === "recovery" && recoveryMode === "hosted"
+      ? readRememberedRecoveryAccount(await headers())
+      : undefined;
   // A consumed link whose first save failed still holds a usable session in cookies.
   const held =
-    kind.data === "recovery" && recoveryMode === "hosted" && hasReadRecoveryLink
+    !remembered &&
+    kind.data === "recovery" &&
+    recoveryMode === "hosted" &&
+    hasReadRecoveryLink
       ? heldRecovery(await readCookies(), code.data)
       : undefined;
   const recoveryState =
-    kind.data === "recovery" && !held
+    !remembered && kind.data === "recovery" && !held
       ? await readRecoveryState(code.data)
       : undefined;
-  if (
-    recoveryMode !== "hosted" &&
-    kind.data === "recovery" &&
-    recoveryState?.kind === "ended"
-  ) {
+  if (recoveryMode !== "hosted" && recoveryState?.kind === "ended") {
     return wrap(
       <EndedAuthLink
         href={forgotPassword}
-        newerEmail={false}
         signInHref={access.viewer ? undefined : signInHref}
       />,
     );
@@ -121,8 +127,13 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
             throw error;
           })
       : undefined;
-  const liveRecovery =
-    recoveryState?.kind === "live"
+  const liveRecovery = remembered
+    ? {
+        kind: "live" as const,
+        email: remembered.email,
+        ...(remembered.accountId && { accountId: remembered.accountId }),
+      }
+    : recoveryState?.kind === "live"
       ? recoveryState
       : heldEmail && heldSession?.kind === "signed_in"
         ? {

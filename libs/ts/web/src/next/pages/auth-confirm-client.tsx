@@ -64,21 +64,13 @@ export function InvalidAuthLink({
 
 export function EndedAuthLink({
   href,
-  newerEmail,
   signInHref,
 }: {
   href?: string;
-  newerEmail?: boolean;
   signInHref?: string;
 }) {
   useStripCode();
-  return (
-    <ExpiredEmailLinkView
-      href={href}
-      newerEmail={newerEmail}
-      signInHref={signInHref}
-    />
-  );
+  return <ExpiredEmailLinkView href={href} signInHref={signInHref} />;
 }
 
 type NewAccount = {
