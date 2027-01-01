@@ -8,15 +8,16 @@ use std::time::Duration as StdDuration;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest, Caller,
-    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, LibraryState, PageOptions,
-    PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
-    RequestNotificationFacts, RequestNotificationRead, RequestWords, SettleHeldDecisionsJob,
-    SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters,
-    answer_request, approve_request, ask_approval, ask_question, cancel_task, change_task,
-    decline_request, delete_task, finish_task, list_agent_waiting_requests, list_person_requests,
-    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event, FileAt, FileDetailBody,
+    FileVersion, LibraryState, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, RequestNotificationFacts, RequestNotificationRead,
+    RequestWords, SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    WaitingRequestFilters, answer_request, approve_request, ask_approval, ask_question,
+    cancel_task, change_task, decline_request, delete_task, finish_task,
+    list_agent_waiting_requests, list_person_requests, list_waiting_requests, plan_task,
+    read_agent_waiting, read_events, read_person_request, read_space_file_detail,
     record_pickup_if_needed, record_request_pickup, remove_agent, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
@@ -2149,6 +2150,29 @@ async fn approve_and_verify_non_party_resolution(
     Ok(())
 }
 
+async fn live_version_one_id(
+    state: &LibraryState,
+    reader: &Caller,
+    file_id: &str,
+) -> anyhow::Result<String> {
+    let at = FileAt {
+        space: SPACE,
+        file: file_id,
+    };
+    let FileDetailBody::Live(detail) = read_space_file_detail(state, reader, at, None).await?
+    else {
+        anyhow::bail!("expected live file detail");
+    };
+    detail
+        .versions
+        .iter()
+        .find_map(|version| match version {
+            FileVersion::Live { id, number: 1, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .context("expected live version 1")
+}
+
 #[tokio::test]
 async fn ask_approval_attaches_accessible_file_version() {
     with_local_blob_stores(async |store| {
@@ -2184,11 +2208,14 @@ async fn ask_approval_attaches_accessible_file_version() {
             other => panic!("expected approval words, got {other:?}"),
         };
         let attached = words.file.as_ref().expect("approval should include file");
+        let live_v1 = live_version_one_id(&fixture.state, &bob, &file.file_id)
+            .await
+            .unwrap();
         assert_eq!(attached.id, file.file_id);
         assert_eq!(attached.version_number, 1);
+        assert_eq!(attached.version_id, live_v1);
         assert_eq!(attached.name, "release-notes.md");
         assert_eq!(attached.file_kind.as_deref(), Some("markdown"));
-        assert!(!attached.version_id.is_empty());
     })
     .await;
 }
@@ -2255,25 +2282,25 @@ async fn assert_listed_approval_omits_file(
     denied: &LibraryState,
     reader: &Caller,
     request_id: &str,
-) {
+) -> anyhow::Result<()> {
     let listed = list_person_requests(
         denied,
         reader,
         SPACE,
         page(),
-        PersonRequestFilters::new(None, None).unwrap(),
+        PersonRequestFilters::new(None, None)?,
     )
-    .await
-    .unwrap();
+    .await?;
     let item = listed
         .items
         .iter()
         .find(|item| item.id == request_id)
-        .expect("reader can still list the request");
-    match item.words.as_ref().unwrap() {
-        RequestWords::Approval(words) => assert!(words.file.is_none()),
-        other => panic!("expected approval words, got {other:?}"),
-    }
+        .context("reader can still list the request")?;
+    let Some(RequestWords::Approval(words)) = item.words.as_ref() else {
+        anyhow::bail!("expected approval words");
+    };
+    anyhow::ensure!(words.file.is_none());
+    Ok(())
 }
 
 #[tokio::test]
@@ -2320,7 +2347,9 @@ async fn ask_approval_hides_file_when_get_file_is_denied() {
             .run_write(async |write| ask_approval(write, &fixture.agent, SPACE, input).await)
             .await
             .unwrap();
-        assert_listed_approval_omits_file(&denied, &bob, &asked.request.details.id).await;
+        assert_listed_approval_omits_file(&denied, &bob, &asked.request.details.id)
+            .await
+            .unwrap();
     })
     .await;
 }
