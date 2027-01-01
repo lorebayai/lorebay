@@ -58,6 +58,7 @@ pub(super) struct ExportTask {
     pub results: Vec<TaskResultVersion>,
     pub people: Vec<ExportPerson>,
     pub open_questions: Vec<String>,
+    pub open_question_ids: Vec<Uuid>,
     pub links: Vec<(String, String)>,
 }
 
@@ -496,6 +497,7 @@ struct OpenExtras {
 struct TaskExtras {
     deliverable_scopes: Vec<(ScopeKind, Uuid)>,
     open_questions: Vec<String>,
+    open_question_ids: Vec<Uuid>,
     links: Vec<(String, String)>,
     person_ids: Vec<Uuid>,
 }
@@ -662,6 +664,7 @@ impl TaskResults {
             checkpoints,
             results,
             open_questions: extras.open_questions,
+            open_question_ids: extras.open_question_ids,
             links: extras.links,
         })
     }
@@ -740,6 +743,7 @@ impl TaskResults {
             .collect();
         let open_reqs = self.open.requests.remove(&task_id).unwrap_or_default();
         let person_ids: Vec<Uuid> = open_reqs.iter().filter_map(|req| req.waits_on).collect();
+        let open_question_ids: Vec<Uuid> = open_reqs.iter().map(|req| req.id).collect();
         let open_questions: Vec<_> = open_reqs
             .into_iter()
             .map(|req| format_open_question(req, people))
@@ -747,6 +751,7 @@ impl TaskResults {
         TaskExtras::builder()
             .deliverable_scopes(deliverable_scopes)
             .open_questions(open_questions)
+            .open_question_ids(open_question_ids)
             .links(links)
             .person_ids(person_ids)
             .build()

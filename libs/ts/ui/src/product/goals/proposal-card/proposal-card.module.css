@@ -17,8 +17,7 @@
   gap: 6px;
 }
 
-.attribution,
-.actions {
+.attribution {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -139,21 +138,8 @@
   text-align: end;
 }
 
-.actions {
-  gap: var(--space-xs);
-}
-
-.actions > span {
-  min-inline-size: 0;
-}
-
-.card[data-phone] .actions > span {
-  flex: 1 1 100%;
-}
-
-.card[data-phone] .actions button {
-  inline-size: 100%;
-  min-block-size: var(--space-target-touch);
+.more {
+  margin-inline-start: auto;
 }
 
 .form {
@@ -372,7 +358,6 @@
 }
 
 @media (pointer: coarse) {
-  .actions > button,
   .banner button,
   .effect button {
     min-block-size: var(--space-target-touch);

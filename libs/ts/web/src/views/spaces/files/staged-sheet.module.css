@@ -199,6 +199,14 @@
   margin-block-start: calc(-1 * var(--space-md));
 }
 
+.disclosure .detailsTrigger {
+  padding-block: var(--space-sm);
+}
+
+.detailContent {
+  padding-block-start: var(--space-sm);
+}
+
 .detailPanel .facts[data-variant="sheet"] > div {
   padding-block: var(--space-2xs);
 }

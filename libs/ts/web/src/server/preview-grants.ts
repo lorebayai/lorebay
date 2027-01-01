@@ -45,10 +45,17 @@ type SinglePreview =
 
 const purposeNotOffered = "previews.purpose_not_offered";
 
-function previewFailure(error: unknown): PreviewUnavailable {
+function previewFailure(
+  error: unknown,
+  strictPolicy: boolean,
+): PreviewUnavailable {
   unstable_rethrow(error);
   if (error instanceof WebApiError) {
-    if (refusesSignIn(error) || error.code === "session.second_step_required")
+    if (
+      refusesSignIn(error) ||
+      error.code === "session.second_step_required" ||
+      (strictPolicy && (error.status === 402 || error.status === 403))
+    )
       throw error;
     if (error.code === "not_found.generic") return { kind: "missing" };
   }
@@ -58,6 +65,7 @@ function previewFailure(error: unknown): PreviewUnavailable {
 async function issueRenditions(
   namespace: string,
   targets: readonly PreviewTarget[],
+  strictPolicy = false,
 ) {
   try {
     const { items } = await call(issuePreviewGrants, {
@@ -71,13 +79,14 @@ async function issueRenditions(
       ? ({ kind: "issued", items } as const)
       : ({ kind: "fault" } as const);
   } catch (error) {
-    return previewFailure(error);
+    return previewFailure(error, strictPolicy);
   }
 }
 
 async function readPreview(
   namespace: string,
   { spaceId, fileId, versionId }: PreviewTarget,
+  strictPolicy = false,
 ): Promise<PreviewRead> {
   try {
     const preview = await call(getFilePreview, {
@@ -88,7 +97,7 @@ async function readPreview(
     });
     return { kind: "read", preview };
   } catch (error) {
-    return previewFailure(error);
+    return previewFailure(error, strictPolicy);
   }
 }
 
@@ -155,15 +164,15 @@ export async function loadSinglePreview({
 }): Promise<SinglePreview> {
   if (!isReleased("previews", await readReleasedSurfaces()))
     return { kind: "unreleased" };
-  if (!needsGrant) return readPreview(namespaceId, target);
+  if (!needsGrant) return readPreview(namespaceId, target, true);
 
-  const result = await issueRenditions(namespaceId, [target]);
+  const result = await issueRenditions(namespaceId, [target], true);
   if (result.kind === "missing") return result;
   const slot = result.kind === "issued" ? result.items[0] : undefined;
   if (slot && "grant" in slot) return { kind: "grant", grant: slot.grant };
   if (slot?.refusal.code === "not_found.generic") return { kind: "missing" };
 
-  const read = await readPreview(namespaceId, target);
+  const read = await readPreview(namespaceId, target, true);
   if (read.kind !== "read") return read;
   return {
     kind:

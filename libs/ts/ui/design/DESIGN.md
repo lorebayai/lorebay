@@ -178,6 +178,8 @@ colors:
   illustration-object-shade: "#bfa77f"
 typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
+  manual-home-title: {fontFamily: Fraunces, fontSize: 54px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
+  manual-home-title-phone: {fontFamily: Fraunces, fontSize: 44px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
@@ -185,6 +187,8 @@ typography:
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-sm: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 600, lineHeight: 1.4}
+  manual-step-link: {fontFamily: Instrument Sans, fontSize: 18px, fontWeight: 400, lineHeight: 1.4}
+  manual-group-link-first: {fontFamily: Instrument Sans, fontSize: 20px, fontWeight: 400, lineHeight: 1.45}
   body-lg: {fontFamily: Instrument Sans, fontSize: 16px, fontWeight: 400, lineHeight: 1.6}
   member-name: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.5}
   body-md: {fontFamily: Instrument Sans, fontSize: 14px, fontWeight: 400, lineHeight: 1.5}
@@ -1280,8 +1284,10 @@ here.
   before it). A single file shows one bar (name, comments, versions, ⋯,
   Download; "Review" filled when waiting on you, at the bottom on a phone).
   The file sits on a full-width `surface-tray`: text as an 800px page with
-  16px text, slides and pictures as large as fit. Versions and Details open
-  in a 400px panel over the page and fill the screen on a phone. Versions
+  16px text, slides and pictures as large as fit. On desktop the description
+  sits below the tray in the centered reading column. On a phone the slide
+  tray reaches the action dock when the tray is the last content. Versions
+  and Details open in a 400px panel and fill the screen on a phone. Versions
   show the date, a face or agent mark, and "Now" on the latest copy. Details
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
@@ -1296,15 +1302,22 @@ here.
   sunken reading well, label and value rows, and actions. A link shows its
   domain, saved copy and agent summary when recorded. Put access reports before
   the copy and give long copies an in-place disclosure. A stored file shows
-  its filename, available storage and secret-check facts, and Download.
-  Keep versions and exact times behind See details. On a phone, the title
+  its filename, kind, available storage and secret-check facts, and Download.
+  Use the extension for an unknown kind. Give a known preview failure reason
+  in the reader's language.
+  While a preview prepares, the sheet shows its status. For audio without
+  a visual rendition, the sheet shows the duration when available.
+  Keep versions and exact times behind a See details row with the same spacing
+  as the storage facts. On a phone, the title
   moves to the bar and repeats in the sheet if truncated. The action dock
   above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
-  viewer, source and storage details open at the side on request (embedded link
-  or preview surfaces that are not the single-file viewer may show source
-  inline). CSV previews keep heading and row numbers in view. Image zoom stays
-  over the frame.
+  viewer, provenance and storage details open at the side on request. The
+  Source control switches a Markdown preview in place. Place Source and the
+  hidden-text control together at the end of the first row, beside the leading
+  heading where it fits. Tables scroll vertically
+  with the file view, and CSV row numbers stay visible during horizontal
+  scrolling. Image zoom stays over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
   radius, `shadow-sheet`), colored head and folder strips. On desktop, the
   browsing, reading, and editing sheet ends 48px below its longest column,
@@ -2826,6 +2839,7 @@ components:
   file-preview-toolbar: {height: 56px}
   file-preview-frame: {height: 620px}
   file-preview-rail: {width: 152px}
+  plain-page-strip-item: {width: 76px}
   file-preview-page: {width: 440px, padding: 46px}
   file-preview-paper: {width: 8.5, height: 11}
   file-preview-page-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}

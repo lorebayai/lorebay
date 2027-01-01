@@ -1,0 +1,74 @@
+{
+  "theme.SearchBar.label": {
+    "message": "Search the manual",
+    "description": "The ARIA label and placeholder for search input"
+  },
+  "theme.navbar.mobileSidebarSecondaryMenu.backButtonLabel": {
+    "message": "All parts",
+    "description": "The label of the back button to return to all manual parts in the mobile drawer"
+  },
+  "manual.home.title": {
+    "message": "What do you want to do?",
+    "description": "Main heading on the manual home page"
+  },
+  "manual.home.topicsHeading": {
+    "message": "I need help with",
+    "description": "Heading above the topic grid on the manual home page"
+  },
+  "manual.home.primary.connectAi": {
+    "message": "Connect your AI",
+    "description": "Primary link on the manual home page to connect an AI agent"
+  },
+  "manual.home.primary.agentCantConnect": {
+    "message": "My agent can’t connect",
+    "description": "Primary link on the manual home page for agent connection troubleshooting"
+  },
+  "manual.home.topic.spaces": {
+    "message": "Spaces",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.goals": {
+    "message": "Goals",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.tasks": {
+    "message": "Tasks",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.knowledge": {
+    "message": "Knowledge",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.files": {
+    "message": "Files",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.server": {
+    "message": "Run your own server",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.home.topic.developers": {
+    "message": "For developers",
+    "description": "Topic link on the manual home page"
+  },
+  "manual.part.startHere": {
+    "message": "Start here",
+    "description": "Label on the starting button or note on part opening pages"
+  },
+  "manual.part.goodToKnow": {
+    "message": "Good to know",
+    "description": "Heading above supporting links on the Get started part page"
+  },
+  "manual.search.compactPlaceholder": {
+    "message": "Search",
+    "description": "Placeholder text for the compact search input in the navbar and mobile search panel"
+  },
+  "manual.drawer.partsAriaLabel": {
+    "message": "Manual parts",
+    "description": "ARIA label for the top-level parts navigation inside the mobile drawer"
+  },
+  "manual.drawer.partsHeading": {
+    "message": "Manual",
+    "description": "Heading for the top-level parts list inside the mobile drawer"
+  }
+}

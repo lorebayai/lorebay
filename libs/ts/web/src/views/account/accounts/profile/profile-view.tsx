@@ -17,6 +17,7 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { DialogFooter } from "@lorebay/ui/dialog";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
@@ -339,11 +340,7 @@ function ProfileContent({
     if (
       offline ||
       (name === "photo" && !props.onSavePhoto) ||
-      (name !== "photo" &&
-        name !== "delete" &&
-        editable &&
-        !editable.has(name)) ||
-      (active === "zone" && name === "zone")
+      (name !== "photo" && name !== "delete" && editable && !editable.has(name))
     )
       return null;
     return compact ? (
@@ -376,7 +373,10 @@ function ProfileContent({
   }
 
   const sheetField =
-    active === "name" || active === "username" || active === "email"
+    active === "name" ||
+    active === "username" ||
+    active === "email" ||
+    active === "zone"
       ? active
       : undefined;
 
@@ -388,9 +388,9 @@ function ProfileContent({
       ? props.deviceZoneOffer
       : undefined;
   const zoneActions = offer ? (
-    <div className={styles.actions}>
+    <DialogFooter data-sheet={compact || undefined}>
       <Button
-        size="lg"
+        data-dialog-submit=""
         variant={compact && !active ? "primary" : "secondary"}
         disabled={blocked || active !== null}
         onClick={() => {
@@ -400,7 +400,6 @@ function ProfileContent({
         {t("web.account.profile.zoneOffer.update")}
       </Button>
       <Button
-        size="lg"
         variant={compact ? "secondary" : "ghost"}
         disabled={blocked}
         onClick={() => {
@@ -409,7 +408,7 @@ function ProfileContent({
       >
         {t("web.account.profile.zoneOffer.dismiss")}
       </Button>
-    </div>
+    </DialogFooter>
   ) : null;
 
   const zoneEditable = !editable || editable.has("zone");
@@ -426,16 +425,15 @@ function ProfileContent({
     Boolean(showDesktopDeletionRow) ||
     showPhoneRefusalRow;
   const zoneOfferBanner = offer && (
-    <div className={styles.zoneOffer}>
+    <div className={styles.zoneOffer} data-ends-as-dialog="">
       <Notice tone="info" title={t("web.account.profile.zoneOffer.title")}>
         <p>
           {t.rich("web.account.profile.zoneOffer.description", {
             zone: () => <bdi>{timeZoneLabel(offer)}</bdi>,
           })}
         </p>
-        {!compact && zoneActions}
       </Notice>
-      {compact && zoneActions}
+      {zoneActions}
       {save?.field === "zone" && save.state === "error" && (
         <Notice tone="danger" role="alert">
           {save.message}
@@ -637,15 +635,11 @@ function ProfileContent({
               </div>
               {visibleFields.map((field) => {
                 const showRow = !compact || offline || field !== "zone";
-                const showSavedZone =
-                  compact && field === "zone" && active === "zone";
                 return (
                   <div
                     className={styles.record}
                     data-slot="settings-row-group"
-                    data-hidden={
-                      (!showRow && active !== field && !offer) || undefined
-                    }
+                    data-hidden={(!showRow && !offer) || undefined}
                     key={field}
                   >
                     {showRow ? (
@@ -682,33 +676,7 @@ function ProfileContent({
                             : undefined
                         }
                       />
-                    ) : showSavedZone ? (
-                      <p className={styles.savedZone}>
-                        {t("web.account.profile.savedZone", {
-                          zone: timeZoneLabel(account.zone),
-                        })}
-                      </p>
                     ) : null}
-                    {field === "zone" && active === "zone" && (
-                      <ProfileEditor
-                        key="zone"
-                        field="zone"
-                        value={account.zone}
-                        initialValue={props.initialDraft}
-                        timeZones={props.timeZones}
-                        deviceZone={props.deviceZone}
-                        compact={compact}
-                        save={save?.field === "zone" ? save : undefined}
-                        webBase={props.webBase}
-                        hasTokens={hasTokens}
-                        hasWebhooks={hasWebhooks}
-                        confirmBoth={props.confirmBoth}
-                        onSave={(value) => {
-                          if (!busy) props.onSaveField("zone", value);
-                        }}
-                        onCancel={close}
-                      />
-                    )}
                     {field === "zone" && zoneOfferBanner}
                   </div>
                 );
@@ -805,7 +773,7 @@ function ProfileContent({
             finalFocus={() =>
               profile.current?.querySelector<HTMLElement>(
                 `[data-profile-edit="${field}"]`,
-              ) ?? null
+              ) ?? menuRef.current
             }
             onSave={(value) => {
               if (!busy) props.onSaveField(field, value);

@@ -150,6 +150,7 @@ export const discoverySchema = z.object({
   }),
   surfaces: z.array(z.string()),
   capabilities: capabilitiesSchema,
+  limits: z.object({ largest_preview: z.string().optional() }).nullish(),
   extensions: z.array(z.unknown()),
   commands: z.array(z.unknown()),
   help_email: z.string().nullish(),

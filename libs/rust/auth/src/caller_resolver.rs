@@ -11,7 +11,7 @@ use lorebay_core::{
     ActorChannel, AgentAdmissionFacts, AgentIdentity, AgentVendorMark, Caller, CallerError,
     CallerPolicy, CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities,
     PersonSignInLookup, PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor,
-    RequestAudience, ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength,
+    RequestAudience, ServerWords, SponsoredAgent, TaskPluginOfferHint, TenantError, VendorStrength,
     VerifiedDeliveryCaller, connect_tool_kind,
 };
 use lorebay_database::Database;
@@ -52,6 +52,7 @@ use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::session::SessionRepository;
+use crate::telemetry::{AuthFlow, AuthOutcome, caller_error_outcome, record};
 use crate::token_verifier::{
     AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, PERSONAL_TOKEN_METHOD, TokenVerifier,
     Verified, is_own_passkey,
@@ -484,6 +485,40 @@ impl SignInResolver {
             catalogs,
             cut_label: self.cut_label,
         })
+    }
+
+    async fn resolve_caller(
+        &self,
+        headers: &HeaderMap,
+        extensions: &Extensions,
+    ) -> Result<Option<Caller>> {
+        let access = CallerAccess::builder()
+            .token_verifier(self.token_verifier.as_ref())
+            .account_store(self.account_store.as_ref())
+            .bases(&self.bases)
+            .org_tenant(&self.org_tenant)
+            .connection(&self.connection)
+            .clock(self.clock.as_ref())
+            .agent_timers(&self.agent_timers)
+            .server_words(&self.server_words)
+            .build();
+        let Some(caller) = authenticate(&access, headers, extensions, self.surface).await? else {
+            return Ok(None);
+        };
+        if let VerifiedCaller::Agent(agent) = &caller {
+            tracing::debug!(
+                account_id = %agent.account_id,
+                agent_sign_in_id = %agent.agent_sign_in_id,
+                "authenticated agent caller"
+            );
+        }
+        let mut library_caller = caller.library_caller();
+        if self.surface == WEB_API_SURFACE && library_caller.is_agent() {
+            let (agent, session) = agent_headers(headers)?;
+            library_caller = self.select_agent(&library_caller, agent, session).await?;
+            library_caller.agent()?;
+        }
+        Ok(Some(library_caller))
     }
 }
 
@@ -961,34 +996,28 @@ impl CallerResolver for SignInResolver {
         extensions: &'a Extensions,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async move {
-            let access = CallerAccess::builder()
-                .token_verifier(self.token_verifier.as_ref())
-                .account_store(self.account_store.as_ref())
-                .bases(&self.bases)
-                .org_tenant(&self.org_tenant)
-                .connection(&self.connection)
-                .clock(self.clock.as_ref())
-                .agent_timers(&self.agent_timers)
-                .server_words(&self.server_words)
-                .build();
-            let Some(caller) = authenticate(&access, headers, extensions, self.surface).await?
-            else {
-                return Ok(None);
-            };
-            if let VerifiedCaller::Agent(agent) = &caller {
-                tracing::debug!(
-                    account_id = %agent.account_id,
-                    agent_sign_in_id = %agent.agent_sign_in_id,
-                    "authenticated agent caller"
-                );
+            let result = self.resolve_caller(headers, extensions).await;
+            match &result {
+                Ok(Some(_)) => record(AuthFlow::CallerAuth, AuthOutcome::Ok, None),
+                Ok(None) if bearer(headers).is_some() => {
+                    record(AuthFlow::CallerAuth, AuthOutcome::InvalidCredentials, None);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    let caller_error = error.downcast_ref::<CallerError>().or_else(|| {
+                        error
+                            .downcast_ref::<TenantError>()
+                            .and_then(|tenant| match tenant {
+                                TenantError::Caller(caller) => Some(caller),
+                                _ => None,
+                            })
+                    });
+                    if let Some(outcome) = caller_error.and_then(caller_error_outcome) {
+                        record(AuthFlow::CallerAuth, outcome, None);
+                    }
+                }
             }
-            let mut library_caller = caller.library_caller();
-            if self.surface == WEB_API_SURFACE && library_caller.is_agent() {
-                let (agent, session) = agent_headers(headers)?;
-                library_caller = self.select_agent(&library_caller, agent, session).await?;
-                library_caller.agent()?;
-            }
-            Ok(Some(library_caller))
+            result
         })
     }
     fn read_caller_in_transaction<'a>(

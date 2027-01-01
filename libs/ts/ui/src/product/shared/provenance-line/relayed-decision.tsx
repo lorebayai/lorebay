@@ -8,6 +8,7 @@ import {
   PhoneSheetTrigger,
 } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
+import { DialogFooter } from "../../../primitives/dialog";
 import { DrawerClose } from "../../../primitives/drawer";
 import {
   Popover,
@@ -106,30 +107,17 @@ export function RelayedDecision({
     </Button>
   );
   const sheet = confirmationPresentation === "sheet";
-  const confirmationButtonSize = sheet ? "touch" : "sm";
-  const cancel = (
-    <Button
-      ref={cancelRef}
-      type="button"
-      size={confirmationButtonSize}
-      data-cancel=""
-    />
-  );
+  const cancel = <Button ref={cancelRef} type="button" data-cancel="" />;
   const confirm = (
-    <Button
-      type="button"
-      size={confirmationButtonSize}
-      variant="danger"
-      onClick={takeBack}
-    >
+    <Button type="button" variant="danger" onClick={takeBack}>
       {t("ui.compositions.relayedDecision.takeItBack")}
     </Button>
   );
   const confirmActions = (close: ReactNode, stacked: boolean) => (
-    <div className={styles.confirmActions} data-stacked={stacked || undefined}>
-      {stacked ? confirm : close}
-      {stacked ? close : confirm}
-    </div>
+    <DialogFooter data-sheet={stacked || undefined}>
+      {close}
+      {confirm}
+    </DialogFooter>
   );
 
   return (
@@ -207,6 +195,7 @@ export function RelayedDecision({
               >
                 <PhoneSheetTrigger render={trigger} />
                 <PhoneSheetContent
+                  data-ends-as-dialog=""
                   ref={sheetRef}
                   title={effect.title}
                   context={effect.description}
@@ -226,7 +215,7 @@ export function RelayedDecision({
                 <PopoverContent
                   initialFocus="[data-cancel]"
                   render={(part, { presentation }) => (
-                    <div {...part}>
+                    <div {...part} data-ends-as-dialog="">
                       <PopoverTitle>{effect.title}</PopoverTitle>
                       <PopoverDescription>
                         {effect.description}
