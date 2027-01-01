@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::collections::HashMap;
 use std::iter::once;
 use std::sync::Arc;
@@ -10,12 +11,12 @@ use lorebay_core::{
     KnowledgeWriteOutcome, LibraryState, NewTask, NotMeKnowledgeInput, NotMeRead,
     NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
     PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceHoldScope,
-    SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
-    TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member,
-    answer_request, answer_request_in_form, answer_request_in_namespace, approve_person_request,
-    ask_task_sponsor, change_knowledge_entry, change_space_hold, create_task,
-    delete_knowledge_entry, finish_task, get_goal, list_agent_waiting_requests,
+    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RemovalConfirmation, RequestAnswer,
+    SpaceHoldScope, SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput,
+    TaskFinishInput, TaskReason, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters,
+    add_pin, add_space_member, answer_request, answer_request_in_form, answer_request_in_namespace,
+    approve_person_request, ask_task_sponsor, change_knowledge_entry, change_space_hold,
+    create_task, delete_knowledge_entry, finish_task, get_goal, list_agent_waiting_requests,
     list_person_requests, not_me_knowledge, not_me_request, read_decisions_in, read_events,
     read_form_offer, read_knowledge_entry, read_not_me_states, read_person_request,
     read_space_file_detail, reject_person_request, set_goal, submit_person_request,
@@ -2298,7 +2299,7 @@ async fn removal_predecessor_keeps_not_me(fixture: &Fixture) {
     let target = KnowledgeTarget::from_reference(entry.clone()).unwrap();
     state
         .run_write(async |write| {
-            lorebay_core::erase_knowledge(
+            helpers::confirm_erase_knowledge(
                 write,
                 &fixture.person,
                 SPACE,
@@ -2306,7 +2307,7 @@ async fn removal_predecessor_keeps_not_me(fixture: &Fixture) {
                     target: Some(target.clone()),
                     proposal: None,
                     version: Some(1),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     name: Some("Restored guide".into()),
                 },
             )
@@ -2744,7 +2745,7 @@ async fn takes_back_around_erasure(f: &Fixture) {
     let entry = relayed_versions(f, &state, &agent).await;
     state
         .run_write(async |w| {
-            lorebay_core::erase_knowledge(
+            helpers::confirm_erase_knowledge(
                 w,
                 &f.person,
                 SPACE,
@@ -2752,7 +2753,7 @@ async fn takes_back_around_erasure(f: &Fixture) {
                     target: Some(KnowledgeTarget::from_reference(entry.clone()).unwrap()),
                     proposal: None,
                     version: Some(2),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     name: Some("Guide".into()),
                 },
             )
@@ -2850,7 +2851,7 @@ async fn hides_unreversible_approval(f: &Fixture) {
     for version in 1..=2 {
         state
             .run_write(async |w| {
-                lorebay_core::erase_knowledge(
+                helpers::confirm_erase_knowledge(
                     w,
                     &f.person,
                     SPACE,
@@ -2858,7 +2859,7 @@ async fn hides_unreversible_approval(f: &Fixture) {
                         target: Some(target.clone()),
                         proposal: None,
                         version: Some(version),
-                        confirm: true,
+                        confirm: RemovalConfirmation::Preview,
                         name: Some("Guide".into()),
                     },
                 )

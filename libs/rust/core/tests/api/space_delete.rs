@@ -13,15 +13,15 @@ use lorebay_core::{
     GoalHealthValue, GoalVerdict, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
     LibraryState, NewFinding, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask,
-    PersonRequestRevision, PursuitTarget, RecordedPlanRevision, SPACE_DELETED, Space,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, TaskAccessError, TaskEnding,
+    PersonRequestRevision, PursuitTarget, RecordedPlanRevision, RemovalConfirmation, SPACE_DELETED,
+    Space, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, TaskAccessError, TaskEnding,
     TaskError, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, add_finding,
     add_goal_update, add_round, change_goal, change_space, change_space_template, claim_task,
     create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, delete_space,
-    drop_goal, finish_task, get_personal_context, join_goal, list_namespace_tasks,
-    load_agent_list_facts, mark_knowledge_up_to_date, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_plan_revision, read_space, read_space_link,
-    read_task, remove_agent, revise_person_request, revise_plan, set_goal,
+    finish_task, get_personal_context, join_goal, list_namespace_tasks, load_agent_list_facts,
+    mark_knowledge_up_to_date, plan_task, pursue_goal, read_agent_admissions, read_person_request,
+    read_plan_revision, read_space, read_space_link, read_task, remove_agent,
+    revise_person_request, revise_plan, set_goal,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -768,11 +768,13 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .unwrap();
     let drop = GoalDrop {
         reason: "Superseded before deletion".into(),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         revision: None,
     };
     f.state
-        .run_write(async |write| drop_goal(write, &f.person, SPACE, "G-1", drop).await)
+        .run_write(async |write| {
+            helpers::confirm_drop_goal(write, &f.person, SPACE, "G-1", drop).await
+        })
         .await
         .unwrap();
 }

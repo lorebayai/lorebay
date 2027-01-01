@@ -4,8 +4,8 @@ use uuid::Uuid;
 
 use super::helpers::{by_key, create, knowledge_path, read, seed, setup};
 use crate::helpers::{
-    assert_problem, authorize_for, call, create_space, login, namespace_space_path, request,
-    two_people,
+    Server, assert_problem, authorize_for, call, create_space, login, namespace_space_path,
+    preview_confirmation, request, two_people,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::helpers as proposals;
@@ -19,7 +19,7 @@ async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement(
         let entry = seed(&server, &owner, &name).await;
         let path = format!("{}/history", by_key(entry[selector].as_str().unwrap()));
         let key = Uuid::now_v7().to_string();
-        let body = confirmed(entry["name"].as_str().unwrap());
+        let body = confirmed_at(&server, &owner, &path, entry["name"].as_str().unwrap()).await;
         let first = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
         assert_eq!(first.status(), StatusCode::OK);
         let replacement = seed(&server, &owner, &name).await;
@@ -43,7 +43,7 @@ async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement(
             &server,
             &owner,
             (Method::DELETE, &path, &key),
-            confirmed("Other name"),
+            confirmed("Other name", body["confirmation"].as_str().unwrap()),
         )
         .await;
         assert_problem(
@@ -66,21 +66,10 @@ async fn erase_knowledge_repeat_rechecks_owner_after_demotion() {
     space_member(&server, &owner, Method::POST, "owner").await;
     let bob = login(&server, "bob").await;
     let key = Uuid::now_v7().to_string();
-    let first = send(
-        &server,
-        &owner,
-        (Method::DELETE, &path, &key),
-        confirmed("Discounts"),
-    )
-    .await;
+    let body = confirmed_at(&server, &owner, &path, "Discounts").await;
+    let first = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
     assert_eq!(first.status(), StatusCode::OK);
-    let replay = send(
-        &server,
-        &owner,
-        (Method::DELETE, &path, &key),
-        confirmed("Discounts"),
-    )
-    .await;
+    let replay = send(&server, &owner, (Method::DELETE, &path, &key), body.clone()).await;
     assert_eq!(replay.status(), StatusCode::OK);
     let alice = format!("{}/members/alice", namespace_space_path("team"));
     assert_eq!(
@@ -95,13 +84,7 @@ async fn erase_knowledge_repeat_rechecks_owner_after_demotion() {
         .status(),
         StatusCode::OK
     );
-    let refused = send(
-        &server,
-        &owner,
-        (Method::DELETE, &path, &key),
-        confirmed("Discounts"),
-    )
-    .await;
+    let refused = send(&server, &owner, (Method::DELETE, &path, &key), body).await;
     assert_problem(refused, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
     server.stop().await;
 }
@@ -120,14 +103,9 @@ async fn erase_knowledge_withdraws_open_proposal_and_keeps_erased_request() {
     let agent = authorize_for(&server, &owner, "Pricing agent").await;
     let task = create_task(&server, &agent, "team", "Review discounts").await;
     let pending = proposals::submit(&server, &agent, proposals::with_task(json!({"action":"change","target_key":entry["key"],"version":1,"content":"Confidential draft","rationale":"Confidential reason"}), &task)).await;
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{}/history", by_key(entry["key"].as_str().unwrap())),
-        confirmed("Discounts"),
-    )
-    .await;
+    let erase_path = format!("{}/history", by_key(entry["key"].as_str().unwrap()));
+    let body = confirmed_at(&server, &owner, &erase_path, "Discounts").await;
+    let response = request(&server, &owner, Method::DELETE, &erase_path, body).await;
     assert_eq!(
         response.status(),
         StatusCode::OK,
@@ -171,14 +149,15 @@ async fn erase_knowledge_disambiguates_entry_named_history_from_erasure() {
         read(&server, &owner, &by_key(child["key"].as_str().unwrap())).await["state"],
         "removed"
     );
-    let erased = request(
+    let erase_path = format!("{}/history", by_key(child["key"].as_str().unwrap()));
+    let body = confirmed_at(
         &server,
         &owner,
-        Method::DELETE,
-        &format!("{}/history", by_key(child["key"].as_str().unwrap())),
-        confirmed(child["name"].as_str().unwrap()),
+        &erase_path,
+        child["name"].as_str().unwrap(),
     )
     .await;
+    let erased = request(&server, &owner, Method::DELETE, &erase_path, body).await;
     assert_eq!(
         erased.status(),
         StatusCode::OK,
@@ -212,14 +191,9 @@ async fn erase_knowledge_removes_entry_after_batch_approval() {
     assert_eq!(approve.status(), StatusCode::OK);
 
     let path = by_key(entry["key"].as_str().unwrap());
-    let erased = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{path}/history"),
-        confirmed("Discounts"),
-    )
-    .await;
+    let erase_path = format!("{path}/history");
+    let body = confirmed_at(&server, &owner, &erase_path, "Discounts").await;
+    let erased = request(&server, &owner, Method::DELETE, &erase_path, body).await;
     assert_eq!(
         erased.status(),
         StatusCode::OK,
@@ -235,8 +209,13 @@ async fn erase_knowledge_removes_entry_after_batch_approval() {
     server.stop().await;
 }
 
-fn confirmed(name: &str) -> Value {
-    json!({"confirm":true,"name":name})
+fn confirmed(name: &str, confirmation: &str) -> Value {
+    json!({"confirm":true,"name":name,"confirmation":confirmation})
+}
+
+async fn confirmed_at(server: &Server, owner: &Value, path: &str, name: &str) -> Value {
+    let confirmation = preview_confirmation(server, owner, Method::DELETE, path, json!({})).await;
+    confirmed(name, &confirmation)
 }
 
 #[tokio::test]
@@ -251,14 +230,14 @@ async fn erase_proposal_route_keeps_decision_and_returns_erasure() {
         namespace_space_path("team"),
         child["id"].as_str().unwrap()
     );
-    let response = request(
+    let body = confirmed_at(
         &server,
         &owner,
-        Method::DELETE,
         &path,
-        confirmed(child["proposed_title"].as_str().unwrap()),
+        child["proposed_title"].as_str().unwrap(),
     )
     .await;
+    let response = request(&server, &owner, Method::DELETE, &path, body).await;
     assert_eq!(
         response.status(),
         StatusCode::OK,

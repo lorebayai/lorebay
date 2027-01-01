@@ -2,10 +2,10 @@ use anyhow::Context;
 use lorebay_core::restore_space;
 use lorebay_core::{
     Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions, PersonDetails,
-    Position, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError,
-    SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind, add_person,
-    add_space_member, change_agent_member_role, change_space, change_space_role_cap, create_space,
-    create_task, list_directory_people, list_space_members, read_events, read_space,
+    Position, RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole,
+    SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind,
+    add_person, add_space_member, change_agent_member_role, change_space, change_space_role_cap,
+    create_space, create_task, list_directory_people, list_space_members, read_events, read_space,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -271,7 +271,7 @@ async fn assert_reader_preview(fixture: &Fixture, task_key: &str) -> anyhow::Res
                 &fixture.person.person_id,
                 Some(&reader),
                 SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
-                false,
+                RemovalConfirmation::Preview,
             )
             .await
         })
@@ -405,19 +405,30 @@ async fn set_cap_on(
     confirm: bool,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     let tenant = &fixture.person.tenant_id;
+    let input = SpaceRoleCapInput::new(role, " Team policies ")?;
     fixture
         .state
         .run_write(async |write| {
-            change_space_role_cap(
-                write,
-                tenant,
-                TenantKind::Org,
-                person,
-                None,
-                SpaceRoleCapInput::new(role, " Team policies ")?,
-                confirm,
-            )
-            .await
+            if confirm {
+                helpers::confirm_change_space_role_cap(
+                    write,
+                    (tenant, TenantKind::Org, person),
+                    None,
+                    input,
+                )
+                .await
+            } else {
+                change_space_role_cap(
+                    write,
+                    tenant,
+                    TenantKind::Org,
+                    person,
+                    None,
+                    input,
+                    RemovalConfirmation::Preview,
+                )
+                .await
+            }
         })
         .await
 }

@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
@@ -20,21 +21,22 @@ use lorebay_core::{
     NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
     NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
     PersonRequestRejection, PersonRequestSource, PersonRequestTarget, ProposedGoalChange,
-    PursuitTarget, RequestAnswer, RequestDecline, RequestRead, RequestWords, ReturnTaskInput,
-    ReviewTaskInput, ReviewerRef, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskTitle, TenantKind, TokenGrant, TokenIdentity, VerifiedAgentOutcome, VerifiedItemInput,
-    VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update, add_person, add_round,
-    add_space_member, add_spend_report, answer_request, approve_person_request, ask_approval,
-    ask_question, bind_goal, change_goal_health, change_knowledge_entry, change_lapsed_claims,
-    claim_task, create_export_in, create_knowledge_entry, create_task, decline_goal,
-    decline_request, decline_task, decode_task_id, delete_knowledge_entry,
-    deliver_ordinary_arrivals, drop_goal, export_location_owners, export_purge_functions,
-    finish_task, get_export, join_goal, leave_person, link_agent_file, list_person_requests,
-    not_yet_goal, plan_task, propose_goal_change, pursue_goal, read_export_content,
-    read_plan_revision, read_task, reject_person_request, release_goal, remove_person,
-    remove_person_as, return_task, review_task, revise_plan, roll_back_knowledge_entry,
-    savable_exports_in, set_goal, submit_person_requests, withdraw_person_request,
+    PursuitTarget, RemovalConfirmation, RequestAnswer, RequestDecline, RequestRead, RequestWords,
+    ReturnTaskInput, ReviewTaskInput, ReviewerRef, SpaceRole, SpendInput, TaskDeclineReason,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskTitle, TenantKind, TokenGrant, TokenIdentity, VerifiedAgentOutcome,
+    VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding, add_goal_update,
+    add_person, add_round, add_space_member, add_spend_report, answer_request,
+    approve_person_request, ask_approval, ask_question, bind_goal, change_goal_health,
+    change_knowledge_entry, change_lapsed_claims, claim_task, create_export_in,
+    create_knowledge_entry, create_task, decline_goal, decline_request, decline_task,
+    decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals, export_location_owners,
+    export_purge_functions, finish_task, get_export, join_goal, leave_person, link_agent_file,
+    list_person_requests, not_yet_goal, plan_task, propose_goal_change, pursue_goal,
+    read_export_content, read_plan_revision, read_task, reject_person_request, release_goal,
+    remove_person, remove_person_as, return_task, review_task, revise_plan,
+    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -662,11 +664,13 @@ async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Calle
         .unwrap();
     let drop = GoalDrop {
         reason: "The release was canceled".into(),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         revision: Some(pursued.goal.revision),
     };
     state
-        .run_write(async |write| drop_goal(write, owner, SPACE, &old.key, drop).await)
+        .run_write(async |write| {
+            helpers::confirm_drop_goal(write, owner, SPACE, &old.key, drop).await
+        })
         .await
         .unwrap();
     old
@@ -4006,7 +4010,7 @@ async fn seed_export_stepped_in(
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
     state
         .run_write(async |write| {
-            lorebay_core::erase_knowledge(
+            helpers::confirm_erase_knowledge(
                 write,
                 owner,
                 SPACE,
@@ -4014,7 +4018,7 @@ async fn seed_export_stepped_in(
                     version: None,
                     target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
                     proposal: None,
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     name: Some(title),
                 },
             )

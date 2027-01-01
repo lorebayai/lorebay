@@ -65,6 +65,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     OwnVersionMark,
     #[error("{}", self.message().english())]
+    PreviewChanged(super::EraseKnowledgePreview),
+    #[error("{}", self.message().english())]
     ProposalOpen { proposal: String },
     #[error("{}", self.message().english())]
     RelayNotAllowed(Message),
@@ -100,16 +102,10 @@ impl KnowledgeError {
                 message!(messages, "request-invalid-query-knowledge-health-folder")
             }
             Self::InvalidInput { detail, .. } => detail.clone(),
-            Self::InvalidMarkBatch { limit } => message!(
-                messages,
-                "knowledge-invalid-mark-batch",
-                limit = count(*limit),
-            ),
-            Self::InvalidMarkVersionConflict => {
-                message!(messages, "knowledge-invalid-mark-version-conflict")
-            }
-            Self::InvalidReviewDate => message!(messages, "knowledge-invalid-review-date"),
-            Self::InvalidPageSize(error) => error.message(),
+            Self::InvalidMarkBatch { .. }
+            | Self::InvalidMarkVersionConflict
+            | Self::InvalidReviewDate
+            | Self::InvalidPageSize(_) => invalid_knowledge_message(self),
             Self::NameTaken { deleted: true } => {
                 message!(messages, "knowledge-name-taken-deleted")
             }
@@ -121,6 +117,7 @@ impl KnowledgeError {
             ),
             Self::NotFound => message!(messages, "knowledge-not-found"),
             Self::OwnVersionMark => message!(messages, "knowledge-own-version-mark"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::RelayNotAllowed(msg) => msg.clone(),
             Self::RulesLimitReached { needed, left } => message!(
                 messages,
@@ -165,11 +162,28 @@ impl KnowledgeError {
             Self::NameTaken { .. } | Self::NameTakenByProposal { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
             Self::OwnVersionMark => "access.role_not_allowed",
+            Self::PreviewChanged(_) => "request.preview_changed",
             Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::Unsupported => "server.feature_unsupported",
             Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",
         }
+    }
+}
+
+fn invalid_knowledge_message(error: &KnowledgeError) -> Message {
+    match error {
+        KnowledgeError::InvalidMarkBatch { limit } => message!(
+            messages,
+            "knowledge-invalid-mark-batch",
+            limit = Value::Count(i64::try_from(*limit).unwrap_or(i64::MAX)),
+        ),
+        KnowledgeError::InvalidMarkVersionConflict => {
+            message!(messages, "knowledge-invalid-mark-version-conflict")
+        }
+        KnowledgeError::InvalidReviewDate => message!(messages, "knowledge-invalid-review-date"),
+        KnowledgeError::InvalidPageSize(error) => error.message(),
+        _ => Message::default(),
     }
 }
 

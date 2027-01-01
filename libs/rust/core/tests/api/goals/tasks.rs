@@ -8,14 +8,15 @@ use sea_orm::DatabaseTransaction;
 
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, AskedRequest, CallContext, CallOperation, CallTarget,
-    Caller, CallerPolicy, CreatedTask, GoalDrop, GoalError, GoalWrite, LibraryState, NewSpace,
-    NewTask, PageOptions, PersonRequestStatus, REQUEST_WITHDRAWN, Refusal, RefusalKind, SpaceRole,
-    TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding, TaskError, TaskFailureInput,
-    TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup, TaskGroupQuery, TaskGroups,
-    TaskOffering, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, TaskState,
-    answer_request, ask_question, change_lapsed_claims, change_task, claim_task, create_space,
-    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
-    list_namespace_tasks, list_task_groups, plan_task, read_person_request, read_task,
+    Caller, CallerPolicy, CreatedTask, GoalDrop, GoalError, GoalState, GoalWrite, LibraryState,
+    NewSpace, NewTask, PageOptions, PersonRequestStatus, REQUEST_WITHDRAWN, Refusal, RefusalKind,
+    RemovalConfirmation, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
+    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
+    TaskGroupQuery, TaskGroups, TaskOffering, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskSettings, TaskState, answer_request, ask_question, change_lapsed_claims, change_task,
+    claim_task, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
+    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task,
+    read_person_request, read_task,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -23,7 +24,9 @@ use serde_json::{Value, json};
 use crate::request_reads::RequestReadExt;
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, Gates, SPACE, filters, page, target, title, wait_for_events};
+use crate::helpers::{
+    Fixture, Gates, SPACE, confirm_drop_goal, filters, page, target, title, wait_for_events,
+};
 use crate::task_claims::StepClock;
 
 fn new_task(name: &str, goal: Option<&str>) -> NewTask {
@@ -113,18 +116,16 @@ async fn drop_g(
 ) -> Result<GoalWrite, GoalError> {
     state
         .run_write(async |w| {
-            drop_goal(
-                w,
-                caller,
-                space,
-                goal,
-                GoalDrop {
-                    reason: reason.into(),
-                    confirm,
-                    revision: None,
-                },
-            )
-            .await
+            let input = GoalDrop {
+                reason: reason.into(),
+                confirm: RemovalConfirmation::Preview,
+                revision: None,
+            };
+            if confirm {
+                confirm_drop_goal(w, caller, space, goal, input).await
+            } else {
+                drop_goal(w, caller, space, goal, input).await
+            }
         })
         .await
 }
@@ -849,4 +850,68 @@ async fn assert_shared_work_links(f: &Fixture, request: &lorebay_core::PersonReq
     assert!(link.key.is_none());
     let link = lorebay_core::request_link_value(&state.settings().web_base, None, link);
     assert_eq!(link["address"], notice["address"]);
+}
+
+#[tokio::test]
+async fn drop_goal_refuses_when_planned_tasks_change_after_preview() {
+    databases(async |f| {
+        f.space().await;
+        set(f, &f.person, SPACE, input()).await.unwrap();
+        let parent = start(&f.state, &f.agent, SPACE, "Lead task", Some("G-1")).await;
+        try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "First planned",
+            None,
+        )
+        .await
+        .unwrap();
+        let Err(GoalError::DropPreview { confirmation, .. }) =
+            drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Changed mind", false)).await
+        else {
+            panic!("expected drop preview");
+        };
+        try_plan(
+            &f.state,
+            (&f.agent, SPACE),
+            parent.task_id.expose(),
+            "Second planned",
+            None,
+        )
+        .await
+        .unwrap();
+        let refused = f
+            .state
+            .run_write(async |w| {
+                drop_goal(
+                    w,
+                    &f.person,
+                    SPACE,
+                    "G-1",
+                    GoalDrop {
+                        reason: "Changed mind".into(),
+                        confirm: RemovalConfirmation::Confirmed(confirmation),
+                        revision: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, GoalError::DropPreviewChanged { .. }));
+        assert_eq!(
+            refused.problem().unwrap().code.code,
+            "request.preview_changed"
+        );
+        assert_eq!(
+            get_goal(&f.state, &f.person, SPACE, "G-1", None)
+                .await
+                .unwrap()
+                .goal
+                .state,
+            GoalState::Active
+        );
+    })
+    .await;
 }

@@ -622,19 +622,33 @@ async fn prepare_recipients(t: &Test) -> Result<Uuid> {
         200,
     )
     .await;
-    json_call(
-        t.internal,
-        ("DELETE", &format!("/v1/namespaces/team/people/{alice_id}")),
-        &bob,
-        json!({"confirm":true}),
-        200,
-    )
-    .await;
+    remove_person_confirmed(t.internal, &alice_id, &bob).await;
     t.auth
         .library
         .run_write(async |w| change_account_stop(w, accounts[2], true).await)
         .await?;
     Ok(accounts[2])
+}
+
+async fn remove_person_confirmed(internal: SocketAddr, person_id: &str, session: &str) {
+    let removal_path = format!("/v1/namespaces/team/people/{person_id}");
+    let preview = json_call(
+        internal,
+        ("DELETE", &removal_path),
+        session,
+        json!({"confirm":false}),
+        422,
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap();
+    json_call(
+        internal,
+        ("DELETE", &removal_path),
+        session,
+        json!({"confirm":true, "confirmation":confirmation}),
+        200,
+    )
+    .await;
 }
 
 async fn assert_inboxes(t: &Test, carol: Uuid) -> Result<()> {

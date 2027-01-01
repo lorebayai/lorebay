@@ -1,12 +1,13 @@
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, GoalChanges, GoalCheckChange, GoalDrop, GoalGateChanges, GoalGateEdit, TargetKind,
-    WriteOperation, authorize_repeat, change_goal, change_goal_gates, drop_goal, reopen_goal,
+    CallTarget, GoalChanges, GoalCheckChange, GoalDrop, GoalGateChanges, GoalGateEdit,
+    RemovalConfirmation, TargetKind, WriteOperation, authorize_repeat, change_goal,
+    change_goal_gates, drop_goal, reopen_goal,
 };
 
 use super::*;
-use crate::helpers::{Gates, change_space_member_role};
+use crate::helpers::{Gates, change_space_member_role, confirm_drop_goal};
 use lorebay_problem::ExitCodes;
 
 pub(super) fn title_change(version: i64) -> GoalChanges {
@@ -141,14 +142,14 @@ async fn goal_owner_writes_refuse_everyone_but_the_owner() {
                             .await
                     }
                     WriteOperation::DropGoal => {
-                        drop_goal(
+                        confirm_drop_goal(
                             write,
                             &other,
                             SPACE,
                             "G-1",
                             GoalDrop {
                                 reason: "Done".into(),
-                                confirm: true,
+                                confirm: RemovalConfirmation::Preview,
                                 revision: None,
                             },
                         )
@@ -361,7 +362,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                     "G-1",
                     GoalDrop {
                         reason: "Partner pulled out".into(),
-                        confirm: false,
+                        confirm: RemovalConfirmation::Preview,
                         revision: None,
                     },
                 )
@@ -381,14 +382,14 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
         let empty = f
             .state
             .run_write(async |write| {
-                drop_goal(
+                confirm_drop_goal(
                     write,
                     &f.person,
                     SPACE,
                     "G-1",
                     GoalDrop {
                         reason: String::new(),
-                        confirm: true,
+                        confirm: RemovalConfirmation::Preview,
                         revision: None,
                     },
                 )
@@ -410,14 +411,14 @@ async fn assert_stale_drop_refused(f: &Fixture, stale: i64) {
     let refused = f
         .state
         .run_write(async |write| {
-            drop_goal(
+            confirm_drop_goal(
                 write,
                 &f.person,
                 SPACE,
                 "G-1",
                 GoalDrop {
                     reason: "Partner pulled out".into(),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     revision: Some(stale),
                 },
             )
@@ -434,14 +435,14 @@ async fn assert_stale_drop_refused(f: &Fixture, stale: i64) {
 pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller) -> Goal {
     state
         .run_write(async |write| {
-            drop_goal(
+            confirm_drop_goal(
                 write,
                 caller,
                 SPACE,
                 "G-1",
                 GoalDrop {
                     reason: "Partner pulled out".into(),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     revision: None,
                 },
             )
@@ -509,14 +510,14 @@ async fn assert_drop_and_reopen(f: &Fixture) {
         change(f, &f.person, title_change(1)).await.unwrap_err(),
         f.state
             .run_write(async |write| {
-                drop_goal(
+                confirm_drop_goal(
                     write,
                     &f.person,
                     SPACE,
                     "G-1",
                     GoalDrop {
                         reason: "Again".into(),
-                        confirm: true,
+                        confirm: RemovalConfirmation::Preview,
                         revision: None,
                     },
                 )

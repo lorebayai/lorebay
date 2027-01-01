@@ -175,12 +175,26 @@ async fn pending_deletion_goal_refuses_successor_org_departure() -> Result<()> {
         let h = AuthHarness::new(db).await?;
         let (state, bob, space, session) = pending_deletion_goal(&h, &["bob"]).await?;
         let before = get_goal(&state.library, &bob, &space, "G-1", None).await?;
+        let removal_path = format!("/namespaces/goal-org/people/{}", bob.person_id());
+        let preview = auth_request(
+            &state,
+            Method::DELETE,
+            &removal_path,
+            json!({"confirm": false}),
+            Some(token(&session)?),
+        )
+        .await?;
+        let confirmation =
+            response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
+                .as_str()
+                .context("missing confirmation")?
+                .to_owned();
         h.take_records();
         let response = auth_request(
             &state,
             Method::DELETE,
-            &format!("/namespaces/goal-org/people/{}", bob.person_id()),
-            json!({"confirm": true}),
+            &removal_path,
+            json!({"confirm": true, "confirmation": confirmation}),
             Some(token(&session)?),
         )
         .await?;

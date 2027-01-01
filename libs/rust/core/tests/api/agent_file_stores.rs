@@ -47,7 +47,8 @@ use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::helpers::change_space_member_role;
-use crate::helpers::delete_file_version;
+use crate::helpers::{confirm_delete_file_version, delete_file_version};
+use lorebay_core::RemovalConfirmation;
 
 use super::events::{WAIT, eventually};
 use super::helpers::{
@@ -2201,7 +2202,7 @@ async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
         fixture
             .state
             .run_write(async |write| {
-                lorebay_core::delete_file_version(
+                confirm_delete_file_version(
                     write,
                     &fixture.person,
                     lorebay_core::FileAt {
@@ -2211,7 +2212,7 @@ async fn ranked_space_files_does_not_promote_v1_after_v2_deleted() {
                     lorebay_core::FileVersionDeletion {
                         version: 2,
                         reason: "Outdated".into(),
-                        confirm: true,
+                        confirm: RemovalConfirmation::Preview,
                     },
                 )
                 .await

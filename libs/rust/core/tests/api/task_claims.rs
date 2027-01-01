@@ -13,9 +13,8 @@ use lorebay_core::{
     TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure, TaskFailureInput,
     TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft,
     TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person, add_space_member,
-    answer_request, ask_question, cancel_task, change_space_role_cap, change_task, claim_task,
-    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
-    renew_task_claim, return_task,
+    answer_request, ask_question, cancel_task, change_task, claim_task, create_space_as_owner,
+    delete_task, finish_task, plan_task, read_task_results, renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -92,14 +91,11 @@ async fn claim_after_role_change(fixture: &Fixture) {
         let input = SpaceRoleCapInput::new(cap, "Limit writing during review").unwrap();
         state
             .run_write(async |write| {
-                change_space_role_cap(
+                helpers::confirm_change_space_role_cap(
                     write,
-                    &owner.tenant_id,
-                    TenantKind::Org,
-                    sponsor.person_id(),
+                    (&owner.tenant_id, TenantKind::Org, sponsor.person_id()),
                     None,
                     input,
-                    true,
                 )
                 .await
             })

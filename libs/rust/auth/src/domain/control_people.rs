@@ -8,7 +8,7 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, KnowledgeProposalVendor, OrgRole, OwnSubject, Person,
-    PersonDeparturePreview, PersonError, PersonRequestEntry, PersonRequestError,
+    PersonControlLock, PersonDeparturePreview, PersonError, PersonRequestEntry, PersonRequestError,
     PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
     PrivateSpaceOwnersPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
     RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview, SpacePassingRequestsPreview,
@@ -235,7 +235,11 @@ impl ControlOperation for PersonOperation {
                 write,
                 &caller.tenant_id,
                 target.person_id,
-                (self.mode == WriteMode::Remove).then_some(request.id),
+                if self.mode == WriteMode::Remove {
+                    PersonControlLock::ApprovedDeparture(request.id)
+                } else {
+                    PersonControlLock::PersonOnly
+                },
             )
             .await?;
             Ok(())

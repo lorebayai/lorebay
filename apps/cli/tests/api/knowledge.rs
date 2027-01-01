@@ -381,13 +381,13 @@ async fn mount_replaced_knowledge_erase(fake: &FakeServer, space: &str) -> Strin
         .and(path(&history_path))
         .and(body_json(json!({"confirm": false})))
         .respond_with(ResponseTemplate::new(422).set_body_json(
-            json!({"code": "validation.failed", "preview": ["Erasing Guide can't be recalled."]}),
+            json!({"code": "validation.failed", "preview": ["Erasing Guide can't be recalled."], "confirmation": "erase-tok"}),
         ))
         .mount(&fake.server)
         .await;
     Mock::given(method("DELETE"))
         .and(path(&history_path))
-        .and(body_json(json!({"confirm": true, "name": "Guide"})))
+        .and(body_json(json!({"confirm": true, "name": "Guide", "confirmation": "erase-tok"})))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code": "not_found.generic", "status": 404, "exit_code": 4, "detail": "Not found."})))
         .mount(&fake.server)
         .await;

@@ -455,6 +455,19 @@ impl SpaceRoleCapError {
             Self::Preview(preview) => {
                 let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(render_space_role_cap_preview(preview));
+                problem.confirmation = Some(preview.confirmation.clone());
+                Some(problem)
+            }
+            Self::PreviewChanged(preview) => {
+                let mut problem = refusal(
+                    "request.preview_changed",
+                    409,
+                    "Preview changed",
+                    1,
+                    self.message(),
+                );
+                problem.preview = Some(render_space_role_cap_preview(preview));
+                problem.confirmation = Some(preview.confirmation.clone());
                 Some(problem)
             }
             Self::Database(_) | Self::Internal(_) | Self::Tenant(_) => None,
@@ -766,18 +779,16 @@ impl crate::GoalError {
             Self::NotFound | Self::Tenant(TenantError::NotFound) => {
                 refusal("not_found.generic", 404, "Not found", 4, self.message())
             }
-            Self::DropPreview { preview, .. } => {
-                let mut problem = lorebay_http::validation_failed(vec![
-                    InvalidField::builder()
-                        .field("confirm")
-                        .code("required")
-                        .detail(self.message())
-                        .build(),
-                ]);
-                let lines = preview.iter().cloned().map(PreviewItem::Line);
-                problem.preview = Some(lines.collect());
-                problem
-            }
+            Self::DropPreview {
+                preview,
+                confirmation,
+                ..
+            } => drop_preview_problem(self.message(), preview, confirmation, false),
+            Self::DropPreviewChanged {
+                preview,
+                confirmation,
+                ..
+            } => drop_preview_problem(self.message(), preview, confirmation, true),
             Self::File(_) => return None,
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
@@ -847,6 +858,29 @@ impl crate::GoalError {
     }
 }
 
+fn drop_preview_problem(
+    detail: Message,
+    preview: &[Message],
+    confirmation: &str,
+    changed: bool,
+) -> Problem {
+    let mut problem = if changed {
+        refusal("request.preview_changed", 409, "Preview changed", 1, detail)
+    } else {
+        lorebay_http::validation_failed(vec![
+            InvalidField::builder()
+                .field("confirm")
+                .code("required")
+                .detail(detail)
+                .build(),
+        ])
+    };
+    let lines = preview.iter().cloned().map(PreviewItem::Line);
+    problem.preview = Some(lines.collect());
+    problem.confirmation = Some(confirmation.to_owned());
+    problem
+}
+
 impl crate::PersonRequestError {
     /// Preview of the effect of taking back a relayed decision.
     pub fn problem(&self) -> Option<Problem> {
@@ -897,6 +931,11 @@ impl crate::PersonRequestError {
             _ => None,
         }
     }
+}
+
+/// Returns the shared refusal sentence for `request.preview_changed`.
+pub fn preview_changed_message() -> Message {
+    message!(messages, "core-preview-changed")
 }
 
 /// Marks `problem` as the general `access.role_not_allowed` refusal.

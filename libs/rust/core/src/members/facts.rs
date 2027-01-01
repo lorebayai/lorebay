@@ -29,6 +29,43 @@ pub(crate) struct AgentCounts {
 }
 
 impl AgentCounts {
+    /// Captures a map of agent ID to destructive effect counts from removal previews.
+    pub(crate) fn capture_map(
+        previews: &[super::AgentRemovalPreview],
+    ) -> Result<BTreeMap<Uuid, Self>, PersonRequestError> {
+        let mut agents = BTreeMap::new();
+        for agent in previews {
+            let canceled_tasks = agent
+                .canceled_tasks
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let returned_tasks = agent
+                .returned_tasks
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let withdrawn_requests = agent
+                .withdrawn_requests
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            agents.insert(
+                require_stored_id(&agent.agent_id)?,
+                Self {
+                    goals_released: agent.goals_released,
+                    tasks_canceled: agent.tasks_canceled,
+                    planned_tasks_returned: agent.planned_tasks_returned,
+                    requests_withdrawn: agent.requests_withdrawn,
+                    canceled_tasks,
+                    returned_tasks,
+                    withdrawn_requests,
+                },
+            );
+        }
+        Ok(agents)
+    }
+
     /// Returns true when every current count stays at or below the shown count and named work is a subset.
     pub(crate) fn covers(&self, current: &Self) -> bool {
         current.goals_released <= self.goals_released
@@ -65,53 +102,39 @@ pub(crate) struct MemberFacts {
 impl MemberFacts {
     /// Captures the comparable facts from a member-family preview.
     pub(crate) fn capture(preview: &MemberRemovalPreview) -> Result<Self, PersonRequestError> {
+        Self::capture_parts(
+            &preview.goals,
+            &preview.requests,
+            preview.requests_withdrawn,
+            &preview.agents,
+        )
+    }
+
+    /// Captures comparable member-family facts from their preview components.
+    pub(crate) fn capture_parts(
+        goal_previews: &[super::PassingGoalPreview],
+        request_previews: &[super::PassingRequestsPreview],
+        requests_withdrawn: u64,
+        agent_previews: &[super::AgentRemovalPreview],
+    ) -> Result<Self, PersonRequestError> {
         let mut goals = BTreeMap::new();
-        for goal in &preview.goals {
+        for goal in goal_previews {
             goals.insert(
                 require_stored_id(&goal.goal_id)?,
                 require_stored_id(&goal.recipient.id)?,
             );
         }
         let mut requests = BTreeMap::new();
-        for group in &preview.requests {
+        for group in request_previews {
             *requests
                 .entry(require_stored_id(&group.recipient.id)?)
                 .or_default() += group.count;
         }
-        let mut agents = BTreeMap::new();
-        for agent in &preview.agents {
-            let canceled_tasks = agent
-                .canceled_tasks
-                .iter()
-                .map(|item| require_stored_id(&item.id))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            let returned_tasks = agent
-                .returned_tasks
-                .iter()
-                .map(|item| require_stored_id(&item.id))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            let withdrawn_requests = agent
-                .withdrawn_requests
-                .iter()
-                .map(|item| require_stored_id(&item.id))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            agents.insert(
-                require_stored_id(&agent.agent_id)?,
-                AgentCounts {
-                    goals_released: agent.goals_released,
-                    tasks_canceled: agent.tasks_canceled,
-                    planned_tasks_returned: agent.planned_tasks_returned,
-                    requests_withdrawn: agent.requests_withdrawn,
-                    canceled_tasks,
-                    returned_tasks,
-                    withdrawn_requests,
-                },
-            );
-        }
+        let agents = AgentCounts::capture_map(agent_previews)?;
         Ok(Self {
             goals,
             requests,
-            requests_withdrawn: preview.requests_withdrawn,
+            requests_withdrawn,
             agents,
         })
     }

@@ -2,7 +2,9 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::registration;
-use crate::helpers::{Server, assert_problem, list_page, login, namespace_space_path, request};
+use crate::helpers::{
+    Server, assert_problem, list_page, login, namespace_space_path, preview_confirmation, request,
+};
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{SPACE, create, setup, space_member};
 
@@ -67,7 +69,15 @@ async fn demoted_lead_cannot_replay_file_deletion() {
     space_member(&server, &owner, Method::POST, "admin").await;
     let admin = login(&server, "bob").await;
     let path = format!("{}/versions/1", file_path(&file));
-    let body = json!({"reason":"Outdated", "confirm":true});
+    let confirmation = preview_confirmation(
+        &server,
+        &admin,
+        Method::DELETE,
+        &path,
+        json!({"reason":"Outdated"}),
+    )
+    .await;
+    let body = json!({"reason":"Outdated", "confirm":true, "confirmation":confirmation});
     let (_, key) = replay(
         &server,
         &admin,

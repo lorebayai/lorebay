@@ -9,17 +9,17 @@ use lorebay_core::{
     EraseKnowledgeInput, FileAt, FileVersionDeletion, GoalChanges, KnowledgeTarget, LibraryState,
     NewGoalCheck, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
     NewRoundReadBack, PersonRequestContent, PersonRequestSource, PursuitTarget,
-    ReadBackSuggestionInput, RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput,
-    SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
-    SuggestionTarget, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
-    TaskOutlineContent, TaskOutlineInput, TaskOutlineTextInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round,
-    add_space_member, address_suggestion, ask_question, cancel_task, change_goal, claim_task,
-    correct_suggestion, decline_suggestion, delete_file_version, deliver_ordinary_arrivals,
-    erase_knowledge, finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion,
-    read_suggestion, read_task_by_id, read_task_outline, read_task_outline_text, release_goal,
-    resolve_short_link, return_task, revise_plan, set_goal, submit_person_requests, suggest_goal,
-    suggest_task, take_over_task, withdraw_suggestion,
+    ReadBackSuggestionInput, RelaySignIn, RelayVendor, RemovalConfirmation, RequestAudience,
+    ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion,
+    SuggestionAnchorInput, SuggestionTarget, TaskCancelCode, TaskCancelReason, TaskEnding,
+    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskOutlineTextInput, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskSettings, VerifiedAgentOutcome, VerifiedItemInput,
+    add_person, add_round, add_space_member, address_suggestion, ask_question, cancel_task,
+    change_goal, claim_task, correct_suggestion, decline_suggestion, deliver_ordinary_arrivals,
+    finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion, read_suggestion,
+    read_task_by_id, read_task_outline, read_task_outline_text, release_goal, resolve_short_link,
+    return_task, revise_plan, set_goal, submit_person_requests, suggest_goal, suggest_task,
+    take_over_task, withdraw_suggestion,
 };
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
@@ -27,8 +27,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, append, finish_registration, new_task,
-    next_pid, register, target, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, append, confirm_delete_file_version,
+    confirm_erase_knowledge, finish_registration, new_task, next_pid, register, target,
+    with_postgres, with_sqlite,
 };
 use super::request_reads::RequestReadExt;
 use super::task_claims::StepClock;
@@ -709,7 +710,7 @@ async fn seed_anchor_records(f: &Fixture) -> (CreatedTask, String, String, Strin
 async fn drop_file_version(f: &Fixture, key: &str, version: i64) {
     f.state
         .run_write(async |write| {
-            delete_file_version(
+            confirm_delete_file_version(
                 write,
                 &f.person,
                 FileAt {
@@ -719,7 +720,7 @@ async fn drop_file_version(f: &Fixture, key: &str, version: i64) {
                 FileVersionDeletion {
                     version,
                     reason: "Drop bad version".into(),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                 },
             )
             .await
@@ -1223,7 +1224,7 @@ async fn assert_stepped_in_erasure(f: &Fixture, state: &LibraryState) {
     );
     state
         .run_write(async |write| {
-            erase_knowledge(
+            confirm_erase_knowledge(
                 write,
                 &f.person,
                 SPACE,
@@ -1231,7 +1232,7 @@ async fn assert_stepped_in_erasure(f: &Fixture, state: &LibraryState) {
                     version: None,
                     target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
                     proposal: None,
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     name: Some(title),
                 },
             )

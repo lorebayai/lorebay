@@ -11,6 +11,10 @@ use uuid::Uuid;
 use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_current_versions};
 use super::agent_files::{agent_file_refs, deleted_file_names};
 use super::comments::lock_task_pins_and_comments;
+use super::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget,
+    FileVersionDeleteFacts,
+};
 use super::file_gone::FILE_GONE_DELETED;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -28,8 +32,8 @@ use crate::repository::{
     TaskRepository, TaskResultDeliverableRepository,
 };
 use crate::{
-    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, TaskTarget, TaskTextError,
-    TextSanitizer, Write, WriteOperation,
+    AgentFileError, CallTarget, Caller, FileAt, PINS_SURFACE, RemovalConfirmation, TaskTarget,
+    TaskTextError, TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -37,7 +41,7 @@ use crate::{
 pub struct FileVersionDeletion {
     pub version: i64,
     pub reason: String,
-    pub confirm: bool,
+    pub confirm: RemovalConfirmation,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -49,6 +53,8 @@ pub struct FileVersionDeletePreview {
     pub checks: Vec<Value>,
     pub results: Vec<Value>,
     pub pins: Vec<Value>,
+    #[builder(default = String::new())]
+    pub confirmation: String,
 }
 
 /// Permanently deletes one completed version after a lead confirms its preview.
@@ -133,10 +139,20 @@ pub(super) async fn delete_file_version_locked(
         .find(|locked| locked.id == row.id)
         .ok_or(AgentFileError::NotFound)?;
     check_scopes(write.transaction(), &row).await?;
-    if !input.confirm {
-        return Err(AgentFileError::DeleteConfirm(Box::new(
-            deletion_preview(write, &row).await?,
-        )));
+    match &input.confirm {
+        RemovalConfirmation::Preview => {
+            return Err(AgentFileError::DeleteConfirm(Box::new(
+                deletion_preview(write, &row).await?,
+            )));
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            let preview = deletion_preview(write, &row).await?;
+            let expected = file_deletion_confirmation(row.file_id, preview.number, &preview)?;
+            if !Confirmation::verify(token, &expected) {
+                return Err(AgentFileError::PreviewChanged(Box::new(preview)));
+            }
+        }
+        RemovalConfirmation::Approved => {}
     }
     delete_versions_locked(write, caller, &[(file, row)], &input.reason).await
 }
@@ -263,13 +279,29 @@ pub(super) async fn deletion_preview(
     } else {
         Vec::new()
     };
-    Ok(FileVersionDeletePreview {
+    let mut preview = FileVersionDeletePreview {
         number,
         size: row.size.ok_or(AgentFileError::NotFound)?,
         created_at: ApiTime(row.completed_at.ok_or(AgentFileError::NotFound)?.to_utc()),
         checks,
         results,
         pins,
+        confirmation: String::new(),
+    };
+    preview.confirmation =
+        file_deletion_confirmation(row.file_id, preview.number, &preview)?.encode()?;
+    Ok(preview)
+}
+
+fn file_deletion_confirmation(
+    file: Uuid,
+    version: i64,
+    preview: &FileVersionDeletePreview,
+) -> anyhow::Result<Confirmation> {
+    Ok(Confirmation {
+        operation: ConfirmationOperation::DeleteFileVersion,
+        target: ConfirmationTarget::FileVersion { file, version },
+        facts: ConfirmationFacts::FileVersionDelete(FileVersionDeleteFacts::capture(preview)?),
     })
 }
 

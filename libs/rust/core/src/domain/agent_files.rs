@@ -96,6 +96,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     PartTooLarge { limit: u64 },
     #[error("{}", self.message().english())]
+    PreviewChanged(Box<super::FileVersionDeletePreview>),
+    #[error("{}", self.message().english())]
     RemovePreview {
         preview: Vec<lorebay_problem::PreviewItem>,
     },
@@ -459,6 +461,7 @@ impl AgentFileError {
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
             Self::PartTooLarge { .. } => "validation.payload_too_large",
+            Self::PreviewChanged(_) => "request.preview_changed",
             Self::ScanUnfinished { .. } => SCAN_UNFINISHED_CODE,
             Self::SecretFound { .. } => SECRET_FOUND_CODE,
             Self::SentBelowReceived { .. } => "validation.failed",
@@ -486,6 +489,7 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::TrimConfirm(_) => message!(messages, "file-trim-confirm"),
             Self::TrimPlanExpired => message!(messages, "file-trim-plan-expired"),
             Self::TrimReasonRequired => message!(messages, "file-trim-reason"),
@@ -504,12 +508,7 @@ impl AgentFileError {
             Self::GoalRefused { detail, .. } => detail.clone(),
             Self::InProgress => IdempotencyError::InProgress.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
-            Self::InvalidFilter(field) => match *field {
-                "task" => message!(messages, "core-validation-failed-file-filter-task"),
-                "view" => message!(messages, "core-validation-failed-file-filter-view"),
-                "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
-                _ => message!(messages, "core-validation-failed-file-filter-default"),
-            },
+            Self::InvalidFilter(field) => invalid_filter_message(field),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidVersion(_) => message!(messages, "file-version-invalid"),
             Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
@@ -538,7 +537,18 @@ impl AgentFileError {
             Self::VersionDeleted { tombstone, .. } => tombstone.clone(),
         }
     }
+}
 
+fn invalid_filter_message(field: &str) -> Message {
+    match field {
+        "task" => message!(messages, "core-validation-failed-file-filter-task"),
+        "view" => message!(messages, "core-validation-failed-file-filter-view"),
+        "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
+        _ => message!(messages, "core-validation-failed-file-filter-default"),
+    }
+}
+
+impl AgentFileError {
     /// Whether the server failed, rather than refusing the caller or the bytes.
     pub fn is_server_fault(&self) -> bool {
         matches!(

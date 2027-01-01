@@ -13,7 +13,7 @@ use crate::addressing::Space;
 use crate::agent_shell;
 use crate::args::{AgentFileCommand, FileSearchOptions, OutputMode, Page};
 use crate::constants::{
-    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE, VALIDATION_FAILED,
+    AMBIGUOUS_RECORD, CLI_CONNECTION, CLI_USAGE, FILE_GROUP, FILE_SEARCH_SURFACE,
 };
 use crate::credentials::{Credential, Store, WriteTarget};
 use crate::error::{Failure, Result};
@@ -50,13 +50,15 @@ pub(super) async fn run(
             superseded,
             reason,
             yes,
+            confirmation,
         } => {
-            if superseded {
-                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
-            }
-            let file = file.ok_or_else(invalid_response)?;
-            let target = (space.as_deref(), file.as_str());
-            delete(store, target, (version, reason), (mode, yes)).await
+            delete_or_trim(
+                store,
+                (space, file, version),
+                (superseded, reason),
+                (mode, yes, confirmation),
+            )
+            .await
         }
         AgentFileCommand::Download {
             space,
@@ -90,6 +92,26 @@ pub(super) async fn run(
             report_link(store, space.as_deref(), &file, "withdraw-report").await
         }
     }
+}
+
+async fn delete_or_trim(
+    store: &Store,
+    (space, file, version): (Option<String>, Option<String>, Option<i64>),
+    (superseded, reason): (bool, String),
+    (mode, yes, confirmation): (OutputMode, bool, Option<String>),
+) -> Result<Outcome> {
+    if superseded {
+        if confirmation.is_some() {
+            return Err(Failure::local(
+                CLI_USAGE,
+                "--confirmation applies only when deleting a single file version.",
+            ));
+        }
+        return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
+    }
+    let file = file.ok_or_else(invalid_response)?;
+    let target = (space.as_deref(), file.as_str());
+    delete(store, target, (version, reason), (mode, yes, confirmation)).await
 }
 
 async fn download_named(
@@ -1421,7 +1443,7 @@ async fn delete(
     store: &Store,
     (space, file): (Option<&str>, &str),
     (version, reason): (Option<i64>, String),
-    (mode, yes): (OutputMode, bool),
+    (mode, yes, confirmation): (OutputMode, bool, Option<String>),
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
     let version = required_version(linked, version)?;
@@ -1438,44 +1460,52 @@ async fn delete(
             .await?;
         return Ok(file_output(body));
     }
+    let view = super::space_members::PreviewRender {
+        mode,
+        agent_verb: "",
+        render: render_file_deletion_preview,
+    };
+    let base_body = json!({"reason": reason});
+    if let Some(body) = super::space_members::replay_saved_confirmation(
+        &space.session,
+        Method::DELETE,
+        &base_body,
+        view,
+    )
+    .await?
+    {
+        return Ok(file_output(body));
+    }
     let label = file.clone();
     let (space, pinned_file) =
         super::pin_target(&http, &space, Some((&space.path(&[FILES, &file])?, "id"))).await?;
     let file = pinned_file.unwrap_or(file);
+    let file_id = Uuid::parse_str(&file).map_err(|_| invalid_response())?;
     let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
-    let body = json!({"reason": reason, "confirm": false});
-    match http
-        .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
-        .await
-    {
-        Ok(_) => {
-            return Err(Failure::local(
-                CLI_CONNECTION,
-                "The server did not return a confirmation preview.",
-            ));
-        }
-        Err(Failure::Server { body, .. })
-            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            let preview = deletion_preview_output(body["preview"].clone(), mode);
-            super::space_members::confirm_list(
-                preview,
-                (mode, yes),
-                "",
-                ("Delete", &format!("{label} v{version}")),
-            )?;
-        }
-        Err(error) => return Err(error),
-    }
-    let body = http
-        .authorized(
-            &space.session,
-            Method::DELETE,
-            &path,
-            Some(&json!({"reason": reason, "confirm": true})),
-        )
-        .await?;
+    let target_label = format!("{label} v{version}");
+    let body = super::space_members::confirmed_write(
+        super::space_members::ConfirmTarget {
+            session: &space.session,
+            method: Method::DELETE,
+            path: &path,
+            id: file_id,
+            base_body,
+            confirmation,
+        },
+        super::space_members::ConfirmPrompt {
+            action: "Delete",
+            target: &target_label,
+            yes,
+            view,
+        },
+    )
+    .await?;
     Ok(file_output(body))
+}
+
+fn render_file_deletion_preview(preview: &Value, mode: OutputMode, agent_verb: &str) -> Result<()> {
+    let formatted = deletion_preview_output(preview.clone(), mode);
+    super::space_members::render_member_preview(&formatted, mode, agent_verb)
 }
 
 fn deletion_preview_output(preview: Value, mode: OutputMode) -> Value {

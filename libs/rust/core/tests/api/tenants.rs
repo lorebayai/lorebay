@@ -1,3 +1,4 @@
+use crate::helpers::confirm_change_space_role_cap;
 use lorebay_core::StorageOrigin;
 use lorebay_http::PageSizes;
 mod agent_controls;
@@ -30,13 +31,13 @@ use lorebay_core::{
     ToolNaming, Write, WriteAsk, WriteOperation, WriteScope, WriteSubject, active_open_space_ids,
     active_space_count_in, add_finding, add_goal_update, add_person, add_person_from_setup_link,
     add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_tenant, default_entitlements, delete_space, delete_tenant,
-    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    private_space_ids_in, pursue_goal, read_namespace, read_notifications_in, read_role,
-    read_space, release_tenant_slug, remove_person, resolve_space, restore_space, set_goal,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
+    change_space_hold, change_tenant, count_private_spaces, create_space_as_owner, create_tenant,
+    default_entitlements, delete_space, delete_tenant, get_space_join_prompt_for_tool,
+    list_directory_people, list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename,
+    people_in_tenant, person_by_id, preview_add_member, private_space_ids_in, pursue_goal,
+    read_namespace, read_notifications_in, read_role, read_space, release_tenant_slug,
+    remove_person, resolve_space, restore_space, set_goal, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -2087,15 +2088,10 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let state = &requests.state;
     let goal = seed_archive_goal(state, owner).await?;
     let original = get_space_join_prompt(state, owner, SPACE).await?;
-    let error = archive_space(
-        state,
-        owner,
-        SPACE,
-        lorebay_core::RemovalConfirmation::Preview,
-    )
-    .await
-    .err()
-    .context("expected refusal")?;
+    let error = archive_space(state, owner, SPACE, RemovalConfirmation::Preview)
+        .await
+        .err()
+        .context("expected refusal")?;
     let SpaceError::ArchiveConfirm(preview) = error else {
         anyhow::bail!("expected an archive preview, got {error}");
     };
@@ -2111,7 +2107,7 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
         state,
         owner,
         SPACE,
-        lorebay_core::RemovalConfirmation::Confirmed(fresh.confirmation),
+        RemovalConfirmation::Confirmed(fresh.confirmation),
     )
     .await?;
     assert_eq!(archived.state, "archived");
@@ -2655,7 +2651,7 @@ async fn person_joins_an_open_space_at_its_joining_role() {
 }
 
 async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceRoleCapInput, change_space_role_cap};
+    use lorebay_core::SpaceRoleCapInput;
     let (state, owner) = (&fixture.state, &fixture.person);
     let space =
         create_space_as_owner(state, owner, NewSpace::new("Joinable".into(), None)?).await?;
@@ -2669,14 +2665,11 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     state
         .run_write(async |write| {
-            change_space_role_cap(
+            confirm_change_space_role_cap(
                 write,
-                &person.tenant_id,
-                TenantKind::Org,
-                &id,
+                (&person.tenant_id, TenantKind::Org, &id),
                 None,
                 SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?,
-                true,
             )
             .await
         })
@@ -3030,6 +3023,16 @@ async fn add_member_names_subject_person_in_preview_and_write() {
     with_sqlite(async |fixture, _| check_add_member_asks(fixture).await.unwrap()).await;
 }
 
+async fn cap_viewer(state: &LibraryState, tenant: &str, id: &str) -> anyhow::Result<()> {
+    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?;
+    state
+        .run_write(async |w| {
+            confirm_change_space_role_cap(w, (tenant, TenantKind::Org, id), None, cap).await
+        })
+        .await?;
+    Ok(())
+}
+
 async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     let owner = Caller {
         channel: Some(ActorChannel::Web),
@@ -3045,13 +3048,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
         access_change(None, Some(SpaceRole::Admin), None)?,
     )
     .await?;
-    let cap = SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?;
-    let tenant = owner.tenant_id.as_str();
-    state
-        .run_write(async |write| {
-            change_space_role_cap(write, tenant, TenantKind::Org, &id, None, cap, true).await
-        })
-        .await?;
+    cap_viewer(state, &owner.tenant_id, &id).await?;
     let recorder = Arc::new(MemberAsks {
         expected: (owner.clone(), space.id.clone(), id.clone()),
         previews: Mutex::default(),

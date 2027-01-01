@@ -1,11 +1,12 @@
 use lorebay_core::{
     Caller, CallerError, FactsReader, HOST_WORDS_FACT, HostReason, SpaceError, SpaceMemberError,
-    SpaceRole, SpaceRoleCapInput, TenantKind, change_space_role_cap, moment_facts,
-    read_person_request, read_role, remove_space_member_for_host, resolve_space,
+    SpaceRole, SpaceRoleCapInput, TenantKind, moment_facts, read_person_request, read_role,
+    remove_space_member_for_host, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
+use crate::helpers;
 use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
@@ -40,7 +41,8 @@ async fn capped_successor(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |write| {
             let (tenant, id) = (&bob.tenant_id, &bob.person_id);
-            change_space_role_cap(write, tenant, TenantKind::Org, id, None, cap, true).await
+            helpers::confirm_change_space_role_cap(write, (tenant, TenantKind::Org, id), None, cap)
+                .await
         })
         .await?;
     let space = space_id(fixture, &fixture.person, SPACE).await?;

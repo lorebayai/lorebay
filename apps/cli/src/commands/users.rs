@@ -37,9 +37,12 @@ pub(super) async fn run(
             person_add::run(store, name, id, username).await
         }
         PersonCommand::Change { person, name, role } => change(store, &person, name, role).await,
-        PersonCommand::Remove { person, id, yes } => {
-            person_remove::run(store, person, id, yes, mode).await
-        }
+        PersonCommand::Remove {
+            person,
+            id,
+            yes,
+            confirmation,
+        } => person_remove::run(store, person, id, (yes, confirmation), mode).await,
         PersonCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
             let namespace = &session.sign_in.namespace;

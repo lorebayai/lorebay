@@ -25,6 +25,9 @@ use super::words::{
 };
 use super::{GoalDrop, GoalError, GoalWrite};
 use crate::StoredReason;
+use crate::domain::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, DropGoalFacts,
+};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::space_access::SpaceAccessError;
@@ -36,7 +39,7 @@ use crate::domain::task_state::{TaskState, change_state, record_goal_states};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, PersonRequestRepository, TaskRepository};
-use crate::{Caller, TASK_CANCELED, Write, WriteOperation, messages};
+use crate::{Caller, RemovalConfirmation, TASK_CANCELED, Write, WriteOperation, messages};
 
 /// Whether ending preview lines join into one sentence or stand on their own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -111,33 +114,102 @@ pub async fn drop_goal(
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
-    if !input.confirm {
-        super::change_proposal::lock_tasks_and_requests(
-            write,
-            &locked,
-            super::change_proposal::TaskScope::None,
-            None,
-        )
-        .await?;
-        let pursuer = pursuer_name(write, caller, row.id).await?;
-        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
-        return Err(GoalError::DropPreview {
-            goal: goal_key(row),
-            preview: ending_preview_lines(row, pursuer.as_ref(), &open, PreviewCase::Separate),
-        });
+    match input.confirm {
+        RemovalConfirmation::Preview => {
+            super::change_proposal::lock_tasks_and_requests(
+                write,
+                &locked,
+                super::change_proposal::TaskScope::None,
+                None,
+            )
+            .await?;
+            let (preview, confirmation, _) = drop_preview_and_token(write, caller, row).await?;
+            Err(GoalError::DropPreview {
+                goal: goal_key(row),
+                preview,
+                confirmation,
+            })
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
+            let (preview, confirmation, expected) =
+                drop_preview_and_token(write, caller, row).await?;
+            if !Confirmation::verify(&token, &expected) {
+                return Err(GoalError::DropPreviewChanged {
+                    goal: goal_key(row),
+                    preview,
+                    confirmation,
+                });
+            }
+            finish_drop_goal(write, caller, &authorized, row, (input.reason, open)).await
+        }
+        RemovalConfirmation::Approved => {
+            let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
+            finish_drop_goal(write, caller, &authorized, row, (input.reason, open)).await
+        }
     }
-    let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
-    let ending = Ending::Dropped(input.reason);
+}
+
+async fn finish_drop_goal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    authorized: &AuthorizedSpace,
+    row: &space_goal::Model,
+    (reason, open): (String, Vec<space_task::Model>),
+) -> Result<GoalWrite, GoalError> {
+    let ending = Ending::Dropped(reason);
     let updated = end_goal(write, caller, row, (ending, open)).await?;
-    let actor = (caller, &authorized);
+    let actor = (caller, authorized);
     confirmation::sync(write, actor, &updated, Touched::Nothing).await?;
     render(
         (write.transaction(), write.state(), caller),
         updated,
-        &authorized,
+        authorized,
         None,
     )
     .await
+}
+
+async fn drop_preview_and_token(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+) -> Result<(Vec<Message>, String, Confirmation), GoalError> {
+    let pursuer = pursuer_name(write, caller, row.id).await?;
+    let open = preview_open_with_descendants(write.transaction(), row.id).await?;
+    let preview = ending_preview_lines(row, pursuer.as_ref(), &open, PreviewCase::Separate);
+    let expected = drop_goal_confirmation(row, pursuer.as_ref(), &open)?;
+    let confirmation = expected.encode()?;
+    Ok((preview, confirmation, expected))
+}
+
+fn drop_goal_confirmation(
+    row: &space_goal::Model,
+    pursuer: Option<&(String, space_goal_pursuit::Model)>,
+    open: &[space_task::Model],
+) -> anyhow::Result<Confirmation> {
+    let mut planned_canceled = 0_u64;
+    let mut told_tasks = BTreeSet::new();
+    for task in open {
+        if task.state == "planned" {
+            planned_canceled += 1;
+        } else {
+            told_tasks.insert(task.id);
+        }
+    }
+    let released_agents = pursuer
+        .iter()
+        .map(|(_, pursuit)| pursuit.agent_id)
+        .collect::<BTreeSet<_>>();
+    Ok(Confirmation {
+        operation: ConfirmationOperation::DropGoal,
+        target: ConfirmationTarget::Goal(row.id),
+        facts: ConfirmationFacts::DropGoal(DropGoalFacts {
+            planned_canceled,
+            released_agents,
+            told_tasks,
+        }),
+    })
 }
 
 /// What ending a goal does to its pursuit and open tasks, a line each.

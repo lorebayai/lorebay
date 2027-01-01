@@ -34,17 +34,16 @@ use lorebay_core::{
     LinkReadError, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget,
     NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, PageOptions,
     RemovalConfirmation, SpaceMemberError, SpaceRole, accept_goal, add_space_member,
-    change_space_member_role_in, decline_goal, drop_goal, find_link, get_goal, inbox_scope,
-    list_goals, list_namespace_goals, offer_goal, read_browser_link, read_inbox_record,
-    read_notifications_in, read_space_member, remove_person, remove_space_member_in,
-    resolve_short_link, set_goal,
+    change_space_member_role_in, decline_goal, find_link, get_goal, inbox_scope, list_goals,
+    list_namespace_goals, offer_goal, read_browser_link, read_inbox_record, read_notifications_in,
+    read_space_member, remove_person, remove_space_member_in, resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, new_space, org_member, page, uid,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, confirm_drop_goal, new_space,
+    org_member, page, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 use crate::request_reads::RequestReadExt;
@@ -576,10 +575,10 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
         .run_write(async |w| {
             let input = GoalDrop {
                 reason: "Done".into(),
-                confirm: true,
+                confirm: RemovalConfirmation::Preview,
                 revision: None,
             };
-            drop_goal(w, &ana, SPACE, &dropped.key, input).await
+            confirm_drop_goal(w, &ana, SPACE, &dropped.key, input).await
         })
         .await
         .unwrap();
@@ -966,10 +965,10 @@ async fn assert_viewer_offer_refusals(
         .run_write(async |w| {
             let input = GoalDrop {
                 reason: "Done".into(),
-                confirm: true,
+                confirm: RemovalConfirmation::Preview,
                 revision: None,
             };
-            drop_goal(w, ana, SPACE, dropped_key, input).await
+            confirm_drop_goal(w, ana, SPACE, dropped_key, input).await
         })
         .await
         .unwrap();

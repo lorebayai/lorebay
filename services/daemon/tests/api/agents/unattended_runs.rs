@@ -10,8 +10,9 @@ use crate::accounts::account_stop::agent_tokens_in;
 use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts_with};
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client, call, call_error, create_password_session_ok, create_space,
-    join_agent_in_namespace, list_page, namespace_path, namespace_space_path, request,
+    authorize_for_client, call, call_error, confirmed_empty_write, create_password_session_ok,
+    create_space, join_agent_in_namespace, list_page, namespace_path, namespace_space_path,
+    request,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
@@ -472,9 +473,7 @@ impl StoppedRunFixture {
 
     async fn remove_ren(&self) {
         let path = namespace_path(&format!("/people/{}", self.ren_id));
-        let body = json!({"confirm": true});
-        let removed = request(&self.server, &self.alice, Method::DELETE, &path, body).await;
-        assert_eq!(removed.status(), StatusCode::OK);
+        confirmed_empty_write(&self.server, &self.alice, Method::DELETE, &path).await;
     }
 
     async fn restore_ren(&self) {

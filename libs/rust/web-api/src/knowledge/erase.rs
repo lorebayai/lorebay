@@ -2,8 +2,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallTarget, Caller, EraseKnowledgeInput, WriteCall, WriteOperation, Written, erase_knowledge,
-    find_matching_repeat, read_space, write_once,
+    CallTarget, Caller, EraseKnowledgeInput, RemovalConfirmation, WriteCall, WriteOperation,
+    Written, erase_knowledge, find_matching_repeat, read_space, write_once,
 };
 use lorebay_http::{IdempotencyKey, KeyedWrite, RecordedOutcome, WriteOutcome};
 use lorebay_problem::ProblemDocument;
@@ -33,6 +33,8 @@ const ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}
 pub(crate) struct EraseKnowledgeRequest {
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    confirmation: Option<String>,
     name: Option<String>,
 }
 
@@ -54,6 +56,7 @@ pub(crate) struct EraseKnowledgeResponse {
         (status = 202, description = "Agent's Approval is waiting for its Owner"),
         (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.preview_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
     )
 )]
@@ -77,6 +80,7 @@ pub(crate) async fn erase<S: WebApiState>(
         (status = 202, description = "Agent's Approval is waiting for its Owner"),
         (status = 403, description = "access.role_not_allowed", body = ProblemDocument),
         (status = 404, description = "not_found.generic", body = ProblemDocument),
+        (status = 409, description = "request.preview_changed", body = ProblemDocument),
         (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch", body = ProblemDocument),
     )
 )]
@@ -111,11 +115,15 @@ async fn erase_selected<S: WebApiState>(
         key,
         (
             arguments(&path, &request, version),
+            (request.confirm, request.confirmation.clone()),
             EraseKnowledgeInput {
                 version,
                 target: Some(target),
                 proposal: None,
-                confirm: request.confirm,
+                confirm: RemovalConfirmation::from_wire(
+                    Some(request.confirm),
+                    request.confirmation,
+                ),
                 name: request.name,
             },
         ),
@@ -140,7 +148,7 @@ pub(crate) struct ProposalTextPath {
         (status = 202, description = "Agent's Approval is waiting for its Owner"),
         (status = 403, description = "access.role_not_allowed; caller.person_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_open", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_open; request.preview_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed with preview; knowledge.confirm_mismatch; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
     )
 )]
@@ -160,11 +168,15 @@ pub(crate) async fn erase_proposal<S: WebApiState>(
         key,
         (
             json!({"proposal":path.proposal,"name":request.name}),
+            (request.confirm, request.confirmation.clone()),
             EraseKnowledgeInput {
                 version: None,
                 target: None,
                 proposal: Some(path.proposal.to_string()),
-                confirm: request.confirm,
+                confirm: RemovalConfirmation::from_wire(
+                    Some(request.confirm),
+                    request.confirmation,
+                ),
                 name: request.name,
             },
         ),
@@ -177,7 +189,11 @@ async fn perform_erase<S: WebApiState>(
     caller: &Caller,
     (space, route, ids): (String, &str, Vec<Uuid>),
     key: Option<IdempotencyKey>,
-    (arguments, input): (serde_json::Value, EraseKnowledgeInput),
+    (arguments, (confirm, confirmation), input): (
+        serde_json::Value,
+        (bool, Option<String>),
+        EraseKnowledgeInput,
+    ),
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         return ask_for_change(
@@ -193,7 +209,8 @@ async fn perform_erase<S: WebApiState>(
     // Entry and version erasure must match the request fingerprint built by prepare_repeat.
     let body = if input.proposal.is_none() {
         let request = EraseKnowledgeRequest {
-            confirm: input.confirm,
+            confirm,
+            confirmation,
             name: input.name.clone(),
         };
         match input.version {
@@ -202,7 +219,7 @@ async fn perform_erase<S: WebApiState>(
         }
         .map_err(anyhow::Error::from)?
     } else {
-        json!((&arguments, input.confirm))
+        json!((&arguments, confirm, confirmation))
     };
     let keyed = keyed_write(caller, key, ("DELETE", route, ids), Some(&body))?;
     let call = WriteCall {

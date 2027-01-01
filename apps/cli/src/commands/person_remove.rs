@@ -9,7 +9,10 @@ use uuid::Uuid;
 
 use crate::addressing;
 use crate::args::OutputMode;
-use crate::constants::{CLI_CONNECTION, NAMESPACES, PERSON_GROUP, VALIDATION_FAILED};
+use crate::constants::{
+    CLI_CANCELLED, CLI_CONNECTION, NAMESPACES, PERSON_GROUP, REQUEST_PREVIEW_CHANGED,
+    VALIDATION_FAILED,
+};
 use crate::credentials::{Session, Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, required_text};
@@ -23,7 +26,7 @@ pub(super) async fn run(
     store: &Store,
     person: Option<String>,
     id: Option<String>,
-    yes: bool,
+    (yes, confirmation): (bool, Option<String>),
     mode: OutputMode,
 ) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
@@ -39,30 +42,76 @@ pub(super) async fn run(
         return ask_as_agent(&session, &id).await;
     }
     // A removal sent before keeps its person: the name may be someone else's by now.
-    let sent = WriteKey::saved_target(store, &session.sign_in).await?;
-    let (id, labels, preview, note) = match sent {
-        Some(sent) => {
-            let id = sent.id.to_string();
-            let labels = labels(&session, &id).await?;
-            let note = ". That finishes the removal sent before.";
-            (id, labels, Value::Array(Vec::new()), note)
-        }
-        None => {
-            let id = resolve_id(&session, person, id, mode).await?;
-            let (labels, preview) = ask(&session, &id, (yes, mode)).await?;
-            (id, labels, preview, "")
-        }
-    };
+    if let Some(sent) = WriteKey::saved_target(store, &session.sign_in).await? {
+        return replay_person_remove(store, &session, sent, mode).await;
+    }
+    let id = resolve_id(&session, person, id, mode).await?;
+    if let Some(token) = confirmation {
+        return explicit_person_remove(store, &session, &id, token, mode).await;
+    }
+    ask_and_confirm(&session, &id, (yes, mode)).await
+}
+
+async fn replay_person_remove(
+    store: &Store,
+    session: &Session,
+    sent: WriteTarget,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let id = sent.id.to_string();
+    let labels = labels(session, &id).await?;
     let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
-    let person = Uuid::parse_str(&id).map_err(|_| invalid_response())?;
-    let target = WriteTarget::builder().id(person).build();
+    let target = WriteTarget::builder()
+        .id(sent.id)
+        .confirmation(sent.confirmation.clone())
+        .build();
     // Returns without finishing, which could drop the person another run still needs.
+    if write.bind_target(store, target).await?.id != sent.id {
+        return Err(bound_elsewhere());
+    }
+    let note = ". That finishes the removal sent before.";
+    let result = confirmed(
+        session,
+        &id,
+        &write,
+        &labels,
+        (Value::Array(Vec::new()), note, sent.confirmation.as_deref()),
+    )
+    .await;
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    write.finish(store, exit).await?;
+    hint_person_preview_changed(&result, &labels, mode)?;
+    result
+}
+
+async fn explicit_person_remove(
+    store: &Store,
+    session: &Session,
+    id: &str,
+    token: String,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let labels = labels(session, id).await?;
+    let write = WriteKey::begin_with_target(store, &session.sign_in).await?;
+    let person = Uuid::parse_str(id).map_err(|_| invalid_response())?;
+    let target = WriteTarget::builder()
+        .id(person)
+        .confirmation(Some(token.clone()))
+        .build();
     if write.bind_target(store, target).await?.id != person {
         return Err(bound_elsewhere());
     }
-    let result = confirmed(&session, &id, &write, &labels, (preview, note)).await;
+    let result = confirmed(
+        session,
+        id,
+        &write,
+        &labels,
+        (Value::Array(Vec::new()), "", Some(&token)),
+    )
+    .await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(store, exit).await?;
+    hint_person_preview_changed(&result, &labels, mode)?;
     result
 }
 
@@ -98,56 +147,165 @@ async fn ask_as_agent(session: &Session, id: &str) -> Result<Outcome> {
     Ok(Outcome::completion_with_body(body, "Person removed."))
 }
 
-/// Shows what the removal changes and returns once the person agrees to it.
-async fn ask(
+/// Shows what the removal changes and sends the confirmed removal once agreed.
+async fn ask_and_confirm(
     session: &Session,
     id: &str,
     (yes, mode): (bool, OutputMode),
-) -> Result<(Labels, Value)> {
+) -> Result<Outcome> {
     let http = Http::for_session(session)?;
     let path = person_path(session, id)?;
-    let mut reviewed = preview(&http, session, &path).await?;
-    loop {
-        let labels = labels(session, id).await?;
-        let refusal = items(&reviewed).find(|item| item["kind"] == "refusal");
+    let (reviewed, confirmation) = preview(&http, session, &path).await?;
+    let labels = labels(session, id).await?;
+    if let Some(refusal) = items(&reviewed).find(|item| item["kind"] == "refusal") {
         // A refusal carries the list itself, so a failure stays one object on standard error.
-        print_list(&reviewed, mode, !yes && refusal.is_none(), &labels)?;
-        if let Some(refusal) = refusal {
-            let mut body = json!({
-                "code": refusal["code"],
-                "detail": refusal["sentence"],
-                "status": refusal["status"],
-                "exit_code": 1,
-                "preview": reviewed,
-            });
-            if !refusal["members"].is_null() {
-                body["members"] = refusal["members"].clone();
-            }
-            return Err(Failure::server(body));
+        print_list(&reviewed, mode, &labels)?;
+        let mut body = json!({
+            "code": refusal["code"],
+            "detail": refusal["sentence"],
+            "status": refusal["status"],
+            "exit_code": 1,
+            "preview": reviewed,
+        });
+        if !refusal["members"].is_null() {
+            body["members"] = refusal["members"].clone();
         }
-        if yes {
-            return Ok((labels, reviewed));
-        }
+        return Err(Failure::server(body));
+    }
+    if yes || !io::stdin().is_terminal() {
+        print_list(&reviewed, mode, &labels)?;
+        return Err(Failure::local(
+            CLI_CANCELLED,
+            format!("Confirm with --confirmation {confirmation}"),
+        )
+        .local_with_confirmation(reviewed, confirmation));
+    }
+    person_confirm_loop(session, id, &labels, (reviewed, confirmation), mode).await
+}
+
+async fn person_confirm_loop(
+    session: &Session,
+    id: &str,
+    labels: &Labels,
+    (mut reviewed, mut confirmation): (Value, String),
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let person = Uuid::parse_str(id).map_err(|_| invalid_response())?;
+    let mut write: Option<WriteKey> = None;
+    loop {
+        show_preview(&reviewed, &confirmation, mode, labels)?;
         let (org, name) = (&labels.org, &labels.name);
-        output::confirm("Remove", &format!("{name} from {org}")).map_err(|error| {
-            if matches!(mode, OutputMode::Json) {
-                error.local_with_preview(reviewed.clone())
+        if let Err(error) = output::confirm("Remove", &format!("{name} from {org}")) {
+            if let Some(key) = write.take() {
+                key.finish(&session.store, error.exit_code()).await?;
+            }
+            return Err(if matches!(mode, OutputMode::Json) {
+                error.local_with_confirmation(reviewed, confirmation)
             } else {
                 error
-            }
-        })?;
+            });
+        }
         if WriteKey::saved_target(&session.store, &session.sign_in)
             .await?
             .is_some_and(|target| target.id.to_string() != id)
         {
             return Err(bound_elsewhere());
         }
-        let current = preview(&http, session, &path).await?;
-        if preview_signature(&current) == preview_signature(&reviewed) {
-            return Ok((labels, current));
+        let key = ensure_person_key(&mut write, session, person, &confirmation).await?;
+        match confirmed(
+            session,
+            id,
+            key,
+            labels,
+            (reviewed.clone(), "", Some(&confirmation)),
+        )
+        .await
+        {
+            Ok(outcome) => {
+                if let Some(key) = write.take() {
+                    key.finish(&session.store, 0).await?;
+                }
+                return Ok(outcome);
+            }
+            Err(Failure::Server { ref body, .. })
+                if body["code"] == REQUEST_PREVIEW_CHANGED
+                    && body["preview"].is_array()
+                    && body["confirmation"].is_string() =>
+            {
+                if !matches!(mode, OutputMode::Json) {
+                    output::hint("This changed since you read it.")?;
+                }
+                reviewed = body["preview"].clone();
+                confirmation = body["confirmation"].as_str().unwrap_or_default().to_owned();
+            }
+            Err(error) => {
+                if let Some(key) = write.take() {
+                    key.finish(&session.store, error.exit_code()).await?;
+                }
+                return Err(error);
+            }
         }
-        reviewed = current;
     }
+}
+
+async fn ensure_person_key<'a>(
+    slot: &'a mut Option<WriteKey>,
+    session: &Session,
+    person: Uuid,
+    confirmation: &str,
+) -> Result<&'a WriteKey> {
+    if let Some(key) = slot.as_ref() {
+        key.update_target_confirmation(&session.store, confirmation.to_owned())
+            .await?;
+    } else {
+        let key = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+        let target = WriteTarget::builder()
+            .id(person)
+            .confirmation(Some(confirmation.to_owned()))
+            .build();
+        if key.bind_target(&session.store, target).await?.id != person {
+            return Err(bound_elsewhere());
+        }
+        *slot = Some(key);
+    }
+    slot.as_ref().ok_or_else(invalid_response)
+}
+
+fn hint_person_preview_changed(
+    result: &Result<Outcome>,
+    labels: &Labels,
+    mode: OutputMode,
+) -> Result<()> {
+    if let Err(Failure::Server { body, .. }) = result
+        && body["code"] == REQUEST_PREVIEW_CHANGED
+        && !matches!(mode, OutputMode::Json)
+    {
+        output::hint("This changed since you read it.")?;
+        print_list(&body["preview"], mode, labels)?;
+        if let Some(new_val) = body["confirmation"].as_str() {
+            output::hint(&format!("Confirm with --confirmation {new_val}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn show_preview(
+    preview: &Value,
+    confirmation: &str,
+    mode: OutputMode,
+    labels: &Labels,
+) -> Result<()> {
+    if matches!(mode, OutputMode::Json) {
+        if io::stdin().is_terminal() {
+            writeln!(
+                io::stderr().lock(),
+                "{}",
+                json!({"preview": preview, "confirmation": confirmation})
+            )?;
+        }
+        return Ok(());
+    }
+    print_list(preview, mode, labels)
 }
 
 struct Labels {
@@ -176,11 +334,14 @@ async fn confirmed(
     Labels {
         org, name, actor, ..
     }: &Labels,
-    (preview, note): (Value, &str),
+    (preview, note, confirmation): (Value, &str, Option<&str>),
 ) -> Result<Outcome> {
     let http = Http::for_session(session)?;
     let path = person_path(session, id)?;
-    let confirm = json!({"confirm": true});
+    let confirm = match confirmation {
+        Some(token) => json!({"confirm": true, "confirmation": token}),
+        None => json!({"confirm": true}),
+    };
     let call = (Method::DELETE, path.as_str());
     let done = http
         .authorized_keyed(session, call, Some(&confirm), write)
@@ -262,7 +423,7 @@ async fn person_name(http: &Http, session: &Session, id: &str) -> Result<String>
     Ok(output::safe(required_text(&page["items"][0], "name")?))
 }
 
-async fn preview(http: &Http, session: &Session, path: &str) -> Result<Value> {
+async fn preview(http: &Http, session: &Session, path: &str) -> Result<(Value, String)> {
     let unconfirmed = json!({"confirm": false});
     match http
         .authorized_without_key(session, Method::DELETE, path, Some(&unconfirmed))
@@ -271,7 +432,11 @@ async fn preview(http: &Http, session: &Session, path: &str) -> Result<Value> {
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
-            Ok(body["preview"].clone())
+            let confirmation = body["confirmation"]
+                .as_str()
+                .ok_or_else(invalid_response)?
+                .to_owned();
+            Ok((body["preview"].clone(), confirmation))
         }
         Err(error) => Err(error),
         Ok(_) => Err(Failure::local(
@@ -285,11 +450,8 @@ fn items(list: &Value) -> impl Iterator<Item = &Value> {
     list.as_array().into_iter().flatten()
 }
 
-fn print_list(preview: &Value, mode: OutputMode, asking: bool, labels: &Labels) -> Result<()> {
+fn print_list(preview: &Value, mode: OutputMode, labels: &Labels) -> Result<()> {
     if matches!(mode, OutputMode::Json) {
-        if asking && io::stdin().is_terminal() {
-            writeln!(io::stderr().lock(), "{}", json!({"preview": preview}))?;
-        }
         return Ok(());
     }
     output::hint(&format!("Removing {} from {}:", labels.name, labels.org))?;
@@ -501,59 +663,6 @@ fn private_goals(item: &Value) -> String {
         "{} in {spaces} {verb} to each space's Owner",
         many(goals, "goal")
     )
-}
-
-fn preview_signature(preview: &Value) -> Vec<Value> {
-    let mut keys: Vec<Value> = items(preview).map(item_signature).collect();
-    keys.sort_by_key(Value::to_string);
-    keys
-}
-
-fn item_signature(item: &Value) -> Value {
-    match item["kind"].as_str() {
-        Some("goal") => json!([
-            "goal",
-            item["space_id"],
-            item["goal_id"],
-            item["recipient"]["id"],
-        ]),
-        Some("private_goals") => json!(["private_goals", item["goals"], item["spaces"]]),
-        Some("requests") => json!([
-            "requests",
-            item["space_id"],
-            item["recipient"]["id"],
-            item["count"],
-        ]),
-        Some("space_owners") => {
-            let mut owners: Vec<&str> = items(&item["owners"])
-                .filter_map(|owner| owner["id"].as_str())
-                .collect();
-            owners.sort_unstable();
-            let mut gaining: Vec<&str> = items(&item["gaining_owner_ids"])
-                .filter_map(Value::as_str)
-                .collect();
-            gaining.sort_unstable();
-            json!([
-                "space_owners",
-                item["space_id"],
-                item["private"],
-                owners,
-                gaining,
-            ])
-        }
-        Some("agent") => json!([
-            "agent",
-            item["agent_id"],
-            item["tasks_canceled"],
-            item["planned_tasks_returned"],
-            item["requests_withdrawn"],
-            item["goals_released"],
-        ]),
-        Some("withdrawn_requests") => {
-            json!(["withdrawn_requests", item["space_id"], item["count"]])
-        }
-        _ => item.clone(),
-    }
 }
 
 fn number(item: &Value, field: &str) -> u64 {

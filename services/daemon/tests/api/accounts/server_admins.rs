@@ -173,14 +173,23 @@ async fn removing_person_ends_their_unused_password_setup_link() {
     let people = browser_people(&server, &alice).await;
     let id = person(&people, ADMIN)["id"].as_str().unwrap();
 
-    let removed = server
-        .internal(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{id}")),
-            "127.0.0.1",
-        )
+    let removal_path = namespace_path(&format!("/people/{id}"));
+    let preview = server
+        .internal(Method::DELETE, &removal_path, "127.0.0.1")
         .bearer_auth(alice["access_token"].as_str().unwrap())
-        .json(&json!({"confirm":true}))
+        .json(&json!({"confirm": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let removed = server
+        .internal(Method::DELETE, &removal_path, "127.0.0.1")
+        .bearer_auth(alice["access_token"].as_str().unwrap())
+        .json(&json!({"confirm":true, "confirmation":confirmation}))
         .send()
         .await
         .unwrap();
@@ -264,7 +273,10 @@ async fn configured_admin_refuses_demotion_removal_and_deletion() {
     let member = json!({"role": "member"});
     let demoted = server.json(Method::PATCH, &path, member, token).await;
     let preview = server.json(Method::DELETE, &path, json!({}), token).await;
-    let confirm = json!({"confirm": true});
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let preview = assert_problem(preview, status, "validation.failed").await;
+    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
+    let confirm = json!({"confirm": true, "confirmation": confirmation});
     let removed = server.json(Method::DELETE, &path, confirm, token).await;
 
     let sentence = "alice is named a Server admin in this server's configuration; \
@@ -275,8 +287,6 @@ async fn configured_admin_refuses_demotion_removal_and_deletion() {
         assert_eq!(problem["detail"], sentence);
         assert_eq!(problem["exit_code"], 1);
     }
-    let status = StatusCode::UNPROCESSABLE_ENTITY;
-    let preview = assert_problem(preview, status, "validation.failed").await;
     let items = preview["preview"].as_array().unwrap();
     let refusal = items.iter().find(|item| item["kind"] == "refusal").unwrap();
     assert_eq!(refusal["code"], "server.configured_admin");

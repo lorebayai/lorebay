@@ -765,15 +765,8 @@ async fn expired_token_stays_expired_when_removed_from_org() {
     let (browser, ren_id) = join_ren(&server).await;
     let created = token(&server, &browser, json!({"name":"stale-org"})).await;
     backdate_token(&server, &created).await;
-    let removed = server
-        .json(
-            Method::DELETE,
-            &namespace_path(&format!("/people/{ren_id}")),
-            json!({"confirm":true}),
-            owner["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    let removal_path = namespace_path(&format!("/people/{ren_id}"));
+    helpers::confirmed_empty_write(&server, &owner, Method::DELETE, &removal_path).await;
     let added = server
         .json(
             Method::POST,

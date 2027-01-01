@@ -1,4 +1,4 @@
-use lorebay_core::{SpaceRoleCapInput, TenantKind, change_space_role_cap};
+use lorebay_core::{RemovalConfirmation, SpaceRoleCapInput, TenantKind};
 use sea_orm::sea_query::{Alias, LockType, Query};
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop,
     GoalOutlineTextInput, LibraryState, PursuedGoal, PursuitTarget, WriteOperation,
-    change_agent_member_role, change_goal, drop_goal, end_agent_work, list_arrivals, pursue_goal,
+    change_agent_member_role, change_goal, end_agent_work, list_arrivals, pursue_goal,
     read_goal_outline_text, release_goal, remove_agent, remove_person_as, reopen_goal,
 };
 use sea_orm::TransactionTrait;
@@ -212,11 +212,11 @@ async fn pursue_goal_refuses_each_documented_error() {
 pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
     let input = GoalDrop {
         reason: "Partner pulled out".into(),
-        confirm: true,
+        confirm: RemovalConfirmation::Preview,
         revision: None,
     };
     state
-        .run_write(async |write| drop_goal(write, person, SPACE, key, input).await)
+        .run_write(async |write| helpers::confirm_drop_goal(write, person, SPACE, key, input).await)
         .await
         .unwrap();
 }
@@ -506,7 +506,13 @@ async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) {
     let (tenant, id) = (&person.tenant_id, person.person_id());
     f.state
         .run_write(async |write| {
-            change_space_role_cap(write, tenant, TenantKind::Org, id, None, input, true).await
+            helpers::confirm_change_space_role_cap(
+                write,
+                (tenant, TenantKind::Org, id),
+                None,
+                input,
+            )
+            .await
         })
         .await
         .unwrap();

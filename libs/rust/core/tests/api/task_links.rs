@@ -1,8 +1,8 @@
 use lorebay_core::{
     AgentFileError, Caller, CancelTaskInput, CreatedTask, FileAt, FileVersionDeletion, FoundLink,
     LibraryState, LinkAddress, LinkKind, LinkReadError, NewAgentFileLink, NewTask, PersonDetails,
-    TaskCancelCode, TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery, TaskOutlineInput,
-    TaskState, add_person, cancel_task, claim_task, delete_file_version, link_agent_file,
+    RemovalConfirmation, TaskCancelCode, TaskCancelReason, TaskError, TaskFlagKind, TaskGroupQuery,
+    TaskOutlineInput, TaskState, add_person, cancel_task, claim_task, link_agent_file,
     list_namespace_tasks, list_task_groups, plan_task, read_browser_link, read_item_link,
     read_linked_file, read_space, read_task, read_task_by_id, read_task_outline,
 };
@@ -13,8 +13,8 @@ use uuid::Uuid;
 use super::agent_file_stores::support::{erase_with_cause, put, report, start};
 use super::declined_duplicates::{refused_state, task_id};
 use super::helpers::{
-    Fixture, OTHER_TENANT_ID, SPACE, filters, page, spawn_tenant, target, title,
-    with_local_blob_stores, with_postgres, with_sqlite,
+    Fixture, OTHER_TENANT_ID, SPACE, confirm_delete_file_version, filters, page, spawn_tenant,
+    target, title, with_local_blob_stores, with_postgres, with_sqlite,
 };
 use super::pins::{space_id, tombstone};
 use super::space_target;
@@ -561,7 +561,7 @@ async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
     fixture
         .state
         .run_write(async |write| {
-            delete_file_version(
+            confirm_delete_file_version(
                 write,
                 &fixture.person,
                 FileAt {
@@ -571,7 +571,7 @@ async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
                 FileVersionDeletion {
                     version,
                     reason: "Outdated".into(),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                 },
             )
             .await

@@ -9,7 +9,7 @@ use lorebay_core::{
     PersonRequestError, PersonRequestSource, PersonRequestStatus, RequestApproval, SpaceRole,
     SpaceVisibility, TaskState, TaskTitle, TenantKind, WaitingRequestFilters, WriteOperation,
     add_space_member, approve_request_in_namespace, ask_control_operation, create_space_as_owner,
-    create_task, list_waiting_requests, read_person_request_by_id, read_task,
+    create_task, list_waiting_requests, person_by_id, read_person_request_by_id, read_task,
     submit_person_request,
 };
 use lorebay_http::PageSizes;
@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use super::account_deletion::seed_goal;
 use super::helpers::{
-    AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, resolve_agent,
+    AuthHarness, TestDatabase, auth_json, auth_request, auth_request_with_headers,
+    change_space_member_role, cli_sign_in, create_browser_session, resolve_agent, response_json,
     token, with_database,
 };
 use super::named_agents::{
@@ -963,6 +964,66 @@ async fn create_token_approval_stays_readable_when_token_name_length_shrinks() -
                 .any(|line| line.name == "Expires" && line.value == "30 days"),
             "{:?}",
             words.values
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn remove_person_refuses_when_agent_starts_task_after_preview() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, _, _, _, id) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let session = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&session)?;
+        let path = format!("/namespaces/org-a/people/{}", target.person_id);
+        let preview = auth_request(
+            &auth,
+            Method::DELETE,
+            &path,
+            json!({"confirm": false}),
+            Some(bearer),
+        )
+        .await?;
+        let confirmation =
+            response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
+                .as_str()
+                .context("missing confirmation")?
+                .to_owned();
+        let worker = Caller {
+            agent: Some(AgentIdentity {
+                id,
+                name: "Worker".into(),
+            }),
+            ..target.clone()
+        };
+        let title: TaskTitle = "Started after preview".to_owned().try_into()?;
+        auth.library
+            .run_write(async |write| create_task(write, &worker, "team", title).await)
+            .await?;
+        let key = Uuid::now_v7().to_string();
+        let confirmed = auth_request_with_headers(
+            &auth,
+            (Method::DELETE, &path),
+            json!({"confirm": true, "confirmation": confirmation}),
+            Some(bearer),
+            &[("Idempotency-Key", &key)],
+        )
+        .await?;
+        let refused = response_json(confirmed, StatusCode::CONFLICT).await?;
+        assert_eq!(refused["code"], "request.preview_changed");
+        assert!(
+            person_by_id(
+                auth.database.connection(),
+                &target.tenant_id,
+                &target.person_id
+            )
+            .await?
+            .context("bob")?
+            .removed_at
+            .is_none()
         );
         Ok(())
     })

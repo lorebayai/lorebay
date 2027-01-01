@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -10,12 +11,12 @@ use lorebay_core::{
     Entitlements, EntitlementsCapabilities, Event, FeedFilters, FeedPosition, FreedBytes,
     KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState, Limit, LimitSubject,
     NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError, SpaceChanges,
-    SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
-    StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskResultDraft, TaskResultInput,
-    TaskState, TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk,
-    WriteOperation, WriteSubject, add_checkpoint, add_pin, agent_join_code,
+    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RemovalConfirmation,
+    RequestApproval, RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError,
+    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility,
+    StorageOrigin, StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskResultDraft,
+    TaskResultInput, TaskState, TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters,
+    WriteAsk, WriteOperation, WriteSubject, add_checkpoint, add_pin, agent_join_code,
     approve_request_in_namespace, ask_approval, ask_control_operation, cancel_task,
     change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
     decline_request, delete_knowledge_entry, end_agent_work, list_arrivals, list_feed,
@@ -1593,7 +1594,7 @@ async fn expanded_erasure(
     .await?;
     f.state
         .run_write(async |w| {
-            lorebay_core::erase_knowledge(
+            helpers::confirm_erase_knowledge(
                 w,
                 &f.person,
                 SPACE,
@@ -1601,7 +1602,7 @@ async fn expanded_erasure(
                     target: Some(target.clone()),
                     proposal: None,
                     version: Some(1),
-                    confirm: true,
+                    confirm: RemovalConfirmation::Preview,
                     name: Some("Guide".into()),
                 },
             )

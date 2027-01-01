@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -11,24 +11,30 @@ use super::agent_departure::{
     ReadableDepartureWork, agent_removal_previews, departure_work_readable,
     end_sponsored_work_in_spaces,
 };
+use super::confirmation::{
+    Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget, SpaceRoleCapFacts,
+};
 use super::preview_passing_goals;
 use super::request_routing::{
     PassingPlan, PlannedRoster, pass_ineligible_requests, preview_passing_requests,
 };
 use super::space_state::{SpaceEntry, open_locked_space};
-use super::stored::stored_time;
+use super::stored::{require_stored_id, stored_time};
 use super::task_offers::end_lost_keeping;
 use crate::entity::{member, space, space_person};
-use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
+use crate::members::{
+    PersonMemberRoles, RemovalConfirmation, assign_owners, parse_role, successor_people,
+};
 use crate::messages;
 use crate::operation::object_refs;
-use crate::repository::active_space_holds;
-use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
+use crate::repository::{
+    GoalRepository, MemberRepository, PersonRepository, SpaceRepository, active_space_holds,
+};
 use crate::{
     AgentMembershipEffect, AgentRemovalPreview, CallerError, PassingGoalPreview,
     PassingRequestsPreview, Person, Preview, PreviewPerson, Refusal, SpaceRole, TenantError,
-    TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, lock_tenant_for_person_change,
-    preview_sponsored_agent_departures,
+    TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, lock_sponsor_work,
+    lock_tenant_for_person_change, preview_sponsored_agent_departures,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -108,6 +114,7 @@ pub struct SpaceRoleCapPreview {
     pub spaces: Vec<CappedSpacePreview>,
     pub lines: Vec<Message>,
     pub refusal: Option<Refusal>,
+    pub confirmation: String,
 }
 
 #[derive(Debug, Error)]
@@ -129,6 +136,8 @@ pub enum SpaceRoleCapError {
     NotFound,
     #[error("{}", self.message().english())]
     Preview(Box<SpaceRoleCapPreview>),
+    #[error("{}", self.message().english())]
+    PreviewChanged(Box<SpaceRoleCapPreview>),
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -143,6 +152,7 @@ impl SpaceRoleCapError {
             Self::Invalid { detail, .. } => detail.clone(),
             Self::NotFound => message!(messages, "person-not-found"),
             Self::Preview(_) => message!(messages, "core-validation-failed-space-role-cap-confirm"),
+            Self::PreviewChanged(_) => message!(messages, "core-preview-changed"),
             Self::Tenant(error) => error.message(),
         }
     }
@@ -162,11 +172,11 @@ pub async fn change_space_role_cap(
     person: &str,
     reader: Option<&crate::Caller>,
     input: SpaceRoleCapInput,
-    confirm: bool,
+    confirm: RemovalConfirmation,
 ) -> Result<SpaceRoleCapResult, SpaceRoleCapError> {
     write.begin_person_host_change(WriteOperation::ChangeSpaceRoleCap, tenant, person)?;
     let input = checked_cap_input(write, kind, input)?;
-    let host_preview = ask_entitlements(write, tenant, person, input.cap, confirm).await?;
+    let host_preview = ask_entitlements(write, tenant, person, input.cap, &confirm).await?;
 
     let transaction = write.transaction();
     lock_tenant_for_person_change(transaction, tenant).await?;
@@ -185,11 +195,13 @@ pub async fn change_space_role_cap(
     person.space_role_cap_set_by = after.as_ref().map(|cap| cap.set_by.clone());
 
     let change = plan_cap_change(write, tenant, &person).await?;
-    if let Some(host_preview) = host_preview {
-        return Err(SpaceRoleCapError::Preview(Box::new(
-            preview_change(write, tenant, (&person, reader), &change, host_preview).await?,
-        )));
-    }
+    verify_cap_confirmation(
+        write,
+        tenant,
+        (&person, reader),
+        (&change, host_preview, &confirm),
+    )
+    .await?;
     if before == after {
         write.finish_person_unchanged(tenant, &person.id.to_string());
     } else {
@@ -295,7 +307,7 @@ async fn ask_entitlements(
     tenant: &str,
     person: &str,
     cap: Option<SpaceRole>,
-    confirm: bool,
+    confirm: &RemovalConfirmation,
 ) -> Result<Option<Preview>, SpaceRoleCapError> {
     let ask = WriteAsk {
         operation: WriteOperation::ChangeSpaceRoleCap,
@@ -307,12 +319,127 @@ async fn ask_entitlements(
             cap,
         }),
     };
-    if confirm {
-        write.allow_server_write(&ask).await??;
-        Ok(None)
-    } else {
-        Ok(Some(write.preview_server_write(&ask).await?))
+    match confirm {
+        RemovalConfirmation::Preview => Ok(Some(write.preview_server_write(&ask).await?)),
+        RemovalConfirmation::Confirmed(_) => {
+            write.allow_server_write(&ask).await??;
+            Ok(Some(write.preview_server_write(&ask).await?))
+        }
+        RemovalConfirmation::Approved => {
+            write.allow_server_write(&ask).await??;
+            Ok(None)
+        }
     }
+}
+
+async fn verify_cap_confirmation(
+    write: &Write<'_>,
+    tenant: &str,
+    (person, reader): (&space_person::Model, Option<&crate::Caller>),
+    (change, host_preview, confirm): (&CapChange, Option<Preview>, &RemovalConfirmation),
+) -> Result<(), SpaceRoleCapError> {
+    match confirm {
+        RemovalConfirmation::Preview => {
+            let host_preview = host_preview.unwrap_or_default();
+            Err(SpaceRoleCapError::Preview(Box::new(
+                preview_change(write, tenant, (person, reader), change, host_preview).await?,
+            )))
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            lock_cap_sponsor_work(write, person, change).await?;
+            let host_preview = host_preview.unwrap_or_default();
+            let preview =
+                preview_change(write, tenant, (person, reader), change, host_preview).await?;
+            let expected = space_role_cap_confirmation(tenant, person.id, &preview)?;
+            if !Confirmation::verify(token, &expected) {
+                return Err(SpaceRoleCapError::PreviewChanged(Box::new(preview)));
+            }
+            Ok(())
+        }
+        RemovalConfirmation::Approved => Ok(()),
+    }
+}
+
+async fn lock_cap_sponsor_work(
+    write: &Write<'_>,
+    person: &space_person::Model,
+    change: &CapChange,
+) -> Result<(), SpaceRoleCapError> {
+    let lowered_spaces: Vec<Uuid> = change
+        .spaces
+        .iter()
+        .filter(|space| space.lowered())
+        .map(|space| space.member.space_id)
+        .collect();
+    if lowered_spaces.is_empty() {
+        return Ok(());
+    }
+    let viewer_spaces: BTreeSet<Uuid> = change
+        .spaces
+        .iter()
+        .filter(|space| {
+            space.lowered() && !space.archived && space.roles.authorized() == SpaceRole::Viewer
+        })
+        .map(|space| space.member.space_id)
+        .collect();
+    let (owned, sponsored, agents) = load_cap_sponsor_targets(
+        write.transaction(),
+        person.id,
+        &lowered_spaces,
+        &viewer_spaces,
+    )
+    .await?;
+    let member_ids: Vec<Uuid> = change
+        .spaces
+        .iter()
+        .filter(|space| lowered_spaces.contains(&space.member.space_id))
+        .map(|space| space.member.id)
+        .chain(sponsored.iter().map(|row| row.id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    lock_sponsor_work(
+        write,
+        (&lowered_spaces, &agents),
+        &member_ids,
+        (person.id, &[], &owned),
+        |space, _| viewer_spaces.contains(&space),
+    )
+    .await
+    .map_err(SpaceRoleCapError::from)
+}
+
+async fn load_cap_sponsor_targets(
+    tx: &DatabaseTransaction,
+    person_id: Uuid,
+    lowered_spaces: &[Uuid],
+    viewer_spaces: &BTreeSet<Uuid>,
+) -> Result<(Vec<Uuid>, Vec<member::Model>, Vec<Uuid>), SpaceRoleCapError> {
+    let owned: Vec<Uuid> = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .owned_in_spaces_read(lowered_spaces, &[person_id])
+        .await?
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    let viewer_list: Vec<Uuid> = viewer_spaces.iter().copied().collect();
+    let sponsored = if viewer_list.is_empty() {
+        Vec::new()
+    } else {
+        MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .current_agents_in_spaces(&viewer_list, None, Some(person_id))
+            .await?
+    };
+    let agents: Vec<Uuid> = sponsored
+        .iter()
+        .filter_map(|row| row.agent_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok((owned, sponsored, agents))
 }
 
 async fn plan_cap_change(
@@ -453,11 +580,30 @@ async fn preview_change(
         };
         spaces.push(preview);
     }
-    Ok(SpaceRoleCapPreview {
+    let mut preview = SpaceRoleCapPreview {
         person_name: person.name.clone(),
         spaces,
         lines: host.lines,
         refusal: host.refusal,
+        confirmation: String::new(),
+    };
+    preview.confirmation = space_role_cap_confirmation(tenant, person.id, &preview)?.encode()?;
+    Ok(preview)
+}
+
+fn space_role_cap_confirmation(
+    tenant: &str,
+    person: Uuid,
+    preview: &SpaceRoleCapPreview,
+) -> anyhow::Result<Confirmation> {
+    Ok(Confirmation {
+        operation: ConfirmationOperation::ChangeSpaceRoleCap,
+        target: ConfirmationTarget::OrgPerson {
+            tenant: require_stored_id(tenant)?,
+            person,
+            reader: None,
+        },
+        facts: ConfirmationFacts::SpaceRoleCap(SpaceRoleCapFacts::capture(preview)?),
     })
 }
 

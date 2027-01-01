@@ -4,8 +4,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    CallTarget, FileAt, FileVersionDeletion, WriteCall, WriteOperation, delete_file_version,
-    read_space_file, resolve_path_target, write_once,
+    CallTarget, FileAt, FileVersionDeletion, RemovalConfirmation, WriteCall, WriteOperation,
+    delete_file_version, read_space_file, resolve_path_target, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -41,6 +41,8 @@ pub(crate) struct DeleteVersionRequest {
     reason: String,
     #[serde(default)]
     confirm: Option<bool>,
+    #[serde(default)]
+    confirmation: Option<String>,
 }
 
 #[utoipa::path(delete, path = "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}", operation_id = "delete_file_version",
@@ -50,7 +52,7 @@ pub(crate) struct DeleteVersionRequest {
         (status = 422, description = "validation.failed; confirmation preview", body = ProblemDocument),
         (status = 403, description = "access.role_not_allowed", body = ProblemDocument),
         (status = 404, description = "not_found.generic", body = ProblemDocument),
-        (status = 409, description = "file.version_deleted; space.archived", body = ProblemDocument),
+        (status = 409, description = "file.version_deleted; request.preview_changed; space.archived", body = ProblemDocument),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument)))]
 pub(crate) async fn delete<S: WebApiState>(
     State(state): State<S>,
@@ -102,7 +104,7 @@ async fn delete_as_person<S: WebApiState>(
         space,
         file: &path.file,
     };
-    let document = json!({"version": path.version, "reason": body.reason, "confirm": body.confirm});
+    let document = json!({"version": path.version, "reason": body.reason, "confirm": body.confirm, "confirmation": body.confirmation});
     let keyed = keyed_write(
         caller,
         key,
@@ -130,7 +132,7 @@ async fn delete_as_person<S: WebApiState>(
             FileVersionDeletion {
                 version: path.version,
                 reason: body.reason.clone(),
-                confirm: body.confirm.unwrap_or_default(),
+                confirm: RemovalConfirmation::from_wire(body.confirm, body.confirmation.clone()),
             },
         )
         .await?;

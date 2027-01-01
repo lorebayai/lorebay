@@ -9,7 +9,7 @@ use lorebay_storage::StorageError;
 use serde_json::{Map, Value as JsonValue};
 
 use crate::messages;
-use crate::problems::ApiProblem;
+use crate::problems::{ApiProblem, REQUEST_PREVIEW_CHANGED};
 
 impl From<AgentFileError> for ApiProblem {
     fn from(error: AgentFileError) -> Self {
@@ -36,20 +36,21 @@ impl From<AgentFileError> for ApiProblem {
             ),
             AgentFileError::TrimUnsupported => lorebay_http::feature_unsupported("trim").into(),
             AgentFileError::DeleteConfirm(preview) => {
-                let record = BTreeMap::from([
-                    ("number".into(), serde_json::json!(preview.number)),
-                    ("size".into(), serde_json::json!(preview.size)),
-                    ("created_at".into(), serde_json::json!(preview.created_at)),
-                    ("checks".into(), serde_json::json!(preview.checks)),
-                    ("results".into(), serde_json::json!(preview.results)),
-                    ("pins".into(), serde_json::json!(preview.pins)),
-                ]);
+                let (items, confirmation) = delete_preview_items(&preview);
                 let mut problem = lorebay_http::validation_failed(Vec::new());
                 problem.detail = error_message();
-                problem.preview = Some(vec![
-                    PreviewItem::Record(record),
-                    PreviewItem::Line(error_message()),
-                ]);
+                problem.preview = Some(items);
+                problem.confirmation = Some(confirmation);
+                problem.into()
+            }
+            AgentFileError::PreviewChanged(preview) => {
+                let (items, confirmation) = delete_preview_items(&preview);
+                let mut problem = Problem::builder()
+                    .code(REQUEST_PREVIEW_CHANGED)
+                    .detail(AgentFileError::PreviewChanged(preview).message())
+                    .build();
+                problem.preview = Some(items);
+                problem.confirmation = Some(confirmation);
                 problem.into()
             }
             AgentFileError::InvalidReason(over) => Self::invalid(
@@ -275,6 +276,26 @@ fn keys_unavailable(detail: Message, retry_after: Duration) -> ApiProblem {
         .retry_after(Some(retry_after))
         .build()
         .into()
+}
+
+fn delete_preview_items(
+    preview: &lorebay_core::FileVersionDeletePreview,
+) -> (Vec<PreviewItem>, String) {
+    let record = BTreeMap::from([
+        ("number".into(), serde_json::json!(preview.number)),
+        ("size".into(), serde_json::json!(preview.size)),
+        ("created_at".into(), serde_json::json!(preview.created_at)),
+        ("checks".into(), serde_json::json!(preview.checks)),
+        ("results".into(), serde_json::json!(preview.results)),
+        ("pins".into(), serde_json::json!(preview.pins)),
+    ]);
+    (
+        vec![
+            PreviewItem::Record(record),
+            PreviewItem::Line(error_message()),
+        ],
+        preview.confirmation.clone(),
+    )
 }
 
 fn error_message() -> Message {

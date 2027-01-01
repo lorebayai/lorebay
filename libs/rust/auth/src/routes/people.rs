@@ -7,8 +7,8 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, SpaceOwnersPreview,
-    SpacePassingGoalPreview, TenantKind, read_namespace,
+    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, RemovalConfirmation,
+    SpaceOwnersPreview, SpacePassingGoalPreview, TenantKind, read_namespace,
 };
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
@@ -163,6 +163,8 @@ pub(crate) struct RemovePersonRequest {
     #[schema(nullable = false)]
     confirm: Option<bool>,
     #[serde(default)]
+    confirmation: Option<String>,
+    #[serde(default)]
     added_at: Option<ApiTime>,
 }
 
@@ -191,7 +193,7 @@ pub(crate) struct RemovePersonRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.owner_required; person.membership_changed; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.owner_required; person.membership_changed; person.users_file; request.preview_changed; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed includes a preview (with each agent's vendor) when a person omits confirmation, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
@@ -245,12 +247,18 @@ pub(crate) async fn remove(
         .key(key)
         .build();
     let input = RemovePersonInput::builder()
-        .confirm(body.confirm.unwrap_or_default())
+        .confirm(RemovalConfirmation::from_wire(
+            body.confirm,
+            body.confirmation.clone(),
+        ))
+        .wire_confirm(body.confirm.unwrap_or_default())
+        .wire_confirmation(body.confirmation)
         .added_at(body.added_at.map(|time| time.0.timestamp_millis()))
         .build();
     match people_admin::remove_person(&state, caller, target, input).await {
         Ok(status) => Ok(removal_done_response(status, &namespace_id, &person_id_str)),
         Err(PeopleError::ConfirmPreview(preview)) => Ok(confirmation_response(*preview)),
+        Err(PeopleError::PreviewChanged(preview)) => Ok(preview_changed_response(*preview)),
         Err(error) => Err(people_problem(error)),
     }
 }
@@ -317,6 +325,29 @@ fn confirmation_response(preview: PersonRemovalPreview) -> Response {
         "required",
         confirm_removal_message(),
     )]);
+    problem.confirmation = Some(preview.confirmation.clone());
+    problem.preview = Some(render_removal_preview(preview));
+    (
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        )],
+        ProblemResponse::from(problem),
+    )
+        .into_response()
+}
+
+fn preview_changed_response(preview: PersonRemovalPreview) -> Response {
+    let mut problem = Problem::builder()
+        .code(ErrorCode {
+            code: "request.preview_changed",
+            status: 409,
+            title: "Preview changed",
+            exit_code: 1,
+        })
+        .detail(lorebay_core::preview_changed_message())
+        .build();
+    problem.confirmation = Some(preview.confirmation.clone());
     problem.preview = Some(render_removal_preview(preview));
     (
         [(
@@ -633,7 +664,7 @@ pub(super) fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, Prob
 fn people_problem(error: PeopleError) -> ProblemResponse {
     match error {
         PeopleError::Change(error) => org_person_problem(error),
-        PeopleError::ConfirmPreview(_) => server_internal().into(),
+        PeopleError::ConfirmPreview(_) | PeopleError::PreviewChanged(_) => server_internal().into(),
         PeopleError::Caller(CallerError::PersonRequired) => person_only(),
         PeopleError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PeopleError::Caller(

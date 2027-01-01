@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use chrono::TimeDelta;
 use lorebay_notifications::DIGEST_TYPE_KEY;
 
@@ -41,8 +43,7 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
     let finished = json!({"title":"Finished plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
     json_call(internal, ("POST", &goals), &alice, finished, 201).await;
     let drop = format!("{goals}/G-2/drop");
-    let reason = json!({"reason":"No longer needed","confirm":true});
-    json_call(internal, ("POST", &drop), &alice, reason, 200).await;
+    drop_goal_confirmed(internal, &drop, &alice).await;
     seed_due_digest(&auth.database, account, &caller).await?;
     let mails = stub.wait_for_messages(1, Duration::from_secs(60)).await?;
     let mail = mails.first().context("Alice's goal digest")?;
@@ -61,6 +62,20 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
     let _ = serving.await;
     fixture.close().await;
     Ok(())
+}
+
+async fn drop_goal_confirmed(internal: SocketAddr, drop: &str, alice: &str) {
+    let preview = json_call(
+        internal,
+        ("POST", drop),
+        alice,
+        json!({"reason":"No longer needed","confirm":false}),
+        422,
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap();
+    let reason = json!({"reason":"No longer needed","confirm":true,"confirmation":confirmation});
+    json_call(internal, ("POST", drop), alice, reason, 200).await;
 }
 
 async fn seed_due_digest(database: &Database, account: Uuid, caller: &Caller) -> Result<()> {

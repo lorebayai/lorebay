@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::confirmation::{Confirmation, ConfirmationTarget};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::resolved_display_name;
+use super::knowledge_erase::erase_confirmation;
 use super::knowledge_files::{end_replayed_proposal_files, scrub_proposal_file_names};
 use super::knowledge_hash::resolved_proposal_title;
 use super::person_request_apply::{
@@ -30,7 +32,8 @@ use crate::operation::object_refs;
 use crate::repository::{KnowledgeProposalRepository, NameKind, SearchNameRepository};
 use crate::{
     Caller, Entitlements, EraseKnowledgeInput, EraseKnowledgePreview, KnowledgeError,
-    KnowledgeInputError, PersonRequestError, TargetKind, Write, WriteOperation,
+    KnowledgeInputError, PersonRequestError, RemovalConfirmation, TargetKind, Write,
+    WriteOperation,
 };
 
 pub(super) const PART: &str = "core.knowledge_proposal_erasure";
@@ -236,7 +239,7 @@ pub(super) async fn proposal_preview(
     tx: &DatabaseTransaction,
     child: &proposal::Model,
 ) -> Result<EraseKnowledgePreview, KnowledgeError> {
-    Ok(EraseKnowledgePreview {
+    let mut preview = EraseKnowledgePreview {
         target: TargetKind::KnowledgeProposal,
         version: None,
         erases_entry: false,
@@ -254,7 +257,11 @@ pub(super) async fn proposal_preview(
             .filter(pin::Column::OuterId.eq(child.id))
             .count(tx)
             .await?,
-    })
+        confirmation: String::new(),
+    };
+    preview.confirmation =
+        erase_confirmation(ConfirmationTarget::KnowledgeProposal(child.id), &preview).encode()?;
+    Ok(preview)
 }
 
 pub(super) async fn erase_proposal(
@@ -276,25 +283,8 @@ pub(super) async fn erase_proposal(
         locked.proposal = reload_proposal(write, locked.proposal.id).await?;
         locked.entry = reload_entry(write, locked.entry.id).await?;
     }
+    check_proposal_confirmation(write, &locked, input).await?;
     let child = &locked.proposal;
-    if child.status == "pending" {
-        return Err(KnowledgeError::ProposalOpen {
-            proposal: child.id.to_string(),
-        }
-        .into());
-    }
-    if child.erased_at.is_some() {
-        return Err(KnowledgeError::NotFound.into());
-    }
-    if !input.confirm {
-        return Err(KnowledgeError::EraseConfirm(
-            proposal_preview(write.transaction(), child).await?,
-        )
-        .into());
-    }
-    if input.name.as_deref() != Some(proposal_name(child, &locked.entry).as_str()) {
-        return Err(KnowledgeError::ConfirmMismatch.into());
-    }
     let rows = ProposalTextErasure {
         tenant: child.tenant_id,
         space: child.space_id,
@@ -319,6 +309,48 @@ pub(super) async fn erase_proposal(
         ),
     );
     Ok(id)
+}
+
+async fn check_proposal_confirmation(
+    write: &Write<'_>,
+    locked: &LockedProposalText,
+    input: &EraseKnowledgeInput,
+) -> Result<(), PersonRequestError> {
+    let child = &locked.proposal;
+    if child.status == "pending" {
+        return Err(KnowledgeError::ProposalOpen {
+            proposal: child.id.to_string(),
+        }
+        .into());
+    }
+    if child.erased_at.is_some() {
+        return Err(KnowledgeError::NotFound.into());
+    }
+    match &input.confirm {
+        RemovalConfirmation::Preview => {
+            return Err(KnowledgeError::EraseConfirm(
+                proposal_preview(write.transaction(), child).await?,
+            )
+            .into());
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            if input.name.as_deref() != Some(proposal_name(child, &locked.entry).as_str()) {
+                return Err(KnowledgeError::ConfirmMismatch.into());
+            }
+            let preview = proposal_preview(write.transaction(), child).await?;
+            let expected =
+                erase_confirmation(ConfirmationTarget::KnowledgeProposal(child.id), &preview);
+            if !Confirmation::verify(token, &expected) {
+                return Err(KnowledgeError::PreviewChanged(preview).into());
+            }
+        }
+        RemovalConfirmation::Approved => {
+            if input.name.as_deref() != Some(proposal_name(child, &locked.entry).as_str()) {
+                return Err(KnowledgeError::ConfirmMismatch.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn scrub_placeholder(tx: &DatabaseTransaction, tenant: Uuid, id: Uuid) -> anyhow::Result<()> {
