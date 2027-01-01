@@ -32,3 +32,14 @@ control-approval-step-up-revoke-token = [qaa] revokes the token { $name }
 control-approval-step-up-revoke-token-unknown = [qaa] revokes a token
 control-approval-create-token-prompt = [qaa] Create token { $name }
 control-approval-revoke-token-prompt = [qaa] Revoke token { $name }
+control-approval-label-outside-requests = [qaa] Outside requests
+control-approval-outside-requests = [qaa] { $count ->
+    [one] 1 request
+   *[other] { $count } requests
+    } outside spaces { $count ->
+    [one] goes
+   *[other] go
+    } to the person the server names next, or { $count ->
+    [one] is
+   *[other] are
+    } withdrawn.

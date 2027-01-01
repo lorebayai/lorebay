@@ -30,7 +30,8 @@ under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file m
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other; one
-may change people, show details to its parties alone, or ask a fresh sign-in.
+may change people, show details to its parties alone, ask a fresh sign-in, or
+name nobody from `route`.
 Auth registers disconnect, add/change/remove-person and personal-token
 `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.

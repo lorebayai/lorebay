@@ -1208,6 +1208,9 @@ async fn change_person_in_tenant(
             .map_err(person_update_error)?
     };
     record_person_change(write, &model, change.role);
+    if matches!(change.role, RoleChange::Changed { .. }) {
+        write.note_outside_reroute(tenant, model.id, "role_changed");
+    }
     Ok(model.into())
 }
 
@@ -1246,6 +1249,12 @@ async fn remove_person_in_tenant(
     let retired_owner = person.context_owner;
     let registry = prepare_owner_erasure(write, tenant_id, retired_owner).await?;
     let model = mark_person_removed(write, person, departure).await?;
+    let cause = if matches!(departure, Departure::Left) {
+        "person_left"
+    } else {
+        "person_removed"
+    };
+    write.note_outside_reroute(tenant, model.id, cause);
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1254,17 +1263,7 @@ async fn remove_person_in_tenant(
     if let Some(registry) = registry {
         record_owner_erasure(write, &registry, (tenant_id, model.id, retired_owner)).await?;
     }
-    let effects = depart_memberships(
-        write,
-        tenant,
-        id,
-        if matches!(departure, Departure::Left) {
-            "person_left"
-        } else {
-            "person_removed"
-        },
-    )
-    .await?;
+    let effects = depart_memberships(write, tenant, id, cause).await?;
     record_person_removal(write, tenant, model.id, &effects).await?;
     Ok(model.into())
 }

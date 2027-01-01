@@ -116,6 +116,17 @@ control-approval-unassigned = { $count } left unassigned.
 control-approval-passed = { $count } pass to { $name } (@{ $username }).
 control-approval-label-private-requests = Private requests
 control-approval-private-requests = { $count } pass on and { $unassigned } are left unassigned in { $spaces } private spaces.
+control-approval-label-outside-requests = Outside requests
+control-approval-outside-requests = { $count ->
+    [one] 1 request
+   *[other] { $count } requests
+    } outside spaces { $count ->
+    [one] goes
+   *[other] go
+    } to the person the server names next, or { $count ->
+    [one] is
+   *[other] are
+    } withdrawn.
 control-approval-label-cli = CLI sign-ins
 control-approval-ended = { $count } ended.
 control-approval-label-server = Server

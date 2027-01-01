@@ -80,11 +80,12 @@ pub trait HostRequestKind: Send + Sync {
         write: &'a mut Write<'_>,
         decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
+    /// `None` names nobody: Core withdraws a request waiting to be routed again, and an opening fails.
     fn route<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>>;
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>>;
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]

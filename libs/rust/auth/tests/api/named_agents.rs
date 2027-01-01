@@ -1801,9 +1801,9 @@ impl HostRequestKind for TestHostJoinKind {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, Result<Uuid>> {
+    ) -> BoxFuture<'a, Result<Option<Uuid>>> {
         let id = Uuid::parse_str(&self.0);
-        async move { id.map_err(anyhow::Error::from) }.boxed()
+        async move { id.map(Some).map_err(anyhow::Error::from) }.boxed()
     }
 
     fn check<'a>(

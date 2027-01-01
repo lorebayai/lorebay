@@ -351,6 +351,7 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
         departure.withdrawn_requests,
         departure.passing_requests,
         departure.private_requests,
+        departure.outside_requests,
         slugs,
     ));
     items.extend(goal_preview_items(
@@ -401,6 +402,7 @@ fn request_preview_items(
     withdrawn: Vec<lorebay_core::SpaceWithdrawnRequestsPreview>,
     passing: Vec<lorebay_core::SpacePassingRequestsPreview>,
     private: Option<lorebay_core::PrivateRequestsPreview>,
+    outside: u64,
     slugs: &BTreeMap<String, String>,
 ) -> Vec<PreviewItem> {
     let mut items: Vec<_> = withdrawn
@@ -455,6 +457,9 @@ fn request_preview_items(
                 ("spaces", json!(requests.spaces)),
             ],
         ));
+    }
+    if outside > 0 {
+        items.push(record("outside_requests", [("count", json!(outside))]));
     }
     items
 }

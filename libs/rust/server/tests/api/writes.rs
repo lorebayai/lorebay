@@ -92,11 +92,11 @@ impl HostRequestKind for TestHostJoinKind {
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
         _ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
         let host = self.0.lock().unwrap().clone();
         async move {
             let host = host.ok_or_else(|| anyhow::anyhow!("missing test host person"))?;
-            Ok(Uuid::parse_str(&host)?)
+            Ok(Some(Uuid::parse_str(&host)?))
         }
         .boxed()
     }

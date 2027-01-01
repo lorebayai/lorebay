@@ -48,7 +48,7 @@ use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
     ArchiveRule, NewArrival, archive_rule, arrival_active_model, emit_former_owner_returns,
-    live_archived_space, reads_archive_target,
+    flush_outside_reroutes, live_archived_space, reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -1506,6 +1506,10 @@ impl LibraryState {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
+        if let Err(error) = boxed(|| flush_outside_reroutes(&mut context)).await {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
+        }
         if let Err(error) = boxed(|| flush_pending_arrivals(&mut context)).await {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
@@ -2024,6 +2028,7 @@ pub struct Write<'a> {
     // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
     setup_link_joiner: Option<Box<Caller>>,
     former_owner_returns: Option<(String, Uuid, Vec<Uuid>)>,
+    outside_reroutes: Vec<(String, Uuid, &'static str)>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -2228,6 +2233,7 @@ impl<'a> Write<'a> {
             caller_policy_asked: None,
             setup_link_joiner: None,
             former_owner_returns: None,
+            outside_reroutes: Vec::new(),
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -3118,6 +3124,32 @@ impl<'a> Write<'a> {
 
     pub(crate) fn take_former_owner_returns(&mut self) -> Option<(String, Uuid, Vec<Uuid>)> {
         self.former_owner_returns.take()
+    }
+
+    pub(crate) fn note_outside_reroute(
+        &mut self,
+        tenant: &str,
+        person_id: Uuid,
+        cause: &'static str,
+    ) {
+        if let Some((_, _, existing)) =
+            self.outside_reroutes
+                .iter_mut()
+                .find(|(existing_tenant, existing_person, _)| {
+                    existing_tenant == tenant && *existing_person == person_id
+                })
+        {
+            if *existing == "role_changed" && cause != "role_changed" {
+                *existing = cause;
+            }
+            return;
+        }
+        self.outside_reroutes
+            .push((tenant.to_owned(), person_id, cause));
+    }
+
+    pub(crate) fn take_outside_reroutes(&mut self) -> Vec<(String, Uuid, &'static str)> {
+        take(&mut self.outside_reroutes)
     }
 
     /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.

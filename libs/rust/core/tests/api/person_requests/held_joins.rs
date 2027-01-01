@@ -77,9 +77,9 @@ impl HostRequestKind for TestHeldJoinKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
         let routed = *self.host.lock().unwrap();
-        Box::pin(async move { Ok(routed.unwrap_or(ask.sponsor)) })
+        Box::pin(async move { Ok(Some(routed.unwrap_or(ask.sponsor))) })
     }
 
     #[expect(
