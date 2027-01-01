@@ -149,6 +149,7 @@
     "askedApprovalReadOnly": "{name} asked for approval",
     "saysGoalReached": "{name} says this goal is reached",
     "saidGoalReached": "{name} said this goal is reached",
+    "afterApprove": "After you approve, <who>{asker}</who> can go ahead. {brand} itself does nothing.",
     "afterApprovePay": "After you approve, <who>{asker}</who> can go ahead. {brand} itself pays nothing.",
     "youSaidGate": "You said: <v></v>",
     "hearsAtNextCall": "{asker} hears it at its next call.",

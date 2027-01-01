@@ -51,12 +51,8 @@ export const OverlayStepActions: Story = {
     >
       <p>Refund order #4821 in full? The customer returned both items.</p>
       <SidePanelActions
-        other={<Button size="page-action">Cancel</Button>}
-        main={
-          <Button size="page-action" variant="primary">
-            Send answer
-          </Button>
-        }
+        other={<Button>Cancel</Button>}
+        main={<Button variant="primary">Send answer</Button>}
       />
     </SidePanel>
   ),
@@ -86,12 +82,8 @@ export const PhoneInlineStepActions: Story = {
       </p>
       <SidePanelActions
         onPhone="inline"
-        other={<Button size="page-action">Decline</Button>}
-        main={
-          <Button size="page-action" variant="primary">
-            Approve
-          </Button>
-        }
+        other={<Button>Decline</Button>}
+        main={<Button variant="primary">Approve</Button>}
       />
     </SidePanel>
   ),

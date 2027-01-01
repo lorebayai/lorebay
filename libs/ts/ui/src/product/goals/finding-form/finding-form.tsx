@@ -550,7 +550,7 @@ function FindingFormForCheck({
         });
   }
   const cancelAction = editing && (
-    <Button variant="ghost" type="button" onClick={cancel}>
+    <Button type="button" onClick={cancel}>
       {t("ui.goalCards.findingForm.cancel")}
     </Button>
   );
@@ -588,6 +588,7 @@ function FindingFormForCheck({
     <form
       className={styles.form}
       data-variant={variant}
+      data-ends-as-dialog=""
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
@@ -769,29 +770,19 @@ function FindingFormForCheck({
           }}
         />
       </div>
-      {phase !== "saved" && (
-        <div className={styles.actions}>
-          {variant === "dialog" ? (
-            <>
-              {reasons}
-              <DialogFooter className={styles.dialogButtons}>
-                {cancelAction}
-                {saveAction}
-              </DialogFooter>
-            </>
-          ) : (
-            <>
-              {saveAction}
-              {cancelAction}
-              {reasons}
-            </>
-          )}
-        </div>
-      )}
       {failed && (
         <p className={styles.error} id={errorId} role="alert">
           {t("ui.goalCards.findingForm.saveError")}
         </p>
+      )}
+      {phase !== "saved" && (
+        <>
+          {reasons}
+          <DialogFooter data-sheet={variant === "phone" || undefined}>
+            {cancelAction}
+            {saveAction}
+          </DialogFooter>
+        </>
       )}
       <div
         className={styles.receipt}

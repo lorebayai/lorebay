@@ -1,4 +1,8 @@
 {
+  "approvalClaim": "Claim",
+  "approvalGateTitle": "Approve this request?",
+  "approvalSignInCantApprove": "This request can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it.",
+  "approving": "Approving…",
   "asked": "Asked",
   "back": "Back",
   "commandLine": "Command line",

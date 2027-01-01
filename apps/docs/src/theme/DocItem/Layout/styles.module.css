@@ -1,0 +1,18 @@
+.readingPage {
+  width: 100%;
+  max-width: calc(var(--space-reading-max) + 2 * var(--space-xl));
+  margin-inline: auto;
+  padding-block: var(--space-lg) var(--space-3xl);
+  padding-inline: var(--space-gutter-phone);
+}
+
+.readingPage article > :first-child {
+  margin-top: 0;
+}
+
+@media (min-width: 40rem) {
+  .readingPage {
+    padding-block: var(--space-2xl) var(--space-3xl);
+    padding-inline: var(--space-xl);
+  }
+}

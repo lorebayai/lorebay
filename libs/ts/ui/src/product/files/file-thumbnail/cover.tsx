@@ -65,6 +65,15 @@ function ObjectView({ file }: { file: FileCoverPreview }) {
         <span className={styles.page}>
           {file.kind === "pdf" && <span className={styles.fold} />}
           <Lines />
+          {file.excerpt?.length ? (
+            <span className={styles.excerpt}>
+              {file.excerpt.map((line, index) => (
+                <span key={index} dir="auto">
+                  {line}
+                </span>
+              ))}
+            </span>
+          ) : null}
         </span>
       );
     case "email":
@@ -152,17 +161,6 @@ export function FileCover({
       data-wide={wide || undefined}
     >
       <ObjectView file={file} />
-      {!file.preview &&
-      (file.kind === "document" || file.kind === "pdf") &&
-      file.excerpt?.length ? (
-        <span className={styles.excerpt}>
-          {file.excerpt.map((line, index) => (
-            <span key={index} dir="auto">
-              {line}
-            </span>
-          ))}
-        </span>
-      ) : null}
     </span>
   );
 }

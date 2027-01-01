@@ -173,6 +173,16 @@
   overflow-wrap: anywhere;
 }
 
+.personFace {
+  display: flex;
+  flex: none;
+}
+
+.personName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .roleControl {
   display: inline-flex;
   inline-size: max-content;
@@ -326,4 +336,22 @@
   padding-inline: 0;
   background: transparent;
   font: var(--type-body-md);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.form .formSelect[data-variant="field"] {
+  max-inline-size: none;
+  inline-size: 100%;
+}
+
+.pickNote:empty {
+  position: absolute;
+}
+
+.actionSlot {
+  display: contents;
 }

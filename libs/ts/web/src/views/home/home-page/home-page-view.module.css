@@ -179,6 +179,11 @@
   min-inline-size: 0;
 }
 
+.widgetBody:has(> [role="group"][data-state="failed"]) {
+  display: grid;
+  flex: 1;
+}
+
 .waitBody,
 .activeDecision,
 .answers {

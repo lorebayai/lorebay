@@ -5,12 +5,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import {
-  Clock,
-  RotateCw,
-  Table as TableIcon,
-  TriangleAlert,
-} from "lucide-react";
+import { Clock, RotateCw, Table as TableIcon } from "lucide-react";
 import { useTranslations } from "#translator";
 import {
   isValidElement,
@@ -61,7 +56,7 @@ export function figureLabels(t: Translate): FigureLabels {
     hideTable: t("ui.patterns.figure.hideTable"),
     loading: (title) => t("ui.patterns.figure.loading", { title }),
     loaded: (title) => t("ui.patterns.figure.loaded", { title }),
-    failed: (title) => t("ui.patterns.figure.failed", { title }),
+    failed: () => t("ui.patterns.figure.failed"),
     retry: t("ui.patterns.figure.retry"),
     retrying: t("ui.patterns.figure.retrying"),
     empty: t("ui.patterns.figure.empty"),
@@ -327,18 +322,14 @@ export function Figure({
             )}
             {state.kind === "failed" && (
               <div className={styles.failed}>
-                <p>
-                  <Icon icon={TriangleAlert} />
-                  <InlineOverflow as="span" className={styles.failedCopy}>
-                    {text.failed(title)}
-                  </InlineOverflow>
-                </p>
+                <p>{text.failed(title)}</p>
                 <Button
+                  aria-describedby={`${id}-name`}
                   className={styles.retry}
                   variant="secondary"
-                  size="sm"
                   leadingIcon={RotateCw}
                   loading={state.retrying}
+                  loadingLabel={text.retrying}
                   onClick={(event) => {
                     retryFocus.current =
                       event.currentTarget ===
@@ -346,7 +337,7 @@ export function Figure({
                     state.onRetry();
                   }}
                 >
-                  {state.retrying ? text.retrying : text.retry}
+                  {text.retry}
                 </Button>
               </div>
             )}

@@ -206,7 +206,12 @@ function LinkedRequestEnd({
       action={action}
       keepActionVisible={Boolean(words.trim())}
     >
-      <UnsentWords words={words} phone={phone} scrollable />
+      <UnsentWords
+        words={words}
+        phone={phone}
+        scrollable
+        copyVariant="secondary"
+      />
     </RequestEnd>
   );
 }

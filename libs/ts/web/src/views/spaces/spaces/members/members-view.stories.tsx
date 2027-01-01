@@ -90,6 +90,20 @@ export const Add: Story = {
       <SlotPlaceholder name="addPeopleOutside" layout="block" />
     ),
   },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const role = dialog.getByRole("combobox", { name: /Role in/u });
+    await userEvent.click(role);
+    const list = await page.findByRole("listbox");
+    const popup = list.closest('[data-slot="select-content"]');
+    await waitFor(() =>
+      expect(popup).toHaveStyle({ width: getComputedStyle(role).width }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(list).not.toBeVisible());
+    await expect(role).toHaveFocus();
+  },
 };
 
 export const AddPhone: Story = {
@@ -106,6 +120,46 @@ export const AddReadOnly: Story = {
 export const AddReadOnlyPhone: Story = {
   name: "Add people, someone read-only on a phone",
   args: { state: "add-read-only", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const AddMatchingPerson: Story = {
+  name: "Add people, choose a matching member",
+  args: AddReadOnly.args,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
+    const search = dialog.getByRole("searchbox");
+    await userEvent.clear(search);
+    await userEvent.type(search, "a");
+    const picker = await dialog.findByRole("combobox", { name: "Person" });
+    await userEvent.click(picker);
+    await userEvent.click(
+      await page.findByRole("option", { name: "Alex Novak" }),
+    );
+    await expect(
+      within(picker).getByText("Alex Novak", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      picker.querySelector('[data-slot="avatar"]'),
+    ).toBeInTheDocument();
+    await expect(
+      dialog
+        .getAllByText("Alex Novak", { exact: true })
+        .filter((element) => !element.closest('[data-slot="select-content"]')),
+    ).toHaveLength(1);
+    await expect(dialog.getByText("Viewer", { exact: true })).toBeVisible();
+    await expect(
+      dialog.queryByRole("combobox", { name: /Role in/u }),
+    ).toBeNull();
+    await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
+  },
+};
+
+export const AddMatchingPersonPhone: Story = {
+  ...AddMatchingPerson,
+  name: "Add people, choose a matching member on a phone",
+  args: { ...AddMatchingPerson.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -149,7 +203,9 @@ export const AddFound: Story = {
     await expect(dialog.getByRole("combobox")).toHaveTextContent("Contributor");
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeEnabled();
     await userEvent.clear(input);
-    await expect(dialog.getByRole("status")).toBeEmptyDOMElement();
+    const status = dialog.getByRole("status");
+    await expect(status).toBeEmptyDOMElement();
+    await expect(status).toHaveStyle({ position: "absolute" });
     await expect(dialog.getByRole("button", { name: /^Add$/u })).toBeDisabled();
     await userEvent.type(input, foundMember.email);
     later.resolve(foundMember.id);

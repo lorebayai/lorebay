@@ -11,7 +11,11 @@ limiters, live buses, accounts, and tokens. See the rustdoc for
 [`identity_fixture!`](src/fixture/identity/mod.rs),
 [`conformance_account_store!`](src/conformance/account_store.rs), and
 [`conformance_token_verifier!`](src/conformance/token_verifier.rs) for
-fixture lifecycles, profiles, and the driver primitive contract.
+fixture lifecycles, profiles, and the driver primitive contract. Shared
+constants, clocks, problem assertions, fixture text, and users-file helpers
+(`TEST_HASH_KEY`, `PKCE_VERIFIER`, `PKCE_CHALLENGE`, `TestClock`,
+`assert_problem`, `verbatim`, `write_users_file`) live here for all Rust
+suites.
 
 ## Usage
 

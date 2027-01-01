@@ -24,6 +24,7 @@ use tracing::{error, warn};
 use uuid::Uuid;
 
 use super::log::{MAX_EVENT_SCOPES, events_by_id};
+use super::metrics::ConsumerMetrics;
 use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
 use super::positions::{Progress, Taken, advance, holds_position, publish_position, take};
 use super::{
@@ -89,6 +90,7 @@ impl Job for LogConsumerJob {
                     .context("missing Core Settings")?,
                 handler,
                 clock: &*self.clock,
+                metrics: ConsumerMetrics::new(),
                 needs_resync: AtomicBool::new(false),
                 timed_out: AtomicBool::new(false),
             };
@@ -152,6 +154,7 @@ pub(super) struct ConsumerRun<'a> {
     pub context: &'a JobContext,
     pub handler: &'a dyn LogHandler,
     clock: &'a dyn Clock,
+    pub(super) metrics: ConsumerMetrics,
     needs_resync: AtomicBool,
     timed_out: AtomicBool,
 }
@@ -399,6 +402,7 @@ impl ConsumerRun<'_> {
         taken: &Taken,
         events: &[Event],
     ) -> Result<Option<BatchCommit>, StepError> {
+        let started = Instant::now();
         let applicable: Vec<_> = events
             .iter()
             .filter(|event| matches!(handling(self.handler, event), Handling::Apply))
@@ -421,6 +425,8 @@ impl ConsumerRun<'_> {
             }))
             .await
             .map_err(StepError::from_write)?;
+        self.metrics
+            .record_batch_duration(&taken.consumer, started.elapsed());
         Ok(Some(commit))
     }
 
@@ -435,6 +441,7 @@ impl ConsumerRun<'_> {
         let mut commit = BatchCommit {
             progress: taken.applied,
             applied: Vec::new(),
+            completed: 0,
             parked: Vec::new(),
         };
         for event in events {
@@ -442,7 +449,11 @@ impl ConsumerRun<'_> {
                 Handling::Apply => {
                     let after = commit.progress.fan_out.map(|(_, recipient)| recipient);
                     commit.applied.push(event.clone());
-                    apply_part(self.handler, transaction, event, read, after).await?
+                    let applied = apply_part(self.handler, transaction, event, read, after).await?;
+                    if matches!(applied, Applied::Done) {
+                        commit.completed += 1;
+                    }
+                    applied
                 }
                 Handling::Ignore if commit.progress.fan_out.is_none() => Applied::Done,
                 // A build that stops handling a partially applied kind must keep its saved cursor.
@@ -531,6 +542,7 @@ impl ConsumerRun<'_> {
             BatchCommit {
                 progress,
                 applied: Vec::new(),
+                completed: 0,
                 parked: vec![parking],
             },
         )
@@ -539,6 +551,8 @@ impl ConsumerRun<'_> {
 
     async fn after_commit(&self, taken: &mut Taken, commit: BatchCommit) -> Result<()> {
         taken.applied = commit.progress;
+        self.metrics
+            .record_applied(&taken.consumer, commit.completed);
         for parked in commit.parked {
             error!(consumer = taken.consumer, event_id = %parked.event_id, code = parked.code, "event parked");
         }
@@ -698,6 +712,7 @@ pub(super) fn failure_code(error: &anyhow::Error) -> String {
 struct BatchCommit {
     progress: Progress,
     applied: Vec<Event>,
+    completed: u64,
     parked: Vec<Parking>,
 }
 
@@ -789,14 +804,16 @@ fn missing_fan_out(id: Uuid) -> EventError {
     DbErr::RecordNotFound(format!("pending fan-out event {id} is missing")).into()
 }
 
-/// A deadline's event records when the deadline passed; only its UUIDv7 ID says when it was written.
-fn written_at(event: &Event) -> DateTime<Utc> {
-    event
-        .id
-        .get_timestamp()
+pub(super) fn written_at_id(id: Uuid, occurred_at: DateTime<Utc>) -> DateTime<Utc> {
+    id.get_timestamp()
         .and_then(|time| {
             let (seconds, nanos) = time.to_unix();
             DateTime::from_timestamp(i64::try_from(seconds).ok()?, nanos)
         })
-        .unwrap_or(event.occurred_at)
+        .unwrap_or(occurred_at)
+}
+
+/// A deadline's event records when the deadline passed; only its UUIDv7 ID says when it was written.
+fn written_at(event: &Event) -> DateTime<Utc> {
+    written_at_id(event.id, event.occurred_at)
 }

@@ -15,8 +15,8 @@ Learn what Lorebay is, sign in, connect your AI tool, and give your first task.
 
 1. **Start here:** [Create your account or sign in](first-hour/sign-in.md): get
    into Lorebay on Lorebay Cloud or a self-hosted server.
-2. [Connect your AI and start a space](first-hour/invite-an-agent.md): link
-   your AI tool and set up your first space.
+2. [Connect your AI](first-hour/invite-an-agent.md): link your AI tool and set
+   up your first space.
 3. [Give your first task](first-hour/first-task.md): ask your agent for work
    and follow its progress in Lorebay.
 

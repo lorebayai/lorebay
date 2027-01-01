@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use axum::extract::FromRef;
 use axum::http::HeaderMap;
+use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -14,6 +15,7 @@ use lorebay_auth::{
     delete_account, deleting_accounts_in, prepare_password, set_password_in,
 };
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
+use lorebay_testkit::assert_problem;
 use lorebay_types::Secret;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
@@ -335,7 +337,13 @@ async fn check_host_sign_up(client: &Client) {
                 .send()
                 .await
                 .unwrap();
-            (answer.status(), Json(answer.json::<Value>().await.unwrap())).into_response()
+            let content_type = answer.headers()[CONTENT_TYPE].clone();
+            (
+                answer.status(),
+                [(CONTENT_TYPE, content_type)],
+                answer.bytes().await.unwrap(),
+            )
+                .into_response()
         }
     });
     let (origin, upstream) = serve_web(upstream).await;
@@ -459,13 +467,6 @@ async fn assert_joined(response: Response, username: &str) {
         response.json::<Value>().await.unwrap()["person"]["username"],
         username
     );
-}
-
-pub(super) async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
-    assert_eq!(response.status(), status);
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(body["code"], code);
-    body
 }
 
 pub(super) async fn start(

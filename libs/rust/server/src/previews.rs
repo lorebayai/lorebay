@@ -15,7 +15,7 @@ use lorebay_core::{
 };
 use lorebay_http::{
     ProblemResponse, RouteLimits, VALIDATION_METHOD_NOT_ALLOWED, apply_limits, apply_problems,
-    server_internal,
+    record_server_error, server_internal,
 };
 use lorebay_messages::{Value, message};
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
@@ -134,7 +134,7 @@ fn stream_render_source(
 ) -> Result<Response, ProblemResponse> {
     let (size, bytes) = found
         .map_err(|error| {
-            tracing::error!(%error, "could not read a render source");
+            record_server_error("could not read a render source", error);
             server_internal()
         })?
         .ok_or_else(grant_refused)?;

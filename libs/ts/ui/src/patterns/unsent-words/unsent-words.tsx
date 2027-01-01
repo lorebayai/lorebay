@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { useRef } from "react";
 import { Button } from "../../primitives/button";
 import { CopyButton } from "../../primitives/copy-button";
+import { DialogFooter } from "../../primitives/dialog";
 import { cx } from "../../styles/cx";
 import css from "./unsent-words.module.css";
 
@@ -14,6 +15,7 @@ export type UnsentWordsProps = {
   title?: string;
   /** Optional dismiss handler shown beside Copy. */
   onDismiss?: () => void;
+  copyVariant?: "primary" | "secondary";
   phone?: boolean;
   scrollable?: boolean;
   className?: string;
@@ -24,6 +26,7 @@ export function UnsentWords({
   words,
   title,
   onDismiss,
+  copyVariant = "primary",
   phone,
   scrollable,
   className,
@@ -35,40 +38,34 @@ export function UnsentWords({
     <div
       className={cx(css.root, className)}
       data-unsent-words=""
+      data-ends-as-dialog=""
       data-phone={phone || undefined}
     >
-      {title && (
-        <p className={css.title} dir="auto">
-          {title}
+      <div className={css.well}>
+        {title && (
+          <p className={css.title} dir="auto">
+            {title}
+          </p>
+        )}
+        <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
+        <p
+          ref={textRef}
+          className={css.text}
+          dir="auto"
+          data-scrollable={scrollable || undefined}
+          tabIndex={scrollable ? 0 : undefined}
+        >
+          {words}
         </p>
-      )}
-      <p className={css.label}>{t("ui.patterns.unsentWords.notSent")}</p>
-      <p
-        ref={textRef}
-        className={css.text}
-        dir="auto"
-        data-scrollable={scrollable || undefined}
-        tabIndex={scrollable ? 0 : undefined}
-      >
-        {words}
-      </p>
-      <div className={css.actions}>
-        <CopyButton
-          text={words}
-          selectionRef={textRef}
-          size={phone ? "touch" : "sm"}
-          variant="secondary"
-        />
+      </div>
+      <DialogFooter data-sheet={phone || undefined}>
         {onDismiss && (
-          <Button
-            variant="ghost"
-            size={phone ? "touch" : "sm"}
-            onClick={onDismiss}
-          >
+          <Button onClick={onDismiss}>
             {t("ui.patterns.unsentWords.dismiss")}
           </Button>
         )}
-      </div>
+        <CopyButton text={words} selectionRef={textRef} variant={copyVariant} />
+      </DialogFooter>
     </div>
   );
 }

@@ -8,10 +8,11 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentListFactsRequest, Caller, ChangeConsumer, CreatedTask,
-    DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
+    ActorChannel, AgentFileName, AgentIdentity, AgentListFactsRequest, Caller, ChangeConsumer,
+    CreatedTask, DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop,
     GoalHealthValue, GoalVerdict, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewFinding, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
+    LibraryState, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore, NewFinding,
+    NewGoalUpdate, NewKnowledgeEntry, NewLinkCapture, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewSpace, NewTask,
     PersonDetails, PersonRequestContent, PersonRequestRevision, PersonRequestSource, PursuitTarget,
     RecordedPlanRevision, RequestAnswer, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges,
@@ -20,10 +21,10 @@ use lorebay_core::{
     add_person, add_round, add_space_member, answer_request, ask_question, change_goal,
     change_space, change_space_template, claim_task, create_knowledge_entry, create_space_as_owner,
     create_task, decide_agent_join, delete_space, drop_goal, finish_task, get_personal_context,
-    join_goal, list_namespace_tasks, load_agent_list_facts, mark_knowledge_up_to_date, plan_task,
-    pursue_goal, read_agent_admissions, read_person_request, read_plan_revision, read_space,
-    read_space_link, read_task, remove_agent, revise_person_request, revise_plan, set_goal,
-    submit_person_request,
+    join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
+    mark_knowledge_up_to_date, parse_link_status_at, plan_task, pursue_goal, read_agent_admissions,
+    read_person_request, read_plan_revision, read_space, read_space_link, read_task, remove_agent,
+    revise_person_request, revise_plan, set_goal, start_agent_file_store, submit_person_request,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, FileSettings, applied_position, change_index_consumer, file_purge_functions,
@@ -284,7 +285,9 @@ async fn delete_space_clears_space_rows_and_keeps_live_space() {
         let live_task = new_task_in_space(&f.state, &f.agent, &live.id, "Keep this evidence").await;
         let uploader = (&f.agent, live.id.as_str());
         let live_file = uploaded_as(store, uploader, &live_task, "retained.bin", b"live").await;
-        let stored = seed_file_versions(store, &task, 1).await;
+        let mut stored = seed_file_versions(store, &task, 1).await;
+        let copy = seed_deleted_space_link_copy(store, &task).await;
+        stored.push(copy);
         let port = Arc::new(StoresRecorded::durable());
         create_receipts(&f.database).await;
         let state = deletion_state(f, Some(port.clone()), Vec::new());
@@ -376,6 +379,50 @@ async fn seed_file_versions(
         rate_clock.advance(lorebay_core::AGENT_WRITE_WINDOW.as_secs());
     }
     stored
+}
+
+async fn seed_deleted_space_link_copy(
+    store: &StoreFixture,
+    task: &lorebay_core::CreatedTask,
+) -> (String, u64) {
+    let f = &store.fixture;
+    let file = NewAgentFile::builder()
+        .file_name(AgentFileName::try_from("copy.txt".to_owned()).unwrap())
+        .summary(Some("Copy".to_owned().try_into().unwrap()))
+        .capture(true)
+        .build();
+    let started = f
+        .state
+        .run_write(async |write| {
+            start_agent_file_store(
+                write,
+                &store.streams,
+                &f.agent,
+                target(task),
+                NewAgentFileStore { file, size: 4 },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    put(store, task, &started, 0, b"copy".to_vec())
+        .await
+        .unwrap();
+    report(store, &f.state, task, &started, 4).await.unwrap();
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/purged".to_owned()).unwrap())
+        .capture(Some(
+            NewLinkCapture::builder()
+                .file_id(started.file_id.clone())
+                .taken_at(parse_link_status_at("2026-11-18T10:30:00Z").unwrap())
+                .build(),
+        ))
+        .build();
+    f.state
+        .run_write(async |write| link_agent_file(write, &f.agent, target(task), link).await)
+        .await
+        .unwrap();
+    (started.id, 4)
 }
 
 async fn assert_batched_steps(

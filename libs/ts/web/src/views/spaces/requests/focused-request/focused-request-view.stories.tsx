@@ -558,14 +558,20 @@ export const ClosedWithdrawnLongLandscape: Story = {
         draft?.clientHeight ?? 0,
       );
     });
-    for (const name of ["Copy", "Next request"]) {
-      const button = canvas.getByRole("button", { name });
+    const copy = canvas.getByRole("button", { name: "Copy" });
+    const next = canvas.getByRole("button", { name: "Next request" });
+    for (const button of [copy, next]) {
       await expect(button).toBeVisible();
       const bounds = button.getBoundingClientRect();
       await expect(bounds.height).toBe(48);
       await expect(bounds.top).toBeGreaterThanOrEqual(0);
       await expect(bounds.bottom).toBeLessThanOrEqual(window.innerHeight);
     }
+    await expect(copy.getBoundingClientRect().width).toBe(
+      next.getBoundingClientRect().width,
+    );
+    await expect(copy).toHaveAttribute("data-variant", "secondary");
+    await expect(next).toHaveAttribute("data-variant", "primary");
   },
 };
 

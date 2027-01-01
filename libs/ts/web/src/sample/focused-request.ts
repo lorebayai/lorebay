@@ -144,6 +144,9 @@ export const focusedTaskApproval: Request = {
 
 export const focusedGateApproval: Request = {
   ...focusedTaskApproval,
+  requiresStepUp: true,
+  stepUpScope: { spaceId: opsMeta.id },
+  stepUpHref: routePath("request_link", { token: focusedTaskApproval.id }),
   approval: {
     ...requiredFixture(focusedTaskApproval.approval, "payment approval"),
     gate: `G-3 · Ask before: '${octoberPrintGate}'`,

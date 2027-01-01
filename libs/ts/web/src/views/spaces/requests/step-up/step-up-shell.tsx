@@ -42,7 +42,7 @@ export function StepUpShell({
   title: string;
   headingId?: string;
   subtitle?: ReactNode;
-  kind?: "rule" | "goal" | "goal-decision";
+  kind?: "rule" | "goal" | "goal-decision" | "approval";
   hideAskerPrefix?: boolean;
   isReversal?: boolean;
   online: boolean;
@@ -96,7 +96,9 @@ export function StepUpShell({
             ? "web.goalStepUp.decisionSignInCantApprove"
             : kind === "goal"
               ? "web.goalStepUp.signInCantApprove"
-              : "web.requestStepUp.dialog.signInCantApprove",
+              : kind === "approval"
+                ? "web.stepUp.approvalSignInCantApprove"
+                : "web.requestStepUp.dialog.signInCantApprove",
           {
             brand: t("brand"),
             kind,

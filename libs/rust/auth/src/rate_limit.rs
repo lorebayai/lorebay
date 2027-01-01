@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -7,6 +8,8 @@ use lorebay_http::{
     AttemptLimit, Decision, DoublingWait, RateLimitReservation, RateLimitStore, TransactionHit,
 };
 use lorebay_types::{HashKey, LimiterKey};
+use opentelemetry::metrics::Counter;
+use opentelemetry::{KeyValue, global};
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -79,10 +82,12 @@ impl FixedRateLimit {
         let Some(hit) = store.hit_in_transaction(tx, key.as_str(), self.window, &self.limit) else {
             return check_rate_limit(store, key, self).await;
         };
+        let answer = hit.await;
+        record_hit(key, answer.as_ref().map(|hit| &hit.decision));
         let TransactionHit {
             decision,
             reservation,
-        } = hit.await.map_err(RateLimitError::Unavailable)?;
+        } = answer.map_err(RateLimitError::Unavailable)?;
         reservations.extend(reservation);
         match decision {
             Decision::Allowed => Ok(()),
@@ -102,15 +107,49 @@ pub(crate) fn hash_key(config: &Config) -> anyhow::Result<HashKey> {
     Ok(HashKey::from_hex(key.expose())?)
 }
 
+pub(crate) fn record_hit<E>(key: &LimiterKey, answer: Result<&Decision, &E>) {
+    record_decision(key, answer);
+}
+
+pub(crate) fn record_check<E>(key: &LimiterKey, answer: Result<&Decision, &E>) {
+    if matches!(answer, Ok(Decision::Allowed)) {
+        return;
+    }
+    record_decision(key, answer);
+}
+
+fn record_decision<E>(key: &LimiterKey, answer: Result<&Decision, &E>) {
+    let decision = match answer {
+        Ok(Decision::Allowed) => "allowed",
+        Ok(Decision::Limited { .. }) => "limited",
+        Err(_) => "unavailable",
+    };
+    rate_limit_decisions().add(
+        1,
+        &[
+            KeyValue::new("bucket", key.bucket()),
+            KeyValue::new("decision", decision),
+        ],
+    );
+}
+
+fn rate_limit_decisions() -> &'static Counter<u64> {
+    static DECISIONS: OnceLock<Counter<u64>> = OnceLock::new();
+    DECISIONS.get_or_init(|| {
+        global::meter("lorebay-auth")
+            .u64_counter("lorebay.rate_limit.decisions")
+            .with_unit("{decision}")
+            .build()
+    })
+}
+
 pub(crate) async fn precheck_rate_limit(
     store: &dyn RateLimitStore,
     key: &LimiterKey,
 ) -> Result<(), RateLimitError> {
-    match store
-        .check(key.as_str())
-        .await
-        .map_err(RateLimitError::Unavailable)?
-    {
+    let answer = store.check(key.as_str()).await;
+    record_check(key, answer.as_ref());
+    match answer.map_err(RateLimitError::Unavailable)? {
         Decision::Allowed => Ok(()),
         Decision::Limited { retry_after } => Err(RateLimitError::Exceeded { retry_after }),
     }
@@ -121,11 +160,9 @@ pub(crate) async fn check_rate_limit(
     key: &LimiterKey,
     window: &FixedRateLimit,
 ) -> Result<(), RateLimitError> {
-    match store
-        .hit(key.as_str(), window.window, &window.limit)
-        .await
-        .map_err(RateLimitError::Unavailable)?
-    {
+    let answer = store.hit(key.as_str(), window.window, &window.limit).await;
+    record_hit(key, answer.as_ref());
+    match answer.map_err(RateLimitError::Unavailable)? {
         Decision::Allowed => Ok(()),
         Decision::Limited { retry_after } => Err(RateLimitError::Exceeded { retry_after }),
     }
@@ -136,14 +173,12 @@ pub(crate) async fn check_two_rate_limits(
     first: &LimiterKey,
     second: &LimiterKey,
 ) -> Result<(), RateLimitError> {
-    let first_decision = store
-        .check(first.as_str())
-        .await
-        .map_err(RateLimitError::Unavailable)?;
-    let second_decision = store
-        .check(second.as_str())
-        .await
-        .map_err(RateLimitError::Unavailable)?;
+    let first_answer = store.check(first.as_str()).await;
+    record_check(first, first_answer.as_ref());
+    let first_decision = first_answer.map_err(RateLimitError::Unavailable)?;
+    let second_answer = store.check(second.as_str()).await;
+    record_check(second, second_answer.as_ref());
+    let second_decision = second_answer.map_err(RateLimitError::Unavailable)?;
     let later = [first_decision, second_decision]
         .into_iter()
         .filter_map(|decision| match decision {
@@ -162,14 +197,16 @@ pub(crate) async fn hit_two_rate_limits(
     first: (&LimiterKey, &FixedRateLimit),
     second: (&LimiterKey, &FixedRateLimit),
 ) -> Result<(), RateLimitError> {
-    store
+    let first_answer = store
         .hit(first.0.as_str(), first.1.window, &first.1.limit)
-        .await
-        .map_err(RateLimitError::Unavailable)?;
-    store
+        .await;
+    record_hit(first.0, first_answer.as_ref());
+    first_answer.map_err(RateLimitError::Unavailable)?;
+    let second_answer = store
         .hit(second.0.as_str(), second.1.window, &second.1.limit)
-        .await
-        .map_err(RateLimitError::Unavailable)?;
+        .await;
+    record_hit(second.0, second_answer.as_ref());
+    second_answer.map_err(RateLimitError::Unavailable)?;
     Ok(())
 }
 

@@ -662,8 +662,10 @@ export function hasDecisionActions({
   base?: string;
 }) {
   const href = stepUpHandoffHref(base, request, navigation);
-  if (takenOver(request, href)) return Boolean(href);
-  if (request.goalAction === "provide") return isDecisionAllowed("Provided");
+  if (takenOver(request, href) && !request.stepUpScope) return Boolean(href);
+  if (request.goalAction === "provide")
+    return Boolean(href) || isDecisionAllowed("Provided");
+  if (href) return true;
   const decisions = decisionsFor(t, request, presentation === "proposal");
   if (!decisions)
     return (
@@ -672,7 +674,7 @@ export function hasDecisionActions({
       isDecisionAllowed("Declined")
     );
   return (
-    isDecisionAllowed(decisions.verb) ||
+    (!needsStepUp(request) && isDecisionAllowed(decisions.verb)) ||
     decisions.others.some((other) => isDecisionAllowed(other.verb))
   );
 }

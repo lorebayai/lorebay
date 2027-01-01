@@ -383,9 +383,7 @@ function serverConfig(
     bases: options.previewBase
       ? { web: options.at.web, previews: options.previewBase }
       : { web: options.at.web },
-    ...(options.previewBase && {
-      previews: { grant_key: grantKey },
-    }),
+    previews: { grant_key: grantKey },
     org,
     audit: true,
     telemetry: { log_format: "json" },
@@ -477,6 +475,9 @@ export async function startServerUntilClose(
         HOSTNAME: "127.0.0.1",
         PORT: String(at.ports[3]),
         ...webEnvironment(at),
+        ...(options.previewBase && {
+          WEB__BASES__PREVIEWS: options.previewBase,
+        }),
         NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
       },
       folder,

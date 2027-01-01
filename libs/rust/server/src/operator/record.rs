@@ -186,7 +186,13 @@ fn preview_text(deps: &RecordEraseDeps<'_>, target: &EraseTarget, field: &str) -
         EraseTarget::Live { record, previous } => (
             format!(
                 "record={} key={} kind={} space={} field={}",
-                record.public_id, record.key, record.kind, record.space_id, field
+                record.public_id,
+                record.key,
+                record.kind,
+                record
+                    .space_id
+                    .map_or_else(|| "-".into(), |id| id.to_string()),
+                field
             ),
             previous.as_ref(),
         ),
@@ -197,7 +203,13 @@ fn preview_text(deps: &RecordEraseDeps<'_>, target: &EraseTarget, field: &str) -
         } => (
             format!(
                 "record={} key={} kind={} space={} field={}",
-                record.public_id, record.key, record.kind, record.space_id, field
+                record.public_id,
+                record.key,
+                record.kind,
+                record
+                    .space_id
+                    .map_or_else(|| "-".into(), |id| id.to_string()),
+                field
             ),
             Some(act),
         ),

@@ -41,4 +41,44 @@ export const docShots: readonly DocShot[] = [
     story: "spaces-tasks-task-page-task-record--default",
     file: "start/first-task-record.png",
   },
+  {
+    story: "spaces-spaces-create-a-space--create",
+    file: "use/spaces-create.png",
+  },
+  {
+    story: "spaces-spaces-space-settings--access",
+    file: "use/spaces-settings-access.png",
+  },
+  {
+    story: "spaces-goals-new-goal-from-the-goals-list--create",
+    file: "use/goals-new-goal.png",
+  },
+  {
+    story: "spaces-tasks-task-page-task-record--delivered-verdict",
+    file: "use/tasks-review.png",
+  },
+  {
+    story: "spaces-knowledge-landing-page--knowledge-landing-page",
+    file: "use/knowledge-landing.png",
+  },
+  {
+    story: "spaces-knowledge-editor--new-entry",
+    file: "use/knowledge-new-entry.png",
+  },
+  {
+    story: "spaces-knowledge-personal-context--saved",
+    file: "use/knowledge-personal-context.png",
+  },
+  {
+    story: "spaces-files-task-files--add-file-empty",
+    file: "use/files-add-file.png",
+  },
+  {
+    story: "spaces-files-file-view-file-record--default",
+    file: "use/files-preview.png",
+  },
+  {
+    story: "spaces-files-files-page--files-list",
+    file: "use/files-list.png",
+  },
 ];

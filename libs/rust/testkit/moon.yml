@@ -3,3 +3,4 @@ layer: "library"
 
 dependsOn:
   - "lorebay-messages"
+  - "lorebay-types"

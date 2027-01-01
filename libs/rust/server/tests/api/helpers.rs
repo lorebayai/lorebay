@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Debug;
-use std::fs;
 use std::future::ready;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -22,12 +21,11 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
-use lorebay_messages::Message;
 use lorebay_server::{AppState, OssMigrator, Server, ServerBuilder, ServerConfig};
 use lorebay_testkit::database::{
     PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate, postgres, sqlite,
 };
-use lorebay_testkit::fixture_password_hash;
+pub(crate) use lorebay_testkit::{PKCE_CHALLENGE, PKCE_VERIFIER, TEST_HASH_KEY, verbatim};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -51,16 +49,13 @@ use url::{Url, form_urlencoded};
 
 use crate::STARTUP_TIMEOUT;
 use crate::auth_boundary::{
-    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE,
-    credential_body, credential_request, credential_request_with_device, mounted_body,
-    mounted_request, mounted_request_at,
+    CREDENTIAL_REDIRECT, SESSION_DEVICE, credential_body, credential_request,
+    credential_request_with_device, mounted_body, mounted_request, mounted_request_at,
 };
 
 pub mod reference_host;
 
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
-
-pub const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 pub struct Fixture {
     pub config: ServerConfig,
@@ -151,12 +146,11 @@ async fn migrate_schema(url: &str) -> Result<()> {
 
 pub fn write_users_file(directory: &Path, name: &str, usernames: &[&str]) -> PathBuf {
     let users = directory.join(name);
-    let hash = fixture_password_hash("test-password").unwrap();
-    let entries: Vec<_> = usernames
+    let pairs: Vec<_> = usernames
         .iter()
-        .map(|username| json!({"username": username, "password_hash": hash}))
+        .map(|&username| (username, "test-password"))
         .collect();
-    fs::write(&users, Value::Array(entries).to_string()).unwrap();
+    lorebay_testkit::write_users_file(&users, &pairs);
     users
 }
 
@@ -1003,12 +997,6 @@ impl CallerPolicy for ConfigurableReadPolicy {
     }
 }
 
-/// Test fixture text that reads the same in every language.
-pub(crate) fn verbatim(text: impl Into<String>) -> Message {
-    #[expect(clippy::disallowed_methods, reason = "test fixture text")]
-    Message::verbatim(text.into())
-}
-
 pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
     browser_session_with(internal, username, None).await
 }
@@ -1084,7 +1072,7 @@ pub async fn consent_oauth_code(
                 "client_id": client,
                 "redirect_uri": CREDENTIAL_REDIRECT,
                 "response_type": "code",
-                "code_challenge": CREDENTIAL_CHALLENGE,
+                "code_challenge": PKCE_CHALLENGE,
                 "code_challenge_method": "S256",
                 "resource": resource
             },
@@ -1110,7 +1098,7 @@ pub async fn exchange_oauth_code(public: SocketAddr, client: &str, code: &str) -
             ("client_id", client),
             ("code", code),
             ("redirect_uri", CREDENTIAL_REDIRECT),
-            ("code_verifier", CREDENTIAL_VERIFIER),
+            ("code_verifier", PKCE_VERIFIER),
         ])
         .finish();
     let tokens = mounted_body(

@@ -720,7 +720,7 @@ export const FirstSpaceForANewAccount: Story = {
       within(confirmation).getByRole("button", { name: "Archive the space" }),
     ).toBeEnabled();
     await userEvent.click(
-      within(confirmation).getByRole("button", { name: "Keep the space" }),
+      within(confirmation).getByRole("button", { name: "Cancel" }),
     );
     await userEvent.click(
       await canvas.findByRole("button", { name: "Settings" }),

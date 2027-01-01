@@ -711,7 +711,12 @@ export function RequestDetail({
           </>
         )}
         {endReason && (
-          <UnsentWords words={unsentText} phone={phone} scrollable />
+          <UnsentWords
+            words={unsentText}
+            phone={phone}
+            scrollable
+            copyVariant="secondary"
+          />
         )}
       </RequestEnd>
     );

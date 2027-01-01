@@ -176,6 +176,10 @@
   flex-direction: column;
 }
 
+.footer[data-sheet]:not([data-measuring]) {
+  flex-direction: column;
+}
+
 .footer[data-stacked] > * {
   inline-size: 100%;
 }
@@ -488,16 +492,10 @@
   color: var(--button-secondary-text-color);
 }
 
-/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Touch footer height aligns with the approved 600px question breakpoint. */
-@media (width < 600px) {
-  .footer[data-actions] :is(button, a) {
-    min-block-size: var(--space-2xl);
-  }
-}
-
-.content[data-presentation="sheet"] .footer[data-actions] :is(button, a),
-.footer[data-sheet][data-actions] :is(button, a) {
-  min-block-size: var(--space-2xl);
+.footer[data-actions]:not([data-row], [data-measuring]) :is(button, a) {
+  inline-size: 100%;
+  min-block-size: var(--button-answer-height);
+  border-radius: var(--button-answer-rounded);
 }
 
 /* Long labels or large text can crowd a dialog: nothing shrinks and it scrolls as one. */

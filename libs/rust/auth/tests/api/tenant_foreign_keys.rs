@@ -4,11 +4,11 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use lorebay_core::{NewSpace, create_space_as_owner};
 use lorebay_database::Database;
-use sea_orm::sea_query::Query;
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use uuid::Uuid;
 
-use super::helpers::{AuthHarness, cli_sign_in, future_org_id, token, with_database};
+use super::helpers::{AuthHarness, cli_sign_in, future_org_id, past_org_id, token, with_database};
 use super::tokens::token_caller;
 
 #[derive(DeriveIden)]
@@ -91,6 +91,22 @@ enum OauthCode {
 }
 
 #[derive(DeriveIden)]
+enum PersonalToken {
+    AccountId,
+    Can,
+    CreatedAt,
+    ExpiresAt,
+    Id,
+    LastUsedAt,
+    Name,
+    PersonId,
+    SecretHash,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 enum SetupLink {
     CodeHash,
     CreatedAt,
@@ -165,6 +181,69 @@ async fn hand_off_check_requires_space_id_and_join_code_together() -> Result<()>
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn personal_token_refuses_person_of_another_org() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (org_a, org_b) = (future_org_id(1), past_org_id(1));
+        let (account_a, person_a) = seed_org_person(&harness, org_a, "org-a", "alice").await?;
+        let (account_b, person_b) = seed_org_person(&harness, org_b, "org-b", "bob").await?;
+        let now = Utc::now().fixed_offset();
+        let later = now + TimeDelta::hours(1);
+        let database = &db.database;
+
+        assert_fk_error(
+            insert_personal_token(
+                database,
+                Uuid::now_v7(),
+                (account_b, org_a, person_b),
+                (now, later),
+            )
+            .await,
+            "personal_token cross-tenant insert",
+        );
+        let valid_id = Uuid::now_v7();
+        insert_personal_token(
+            database,
+            valid_id,
+            (account_a, org_a, person_a),
+            (now, later),
+        )
+        .await?;
+        assert_fk_error(
+            exec_write(
+                database,
+                &Query::update()
+                    .table(PersonalToken::Table)
+                    .value(PersonalToken::PersonId, person_b)
+                    .and_where(Expr::col(PersonalToken::Id).eq(valid_id))
+                    .to_owned(),
+            )
+            .await,
+            "personal_token cross-tenant person_id update",
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn seed_org_person(
+    harness: &AuthHarness,
+    org_id: Uuid,
+    slug: &str,
+    username: &str,
+) -> Result<(Uuid, Uuid)> {
+    harness.create_org(org_id, slug).await?;
+    let (auth, _) = harness.apply_org(org_id, slug, &[username]).await?;
+    let cli = cli_sign_in(&auth, username).await?;
+    let caller = token_caller(&auth, token(&cli)?, slug).await?;
+    let account_id = caller
+        .account_id
+        .with_context(|| format!("missing {username} account"))?
+        .parse()?;
+    Ok((account_id, caller.person_id.parse()?))
 }
 
 async fn seed_fixtures(harness: &AuthHarness) -> Result<Fixtures> {
@@ -432,6 +511,47 @@ async fn insert_setup_link(
                 Option::<DateTime<FixedOffset>>::None.into(),
                 ctx.now.into(),
                 ctx.now.into(),
+            ])
+            .to_owned(),
+    )
+    .await
+}
+
+async fn insert_personal_token(
+    db: &Database,
+    id: Uuid,
+    (account_id, tenant_id, person_id): (Uuid, Uuid, Uuid),
+    (now, later): (DateTime<FixedOffset>, DateTime<FixedOffset>),
+) -> Result<ExecResult, DbErr> {
+    exec_write(
+        db,
+        &Query::insert()
+            .into_table(PersonalToken::Table)
+            .columns([
+                PersonalToken::Id,
+                PersonalToken::AccountId,
+                PersonalToken::TenantId,
+                PersonalToken::PersonId,
+                PersonalToken::Name,
+                PersonalToken::Can,
+                PersonalToken::SecretHash,
+                PersonalToken::ExpiresAt,
+                PersonalToken::LastUsedAt,
+                PersonalToken::CreatedAt,
+                PersonalToken::UpdatedAt,
+            ])
+            .values_panic([
+                id.into(),
+                account_id.into(),
+                tenant_id.into(),
+                person_id.into(),
+                "bot".into(),
+                "read".into(),
+                id.simple().to_string().into(),
+                later.into(),
+                now.into(),
+                now.into(),
+                now.into(),
             ])
             .to_owned(),
     )
