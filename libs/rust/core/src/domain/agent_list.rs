@@ -85,10 +85,19 @@ pub struct AgentSpaceMembership {
 pub struct AgentTaskFacts {
     pub task_id: String,
     pub key: String,
+    pub title: String,
     pub short_link: Option<String>,
     pub space_id: String,
     pub space_slug: String,
     pub space_name: String,
+}
+
+/// One finished task in an agent's recent track record.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentFinishedTaskFacts {
+    pub task: AgentTaskFacts,
+    pub ended_at: i64,
 }
 
 /// Per-agent space visibility and `reads_only` facts.
@@ -123,6 +132,8 @@ pub struct AgentTaskSummary {
     /// The latest ended task, while it failed, the agent has claimed nothing since and its
     /// sponsor, who is the reader and can open it, hasn't.
     pub failed_task: Option<AgentTaskFacts>,
+    /// Up to three recent `done` tasks in spaces the reader belongs to, newest first.
+    pub finished: Vec<AgentFinishedTaskFacts>,
     pub last_write_at: Option<i64>,
     pub last_ended_at: Option<i64>,
 }
@@ -240,12 +251,14 @@ struct SpaceCatalog {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TaskLeads {
+    open: HashMap<Uuid, space_task::Model>,
     waiting: HashMap<Uuid, space_task::Model>,
     quiet: HashMap<Uuid, (i64, space_task::Model)>,
     /// Each agent's `working` tasks, as their last activity and ID.
     working: HashMap<Uuid, Vec<(DateTimeWithTimeZone, Uuid)>>,
     last_claimed: HashMap<Uuid, DateTimeWithTimeZone>,
     failed: Vec<(Uuid, space_task::Model)>,
+    finished: HashMap<Uuid, Vec<space_task::Model>>,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -736,6 +749,7 @@ async fn apply_task_facts(
     .await?;
     let ended_repo = TaskRepository::builder().connection(tx).build();
     apply_ended_tasks(&ended_repo, catalog, agent_ids, facts, &mut leads).await?;
+    apply_finished_tasks(&ended_repo, catalog, agent_ids, &mut leads).await?;
     Ok(leads)
 }
 
@@ -795,11 +809,8 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
         }
     }
     for (agent_id, (_, _, task)) in best_open {
-        let entry = facts.entry(agent_id).or_default();
-        entry.tasks.active = true;
-        if catalog.reader_ids.contains(&task.space_id) {
-            entry.tasks.current = Some(task_facts(catalog, &task));
-        }
+        facts.entry(agent_id).or_default().tasks.active = true;
+        leads.open.insert(agent_id, task);
     }
     Ok(())
 }
@@ -813,6 +824,7 @@ fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFact
     AgentTaskFacts {
         task_id: encode_task_id(task.random_id),
         key: format_key(KeyKind::Task, task.number),
+        title: task.title.clone(),
         short_link: catalog.settings.as_ref().and_then(|settings| {
             super::short_links::short_link(
                 settings,
@@ -824,6 +836,26 @@ fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFact
         space_slug: slug,
         space_name: name,
     }
+}
+
+const FINISHED_TASKS_PER_AGENT: u64 = 3;
+
+async fn apply_finished_tasks<C: sea_orm::ConnectionTrait>(
+    task_repo: &TaskRepository<'_, C>,
+    catalog: &SpaceCatalog,
+    agent_ids: &[Uuid],
+    leads: &mut TaskLeads,
+) -> Result<(), AgentListError> {
+    let reader_spaces: Vec<Uuid> = catalog.reader_ids.iter().copied().collect();
+    for task in task_repo
+        .latest_finished_for_agents(agent_ids, &reader_spaces, FINISHED_TASKS_PER_AGENT)
+        .await?
+    {
+        if let Some(agent_id) = task.agent_id {
+            leads.finished.entry(agent_id).or_default().push(task);
+        }
+    }
+    Ok(())
 }
 
 async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
@@ -888,20 +920,13 @@ async fn apply_status_tasks(
         .build()
         .by_ids(&reader_ids)
         .await?;
-    let named: Vec<_> = blockers
-        .iter()
-        .chain(failed.iter().map(|(_, task)| task))
-        .chain(leads.quiet.values().map(|(_, task)| task))
-        .chain(
-            waiting
-                .others
-                .values()
-                .filter_map(|(id, _)| leads.waiting.get(id)),
-        )
-        .chain(&reader_tasks)
-        .filter(|task| catalog.reader_ids.contains(&task.space_id))
-        .cloned()
-        .collect();
+    let named = named_status_tasks(
+        catalog,
+        (&leads, &waiting),
+        &blockers,
+        &failed,
+        &reader_tasks,
+    );
     let readable = readable_live_tasks(state, tx, Some(caller), &named).await?;
     for (agent_id, task) in failed {
         if readable.contains(&task.id) {
@@ -920,6 +945,31 @@ async fn apply_status_tasks(
     Ok(people)
 }
 
+fn named_status_tasks(
+    catalog: &SpaceCatalog,
+    (leads, waiting): (&TaskLeads, &WaitingLeads),
+    blockers: &[space_task::Model],
+    failed: &[&(Uuid, space_task::Model)],
+    reader_tasks: &[space_task::Model],
+) -> Vec<space_task::Model> {
+    blockers
+        .iter()
+        .chain(failed.iter().map(|(_, task)| task))
+        .chain(leads.open.values())
+        .chain(leads.quiet.values().map(|(_, task)| task))
+        .chain(
+            waiting
+                .others
+                .values()
+                .filter_map(|(id, _)| leads.waiting.get(id)),
+        )
+        .chain(leads.finished.values().flatten())
+        .chain(reader_tasks)
+        .filter(|task| catalog.reader_ids.contains(&task.space_id))
+        .cloned()
+        .collect()
+}
+
 fn project_status_tasks(
     catalog: &SpaceCatalog,
     leads: &TaskLeads,
@@ -932,7 +982,7 @@ fn project_status_tasks(
         task.filter(|task| readable.contains(&task.id))
             .map(|task| task_facts(catalog, task))
     };
-    for (agent, entry) in facts {
+    for (agent, entry) in facts.iter_mut() {
         let quiet = leads.quiet.get(agent);
         entry.tasks.last_write_at = quiet
             .filter(|(_, task)| readable.contains(&task.id))
@@ -955,14 +1005,37 @@ fn project_status_tasks(
                     .get(agent)
                     .and_then(|(id, _)| leads.waiting.get(id)),
             );
+        } else {
+            entry.tasks.current = visible(leads.open.get(agent));
         }
     }
+    project_finished_tasks(catalog, leads, readable, facts);
     waiting
         .others
         .into_iter()
         .filter(|(_, (id, _))| readable.contains(id))
         .map(|(agent, (_, person))| (agent, person))
         .collect()
+}
+
+fn project_finished_tasks(
+    catalog: &SpaceCatalog,
+    leads: &TaskLeads,
+    readable: &HashSet<Uuid>,
+    facts: &mut HashMap<Uuid, AgentListItemFacts>,
+) {
+    for (agent, finished) in &leads.finished {
+        facts.entry(*agent).or_default().tasks.finished = finished
+            .iter()
+            .filter(|task| readable.contains(&task.id))
+            .filter_map(|task| {
+                task.ended_at.map(|ended_at| AgentFinishedTaskFacts {
+                    task: task_facts(catalog, task),
+                    ended_at: wire_time(ended_at),
+                })
+            })
+            .collect();
+    }
 }
 
 fn apply_blocked(

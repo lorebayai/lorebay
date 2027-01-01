@@ -23,7 +23,7 @@ use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, agents_path,
-    assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
+    assert_problem, authorize_for, authorize_for_client, authorize_for_client_with, call,
     create_password_session_ok, create_space, exchange_client_with, grant_org_admin, grant_reach,
     initialize, join_agent_in_space, list_page, list_response, login, named_agent_id,
     namespace_path, namespace_space_path, request, two_people,
@@ -436,6 +436,8 @@ async fn list_agents_as_admin_hides_private_work() {
     }
     assert_admin_space_filters(&server, alice, private_slug).await;
     assert_private_reads_only_precedence(&server, alice, bob).await;
+    let bob_agent_id = bob_row["id"].as_str().unwrap();
+    assert_shared_finished_and_current_titles(&server, alice, bob, bob_agent, bob_agent_id).await;
     assert_private_quiet_and_waiting_redacted(
         &server,
         alice,
@@ -444,6 +446,68 @@ async fn list_agents_as_admin_hides_private_work() {
     )
     .await;
     server.stop().await;
+}
+
+async fn assert_shared_finished_and_current_titles(
+    server: &Server,
+    alice: &Value,
+    bob: &Value,
+    bob_agent: &Value,
+    bob_agent_id: &str,
+) {
+    let shared = create_role_space(server, alice, "Shared titles", ("contributor", "open")).await;
+    let shared_slug = shared["slug"].as_str().unwrap();
+    let add_bob = request(
+        server,
+        alice,
+        Method::POST,
+        &format!("{}/members", namespace_space_path(shared_slug)),
+        json!({"person": "bob", "role": "contributor"}),
+    )
+    .await;
+    assert_eq!(add_bob.status(), StatusCode::CREATED);
+    join_agent_in_space(server, bob, bob_agent, shared_slug, "Bob's worker").await;
+    let delivered = tasks::create(server, bob_agent, shared_slug, "Delivered work").await;
+    call(
+        server,
+        bob_agent,
+        "finish_task",
+        json!({"task_id": delivered["task_id"], "state": "done", "result": {"headline": "Done", "next": "Next"}}),
+    )
+    .await;
+    let active = tasks::create(server, bob_agent, shared_slug, "Current work").await;
+
+    let page = list_page(server, alice, &agents_path(), &[("all", "true")]).await;
+    let list_row = find_agent_item(&page, "Bob's worker");
+    let detail = list_page(
+        server,
+        alice,
+        &format!("{}/{bob_agent_id}", agents_path()),
+        &[],
+    )
+    .await;
+    for row in [list_row, &detail] {
+        assert_eq!(row["current_task"]["title"], "Current work");
+        let finished = row["finished_tasks"].as_array().unwrap();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0]["title"], "Delivered work");
+        assert!(finished[0]["ended_at"].is_string());
+    }
+
+    tasks::abandon(server, &active).await;
+    let active_id = active["task_id"].as_str().unwrap();
+    let canceled = request(
+        server,
+        alice,
+        Method::POST,
+        &format!(
+            "{}/tasks/{active_id}/cancel",
+            namespace_space_path(shared_slug)
+        ),
+        json!({"reason": "Cleanup", "confirm": true}),
+    )
+    .await;
+    assert_eq!(canceled.status(), StatusCode::OK);
 }
 
 #[tokio::test]

@@ -9,12 +9,21 @@ use lorebay_http::RequestDigest;
 use lorebay_messages::{Catalogs, Message, message_id};
 use lorebay_types::{HashKey, Secret};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub(crate) const MAX_CHALLENGE_BYTES: usize = 8_192;
 const HASH_LABEL: &str = "fresh_challenge";
 const VERSION: &str = "v1.";
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct StepMessages {
+    pub question: Message,
+    pub action: Message,
+    pub confirmed: Message,
+}
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -67,9 +76,9 @@ impl FreshChallenge {
             refused_at,
             until: refused_at.saturating_add_unsigned(lifetime.as_secs()),
         };
-        // A person is never asked to confirm a step that has no question.
+        // A person is never asked to confirm a step without all three messages.
         anyhow::ensure!(
-            challenge.question(catalogs, "", "").is_some(),
+            challenge.step_messages(catalogs, "").is_some(),
             "no registered catalog words the step {}",
             challenge.step
         );
@@ -111,23 +120,23 @@ impl FreshChallenge {
         matches!(self.via, ChallengeVia::Browser)
     }
 
-    /// The step's whole question, or `None` where no registered catalog words it.
-    pub(crate) fn question(
-        &self,
-        catalogs: &Catalogs,
-        device: &str,
-        code: &str,
-    ) -> Option<Message> {
-        let values = [
-            ("target", self.target.as_str()),
-            ("device", device),
-            ("code", code),
-        ]
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), Value::from(value)))
-        .collect();
-        let question = catalogs.stored(&self.step, &values);
-        (question.id() == Some(message_id(&self.step).as_str())).then_some(question)
+    /// The step's whole question, action button label, and confirmed title, or `None` where no
+    /// registered catalog words all three.
+    pub(crate) fn step_messages(&self, catalogs: &Catalogs, device: &str) -> Option<StepMessages> {
+        let values: Map<String, Value> = [("target", self.target.as_str()), ("device", device)]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Value::from(value)))
+            .collect();
+        let lookup = |suffix: &str| {
+            let code = format!("{}{suffix}", self.step);
+            let message = catalogs.stored(&code, &values);
+            (message.id() == Some(message_id(&code).as_str())).then_some(message)
+        };
+        Some(StepMessages {
+            question: lookup("")?,
+            action: lookup("_action")?,
+            confirmed: lookup("_confirmed")?,
+        })
     }
 
     pub(crate) fn until(&self) -> i64 {

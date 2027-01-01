@@ -125,11 +125,15 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         assert!(interval > 0 && interval < expires_in);
         let (poll, device) = step_paths(&step)?;
         let details = get_step(&auth, &device, alice, StatusCode::OK).await?;
-        let code = details["user_code"].as_str().context("missing code")?;
-        let question = format!(
-            "Confirm adding an unattended run to Team access from the Lorebay CLI on an unnamed computer? Code {code}"
+        let _code = details["user_code"].as_str().context("missing code")?;
+        assert_eq!(
+            details["step"],
+            json!({
+                "question": "An unnamed computer wants to add an unattended run to Team access",
+                "action": "Add run",
+                "confirmed": "An unnamed computer can add an unattended run to Team access now",
+            })
         );
-        assert_eq!(details["step"], json!({ "question": question }));
         assert!(details.get("namespaces").is_none());
         assert_step_state(&auth, &poll, bearer, "waiting").await?;
         let session = confirm_after_sign_in(&auth, &device, alice, &challenge).await?;

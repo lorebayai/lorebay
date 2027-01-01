@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::access::lock_account_link;
 use super::device_sign_in::{
-    CLI_DEVICE_NAME, DeviceDecision, DeviceError, DeviceStatus, DeviceVerification,
+    CLI_DEVICE_NAME, DeviceDecision, DeviceError, DeviceStatus, DeviceStep, DeviceVerification,
     check_device_code_limit, is_approved_or_used, mint_device_codes,
 };
 use super::person_sign_in::cli_sign_in_is_live;
@@ -158,27 +158,32 @@ pub(crate) async fn poll_step(
     Ok(step)
 }
 
-/// The question the code page asks about a step, worded in `locale`.
+/// The question, action button label, and confirmed title for a step, worded in `locale`.
 pub(super) fn step_question(
     state: &AuthState,
     row: &Model,
     account: Uuid,
-    user_code: &Secret<String>,
     locale: Locale,
-) -> Result<String, DeviceError> {
+) -> Result<DeviceStep, DeviceError> {
     let challenge = step_challenge(state, row, account)?;
     let catalogs = &state.library.settings().catalogs;
-    // The stored name is matched on, so only the question words it.
+    // The stored name is matched on, so only the step messages word it.
     let device = if row.device_name == CLI_DEVICE_NAME {
         message!(messages, "step-unnamed-computer").render(&locale)
     } else {
         Some(row.device_name.clone())
     };
-    let question = device.and_then(|device| {
-        let question = challenge.question(catalogs, &device, user_code.expose())?;
-        question.render(&locale)
+    let step = device.and_then(|device| {
+        let step = challenge.step_messages(catalogs, &device)?;
+        Some(
+            DeviceStep::builder()
+                .question(step.question.render(&locale)?)
+                .action(step.action.render(&locale)?)
+                .confirmed(step.confirmed.render(&locale)?)
+                .build(),
+        )
     });
-    Ok(question.ok_or_else(|| anyhow::anyhow!("the CLI step's question has no words"))?)
+    Ok(step.ok_or_else(|| anyhow::anyhow!("the CLI step's messages have no words"))?)
 }
 
 fn step_challenge(

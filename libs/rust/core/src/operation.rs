@@ -4390,8 +4390,8 @@ pub enum FreshNeed<'a> {
 #[builder(field_defaults(setter(into)))]
 pub struct FreshAction<'a> {
     pub operation: &'a str,
-    /// A code such as `step.add_run`. A registered catalog words it as the whole question, naming
-    /// `$device`, `$code` and, where the step has one, `$target`.
+    /// A code such as `step.add_run`. A registered catalog words `<step>`, `<step>_action` and
+    /// `<step>_confirmed` with `$device` and, where the step has one, `$target`.
     pub step: &'static str,
     pub target: &'a str,
 }

@@ -171,10 +171,18 @@ pub(crate) struct DeviceDetails {
     pub target: DeviceTarget,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeviceStep {
+    pub question: String,
+    pub action: String,
+    pub confirmed: String,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum DeviceTarget {
     Namespaces(Vec<NamespaceIdentity>),
-    Step(String),
+    Step(DeviceStep),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -329,9 +337,8 @@ async fn read_device_target(
         if row.status != DeviceStatus::Pending.as_str() {
             return Err(DeviceError::InvalidUserCode);
         }
-        let code = display_user_code(normalized);
-        let question = step_question(state, row, caller.account_id, &code, locale)?;
-        return Ok((row.clone(), DeviceTarget::Step(question)));
+        let step = step_question(state, row, caller.account_id, locale)?;
+        return Ok((row.clone(), DeviceTarget::Step(step)));
     }
     if !FreshCaller::from(caller)
         .is_fresh_for_cli_code(state, None)

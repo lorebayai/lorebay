@@ -1,15 +1,19 @@
+use std::sync::Arc;
+use std::time::SystemTime;
+
 use lorebay_core::{
     ActorChannel, AgentListFactsRequest, AgentPromptError, AgentPromptInput, AgentTaskSummary,
-    Caller, CreatedTask, NewTask, PromptKind, SpaceChanges, TaskEnding, TaskFailureInput,
-    TaskFinishInput, TaskReason, TaskResultDraft, TaskResultInput, change_space, claim_task,
-    finish_task, load_agent_list_facts, plan_task, read_agent_prompt_transaction, read_task_by_id,
-    record_task_opening_if_needed,
+    Caller, CreatedTask, LibraryState, NewSpace, NewTask, PromptKind, SpaceChanges,
+    SpaceVisibility, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskResultDraft,
+    TaskResultInput, change_space, claim_task, create_space, finish_task, load_agent_list_facts,
+    plan_task, read_agent_prompt_transaction, read_task_by_id, record_task_opening_if_needed,
 };
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, new_task, org_member, target, title, with_postgres,
-    with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, new_task, org_member, target, title,
+    with_postgres, with_sqlite,
 };
+use super::task_claims::StepClock;
 
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
@@ -28,12 +32,20 @@ async fn bob_and_worker(fixture: &Fixture) -> (Caller, Caller) {
 }
 
 async fn status_of(fixture: &Fixture, reader: &Caller, agent: &Caller) -> AgentTaskSummary {
+    status_of_state(&fixture.state, reader, agent).await
+}
+
+async fn status_of_state(
+    state: &LibraryState,
+    reader: &Caller,
+    agent: &Caller,
+) -> AgentTaskSummary {
     let id = agent.agent_id().unwrap();
     let request = AgentListFactsRequest {
         agent_ids: vec![id],
         ..Default::default()
     };
-    let (_, mut facts) = load_agent_list_facts(&fixture.state, reader, async |_, _| {
+    let (_, mut facts) = load_agent_list_facts(state, reader, async |_, _| {
         Ok::<_, anyhow::Error>(((), request))
     })
     .await
@@ -47,6 +59,10 @@ async fn failed_key(fixture: &Fixture, reader: &Caller, agent: &Caller) -> Optio
 }
 
 async fn finish(fixture: &Fixture, agent: &Caller, task: &CreatedTask, ending: TaskEnding) {
+    finish_on(&fixture.state, agent, task, ending).await;
+}
+
+async fn finish_on(state: &LibraryState, agent: &Caller, task: &CreatedTask, ending: TaskEnding) {
     let draft = TaskResultDraft::builder()
         .headline(Some("Finished".to_owned()))
         .build();
@@ -55,8 +71,7 @@ async fn finish(fixture: &Fixture, agent: &Caller, task: &CreatedTask, ending: T
         .ending(ending)
         .result(result.transpose().unwrap())
         .build();
-    fixture
-        .state
+    state
         .run_write(async |w| finish_task(w, agent, target(task), input).await)
         .await
         .unwrap();
@@ -202,6 +217,133 @@ async fn load_agent_list_facts_names_open_blocker_only_to_its_readers() {
         let status = status_of(fixture, owner, &worker).await;
         assert!(status.blocked);
         assert_eq!(status.blocked_by.unwrap().key, blocker.key);
+    })
+    .await;
+}
+
+async fn finish_done_on_clock(
+    state: &LibraryState,
+    clock: &StepClock,
+    worker: &Caller,
+    space: &str,
+    titles: &[&str],
+) {
+    for name in titles {
+        let task = state
+            .run_write(async |write| {
+                lorebay_core::create_task(
+                    write,
+                    worker,
+                    space,
+                    NewTask::builder().title(title(name)).build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        finish_on(state, worker, &task, TaskEnding::Done).await;
+        clock.advance(60);
+    }
+}
+
+fn finished_titles(status: &AgentTaskSummary) -> Vec<&str> {
+    status
+        .finished
+        .iter()
+        .map(|item| item.task.title.as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn load_agent_list_facts_returns_latest_three_done_tasks_and_titles() {
+    databases(async |fixture| {
+        fixture.space().await;
+        let resolver = TestCallerResolver::default();
+        let (bob, _) =
+            org_member(&fixture.state, &resolver, &fixture.person, "bob", &[SPACE]).await;
+        let (carol, _) = org_member(
+            &fixture.state,
+            &resolver,
+            &fixture.person,
+            "carol",
+            &[SPACE],
+        )
+        .await;
+        let private = NewSpace::new("Bob private".to_owned(), None)
+            .unwrap()
+            .with_visibility(SpaceVisibility::Private);
+        fixture
+            .state
+            .run_write(async |write| create_space(write, &bob, private).await)
+            .await
+            .unwrap();
+        let worker = fixture.agent_named(&bob, "Worker").await;
+        fixture.join_agent(&worker, "bob-private").await;
+
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let state = fixture.state_with(Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        });
+        let done = ["Task 1", "Task 2", "Task 3", "Task 4"];
+        finish_done_on_clock(&state, &clock, &worker, SPACE, &done).await;
+        finish_done_on_clock(&state, &clock, &worker, "bob-private", &["Secret done"]).await;
+        let broken = new_task(&state, &worker, "Broken task").await;
+        finish_on(&state, &worker, &broken, failed()).await;
+        clock.advance(60);
+        new_task(&state, &worker, "Active task").await;
+
+        let carol_status = status_of_state(&state, &carol, &worker).await;
+        assert_eq!(carol_status.current.as_ref().unwrap().title, "Active task");
+        assert_eq!(
+            finished_titles(&carol_status),
+            ["Task 4", "Task 3", "Task 2"]
+        );
+        assert!(
+            carol_status
+                .finished
+                .windows(2)
+                .all(|pair| pair[0].ended_at > pair[1].ended_at)
+        );
+
+        let bob_status = status_of_state(&state, &bob, &worker).await;
+        assert_eq!(
+            finished_titles(&bob_status),
+            ["Secret done", "Task 4", "Task 3"]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn load_agent_list_facts_hides_policy_refused_current_task() {
+    databases(async |fixture| {
+        let (blocked_agent, _) = blocked_worker(fixture).await;
+        let working_agent = fixture.agent_named(&fixture.person, "Working").await;
+        new_task(&fixture.state, &working_agent, "Hidden active task").await;
+        assert!(
+            status_of(fixture, &fixture.person, &working_agent)
+                .await
+                .current
+                .is_some()
+        );
+
+        let policy_state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_task",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        let working_hidden = status_of_state(&policy_state, &fixture.person, &working_agent).await;
+        assert!(working_hidden.active);
+        assert!(working_hidden.current.is_none());
+
+        let blocked_hidden = status_of_state(&policy_state, &fixture.person, &blocked_agent).await;
+        assert!(blocked_hidden.active);
+        assert!(blocked_hidden.blocked);
+        assert!(blocked_hidden.current.is_none());
+        assert!(blocked_hidden.blocked_by.is_none());
     })
     .await;
 }

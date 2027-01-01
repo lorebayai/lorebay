@@ -13,7 +13,8 @@ use crate::sign_up_policy::address::address_key;
 use crate::{AccountInbound, AuthState, InboundError};
 
 pub(crate) async fn confirm(state: &AuthState, code: &Secret<String>) -> Result<(), InboundError> {
-    let key = confirmable_address(state, code).await?;
+    let address = confirmable_address(state, code).await?;
+    let key = address_key(&state.identity.hash_key, &address);
     sign_up_discard::discard(state, Some(&key), None, None).await?;
     let mut retry = true;
     loop {
@@ -34,7 +35,7 @@ pub(crate) async fn confirm(state: &AuthState, code: &Secret<String>) -> Result<
     }
 }
 
-async fn confirmable_address(
+pub(crate) async fn confirmable_address(
     state: &AuthState,
     code: &Secret<String>,
 ) -> Result<String, InboundError> {
@@ -57,7 +58,7 @@ async fn confirmable_address(
     }
     let address = link.new_address.ok_or(InboundError::NotFound)?;
     tx.commit().await?;
-    Ok(address_key(&state.identity.hash_key, &address))
+    Ok(address)
 }
 
 async fn confirm_in(

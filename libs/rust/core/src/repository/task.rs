@@ -398,7 +398,42 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
-        let ranked = Query::select()
+        self.ranked_ended_for_agents(agents, spaces, 1, None)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn latest_finished_for_agents(
+        &self,
+        agents: &[Uuid],
+        spaces: &[Uuid],
+        per_agent: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        if agents.is_empty() || spaces.is_empty() || per_agent == 0 {
+            return Ok(Vec::new());
+        }
+        let finished = Condition::all()
+            .add(Column::State.eq(TaskState::Done.as_str()))
+            .add(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((Entity, Column::Id)),
+            )));
+        self.ranked_ended_for_agents(agents, spaces, per_agent, Some(finished))
+            .order_by_desc(Column::EndedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    fn ranked_ended_for_agents(
+        &self,
+        agents: &[Uuid],
+        spaces: &[Uuid],
+        per_agent: u64,
+        extra: Option<Condition>,
+    ) -> Select<Entity> {
+        let mut ranked = Query::select();
+        ranked
             .column(Column::Id)
             .expr_window_as(
                 Func::cust(Alias::new("row_number")),
@@ -411,17 +446,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .from(Entity)
             .and_where(Expr::col(Column::SpaceId).is_in(spaces.iter().copied()))
             .and_where(Expr::col(Column::AgentId).is_in(agents.iter().copied()))
-            .and_where(Expr::col(Column::EndedAt).is_not_null())
-            .to_owned();
+            .and_where(Expr::col(Column::EndedAt).is_not_null());
+        if let Some(extra) = extra {
+            ranked.cond_where(extra);
+        }
         let latest = Query::select()
             .column(Column::Id)
             .from_subquery(ranked, Alias::new("ranked"))
-            .and_where(Expr::col(Alias::new("position")).eq(1))
+            .and_where(Expr::col(Alias::new("position")).lte(per_agent))
             .to_owned();
-        self.query()
-            .filter(Column::Id.in_subquery(latest))
-            .all(self.connection)
-            .await
+        self.query().filter(Column::Id.in_subquery(latest))
     }
 
     /// Those of these tasks that are canceled or whose latest result is declined, with that
