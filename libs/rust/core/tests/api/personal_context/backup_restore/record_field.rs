@@ -151,13 +151,7 @@ async fn scenario_goal_update_period_health(store: &StoreFixture) {
     let exports = fresh_state(store, Gates::default());
     let before_export = build_export(store, &exports, &f.person, ExportScope::Space(SPACE)).await;
     let (between, restored) = snaps.take(&f.database).await;
-    erase_field(
-        &state,
-        &f.database,
-        &recorded.id.to_string(),
-        "headline",
-    )
-    .await;
+    erase_field(&state, &f.database, &recorded.id.to_string(), "headline").await;
 
     let live = get_goal(&state, &f.person, SPACE, "G-1", None)
         .await
