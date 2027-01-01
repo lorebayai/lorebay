@@ -1402,7 +1402,8 @@ export function SpaceSettingsClient({
             ),
           },
         ],
-        notice: changed && !pending ? <PreviewChangedNotice /> : undefined,
+        notice:
+          changed && !pending && !error ? <PreviewChangedNotice /> : undefined,
         children: error && (
           <Notice role="alert" tone="danger" variant="tinted">
             {error}

@@ -277,9 +277,11 @@ export function RemoveSomeoneView({
 
   function recipientControl(handoff: MemberHandoff) {
     if (handoff.recipients?.length) {
-      const selected = handoff.recipients.find(
-        ({ id }) => id === recipients[handoff.id],
-      );
+      // A goal's suggested person shows by name, even one the list no longer offers.
+      const selected =
+        handoff.id === "requests"
+          ? handoff.recipients.find(({ id }) => id === recipients.requests)
+          : selectedRecipient(handoff);
       return (
         <Select
           presentation={questionPhone ? "sheet" : "auto"}
@@ -640,7 +642,7 @@ export function RemoveSomeoneView({
       </Notice>
     ) : undefined;
   const changedNotice =
-    data.changed && !confirmPending && !previewBlocked ? (
+    data.changed && !confirmPending && !previewBlocked && !confirmError ? (
       <PreviewChangedNotice />
     ) : undefined;
   const errorNotice =
