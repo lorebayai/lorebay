@@ -45,6 +45,16 @@
   transform: translateX(-50%);
 }
 
+.cover:not([data-preview]) > .page {
+  inset: 0;
+  grid-template-columns: minmax(0, 1fr);
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: 100%;
+  padding-inline: 8cqi;
+  transform: none;
+}
+
 .cover[data-kind="pdf"] .page {
   --fold: 12px;
 
@@ -69,35 +79,19 @@
 }
 
 .excerpt {
-  position: absolute;
-  inset-block-start: 39%;
-  left: 50%;
   display: grid;
-  inline-size: max-content;
-  max-inline-size: 96%;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
-  padding: var(--space-2xs);
-  border-radius: var(--radius-xs);
-  background: var(--paper);
-  color: var(--color-on-paper);
   font: var(--type-label-sm);
   font-size: min(0.8125rem, 7cqi);
   line-height: 1.2;
-  text-align: center;
-  transform: translateX(-50%);
 }
 
 .excerpt > span {
-  /* A box exactly as wide as its text clips the last glyph's edge. */
-  padding-inline: 1px;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .excerpt > :first-child {
