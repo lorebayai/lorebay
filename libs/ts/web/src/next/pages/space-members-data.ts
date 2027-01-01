@@ -811,6 +811,7 @@ export function buildRemovalData(
   return {
     agents,
     goals,
+    requestsWithdrawn: preview.requestsWithdrawn,
     confirmation: preview.confirmation,
     changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
@@ -896,6 +897,7 @@ export function buildLeaveData(
   return {
     agents,
     goals,
+    requestsWithdrawn: preview.requestsWithdrawn,
     confirmation: preview.confirmation,
     changed: preview.changed,
     ...(preview.lines.length > 0 ? { serverLines: preview.lines } : {}),
