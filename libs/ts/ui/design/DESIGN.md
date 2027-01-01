@@ -1950,8 +1950,10 @@ here.
   private summary row appear directly below this control. The private row
   pairs compact counts with their meanings and announces the full consequences.
   A lone private request under Tasks canceled keeps “request withdrawn” visible.
-  Rows are at least 36px high. The badge and consequence tag stay visible
-  while an overlong name ends in an ellipsis and retains its full accessible name.
+  Rows are at least 36px high. On touch, rows are at least 44px high and
+  their links have targets at least 44px by 44px. The badge and consequence
+  tag stay visible while an overlong name ends in an ellipsis and retains
+  its full accessible name.
   Who takes over shows up to three 52px faces with a name beside a lone face
   and below each face in a group. When Others appears, the four positions
   span the available width. On a phone, use compact type for the whole row

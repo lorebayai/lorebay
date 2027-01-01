@@ -315,6 +315,18 @@
   text-decoration: underline;
 }
 
+@media (pointer: coarse) {
+  .list li {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .list li > a:is(.rowName, .detail) {
+    align-content: center;
+    min-block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+  }
+}
+
 :global([data-underline-links]) .list li > a {
   text-decoration: underline;
 }
@@ -380,6 +392,16 @@
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Match the below-600px confirmation sheet. */
 @media (width < 600px) {
+  @media (pointer: coarse) {
+    .summary[data-open]:has(> .access) {
+      gap: var(--space-2xs);
+    }
+
+    .summary[data-open]:has(> .access) > .people {
+      padding-block-start: var(--space-2xs);
+    }
+  }
+
   @container impact (width >= 19rem) {
     .faces:not([data-single], [data-stack]) .personName {
       overflow: hidden;

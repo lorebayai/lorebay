@@ -403,7 +403,7 @@ export function ImpactSummary({
   )
     return null;
   return (
-    <div className={styles.summary}>
+    <div className={styles.summary} data-open={open != null || undefined}>
       {displayed.length > 0 && (
         <div className={styles.figures} data-stack={stacked || undefined}>
           {displayed.map((figure) =>
