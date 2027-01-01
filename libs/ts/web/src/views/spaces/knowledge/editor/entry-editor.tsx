@@ -18,7 +18,9 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { Ellipsis, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Folder, X } from "lucide-react";
+import { coverColors, type CoverHue } from "@lorebay/ui/cover";
+import { Icon } from "@lorebay/ui/icon";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -41,7 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { Face } from "@lorebay/ui/space-list";
+import { Face, Modal } from "@lorebay/ui/space-list";
 import { EntryAttachments, type EntryAttachment } from "@lorebay/ui/reading";
 import {
   useId,
@@ -198,7 +200,6 @@ function ConflictSection({
   const t = useTranslations();
   const format = useFormats();
   const diffCells = useWebSettings().forms.diffCells;
-  const size = phone ? "page-action" : "lg";
   const fields = conflictFields(t, initial, latest);
   const marked = (before: string, after: string) =>
     diffMarkdown(before, after, diffCells).some(
@@ -222,106 +223,126 @@ function ConflictSection({
   const lostWords = lost.map((part) =>
     t("web.library.editor.partName", { part }),
   );
-  const heading = words.heading ?? t("web.library.editor.conflictHeading");
-  return (
-    <section className={css.conflict} aria-label={heading}>
-      <h2>{heading}</h2>
-      {fields.length > 0 || bodyChanged ? (
-        <DiffView
-          path={draft.folder}
-          title={draft.name}
-          entries={entryLinks}
-          header="legend"
-          surface="embedded"
-          className={css.conflictDiff}
-          changes={[
-            {
-              byline: (
-                <span className={css.identity}>
-                  {who && <Face name={who} />}
-                  <span>
-                    {who}
-                    <span className={css.unbroken}>
-                      {who && " · "}
-                      {date}
-                    </span>
+  const firstName = who?.trim().split(/\s+/)[0] || undefined;
+  const title =
+    words.heading ??
+    t("web.library.editor.conflictTitle", {
+      hasWho: firstName ? "yes" : "no",
+      name: firstName ?? "",
+    });
+  const description =
+    lost.length > 0
+      ? t("web.library.editor.conflictReplaces", {
+          parts: format.list(lostWords, "and"),
+          hasWho: firstName ? "yes" : "no",
+          name: firstName ?? "",
+        })
+      : fields.length > 0 || bodyChanged
+        ? t.rich("web.library.editor.conflictKeepBoth", {
+            hasWho: who ? "yes" : "no",
+            who: who ?? "",
+            person: (chunks) => <bdi>{chunks}</bdi>,
+          })
+        : (words.unchanged ?? t("web.library.editor.conflictUnchanged"));
+  const diff =
+    lost.length > 0 ? (
+      <DiffView
+        path={draft.folder}
+        title={draft.name}
+        entries={entryLinks}
+        header="legend"
+        surface="embedded"
+        className={css.conflictDiff}
+        changes={[
+          {
+            byline: who ? (
+              <span className={css.identity}>
+                <Face name={who} />
+                <span>
+                  {who}
+                  {date && <span className={css.unbroken}> · {date}</span>}
+                </span>
+              </span>
+            ) : null,
+            fields: conflictFields(t, kept.base, {
+              ...kept.draft,
+              path: latest.path,
+              rule: Boolean(kept.draft.rule),
+            }).filter(({ part }) => part !== "path" && lost.includes(part)),
+            body: lost.includes("body")
+              ? { before: latest.body, after: kept.draft.body }
+              : undefined,
+          },
+        ]}
+      />
+    ) : fields.length > 0 || bodyChanged ? (
+      <DiffView
+        path={draft.folder}
+        title={draft.name}
+        entries={entryLinks}
+        header="legend"
+        surface="embedded"
+        className={css.conflictDiff}
+        changes={[
+          {
+            byline: (
+              <span className={css.identity}>
+                {who && <Face name={who} />}
+                <span>
+                  {who}
+                  <span className={css.unbroken}>
+                    {who && " · "}
+                    {date}
                   </span>
                 </span>
-              ),
-              fields,
-              body: bodyChanged
-                ? { before: initial.body, after: latest.body }
-                : undefined,
-            },
-          ]}
-        />
-      ) : (
-        <p>{words.unchanged ?? t("web.library.editor.conflictUnchanged")}</p>
-      )}
-      {lost.length > 0 ? (
+              </span>
+            ),
+            fields,
+            body: bodyChanged
+              ? { before: initial.body, after: latest.body }
+              : undefined,
+          },
+        ]}
+      />
+    ) : undefined;
+  return (
+    <Modal
+      phone={phone}
+      size="form"
+      scrollBody
+      question
+      hideClose
+      title={title}
+      description={description}
+      action={
         <>
-          <p>
-            {t.rich("web.library.editor.conflictBothChanged", {
-              parts: format.list(lostWords, "and"),
-              hasWho: who ? "yes" : "no",
-              who: who ?? "",
-              person: (chunks) => <bdi>{chunks}</bdi>,
+          <Button
+            size={phone ? "touch" : "answer"}
+            variant="secondary"
+            onClick={() => {
+              onResolve(false);
+            }}
+          >
+            {t("web.library.editor.seeOtherText", {
+              hasWho: firstName ? "yes" : "no",
+              name: firstName ?? "",
             })}
-          </p>
-          <DiffView
-            path={draft.folder}
-            title={draft.name}
-            entries={entryLinks}
-            header="legend"
-            surface="embedded"
-            className={css.conflictDiff}
-            changes={[
-              {
-                byline: null,
-                fields: conflictFields(t, kept.base, {
-                  ...kept.draft,
-                  path: latest.path,
-                  rule: Boolean(kept.draft.rule),
-                }).filter(({ part }) => part !== "path" && lost.includes(part)),
-                body: lost.includes("body")
-                  ? { before: latest.body, after: kept.draft.body }
-                  : undefined,
-              },
-            ]}
-          />
+          </Button>
+          <Button
+            size={phone ? "touch" : "answer"}
+            variant="primary"
+            data-decision=""
+            onClick={() => {
+              onResolve(true);
+            }}
+          >
+            {t("web.library.editor.useMine")}
+          </Button>
         </>
-      ) : (
-        (fields.length > 0 || bodyChanged) && (
-          <p>
-            {t.rich("web.library.editor.conflictKeepBoth", {
-              hasWho: who ? "yes" : "no",
-              who: who ?? "",
-              person: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </p>
-        )
-      )}
-      <div className={css.decisionActions} data-phone={phone || undefined}>
-        <Button
-          size={size}
-          variant="primary"
-          onClick={() => {
-            onResolve(false);
-          }}
-        >
-          {t("web.library.editor.useLatestVersion")}
-        </Button>
-        <Button
-          size={size}
-          variant="secondary"
-          onClick={() => {
-            onResolve(true);
-          }}
-        >
-          {t("web.library.editor.keepMyDraft")}
-        </Button>
-      </div>
-    </section>
+      }
+    >
+      {diff}
+    </Modal>
   );
 }
 
@@ -394,6 +415,10 @@ export function EntryEditor({
   namesFolder = false,
   skipDuplicateCheck = false,
   allowUnchanged = false,
+  hasSavedDraft = false,
+  onDeleteDraft,
+  waitingBand,
+  folderHue = "rules",
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
   draft: Draft;
@@ -427,6 +452,10 @@ export function EntryEditor({
   /** Lets a retry whose first try got no answer reach the server. */
   skipDuplicateCheck?: boolean;
   allowUnchanged?: boolean;
+  hasSavedDraft?: boolean;
+  onDeleteDraft?: () => void;
+  waitingBand?: ReactNode;
+  folderHue?: CoverHue;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -442,7 +471,7 @@ export function EntryEditor({
       update({ ...draft, summary });
     },
   );
-  const folderInBody = !header || !phone || creating;
+  const folderInBody = !header || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
   const alert = useRef<HTMLParagraphElement>(null);
@@ -455,7 +484,15 @@ export function EntryEditor({
   };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState(() =>
-    namesFolder && draft.folder !== initial.folder ? draft.folder : "",
+    namesFolder &&
+    draft.folder !== initial.folder &&
+    !availableFolders.some((item) =>
+      typeof item === "string"
+        ? item === draft.folder
+        : item.label === draft.folder,
+    )
+      ? draft.folder
+      : "",
   );
   const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
@@ -484,7 +521,6 @@ export function EntryEditor({
         draft.folder);
   const attachmentInput = useRef<HTMLInputElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
-  const similarId = useId();
   const placementId = useId();
   const size = phone ? "touch" : "lg";
   const showLimit = canMarkRule && (draft.rule || initial.rule);
@@ -610,10 +646,37 @@ export function EntryEditor({
           }
         }}
       >
-        <SelectLabel>{t("web.library.editor.folderLabel")}</SelectLabel>
+        <SelectLabel>
+          {creating ? (
+            <VisuallyHidden>
+              {t("web.library.editor.folderLabel")}
+            </VisuallyHidden>
+          ) : (
+            t("web.library.editor.folderLabel")
+          )}
+        </SelectLabel>
         <SelectTrigger
-          size="lg"
-          className={css.editorChoiceTrigger}
+          variant={creating && folderInBody ? "row" : "field"}
+          size={creating && folderInBody ? undefined : "lg"}
+          leading={
+            creating && folderInBody ? (
+              !namingFolder && draft.folder.trim() ? (
+                <span
+                  className={[css.folderSwatch, coverColors(folderHue)].join(
+                    " ",
+                  )}
+                  aria-hidden="true"
+                />
+              ) : (
+                <Icon icon={Folder} size="sm" />
+              )
+            ) : undefined
+          }
+          className={
+            creating && folderInBody
+              ? css.folderChoiceTrigger
+              : css.editorChoiceTrigger
+          }
           aria-describedby={
             creating &&
             draft.name.trim() &&
@@ -627,7 +690,9 @@ export function EntryEditor({
             {namingFolder
               ? t("web.library.editor.newFolderOption")
               : draft.folder.trim()
-                ? draft.folder
+                ? creating
+                  ? t("web.library.editor.folderIn", { folder: draft.folder })
+                  : draft.folder
                 : undefined}
           </SelectValue>
         </SelectTrigger>
@@ -838,6 +903,15 @@ export function EntryEditor({
           </PopoverClose>
         )}
         {extraControls}
+        {hasSavedDraft && onDeleteDraft && (
+          <PopoverClose
+            render={
+              <Button variant="ghost" size={size} onClick={onDeleteDraft} />
+            }
+          >
+            {t("web.library.editor.deleteDraft")}
+          </PopoverClose>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -1003,7 +1077,33 @@ export function EntryEditor({
     >
       {header?.(titleField, editorOptions)}
       {!header && titleField}
+      {waitingBand}
       <div className={css.editorIdentity}>
+        {similar.length > 0 && (
+          <details className={css.similar}>
+            <summary>
+              <span>
+                {t("web.library.editor.similarCount", {
+                  count: similar.length,
+                })}
+              </span>
+              <Icon
+                icon={ChevronDown}
+                size="sm"
+                className={css.similarChevron}
+              />
+            </summary>
+            <ul>
+              {similar.map(({ id, name, summary }) => (
+                <li key={id}>
+                  <strong>{name}</strong>
+                  <small>{summary}</small>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {folderInBody && folderChoice}
         <label className={css.summaryField}>
           <span>{t("web.library.editor.summaryLabel")}</span>
           <Textarea
@@ -1033,7 +1133,6 @@ export function EntryEditor({
             max: format.number(summaryMaxLength),
           })}
         </small>
-        {folderInBody && folderChoice}
         {!header && kindChoice}
         {showLimit && (
           <div className={css.rulesSlot}>
@@ -1185,6 +1284,7 @@ export function EntryEditor({
         variant="inline"
         mode={header ? mode : undefined}
         showTools={!header || !phone || formatting}
+        placeholder={t("web.library.editor.bodyPlaceholder")}
         onValueChange={(body) => {
           const cleaned = cleanPaste(body);
           if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
@@ -1228,19 +1328,6 @@ export function EntryEditor({
               {placement}
             </p>
           )}
-        {similar.length > 0 && (
-          <section className={css.similar} aria-labelledby={similarId}>
-            <h2 id={similarId}>{t("web.library.editor.similarHeading")}</h2>
-            <ul>
-              {similar.map(({ id, name, summary }) => (
-                <li key={id}>
-                  <strong>{name}</strong>
-                  <small>{summary}</small>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </div>
       {unfollowable.length > 0 && (
         <p className={css.inlineNotice} role="status">

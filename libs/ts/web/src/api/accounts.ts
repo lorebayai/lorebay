@@ -160,6 +160,7 @@ export const createSession = {
       method: z.literal("hosted"),
       provider: z.string().min(1).optional(),
       fresh_challenge: z.string().optional(),
+      request_link: z.string().optional(),
       recovery_expires_at: timestamp.optional(),
       ...sessionLanguageFields,
     }),

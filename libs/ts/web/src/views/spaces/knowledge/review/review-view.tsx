@@ -742,6 +742,7 @@ function KnowledgeReview({
       className={css.page}
       data-review-view=""
       data-empty={empty || undefined}
+      data-bare={bare || undefined}
       data-page-column="library"
       data-phone={phone || undefined}
     >

@@ -156,6 +156,7 @@ request-already-withdrawn-by = Nothing was recorded. { $actor } withdrew { $requ
 request-already-withdrawn-reason = Nothing was recorded. { $request } was withdrawn: { $reason }
 request-approval-rule-step-up = { $request } changes a Rule, so it steps up. Approve it on the step-up page: { $link }
 request-approval-gate-step-up = { $request } is under an Ask before on { $goal }, so it steps up. Approve it on the step-up page: { $link }
+request-approval-control-step-up = { $request } is a change { $agent } asked for, so it steps up. Approve it on the step-up page: { $link }
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
@@ -288,6 +289,7 @@ request-task-state = { $state ->
 }
 # A decider whose name isn't known, inside another sentence.
 request-unnamed-person = { $who ->
+    [agent] an agent
     [former] a former member
    *[person] a person
 }
@@ -370,3 +372,4 @@ request-stale-goal-gate-removed = The gate was removed
 core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.
+request-form-words-removed = Question removed · { $asker } needs to ask again

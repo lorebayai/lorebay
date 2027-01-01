@@ -522,16 +522,21 @@ async fn create_hosted(
         .or(request.code.is_some().then_some("code"))
         .or(request.login.is_some().then_some("login"))
         .or(request.password.is_some().then_some("password"))
-        .or(request.request_link.is_some().then_some("request_link"))
-        // A recovery start names no provider.
+        // A recovery start names no provider or request link.
         .or(request
             .recovery_expires_at
             .as_ref()
             .and(request.provider.as_ref())
-            .map(|_| "provider"));
+            .map(|_| "provider"))
+        .or(request
+            .recovery_expires_at
+            .as_ref()
+            .and(request.request_link.as_ref())
+            .map(|_| "request_link"));
     if let Some(field) = forbidden {
         return Err(unaccepted_field(field));
     }
+    let request_link = parse_request_link(request.request_link.as_ref())?;
     let provider = listed_provider(state, request.provider.as_ref())?;
     let bearer = bearer(headers).ok_or_else(AuthProblem::unauthorized)?;
     let recovery_expires_at = request
@@ -542,6 +547,7 @@ async fn create_hosted(
     let drain = languages.language.is_some();
     let input = HostedSessionInput::builder()
         .fresh_challenge(fresh_challenge)
+        .request_link(request_link)
         .provider(provider)
         .recovery_expires_at(recovery_expires_at)
         .languages(languages)
@@ -676,7 +682,8 @@ fn require_provider_surface(state: &AuthState, request: &SessionFields) -> Resul
 }
 
 fn require_step_up_surface(state: &AuthState, request: &SessionFields) -> Result<(), AuthProblem> {
-    let gated = request.method == PASSWORD_METHOD && request.request_link.is_some();
+    let gated = matches!(request.method.as_str(), PASSWORD_METHOD | HOSTED_METHOD)
+        && request.request_link.is_some();
     let released = &state.library.settings().released;
     if gated && !released.contains(STEP_UP_SURFACE) {
         return Err(feature_unsupported("step_up").into());

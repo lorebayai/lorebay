@@ -749,10 +749,30 @@
 .dialogTitle {
   text-wrap: balance;
 }
+.modal[data-question][data-presentation="dialog"] {
+  --dialog-width: var(--confirm-dialog-width);
+}
+.modal[data-question][data-presentation="dialog"]
+  [data-slot="dialog-footer"]:not([data-stacked]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.modal[data-question][data-presentation="dialog"]
+  [data-slot="dialog-footer"]:not([data-stacked])
+  > :only-child {
+  grid-column: 1 / -1;
+}
 .dialogTitle.questionTitle {
+  padding-inline-end: var(--space-target-touch);
+  font: var(--confirm-dialog-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+.dialogTitle.questionTitle.noCloseTitle {
+  padding-inline-end: 0;
+}
+.modal[data-presentation="sheet"] .dialogTitle.questionTitle {
   padding-inline-end: 0;
   font: var(--confirm-dialog-sheet-question-typography);
-  font-variation-settings: var(--type-headline-lg-variation);
 }
 .formModal[data-presentation="dialog"] {
   --dialog-width: var(--confirm-dialog-width);

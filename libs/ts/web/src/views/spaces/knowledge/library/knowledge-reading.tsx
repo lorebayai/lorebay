@@ -25,6 +25,19 @@ import {
   type Waiting,
 } from "./model";
 
+export function hasEntryLinks(
+  entry: Entry,
+  all: readonly Entry[],
+  compare: (first: string, second: string) => number,
+): boolean {
+  const entries = all.filter(({ proposed, removed }) => !removed && !proposed);
+  if (knowledgeBacklinks(entry, entries, compare).length > 0) return true;
+  if (entry.linksTo !== undefined) return entry.linksTo.length > 0;
+  return [...markdownLinks(entry.body)].some(({ target }) =>
+    target.startsWith("entry:"),
+  );
+}
+
 export interface ChangeLink {
   label: string;
   href: string;
@@ -69,6 +82,10 @@ export function KnowledgeReading({
   provenanceOpen,
   changeLink,
   versionCount,
+  onResumeDraft,
+  attachmentError,
+  phoneSection,
+  onClosePhoneSection,
 }: {
   entry: Entry;
   hue: Folder["hue"];
@@ -99,6 +116,10 @@ export function KnowledgeReading({
   provenanceOpen?: boolean;
   changeLink?: ChangeLink;
   versionCount?: number;
+  onResumeDraft?: () => void;
+  attachmentError?: string;
+  phoneSection?: "links" | "details";
+  onClosePhoneSection?: () => void;
 }) {
   const locale = useLocale();
   const t = useTranslations();
@@ -316,11 +337,17 @@ export function KnowledgeReading({
   if (entry.agentReads && entry.agentReads.reads > 0) {
     detailRows.push({
       label: t("web.library.reading.agentReadsLabel"),
-      value: t("web.library.reading.agentReadsValue", {
-        reads: entry.agentReads.reads,
-        tasks: entry.agentReads.tasks,
-        days: entry.agentReads.days,
-      }),
+      value:
+        entry.agentReads.tasks > 0
+          ? t("web.library.reading.agentReadsNoTasks", {
+              reads: entry.agentReads.reads,
+              days: entry.agentReads.days,
+            })
+          : t("web.library.reading.agentReadsValue", {
+              reads: entry.agentReads.reads,
+              tasks: entry.agentReads.tasks,
+              days: entry.agentReads.days,
+            }),
     });
   }
   if (entry.version !== undefined) {
@@ -406,6 +433,15 @@ export function KnowledgeReading({
           variant: changeLink.variant,
         }
       }
+      onResumeDraft={onResumeDraft}
+      usedByTasks={
+        entry.agentReads && entry.agentReads.tasks > 0
+          ? entry.agentReads.tasks
+          : undefined
+      }
+      attachmentError={attachmentError}
+      phoneSection={phoneSection}
+      onClosePhoneSection={onClosePhoneSection}
       fix={fix}
       outgoing={outgoing}
       backlinks={backlinks}

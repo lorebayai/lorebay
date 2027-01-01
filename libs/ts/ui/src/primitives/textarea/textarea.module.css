@@ -85,21 +85,15 @@
 ) {
   border: 0;
   border-radius: 0;
+  outline: none;
   padding: 0;
   background: transparent;
   box-shadow: none;
-
-  &:focus-visible {
-    outline: var(--space-focus-ring) solid var(--color-primary);
-    outline-offset: var(--space-2xs);
-  }
-
-  &:is([data-invalid], [aria-invalid="true"]):focus-visible {
-    outline-color: var(--color-danger);
-  }
 }
 
 .textarea[data-variant="document-title"] {
+  min-block-size: calc(var(--textarea-min-rows) * 1lh);
+  max-block-size: calc(var(--textarea-max-rows) * 1lh);
   font: var(--type-headline-lg);
   font-variation-settings: var(--type-headline-lg-variation);
   letter-spacing: var(--type-headline-lg-tracking);

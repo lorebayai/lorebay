@@ -910,7 +910,7 @@ fn step_up_approval_link(
     settings: &LibrarySettings,
     row: &space_person_request::Model,
 ) -> Option<String> {
-    (settings.decision_pages.step_up && super::step_ups::approval_requires_step_up(row))
+    (settings.decision_pages.step_up && super::step_ups::approval_requires_step_up(settings, row))
         .then(|| request_short_link(settings, &row.link_token))
         .flatten()
 }
@@ -2140,6 +2140,7 @@ fn new_request(
         created_at: now.fixed_offset(),
         target_version: task.map_or(1, |task| task.result_revision.max(1)),
         blocking: false,
+        words_removed: false,
         prompt: None,
         why: None,
         meanwhile: None,

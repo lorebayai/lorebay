@@ -142,9 +142,14 @@ const emptyEditState: EditDraftState = { drafts: new Map() };
 const editDraftStore = new Map<string, EditDraftState>();
 const editChanges = new EventTarget();
 
-/** Whether this tab holds an unsaved comment edit, which a full page load drops. */
-export function hasCommentEditDraft(): boolean {
-  return [...editDraftStore.values()].some((state) => state.drafts.size > 0);
+function editDraftKey(
+  namespace: string,
+  record: string,
+  viewer: string,
+): string {
+  return ["lorebay.comment-edit", viewer, namespace, record]
+    .map(encodeURIComponent)
+    .join(":");
 }
 
 /** Keeps open comment edit drafts across view refreshes within the same tab. */
@@ -153,9 +158,7 @@ export function useCommentEditDrafts(
   record: string,
   viewer: string,
 ) {
-  const key = ["lorebay.comment-edit", viewer, namespace, record]
-    .map(encodeURIComponent)
-    .join(":");
+  const key = editDraftKey(namespace, record, viewer);
   const subscribe = useCallback(
     (listener: () => void) => {
       editChanges.addEventListener(key, listener);

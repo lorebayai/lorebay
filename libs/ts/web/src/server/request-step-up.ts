@@ -28,6 +28,7 @@ import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
 import { getGoal } from "../api/objects";
 import {
+  getNamespacePersonRequest,
   getPersonRequest,
   type PersonRequestDetail,
   type RequestKnowledgeProposal,
@@ -173,7 +174,7 @@ function hearsOf(
 export type ResolvedRuleStepUpLink = {
   namespaceId: string;
   namespaceSlug: string;
-  spaceId: string;
+  spaceId?: string;
   requestId: string;
 };
 
@@ -193,11 +194,11 @@ export async function resolveRuleStepUpLink(
     expect: "r",
     offer_join: canJoin ? true : undefined,
   });
-  if (link.kind !== "request" || !link.space) return undefined;
+  if (link.kind !== "request") return undefined;
   return {
     namespaceId: link.namespace.id,
     namespaceSlug: link.namespace.slug,
-    spaceId: link.space.id,
+    ...(link.space ? { spaceId: link.space.id } : {}),
     requestId: link.id,
   };
 }
@@ -237,11 +238,16 @@ async function readRuleStepUpImpl(
   ]);
   if (!resolved) return undefined;
 
-  const request = await call(getPersonRequest, {
-    namespace: resolved.namespaceId,
-    space: resolved.spaceId,
-    request: resolved.requestId,
-  });
+  const request = resolved.spaceId
+    ? await call(getPersonRequest, {
+        namespace: resolved.namespaceId,
+        space: resolved.spaceId,
+        request: resolved.requestId,
+      })
+    : await call(getNamespacePersonRequest, {
+        namespace: resolved.namespaceId,
+        request: resolved.requestId,
+      });
   const hasReusableProof =
     request.step_up?.decisions.some(
       (decision) => decision.requires_step_up && !decision.fresh_sign_in,
@@ -287,26 +293,32 @@ async function readRuleStepUpImpl(
         );
   const viewerPersonId = record.person_id;
   const [space, discovery] = await Promise.all([
-    readSpace(resolved.namespaceId, resolved.spaceId),
+    resolved.spaceId
+      ? readSpace(resolved.namespaceId, resolved.spaceId)
+      : Promise.resolve(undefined),
     host.restrictedTo ? readDiscovery() : undefined,
   ]);
   const restrictedTo = discovery
-    ? (spaceModeEntries(
-        discovery,
-        { namespace: record, space, released, locale },
-        frameAvailability(discovery, record, locale).restrictedTo,
-      ) ?? null)
+    ? space
+      ? (spaceModeEntries(
+          discovery,
+          { namespace: record, space, released, locale },
+          frameAvailability(discovery, record, locale).restrictedTo,
+        ) ?? null)
+      : (frameAvailability(discovery, record, locale).restrictedTo ?? null)
     : null;
-  const spaces = [
-    {
-      id: space.id,
-      href: routePath("space", {
-        namespace: resolved.namespaceSlug,
-        space: space.slug,
-      }),
-      lead: space.role === "owner" || space.role === "admin",
-    },
-  ];
+  const spaces = space
+    ? [
+        {
+          id: space.id,
+          href: routePath("space", {
+            namespace: resolved.namespaceSlug,
+            space: space.slug,
+          }),
+          lead: space.role === "owner" || space.role === "admin",
+        },
+      ]
+    : [];
   if (isApproval) {
     const words =
       request.words && "action" in request.words ? request.words : undefined;
@@ -316,7 +328,9 @@ async function readRuleStepUpImpl(
         decision.operation === "approve_request" && decision.requires_step_up,
     );
     if (closed) {
-      if (!options.allowClosed || !words?.gate) return undefined;
+      if (!options.allowClosed || (!words?.gate && !words?.server_acted)) {
+        return undefined;
+      }
     } else if (!stepUpApprove) {
       return undefined;
     }
@@ -330,6 +344,10 @@ async function readRuleStepUpImpl(
     const approveVersion =
       typeof stepUpApprove?.bound.version === "number"
         ? stepUpApprove.bound.version
+        : undefined;
+    const approvePreview =
+      typeof stepUpApprove?.bound.preview === "string"
+        ? stepUpApprove.bound.preview
         : undefined;
     const declineVersion =
       typeof declineDecision?.bound.version === "number"
@@ -345,7 +363,10 @@ async function readRuleStepUpImpl(
     const targetKind = request.target?.kind;
     const targetKey = request.target?.key ?? undefined;
     const targetHref =
-      targetKey && targetKind === "task" && isReleased("space_pages", released)
+      space &&
+      targetKey &&
+      targetKind === "task" &&
+      isReleased("space_pages", released)
         ? webAddress(
             host.bases,
             routePath("task", {
@@ -354,7 +375,8 @@ async function readRuleStepUpImpl(
               key: targetKey,
             }),
           ).href
-        : targetKey &&
+        : space &&
+            targetKey &&
             targetKind === "goal" &&
             isReleased("goal_page", released)
           ? webAddress(
@@ -366,6 +388,13 @@ async function readRuleStepUpImpl(
               }),
             ).href
           : undefined;
+    const targetTitle = request.target?.title ?? space?.name ?? record.name;
+    const preview =
+      words && "preview" in words
+        ? words.preview?.filter(
+            (item): item is string => typeof item === "string",
+          )
+        : undefined;
     return {
       kind: "approval",
       hasReusableProof,
@@ -373,16 +402,19 @@ async function readRuleStepUpImpl(
       action: words?.action ?? "",
       gate: words?.gate ?? "",
       values: words?.values ?? [],
+      ...(preview?.length ? { preview } : {}),
       meanwhile: words?.meanwhile ?? null,
+      ...(words?.server_acted ? { serverActed: true } : {}),
       canApprove,
       canDecline,
       readOnly,
       approveVersion,
+      ...(approvePreview !== undefined ? { approvePreview } : {}),
       declineVersion,
       token,
       namespaceId: resolved.namespaceId,
       namespaceSlug: resolved.namespaceSlug,
-      spaceId: resolved.spaceId,
+      ...(resolved.spaceId ? { spaceId: resolved.spaceId } : {}),
       requestId: request.id,
       requestKey: request.key,
       status: request.status,
@@ -400,7 +432,7 @@ async function readRuleStepUpImpl(
               {
                 kind: "unlisted_open",
                 id: request.id,
-                title: request.target?.title ?? space.name,
+                title: targetTitle,
               },
             ],
             viewerPersonId,
@@ -408,10 +440,10 @@ async function readRuleStepUpImpl(
       opener: request.step_up?.opener ?? null,
       waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
       target: {
-        title: request.target?.title ?? space.name,
+        title: targetTitle,
         href: targetHref,
         objectKey: targetKey,
-        space: space.name,
+        ...(space ? { space: space.name } : {}),
       },
       inboxHref: isReleased("inbox", released)
         ? inboxAddress(resolved.namespaceSlug, request.id).href
@@ -427,6 +459,7 @@ async function readRuleStepUpImpl(
       },
     } satisfies ApprovalStepUpModel;
   }
+  if (!resolved.spaceId || !space) return undefined;
   if (request.kind === "achievement") {
     const closed = request.status !== "pending";
     if (

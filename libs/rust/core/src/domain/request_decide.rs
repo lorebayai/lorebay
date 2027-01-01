@@ -38,7 +38,7 @@ use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
-use super::request_forms::{FormAnswer, FormOutcome};
+use super::request_forms::{FormAnswer, FormOutcome, words_removed_line};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_reads::conceals_request_details;
 use super::request_relays::{
@@ -394,6 +394,21 @@ async fn read_first_write(
     };
     if !may_approve(state, handle, caller, target).await?
         || !awaits(tx, caller, &row, input).await?
+    {
+        return Ok(None);
+    }
+    if super::step_ups::approval_requires_step_up(state.settings(), &row)
+        && (!super::step_ups::step_up_served(state.settings())
+            || !super::step_ups::has_step_up(
+                tx,
+                caller,
+                super::step_ups::StepUpFor {
+                    request: Some(row.id),
+                    goal: None,
+                    target: super::step_ups::StepUpTarget::Approval,
+                },
+            )
+            .await?)
     {
         return Ok(None);
     }
@@ -2316,6 +2331,7 @@ async fn form_error(
         PersonRequestError::Access(SpaceAccessError::Held { sentence, .. }) => {
             Ok(FormOutcome::ReadOnly(sentence.english()))
         }
+        PersonRequestError::WordsRemoved(line) => Ok(FormOutcome::Removed(line.english())),
         PersonRequestError::RelayNotAllowed(sentence) => Ok(FormOutcome::Refused {
             sentence: sentence.english(),
             page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
@@ -2336,6 +2352,9 @@ async fn decide_locked(
     carry_request(write, &row);
     refuse_before_settle(write, caller, &row, (operation, entry)).await?;
     let form = matches!(source, AnswerSource::Form { .. });
+    if form && row.status == "pending" && row.words_removed {
+        return Err(words_removed_error(write, caller, &row).await?);
+    }
     if form {
         open_form_spaces(write, caller, &row, entry).await?;
     }
@@ -2353,11 +2372,8 @@ async fn decide_locked(
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
     let reconciled = Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
-    if form && let Err(error) = check_closed_request(write, caller, &row).await {
-        if settled {
-            super::goals::refresh_request_goals(write, from_ref(&row)).await?;
-        }
-        return Err(error);
+    if form {
+        check_form_after_settle(write, caller, &row, settled).await?;
     }
     if row.status == "pending" {
         validate_decider(write, caller, &row, operation).await?;
@@ -2376,14 +2392,14 @@ async fn decide_locked(
     let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
-        validate_host_parts(write, &row, operation, &input)?;
-        check_held(caller, &row, hold.as_ref(), &input)?;
-        check_version(write, &row, input.version).await?;
-        if approves(&row, operation) && super::step_ups::approval_requires_step_up(&row) {
-            try_spend_approval_step_up(write, caller, &row).await?;
-        }
-        let decision = (input, hold, relay);
-        Box::pin(act(write, caller, &mut row, (operation, now), decision)).await?;
+        apply_first_decision(
+            write,
+            caller,
+            &mut row,
+            (operation, now),
+            (input, hold, relay),
+        )
+        .await?;
     } else {
         write.finish_without_record();
     }
@@ -2391,6 +2407,45 @@ async fn decide_locked(
         super::goals::refresh_request_goals(write, from_ref(&row)).await?;
     }
     decided_response(write, caller, &row, removed).await
+}
+
+async fn check_form_after_settle(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    settled: bool,
+) -> Result<(), PersonRequestError> {
+    if let Err(error) = check_closed_request(write, caller, row).await {
+        if settled {
+            super::goals::refresh_request_goals(write, from_ref(row)).await?;
+        }
+        return Err(error);
+    }
+    if row.status == "pending" && row.words_removed {
+        if settled {
+            super::goals::refresh_request_goals(write, from_ref(row)).await?;
+        }
+        return Err(words_removed_error(write, caller, row).await?);
+    }
+    Ok(())
+}
+
+async fn words_removed_error(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let request = Box::pin(project_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (write.handle(), write.state()),
+        row,
+        write.pick_now().await?,
+    ))
+    .await?;
+    Ok(PersonRequestError::WordsRemoved(words_removed_line(
+        &request,
+    )))
 }
 
 async fn open_form_spaces(
@@ -2414,6 +2469,35 @@ async fn open_form_spaces(
 
 fn approves(row: &space_person_request::Model, operation: WriteOperation) -> bool {
     row.kind == "approval" && operation == WriteOperation::ApproveRequest
+}
+
+async fn apply_first_decision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut space_person_request::Model,
+    (operation, now): (WriteOperation, chrono::DateTime<chrono::Utc>),
+    (input, hold, relay): (
+        RequestAnswer,
+        Option<space_request_hold::Model>,
+        Option<RelayContext>,
+    ),
+) -> Result<(), PersonRequestError> {
+    validate_host_parts(write, row, operation, &input)?;
+    check_held(caller, row, hold.as_ref(), &input)?;
+    check_version(write, row, input.version).await?;
+    if approves(row, operation)
+        && super::step_ups::approval_requires_step_up(write.state().settings(), row)
+    {
+        try_spend_approval_step_up(write, caller, row).await?;
+    }
+    Box::pin(act(
+        write,
+        caller,
+        row,
+        (operation, now),
+        (input, hold, relay),
+    ))
+    .await
 }
 
 async fn try_spend_approval_step_up(
@@ -2444,20 +2528,7 @@ async fn try_spend_approval_step_up(
         let link = short_link
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Step-up page served without a request short link"))?;
-        let goal_id = row.goal_id.ok_or(PersonRequestError::NotFound)?;
-        let goal = GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(&goal_id.to_string())
-            .await?
-            .ok_or(PersonRequestError::NotFound)?;
-        let detail = message!(
-            messages,
-            "request-approval-gate-step-up",
-            request = named_request(row, "this-start"),
-            goal = Value::Text(format_key(KeyKind::Goal, goal.number)),
-            link = Value::Text(link.clone())
-        );
+        let detail = approval_step_up_detail(write, caller, row, &link).await?;
         (detail, Some(link))
     } else {
         (
@@ -2474,6 +2545,48 @@ async fn try_spend_approval_step_up(
         .step_up_page(false)
         .build();
     Err(PersonRequestError::NeedsClick(Box::new(wait)))
+}
+
+async fn approval_step_up_detail(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    link: &str,
+) -> Result<lorebay_messages::Message, PersonRequestError> {
+    if row.gate.is_some() {
+        let goal_id = row.goal_id.ok_or(PersonRequestError::NotFound)?;
+        let goal = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?
+            .ok_or(PersonRequestError::NotFound)?;
+        return Ok(message!(
+            messages,
+            "request-approval-gate-step-up",
+            request = named_request(row, "this-start"),
+            goal = Value::Text(format_key(KeyKind::Goal, goal.number)),
+            link = Value::Text(link.to_owned())
+        ));
+    }
+    let agents = super::person_request_list::request_agents(
+        write.handle(),
+        &caller.tenant_id,
+        Some(caller),
+        (from_ref(row), &HashMap::new()),
+    )
+    .await?;
+    let agent = row
+        .requester_agent_id
+        .and_then(|agent| agents.get(row.space_id, agent).cloned())
+        .map_or_else(|| unnamed_person("agent"), Value::Text);
+    Ok(message!(
+        messages,
+        "request-approval-control-step-up",
+        request = named_request(row, "this-start"),
+        agent = agent,
+        link = Value::Text(link.to_owned())
+    ))
 }
 
 /// The relay this decision records, and what was removed from the text it sent.

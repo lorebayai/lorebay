@@ -26,7 +26,7 @@ import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-pres
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
-import { Cover, type CoverHue } from "@lorebay/ui/cover";
+import { Cover, coverColors, type CoverHue } from "@lorebay/ui/cover";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -103,6 +103,7 @@ export interface EntryVersion {
 export type EntryDialog =
   | "publish"
   | "discard"
+  | "replace-new-draft"
   | "remove"
   | "restore"
   | "erase"
@@ -887,7 +888,68 @@ export type EntryEditorPageProps = SceneNavigation & {
   onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
   focusTitle?: boolean;
+  draftSaved?: boolean;
+  hasSavedDraft?: boolean;
+  onDeleteDraft?: () => void;
+  waitingBand?: ReactNode;
 };
+
+export function EditorWaitingBand({
+  hue,
+  phone,
+  actor,
+  count = 1,
+  label,
+  onReview,
+}: {
+  hue: CoverHue;
+  phone: boolean;
+  actor?: {
+    name: string;
+    bareName?: string;
+    harness?: string;
+    type?: "agent" | "person";
+  };
+  count?: number;
+  label: string;
+  onReview: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={[css.waitingBand, coverColors(hue)].join(" ")}>
+      {actor && (
+        <span className={css.waitingBandActor}>
+          {actor.type === "person" ? (
+            <Face name={actor.name} size={phone ? "sm" : undefined} />
+          ) : (
+            <Agent
+              name={actor.name}
+              bareName={actor.bareName}
+              harness={actor.harness}
+              tileSize={phone ? "sm" : undefined}
+            />
+          )}
+        </span>
+      )}
+      <p>
+        {actor
+          ? t.rich("web.library.reading.wantsToChange", {
+              actor: actor.bareName ?? actor.name,
+              name: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.library.reading.changeWaitingCount", { count })}
+      </p>
+      <Button
+        variant="secondary"
+        size={phone ? "touch" : "md"}
+        density={phone ? "compact" : undefined}
+        onClick={onReview}
+      >
+        {label}
+      </Button>
+    </div>
+  );
+}
 
 export function EntryEditorPage({
   phone,
@@ -926,6 +988,10 @@ export function EntryEditorPage({
   onBack,
   onDialog,
   focusTitle,
+  draftSaved = false,
+  hasSavedDraft = false,
+  onDeleteDraft,
+  waitingBand,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
@@ -968,6 +1034,11 @@ export function EntryEditorPage({
           }
         >
           <div className={css.editorControls}>
+            {draftSaved && (
+              <span role="status" className={css.draftSaved}>
+                {t("web.library.editor.draftSaved")}
+              </span>
+            )}
             {options}
             {!phone && actions}
           </div>
@@ -990,6 +1061,10 @@ export function EntryEditorPage({
       namesFolder={namesFolder}
       skipDuplicateCheck={skipDuplicateCheck}
       allowUnchanged={allowUnchanged}
+      hasSavedDraft={hasSavedDraft}
+      onDeleteDraft={onDeleteDraft}
+      waitingBand={waitingBand}
+      folderHue={hue}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -1210,6 +1285,7 @@ export type EntryConfirmationProps = SceneNavigation & {
   };
   waitingChanges?: number;
   waitingAuthors?: readonly string[];
+  replaceDraftTitle?: string;
   spaceName: string;
   creating?: boolean;
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1263,6 +1339,7 @@ export function EntryConfirmation({
   publish,
   waitingChanges = 0,
   waitingAuthors = [],
+  replaceDraftTitle,
   spaceName,
   creating = false,
   entryLinks,
@@ -1331,6 +1408,7 @@ export function EntryConfirmation({
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
+      dialog === "replace-new-draft" ||
       erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
@@ -1483,6 +1561,27 @@ export function EntryConfirmation({
       >
         <OutcomeLine outcome={outcome} />
       </ConfirmDialog>
+    );
+  }
+  if (dialog === "replace-new-draft") {
+    return (
+      <ConfirmDialog
+        open
+        {...presence}
+        presentation={presentation}
+        onOpenChange={close}
+        title={t("web.library.confirm.replaceDraftTitle")}
+        description={t("web.library.confirm.replaceDraftDescription", {
+          hasTitle: replaceDraftTitle ? "yes" : "no",
+          title: replaceDraftTitle ?? "",
+        })}
+        confirmLabel={t("web.library.confirm.replaceDraftVerb")}
+        cancelLabel={t("web.library.confirm.keepSavedDraft")}
+        tone="danger"
+        onConfirm={() => {
+          confirm();
+        }}
+      />
     );
   }
   if (dialog === "remove" || dialog === "discard") {
@@ -1700,7 +1799,6 @@ export function EntryConfirmation({
               })}
             </p>
           )}
-          <p dir="auto">{target.summary}</p>
         </div>
       )}
       {pathTaken && (
@@ -1813,11 +1911,15 @@ export function EntryConfirmation({
     </form>
   );
 
-  return phone ? (
+  return (
     <Modal
-      phone
+      open={presence?.open ?? true}
+      onOpenChangeComplete={presence?.onOpenChangeComplete}
+      phone={phone}
+      size="form"
       scrollBody
       question
+      hideClose
       title={title}
       description={description}
       action={action}
@@ -1825,66 +1927,5 @@ export function EntryConfirmation({
     >
       {details}
     </Modal>
-  ) : (
-    <InlineConfirmation
-      title={title}
-      description={description}
-      action={action}
-      onClose={sendingPublish ? undefined : onClose}
-    >
-      {details}
-    </InlineConfirmation>
-  );
-}
-
-function InlineConfirmation({
-  title,
-  description,
-  action,
-  onClose,
-  children,
-}: {
-  title: string;
-  description: ReactNode;
-  action: ReactNode;
-  onClose?: () => void;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
-  const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <section
-      className={css.confirmation}
-      aria-labelledby={id}
-      onKeyDown={(event) => {
-        if (
-          event.key === "Escape" &&
-          !event.nativeEvent.isComposing &&
-          !event.defaultPrevented
-        ) {
-          event.stopPropagation();
-          onClose?.();
-        }
-      }}
-    >
-      <div className={css.confirmationHead}>
-        <h2 id={id} tabIndex={-1} ref={heading}>
-          {title}
-        </h2>
-        <IconButton
-          label={t("web.library.confirm.close")}
-          icon={X}
-          disabled={!onClose}
-          onClick={onClose}
-        />
-      </div>
-      {description && <p>{description}</p>}
-      {children}
-      <div className={css.confirmationActions}>{action}</div>
-    </section>
   );
 }

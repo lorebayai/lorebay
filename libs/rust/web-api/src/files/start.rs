@@ -41,7 +41,7 @@ pub(super) struct StartRequest {
     #[serde(default)]
     #[schema(value_type = ApiAgentFileRole, default = "requested")]
     role: AgentFileRole,
-    /// Required for an agent's upload.
+    /// Required for an agent's upload, except an image or a capture.
     description: Option<String>,
     text: Option<String>,
     #[serde(default)]
@@ -118,6 +118,8 @@ pub(super) struct FileAnswer {
     task_id: Secret<String>,
     task_title: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
 
@@ -185,6 +187,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             completed_at: api_time(file.completed_at)?,
             task_id: completed.task_id,
             task_title: completed.task_title,
+            missing: completed.missing,
             removed: Vec::new(),
         })
     }

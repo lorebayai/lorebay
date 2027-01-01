@@ -131,6 +131,17 @@ export function sameFolderPaths(
   });
 }
 
+function sameAttachmentKeys(
+  first?: Entry["attachments"],
+  second?: Entry["attachments"],
+): boolean {
+  if (first === second) return true;
+  const a = first?.map(attachmentKey) ?? [];
+  const b = second?.map(attachmentKey) ?? [];
+  if (a.length !== b.length) return false;
+  return a.every((key, index) => key === b[index]);
+}
+
 export function hasDraftChanges(draft: Draft, original: Draft): boolean {
   return (
     draft.name.trim() !== original.name.trim() ||
@@ -140,7 +151,7 @@ export function hasDraftChanges(draft: Draft, original: Draft): boolean {
     !sameFolderPaths(draft.folderPath, original.folderPath) ||
     Boolean(draft.rule) !== Boolean(original.rule) ||
     draft.reviewBy !== original.reviewBy ||
-    draft.attachments !== original.attachments ||
+    !sameAttachmentKeys(draft.attachments, original.attachments) ||
     draft.attachmentFile !== original.attachmentFile
   );
 }

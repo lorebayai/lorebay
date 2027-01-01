@@ -6,7 +6,7 @@ use lorebay_core::{
 use serde_json::json;
 
 use super::super::helpers::{Fixture, SPACE, browser, with_postgres, with_sqlite};
-use super::control_changes::{approve, ask_on, request};
+use super::control_changes::{approve, ask_on, request, step_up_state};
 
 #[tokio::test]
 async fn approve_request_removes_original_agent_after_rename() {
@@ -30,7 +30,7 @@ async fn removes_original(fixture: &Fixture) -> Result<()> {
     let words = serde_json::to_value(read.details.words)?;
     assert_eq!(words["action"], "Remove Renamed from Team");
     approve(
-        &fixture.state,
+        &step_up_state(fixture),
         &browser(&fixture.person),
         &asked.request.details.id,
     )

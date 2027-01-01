@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::file_scan::format_decimal_mb;
+use super::file_scan::{classify_file_kind, format_decimal_mb};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
 use super::people::{PeopleFlags, people_with_former};
@@ -243,6 +243,9 @@ pub struct AgentFileCompleted {
     pub agent_file: AgentFile,
     pub task_id: Secret<String>,
     pub task_title: String,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
     #[serde(skip_serializing)]
     pub space_id: String,
     #[serde(skip_serializing)]
@@ -631,17 +634,21 @@ pub(super) async fn insert_registration(
     store: version::ActiveModel,
 ) -> Result<RegisteredFile, AgentFileError> {
     let (task, agent) = registration_task(write, caller, target).await?;
-    if agent.is_some() && input.summary.is_none() {
-        return Err(AgentFileError::Text {
-            field: "description",
-            error: AgentFileTextError::Empty,
-        });
-    }
     let capture = input.capture;
     let core = &write.state().settings().core;
     let transaction = write.transaction();
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
+    if agent.is_some()
+        && !capture
+        && input.summary.is_none()
+        && classify_file_kind(&name) != "image"
+    {
+        return Err(AgentFileError::Text {
+            field: "description",
+            error: AgentFileTextError::Empty,
+        });
+    }
     let file = open_registration_parent(
         transaction,
         core.short_link_tries,
@@ -869,14 +876,52 @@ pub(super) async fn completed(
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
     let people = file_person_names(transaction, &caller.tenant_id, &[], [stored]).await?;
+    let missing = completed_missing(&file, stored);
     Ok(AgentFileCompleted {
         agent_file: AgentFile::from_row(file, Some(stored), &names, &people, settings)?,
         task_id: task_id.into(),
         task_title,
+        missing,
         space_id: stored.space_id.to_string(),
         store_id: stored.id.to_string(),
         namespace_id: stored.tenant_id.to_string(),
     })
+}
+
+fn completed_missing(file: &agent_file::Model, stored: &version::Model) -> Vec<String> {
+    if stored.agent_id.is_none() || file.capture {
+        return Vec::new();
+    }
+    let Some(name) = file.file_name.as_deref() else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    if stored.summary.is_none() {
+        missing.push(
+            message!(
+                messages,
+                "file-missing-description",
+                name = MessageValue::Text(name.to_owned()),
+            )
+            .english(),
+        );
+    }
+    if classify_file_kind(name) == "image"
+        && stored
+            .text
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty())
+    {
+        missing.push(
+            message!(
+                messages,
+                "file-missing-text",
+                name = MessageValue::Text(name.to_owned()),
+            )
+            .english(),
+        );
+    }
+    missing
 }
 
 /// A repeat can come after the work was declined or canceled, which the first answer can't.

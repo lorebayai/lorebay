@@ -205,7 +205,14 @@ pub(super) struct TwoOrgs {
 
 impl TwoOrgs {
     pub(super) async fn setup(db: &TestDatabase) -> Result<Self> {
-        let driver = IdentityDriver::database(db).await?;
+        Self::setup_with(IdentityDriver::database(db).await?).await
+    }
+
+    pub(super) async fn setup_step_up(db: &TestDatabase) -> Result<Self> {
+        Self::setup_with(IdentityDriver::database_step_up(db).await?).await
+    }
+
+    async fn setup_with(driver: IdentityDriver) -> Result<Self> {
         let alice_id = account_id(driver.state(), "alice").await?;
         let bob_id = account_id(driver.state(), "bob").await?;
         let acme = create_org(
