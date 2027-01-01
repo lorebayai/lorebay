@@ -17,10 +17,10 @@ use lorebay_core::{
     TaskResultDraft, TaskResultInput, TaskState, TenantKind, VersionedKnowledgeTarget,
     WaitingRequestFilters, WriteAsk, WriteOperation, WriteSubject, add_checkpoint, add_pin,
     agent_join_code, approve_request_in_namespace, ask_approval, ask_control_operation,
-    cancel_task, change_knowledge_entry, change_space, change_space_hold, claim_task,
-    create_space, create_step_up, decline_request, delete_knowledge_entry, end_agent_work,
-    list_arrivals, list_feed, list_person_requests, list_waiting_requests, plan_task,
-    read_person_request_by_id, read_space,
+    cancel_task, change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
+    create_step_up, decline_request, delete_knowledge_entry, end_agent_work, list_arrivals,
+    list_feed, list_person_requests, list_waiting_requests, plan_task, read_person_request_by_id,
+    read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -1356,7 +1356,8 @@ pub(crate) async fn approve_as_read(
     caller: &Caller,
     (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
-    let caller = if caller.channel == Some(ActorChannel::Web) && caller.person_sign_in_id.is_none() {
+    let caller = if caller.channel == Some(ActorChannel::Web) && caller.person_sign_in_id.is_none()
+    {
         Caller {
             person_sign_in_id: Some(Uuid::now_v7().to_string()),
             ..caller.clone()
@@ -1546,7 +1547,9 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
         .await;
         let person = browser_session(&f.person);
         let state = step_up_state(f);
-        create_approval_step_up(&state, &person, &second).await.unwrap();
+        create_approval_step_up(&state, &person, &second)
+            .await
+            .unwrap();
         let preview = read_preview(&f.state, &person, &first).await;
         let other_preview = read_preview(&f.state, &person, &third).await;
         check_in_with_result(f, &task).await;

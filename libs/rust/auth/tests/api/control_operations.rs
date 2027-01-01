@@ -155,9 +155,7 @@ async fn approve_as_read(
     (id, preview): (&str, Option<String>),
 ) -> Result<ApproveRequestOutcome> {
     let person = browser(person.clone());
-    if auth.library.settings().decision_pages.step_up
-        && Uuid::parse_str(id).is_ok()
-    {
+    if auth.library.settings().decision_pages.step_up && Uuid::parse_str(id).is_ok() {
         let _ = step_up_approval(auth, &person, id).await;
     }
     let input = RequestApproval {

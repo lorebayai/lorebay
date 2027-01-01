@@ -269,7 +269,8 @@ async fn request_link_token(setup: &HostedStepUp) -> Result<String> {
 }
 
 #[tokio::test]
-async fn create_step_up_takes_hosted_request_link_once_for_account_without_password() -> Result<()> {
+async fn create_step_up_takes_hosted_request_link_once_for_account_without_password() -> Result<()>
+{
     with_database(async |db| {
         let mut setup = hosted_step_up(db, None).await?;
         with_step_up_surface(&mut setup).await?;
@@ -337,7 +338,11 @@ async fn create_step_up_refuses_unqualified_or_recovery_hosted_request_link() ->
         let link_token = request_link_token(&setup).await?;
         let cases = [
             ("missing_auth_time", timed_amr(setup.signed_in_at + 2), None),
-            ("unlisted_method", json!(["otp"]), Some(setup.signed_in_at + 2)),
+            (
+                "unlisted_method",
+                json!(["otp"]),
+                Some(setup.signed_in_at + 2),
+            ),
         ];
         for (offset, (label, amr, auth_time)) in cases.into_iter().enumerate() {
             check_unqualified_hosted_request_link(
@@ -348,7 +353,10 @@ async fn create_step_up_refuses_unqualified_or_recovery_hosted_request_link() ->
             .await?;
         }
         let later = setup.signed_in_at + 4;
-        setup.harness.clock.set(UNIX_EPOCH + Duration::from_secs(later));
+        setup
+            .harness
+            .clock
+            .set(UNIX_EPOCH + Duration::from_secs(later));
         let bearer = setup.issue(later, json!(["social"]), Some(later)).await?;
         let expiry =
             chrono::DateTime::<chrono::Utc>::from(UNIX_EPOCH + Duration::from_secs(later + 300))

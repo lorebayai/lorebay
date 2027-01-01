@@ -356,20 +356,15 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
 }
 
 async fn step_up_approval(server: &Server, browser: &Value, id: &str) {
-    let response = browser_request(
-        server,
-        browser,
-        Method::POST,
-        &namespace_path("/step-ups"),
-    )
-    .json(&json!({
-        "request": id,
-        "decision": "approve",
-        "password": TEST_PASSWORD,
-    }))
-    .send()
-    .await
-    .unwrap();
+    let response = browser_request(server, browser, Method::POST, &namespace_path("/step-ups"))
+        .json(&json!({
+            "request": id,
+            "decision": "approve",
+            "password": TEST_PASSWORD,
+        }))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
@@ -840,33 +835,81 @@ async fn change_space_control_approval_steps_up_and_same_key_applies() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let space = namespace_space_path("team");
-    let asked = waiting(request(&server, &agent, Method::PATCH, &space, json!({"name": "Crew"})).await).await;
+    let asked = waiting(
+        request(
+            &server,
+            &agent,
+            Method::PATCH,
+            &space,
+            json!({"name": "Crew"}),
+        )
+        .await,
+    )
+    .await;
     let id = asked["request"]["id"].as_str().unwrap();
     let short_link = asked["request"]["short_link"].as_str().unwrap();
     assert_eq!(asked["destination"], short_link);
-    assert!(asked["detail"].as_str().unwrap().contains(short_link), "{asked}");
+    assert!(
+        asked["detail"].as_str().unwrap().contains(short_link),
+        "{asked}"
+    );
 
     let read = read_browser_request(&server, &browser, id).await;
     let decisions = read["step_up"]["decisions"].as_array().unwrap();
-    assert!(decisions.iter().any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true));
-    assert!(decisions.iter().any(|d| d["operation"] == "decline_request"));
+    assert!(
+        decisions
+            .iter()
+            .any(|d| d["operation"] == "approve_request" && d["requires_step_up"] == true)
+    );
+    assert!(
+        decisions
+            .iter()
+            .any(|d| d["operation"] == "decline_request")
+    );
 
     let key = Uuid::now_v7().to_string();
     let body = approval(&server, &browser, &by_key(id)).await;
-    let wait = send(&server, &browser, (Method::POST, &approve_path(id), &key), body.clone()).await;
+    let wait = send(
+        &server,
+        &browser,
+        (Method::POST, &approve_path(id), &key),
+        body.clone(),
+    )
+    .await;
     assert_eq!(wait.status(), StatusCode::ACCEPTED);
     let wait_body: Value = wait.json().await.unwrap();
-    assert_eq!((wait_body["outcome"].as_str(), wait_body["destination"].as_str()), (Some("waiting"), Some(short_link)));
+    assert_eq!(
+        (
+            wait_body["outcome"].as_str(),
+            wait_body["destination"].as_str()
+        ),
+        (Some("waiting"), Some(short_link))
+    );
     let detail = wait_body["detail"].as_str().unwrap();
-    assert!(detail.contains("Scout asked for") && detail.contains(short_link), "{detail}");
-    assert_eq!(list_page(&server, &owner, &space, &[]).await["name"], "Team");
+    assert!(
+        detail.contains("Scout asked for") && detail.contains(short_link),
+        "{detail}"
+    );
+    assert_eq!(
+        list_page(&server, &owner, &space, &[]).await["name"],
+        "Team"
+    );
 
     step_up_approval(&server, &browser, id).await;
-    let applied = send(&server, &browser, (Method::POST, &approve_path(id), &key), body).await;
+    let applied = send(
+        &server,
+        &browser,
+        (Method::POST, &approve_path(id), &key),
+        body,
+    )
+    .await;
     assert_eq!(applied.status(), StatusCode::OK);
     let applied_body: Value = applied.json().await.unwrap();
     assert_eq!(applied_body["status"], "resolved");
-    assert_eq!(list_page(&server, &owner, &space, &[]).await["name"], "Crew");
+    assert_eq!(
+        list_page(&server, &owner, &space, &[]).await["name"],
+        "Crew"
+    );
     server.stop().await;
 }
 
@@ -880,17 +923,18 @@ async fn change_space_control_approval_declines_without_step_up() {
         &server,
         &browser,
         &by_key(&format!("{id}/decline")),
-        ("127.0.0.1", Some(&Uuid::now_v7().to_string()), Some("step-up")),
+        (
+            "127.0.0.1",
+            Some(&Uuid::now_v7().to_string()),
+            Some("step-up"),
+        ),
         json!({"version": 1, "reason": "Keep Team"}),
     )
     .await;
     assert_eq!(declined.status(), StatusCode::OK);
     let declined_body: Value = declined.json().await.unwrap();
     assert_eq!(declined_body["status"], "resolved");
-    assert_eq!(
-        declined_body["resolution"]["decision"],
-        "decline_request"
-    );
+    assert_eq!(declined_body["resolution"]["decision"], "decline_request");
     assert_eq!(
         list_page(&server, &owner, &space, &[]).await["name"],
         "Team"

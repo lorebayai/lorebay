@@ -219,20 +219,15 @@ async fn waiting(response: reqwest::Response) -> Value {
 async fn approve(server: &Server, raised: &Value) {
     let session = create_password_session_ok(server, DEVICE_A).await;
     let request_id = raised["request"]["id"].as_str().unwrap();
-    let step_up = browser_request(
-        server,
-        &session,
-        Method::POST,
-        &namespace_path("/step-ups"),
-    )
-    .json(&json!({
-        "request": request_id,
-        "decision": "approve",
-        "password": TEST_PASSWORD,
-    }))
-    .send()
-    .await
-    .unwrap();
+    let step_up = browser_request(server, &session, Method::POST, &namespace_path("/step-ups"))
+        .json(&json!({
+            "request": request_id,
+            "decision": "approve",
+            "password": TEST_PASSWORD,
+        }))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(step_up.status(), StatusCode::CREATED);
     let path = request_path(raised);
     let body = approval(server, &session, &path).await;

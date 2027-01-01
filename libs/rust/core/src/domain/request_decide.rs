@@ -2360,7 +2360,11 @@ async fn decide_locked(
     }
     check_active_pick_before_settle(write, caller, &row, &input).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-    let action = if input.undo == Some(true) { HoldAction::TakeBack } else { HoldAction::Keep };
+    let action = if input.undo == Some(true) {
+        HoldAction::TakeBack
+    } else {
+        HoldAction::Keep
+    };
     let hold = Box::pin(settle_or_take_back(write, &mut row, now, action)).await?;
     let reconciled = Box::pin(super::task_leases::reconcile_request(write, &row)).await?;
     let settled = hold.as_ref().is_some_and(|hold| hold.state != "held") || reconciled.is_some();
@@ -2387,7 +2391,14 @@ async fn decide_locked(
     let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     let health_changed = hold.is_some() || !repeated;
     if !repeated {
-        apply_first_decision(write, caller, &mut row, (operation, now), (input, hold, relay)).await?;
+        apply_first_decision(
+            write,
+            caller,
+            &mut row,
+            (operation, now),
+            (input, hold, relay),
+        )
+        .await?;
     } else {
         write.finish_without_record();
     }
@@ -2439,7 +2450,14 @@ async fn apply_first_decision(
     {
         try_spend_approval_step_up(write, caller, row).await?;
     }
-    Box::pin(act(write, caller, row, (operation, now), (input, hold, relay))).await
+    Box::pin(act(
+        write,
+        caller,
+        row,
+        (operation, now),
+        (input, hold, relay),
+    ))
+    .await
 }
 
 async fn try_spend_approval_step_up(

@@ -5,9 +5,9 @@ use lorebay_core::{
     AgentFileError, Caller, FileAt, FileDetailBody, FileTrimStart, FileVersionDeletion,
     GoalVerdict, LibraryState, NewFinding, PageOptions, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, PursuitTarget, Settings, SpaceRole, TRIM_SURFACE, TrimPlan, TrimRun,
-    WriteOperation, add_finding, add_pin, ask_control_operation,
-    claim_file_trim, delete_file_version, list_person_requests, plan_file_trim, pursue_goal,
-    read_space_file_detail, set_goal, start_file_trim, step_file_trim,
+    WriteOperation, add_finding, add_pin, ask_control_operation, claim_file_trim,
+    delete_file_version, list_person_requests, plan_file_trim, pursue_goal, read_space_file_detail,
+    set_goal, start_file_trim, step_file_trim,
 };
 use lorebay_http::PageSizes;
 use sea_orm::DbBackend;
