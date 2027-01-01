@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { AgentQuote } from "@lorebay/ui/agent-quote";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Mark } from "@lorebay/ui/mark";
 import { Button } from "@lorebay/ui/button";
@@ -944,6 +945,17 @@ export function ActivityDetail({
           )}
         </h2>
       </div>
+      {item.receipt?.channelCode === "chat_relay" ||
+      item.receipt?.channelCode === "cli_relay" ? (
+        <AgentQuote
+          variant="display"
+          text={item.title || item.text || ""}
+          attribution={
+            [item.actor, item.receipt.channel].filter(Boolean).join(" · ") ||
+            undefined
+          }
+        />
+      ) : null}
       {item.kind === "Result"
         ? (item.object || item.result || href) && (
             <ResultCard

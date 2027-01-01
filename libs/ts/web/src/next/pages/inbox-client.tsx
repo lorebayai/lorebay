@@ -893,7 +893,12 @@ export function InboxClient({
           ? query.resolvedFilter === "relayed"
             ? (rows.find((item) => "relayed" in item) ??
               rows.find((item) => "row" in item && item.row.state === "open"))
-            : rows.find((item) => "row" in item && item.row.state === "open")
+            : (rows.find(
+                (item) => "row" in item && item.row.state === "open",
+              ) ??
+              (current.newWork?.[0]
+                ? ({ update: current.newWork[0] } satisfies InboxItem)
+                : undefined))
           : rows[0]
         : undefined));
   const selectedId = selected ? itemId(selected) : undefined;
@@ -2786,6 +2791,7 @@ export function InboxClient({
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
       reader,
       displayTimeZone,
+      webBase,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>
@@ -3542,6 +3548,11 @@ export function InboxClient({
       actors={orgActors}
       org={orgActor}
       provenance={focusedRow ? { [focusedRow.id]: focusedProvenance } : empty}
+      inboxPaneDetails={
+        focusedRequest?.paneDetails
+          ? { [focusedRequest.row.id]: focusedRequest.paneDetails }
+          : empty
+      }
       readTime={(minutes) =>
         activityTime(locale, time, minutes, displayTimeZone)
       }

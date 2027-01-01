@@ -99,7 +99,7 @@
       "field": "{name, select, deadline {Deadline} budget {Budget} outcome {Outcome} constraints {Constraints} checks {Checks} gates {Ask before} owner {Owner} period {Period} cadence {Cadence} other {{raw}}}",
       "afterApproval": "After approval",
       "seeDetails": "See details",
-      "checksPassedCount": "{passed} of {total} checks passed"
+      "checksPassedCount": "{totalCount, plural, one {{passed} of {total} check passed} other {{passed} of {total} checks passed}}"
     },
     "heldEdit": "This is your edit of the proposal. Approving puts your text in force."
   }

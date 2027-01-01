@@ -2010,7 +2010,11 @@ export function GoalProposal({
   }
   const { change } = review;
   const proposer = change.proposed_by;
-  const serverLines = "difference" in change;
+  const structuredFields =
+    "fields" in change && Array.isArray(change.fields) && change.fields.length
+      ? change.fields
+      : undefined;
+  const serverLines = "difference" in change && !structuredFields;
   const head = (
     <>
       <Title className={css.title}>
@@ -2053,13 +2057,9 @@ export function GoalProposal({
       )}
     </p>
   );
-  const fields = serverLines ? (
-    change.difference.length > 0 && (
-      <TextLines lines={change.difference} reading />
-    )
-  ) : (
+  const fields = structuredFields ? (
     <dl className={css.changes}>
-      {change.fields.map((field, index) => (
+      {structuredFields.map((field, index) => (
         <div key={index}>
           <dt>
             {t("web.requestReview.evidence.goal.field", {
@@ -2081,6 +2081,11 @@ export function GoalProposal({
         </div>
       ))}
     </dl>
+  ) : (
+    serverLines &&
+    change.difference.length > 0 && (
+      <TextLines lines={change.difference} reading />
+    )
   );
   return (
     <section
@@ -2125,18 +2130,17 @@ export function GoalProposal({
           </p>
           {change.preview.checks.length > 0 && (
             <>
-              {!/\bof\b.*\bchecks?\b/iu.test(change.preview.reason) && (
-                <p className={css.muted}>
-                  {t("web.requestReview.evidence.goal.checksPassedCount", {
-                    passed: format.number(
-                      change.preview.checks.filter(
-                        (check) => check.state === "passed",
-                      ).length,
-                    ),
-                    total: format.number(change.preview.checks.length),
-                  })}
-                </p>
-              )}
+              <p className={css.muted}>
+                {t("web.requestReview.evidence.goal.checksPassedCount", {
+                  passed: format.number(
+                    change.preview.checks.filter(
+                      (check) => check.state === "passed",
+                    ).length,
+                  ),
+                  total: format.number(change.preview.checks.length),
+                  totalCount: change.preview.checks.length,
+                })}
+              </p>
               <Disclosure>
                 <DisclosureTrigger variant="detail">
                   {t("web.requestReview.evidence.goal.seeDetails")}

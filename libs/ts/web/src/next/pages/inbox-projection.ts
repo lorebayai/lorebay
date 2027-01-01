@@ -40,6 +40,7 @@ import {
   withdrawnBatchDecisions,
 } from "../../views/spaces/requests/knowledge-batch-receipt";
 import { markedRevision } from "../../views/spaces/requests/waiting-on-you/marked-difference";
+import { spaceFileDownloadHref } from "./files-data";
 import { movedReasonForRequest } from "./request-move";
 import {
   spaceOnlyTarget,
@@ -380,25 +381,75 @@ function removedKnowledgeFromRow(
   });
 }
 
-const amountKey = /^(amount|total|price|cost|sum)$/iu;
-const currencyAmount = /^[+-]?[$€£¥₹]|^[A-Z]{3}\s+\d/u;
-const payeeKey = /^(payee|to|recipient|vendor)$/iu;
-const periodKey = /^(period|frequency|for|purpose)$/iu;
+const amountKey = /^amount$/iu;
+const currencyAmount = /^[+-]?[$€£¥₹]\s*\d|^[A-Z]{3}\s+\d/u;
+const payeeKey = /^payee$/iu;
+const periodKey = /^(period|frequency)$/iu;
+const purposeKey = /^(for|purpose)$/iu;
 
 export function approvalPayment(
   values: readonly { name: string; value: string }[],
-): { amount?: string; payee?: string; approvalPeriod?: string } {
+): {
+  amount?: string;
+  payee?: string;
+  approvalPeriod?: string;
+  approvalPurpose?: string;
+} {
   const amount = values.find(
     (entry) =>
       amountKey.test(entry.name.trim()) &&
       currencyAmount.test(entry.value.trim()),
   )?.value;
-  if (!amount) return {};
+  const payee = values.find((entry) => payeeKey.test(entry.name.trim()))?.value;
+  if (!amount || !payee) return {};
   return {
     amount,
-    payee: values.find((entry) => payeeKey.test(entry.name.trim()))?.value,
+    payee,
     approvalPeriod: values.find((entry) => periodKey.test(entry.name.trim()))
       ?.value,
+    approvalPurpose: values.find((entry) => purposeKey.test(entry.name.trim()))
+      ?.value,
+  };
+}
+
+export function projectApprovalFile(
+  file:
+    | {
+        id: string;
+        version_id: string;
+        version_number: number;
+        name: string;
+        size_bytes?: number;
+        file_kind?: string;
+      }
+    | undefined,
+  download?: {
+    webBase: string;
+    namespaceId: string;
+    spaceId: string;
+    spaceSlug: string;
+  },
+) {
+  if (!file) return undefined;
+  return {
+    id: file.id,
+    versionId: file.version_id,
+    versionNumber: file.version_number,
+    name: file.name,
+    sizeBytes: file.size_bytes,
+    fileKind: file.file_kind,
+    downloadHref: download
+      ? spaceFileDownloadHref(
+          download.webBase,
+          {
+            namespace: download.namespaceId,
+            spaceId: download.spaceId,
+            spaceSlug: download.spaceSlug,
+          },
+          file.id,
+          file.version_number,
+        )
+      : undefined,
   };
 }
 
@@ -411,6 +462,7 @@ export function requestView(
   focus?: Extract<InboxDetail, { kind: "request" }>,
   reader?: string,
   timeZone?: string,
+  webBase?: string,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -544,16 +596,18 @@ export function requestView(
         ? {
             values: words.values,
             gate: words.gate,
-            file: words.file
-              ? {
-                  id: words.file.id,
-                  versionId: words.file.version_id,
-                  versionNumber: words.file.version_number,
-                  name: words.file.name,
-                  sizeBytes: words.file.size_bytes,
-                  fileKind: words.file.file_kind,
-                }
-              : undefined,
+            gateWording: words.gate_wording,
+            file: projectApprovalFile(
+              words.file,
+              space && webBase !== undefined
+                ? {
+                    webBase,
+                    namespaceId: scope.namespaceId,
+                    spaceId: space.id,
+                    spaceSlug: space.slug,
+                  }
+                : undefined,
+            ),
             preview: words.preview?.filter(
               (item): item is string => typeof item === "string",
             ),

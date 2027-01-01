@@ -510,12 +510,126 @@ export const stepUpEdit = goalEdits
   .loose();
 
 type SelectedGoalChange = z.output<typeof selectedGoalChange>;
+type GoalTermField = SelectedGoalChange["fields"][number];
+type ComparableGoalTerms = Pick<
+  z.output<typeof goalTerms>,
+  "deadline" | "period" | "cadence" | "outcome" | "constraints" | "budget"
+> & {
+  checks: readonly Pick<
+    z.output<typeof goalTerms>["checks"][number],
+    "id" | "key" | "wording"
+  >[];
+};
+
+function sameGoalText(
+  left: GoalText | null | undefined,
+  right: GoalText | null | undefined,
+): boolean {
+  return goalTextPlain(left) === goalTextPlain(right);
+}
+
+/** Projects structured term differences between a goal's current terms and a proposed snapshot. */
+export function diffGoalTerms(
+  current: ComparableGoalTerms | null | undefined,
+  proposed: ComparableGoalTerms | null | undefined,
+): GoalTermField[] | undefined {
+  if (!current || !proposed) return undefined;
+  const fields: GoalTermField[] = [];
+  if ((current.deadline ?? null) !== (proposed.deadline ?? null)) {
+    fields.push({
+      field: "Deadline",
+      before: current.deadline ?? null,
+      after: proposed.deadline ?? null,
+      tag: null,
+    });
+  }
+  if ((current.period ?? null) !== (proposed.period ?? null)) {
+    fields.push({
+      field: "Period",
+      before: current.period ?? null,
+      after: proposed.period ?? null,
+      tag: null,
+    });
+  }
+  if (current.cadence !== proposed.cadence) {
+    fields.push({
+      field: "Cadence",
+      before: current.cadence,
+      after: proposed.cadence,
+      tag: null,
+    });
+  }
+  if (!sameGoalText(current.outcome, proposed.outcome)) {
+    fields.push({
+      field: "Outcome",
+      before: current.outcome,
+      after: proposed.outcome,
+      tag: null,
+    });
+  }
+  if (!sameGoalText(current.constraints, proposed.constraints)) {
+    fields.push({
+      field: "Constraints",
+      before: current.constraints,
+      after: proposed.constraints,
+      tag: null,
+    });
+  }
+  const currentBudget = current.budget
+    ? `${String(current.budget.amount)}:${current.budget.unit}:${goalTextPlain(current.budget.words)}`
+    : "";
+  const proposedBudget = proposed.budget
+    ? `${String(proposed.budget.amount)}:${proposed.budget.unit}:${goalTextPlain(proposed.budget.words)}`
+    : "";
+  if (currentBudget !== proposedBudget) {
+    fields.push({
+      field: "Budget",
+      before: current.budget
+        ? `${String(current.budget.amount)} ${current.budget.unit}`
+        : null,
+      after: proposed.budget
+        ? `${String(proposed.budget.amount)} ${proposed.budget.unit}`
+        : null,
+      tag: null,
+    });
+  }
+  const currentChecks = new Map(
+    current.checks.map((check) => [check.id, check]),
+  );
+  const seen = new Set<string>();
+  for (const after of proposed.checks) {
+    const token = after.id;
+    seen.add(token);
+    const before = currentChecks.get(token);
+    if (!before || !sameGoalText(before.wording, after.wording)) {
+      fields.push({
+        field: "Checks",
+        before: before?.wording ?? null,
+        after: after.wording,
+        tag: null,
+      });
+    }
+  }
+  for (const [token, before] of currentChecks) {
+    if (!seen.has(token)) {
+      fields.push({
+        field: "Checks",
+        before: before.wording,
+        after: null,
+        tag: null,
+      });
+    }
+  }
+  return fields.length ? fields : undefined;
+}
+
 type InboxGoalChange = Omit<
   SelectedGoalChange,
   "fields" | "proposed_by" | "preview"
 > & {
   termsVersion: number;
   difference: string[];
+  fields?: SelectedGoalChange["fields"];
   proposed_by?: SelectedGoalChange["proposed_by"];
   preview: SelectedGoalChange["preview"] | null;
   freshSignIn: boolean;

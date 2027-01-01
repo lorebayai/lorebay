@@ -2,7 +2,6 @@ import { Link } from "@lorebay/ui/link";
 import { LoadMore } from "@lorebay/ui/load-more";
 import { useContext, useId, useRef } from "react";
 import { flushSync } from "react-dom";
-import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -37,7 +36,6 @@ export function NewForYou({
   const heading = useId();
   const section = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
-  const fmt = useFormats();
   const t = useTranslations();
   const loaded = view.newWork ?? [];
   const rows = loaded.filter(({ id }) => view.unread.has(id));
@@ -50,7 +48,6 @@ export function NewForYou({
   const limit = view.phone ? phoneLimit : desktopLimit;
   const more = view.newWorkOlder && view.newWorkOlder !== "done";
   const folded = !all && total > limit;
-  const remaining = Math.max(0, total - limit);
   if (!rows.length && !more) return null;
 
   function showAll(keyboard: boolean) {
@@ -72,7 +69,6 @@ export function NewForYou({
       <div className={css.newForYouHead}>
         <h2 id={heading} className={css.day}>
           {t("web.catchUp.newForYou")}
-          {!folded && <span className={css.dayTotal}>{fmt.number(total)}</span>}
         </h2>
         {folded && (
           <Link
@@ -87,9 +83,7 @@ export function NewForYou({
               />
             }
           >
-            {view.phone
-              ? t("web.catchUp.moreFinishedCount", { count: remaining })
-              : t("web.catchUp.showAllFinished", { count: total })}
+            {t("web.catchUp.showAllFinished", { count: total })}
           </Link>
         )}
       </div>

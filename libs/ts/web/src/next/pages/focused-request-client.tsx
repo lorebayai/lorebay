@@ -201,8 +201,15 @@ export function FocusedRequestClient({
   const [acceptedSend, setAcceptedSend] = useState<string>();
   const [recoveredDecision, setRecoveredDecision] = useState<string>();
   const [closedCard, setClosedCard] = useState<
-    ClosedQuestion & { id: string }
-  >();
+    (ClosedQuestion & { id: string }) | undefined
+  >(() =>
+    model &&
+    model.status !== "pending" &&
+    (model.request.kind === "Question" || model.request.kind === "Approval") &&
+    (model.status === "withdrawn" || model.status === "stale")
+      ? closedCardFor(model.id, model.status, model.request.asker)
+      : undefined,
+  );
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [errorIntent, setErrorIntent] = useState<WriteIntent["kind"]>();
@@ -391,7 +398,9 @@ export function FocusedRequestClient({
       }
       if (!result.ok) {
         const closedReason =
-          intent.kind !== "undo" && currentModel.request.kind === "Question"
+          intent.kind !== "undo" &&
+          (currentModel.request.kind === "Question" ||
+            currentModel.request.kind === "Approval")
             ? closedQuestionReason(result.code)
             : undefined;
         if (closedReason) {

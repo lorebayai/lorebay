@@ -443,6 +443,11 @@ function InboxContent(projection: InboxViewProps) {
     setLastResolvedFilter(projection.resolvedFilter);
     if (projection.resolvedFilter === "relayed" && !zones.includes("relayed"))
       setZones([...zones.filter((zone) => zone !== "resolved"), "relayed"]);
+    else if (
+      projection.resolvedFilter !== "relayed" &&
+      zones.includes("relayed")
+    )
+      setZones(zones.filter((zone) => zone !== "relayed"));
   }
   const [allNew, setAllNew] = useState(false);
   const displayKey = projection.viewerId
@@ -1512,7 +1517,11 @@ function InboxContent(projection: InboxViewProps) {
                   const nextRow = positionRows[navIndex + 1];
                   if (nextRow) pick(nextRow.id, nextRow.section, true);
                 }
-              : undefined,
+              : navIndex + 1 < navTotal && view.onLoadOlder
+                ? () => {
+                    view.onLoadOlder?.();
+                  }
+                : undefined,
         }
       : undefined;
   const positionLabel =
@@ -2186,6 +2195,9 @@ function InboxContent(projection: InboxViewProps) {
                               const openedRelayed =
                                 next.includes("relayed") &&
                                 !zones.includes("relayed");
+                              const closedRelayed =
+                                !next.includes("relayed") &&
+                                zones.includes("relayed");
                               const openedResolved =
                                 next.includes("resolved") &&
                                 !zones.includes("resolved");
@@ -2194,6 +2206,12 @@ function InboxContent(projection: InboxViewProps) {
                                   next.filter((zone) => zone !== "resolved"),
                                 );
                                 view.onResolvedFilterChange?.("relayed");
+                                return;
+                              }
+                              if (closedRelayed) {
+                                setZones(next);
+                                if (view.resolvedFilter === "relayed")
+                                  view.onResolvedFilterChange?.("recent");
                                 return;
                               }
                               if (

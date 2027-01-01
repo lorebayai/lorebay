@@ -126,6 +126,7 @@ const words = z.intersection(
       action: z.string(),
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
+      gate_wording: z.string().optional(),
       file: z
         .object({
           id,

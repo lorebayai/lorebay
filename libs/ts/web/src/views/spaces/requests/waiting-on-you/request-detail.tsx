@@ -279,8 +279,15 @@ export function RequestDetail({
     "reasons",
     noReasons,
   );
-  // A withdrawn or stale request has a notice in place of an outcome.
-  useForgetOnLeave((outcome || notice || closed) && !held ? [keptAs] : []);
+  // A withdrawn or stale request keeps its draft hold until the unsent words are gone.
+  const hasUnsentClosedWords = Boolean(
+    closed && (draft.trim() || declineDraft.text.trim()),
+  );
+  useForgetOnLeave(
+    (outcome || notice || closed) && !held && !hasUnsentClosedWords
+      ? [keptAs]
+      : [],
+  );
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {
@@ -368,11 +375,10 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    !closed &&
-    (hasDraft ||
-      keptAnswer ||
-      reasons.entries.some((entry) => entry.value.text.trim()) ||
-      (approval && Boolean(declineDraft.text)));
+    hasDraft ||
+    keptAnswer ||
+    reasons.entries.some((entry) => entry.value.text.trim()) ||
+    (approval && Boolean(declineDraft.text.trim()));
   useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
@@ -409,37 +415,43 @@ export function RequestDetail({
       (row) => row.name === request.approval?.values[0]?.name,
     ),
   );
-  const paymentFromValues = (() => {
-    const vals = request.approval?.values ?? [];
-    const amount = vals.find(
-      (v) =>
-        /^(amount|total|price|cost|sum)$/iu.test(v.name.trim()) &&
-        /^[+-]?[$€£¥₹]|^[A-Z]{3}\s+\d/u.test(v.value.trim()),
-    )?.value;
-    if (!amount) return undefined;
-    return {
-      amount,
-      payee: vals.find((v) =>
-        /^(payee|to|recipient|vendor)$/iu.test(v.name.trim()),
-      )?.value,
-      period: vals.find((v) =>
-        /^(period|frequency|for|purpose)$/iu.test(v.name.trim()),
-      )?.value,
+  const isPaymentApproval = Boolean(request.amount && request.payee);
+  const paymentAmount = isPaymentApproval ? request.amount : undefined;
+  const paymentPayee = isPaymentApproval ? request.payee : undefined;
+  const paymentPeriod = isPaymentApproval ? request.approvalPeriod : undefined;
+  const paymentPurpose = isPaymentApproval
+    ? request.approvalPurpose
+    : undefined;
+  const remainingApprovalValues = (() => {
+    const vals = request.approval?.values;
+    if (!vals || !isPaymentApproval) return vals;
+    const consumed = new Set<number>();
+    const consumeOne = (pattern: RegExp, value: string | undefined) => {
+      if (value === undefined) return;
+      const idx = vals.findIndex(
+        (entry, i) =>
+          !consumed.has(i) &&
+          pattern.test(entry.name.trim()) &&
+          entry.value === value,
+      );
+      if (idx >= 0) consumed.add(idx);
     };
+    consumeOne(/^amount$/iu, paymentAmount);
+    consumeOne(/^payee$/iu, paymentPayee);
+    consumeOne(/^(period|frequency)$/iu, paymentPeriod);
+    consumeOne(/^(for|purpose)$/iu, paymentPurpose);
+    return vals.filter((_, i) => !consumed.has(i));
   })();
-  const paymentAmount = request.amount ?? paymentFromValues?.amount;
-  const paymentPayee = request.payee ?? paymentFromValues?.payee;
-  const paymentPeriod = request.approvalPeriod ?? paymentFromValues?.period;
-  const remainingApprovalValues = paymentAmount
-    ? request.approval?.values.filter(
-        (v) =>
-          !/^(amount|total|price|cost|sum|payee|to|recipient|vendor|period|frequency|for|purpose)$/iu.test(
-            v.name.trim(),
-          ),
-      )
-    : request.approval?.values;
   const usesApprovalBlock =
-    isCard && request.kind === "Approval" && !isEraseFacts;
+    !closed &&
+    !currentReceipt &&
+    request.kind === "Approval" &&
+    !isEraseFacts &&
+    !request.review &&
+    !request.reviewError &&
+    !request.changes &&
+    !request.removedKnowledge?.length &&
+    !request.ownAgentApproval;
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
   const advance = onNextWaiting;
   const nextLabel =
@@ -548,29 +560,21 @@ export function RequestDetail({
     </Button>
   ) : null;
   const resolved = currentReceipt ? (
-    !notice && nextButton ? (
-      <div className={css.answeredStack}>
-        <OutcomeLine
-          words={currentReceipt.words}
-          detail={currentReceipt.detail}
-          action={answerMayHaveArrived ? undefined : currentReceipt.action}
-        />
-        {!closed && (
-          <p className={css.subdued} dir="auto">
-            {t("web.requests.requestDetail.hearsAtNextCall", {
-              asker: shortAsker,
-            })}
-          </p>
-        )}
-        {nextButton}
-      </div>
-    ) : (
+    <div className={css.answeredStack}>
       <OutcomeLine
         words={currentReceipt.words}
         detail={currentReceipt.detail}
         action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
-    )
+      {!closed && !notice && (
+        <p className={css.subdued} dir="auto">
+          {t("web.requests.requestDetail.hearsAtNextCall", {
+            asker: shortAsker,
+          })}
+        </p>
+      )}
+      {!notice && nextButton}
+    </div>
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
     nextButton || (held && onUndo) ? (
       <div
@@ -642,6 +646,13 @@ export function RequestDetail({
             : undefined
         }
       />
+      {!held && !closed && (
+        <p className={css.subdued} dir="auto">
+          {t("web.requests.requestDetail.hearsAtNextCall", {
+            asker: shortAsker,
+          })}
+        </p>
+      )}
       {nextButton}
     </div>
   ) : undefined;
@@ -1053,12 +1064,19 @@ export function RequestDetail({
       </>
     ) : undefined;
   const noAccess = closed?.reason === "no-access";
-  const hasDraftWords = draft.trim() ? "yes" : "no";
+  const unsentClosedText = draft.trim()
+    ? draft
+    : declineDraft.text.trim()
+      ? declineDraft.text
+      : "";
+  const hasDraftWords = unsentClosedText ? "yes" : "no";
+  const closedForm = request.kind === "Approval" ? "approval" : "question";
   const closedLine = closed
     ? closed.reason === "withdrawn"
       ? t.rich("web.requests.requestDetail.closedWithdrawn", {
           named: closed.asker ? "yes" : "no",
           asker: closed.asker ?? "",
+          form: closedForm,
           hasDraft: hasDraftWords,
           who: (chunks) => <bdi>{chunks}</bdi>,
         })
@@ -1068,7 +1086,7 @@ export function RequestDetail({
             closed.reason === "decided"
               ? "web.requests.requestDetail.closedDecided"
               : "web.requests.requestDetail.closedNoAccess",
-            { hasDraft: hasDraftWords },
+            { form: closedForm, hasDraft: hasDraftWords },
           )
     : undefined;
   const askerSubline = space
@@ -1115,9 +1133,14 @@ export function RequestDetail({
       wideCard={isCard && !isQuestionCard}
       footer={
         // Keep the batch attempt mounted while the retry notice comes and goes.
-        closed || (!recovered && !footer && !details) ? undefined : (
+        closed ||
+        (!recovered &&
+          !footer &&
+          (inlineDesktopQuestionActions || !details)) ? undefined : (
           <>
-            {details && <div className={css.hostDetails}>{details}</div>}
+            {!inlineDesktopQuestionActions && details && (
+              <div className={css.hostDetails}>{details}</div>
+            )}
             {recovered}
             {footer}
           </>
@@ -1148,7 +1171,7 @@ export function RequestDetail({
           data-closed-card={closed ? "" : undefined}
           data-phone={phone || undefined}
         >
-          {!noAccess && (
+          {!noAccess && !closed && (
             <RequestCardHead
               actor={actor}
               shortAsker={shortAsker}
@@ -1157,14 +1180,14 @@ export function RequestDetail({
               question={request.question}
               wrapValues={wrapValues}
               pageHeading={pageHeading}
-              showPhoneMenu={phone && !closed && !receipt && !outcome}
+              showPhoneMenu={phone && !receipt && !outcome}
               effectiveManagement={effectiveManagement}
               phoneMoreTarget={phoneMoreTarget}
             />
           )}
           {closed ? (
             <QuestionSheet slim title={closedLine} actions={nextButton}>
-              <UnsentWords words={draft} phone={phone} />
+              <UnsentWords words={unsentClosedText} phone={phone} />
             </QuestionSheet>
           ) : (
             <>
@@ -1508,11 +1531,20 @@ export function RequestDetail({
                 <AmountFigure
                   value={paymentAmount}
                   purpose={
-                    paymentPayee
-                      ? t("web.requests.decisionView.toPayee", {
-                          payee: paymentPayee,
-                        })
-                      : paymentPeriod
+                    paymentPayee || paymentPeriod || paymentPurpose ? (
+                      <DotValues
+                        leads
+                        values={[
+                          paymentPayee
+                            ? t("web.requests.decisionView.toPayee", {
+                                payee: paymentPayee,
+                              })
+                            : undefined,
+                          paymentPurpose,
+                          paymentPeriod,
+                        ]}
+                      />
+                    ) : undefined
                   }
                 />
               ) : null}
@@ -1527,10 +1559,26 @@ export function RequestDetail({
                   preview={request.approval?.preview}
                 />
               )}
-              {request.approval?.gate && (
-                <p className={css.subdued} dir="auto">
-                  {isolateValues(request.approval.gate, "", true)}
+              {request.approval?.gateWording ? (
+                <p className={css.gateQuote} dir="auto">
+                  {t.rich("web.requests.requestDetail.youSaidGate", {
+                    v: () => (
+                      <bdi>
+                        {isolateValues(
+                          request.approval?.gateWording ?? "",
+                          "",
+                          true,
+                        )}
+                      </bdi>
+                    ),
+                  })}
                 </p>
+              ) : (
+                request.approval?.gate && (
+                  <p className={css.subdued} dir="auto">
+                    {isolateValues(request.approval.gate, "", true)}
+                  </p>
+                )
               )}
               {showApprovalConsequence && (
                 <p className={css.consequence} dir="auto">
@@ -1557,10 +1605,26 @@ export function RequestDetail({
                     compactCounts={request.target.section === "knowledge"}
                   />
                 )}
-                {request.approval.gate && (
-                  <p className={css.subdued} dir="auto">
-                    {isolateValues(request.approval.gate, "", true)}
+                {request.approval.gateWording ? (
+                  <p className={css.gateQuote} dir="auto">
+                    {t.rich("web.requests.requestDetail.youSaidGate", {
+                      v: () => (
+                        <bdi>
+                          {isolateValues(
+                            request.approval?.gateWording ?? "",
+                            "",
+                            true,
+                          )}
+                        </bdi>
+                      ),
+                    })}
                   </p>
+                ) : (
+                  request.approval.gate && (
+                    <p className={css.subdued} dir="auto">
+                      {isolateValues(request.approval.gate, "", true)}
+                    </p>
+                  )
                 )}
                 {!!request.approval.preview?.length && (
                   <ul>

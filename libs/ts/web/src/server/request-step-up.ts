@@ -13,6 +13,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import {
+  diffGoalTerms,
   goalEditSourceFromTerms,
   type GoalEditMember,
   type GoalEditSource,
@@ -504,6 +505,16 @@ async function readRuleStepUpImpl(
         "goal" in proposal && proposal.goal && "terms" in proposal.goal
           ? proposal.goal
           : undefined;
+      const currentGoalTerms =
+        baseGoal && isReleased("goal_page", released)
+          ? await call(getGoal, {
+              namespace: resolved.namespaceSlug,
+              space: space.id,
+              goal,
+            })
+              .then((found) => found.terms ?? undefined)
+              .catch(() => undefined)
+          : undefined;
       if (baseGoal) {
         editSource = goalEditSourceFromTerms(
           baseGoal.title ?? goalTitle,
@@ -587,6 +598,7 @@ async function readRuleStepUpImpl(
         termsVersion: proposal.base_version,
         rationale: proposal.rationale,
         difference: proposal.difference,
+        fields: diffGoalTerms(currentGoalTerms, baseGoal?.terms),
         effects:
           "effects" in proposal && proposal.effects ? proposal.effects : [],
         preview: basePreview,
@@ -603,6 +615,10 @@ async function readRuleStepUpImpl(
             change: {
               ...baseChange,
               difference: serverEdit.review.difference,
+              fields: diffGoalTerms(
+                currentGoalTerms,
+                serverEdit.review.terms ?? baseGoal?.terms,
+              ),
               effects: serverEdit.review.effects,
               preview,
               freshSignIn: requiresStepUp,

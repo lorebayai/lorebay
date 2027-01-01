@@ -33,8 +33,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { spaceFileDownloadHref } from "./files-data";
-import { approvalPayment } from "./inbox-projection";
+import { approvalPayment, projectApprovalFile } from "./inbox-projection";
 import { activityTime, ifNoAnswerBy, verbForRequest } from "./inbox-projection";
 import { movedReasonForRequest } from "./request-move";
 import {
@@ -665,27 +664,15 @@ export function projectFocusedRequest(
       ? {
           values: words.values,
           gate: words.gate,
-          file:
-            req.space && words.file
-              ? {
-                  id: words.file.id,
-                  versionId: words.file.version_id,
-                  versionNumber: words.file.version_number,
-                  name: words.file.name,
-                  sizeBytes: words.file.size_bytes,
-                  fileKind: words.file.file_kind,
-                  downloadHref: spaceFileDownloadHref(
-                    ctx.webBase,
-                    {
-                      namespace: ctx.namespace,
-                      spaceId: req.space.id,
-                      spaceSlug: req.space.slug,
-                    },
-                    words.file.id,
-                    words.file.version_number,
-                  ),
-                }
-              : undefined,
+          gateWording: words.gate_wording,
+          file: req.space
+            ? projectApprovalFile(words.file, {
+                webBase: ctx.webBase,
+                namespaceId: ctx.namespaceId,
+                spaceId: req.space.id,
+                spaceSlug: req.space.slug,
+              })
+            : undefined,
         }
       : undefined;
   const payment =

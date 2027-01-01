@@ -501,7 +501,7 @@ function decisionsFor(
             options: [],
             placeholder: t("web.requests.decisionView.goesBackTo", { asker }),
             submit: t(
-              request.amount
+              request.amount && request.payee
                 ? "web.requests.decisionView.declinePayment"
                 : "web.requests.decisionView.declineApproval",
             ),

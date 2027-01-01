@@ -316,9 +316,9 @@
 .split {
   --pane-offset: var(--space-md);
   display: grid;
-  grid-template-columns: var(--layout-list-width) minmax(0, 1fr);
+  grid-template-columns: 340px minmax(0, 1fr);
   align-items: start;
-  gap: var(--space-xl);
+  gap: 28px;
   min-width: 0;
 }
 
@@ -556,12 +556,25 @@
 }
 
 .resolved .resolvedHead {
+  justify-content: flex-start;
+  gap: var(--space-2xs);
   min-height: 0;
-  padding: var(--space-xs) var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) 0;
+  border-block-end: 0;
   border-radius: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
   overflow-wrap: normal;
   word-break: normal;
+}
+
+.resolved .resolvedHead > svg {
+  order: -1;
+  transform: rotate(-90deg);
+}
+
+.resolved .resolvedHead[data-open] > svg {
+  transform: rotate(0deg);
 }
 
 .resolvedHeadRow .resolvedHead {

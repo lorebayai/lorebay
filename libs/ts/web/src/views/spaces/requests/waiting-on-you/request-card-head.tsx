@@ -39,6 +39,14 @@ export function RequestCardHead({
   const Heading = pageHeading ? "h1" : "h2";
   return (
     <>
+      <Heading
+        data-pane-heading
+        tabIndex={-1}
+        className={question.length > 80 ? css.longWords : css.question}
+        dir="auto"
+      >
+        <bdi>{isolateValues(question, "", wrapValues)}</bdi>
+      </Heading>
       <div className={css.askerHead}>
         <span className={css.askerMark} aria-hidden="true">
           {actor.type === "person" ? (
@@ -82,14 +90,6 @@ export function RequestCardHead({
           phoneMoreTarget &&
           createPortal(effectiveManagement, phoneMoreTarget)}
       </div>
-      <Heading
-        data-pane-heading
-        tabIndex={-1}
-        className={question.length > 80 ? css.longWords : css.question}
-        dir="auto"
-      >
-        <bdi>{isolateValues(question, "", wrapValues)}</bdi>
-      </Heading>
     </>
   );
 }

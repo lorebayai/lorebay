@@ -146,6 +146,7 @@
     "saidGoalReached": "{name} said this goal is reached",
     "afterApprove": "After you approve, <who>{asker}</who> can go ahead. {brand} itself does nothing.",
     "afterApprovePay": "After you approve, <who>{asker}</who> can pay. {brand} itself pays nothing.",
+    "youSaidGate": "You said: <v></v>",
     "hearsAtNextCall": "{asker} hears it at its next call.",
     "downloadFile": "Download",
     "fileVersion": "Version {version, number}",
@@ -163,10 +164,10 @@
     "meanwhile": "Meanwhile · <quote>“<v></v>”</quote>",
     "ifNoAnswer": "If no answer: <v></v>",
     "ifNoAnswerBy": "If no answer by {when}: <v></v>",
-    "closedWithdrawn": "{named, select, yes {<who>{asker}</who> withdrew this question.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}} other {This isn’t needed any more.}}",
+    "closedWithdrawn": "{named, select, yes {<who>{asker}</who> withdrew this {form, select, approval {approval} other {question}}.{hasDraft, select, yes { Your unsent words weren’t sent.} other {}}} other {This isn’t needed any more.}}",
     "closedStale": "This isn’t needed any more.",
-    "closedDecided": "This question was already answered.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}",
-    "closedNoAccess": "You don’t have access.{hasDraft, select, yes { Your answer wasn’t sent.} other {}}"
+    "closedDecided": "This {form, select, approval {approval was already decided} other {question was already answered}}.{hasDraft, select, yes { Your unsent words weren’t sent.} other {}}",
+    "closedNoAccess": "You don’t have access.{hasDraft, select, yes { Your unsent words weren’t sent.} other {}}"
   },
   "decline": {
     "duplicateOf": "Duplicate of…",

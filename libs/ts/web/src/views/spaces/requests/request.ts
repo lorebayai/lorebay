@@ -123,6 +123,7 @@ export type Request = {
   approval?: {
     values: readonly { name: string; value: string }[];
     gate?: string;
+    gateWording?: string;
     preview?: readonly string[];
     file?: {
       id: string;
@@ -144,6 +145,7 @@ export type Request = {
   amount?: string;
   payee?: string;
   approvalPeriod?: string;
+  approvalPurpose?: string;
   result?: ResultEvidence & { name: string };
   changes?: Changes;
   knowledgeEntries?: Readonly<Record<string, MarkdownEntryLink>>;

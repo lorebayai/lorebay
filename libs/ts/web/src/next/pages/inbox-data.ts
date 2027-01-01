@@ -7,7 +7,11 @@ import {
   type GoneFileClock,
 } from "@lorebay/ui/file-tombstone";
 
-import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
+import {
+  diffGoalTerms,
+  type DecisionReview,
+  type ReviewEvidence,
+} from "../../api/decision-review";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge } from "../../api/objects";
@@ -890,6 +894,7 @@ export async function readInboxReview(
         termsVersion: exact.base_version,
         rationale: exact.rationale,
         difference: exact.difference,
+        fields: diffGoalTerms(goal.terms, exact.goal?.terms),
         effects: exact.effects,
         preview:
           exact.preview && exact.goal

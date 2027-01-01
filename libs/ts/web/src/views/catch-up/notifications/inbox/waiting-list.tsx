@@ -182,9 +182,6 @@ export function WaitingList({
             <AccordionHeader render={<h2 />}>
               <AccordionTrigger className={css.resolvedHead}>
                 {title}
-                {count !== undefined && (
-                  <span className={css.headCount}>{count}</span>
-                )}
               </AccordionTrigger>
             </AccordionHeader>
             {control}
@@ -193,7 +190,6 @@ export function WaitingList({
           <AccordionHeader render={<h2 />}>
             <AccordionTrigger className={css.resolvedHead}>
               {title}
-              <span className={css.headCount}>{count}</span>
             </AccordionTrigger>
           </AccordionHeader>
         )}
@@ -272,7 +268,9 @@ export function WaitingList({
               ),
               alsoEnd,
             )}
-          {(resolved.length > 0 || Boolean(view.onResolvedFilterChange)) &&
+          {(resolved.length > 0 ||
+            Boolean(view.head?.resolved) ||
+            view.resolvedFilter === "relayed") &&
             band(
               "resolved",
               t("web.catchUp.inbox.resolved"),
@@ -362,7 +360,8 @@ export function WaitingList({
               "relayed",
               t("web.catchUp.inbox.recordedByAgents"),
               undefined,
-              view.resolvedFilter !== "relayed" || resolved.length === 0 ? (
+              view.resolvedFilter !== "relayed" ||
+                view.status === "loading" ? null : resolved.length === 0 ? (
                 <div className={css.resolvedEmptyWrap}>
                   <p className={css.resolvedEmpty}>
                     {orgName
