@@ -8,13 +8,13 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, CancelTaskInput, CreatedTask, NewCheckpoint, NewSpace, PersonDetails, PersonTimeZones,
-    RequestAnswer, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError, TaskCancelCode,
-    TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person, add_space_member,
-    answer_request, ask_question, cancel_task, change_space_role_cap, change_task, claim_task,
-    create_space_as_owner, delete_task, finish_task, plan_task, read_task_results,
-    renew_task_claim, return_task,
+    RequestAnswer, ResultSection, ReturnTaskInput, SpaceRole, SpaceRoleCapInput, TaskAccessError,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
+    TaskFailureInput, TaskFailureSource, TaskFinishInput, TaskFlag, TaskFlagKind, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TenantKind, add_checkpoint, add_person,
+    add_space_member, answer_request, ask_question, cancel_task, change_space_role_cap,
+    change_task, claim_task, create_space_as_owner, delete_task, finish_task, plan_task,
+    read_task_results, renew_task_claim, return_task,
 };
 use sea_orm::sea_query::{Alias, Asterisk, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -693,7 +693,17 @@ async fn lapse_retains_draft(fixture: &Fixture) {
         ),
         (None, Some("Partial work"))
     );
-    assert_eq!(failed_result.empty_sections.len(), 6);
+    assert_eq!(
+        failed_result.empty_sections,
+        vec![
+            ResultSection::Headline,
+            ResultSection::Deliverables,
+            ResultSection::Decisions,
+            ResultSection::Verified,
+            ResultSection::Open,
+            ResultSection::Confidence,
+        ]
+    );
     assert_eq!(failed.result_version, 0);
     assert!(
         read_task_results(&state, &fixture.person, SPACE, &task.key, page())
