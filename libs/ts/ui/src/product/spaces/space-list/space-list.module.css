@@ -759,6 +759,8 @@
 }
 .modal[data-scroll-body] .modalBody {
   min-block-size: 0;
+  margin: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
   overflow: auto;
   overscroll-behavior: contain;
 }
