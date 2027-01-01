@@ -75,7 +75,7 @@
 
 @media (width <= 640px) {
   .page[data-closed] [data-request-pane] {
-    --sheet-pad: var(--space-icon-md);
+    --sheet-pad: calc(var(--space-md) + var(--space-2xs));
   }
 }
 

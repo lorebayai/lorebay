@@ -318,7 +318,9 @@ export function ProfileEditor({
                   control.current = node;
                   setZoneButton(node);
                 }}
-                className={`${styles.control} ${styles.zoneTrigger}`}
+                className={[styles.control, styles.zoneTrigger]
+                  .filter(Boolean)
+                  .join(" ")}
                 data-confirm-field=""
                 aria-labelledby={`${id} ${id}-value`}
                 aria-describedby={message ? `${id}-error` : undefined}

@@ -176,8 +176,7 @@
   flex-direction: column;
 }
 
-.footer[data-sheet]:not([data-measuring]),
-.content[data-presentation="sheet"] .footer:not([data-measuring]) {
+.footer[data-sheet]:not([data-measuring]) {
   flex-direction: column;
 }
 

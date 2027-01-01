@@ -770,6 +770,11 @@ function FindingFormForCheck({
           }}
         />
       </div>
+      {failed && (
+        <p className={styles.error} id={errorId} role="alert">
+          {t("ui.goalCards.findingForm.saveError")}
+        </p>
+      )}
       {phase !== "saved" && (
         <>
           {reasons}
@@ -778,11 +783,6 @@ function FindingFormForCheck({
             {saveAction}
           </DialogFooter>
         </>
-      )}
-      {failed && (
-        <p className={styles.error} id={errorId} role="alert">
-          {t("ui.goalCards.findingForm.saveError")}
-        </p>
       )}
       <div
         className={styles.receipt}
