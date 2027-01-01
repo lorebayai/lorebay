@@ -71,7 +71,7 @@ pub(super) async fn offer(
     state: &LibraryState,
     caller: &Caller,
     tool: &str,
-    (result, raised_id): (CallToolResult, Option<Uuid>),
+    (mut result, raised_id): (CallToolResult, Option<Uuid>),
     shows: Shows,
 ) -> Result<CallToolResponse, ToolError> {
     let Shows::Elicit {
@@ -102,6 +102,10 @@ pub(super) async fn offer(
                         .join("\n")
                 });
             form(offer, notice, state.person_locale(caller).await?)
+        }
+        FormOffer::Removed(line) if can_form => {
+            crate::attach_field(&mut result, "say", json!(line));
+            Ok(result.into())
         }
         FormOffer::Open { url, key } if can_url => {
             open_round(state, caller, tool, (&url, key.as_deref(), id), result).await
@@ -195,7 +199,9 @@ async fn complete(
             .map_err(ToolError::from)?
             .map(Value::String)
         }
-        FormOutcome::Outcome(sentence) | FormOutcome::ReadOnly(sentence) => Some(json!(sentence)),
+        FormOutcome::Outcome(sentence)
+        | FormOutcome::ReadOnly(sentence)
+        | FormOutcome::Removed(sentence) => Some(json!(sentence)),
         FormOutcome::Refused { sentence, page } => {
             if can_url && let Some(page) = page {
                 refused_page = Some(page);
