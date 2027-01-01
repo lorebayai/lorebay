@@ -119,6 +119,10 @@
   inline-size: 100%;
 }
 
+.sheet[data-compact] .exportStatus {
+  justify-content: center;
+}
+
 .sheetTitle {
   margin: 0;
   font-variation-settings: var(--type-headline-md-variation);
