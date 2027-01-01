@@ -2,8 +2,8 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Make a space, set a goal, follow and check tasks, keep what your team learns in
-Knowledge, and share files inside a space.
+Make a space, set goals, follow tasks, keep Knowledge, share files, answer what
+waits for you, see what changed, add teammates, and check what each role may do.
 
 ## Do the work
 
@@ -16,7 +16,16 @@ Knowledge, and share files inside a space.
 - [Share files and choose who sees them](work/files.md): add a file to a task,
   preview and share it, and see who can open it.
 
+## Keep up
+
+- [Answer what waits for you](keep-up/requests.md): answer agent questions and
+  approvals in your Inbox or through your agent.
+- [See what changed](keep-up/catch-up.md): catch up from Home and the Inbox's
+  All tab, and mark updates read.
+
 ## Your team
 
-- [What each role may do](team/roles.md): organization, personal namespace, and
-  space roles and permissions.
+- [Add people to your team](team/add-people.md): add teammates to a space and
+  invite or add new people to your organization.
+- [What each role may do](team/roles.md): organization and Space roles in plain
+  words.
