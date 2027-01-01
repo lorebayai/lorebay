@@ -227,6 +227,25 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Ok(live)
     }
 
+    pub async fn signed_in_with_since(
+        &self,
+        account_id: Uuid,
+        method: &str,
+        since: DateTimeWithTimeZone,
+    ) -> Result<bool, DbErr> {
+        let found = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Method.eq(method))
+            .filter(Column::SignedInAt.gte(since))
+            .limit(1)
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?;
+        Ok(found.is_some())
+    }
+
     /// Stores the caller's hour in a live session, unless another transaction holds its row.
     pub async fn touch(&self, id: Uuid, hour: DateTimeWithTimeZone) -> Result<(), DbErr> {
         let live = Entity::find_by_id(id).filter(Column::EndedAt.is_null());

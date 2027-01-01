@@ -95,7 +95,7 @@ async fn redo_result(
     finish_next(state, maker, id, named).await
 }
 
-async fn finish_next(
+pub(super) async fn finish_next(
     state: &LibraryState,
     maker: &Caller,
     id: &str,

@@ -111,6 +111,43 @@ impl<C: ConnectionTrait> TaskVerdictRepository<'_, C> {
         Ok(latest)
     }
 
+    pub async fn standing_for_tasks(
+        &self,
+        tenant_id: Uuid,
+        task_ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, Uuid, String, DateTimeWithTimeZone, bool)>, DbErr> {
+        let ids = super::unique_uuids(task_ids);
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .select_only()
+                    .column(space_task_result::Column::TaskId)
+                    .column(Column::TaskResultId)
+                    .column(Column::Id)
+                    .column(Column::Verdict)
+                    .column(Column::CreatedAt)
+                    .column(Column::OwnParty)
+                    .inner_join(space_task_result::Entity)
+                    .filter(space_task_result::Column::TenantId.eq(tenant_id))
+                    .filter(Column::TenantId.eq(tenant_id))
+                    .filter(space_task_result::Column::TaskId.is_in(chunk.iter().copied()))
+                    .filter(space_task_result::Column::CheckpointId.is_null())
+                    .filter(standing_verdict())
+                    .order_by_asc(space_task_result::Column::TaskId)
+                    .order_by_asc(space_task_result::Column::Version)
+                    .order_by_desc(Column::Sequence)
+                    .into_tuple::<(Uuid, Uuid, Uuid, String, DateTimeWithTimeZone, bool)>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     /// Lists the tasks with a result declined as a duplicate of `task_id`.
     pub async fn tasks_declined_as(&self, task_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()

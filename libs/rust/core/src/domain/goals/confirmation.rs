@@ -1374,6 +1374,7 @@ pub(super) fn new_request_model(
         created_at: opening.created_at,
         target_version: revision,
         blocking: false,
+        words_removed: false,
         prompt: None,
         why: None,
         meanwhile: None,

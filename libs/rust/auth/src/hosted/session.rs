@@ -21,8 +21,8 @@ use crate::domain::operator::{
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{
-    DeviceSignIn, SessionError, SignInLanguages, adopt_languages, parse_client_agent,
-    record_device, session_is_live,
+    DeviceSignIn, RECOVERY_METHOD, SessionError, SignInLanguages, adopt_languages,
+    parse_client_agent, record_device, session_is_live,
 };
 use crate::domain::stored::stored_time;
 use crate::domain::write::{PreparedWrite, finish_write};
@@ -186,8 +186,6 @@ async fn finish_first_use(
         .build();
     commit_first_use(state, account_id, &sign_in, device).await
 }
-
-const RECOVERY_METHOD: &str = "recovery";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
