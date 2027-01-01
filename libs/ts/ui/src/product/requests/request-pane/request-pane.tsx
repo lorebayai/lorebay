@@ -104,6 +104,7 @@ export function RequestPane({
             {topBar && <div className={styles.topBar}>{topBar}</div>}
             <div
               ref={attachBody}
+              data-slot="request-pane-body"
               className={cx(styles.paneBody, !compact && scrollFadeClass)}
             >
               {pinnedHeader && (
@@ -124,7 +125,14 @@ export function RequestPane({
               {evidence}
               {children}
             </div>
-            {foot != null && <div className={styles.decisionFoot}>{foot}</div>}
+            {foot != null && (
+              <div
+                data-slot="request-pane-footer"
+                className={styles.decisionFoot}
+              >
+                {foot}
+              </div>
+            )}
           </>
         ),
       },

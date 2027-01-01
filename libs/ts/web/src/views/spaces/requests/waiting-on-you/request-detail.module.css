@@ -189,7 +189,7 @@
   min-inline-size: 0;
 }
 
-.questionCenter[data-phone] {
+.questionCenter[data-phone]:not([data-closed-card]) {
   min-block-size: 100%;
   align-content: center;
   padding-block: var(--space-lg);
@@ -455,18 +455,6 @@
   color: var(--color-on-surface-muted);
 }
 
-.questionCenter[data-closed-card][data-phone] {
-  text-align: center;
-}
-
-.questionCenter[data-closed-card][data-phone] .askerHead {
-  justify-content: center;
-}
-
-.questionCenter[data-closed-card][data-phone] [data-unsent-words] {
-  text-align: start;
-}
-
 .closedLine {
   margin: 0;
   color: var(--color-on-surface-muted);
@@ -478,6 +466,7 @@
 .closedLine[data-pane-heading] {
   color: var(--color-on-surface);
   font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .closedLine:focus {
