@@ -159,9 +159,13 @@ function FocusedReasonFields({
       : form.label;
   const field = (
     <Field className={css.focusedField}>
-      <FieldLabel>
-        {hideLabel ? <VisuallyHidden>{label}</VisuallyHidden> : label}
-      </FieldLabel>
+      {hideLabel ? (
+        <VisuallyHidden>
+          <FieldLabel>{label}</FieldLabel>
+        </VisuallyHidden>
+      ) : (
+        <FieldLabel>{label}</FieldLabel>
+      )}
       <Textarea
         aria-describedby={form.hint ? `${hintId} ${countId}` : countId}
         rows={3}

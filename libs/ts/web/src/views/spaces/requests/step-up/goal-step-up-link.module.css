@@ -174,4 +174,14 @@
     margin-block-start: auto;
     padding-block-start: var(--space-md);
   }
+
+  .actions:has(> form) {
+    margin-block-start: 0;
+    padding-block-start: var(--space-xs);
+  }
+
+  .actions:has(> form [data-slot="password-input"]) {
+    display: flex;
+    flex: 1;
+  }
 }
