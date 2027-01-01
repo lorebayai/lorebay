@@ -301,6 +301,7 @@
     "hideDetails": "Hide details",
     "details": "Details",
     "noPreview": "No preview for this kind of file.",
+    "kindKeynote": "Keynote presentation",
     "storedBy": "Stored by",
     "storedFor": "for <v>{sponsor}</v>, {date}",
     "storedOn": ", {date}",
@@ -308,5 +309,17 @@
     "checked": "Checked for secrets",
     "newerVersion": "A newer version is available",
     "openLatest": "Open the latest version"
+  },
+  "plainPreview": {
+    "dimensions": "{width} × {height}",
+    "hiddenCount": "{count, plural, one {# hidden run} other {# hidden runs}}",
+    "showHidden": "Show hidden text ({count, plural, one {# run} other {# runs}})",
+    "hideHidden": "Hide hidden text ({count, plural, one {# run} other {# runs}})",
+    "loadingSource": "Loading source…",
+    "loadFailed": "This preview couldn’t be loaded.",
+    "overLimit": "{size}. Previews stop at {limit}.",
+    "tooLarge": "This file is too large to preview.",
+    "lockedArchive": "This archive is password-protected.",
+    "lockedFile": "This file is password-protected."
   }
 }

@@ -153,3 +153,17 @@ export function previewKindIcon(kind: string): LucideIcon {
 export function fileKindIcon(name: string): LucideIcon {
   return previewKindIcon(previewKindForFile(name));
 }
+
+export function formatDurationMs(ms: number): string {
+  const totalSeconds = Math.max(
+    0,
+    Math.floor(Number.isFinite(ms) ? ms / 1000 : 0),
+  );
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0
+    ? `${String(hours)}:${pad(minutes)}:${pad(seconds)}`
+    : `${String(minutes)}:${pad(seconds)}`;
+}

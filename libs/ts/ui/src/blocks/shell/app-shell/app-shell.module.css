@@ -899,6 +899,14 @@ a:is(.area, .tab, .section) {
     --shell-inset-bottom: 0px;
   }
 
+  .frame[data-scroll-phone-workspace]
+    .workspace[data-footer]
+    > .content:has([data-file-pages]:last-child) {
+    --shell-inset-bottom: 0px;
+
+    padding-block-end: 0;
+  }
+
   .workspaceFooter {
     flex: none;
     min-inline-size: 0;

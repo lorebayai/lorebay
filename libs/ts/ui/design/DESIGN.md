@@ -1282,8 +1282,10 @@ here.
   before it). A single file shows one bar (name, comments, versions, ⋯,
   Download; "Review" filled when waiting on you, at the bottom on a phone).
   The file sits on a full-width `surface-tray`: text as an 800px page with
-  16px text, slides and pictures as large as fit. Versions and Details open
-  in a 400px panel over the page and fill the screen on a phone. Versions
+  16px text, slides and pictures as large as fit. On desktop the description
+  sits below the tray in the centered reading column. On a phone the slide
+  tray reaches the action dock when the tray is the last content. Versions
+  and Details open in a 400px panel and fill the screen on a phone. Versions
   show the date, a face or agent mark, and "Now" on the latest copy. Details
   hold the selected copy's provenance. On phones, "Share or save" appears
   for files the browser can share, and "Download" appears for the rest.
@@ -1298,15 +1300,22 @@ here.
   sunken reading well, label and value rows, and actions. A link shows its
   domain, saved copy and agent summary when recorded. Put access reports before
   the copy and give long copies an in-place disclosure. A stored file shows
-  its filename, available storage and secret-check facts, and Download.
-  Keep versions and exact times behind See details. On a phone, the title
+  its filename, kind, available storage and secret-check facts, and Download.
+  Use the extension for an unknown kind. Give a known preview failure reason
+  in the reader's language.
+  While a preview prepares, the sheet shows its status. For audio without
+  a visual rendition, the sheet shows the duration when available.
+  Keep versions and exact times behind a See details row with the same spacing
+  as the storage facts. On a phone, the title
   moves to the bar and repeats in the sheet if truncated. The action dock
   above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
-  viewer, source and storage details open at the side on request (embedded link
-  or preview surfaces that are not the single-file viewer may show source
-  inline). CSV previews keep heading and row numbers in view. Image zoom stays
-  over the frame.
+  viewer, provenance and storage details open at the side on request. The
+  Source control switches a Markdown preview in place. Place Source and the
+  hidden-text control together at the end of the first row, beside the leading
+  heading where it fits. Tables scroll vertically
+  with the file view, and CSV row numbers stay visible during horizontal
+  scrolling. Image zoom stays over the frame.
 - **Knowledge folders.** Keep the raised sheet (32px sides, 24px under, 10px
   radius, `shadow-sheet`), colored head and folder strips. On desktop, the
   browsing, reading, and editing sheet ends 48px below its longest column,
@@ -2828,6 +2837,7 @@ components:
   file-preview-toolbar: {height: 56px}
   file-preview-frame: {height: 620px}
   file-preview-rail: {width: 152px}
+  plain-page-strip-item: {width: 76px}
   file-preview-page: {width: 440px, padding: 46px}
   file-preview-paper: {width: 8.5, height: 11}
   file-preview-page-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}
