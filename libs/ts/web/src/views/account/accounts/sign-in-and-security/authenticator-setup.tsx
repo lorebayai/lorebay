@@ -21,7 +21,6 @@ import { OtpInput } from "@lorebay/ui/otp-input";
 import { fitsQrCode, QrCode } from "@lorebay/ui/qr-code";
 import { StepProgress } from "@lorebay/ui/steps";
 import {
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -56,7 +55,6 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
   const { setup, phone, recovery, native, busy, onClose, backHref } = props;
   const [step, setStep] = useState(setup.initialStep ?? "scan");
   const [manual, setManual] = useState(setup.initialManual ?? false);
-  const [returningToScan, setReturningToScan] = useState(false);
   const [earlyCode, setEarlyCode] = useState<string>();
   const earlyField = useEarlyCode((value) => {
     if (native && setup.verification?.status !== "locked") setEarlyCode(value);
@@ -190,7 +188,6 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
           disabled={busy}
           onClick={() => {
             setEarlyCode(undefined);
-            setReturningToScan(true);
             setStep("scan");
           }}
         >
@@ -207,17 +204,7 @@ export function AuthenticatorSetupView(props: AuthenticatorSetupViewProps) {
     >
       {(scan || native) && (
         <ScanAuthenticator
-          {...{
-            setup,
-            qr,
-            app,
-            phone,
-            native,
-            recovery,
-            manual,
-            setManual,
-            returningToScan,
-          }}
+          {...{ setup, qr, app, phone, native, recovery, manual, setManual }}
         />
       )}
       {!native && locked ? (
@@ -319,7 +306,6 @@ function ScanAuthenticator({
   recovery,
   manual,
   setManual,
-  returningToScan,
 }: {
   setup: AuthenticatorSetup;
   qr?: string;
@@ -329,36 +315,21 @@ function ScanAuthenticator({
   recovery?: boolean;
   manual: boolean;
   setManual: (open: boolean) => void;
-  returningToScan: boolean;
 }) {
   const t = useTranslations();
   const key = useRef<HTMLElement>(null);
   const plate = useRef<HTMLDivElement>(null);
-  const [revealOnMount] = useState(() => returningToScan && manual);
 
-  const revealKey = useCallback(
-    (open: boolean) => {
-      const element = plate.current;
-      if (!open || !element) return;
-      const body = element.closest<HTMLElement>('[data-slot="dialog-body"]');
-      if (body && getComputedStyle(body).overflowY !== "visible") {
-        body.scrollTop = body.scrollHeight;
-      } else if (phone) {
-        element.scrollIntoView({ block: "nearest" });
-      }
-    },
-    [phone],
-  );
-
-  useLayoutEffect(() => {
-    if (!revealOnMount) return;
-    const frame = requestAnimationFrame(() => {
-      revealKey(true);
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-    };
-  }, [revealKey, revealOnMount]);
+  function revealKey(open: boolean) {
+    const element = plate.current;
+    if (!open || !element) return;
+    const body = element.closest<HTMLElement>('[data-slot="dialog-body"]');
+    if (body && getComputedStyle(body).overflowY !== "visible") {
+      body.scrollTop = body.scrollHeight;
+    } else if (phone) {
+      element.scrollIntoView({ block: "nearest" });
+    }
+  }
 
   const detail = (
     <div className={styles.setupManual}>

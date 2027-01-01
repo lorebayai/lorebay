@@ -306,8 +306,8 @@ this section wins.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below). A third answer is an underlined ink link.
-   In authenticator setup on a phone, Cancel can sit beside the step label when both app actions
-   need the bottom row. The one-time code plate puts Copy and Download on its last row.
+   In authenticator setup on a phone, put Cancel at the end of the step label's first line
+   when both app actions need the bottom row. The one-time code plate puts Copy and Download on its last row.
 3. **Widths:** on a computer, a floating sheet or dialog is 460px to answer or
    560px to read, centered with both edges aligned. A workspace question sheet
    is up to 820px, a slim question page is 480–664px, and a question beside a
@@ -416,7 +416,7 @@ page's question, never a row of numbers.
   `<agent>`” or “Ask `<name>`”. Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
   dialogs, small pages and one-field editors: bottom row, two equal buttons edge to edge, "Cancel"
   first, main last; lone button full width; stack main-first if a label wraps; 1–3 words; never small
-  buttons at start edge under a field. The authenticator setup uses the step label for phone Cancel. Immediate choices omit Save unless they incur a cost. Rows,
+  buttons at start edge under a field. Immediate choices omit Save unless they incur a cost. Rows,
   headers and toolbars keep buttons at end. Dots: green (works), orange (waits for reader), red
   (failed or off track), gray (everything else, at risk and others' waits too), always with a word.
   Agent squares carry their tool mark (14px on 24px, 16px on 32px), named on hover and for screen
