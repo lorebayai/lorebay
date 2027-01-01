@@ -1525,8 +1525,11 @@ function FileRecordView({
     setStagedNumber(staged ? currentNumber : undefined);
     if (stagedNumber === currentNumber && detailsOpen && !comparing && !panel) {
       setDetailsOpen(false);
-      setPanelOpener("menu");
-      setSidePanel("details");
+      // Versions opened from the menu is the later choice.
+      if (!sidePanel) {
+        setPanelOpener("menu");
+        setSidePanel("details");
+      }
     }
   }
   const hasWaitingVersion = file.versions.some(
