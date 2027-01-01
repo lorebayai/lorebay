@@ -324,11 +324,13 @@ export function Figure({
               <div className={styles.failed}>
                 <p>{text.failed(title)}</p>
                 <Button
+                  aria-describedby={`${id}-name`}
                   className={styles.retry}
                   variant="secondary"
                   size="sm"
                   leadingIcon={RotateCw}
                   loading={state.retrying}
+                  loadingLabel={text.retrying}
                   onClick={(event) => {
                     retryFocus.current =
                       event.currentTarget ===
@@ -336,7 +338,7 @@ export function Figure({
                     state.onRetry();
                   }}
                 >
-                  {state.retrying ? text.retrying : text.retry}
+                  {text.retry}
                 </Button>
               </div>
             )}

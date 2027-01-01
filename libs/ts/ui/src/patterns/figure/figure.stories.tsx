@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { Figure, type FigureProps, type FigureTableData } from "./figure";
 import { FigureMark, FigureMarks } from "./figure-marks";
 import styles from "./figure-stories.module.css";
@@ -236,7 +236,7 @@ export const CommaInName: Story = {
     await expect(canvas.getByText("This card didn't load.")).toBeVisible();
     await expect(
       canvas.getByRole("button", { name: "Load again" }),
-    ).toBeVisible();
+    ).toHaveAccessibleDescription("季度收入, 2026.");
   },
 };
 
@@ -259,6 +259,15 @@ export const FailedWide: Story = {
 export const FailedRetrying: Story = {
   ...Failed,
   args: { state: { kind: "failed", onRetry: () => {}, retrying: true } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole("button", { name: "Retrying" }),
+    ).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(canvas.getByText("Retrying", { exact: true })).toBeVisible(),
+    );
+  },
 };
 
 function LargerText({ children }: { children: ReactNode }) {

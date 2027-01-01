@@ -69,6 +69,7 @@
 button.row {
   border-radius: var(--radius-sm);
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 button.row:focus-visible {
@@ -79,10 +80,14 @@ button.row[aria-current] .name {
   font-weight: 600;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   button.row:hover {
     background: var(--color-surface-hover);
   }
+}
+
+button.row:active {
+  background: var(--color-surface-hover);
 }
 
 @media (pointer: coarse) {
