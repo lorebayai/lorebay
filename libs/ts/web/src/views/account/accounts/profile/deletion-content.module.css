@@ -30,9 +30,14 @@
 }
 
 .organization p,
-.deletionNotice p,
-.stays {
+.deletionNotice p {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.stays {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--confirm-dialog-summary-typography);
 }

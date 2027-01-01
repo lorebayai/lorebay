@@ -953,11 +953,29 @@ export const RemovalFullFace: Story = {
   ...RemovalFullClosed,
   name: "Remove a member, successor open",
   play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await within(canvasElement.ownerDocument.body).findByRole("button", {
-        name: /^Aleksandra/u,
+      await page.findByRole("button", {
+        name: /Aleksandra Wiśniewska-Kowalczyk.* takes over/u,
       }),
     );
+    await expect(
+      page.getByRole("button", { name: "Show all 5" }),
+    ).toBeVisible();
+  },
+};
+export const RemovalNamedWithdrawal: Story = {
+  name: "Remove a member with a named withdrawal",
+  args: { state: "removal-named-withdrawal", addressedUsername: "miles" },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "3 Tasks canceled" }),
+    );
+    await expect(
+      page.getByText("Merge the two discount rules into one", { exact: true }),
+    ).toBeVisible();
+    await expect(page.queryByRole("button", { name: /Show all/u })).toBeNull();
   },
 };
 export const RemovalFromUsersFile: Story = {

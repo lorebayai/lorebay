@@ -594,7 +594,10 @@ export const DeletionPrivateWithdrawals: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: /1 Task canceled/u }),
     );
-    await expect(page.getByText(/5.*Withdrawn/u)).toBeVisible();
+    await expect(page.getAllByText("In private spaces")).toHaveLength(1);
+    await expect(
+      page.getByText(/1.*Task canceled.*5.*Requests withdrawn/u),
+    ).toBeVisible();
   },
 };
 

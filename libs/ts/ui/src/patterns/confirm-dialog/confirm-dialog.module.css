@@ -88,7 +88,7 @@
   flex: none;
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--confirm-dialog-summary-typography);
 }
 
 /* When text leaves little room, the sheet scrolls as one surface. */

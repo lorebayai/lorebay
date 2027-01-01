@@ -11,6 +11,7 @@ import {
   AvatarImage,
 } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
 import { personFirstName, personInitials } from "../person-initials";
 import type { ChangeSummaryPerson } from "./change-summary-data";
@@ -36,6 +37,7 @@ export type ImpactFigure = {
   label: string;
   tone?: "muted";
   rows?: readonly ImpactRow[];
+  overflowRows?: readonly ImpactRow[];
   summaryRows?: readonly ImpactRow[];
 };
 
@@ -85,14 +87,14 @@ function FigureValue({
 
 function ImpactRows({
   rows,
-  total,
   heading,
+  overflowRows = [],
   summaryRows = [],
   access,
 }: {
   rows: readonly ImpactRow[];
-  total?: number;
   heading?: ReactNode;
+  overflowRows?: readonly ImpactRow[];
   summaryRows?: readonly ImpactRow[];
   access?: boolean;
 }) {
@@ -121,13 +123,16 @@ function ImpactRows({
             setAll(true);
           }}
         >
-          {total !== undefined
-            ? t("ui.shared.impactSummary.showAllCount", { count: total })
-            : t("ui.shared.impactSummary.showAll")}
+          {access
+            ? t("ui.shared.impactSummary.showAll")
+            : t("ui.shared.impactSummary.showAllCount", { count: rows.length })}
         </Button>
       )}
-      {summaryRows.length > 0 && (
+      {(overflowRows.length > 0 || summaryRows.length > 0) && (
         <ul>
+          {overflowRows.map((row) => (
+            <ImpactListRow key={row.id} row={row} />
+          ))}
           {summaryRows.map((row) => (
             <ImpactListRow key={row.id} row={row} summary />
           ))}
@@ -225,22 +230,25 @@ function ImpactPeople({
       firstNames.filter((name) => name === first).length > 1
         ? person.name
         : first;
+    const takeover = t(
+      person.isYou
+        ? "ui.shared.impactSummary.youTakeOver"
+        : "ui.shared.impactSummary.takesOver",
+      { name: `\u2068${person.name}\u2069` },
+    );
     return (
       <Button
         key={person.id}
         type="button"
         variant="ghost"
         className={styles.person}
-        aria-description={t("ui.shared.impactSummary.takesOver", {
-          name: `\u2068${person.name}\u2069`,
-        })}
         aria-expanded={open === person.id}
         aria-controls={panelId}
         onClick={() => {
           toggle(person.id);
         }}
       >
-        <span className={styles.personContent}>
+        <span className={styles.personContent} aria-hidden="true">
           <ImpactFace {...person} />
           <span className={styles.personWords}>
             <bdi className={styles.personName} title={person.name}>
@@ -249,6 +257,14 @@ function ImpactPeople({
             {person.organization && <small>{person.organization}</small>}
           </span>
         </span>
+        <VisuallyHidden>
+          {person.organization
+            ? format.list(
+                [takeover, `\u2068${person.organization}\u2069`],
+                "comma",
+              )
+            : takeover}
+        </VisuallyHidden>
       </Button>
     );
   };
@@ -291,6 +307,7 @@ function ImpactPeople({
         className={styles.faces}
         data-single={people.length === 1 || undefined}
         data-stack={stacked || undefined}
+        data-others={others.length > 0 || undefined}
         hidden={people.length === 0}
       >
         {visiblePeople.map(renderPerson)}
@@ -358,7 +375,9 @@ export function ImpactSummary({
       {displayed.length > 0 && (
         <div className={styles.figures} data-stack={stacked || undefined}>
           {displayed.map((figure) =>
-            figure.rows?.length || figure.summaryRows?.length ? (
+            figure.rows?.length ||
+            figure.overflowRows?.length ||
+            figure.summaryRows?.length ? (
               <Button
                 key={figure.id}
                 className={styles.figure}
@@ -384,17 +403,23 @@ export function ImpactSummary({
           )}
         </div>
       )}
-      <div id={`${id}-figure`} hidden={!current}>
-        {current && (
-          <ImpactRows
-            key={current.id}
-            rows={current.rows ?? []}
-            total={current.count}
-            summaryRows={current.summaryRows}
-          />
-        )}
+      <div
+        className={styles.figureFollowup}
+        data-aside={Boolean(aside) || undefined}
+        hidden={!current && !aside}
+      >
+        <div id={`${id}-figure`} hidden={!current}>
+          {current && (
+            <ImpactRows
+              key={current.id}
+              rows={current.rows ?? []}
+              overflowRows={current.overflowRows}
+              summaryRows={current.summaryRows}
+            />
+          )}
+        </div>
+        {aside}
       </div>
-      {aside}
       {(takeovers.length > 0 || takeoverNotes.length > 0) && (
         <ImpactPeople
           people={takeovers}

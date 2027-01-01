@@ -83,7 +83,17 @@ export const fullDeparture = {
     ),
     pursuits: index < 4 ? 1 : 0,
   })),
-  goals: undefined,
+  goals: world.goals
+    .filter(({ space }) => space === "crew")
+    .map(({ id, key, name, space }) => ({
+      id,
+      name,
+      key,
+      spaceId: space,
+      spaceSlug: space,
+      recipient: "Aleksandra Wiśniewska-Kowalczyk",
+      recipientId: "aleksandra",
+    })),
   requests: undefined,
   spaceOwners: [
     {
@@ -161,6 +171,29 @@ export function sampleOperation(
       };
     case "removal-loading":
       return { kind: "loading", intent: removal };
+    case "removal-named-withdrawal":
+      return {
+        kind: "removal",
+        intent: removal,
+        impact: {
+          agents: manyAgents.slice(0, 1).map((agent) => ({
+            agent,
+            tasks: 3,
+            canceledTasks: departureTasks.slice(0, 3),
+            taskRequests: 1,
+            withdrawnRequests: world.requests
+              .filter(({ id }) => id === "r3")
+              .map(({ id, q, space }) => ({
+                id,
+                title: q,
+                key: id,
+                space_id: space,
+                space_slug: space,
+              })),
+          })),
+        },
+        confirm,
+      };
     case "removal-canceled-only": {
       const firstAgent = impact.agents?.[0];
       return {

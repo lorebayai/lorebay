@@ -136,32 +136,17 @@ function figureRows(
   main: DepartureFigure,
   folded: readonly DepartureFigure[],
 ): ImpactFigure {
-  const rows = [...(main.rows ?? [])];
+  const overflowRows: ImpactRow[] = [];
   const summaryRows: ImpactRow[] = [];
-  const privateCount = main.privateCount ?? 0;
-  if (privateCount > 0) {
-    summaryRows.push({
-      id: `${main.id}:private`,
-      label: t("web.changeSummary.inPrivateSpaces"),
-      detail: format.number(privateCount),
-    });
-  }
   for (const extra of folded) {
     const tag = t("web.changeSummary.impactTag", { kind: extra.id });
     for (const row of extra.rows ?? []) {
-      rows.push({
+      overflowRows.push({
         ...row,
         detail:
           typeof row.detail === "string"
             ? format.list([row.detail, tag], "dot")
             : tag,
-      });
-    }
-    if (extra.privateCount) {
-      summaryRows.push({
-        id: `${extra.id}:private`,
-        label: t("web.changeSummary.inPrivateSpaces"),
-        detail: format.list([format.number(extra.privateCount), tag], "dot"),
       });
     }
     if (extra.unnamedCount) {
@@ -175,6 +160,25 @@ function figureRows(
       });
     }
   }
+  const privateLosses = [main, ...folded].flatMap(({ id, privateCount }) => {
+    if (!privateCount) return [];
+    const count = format.number(privateCount);
+    const label = t("web.changeSummary.impactLabel", {
+      kind: id,
+      count: privateCount,
+    });
+    return [format.list([count, label], "dot")];
+  });
+  if (privateLosses.length > 0) {
+    summaryRows.push({
+      id: `${main.id}:private`,
+      label: t("web.changeSummary.inPrivateSpaces"),
+      detail:
+        privateLosses.length === 1 && main.privateCount
+          ? format.number(main.privateCount)
+          : format.list(privateLosses, "comma"),
+    });
+  }
   return {
     id: main.id,
     count: main.count,
@@ -186,7 +190,8 @@ function figureRows(
       main.id === "needsAgent" || main.id === "needsPerson"
         ? "muted"
         : undefined,
-    rows,
+    rows: main.rows,
+    overflowRows,
     summaryRows,
   };
 }

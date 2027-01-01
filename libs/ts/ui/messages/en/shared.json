@@ -5,6 +5,7 @@
   "impactSummary": {
     "whoTakesOver": "Who takes over",
     "takesOver": "{name} takes over",
+    "youTakeOver": "You ({name}) take over",
     "goesTo": "Goes to {name}",
     "you": "You",
     "others": "Others",

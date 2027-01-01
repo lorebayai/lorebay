@@ -114,21 +114,24 @@
   }
 }
 .terminal {
+  display: flex;
   justify-self: start;
+  align-items: baseline;
+  gap: var(--space-3xs);
   min-inline-size: 0;
   max-inline-size: 100%;
   color: var(--color-on-surface);
   font: var(--type-body-sm);
   font-weight: 600;
   text-align: start;
+  white-space: nowrap;
 }
 
 .terminal bdi {
-  display: inline-block;
+  min-inline-size: 0;
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  vertical-align: bottom;
   white-space: nowrap;
 }
 
@@ -150,6 +153,16 @@
 }
 
 @container (width < 17rem) {
+  .terminal {
+    display: block;
+    white-space: normal;
+  }
+
+  .terminal bdi {
+    display: inline-block;
+    vertical-align: bottom;
+  }
+
   .page [data-slot="focused-page-center"] > div {
     max-block-size: none;
   }
