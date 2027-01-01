@@ -7,7 +7,12 @@ export const checkGoal = {
     { id: "print", label: "Print contract is signed", mark: "done" },
     { id: "mail", label: "Launch mail is written", mark: "done" },
     { id: "faq", label: "FAQ is public", mark: "done" },
-    { id: "page", label: "Refund policy is ready", mark: "waiting" },
+    {
+      id: "page",
+      label: "Refund policy is ready",
+      mark: "waiting",
+      question: "Is the refund policy ready?",
+    },
     { id: "signup", label: "142 of 200 people signed up", mark: "open" },
     { id: "press", label: "Press note is out", mark: "open" },
   ],
@@ -18,7 +23,12 @@ export const checkHelpDesk = {
   name: "Open the help desk",
   due: "Due January 15",
   checks: [
-    { id: "greeting", label: "Greeting sounds like us", mark: "waiting" },
+    {
+      id: "greeting",
+      label: "Greeting sounds like us",
+      mark: "waiting",
+      question: "Does it sound like us?",
+    },
     {
       id: "international",
       label: "The number works from abroad",

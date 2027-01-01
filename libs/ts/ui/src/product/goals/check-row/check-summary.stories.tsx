@@ -56,12 +56,7 @@ function GoalChecks({
   const [answering, setAnswering] = useState(false);
   const opened = checks.find(({ id }) => id === active) ?? waiting;
   const status = <StatusLabel object="goal" state={fold ? "risk" : "on"} />;
-  const question =
-    opened.mark === "waiting"
-      ? fold
-        ? "Does it sound like us?"
-        : "Is the refund policy ready?"
-      : opened.label;
+  const question = "question" in opened ? opened.question : opened.label;
 
   return (
     <main className={styles.stage}>
