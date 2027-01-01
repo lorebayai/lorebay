@@ -156,7 +156,10 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
     Promise.resolve()
       .then(() => host.namespaceLogo?.(namespace.id))
-      .catch(onRefusal),
+      .catch((error: unknown) => {
+        endSessionOnRefusal(error, address);
+        return undefined;
+      }),
   ]);
   const singleKeyShortcuts = appearance?.single_key_shortcuts ?? false;
   const rootAppearance =
