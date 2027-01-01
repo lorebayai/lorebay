@@ -57,11 +57,7 @@ fn agent_indexes() -> [IndexCreateStatement; 12] {
             HandOff::Table,
             [HandOff::TenantId, HandOff::AgentSignInId],
         ),
-        index(
-            "agent_sign_in_agent_tenant_id_agent_id_idx",
-            AgentSignInAgent::Table,
-            [AgentSignInAgent::TenantId, AgentSignInAgent::AgentId],
-        ),
+        agent_sign_in_agent_index(),
         index(
             "agent_sign_in_account_tenant_id_idx",
             AgentSignIn::Table,
@@ -119,6 +115,14 @@ fn hand_off_account_index() -> IndexCreateStatement {
         "hand_off_account_id_idx",
         HandOff::Table,
         [HandOff::AccountId],
+    )
+}
+
+fn agent_sign_in_agent_index() -> IndexCreateStatement {
+    index(
+        "agent_sign_in_agent_tenant_id_agent_id_idx",
+        AgentSignInAgent::Table,
+        [AgentSignInAgent::TenantId, AgentSignInAgent::AgentId],
     )
 }
 
