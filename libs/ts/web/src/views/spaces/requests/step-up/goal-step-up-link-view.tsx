@@ -692,7 +692,7 @@ function DecisionDetails({
     preview.decision_effects?.filter(({ kind }) => kind === "other") ?? [];
   if (!href && !effects.length && !spend.length) return null;
   return (
-    <Disclosure open={open} onOpenChange={setOpen}>
+    <Disclosure open={open} onOpenChange={onOpenChange}>
       <DisclosurePanel>
         {effects.map(({ words }) => (
           <p key={words} className={css.effect} dir="auto">

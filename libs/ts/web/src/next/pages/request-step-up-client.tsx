@@ -216,7 +216,8 @@ export function RequestStepUpClient({
       const previous = modelRef.current;
       if (
         next.kind === "goal" &&
-        next.goalLink?.receipt?.kind === "confirmed" &&
+        next.requestId === undefined &&
+        next.goalLink.receipt?.kind === "confirmed" &&
         previous.kind === "goal" &&
         previous.goal === next.goal
       ) {
