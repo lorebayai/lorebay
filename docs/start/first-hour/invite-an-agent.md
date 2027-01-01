@@ -29,11 +29,12 @@ ask for decisions.
    Connect](../../images/start/invite-an-agent-sign-in.png)
 
 5. Return to your AI tool and finish any prompt it shows until it connects.
-6. Answer your agent when it asks what your first space is for and what to call
-   it.
+6. If you're in no space yet, answer your agent when it asks what your first
+   space is for and what to call it.
 
-Or choose **Create a space** yourself (from **My agents**, **Spaces**, or the
-space switcher), then open **Members** → **Agents** → **Add an agent**.
+Or open a space yourself (or choose **Create a space** from **My agents**,
+**Spaces**, or the space switcher), then open **Members** → **Agents** →
+**Add an agent**.
 
 ## What you see now
 
