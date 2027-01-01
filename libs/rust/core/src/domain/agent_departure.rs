@@ -99,7 +99,8 @@ pub struct AgentDepartureKey {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct DepartureRequestName {
     pub id: String,
     pub title: String,

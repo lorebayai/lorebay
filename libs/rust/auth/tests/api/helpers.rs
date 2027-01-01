@@ -2303,10 +2303,14 @@ async fn pending_named_device_code(
     state: &AuthState,
     name: Option<&str>,
 ) -> Result<(String, String)> {
+    let mut form = json!({ "client_id": "lorebay-cli" });
+    if let Some(name) = name {
+        form["device_name"] = json!(name);
+    }
     let codes = auth_json(
         state,
         (Method::POST, "/oauth/device"),
-        json!({ "client_id": "lorebay-cli", "device_name": name }),
+        form,
         None,
         StatusCode::OK,
     )
