@@ -185,6 +185,10 @@
   min-inline-size: 0;
 }
 
+.closedPhoneHeader {
+  display: none;
+}
+
 .backLink {
   display: inline-flex;
   align-items: center;
@@ -246,8 +250,30 @@
 }
 
 @container app-shell (width <= 640px) {
-  .page[data-closed] {
-    padding-block-end: var(--space-sm);
+  .page[data-closed],
+  .page[data-phone][data-closed] {
+    gap: 0;
+    inline-size: 100%;
+    padding: 0;
+  }
+
+  .closedPhoneHeader {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-xs);
+    min-block-size: var(--task-phone-header-height);
+    padding-block: max(var(--space-2xs), env(safe-area-inset-top))
+      var(--space-2xs);
+    padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
+    padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
+    border-block-end: var(--space-border) solid var(--color-outline-subtle);
+    background: var(--color-surface);
+    font: var(--type-headline-md);
+    font-variation-settings: var(--type-headline-md-variation);
   }
 }
 

@@ -210,6 +210,7 @@ function FramedRequest(
       onSignOut={() => {}}
       onCreateSpace={() => {}}
       singleKeyShortcuts
+      phonePage={props.variant === "page" ? "full" : undefined}
       scrollPhoneWorkspace
     >
       <InteractiveFocusedRequest {...props} />
@@ -544,7 +545,7 @@ export const ClosedWithdrawnDrawerPhone: Story = {
     const dock = drawer.querySelector('[data-slot="request-pane-footer"]');
     await expect(within(drawer).getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(reading).toHaveStyle({ borderBlockStartWidth: "1px" });
-    await expect(dock).toHaveStyle({ borderBlockStartWidth: "0px" });
+    await expect(dock).toHaveStyle({ borderBlockStartWidth: "1px" });
     await expect(
       within(drawer).getByRole("button", { name: "Copy" }),
     ).toBeVisible();
@@ -622,6 +623,12 @@ export const ClosedNoAccessPhone: Story = {
       canvas.queryByText(focusedStandaloneQuestion.question),
     ).toBeNull();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
+    await expect(canvas.getByText("Request", { exact: true })).toBeVisible();
+    await expect(canvas.queryByRole("link", { name: "Overview" })).toBeNull();
+    const dock = canvasElement.querySelector(
+      '[data-slot="request-pane-footer"]',
+    );
+    await expect(dock).toHaveStyle({ borderBlockStartWidth: "1px" });
   },
 };
 

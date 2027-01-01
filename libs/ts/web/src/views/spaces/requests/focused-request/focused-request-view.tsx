@@ -370,8 +370,26 @@ export function FocusedRequestView({
       className={css.page}
       data-phone={phone || undefined}
       data-closed={closedQuestion ? "" : undefined}
+      data-phone-bleed={closedQuestion ? "" : undefined}
       data-phone-content-scroll=""
     >
+      {closedQuestion && (
+        <header className={css.closedPhoneHeader} data-phone-header="">
+          {back && (
+            <IconButton
+              icon={ArrowLeft}
+              label={
+                noAccess ? t("web.focusedRequest.focused.back") : back.label
+              }
+              render={<a href={back.href} />}
+              onClick={(event) => {
+                followRouteLink(event, back.href, navigation.onNavigate);
+              }}
+            />
+          )}
+          <span>{heading}</span>
+        </header>
+      )}
       {back && !closedQuestion && (
         <div className={css.pageHeader}>
           <Link
