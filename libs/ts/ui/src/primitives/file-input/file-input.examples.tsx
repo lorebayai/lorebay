@@ -58,10 +58,10 @@ function withArticle(kind: string) {
 }
 
 const errors: FileInputErrors = {
-  tooLarge: ({ name, size }) =>
-    size === "5 MB"
-      ? `${name} is over 5 MB. Choose a smaller file.`
-      : `${name} is ${size}. Use one up to 5 MB.`,
+  tooLarge: ({ name, size, limit }) =>
+    size === limit
+      ? `${name} is over ${limit}. Choose a smaller file.`
+      : `${name} is ${size}. Use one up to ${limit}.`,
   notImage: ({ name }) => `${name} isn't a photo. Use PNG, JPG or WebP.`,
   wrongType: ({ name, extension }) =>
     `${name} is ${withArticle(fileKinds[extension] ?? extension.toUpperCase())} file. Use PNG, JPG or WebP.`,

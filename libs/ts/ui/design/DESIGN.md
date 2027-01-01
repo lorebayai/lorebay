@@ -1060,7 +1060,8 @@ here.
   The photo row accepts a drop and highlights the circle. A logo field takes
   drops in a dashed zone and becomes a thumbnail row with the name, size and
   Remove after selection. Keep the native chooser available on both layouts.
-  Accept PNG, JPEG and WebP up to 5 MiB. Put specific errors below the action,
+  Accept PNG, JPEG and WebP up to the caller's limit, 5 MB (5,000,000 bytes)
+  by default. Put specific errors below the action,
   and show upload progress in the photo ring or along the bottom of the logo
   row. An uploaded photo offers Replace, Adjust when supplied, and Remove.
 - **ImageCropper.** Pan the image under a fixed round photo mask or a square

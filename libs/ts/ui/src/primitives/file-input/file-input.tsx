@@ -36,8 +36,8 @@ export interface FileInputPreview {
 
 /** Sentences shown when the input rejects a file; each receives the chosen file's name. */
 export interface FileInputErrors {
-  /** The file is over 5 MB; `size` is its rounded size, such as "12 MB". */
-  tooLarge: (file: { name: string; size: string }) => string;
+  /** `size` is the file's rounded size and `limit` is the exact maximum. */
+  tooLarge: (file: { name: string; size: string; limit: string }) => string;
   /** The file isn't a PNG, JPEG or WebP image, and its name has no extension or an image one. */
   notImage: (file: { name: string }) => string;
   /** The file's lowercase extension, such as "key" or "pdf", names another kind of file. */
@@ -96,6 +96,8 @@ type FileInputSharedProps = Omit<
   value?: FileInputImage | null;
   defaultValue?: FileInputImage | null;
   onValueChange?: (image: FileInputImage | null) => void;
+  /** Maximum file size in bytes. Defaults to 5,000,000 bytes. */
+  maxSize?: number;
   /** A fraction from 0 to 1 while the caller is uploading the selected image. */
   progress?: number;
   error?: string;
@@ -122,6 +124,7 @@ export type FileInputProps = FileInputSharedProps &
   );
 
 const megabyte = 1024 * 1024;
+export const defaultImageMaxSize = 5_000_000;
 const imageTypes = ["image/png", "image/jpeg", "image/webp"];
 const imageExtensions = ["png", "jpg", "jpeg", "webp"];
 const accept = [
@@ -144,10 +147,15 @@ function fileError(
   formats: Formats,
   errors: FileInputErrors,
   { file, reasons }: FileRejection,
+  maxSize: number,
 ) {
   const { name } = file;
   if (!reasons.includes("file-type")) {
-    return errors.tooLarge({ name, size: fileSize(formats, file.size) });
+    return errors.tooLarge({
+      name,
+      size: formats.decimalSize(file.size),
+      limit: formats.decimalSize(maxSize, "exact"),
+    });
   }
   const extension = fileExtension(file);
   if (!extension || imageExtensions.includes(extension)) {
@@ -264,6 +272,7 @@ export function FileInput({
   value,
   defaultValue = null,
   onValueChange,
+  maxSize = defaultImageMaxSize,
   disabled,
   progress,
   error,
@@ -341,7 +350,7 @@ export function FileInput({
         reasons.some((reason) => reason !== "too-many-files"),
     );
     if (!uploading && rejectedChoice) {
-      rejectImage(fileError(formats, labels.errors, rejectedChoice));
+      rejectImage(fileError(formats, labels.errors, rejectedChoice, maxSize));
     }
   }
 
@@ -383,7 +392,7 @@ export function FileInput({
       data-busy={uploading ? "" : undefined}
       value={files}
       accept={accept}
-      maxSize={5 * megabyte}
+      maxSize={maxSize}
       disabled={disabled}
       validate={(file) =>
         file.type && !imageTypes.includes(file.type) ? "file-type" : null
