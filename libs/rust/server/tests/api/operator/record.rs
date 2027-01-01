@@ -248,6 +248,11 @@ async fn run_goal_erase_test() -> Result<()> {
         &seeded.space,
     ))
     .await?;
+    Box::pin(assert_approved_goal_change_draft_copy_refused(
+        &t,
+        &seeded.agent,
+    ))
+    .await?;
     let export = Box::pin(start_export(&t)).await?;
     Box::pin(t.archive()).await?;
     let refused = Box::pin(run_cmd(
@@ -1232,6 +1237,13 @@ async fn assert_control_approval_erase(t: &Test, agent: &str, space: &str) -> Re
 }
 
 async fn assert_goal_change_check_erase(t: &Test, change_req_id: &str) -> Result<()> {
+    let copied = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(change_req_id, "versions.1.draft.outcome", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(format!("{copied:#}").contains("copy"), "{copied:#}");
     Box::pin(t.cli(
         change_req_id,
         "versions.1.draft.checks.1.wording",
@@ -1245,6 +1257,156 @@ async fn assert_goal_change_check_erase(t: &Test, change_req_id: &str) -> Result
     )
     .await?;
     assert!(text.contains("C-1"), "{text}");
+    Ok(())
+}
+
+async fn assert_approved_goal_change_draft_copy_refused(t: &Test, agent: &str) -> Result<()> {
+    let goal = t
+        .api(
+            ("POST", "/v1/namespaces/team/spaces/team/goals"),
+            json!({
+                "title": "Approved change base",
+                "outcome": "Base outcome",
+                "checks": [{"wording": "Base check"}],
+                "due": "2099-12-31",
+            }),
+            201,
+        )
+        .await;
+    let goal_id = goal["id"].as_str().context("approved goal id")?.to_owned();
+    tool(
+        t.public,
+        agent,
+        "propose_goal_change",
+        json!({
+            "goal_id": goal_id,
+            "version": 1,
+            "title": "Approved secret title",
+            "rationale": "Change title",
+        }),
+    )
+    .await?;
+    let list = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/requests"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let change_req_id = list["items"]
+        .as_array()
+        .context("request items")?
+        .iter()
+        .find(|r| r["kind"] == "proposal" && r["target"]["id"] == goal_id)
+        .and_then(|r| r["id"].as_str())
+        .context("approved goal_change request")?
+        .to_owned();
+    t.api(
+        (
+            "POST",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
+        ),
+        json!({"request": change_req_id, "version": 1}),
+        200,
+    )
+    .await;
+    let err = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(&change_req_id, "versions.1.draft.title", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("goal"), "{err:#}");
+    Box::pin(t.cli(&goal_id, "title", Some(&goal_id))).await?;
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{change_req_id}"),
+        "Approved secret title",
+    )
+    .await?;
+    let read = t
+        .api(
+            (
+                "GET",
+                &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}"),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert!(
+        read["title"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Erased by the server's operator")),
+        "{read}"
+    );
+    assert_approved_drop_change_copy_refused(t, agent).await
+}
+
+async fn assert_approved_drop_change_copy_refused(t: &Test, agent: &str) -> Result<()> {
+    let goal = t
+        .api(
+            ("POST", "/v1/namespaces/team/spaces/team/goals"),
+            json!({
+                "title": "Approved drop base",
+                "outcome": "Base outcome",
+                "checks": [{"wording": "Base check"}],
+                "due": "2099-12-31",
+            }),
+            201,
+        )
+        .await;
+    let goal_id = goal["id"].as_str().context("drop goal id")?.to_owned();
+    tool(
+        t.public,
+        agent,
+        "propose_goal_change",
+        json!({
+            "goal_id": goal_id,
+            "version": 1,
+            "drop": "Approved secret drop reason",
+            "rationale": "Drop goal",
+        }),
+    )
+    .await?;
+    let list = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/requests"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let drop_req_id = list["items"]
+        .as_array()
+        .context("request items")?
+        .iter()
+        .find(|r| r["kind"] == "proposal" && r["target"]["id"] == goal_id)
+        .and_then(|r| r["id"].as_str())
+        .context("approved drop goal_change request")?
+        .to_owned();
+    t.api(
+        (
+            "POST",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}/approve"),
+        ),
+        json!({"request": drop_req_id, "version": 1}),
+        200,
+    )
+    .await;
+    let err = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(&drop_req_id, "versions.1.drop_reason", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(format!("{err:#}").contains("goal"), "{err:#}");
+    Box::pin(t.cli(&goal_id, "drop_reason", Some(&goal_id))).await?;
+    assert_erased_request(
+        t,
+        &format!("/v1/namespaces/team/spaces/team/requests/{drop_req_id}"),
+        "Approved secret drop reason",
+    )
+    .await?;
     Ok(())
 }
 

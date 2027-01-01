@@ -1173,6 +1173,13 @@ async fn select_proposal_version_field(
                 named.drop_reason.as_deref().is_some_and(|s| !s.is_empty()),
                 "nothing to erase"
             );
+            if is_approved_goal_change(req)
+                && goal_has_drop_reason(tx, req.tenant_id, req.goal_id).await?
+            {
+                bail!(
+                    "request drop_reason of an approved goal_change is materialized on the goal; erase drop_reason on the goal"
+                );
+            }
             select_proposal_version_text(
                 named,
                 FieldColumn::DropReason,
@@ -1189,7 +1196,7 @@ async fn select_proposal_version_field(
                     req.kind
                 );
             }
-            select_proposal_draft_field(tx, req.goal_id, named, &all, goal_field).await
+            select_proposal_draft_field(tx, req, named, &all, goal_field).await
         }
         _ => bail!("unknown field; fields: {}", goal_family_fields("request")),
     }
@@ -1218,19 +1225,50 @@ fn select_proposal_version_text(
     })
 }
 
+fn is_approved_goal_change(req: &request::Model) -> bool {
+    req.kind == "goal_change"
+        && req.status == "resolved"
+        && req.resolution_decision.as_deref() == Some("approve_goal")
+}
+
+async fn goal_has_drop_reason(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal_id: Option<Uuid>,
+) -> Result<bool> {
+    let Some(goal_id) = goal_id else {
+        return Ok(false);
+    };
+    Ok(goal::Entity::find_by_id(goal_id)
+        .filter(goal::Column::TenantId.eq(tenant_id))
+        .one(tx)
+        .await?
+        .is_some_and(|g| g.drop_reason.as_deref().is_some_and(|s| !s.is_empty())))
+}
+
 async fn select_proposal_draft_field(
     tx: &DatabaseTransaction,
-    goal_id: Option<Uuid>,
+    req: &request::Model,
     named: &proposal_version::Model,
     all: &[proposal_version::Model],
     goal_field: &[&str],
 ) -> Result<SelectedField> {
     let raw = named.draft.as_ref().context("nothing to erase")?;
-    let target = proposal_draft_target(tx, goal_id, raw, goal_field).await?;
+    let target = proposal_draft_target(tx, req.goal_id, raw, goal_field).await?;
     ensure!(
         rewrite_draft(raw.clone(), &target, "x")?.is_some(),
         "nothing to erase"
     );
+    if is_approved_goal_change(req) {
+        bail!(
+            "request draft of an approved goal_change is materialized on the goal; erase the source field on the goal"
+        );
+    }
+    if let Some(goal_id) = req.goal_id
+        && draft_field_matches_goal_terms(tx, req.tenant_id, goal_id, all, &target).await?
+    {
+        bail!("request draft field is a copy; erase the source field on the goal");
+    }
     let mut keys = Vec::new();
     for version in all {
         if let Some(v_raw) = version.draft.as_ref()
@@ -1252,6 +1290,107 @@ async fn select_proposal_draft_field(
         writer_person: Some(named.author_person_id),
         writer_agent: named.author_agent_id,
     })
+}
+
+async fn draft_field_matches_goal_terms(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal_id: Uuid,
+    all: &[proposal_version::Model],
+    target: &DraftTarget,
+) -> Result<bool> {
+    let draft_vals = draft_target_values(all, target);
+    if draft_vals.is_empty() {
+        return Ok(false);
+    }
+    if let Some(check_id) = draft_check_id(target) {
+        let rows = term_check::Entity::find()
+            .filter(term_check::Column::TenantId.eq(tenant_id))
+            .filter(term_check::Column::GoalId.eq(goal_id))
+            .filter(term_check::Column::CheckId.eq(check_id))
+            .all(tx)
+            .await?;
+        return Ok(rows
+            .iter()
+            .filter_map(|row| term_check_target_text(row, target))
+            .any(|val| draft_vals.contains(&val)));
+    }
+    let rows = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(tenant_id, &[goal_id])
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| terms_target_text(row, target))
+        .any(|val| draft_vals.contains(&val)))
+}
+
+fn draft_check_id(target: &DraftTarget) -> Option<Uuid> {
+    match *target {
+        DraftTarget::CheckWording(id)
+        | DraftTarget::CheckEvidenceNeeded(id)
+        | DraftTarget::CheckTargetName(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn draft_target_values(all: &[proposal_version::Model], target: &DraftTarget) -> Vec<String> {
+    let mut vals = Vec::new();
+    for version in all {
+        let Some(raw) = version.draft.as_ref() else {
+            continue;
+        };
+        let Ok(draft) = serde_json::from_value::<Draft>(raw.clone()) else {
+            continue;
+        };
+        if let Some(check_id) = draft_check_id(target) {
+            vals.extend(
+                draft
+                    .checks
+                    .iter()
+                    .find(|c| c.check_id == check_id)
+                    .and_then(|c| term_check_target_text(c, target)),
+            );
+        } else if let Some(val) = terms_target_text(&draft.terms, target) {
+            vals.push(val);
+        }
+    }
+    vals
+}
+
+fn terms_target_text(row: &terms::Model, target: &DraftTarget) -> Option<String> {
+    let non_empty = |v: &Value| plain_goal_text(v).ok().filter(|s| !s.is_empty());
+    match target {
+        DraftTarget::Title => (!row.title.is_empty()).then(|| row.title.clone()),
+        DraftTarget::Outcome => non_empty(&row.outcome),
+        DraftTarget::Constraints => row.constraints.as_ref().and_then(non_empty),
+        DraftTarget::BudgetWords => row.budget_words.as_ref().and_then(non_empty),
+        DraftTarget::GateById(gate_id) => row
+            .gates
+            .as_array()
+            .and_then(|gates| {
+                gates
+                    .iter()
+                    .find(|g| g["id"].as_str() == Some(gate_id.as_str()))
+            })
+            .and_then(|g| non_empty(&g["wording"])),
+        _ => None,
+    }
+}
+
+fn term_check_target_text(row: &term_check::Model, target: &DraftTarget) -> Option<String> {
+    let non_empty = |v: &Value| plain_goal_text(v).ok().filter(|s| !s.is_empty());
+    match target {
+        DraftTarget::CheckWording(_) => non_empty(&row.wording),
+        DraftTarget::CheckEvidenceNeeded(_) => row.evidence_needed.as_ref().and_then(non_empty),
+        DraftTarget::CheckTargetName(_) => row
+            .target_name
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        _ => None,
+    }
 }
 
 async fn proposal_draft_target(
