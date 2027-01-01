@@ -608,6 +608,7 @@ export const reviewDateKnowledge = {
 const eraseBody = scope.extend({
   confirm: z.boolean(),
   name: z.string().optional(),
+  confirmation: z.string().optional(),
 });
 const eraseAnswer = z.object({
   outcome: z.literal("done"),

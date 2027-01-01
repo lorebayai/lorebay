@@ -186,6 +186,7 @@ import {
   eraseEntryAction,
   eraseProposalAction,
   eraseVersionAction,
+  type EraseKnowledgePreview,
   withdrawProposalAction,
   editEntryAction,
   moveEntryAction,
@@ -266,6 +267,41 @@ type EraseTarget =
       name: string;
       requestKey?: string;
     };
+
+type EraseReview = {
+  target: EraseTarget;
+  scopeKey: string;
+  key: string;
+  preview?: EraseKnowledgePreview | null;
+  generation: number;
+  changed?: boolean;
+};
+
+function sendErase(
+  target: EraseTarget,
+  scope: {
+    namespace: string;
+    space: string;
+    reader: string;
+    idempotencyKey: string;
+  },
+  fields:
+    { confirm: false } | { confirm: true; name: string; confirmation?: string },
+) {
+  const input = { ...scope, ...fields };
+  switch (target.kind) {
+    case "entry":
+      return eraseEntryAction({ ...input, entry: target.entryId });
+    case "version":
+      return eraseVersionAction({
+        ...input,
+        entry: target.entryId,
+        version: target.version,
+      });
+    case "proposal":
+      return eraseProposalAction({ ...input, proposal: target.proposalUuid });
+  }
+}
 
 const emptyDraft: Draft = {
   folder: "",
@@ -502,6 +538,10 @@ type BannerReceipt = {
 // Module state outlives navigation and sign-out, and paths can be reused.
 let pendingReceipt: { target: string; value: BannerReceipt } | undefined;
 
+function keepPendingReceipt(receipt: typeof pendingReceipt) {
+  pendingReceipt = receipt;
+}
+
 function receiptPathKey(target: string): string {
   try {
     return new URL(target, "https://lorebay.example.com").pathname
@@ -721,6 +761,7 @@ export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
       key={viewStateKey(
         scene.namespaceId,
         scene.spaceId,
+        props.reader,
         address,
         reviewMode,
         focusedRequestKey,
@@ -967,8 +1008,10 @@ function KnowledgeWorkspace({
     undefined,
   );
   const [removeWrite, setRemoveWrite] = useState<"sending" | "unknown">();
-  const [eraseTarget, setEraseTarget] = useState<EraseTarget | undefined>(
-    undefined,
+  const [eraseReview, setEraseReview] = useState<EraseReview>();
+  const eraseTarget = eraseReview?.target;
+  const [eraseAttempts, setEraseAttempts] = useState(
+    () => new Map<string, { review: EraseReview; name: string }>(),
   );
   const [eraseWrite, setEraseWrite] = useState<"sending" | "unknown">();
   const erasingRef = useRef(false);
@@ -1009,7 +1052,7 @@ function KnowledgeWorkspace({
 
   useEffect(() => {
     if (pendingReceipt?.target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
     }
   }, [currentReceiptTarget, receipt]);
 
@@ -1761,7 +1804,7 @@ function KnowledgeWorkspace({
     : undefined;
 
   function navigateToLocation(next: Location) {
-    pendingReceipt = undefined;
+    keepPendingReceipt(undefined);
     const sameTarget =
       next.path.join("/") === resolved.path.join("/") &&
       next.entryId === currentEntry?.id;
@@ -1866,13 +1909,11 @@ function KnowledgeWorkspace({
       !currentEntry.proposed &&
       !gone
     ) {
-      setEraseTarget({
+      openErase("erase", {
         kind: "entry",
         entryId: currentEntry.id,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase");
       return;
     }
     if (action === "/review") {
@@ -2023,15 +2064,15 @@ function KnowledgeWorkspace({
     entryId: string | undefined,
   ) {
     if (!next) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
       return;
     }
     const target = receiptTarget(targetHref, entryId);
     if (target === currentReceiptTarget) {
-      pendingReceipt = undefined;
+      keepPendingReceipt(undefined);
       setReceipt(next);
     } else {
-      pendingReceipt = { target, value: next };
+      keepPendingReceipt({ target, value: next });
     }
   }
 
@@ -2411,10 +2452,10 @@ function KnowledgeWorkspace({
         );
         const message = failure?.message ?? notMeMessages.unavailable;
         if (result.code !== "unavailable") {
-          pendingReceipt = {
+          keepPendingReceipt({
             target: currentReceiptTarget,
             value: { tone: "warning", title: message },
-          };
+          });
         }
         return message;
       }
@@ -2493,10 +2534,10 @@ function KnowledgeWorkspace({
         const message = refusalText(t, result) ?? notMeMessages.unavailable;
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        keepPendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: message },
-        };
+        });
         setReceipt({ tone: "warning", title: message });
         router.refresh();
         return;
@@ -2523,10 +2564,10 @@ function KnowledgeWorkspace({
         }
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
-        pendingReceipt = {
+        keepPendingReceipt({
           target: currentReceiptTarget,
           value: { tone: "warning", title: notMeMessages.previewChanged },
-        };
+        });
         setReceipt({ tone: "warning", title: notMeMessages.previewChanged });
         router.refresh();
         return;
@@ -2593,13 +2634,11 @@ function KnowledgeWorkspace({
     if (next === "erase") {
       if (!hasEraseAuthority || !currentEntry || currentEntry.proposed || gone)
         return;
-      setEraseTarget({
+      openErase("erase", {
         kind: "entry",
         entryId: currentEntry.id,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase");
       return;
     }
     if (next === "erase-version") {
@@ -2612,17 +2651,63 @@ function KnowledgeWorkspace({
       ) {
         return;
       }
-      setEraseTarget({
+      openErase("erase-version", {
         kind: "version",
         entryId: currentEntry.id,
         version: historySelection.n,
         name: currentEntry.name,
       });
-      setEraseWrite(undefined);
-      setDialog("erase-version");
       return;
     }
     setDialog(next);
+  }
+
+  function openErase(next: EntryDialog, target: EraseTarget) {
+    if (sendingErase) return;
+    const scopeKey = viewStateKey(
+      reader,
+      scene.namespaceId,
+      scene.spaceId,
+      target.kind,
+      target.kind === "proposal" ? target.proposalUuid : target.entryId,
+      target.kind === "version" ? target.version : undefined,
+    );
+    const attempt = eraseAttempts.get(scopeKey);
+    const review = attempt?.review ?? {
+      target,
+      scopeKey,
+      key: newIdempotencyKey(),
+      generation: 0,
+    };
+    setEraseReview(review);
+    setEraseWrite(attempt ? "unknown" : undefined);
+    setDialog(next);
+    if (attempt) return;
+
+    function showPreview(preview: EraseKnowledgePreview | null) {
+      setEraseReview((current) =>
+        current?.key === review.key ? { ...current, preview } : current,
+      );
+    }
+    void sendErase(
+      target,
+      {
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        reader,
+        idempotencyKey: newIdempotencyKey(),
+      },
+      { confirm: false },
+    ).then(
+      (result) => {
+        showPreview(
+          result.ok && result.value.outcome === "preview" ? result.value : null,
+        );
+      },
+      () => {
+        showPreview(null);
+      },
+    );
   }
 
   function openProposalErase(
@@ -2631,9 +2716,12 @@ function KnowledgeWorkspace({
     requestKey?: string,
   ) {
     if (!hasEraseAuthority) return;
-    setEraseTarget({ kind: "proposal", proposalUuid, name, requestKey });
-    setEraseWrite(undefined);
-    setDialog("erase-proposal");
+    openErase("erase-proposal", {
+      kind: "proposal",
+      proposalUuid,
+      name,
+      requestKey,
+    });
   }
 
   function proposalEraseAction(proposal: ReviewProposal) {
@@ -2785,6 +2873,38 @@ function KnowledgeWorkspace({
     }
   }
 
+  function applyKeepAsNew() {
+    const current = latestEditorRef.current;
+    if (!current) return;
+    const base: Draft = {
+      folder: current.draft.folder,
+      folderPath: current.draft.folderPath,
+      name: "",
+      summary: "",
+      body: "",
+      rule: false,
+    };
+    const nextSession: EditorSession = {
+      creating: true,
+      recordId: "new",
+      version: 1,
+      base,
+      draft: {
+        ...current.draft,
+        rule: false,
+        attachments: undefined,
+      },
+      replacedRemoved: {
+        id: current.recordId,
+        path: current.base.path,
+      },
+    };
+    setEditor(nextSession);
+    syncDraftFor(nextSession);
+    attemptRef.current = undefined;
+    setUnansweredMarker(undefined);
+  }
+
   const isErasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
@@ -2837,6 +2957,17 @@ function KnowledgeWorkspace({
         }
         dialog={dialog}
         canErase={hasEraseAuthority}
+        erasePreview={
+          isErasing && eraseReview
+            ? {
+                scopeKey: eraseReview.scopeKey,
+                generation: eraseReview.generation,
+                loading: eraseReview.preview === undefined,
+                items: eraseReview.preview?.items,
+                changed: eraseReview.changed,
+              }
+            : undefined
+        }
         emailOffered={emailOffered}
         onlyVersion={liveOnlyVersion}
         entryRemoved={Boolean(currentEntry?.removed)}
@@ -2937,7 +3068,7 @@ function KnowledgeWorkspace({
           setDialog(undefined);
           setRemoveTarget(undefined);
           setRemoveWrite(undefined);
-          setEraseTarget(undefined);
+          setEraseReview(undefined);
           setEraseWrite(undefined);
           setPendingLeave(undefined);
           if (dialog === "publish") {
@@ -2945,7 +3076,7 @@ function KnowledgeWorkspace({
             setPublishProposalKey(undefined);
           }
         }}
-        onConfirm={async () => {
+        onConfirm={async (typedName) => {
           if (dialog === "replace-new-draft") {
             applyKeepAsNew();
             setDialog(undefined);
@@ -2965,7 +3096,7 @@ function KnowledgeWorkspace({
             releaseLeaveGuard();
             if (nextLeave) {
               if ("href" in nextLeave) {
-                pendingReceipt = undefined;
+                keepPendingReceipt(undefined);
                 skipUnloadRef.current = true;
                 setLeaving("away");
                 if (nextLeave.proceed) nextLeave.proceed();
@@ -2978,48 +3109,54 @@ function KnowledgeWorkspace({
           }
 
           if (isErasing) {
-            if (!eraseTarget || !hasEraseAuthority || erasingRef.current)
+            if (
+              !eraseReview ||
+              eraseReview.preview === undefined ||
+              typedName === undefined ||
+              !hasEraseAuthority ||
+              erasingRef.current
+            )
               return undefined;
-            const targetKey =
-              eraseTarget.kind === "entry"
-                ? `erase|entry|${eraseTarget.entryId}|${eraseTarget.name}`
-                : eraseTarget.kind === "version"
-                  ? `erase|version|${eraseTarget.entryId}|${String(eraseTarget.version)}|${eraseTarget.name}`
-                  : `erase|proposal|${eraseTarget.proposalUuid}|${eraseTarget.name}`;
-            const key = idempotencyKeyFor(targetKey);
-            const unconfirmed = eraseWrite === "unknown";
-            const attempt = attemptRef.current;
+            const { target: eraseTarget, scopeKey, key, preview } = eraseReview;
+            const held = eraseAttempts.get(scopeKey);
+            const name = held?.name ?? typedName;
+            const holdAttempt = () => {
+              setEraseAttempts((attempts) =>
+                new Map(attempts).set(scopeKey, { review: eraseReview, name }),
+              );
+            };
+            const clearAttempt = () => {
+              setEraseAttempts((attempts) => {
+                if (!attempts.has(scopeKey)) return attempts;
+                const remaining = new Map(attempts);
+                remaining.delete(scopeKey);
+                return remaining;
+              });
+            };
             erasingRef.current = true;
             setEraseWrite("sending");
             try {
-              const result =
-                eraseTarget.kind === "entry"
-                  ? await eraseEntryAction({
-                      namespace: scene.namespaceId,
-                      space: scene.spaceId,
-                      entry: eraseTarget.entryId,
-                      reader,
-                      name: eraseTarget.name,
-                      idempotencyKey: key,
-                    })
-                  : eraseTarget.kind === "version"
-                    ? await eraseVersionAction({
-                        namespace: scene.namespaceId,
-                        space: scene.spaceId,
-                        entry: eraseTarget.entryId,
-                        version: eraseTarget.version,
-                        reader,
-                        name: eraseTarget.name,
-                        idempotencyKey: key,
-                      })
-                    : await eraseProposalAction({
-                        namespace: scene.namespaceId,
-                        space: scene.spaceId,
-                        proposal: eraseTarget.proposalUuid,
-                        reader,
-                        name: eraseTarget.name,
-                        idempotencyKey: key,
-                      });
+              const result = await sendErase(
+                eraseTarget,
+                {
+                  namespace: scene.namespaceId,
+                  space: scene.spaceId,
+                  reader,
+                  idempotencyKey: key,
+                },
+                { confirm: true, name, confirmation: preview?.confirmation },
+              );
+              if (result.ok && result.value.outcome === "preview") {
+                clearAttempt();
+                setEraseWrite(undefined);
+                setEraseReview({
+                  ...eraseReview,
+                  preview: result.value,
+                  generation: eraseReview.generation + 1,
+                  changed: true,
+                });
+                return undefined;
+              }
               if (!result.ok) {
                 const fallbackKey =
                   eraseTarget.kind === "entry"
@@ -3032,23 +3169,25 @@ function KnowledgeWorkspace({
                   t(fallbackKey, { brand: t("brand") }),
                   true,
                 );
-                if (unconfirmed) {
-                  attemptRef.current = attempt;
+                if (held || failure?.kind === "unknown") {
+                  holdAttempt();
                   setEraseWrite("unknown");
-                  return {
-                    kind: "unknown",
-                    message: failure?.message,
-                  };
+                  return { kind: "unknown", message: failure?.message };
                 }
-                setEraseWrite(
-                  failure?.kind === "unknown" ? "unknown" : undefined,
-                );
+                setEraseReview({
+                  ...eraseReview,
+                  changed: false,
+                  key: newIdempotencyKey(),
+                });
+                setEraseWrite(undefined);
                 return failure;
               }
-              attemptRef.current = undefined;
+              const answer = result.value;
+              if (answer.outcome !== "done") return undefined;
+              clearAttempt();
               setEraseWrite(undefined);
               setDialog(undefined);
-              setEraseTarget(undefined);
+              setEraseReview(undefined);
               if (
                 eraseTarget.kind === "entry" ||
                 (eraseTarget.kind === "version" && liveOnlyVersion)
@@ -3062,7 +3201,7 @@ function KnowledgeWorkspace({
                   {
                     tone: "success",
                     title: t("web.library.client.entryErased"),
-                    detail: result.value.notice || undefined,
+                    detail: answer.notice || undefined,
                     keeps: true,
                   },
                   undefined,
@@ -3081,7 +3220,7 @@ function KnowledgeWorkspace({
                 const proposalReceipt: BannerReceipt = {
                   tone: "success",
                   title: t("web.library.client.proposalErased"),
-                  detail: result.value.notice || undefined,
+                  detail: answer.notice || undefined,
                   forProposal: true,
                 };
                 if (
@@ -3091,10 +3230,10 @@ function KnowledgeWorkspace({
                 ) {
                   const targetHref = `${knowledgeBase}?view=review&request=${encodeURIComponent(eraseTarget.requestKey)}`;
                   // Set pendingReceipt directly: receiptPathKey strips ?request= before remounting.
-                  pendingReceipt = {
+                  keepPendingReceipt({
                     target: receiptTarget(targetHref, undefined),
                     value: proposalReceipt,
-                  };
+                  });
                   navigate(targetHref);
                 } else {
                   setReceipt(proposalReceipt);
@@ -3105,14 +3244,15 @@ function KnowledgeWorkspace({
               setReceipt({
                 tone: "success",
                 title: t("web.library.client.versionErased"),
-                detail: result.value.notice || undefined,
+                detail: answer.notice || undefined,
                 versionErasedEntryId: eraseTarget.entryId,
               });
               router.refresh();
               return undefined;
             } catch (error) {
               const failure = thrownWrite(error);
-              if (unconfirmed) {
+              if (held || failure.kind === "unknown") {
+                holdAttempt();
                 setEraseWrite("unknown");
                 return {
                   kind: "unknown",
@@ -3122,8 +3262,12 @@ function KnowledgeWorkspace({
                       : undefined,
                 };
               }
-              setEraseWrite(failure.kind === "unknown" ? "unknown" : undefined);
-              if (failure.kind === "refused") attemptRef.current = undefined;
+              setEraseReview({
+                ...eraseReview,
+                changed: false,
+                key: newIdempotencyKey(),
+              });
+              setEraseWrite(undefined);
               throw error;
             } finally {
               erasingRef.current = false;
@@ -3684,7 +3828,7 @@ function KnowledgeWorkspace({
                     : t("web.library.client.savedEarlier"),
               });
             } else {
-              pendingReceipt = undefined;
+              keepPendingReceipt(undefined);
             }
             router.refresh();
             return undefined;
@@ -3887,7 +4031,7 @@ function KnowledgeWorkspace({
     forgetRecentVisits(reader, scene.namespaceId, [
       receipt.versionErasedEntryId,
     ]);
-    pendingReceipt = {
+    keepPendingReceipt({
       target: viewStateKey(
         reader,
         scene.namespaceId,
@@ -3901,7 +4045,7 @@ function KnowledgeWorkspace({
         detail: receipt.detail,
         keeps: true,
       },
-    };
+    });
     navigate(knowledgeBase);
   }, [
     versionErasedGone,
@@ -4414,38 +4558,6 @@ function KnowledgeWorkspace({
       releaseLeaveGuard();
       setEditor(undefined);
     });
-  }
-
-  function applyKeepAsNew() {
-    const current = latestEditorRef.current;
-    if (!current) return;
-    const base: Draft = {
-      folder: current.draft.folder,
-      folderPath: current.draft.folderPath,
-      name: "",
-      summary: "",
-      body: "",
-      rule: false,
-    };
-    const nextSession: EditorSession = {
-      creating: true,
-      recordId: "new",
-      version: 1,
-      base,
-      draft: {
-        ...current.draft,
-        rule: false,
-        attachments: undefined,
-      },
-      replacedRemoved: {
-        id: current.recordId,
-        path: current.base.path,
-      },
-    };
-    setEditor(nextSession);
-    syncDraftFor(nextSession);
-    attemptRef.current = undefined;
-    setUnansweredMarker(undefined);
   }
 
   const goneMessage =

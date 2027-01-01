@@ -8,6 +8,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
 import {
   knowledgeLinkSample,
+  knowledgeSample,
   spaceKnowledgeRoot,
 } from "../../../../sample/knowledge";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
@@ -261,6 +262,49 @@ export const Erase: Story = {
 export const ErasePhone: Story = {
   ...story("erase", true),
   name: "Erase an entry for good on a phone",
+};
+export const ErasePreviewLoading: Story = {
+  ...story("erase-preview-loading"),
+  name: "Erase entry · checking effects",
+};
+export const ErasePreviewLoadingPhone: Story = {
+  ...story("erase-preview-loading", true),
+  name: "Erase entry · checking effects on a phone",
+};
+export const ErasePreviewLoaded: Story = {
+  ...story("erase-preview-loaded"),
+  name: "Erase entry · effects ready",
+};
+export const ErasePreviewLoadedPhone: Story = {
+  ...story("erase-preview-loaded", true),
+  name: "Erase entry · effects ready on a phone",
+};
+export const ErasePreviewChanged: Story = {
+  ...story("erase-preview-changed"),
+  name: "Erase entry · effects changed",
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole("alertdialog", { name: "Erase for good?" }),
+    );
+    const { root, initial } = knowledgeSample("reference");
+    const entry = entriesIn(root).find(({ id }) => id === initial.entryId);
+    if (!entry) throw new Error("Missing sample Knowledge entry.");
+    const name = dialog.getByRole("textbox");
+    await userEvent.type(name, entry.name);
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Erase for good" }),
+    );
+    await expect(
+      await dialog.findByText("This changed since you opened it."),
+    ).toBeVisible();
+    await expect(name).toHaveValue(entry.name);
+  },
+};
+export const ErasePreviewChangedPhone: Story = {
+  ...ErasePreviewChanged,
+  ...story("erase-preview-changed", true),
+  name: "Erase entry · effects changed on a phone",
 };
 export const EraseAdmin: Story = {
   ...story("erase-admin"),

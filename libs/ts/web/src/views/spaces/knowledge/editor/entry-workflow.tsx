@@ -44,6 +44,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -1297,6 +1298,13 @@ export type EntryConfirmationProps = SceneNavigation & {
   disabled?: boolean;
   /** Current Owner authority to erase this record. */
   canErase?: boolean;
+  erasePreview?: {
+    scopeKey: string;
+    generation: number;
+    loading: boolean;
+    items?: readonly string[];
+    changed?: boolean;
+  };
   /** Whether the server sends email (adds email recall warning on erase). */
   emailOffered?: boolean;
   /** Whether the selected version is the only remaining content version. */
@@ -1350,6 +1358,7 @@ export function EntryConfirmation({
   phone,
   disabled,
   canErase,
+  erasePreview,
   emailOffered = false,
   onlyVersion = false,
   entryRemoved = false,
@@ -1371,13 +1380,19 @@ export function EntryConfirmation({
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   const { namespace, spaceId, navigation } = scope;
-  const key = viewStateKey(
-    sceneScopeKey(scope, recordId),
-    dialog,
-    revision,
-    dialog === "erase-version" ? undefined : version?.n,
+  const key =
+    erasePreview?.scopeKey ??
+    viewStateKey(
+      sceneScopeKey(scope, recordId),
+      dialog,
+      revision,
+      dialog === "erase-version" ? undefined : version?.n,
+    );
+  const submission = useGoalDecisionSubmission(
+    viewStateKey(key, erasePreview?.generation),
+    { retryOnUnknown: true },
   );
-  const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
+  const typedName = useRef("");
   const formId = useId();
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
@@ -1397,14 +1412,15 @@ export function EntryConfirmation({
     dialogScope.key === key && lockScope
       ? dialogScope.onlyVersion
       : onlyVersion;
-  const dialogKey = `${key}:${String(lockedOnlyVersion)}`;
+  const dialogKey = erasePreview ? key : `${key}:${String(lockedOnlyVersion)}`;
   const sendingPublish = publishesDirectly && outcome?.kind === "pending";
   const erasing =
     dialog === "erase" ||
     dialog === "erase-version" ||
     dialog === "erase-proposal";
   const versionAction = dialog === "erase-version" || dialog === "restore";
-  const resolvingErase = erasing && outcome !== undefined;
+  const resolvingErase =
+    erasing && (outcome !== undefined || erasePreview?.changed === true);
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
@@ -1419,6 +1435,7 @@ export function EntryConfirmation({
   const cannotSubmit =
     !allowed ||
     disabled ||
+    erasePreview?.loading ||
     (outcome !== undefined &&
       outcome.kind !== "refused" &&
       outcome.kind !== "unknown") ||
@@ -1513,30 +1530,59 @@ export function EntryConfirmation({
         description={
           disabled
             ? t("web.library.confirm.eraseReadOnly")
-            : proposal
+            : proposal && !erasePreview?.loading && !erasePreview?.items
               ? t("web.library.confirm.eraseProposalDescription", { brand })
               : undefined
         }
         consequences={
-          <p>
-            {t("web.library.confirm.eraseConsequences", {
-              kind:
-                versionOnly && onlyVersion
-                  ? "onlyVersion"
-                  : versionOnly
-                    ? entryRemoved
-                      ? "removedVersion"
-                      : "version"
-                    : proposal
-                      ? "proposal"
-                      : "entry",
-              email: emailOffered ? "yes" : "no",
-              brand,
-            })}
-          </p>
+          erasePreview?.loading ? (
+            <div
+              role="status"
+              aria-busy="true"
+              aria-label={t("web.library.confirm.eraseChecking")}
+            >
+              <Skeleton />
+            </div>
+          ) : erasePreview?.items ? (
+            <>
+              {erasePreview.items.map((line, index) => (
+                <p key={`${String(index)}:${line}`}>{line}</p>
+              ))}
+              {emailOffered && (
+                <p>{t("web.library.confirm.eraseEmailWarning", { brand })}</p>
+              )}
+            </>
+          ) : (
+            <p>
+              {t("web.library.confirm.eraseConsequences", {
+                kind:
+                  versionOnly && onlyVersion
+                    ? "onlyVersion"
+                    : versionOnly
+                      ? entryRemoved
+                        ? "removedVersion"
+                        : "version"
+                      : proposal
+                        ? "proposal"
+                        : "entry",
+                email: emailOffered ? "yes" : "no",
+                brand,
+              })}
+            </p>
+          )
+        }
+        notice={
+          erasePreview?.changed && (
+            <Notice tone="warning" role="alert">
+              {t("web.library.confirm.erasePreviewChanged")}
+            </Notice>
+          )
         }
         confirmationText={name}
         exactConfirmation
+        onValueChange={(value) => {
+          typedName.current = value;
+        }}
         confirmationLabel={t.rich("web.library.confirm.typeToConfirm", {
           name,
           value: (chunks) => <bdi>{chunks}</bdi>,
@@ -1556,7 +1602,7 @@ export function EntryConfirmation({
         }
         tone="danger"
         onConfirm={() => {
-          confirm();
+          confirm(typedName.current);
         }}
       >
         <OutcomeLine outcome={outcome} />

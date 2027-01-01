@@ -45,6 +45,12 @@ import type { ActionResult } from "../../shell/action-result";
 import type { Entry } from "../../views/spaces/knowledge/library/model";
 import type { StagedStore } from "../pages/upload-part";
 import { answerAction } from "./answer-action";
+import {
+  isConfirmPreviewError,
+  isPreviewChangedError,
+  parseConfirmPreview,
+  previewConfirmation,
+} from "./confirm-preview";
 
 const positive = z.number().int().positive();
 const scopeFields = {
@@ -126,22 +132,26 @@ const eraseBase = {
   namespace: z.uuidv7(),
   space: z.uuidv7(),
   reader,
-  name: z.string().min(1),
   idempotencyKey: z.uuidv7(),
 };
-const eraseEntrySchema = z.strictObject({
-  ...eraseBase,
-  entry: z.uuidv7(),
-});
-const eraseVersionSchema = z.strictObject({
-  ...eraseBase,
+function eraseSchema<T extends z.ZodRawShape>(target: T) {
+  return z.union([
+    z.strictObject({ ...target, ...eraseBase, confirm: z.literal(false) }),
+    z.strictObject({
+      ...target,
+      ...eraseBase,
+      confirm: z.literal(true).optional(),
+      name: z.string().min(1),
+      confirmation: z.string().optional(),
+    }),
+  ]);
+}
+const eraseEntrySchema = eraseSchema({ entry: z.uuidv7() });
+const eraseVersionSchema = eraseSchema({
   entry: z.uuidv7(),
   version: positive,
 });
-const eraseProposalSchema = z.strictObject({
-  ...eraseBase,
-  proposal: z.uuidv7(),
-});
+const eraseProposalSchema = eraseSchema({ proposal: z.uuidv7() });
 const approveSchema = z
   .strictObject({
     ...proposalTarget,
@@ -317,11 +327,13 @@ function sendsFile(data: { files?: unknown; store?: unknown }) {
   );
 }
 
+type WithoutReader<T> = T extends object ? Omit<T, "reader"> : never;
+
 async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   schema: Schema,
   input: z.input<Schema>,
   fallback: { detail: string; messageKey: WebMessageKey },
-  run: (data: Omit<z.output<Schema>, "reader">) => Promise<Output>,
+  run: (data: WithoutReader<z.output<Schema>>) => Promise<Output>,
 ): Promise<ActionResult<Output> & { requestKey?: string }> {
   const checked = schema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
@@ -356,7 +368,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
       );
     }
     try {
-      return await run(data as Omit<z.output<Schema>, "reader">);
+      return await run(data as WithoutReader<z.output<Schema>>);
     } catch (error) {
       if (error instanceof InvalidDuplicateError) localKey = error.messageKey;
       throw error;
@@ -1157,6 +1169,47 @@ export type EraseKnowledgeAnswer = {
   notice?: string;
 };
 
+export type EraseKnowledgePreview = {
+  outcome: "preview";
+  items: string[];
+  confirmation?: string;
+};
+
+async function answerErase(
+  confirm: boolean,
+  body: { name?: string; confirmation?: string },
+  send: (confirmation: {
+    confirm: boolean;
+    name?: string;
+    confirmation?: string;
+  }) => Promise<EraseKnowledgeAnswer>,
+): Promise<EraseKnowledgeAnswer | EraseKnowledgePreview> {
+  try {
+    return await send({
+      confirm,
+      ...(confirm && body.name !== undefined && { name: body.name }),
+      ...(confirm &&
+        body.confirmation !== undefined && {
+          confirmation: body.confirmation,
+        }),
+    });
+  } catch (error) {
+    if (
+      isPreviewChangedError(error) ||
+      (body.confirmation === undefined && isConfirmPreviewError(error))
+    ) {
+      return {
+        outcome: "preview",
+        items: parseConfirmPreview(error.preview, (value) =>
+          z.array(z.string()).parse(value),
+        ),
+        confirmation: previewConfirmation(error),
+      };
+    }
+    throw error;
+  }
+}
+
 export async function eraseEntryAction(
   input: z.input<typeof eraseEntrySchema>,
 ) {
@@ -1172,12 +1225,15 @@ export async function eraseEntryAction(
       namespace,
       space,
       entry,
-      name,
-    }): Promise<EraseKnowledgeAnswer> =>
-      call(
-        eraseKnowledge,
-        { namespace, space, entry, confirm: true, name },
-        { idempotencyKey },
+      confirm = true,
+      ...body
+    }) =>
+      answerErase(confirm, body, (fields) =>
+        call(
+          eraseKnowledge,
+          { namespace, space, entry, ...fields },
+          { idempotencyKey },
+        ),
       ),
   );
 }
@@ -1198,19 +1254,15 @@ export async function eraseVersionAction(
       space,
       entry,
       version,
-      name,
-    }): Promise<EraseKnowledgeAnswer> =>
-      call(
-        eraseKnowledgeVersion,
-        {
-          namespace,
-          space,
-          entry,
-          version: String(version),
-          confirm: true,
-          name,
-        },
-        { idempotencyKey },
+      confirm = true,
+      ...body
+    }) =>
+      answerErase(confirm, body, (fields) =>
+        call(
+          eraseKnowledgeVersion,
+          { namespace, space, entry, version: String(version), ...fields },
+          { idempotencyKey },
+        ),
       ),
   );
 }
@@ -1230,12 +1282,15 @@ export async function eraseProposalAction(
       namespace,
       space,
       proposal,
-      name,
-    }): Promise<EraseKnowledgeAnswer> =>
-      call(
-        eraseKnowledgeProposal,
-        { namespace, space, proposal, confirm: true, name },
-        { idempotencyKey },
+      confirm = true,
+      ...body
+    }) =>
+      answerErase(confirm, body, (fields) =>
+        call(
+          eraseKnowledgeProposal,
+          { namespace, space, proposal, ...fields },
+          { idempotencyKey },
+        ),
       ),
   );
 }
