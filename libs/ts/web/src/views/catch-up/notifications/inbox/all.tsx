@@ -950,14 +950,16 @@ export function ActivityDetail({
       </div>
       {item.receipt?.channelCode === "chat_relay" ||
       item.receipt?.channelCode === "cli_relay" ? (
-        <AgentQuote
-          variant="display"
-          text={item.title || item.text || ""}
-          attribution={
-            [item.actor, item.receipt.channel].filter(Boolean).join(" · ") ||
-            undefined
-          }
-        />
+        <div>
+          <AgentQuote
+            variant="display"
+            text={item.title || item.text || ""}
+            attribution={
+              [item.actor, item.receipt.channel].filter(Boolean).join(" · ") ||
+              undefined
+            }
+          />
+        </div>
       ) : null}
       {item.kind === "Result"
         ? (item.object || item.result || href) && (

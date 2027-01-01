@@ -123,7 +123,7 @@
 .display {
   display: grid;
   gap: var(--space-xs);
-  margin-block: 0;
+  margin: 0;
   color: var(--color-on-surface);
   overflow-wrap: anywhere;
 }

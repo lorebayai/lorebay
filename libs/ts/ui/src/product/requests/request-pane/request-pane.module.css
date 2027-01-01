@@ -317,7 +317,9 @@
   background: var(--color-surface);
 }
 
-.phoneDecision:has([data-request-end="outcome"]),
+.phoneDecision[data-request-phone-pane][data-presentation="dialog"]:has(
+    [data-request-end="outcome"]
+  ),
 .phonePaneBody .paneCard[data-request-end="outcome"],
 .paneCard[data-phone-end][data-request-end="outcome"] > .decisionFoot {
   background: var(--color-surface-raised);
@@ -544,5 +546,16 @@
 @media (height < 30rem) {
   .paneCard[data-phone-end] .paneBody {
     padding-block: var(--space-xs);
+  }
+}
+
+@media (height < 30rem) {
+  .paneCard[data-phone-end][data-request-end="closed"] > .paneBody {
+    padding-block-end: 0;
+  }
+
+  .paneCard[data-phone-end][data-request-end="closed"] > .decisionFoot {
+    padding-block-start: var(--space-2xs);
+    padding-block-end: max(var(--space-xs), env(safe-area-inset-bottom));
   }
 }

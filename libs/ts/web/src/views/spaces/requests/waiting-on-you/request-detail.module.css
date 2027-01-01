@@ -619,4 +619,8 @@
   .endPane[data-phone-end] .endSummary > .subdued {
     margin-block: 0;
   }
+
+  .endPane[data-phone-end] .endFooter {
+    gap: var(--space-xs);
+  }
 }

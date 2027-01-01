@@ -327,3 +327,10 @@ a.backLink,
   border: 0;
   border-radius: 0;
 }
+
+@media (height < 30rem) {
+  .page[data-phone]:has([data-request-end="closed"]) {
+    gap: var(--space-2xs);
+    padding-block-start: 0;
+  }
+}
