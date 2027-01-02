@@ -705,6 +705,7 @@ function KnowledgeRecordStory({
   handoff,
   entryId,
   entryNotice,
+  initialVersion,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -713,6 +714,7 @@ function KnowledgeRecordStory({
   phone?: boolean;
   entryId?: string;
   entryNotice?: React.ReactNode;
+  initialVersion?: number;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -896,12 +898,14 @@ function KnowledgeRecordStory({
   }
   const [selected, setSelected] = useState(
     () =>
+      initialVersion ??
       (state === "erase-version" ||
       state === "reversing-proposal" ||
       state === "history-earlier"
         ? savedVersions[1]
         : savedVersions[0]
-      )?.n ?? 1,
+      )?.n ??
+      1,
   );
   const [mode, setMode] = useState(
     handoff && (!writable || !spaceLead(access))

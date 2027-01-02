@@ -578,8 +578,9 @@ function EraseVersionGuardStory({
   return (
     <FrameWebBase.Provider value="/preview/team">
       <KnowledgeEntryStory
-        state="history-earlier"
+        state="history"
         entryId={removeEntry.id}
+        initialVersion={selected?.n}
         phone={false}
       />
       {open && (
@@ -629,6 +630,11 @@ export const EraseVersionRefusedAfterRefresh: Story = {
   name: "Erase version · refused after refresh",
   render: () => <EraseVersionGuardStory mode="refused" />,
   async play({ canvasElement, userEvent }) {
+    await expect(
+      within(canvasElement).getByText("Nov 18", {
+        selector: 'button[aria-current="true"] span',
+      }),
+    ).toBeVisible();
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
       name: "Erase for good?",
@@ -659,6 +665,11 @@ export const EraseVersionUnknownTwoVersions: Story = {
   name: "Erase version · unknown outcome with two versions",
   render: () => <EraseVersionGuardStory mode="unknown-two-versions" />,
   async play({ canvasElement, userEvent }) {
+    await expect(
+      within(canvasElement).getByText("Nov 18", {
+        selector: 'button[aria-current="true"] span',
+      }),
+    ).toBeVisible();
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
       name: "Erase for good?",
