@@ -81,20 +81,20 @@ at the [manual start page](index.md) or browse by part and group below.
       sealing, retention, erasure, account deletion and org deletion.
 - **[For developers](reference/index.md)**
   - **For scripts:**
-    - [Command line](reference/scripts/cli.md): generated from `lorebay` and
-      `lorebayd` command definitions.
-    - [Web API](reference/scripts/web-api.md): generated from OpenAPI route
-      definitions.
+    - [Command line](reference/scripts/cli.md): `lorebay` client commands and
+      flags, plus self-hosted `lorebayd` commands.
+    - [Web API](reference/scripts/web-api.md): public and self-hosted internal
+      HTTP endpoints, auth, and headers.
   - **For agent builders:**
-    - [What agents can do](reference/agent-builders/mcp.md): generated from the
-      MCP tool catalog.
+    - [What agents can do](reference/agent-builders/mcp.md): MCP tools,
+      required parameters, and constraints.
     - [Exact rules, codes and errors](reference/agent-builders/rules.md): roles,
-      task states, keys, references and short links.
+      task states, keys, references, short links, error codes, and exit codes.
     - [How search works](reference/agent-builders/search.md): file search
-      coverage and Knowledge keyword matching, ranking, snippets and cursors.
+      coverage and Knowledge keyword matching, ranking, snippets, and cursors.
   - **For server owners:**
-    - [All settings](reference/server-owners/configuration.md): every server,
-      renderer and web setting with defaults, ranges and loading order.
+    - [All settings](reference/server-owners/configuration.md): self-hosted
+      server, renderer, and web settings with defaults, ranges, and order.
 
 Run `bash ci/docs/gen-all.sh` after a change to a command, a tool or a route,
 or when the Nightly says so.
