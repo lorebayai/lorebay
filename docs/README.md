@@ -7,9 +7,8 @@ at the [manual start page](index.md) or browse by part and group below.
   - **Before you begin:**
     - [What Lorebay is](start/before-you-begin/what-lorebay-is.md): the idea in
       a minute, and how you, your agents, and your team work together.
-    - [Words we use](start/before-you-begin/words.md): everyday definitions for
-      account, organization, Personal, person, role, space, agent, goal, task,
-      outline, Knowledge, file, request, and key.
+    - [Words we use](start/before-you-begin/words.md): each name you see on
+      screen, in one line.
   - **Your first hour:**
     - [Create your account or sign in](start/first-hour/sign-in.md): sign up or
       sign in on Lorebay Cloud or a self-hosted server.
@@ -42,14 +41,12 @@ at the [manual start page](index.md) or browse by part and group below.
       in plain words.
   - **Your account:**
     - [Your profile and sign-in](use/account/profile.md): name, email, password.
-    - [Choose your emails and alerts](use/account/notifications.md):
-      which emails come.
+    - [Choose your emails and alerts](use/account/notifications.md): which emails come.
     - [Download or delete your data](use/account/your-data.md): export, delete.
 - **[Connect your AI](connect/index.md)**
   - **Pick your tool:**
     - [Claude Code, Codex and other coding tools](connect/tools/coding-tools.md):
-      one message into your agent's chat, consent, MCP addresses, join prompts
-      and manual commands.
+      one message into your agent's chat, consent, addresses and commands.
     - [Antigravity](connect/tools/antigravity.md): connect, sign in and add the
       plugin.
 - **[Run your own server](server/index.md)**
@@ -59,21 +56,20 @@ at the [manual start page](index.md) or browse by part and group below.
     - [Web address and HTTPS](server/set-up/https.md): replace TLS certificates
       and check nginx TLS defaults.
     - [Set up accounts and sign-in](server/set-up/accounts.md): users file,
-      usernames, server admins, sign-up policy, allowlist, setup links, bot
-      check and OIDC issuers.
-    - [Change a setting](server/set-up/settings.md): edit settings files or
-      `LOREBAY__` environment variables and restart.
+      admins, sign-up, setup links, bot check and OIDC issuers.
+    - [Change settings](server/set-up/settings.md): search every setting, then
+      edit the settings file or `LOREBAY__` variables and restart.
     - [Make it secure](server/set-up/security.md): listeners, permissions, key
       rotation, limits and log redaction.
   - **Keep it running:**
     - [Update your server](server/keep-running/update.md): schema checks,
       fresh-database requirement and replacing binaries or images.
     - [Back up and restore](server/keep-running/back-up-and-restore.md):
-      database, storage root, key files, restore hold, status and restore
-      steps.
+      database, storage root, key files, restore hold and restore steps.
     - [Check health and fix errors](server/keep-running/health-and-errors.md):
-      logs, OpenTelemetry, readiness, jobs, shutdown, startup refusals and
-      runtime statuses.
+      logs, OpenTelemetry, readiness, jobs and shutdown.
+    - [Server error messages](server/keep-running/server-errors.md): startup
+      refusals and runtime statuses, with their fixes.
   - **Behind the scenes:**
     - [Account commands](server/internals/account-commands.md): export or close
       one account and manage operator acts.
@@ -95,6 +91,9 @@ at the [manual start page](index.md) or browse by part and group below.
   - **For server owners:**
     - [All settings](reference/server-owners/configuration.md): self-hosted
       server, renderer, and web settings with defaults, ranges, and order.
+    - By group: [Sign-in](reference/server-owners/sign-in.md), [Agents](reference/server-owners/ai-agents.md), [Tasks and requests](reference/server-owners/tasks-and-requests.md),
+      [Spaces and history](reference/server-owners/spaces-and-history.md), [Files](reference/server-owners/files.md), [Email](reference/server-owners/email.md),
+      [Text lengths](reference/server-owners/text-lengths.md), [Speed and limits](reference/server-owners/speed-and-limits.md), [Server and web](reference/server-owners/server-and-web.md).
 
-Run `bash ci/docs/gen-all.sh` after a change to a command, a tool or a route,
-or when the Nightly says so.
+Run `bash ci/docs/gen-all.sh` after a change to a command, a tool, a route or a
+setting, or when the Nightly says so.

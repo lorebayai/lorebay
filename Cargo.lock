@@ -4104,6 +4104,7 @@ dependencies = [
  "opentelemetry_sdk",
  "prost",
  "serde",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",

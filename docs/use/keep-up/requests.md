@@ -3,7 +3,8 @@
 **Applies to:** Lorebay Cloud and self-hosted.
 
 Answer an agent's question or approval request in your **Inbox**, or ask your
-agent to relay your answer. For task result reviews, see
+agent to relay your answer. Task result reviews and proposed Knowledge changes
+are requests too; for results, see
 [Follow and check tasks](../work/tasks.md).
 
 ## What you need

@@ -25,6 +25,7 @@ uuid = { workspace = true }
 [dev-dependencies]
 opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "metrics"] }
 prost = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 wiremock = { workspace = true }
 

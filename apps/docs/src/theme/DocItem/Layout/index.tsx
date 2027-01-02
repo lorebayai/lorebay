@@ -10,11 +10,12 @@ import DocItemContent from "@theme/DocItem/Content";
 import ContentVisibility from "@theme/ContentVisibility";
 import ManualHome from "../../../components/ManualHome";
 import ManualPartIndex from "../../../components/ManualPartIndex";
+import SettingsSearch from "../../../components/SettingsSearch";
 import { PART_INDEX_DOC_IDS } from "../../../manual-data";
 import styles from "./styles.module.css";
 
 export default function DocItemLayout(props: Props): ReactNode {
-  const { metadata } = useDoc();
+  const { metadata, toc } = useDoc();
   const docId = metadata.id;
 
   if (docId === "index") {
@@ -38,12 +39,28 @@ export default function DocItemLayout(props: Props): ReactNode {
     );
   }
 
-  if (docId.startsWith("reference/")) {
+  if (docId === "server/set-up/settings") {
+    return (
+      <article>
+        <SettingsSearch />
+      </article>
+    );
+  }
+
+  // Without headings the table of contents column is empty and pushes the page aside.
+  const tablePage =
+    docId.startsWith("reference/server-owners/") && toc.length === 0;
+  if (docId.startsWith("reference/") && !tablePage) {
     return <OriginalDocItemLayout {...props} />;
   }
 
   return (
-    <div className={styles.readingPage} data-reading-page="">
+    <div
+      className={styles.readingPage}
+      data-reading-page=""
+      data-table-page={tablePage ? "" : undefined}
+      data-doc={docId}
+    >
       <ContentVisibility metadata={metadata} />
       <DocVersionBanner />
       <article>

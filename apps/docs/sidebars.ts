@@ -181,7 +181,7 @@ const sidebars: SidebarsConfig = {
         {
           type: "doc",
           id: "server/set-up/settings",
-          label: "Change a setting",
+          label: "Change settings",
         },
         {
           type: "doc",
@@ -209,6 +209,11 @@ const sidebars: SidebarsConfig = {
           type: "doc",
           id: "server/keep-running/health-and-errors",
           label: "Check health and fix errors",
+        },
+        {
+          type: "doc",
+          id: "server/keep-running/server-errors",
+          label: "Server error messages",
         },
       ],
     },

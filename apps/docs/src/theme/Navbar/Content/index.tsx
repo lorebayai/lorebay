@@ -23,7 +23,7 @@ import SearchBar from "@theme/SearchBar";
 import NavbarMobileSidebarToggle from "@theme/Navbar/MobileSidebar/Toggle";
 import NavbarLogo from "@theme/Navbar/Logo";
 import { Icon } from "@lorebay/ui/icon";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import SearchShortcut, {
   OPEN_MOBILE_SEARCH_EVENT,
   triggerManualSearch,
@@ -78,6 +78,10 @@ export default function NavbarContent(): ReactNode {
   const searchLabel = translate({
     id: "theme.SearchBar.label",
     message: "Search the manual",
+  });
+  const closeSearchLabel = translate({
+    id: "manual.search.close",
+    message: "Close search",
   });
   const compactPlaceholder = translate({
     id: "manual.search.compactPlaceholder",
@@ -195,10 +199,12 @@ export default function NavbarContent(): ReactNode {
             type="button"
             className={`clean-btn manual-nav-icon manual-mobile-search-btn ${styles.mobileSearchBtn ?? ""}`}
             onClick={handleMobileSearchPress}
-            aria-label={searchLabel}
+            aria-label={
+              !isHome && mobileSearchOpen ? closeSearchLabel : searchLabel
+            }
             aria-expanded={!isHome ? mobileSearchOpen : undefined}
           >
-            <Icon icon={Search} size="md" />
+            <Icon icon={!isHome && mobileSearchOpen ? X : Search} size="md" />
           </button>
 
           {!mobileSidebar.disabled && <NavbarMobileSidebarToggle />}
@@ -206,9 +212,24 @@ export default function NavbarContent(): ReactNode {
       </div>
 
       {!isHome && mobileSearchOpen && (
-        <div ref={mobileSearchRef} className={styles.mobileSearchPanel}>
-          <Icon icon={Search} size="sm" className={styles.mobileSearchGlyph} />
-          <SearchBar />
+        <div
+          ref={mobileSearchRef}
+          className={styles.mobileSearchPanel}
+          // A click, not a pointerdown: closing early would send the tap to the page below.
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setMobileSearchOpen(false);
+            }
+          }}
+        >
+          <div className={styles.mobileSearchField}>
+            <Icon
+              icon={Search}
+              size="sm"
+              className={styles.mobileSearchGlyph}
+            />
+            <SearchBar />
+          </div>
         </div>
       )}
     </>

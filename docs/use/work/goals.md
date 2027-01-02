@@ -3,7 +3,7 @@
 **Applies to:** Lorebay Cloud and self-hosted.
 
 Say what done means in a space so teammates and agents share the same finish
-line.
+line. A goal keeps its checks, findings, and linked tasks together.
 
 ## What you need
 

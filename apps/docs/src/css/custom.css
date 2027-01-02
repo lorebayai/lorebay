@@ -376,6 +376,15 @@ body {
   }
 }
 
+/* Two columns only while each link can keep its words whole. */
+.pagination-nav {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+.pagination-nav__link--next {
+  grid-column: -2 / -1;
+}
+
 .pagination-nav__link {
   background: var(--color-surface-raised);
   border-color: var(--color-outline-subtle);
@@ -405,6 +414,205 @@ body {
 .applies-to strong {
   color: var(--color-on-surface);
   font-weight: 600;
+}
+
+[data-doc="start/before-you-begin/words"] .markdown h1 {
+  margin-bottom: var(--space-lg);
+  font: var(--type-manual-page-title-phone);
+  font-variation-settings: var(--type-manual-page-title-phone-variation);
+  letter-spacing: var(--type-manual-page-title-phone-tracking);
+}
+
+@media (min-width: 40rem) {
+  [data-doc="start/before-you-begin/words"] .markdown h1 {
+    font: var(--type-manual-page-title);
+    font-variation-settings: var(--type-manual-page-title-variation);
+    letter-spacing: var(--type-manual-page-title-tracking);
+  }
+}
+
+[data-doc="start/before-you-begin/words"] .applies-to {
+  display: none;
+}
+
+[data-doc="start/before-you-begin/words"] .markdown table,
+[data-doc="start/before-you-begin/words"] .markdown tbody,
+[data-doc="start/before-you-begin/words"] .markdown tr,
+[data-doc="start/before-you-begin/words"] .markdown td {
+  display: block;
+  width: 100%;
+}
+
+[data-doc="start/before-you-begin/words"] .markdown thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[data-doc="start/before-you-begin/words"] .markdown tbody tr {
+  padding-block: var(--space-md);
+  border: 0;
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+  background: transparent;
+}
+
+[data-doc="start/before-you-begin/words"] .markdown tbody tr:last-child {
+  border-bottom: 0;
+}
+
+[data-doc="start/before-you-begin/words"] .markdown td {
+  padding: 0;
+  border: 0;
+  color: var(--color-on-surface-muted);
+}
+
+[data-doc="start/before-you-begin/words"] .markdown td:first-child {
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+[data-doc="start/before-you-begin/words"] .markdown td a {
+  display: inline-block;
+  margin-block: calc(-1 * var(--space-xs));
+  padding-block: var(--space-xs);
+  color: inherit;
+  text-decoration-color: var(--color-outline-strong);
+}
+
+@media (min-width: 40rem) {
+  [data-doc="start/before-you-begin/words"] .markdown table {
+    display: table;
+    width: 100%;
+  }
+
+  [data-doc="start/before-you-begin/words"] .markdown tbody {
+    display: table-row-group;
+  }
+
+  [data-doc="start/before-you-begin/words"] .markdown tr {
+    display: table-row;
+  }
+
+  [data-doc="start/before-you-begin/words"] .markdown td {
+    display: table-cell;
+    width: auto;
+    padding-block: var(--space-md);
+    vertical-align: baseline;
+  }
+
+  [data-doc="start/before-you-begin/words"] .markdown tbody tr {
+    padding-block: 0;
+  }
+
+  [data-doc="start/before-you-begin/words"] .markdown td:first-child {
+    width: 14rem;
+    padding-inline-end: var(--space-md);
+  }
+}
+
+@media (max-width: 996px) {
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    :is(table, tbody, tr, td) {
+    display: block;
+    width: 100%;
+  }
+
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    tbody
+    tr {
+    padding-block: var(--space-sm);
+    border: 0;
+    border-bottom: var(--space-border) solid var(--color-outline-subtle);
+    background: none;
+  }
+
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    td {
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    td
+    + td {
+    margin-top: var(--space-2xs);
+  }
+
+  :is(
+      [data-doc="server/keep-running/server-errors"],
+      [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    )
+    .markdown
+    td
+    + td::before {
+    content: attr(data-label) ": ";
+    color: var(--color-on-surface-muted);
+  }
+}
+
+@media (min-width: 997px) {
+  /* Fixed columns: the Fix text would otherwise be squeezed into a narrow strip. */
+  [data-doc="server/keep-running/server-errors"] .markdown table {
+    display: table;
+    table-layout: fixed;
+    width: 100%;
+  }
+
+  [data-doc="server/keep-running/server-errors"]
+    .markdown
+    th:nth-child(-n + 2) {
+    width: 33%;
+  }
+
+  [data-doc="server/keep-running/server-errors"] .markdown code {
+    overflow-wrap: break-word;
+  }
+
+  [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    .markdown
+    table {
+    display: table;
+    width: 100%;
+  }
+
+  [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
+    .markdown
+    code {
+    overflow-wrap: break-word;
+  }
 }
 
 .docs-version-link {

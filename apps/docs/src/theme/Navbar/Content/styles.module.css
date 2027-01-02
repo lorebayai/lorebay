@@ -72,21 +72,26 @@
 }
 
 .mobileSearchPanel {
-  position: absolute;
-  top: 100%;
+  position: fixed;
+  top: var(--ifm-navbar-height);
   inset-inline: 0;
-  width: 100%;
-  padding: var(--space-sm) var(--space-gutter-phone);
-  background: var(--color-surface-raised);
+  height: calc(100dvh - var(--ifm-navbar-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-sm) var(--space-gutter-phone)
+    calc(var(--space-lg) + env(safe-area-inset-bottom));
+  background: var(--color-surface);
   border-top: var(--space-border) solid var(--color-outline-subtle);
-  border-bottom: var(--space-border) solid var(--color-outline-subtle);
-  box-shadow: var(--shadow-sheet);
   z-index: 20;
+}
+
+.mobileSearchField {
+  position: relative;
 }
 
 .mobileSearchGlyph {
   position: absolute;
-  inset-inline-start: calc(var(--space-gutter-phone) + var(--space-sm));
+  inset-inline-start: var(--space-sm);
   top: 50%;
   transform: translateY(-50%);
   color: var(--color-on-surface-muted);

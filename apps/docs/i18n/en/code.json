@@ -63,6 +63,9 @@
     "message": "Search",
     "description": "Placeholder text for the compact search input in the navbar and mobile search panel"
   },
+  "manual.search.close": {
+    "message": "Close search"
+  },
   "manual.drawer.partsAriaLabel": {
     "message": "Manual parts",
     "description": "ARIA label for the top-level parts navigation inside the mobile drawer"
@@ -70,5 +73,77 @@
   "manual.drawer.partsHeading": {
     "message": "Manual",
     "description": "Heading for the top-level parts list inside the mobile drawer"
+  },
+  "manual.settings.title": {
+    "message": "Change settings",
+    "description": "Heading of the settings search page"
+  },
+  "manual.settings.find": {
+    "message": "Find one of {count} settings",
+    "description": "Label and placeholder of the settings search field"
+  },
+  "manual.settings.clear": {
+    "message": "Clear",
+    "description": "Button that empties the settings search field"
+  },
+  "manual.settings.changedMost": {
+    "message": "Changed most",
+    "description": "Heading above the settings changed most often"
+  },
+  "manual.settings.all": {
+    "message": "All settings",
+    "description": "Heading above the list of setting groups"
+  },
+  "manual.settings.found": {
+    "message": "{count} found",
+    "description": "Heading above the settings that match the search"
+  },
+  "manual.settings.showAll": {
+    "message": "Show all {count} matches",
+    "description": "Button that lists the rest of the matching settings"
+  },
+  "manual.settings.nothing": {
+    "message": "No setting matched “{query}”. Try a group:",
+    "description": "Shown when the search matches no setting, above the setting groups"
+  },
+  "manual.settings.canSet": {
+    "message": "You can set {range}",
+    "description": "Range of a setting, such as 1 hour to 400 days"
+  },
+  "manual.settings.allowed": {
+    "message": "Allowed: {range}",
+    "description": "Values a setting accepts, when they are not a range"
+  },
+  "manual.settings.exampleOf": {
+    "message": "Example, {value}:",
+    "description": "Line above an example of a setting set to a value"
+  },
+  "manual.settings.example": {
+    "message": "Example:",
+    "description": "Line above an example of a setting"
+  },
+  "manual.settings.fileOnly": {
+    "message": "Set this in the JSON config file.",
+    "description": "Note on a setting that has no environment variable"
+  },
+  "manual.settings.webProcess": {
+    "message": "Set this for the web process.",
+    "description": "Note on a setting of the web process"
+  },
+  "manual.settings.renderer": {
+    "message": "Set this for the preview renderer.",
+    "description": "Note on a setting of the preview renderer"
+  },
+  "manual.settings.copy": {
+    "message": "Copy",
+    "description": "Button that copies an example line"
+  },
+  "manual.settings.copied": {
+    "message": "Copied",
+    "description": "Shown after an example line is copied"
+  },
+  "manual.settings.copyFailed": {
+    "message": "Could not copy",
+    "description": "Shown when the browser refuses to copy"
   }
 }

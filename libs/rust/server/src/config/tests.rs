@@ -31,21 +31,29 @@ const SERVER_BASELINE: &str = r#"{
 }"#;
 
 #[derive(Clone, Debug)]
-struct PageRow {
+struct DataRow {
     default: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingsData {
+    settings: Vec<SettingsRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingsRow {
+    key: String,
+    section: String,
+    group: String,
+    label: String,
+    meaning: String,
+    default: String,
 }
 
 #[derive(Clone, Debug, Default)]
 struct PageTables {
-    server: BTreeMap<String, PageRow>,
-    renderer: BTreeMap<String, PageRow>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Section {
-    Renderer,
-    Server,
-    Web,
+    server: BTreeMap<String, DataRow>,
+    renderer: BTreeMap<String, DataRow>,
 }
 
 #[derive(Debug)]
@@ -281,12 +289,11 @@ impl<'de> SeqAccess<'de> for SingleElementSeq<'_> {
 }
 
 #[test]
-fn configuration_page_lists_every_setting_with_code_defaults() {
-    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../docs/reference/server-owners/configuration.md");
-    let markdown =
-        fs::read_to_string(&page).expect("read docs/reference/server-owners/configuration.md");
-    let tables = parse_page_tables(&markdown);
+fn settings_data_lists_every_setting_with_code_defaults() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/reference/server-owners/settings.json");
+    let json = fs::read_to_string(&data).expect("read docs/reference/server-owners/settings.json");
+    let tables = parse_settings_data(&json);
 
     let server_keys = collect_keys::<ServerConfig>(true);
     let renderer_keys = collect_keys::<SidecarConfig>(false);
@@ -298,52 +305,30 @@ fn configuration_page_lists_every_setting_with_code_defaults() {
     verify_renderer(temp.path(), &tables.renderer, &renderer_keys);
 }
 
-fn parse_page_tables(markdown: &str) -> PageTables {
+fn parse_settings_data(json: &str) -> PageTables {
+    let data: SettingsData = serde_json::from_str(json).expect("parse settings.json");
     let mut tables = PageTables::default();
-    let mut section = Section::Server;
-    for (line_no, raw) in markdown.lines().enumerate() {
-        let line = raw.trim();
-        if let Some(heading) = line.strip_prefix("## ") {
-            section = match heading.trim() {
-                "Preview renderer" => Section::Renderer,
-                "Web" => Section::Web,
-                _ => Section::Server,
-            };
-            continue;
-        }
-        if section == Section::Web || !line.starts_with('|') {
-            continue;
-        }
-        let Some((key, row)) = parse_table_row(line, line_no + 1) else {
-            continue;
-        };
-        let target = match section {
-            Section::Renderer => &mut tables.renderer,
-            Section::Server => &mut tables.server,
-            Section::Web => continue,
-        };
+    for row in data.settings {
         assert!(
-            target.insert(key.clone(), row).is_none(),
-            "duplicate key {key} on line {}",
-            line_no + 1
+            !row.label.is_empty() && !row.group.is_empty() && !row.meaning.is_empty(),
+            "{} needs a label, a group and a meaning",
+            row.key
+        );
+        let target = match row.section.as_str() {
+            "preview-renderer" => &mut tables.renderer,
+            "web" => continue,
+            _ => &mut tables.server,
+        };
+        let default = single_backticked(&row.default);
+        assert!(
+            target
+                .insert(row.key.clone(), DataRow { default })
+                .is_none(),
+            "duplicate key {}",
+            row.key
         );
     }
     tables
-}
-
-fn parse_table_row(line: &str, line_no: usize) -> Option<(String, PageRow)> {
-    let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-    if cells.len() < 2 {
-        return None;
-    }
-    let first = cells[0];
-    if first == "Key" || first.chars().all(|c| matches!(c, '-' | ':' | ' ')) {
-        return None;
-    }
-    let key = single_backticked(first)
-        .unwrap_or_else(|| panic!("line {line_no}: key cell must be one backticked key: {first}"));
-    let default = single_backticked(cells[1]);
-    Some((key, PageRow { default }))
 }
 
 fn single_backticked(cell: &str) -> Option<String> {
@@ -420,24 +405,24 @@ fn format_key(segments: &[String]) -> String {
     out
 }
 
-fn assert_keys_match(label: &str, page: &BTreeMap<String, PageRow>, code: &BTreeMap<String, bool>) {
+fn assert_keys_match(label: &str, data: &BTreeMap<String, DataRow>, code: &BTreeMap<String, bool>) {
     let missing: Vec<&str> = code
         .keys()
-        .filter(|key| !page.contains_key(*key))
+        .filter(|key| !data.contains_key(*key))
         .map(String::as_str)
         .collect();
-    let extra: Vec<&str> = page
+    let extra: Vec<&str> = data
         .keys()
         .filter(|key| !code.contains_key(*key))
         .map(String::as_str)
         .collect();
     assert!(
         missing.is_empty() && extra.is_empty(),
-        "{label} keys mismatch:\n  missing from page: {missing:?}\n  extra on page: {extra:?}"
+        "{label} keys mismatch:\n  missing from settings data: {missing:?}\n  extra in settings data: {extra:?}"
     );
 }
 
-fn verify_server(dir: &Path, rows: &BTreeMap<String, PageRow>, code_keys: &BTreeMap<String, bool>) {
+fn verify_server(dir: &Path, rows: &BTreeMap<String, DataRow>, code_keys: &BTreeMap<String, bool>) {
     let baseline: Value = serde_json::from_str(SERVER_BASELINE).expect("valid server baseline");
     let (numbers_value, setup_value) = build_split_values(&baseline, rows, code_keys);
 
@@ -479,7 +464,7 @@ fn verify_server(dir: &Path, rows: &BTreeMap<String, PageRow>, code_keys: &BTree
 
 fn verify_renderer(
     dir: &Path,
-    rows: &BTreeMap<String, PageRow>,
+    rows: &BTreeMap<String, DataRow>,
     code_keys: &BTreeMap<String, bool>,
 ) {
     let baseline = Value::Object(Map::new());
@@ -513,7 +498,7 @@ fn verify_renderer(
 
 fn build_split_values(
     baseline: &Value,
-    rows: &BTreeMap<String, PageRow>,
+    rows: &BTreeMap<String, DataRow>,
     code_keys: &BTreeMap<String, bool>,
 ) -> (Value, Value) {
     let mut numbers = baseline.clone();

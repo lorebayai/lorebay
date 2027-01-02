@@ -59,6 +59,7 @@ Start at the [manual index](docs/README.md), or jump by reader goal:
 [All settings](docs/reference/server-owners/configuration.md) ·
 [Accounts](docs/server/set-up/accounts.md) ·
 [Health and errors](docs/server/keep-running/health-and-errors.md) ·
+[Server errors](docs/server/keep-running/server-errors.md) ·
 [Back up and restore](docs/server/keep-running/back-up-and-restore.md) ·
 [Update](docs/server/keep-running/update.md) ·
 [Security](docs/server/set-up/security.md) ·

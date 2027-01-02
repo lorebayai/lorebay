@@ -13,9 +13,8 @@ server.
   nginx TLS defaults.
 - [Set up accounts and sign-in](set-up/accounts.md): manage database accounts,
   users files, usernames, sign-up policy, and OIDC issuers.
-- [Change a setting](set-up/settings.md): edit settings files or `LOREBAY__`
-  environment variables, and see
-  [All settings](../reference/server-owners/configuration.md) in For developers.
+- [Change settings](set-up/settings.md): search every setting, then edit the
+  settings file or `LOREBAY__` environment variables.
 - [Make it secure](set-up/security.md): configure private listeners, file
   permissions, key rotation, and log redaction.
 
@@ -27,8 +26,9 @@ server.
   database, storage root, master key file, and secret configuration, and restore
   from a backup.
 - [Check health and fix errors](keep-running/health-and-errors.md): monitor
-  `/healthz`, `/readyz`, structured logs, OpenTelemetry export, startup
-  refusals, and runtime statuses.
+  `/healthz`, `/readyz`, structured logs, and OpenTelemetry export.
+- [Server error messages](keep-running/server-errors.md): what a refused start
+  or an error status means, and how to fix it.
 
 ## Behind the scenes
 

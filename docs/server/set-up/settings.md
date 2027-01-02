@@ -1,4 +1,4 @@
-# Change a setting
+# Change settings
 
 **Applies to:** Self-hosted only.
 

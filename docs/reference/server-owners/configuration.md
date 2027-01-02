@@ -3,8 +3,8 @@
 **Applies to:** Self-hosted only.
 
 Every server, preview renderer, and web setting for self-hosted server owners,
-with defaults, allowed ranges, and loading order. For step-by-step
-instructions, see [Change a setting](../../server/set-up/settings.md).
+with defaults, allowed ranges, and loading order. To change a server setting,
+edit `lorebayd.json` or set its `LOREBAY__` variable, then restart `lorebayd`.
 
 Lorebay's server (`lorebayd`) loads defaults first, then `--config` JSON,
 `--dotenv`, and `LOREBAY__` environment variables in that order. Names are
@@ -26,6 +26,9 @@ turn all email off, and invalid
 `notifications.unsubscribe_keys` log an error and disable category
 unsubscribes).
 Startup logs the numbers explicitly set.
+
+[Change settings](../../server/set-up/settings.md) searches the settings below by
+key or word and lists them by group.
 
 ```json
 {

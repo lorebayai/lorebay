@@ -1,0 +1,245 @@
+.page {
+  width: 100%;
+  max-width: calc(50rem + 2 * var(--space-xl));
+  margin-inline: auto;
+  padding-block: var(--space-lg) var(--space-3xl);
+  padding-inline: var(--space-gutter-phone);
+  color: var(--color-on-surface);
+}
+
+.title {
+  margin: 0 0 var(--space-lg);
+  font: var(--type-manual-page-title-phone);
+  letter-spacing: var(--type-manual-page-title-phone-tracking);
+  font-variation-settings: var(--type-manual-page-title-phone-variation);
+  overflow-wrap: break-word;
+}
+
+.heading {
+  margin: var(--space-2xl) 0 var(--space-xs);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
+.field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.glyph {
+  position: absolute;
+  z-index: 1;
+  inset-inline-start: var(--space-md);
+  color: var(--color-on-surface-muted);
+  pointer-events: none;
+}
+
+.field .input {
+  min-height: max(3.5rem, calc(1lh + var(--space-md)));
+  padding-inline: var(--space-2xl) var(--space-3xl);
+  border-radius: var(--radius-xl);
+  font: var(--type-body-lg);
+  text-overflow: ellipsis;
+}
+
+/* The hint stays whole at large text sizes; typed text keeps its size. */
+.field .input::placeholder {
+  font-size: min(1em, 5.6vw);
+}
+
+.input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.clear {
+  position: absolute;
+  inset-inline-end: var(--space-xs);
+}
+
+.page .rowHeader {
+  margin: 0;
+}
+
+.page .trigger {
+  width: calc(100% + 2 * var(--space-xs));
+  margin-inline: calc(-1 * var(--space-xs));
+  padding-block: var(--space-md);
+}
+
+.page .trigger > span {
+  flex: 1;
+}
+
+.page .trigger svg {
+  display: none;
+}
+
+/* Wraps, so at large text the default moves under the name instead of breaking a word. */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-md);
+}
+
+.name {
+  display: contents;
+}
+
+.label {
+  flex: 1 1 10rem;
+  min-width: 0;
+  font: var(--type-headline-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The drawing puts lines only between rows. */
+.page [data-slot="accordion-item"]:last-child,
+.groups li:last-child {
+  border-bottom: 0;
+}
+
+.found .label {
+  font: var(--type-body-lg);
+}
+
+.key {
+  order: 1;
+  flex-basis: 100%;
+  font: var(--type-mono-md);
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.default {
+  min-width: 0;
+  margin-inline-start: auto;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.page .panel {
+  max-width: none;
+  padding-inline: 0;
+}
+
+.showAll {
+  margin-top: var(--space-md);
+}
+
+.nothing {
+  margin: var(--space-xl) 0 var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.groups {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: var(--space-xl);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.groups li {
+  margin: 0;
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.group {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-height: var(--space-target-touch);
+  padding-block: var(--space-md);
+  font: var(--type-lead);
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.group:hover {
+  text-decoration: none;
+}
+
+/* The site removes the tap highlight, so a press needs its own state. */
+.group:active {
+  color: var(--color-primary);
+}
+
+.page .trigger:active:not([data-disabled]) {
+  background: var(--color-surface-hover);
+}
+
+@media (hover: hover) {
+  .group:hover {
+    color: var(--color-primary);
+  }
+}
+
+/* Typing opens the first result; a fade would replay on every key. */
+.found .panel {
+  transition: none;
+}
+
+.group:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+.count {
+  font: var(--type-mono-md);
+  color: var(--color-on-surface-muted);
+}
+
+@media (min-width: 40rem) {
+  .page {
+    padding-block: var(--space-2xl) var(--space-3xl);
+    padding-inline: var(--space-xl);
+  }
+
+  .title {
+    font: var(--type-manual-page-title);
+    letter-spacing: var(--type-manual-page-title-tracking);
+    font-variation-settings: var(--type-manual-page-title-variation);
+  }
+
+  .glyph {
+    inset-inline-start: var(--space-lg);
+  }
+
+  .field .input {
+    padding-inline-start: calc(var(--space-xl) + var(--space-lg));
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  }
+
+  .label,
+  .key {
+    grid-column: 1;
+  }
+
+  .default {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    font: var(--type-page-title);
+    letter-spacing: var(--type-page-title-tracking);
+    font-variation-settings: var(--type-page-title-variation);
+  }
+
+  .groups {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .groups li:nth-last-child(-n + 3) {
+    border-bottom: 0;
+  }
+}

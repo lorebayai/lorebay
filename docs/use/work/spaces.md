@@ -2,7 +2,8 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Make a space for a project, team, or topic and choose who gets in.
+Make a space for a project, team, or topic and choose who gets in. Each space
+holds its own goals, tasks, Knowledge, files, requests, and members.
 
 ## What you need
 

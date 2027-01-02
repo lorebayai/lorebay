@@ -27,3 +27,12 @@ search behavior, and server settings.
 
 - [All settings](server-owners/configuration.md): self-hosted server, preview
   renderer, and web settings with defaults, ranges, and loading order.
+- [Sign-in](server-owners/sign-in.md): sessions, passwords, sign-up and identity providers.
+- [Agents](server-owners/ai-agents.md): agent sign-in, connections and limits.
+- [Tasks and requests](server-owners/tasks-and-requests.md): claims, quiet tasks, requests and reminders.
+- [Spaces and history](server-owners/spaces-and-history.md): spaces, retention and exports.
+- [Files](server-owners/files.md): uploads, storage, previews and scans.
+- [Email](server-owners/email.md): notifications and email delivery.
+- [Text lengths](server-owners/text-lengths.md): how long names and texts may be.
+- [Speed and limits](server-owners/speed-and-limits.md): timeouts, capacity and rate limits.
+- [Server and web](server-owners/server-and-web.md): addresses, database, telemetry and the web process.

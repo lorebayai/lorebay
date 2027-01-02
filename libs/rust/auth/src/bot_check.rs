@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn raw_bot_check_config_fields_match_configuration_manual() {
-        // Any new field needs its docs/reference/server-owners/configuration.md row and a matching entry in server config tests.
+        // Any new field needs its docs/reference/server-owners/settings.json row and a matching entry in server config tests.
         let RawBotCheckConfig {
             provider: _,
             site_key: _,

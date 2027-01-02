@@ -51,9 +51,10 @@ space, and name the space when you ask. If it is not listed, follow
 
 ### I run my own server and see an error
 
-Startup refusals, runtime HTTP statuses, and health checks live in
-[Check health and fix
-errors](../../server/keep-running/health-and-errors.md#startup-refusals).
+Startup refusals and runtime HTTP statuses are listed in
+[Server error messages](../../server/keep-running/server-errors.md), and health
+checks in
+[Check health and fix errors](../../server/keep-running/health-and-errors.md).
 For account setup, key rotation, and server settings, see
 [Set up accounts and sign-in](../../server/set-up/accounts.md),
 [Make it secure](../../server/set-up/security.md#rotate-keys), and
