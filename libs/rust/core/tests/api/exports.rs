@@ -664,7 +664,6 @@ async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Calle
         reason: "The release was canceled".into(),
         confirm: true,
         revision: Some(pursued.goal.revision),
-        effects: None,
     };
     state
         .run_write(async |write| drop_goal(write, owner, SPACE, &old.key, drop).await)

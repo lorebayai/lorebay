@@ -128,17 +128,6 @@ pub async fn drop_goal(
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
     let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
-    if let Some(expected) = input.effects.as_ref() {
-        let pursuer = pursuer_name(write, caller, row.id).await?;
-        let (preview, actual) = drop_preview_lines(write, row, pursuer.as_ref(), &open).await?;
-        if &actual != expected {
-            return Err(GoalError::DropPreview {
-                goal: goal_key(row),
-                preview,
-                effects: actual,
-            });
-        }
-    }
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, row, (ending, open)).await?;
     let actor = (caller, &authorized);

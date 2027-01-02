@@ -409,7 +409,6 @@ const dropGoalActionSchema = z.strictObject({
   goal: strictId,
   reason: z.string().trim().min(1),
   revision: rev.optional(),
-  effects: dropPreviewEffects.optional(),
   idempotencyKey: id,
 });
 const reopenGoalActionSchema = z.strictObject({
@@ -484,35 +483,14 @@ export async function previewDropGoalAction(
 export async function dropGoalAction(
   input: DropGoalActionInput,
 ): Promise<
-  ActionResult<
-    GoalWriteAnswer | { kind: "preview_changed"; effects: DropPreviewEffects }
-  > & { fieldErrors?: WebApiFieldError[] }
+  ActionResult<GoalWriteAnswer> & { fieldErrors?: WebApiFieldError[] }
 > {
   const parsed = dropGoalActionSchema.safeParse(input);
   if (!parsed.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...body } = parsed.data;
-  return runGoalAction(async () => {
-    try {
-      return await call(
-        dropGoal,
-        { ...body, confirm: true },
-        { idempotencyKey },
-      );
-    } catch (error) {
-      if (
-        error instanceof WebApiError &&
-        error.kind === "problem" &&
-        error.status === 422 &&
-        error.code === "validation.failed"
-      ) {
-        const effects = dropPreviewEffects.safeParse(error.members?.effects);
-        if (effects.success) {
-          return { kind: "preview_changed" as const, effects: effects.data };
-        }
-      }
-      throw error;
-    }
-  });
+  return runGoalAction(() =>
+    call(dropGoal, { ...body, confirm: true }, { idempotencyKey }),
+  );
 }
 
 export async function reopenGoalAction(

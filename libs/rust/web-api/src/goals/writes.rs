@@ -6,8 +6,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, DropEffects,
-    Goal, GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
+    ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
+    GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
     GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges,
     GoalGateEdit, GoalNotYetAnswer, GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal,
     PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
@@ -134,10 +134,6 @@ pub(crate) struct DropRequest {
     /// The goal revision the caller read; a goal changed since is refused.
     #[builder(default = None)]
     revision: Option<i64>,
-    /// The previewed drop effects; if current effects differ, confirmation returns a fresh preview.
-    #[serde(default)]
-    #[builder(default = None)]
-    effects: Option<DropEffects>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -458,7 +454,6 @@ pub(crate) async fn drop<S: WebApiState>(
             reason: request.reason,
             confirm: request.confirm,
             revision: request.revision,
-            effects: request.effects,
         }),
     )
     .await

@@ -649,7 +649,6 @@ export const dropGoal = {
     reason: z.string().optional(),
     confirm: z.boolean(),
     revision: z.number().int().positive().optional(),
-    effects: dropPreviewEffects.optional(),
   }),
   answer: goalWriteAnswer,
   surface: "web_api",

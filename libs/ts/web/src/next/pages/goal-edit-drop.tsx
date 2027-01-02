@@ -791,8 +791,7 @@ export function GoalDropDialog({
       return;
     }
     const submittedRevision = reviewedRevision;
-    const submittedEffects = effects;
-    const fingerprint = `${String(submittedRevision)}:${JSON.stringify(submittedEffects)}:${trimmed}`;
+    const fingerprint = `${String(submittedRevision)}:${trimmed}`;
     const key =
       keyRef.current?.fingerprint === fingerprint
         ? keyRef.current.key
@@ -809,20 +808,11 @@ export function GoalDropDialog({
           goal: goal.id,
           reason: trimmed,
           revision: submittedRevision,
-          effects: submittedEffects,
           idempotencyKey: key,
         }),
       );
       if (answer.ok) {
         keyRef.current = undefined;
-        if ("kind" in answer.value) {
-          setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
-          setPreviewState({
-            key: previewRequest,
-            effects: answer.value.effects,
-          });
-          return;
-        }
         onClose();
         onRefresh();
         return;

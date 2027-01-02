@@ -122,7 +122,6 @@ async fn drop_g(
                     reason: reason.into(),
                     confirm,
                     revision: None,
-                    effects: None,
                 },
             )
             .await
@@ -897,64 +896,6 @@ async fn drop_goal_preview_allows_empty_reason_and_counts_open_requests() {
                 .any(|line| line.english() == "Withdraws 1 open request")
                 && effects.withdrawn_requests == 1
                 && effects.released_agent.is_none()
-        ));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn drop_goal_refuses_stale_effects_and_returns_updated_preview() {
-    databases(async |f| {
-        f.space().await;
-        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        let parent = start(&f.state, &f.agent, SPACE, "Parent", Some("G-1")).await;
-        try_plan(
-            &f.state,
-            (&f.agent, SPACE),
-            parent.task_id.expose(),
-            "Plan 1",
-            None,
-        )
-        .await
-        .unwrap();
-        let first_err = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("", false))
-            .await
-            .unwrap_err();
-        let GoalError::DropPreview { effects: stale, .. } = first_err else {
-            panic!("expected drop preview");
-        };
-        assert_eq!(stale.canceled_tasks, 1);
-        try_plan(
-            &f.state,
-            (&f.agent, SPACE),
-            parent.task_id.expose(),
-            "Plan 2",
-            None,
-        )
-        .await
-        .unwrap();
-        let refused = f
-            .state
-            .run_write(async |w| {
-                drop_goal(
-                    w,
-                    &f.person,
-                    SPACE,
-                    "G-1",
-                    GoalDrop {
-                        reason: "Partner pulled out".into(),
-                        confirm: true,
-                        revision: Some(goal.revision),
-                        effects: Some(stale),
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            refused,
-            GoalError::DropPreview { ref effects, .. } if effects.canceled_tasks == 2
         ));
     })
     .await;

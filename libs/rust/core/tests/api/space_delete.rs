@@ -818,7 +818,6 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         reason: "Superseded before deletion".into(),
         confirm: true,
         revision: None,
-        effects: None,
     };
     f.state
         .run_write(async |write| drop_goal(write, &f.person, SPACE, "G-1", drop).await)
