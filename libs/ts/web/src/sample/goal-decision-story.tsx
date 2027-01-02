@@ -338,7 +338,7 @@ export function GoalDecisionStory({
               <>
                 <span>
                   Someone changed this goal while you were editing. Your typed
-                  changes are still here.
+                  changes are still here. Load latest replaces what you typed.
                 </span>
                 <Button type="button" size="touch" onClick={close}>
                   Load latest

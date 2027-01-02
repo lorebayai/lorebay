@@ -734,20 +734,23 @@ export function GoalSetupView({
           wording: check.wording.trim(),
           proof: check.proof.trim(),
           kind: check.kind,
-          targetName:
-            check.kind === "target"
-              ? check.targetName?.trim() || check.wording.trim()
-              : undefined,
-          unit: check.kind === "target" ? check.unit.trim() : undefined,
-          direction: check.kind === "target" ? check.direction : undefined,
-          baseline: check.kind === "target" ? check.baseline.trim() : undefined,
-          target: check.kind === "target" ? check.target.trim() : undefined,
-          decider: check.kind === "judgment" ? check.decider : undefined,
-          deciderLabel:
-            check.kind === "judgment"
-              ? (memberOptions.find((option) => option.value === check.decider)
-                  ?.label ?? check.deciderLabel)
-              : undefined,
+          ...(check.kind === "target"
+            ? {
+                targetName: check.targetName?.trim() || check.wording.trim(),
+                unit: check.unit.trim(),
+                direction: check.direction,
+                baseline: check.baseline.trim(),
+                target: check.target.trim(),
+              }
+            : {}),
+          ...(check.kind === "judgment"
+            ? {
+                decider: check.decider,
+                deciderLabel:
+                  memberOptions.find((option) => option.value === check.decider)
+                    ?.label ?? check.deciderLabel,
+              }
+            : {}),
         })),
       },
     );

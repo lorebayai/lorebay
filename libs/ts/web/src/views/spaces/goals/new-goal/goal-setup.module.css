@@ -1,14 +1,14 @@
-.dialog[data-layout="divided"][data-presentation] {
+.dialog.dialog[data-layout="divided"][data-presentation] {
   --dialog-width: var(--confirm-dialog-width);
   --button-touch-height: var(--space-control-lg);
 }
 
-.dialog > .header[data-slot] {
+.dialog.dialog > .header[data-slot] {
   grid-template-columns: minmax(0, 1fr);
   border-block-end: 0;
 }
 
-.dialog[data-layout="divided"] > .header[data-slot] {
+.dialog.dialog[data-layout="divided"] > .header[data-slot] {
   padding-block-end: 0;
 }
 

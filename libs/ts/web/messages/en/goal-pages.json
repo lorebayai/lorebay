@@ -89,7 +89,7 @@
     "changeReviewTitle": "Change “{goal}”?",
     "saveChanges": "Save changes",
     "backToEdit": "Back",
-    "versionChangedKeepTyped": "Someone changed this goal while you were editing. Your typed changes are still here.",
+    "versionChangedKeepTyped": "Someone changed this goal while you were editing. Your typed changes are still here. Load latest replaces what you typed.",
     "loadLatest": "Load latest",
     "fieldNone": "None",
     "fieldTitle": "Short name",
