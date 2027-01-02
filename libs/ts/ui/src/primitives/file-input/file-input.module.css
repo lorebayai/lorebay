@@ -408,6 +408,17 @@
     max(var(--space-md), env(safe-area-inset-left));
 }
 
+.logoSheet [data-slot="drawer-handle"] {
+  justify-self: center;
+  margin-block-end: var(--space-2xs);
+}
+
+.logoSheet [data-slot="drawer-title"] {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
 .sheetHead {
   display: grid;
   grid-template-columns: var(--file-upload-glyph-size) minmax(0, 1fr);
@@ -426,6 +437,10 @@
   margin: 0;
   font: var(--type-body-md);
   color: var(--color-on-surface-muted);
+}
+
+.sheetReason.rowError {
+  color: var(--color-danger);
 }
 
 .sheetActions {
