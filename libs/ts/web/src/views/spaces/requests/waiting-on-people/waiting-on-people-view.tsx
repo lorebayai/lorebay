@@ -337,7 +337,10 @@ export function PeoplePanel({
       name: t("web.requestPages.waitingOnPeople.yours"),
       items: yours,
     });
-  if (selected !== undefined && !sections.some(({ key }) => key === selected))
+  if (
+    selected !== undefined &&
+    (groupBy !== "Person" || !sections.some(({ key }) => key === selected))
+  )
     setSelected(undefined);
   useBackStep(
     phone && groupBy === "Person" && selected !== undefined,
@@ -425,7 +428,7 @@ export function PeoplePanel({
             when={request.age}
             minutes={request.minutes}
             showAge={showAge}
-            words={request.question}
+            words={request.fullTitle ?? request.question}
             detail={t.rich("web.requestPages.waitingOnPeople.detail", {
               grouping: byPerson ? "person" : "other",
               who: reader ? "you" : "other",
@@ -519,6 +522,7 @@ export function PeoplePanel({
         }
         onReset={() => {
           reset();
+          setSelected(undefined);
           setLocalFilters({});
           view?.onGroup("Person");
           view?.onFilters({});
@@ -621,6 +625,7 @@ export function PeoplePanel({
   return phone && canGoBack ? (
     <PhonePane
       showTitle
+      keepTabs
       title={openGroup?.name ?? title}
       back={
         openGroup
@@ -644,6 +649,7 @@ export function PeoplePanel({
     <SidePanel
       open
       variant="record"
+      floating
       className={css.peoplePanel}
       label={title}
       recordHeader={{

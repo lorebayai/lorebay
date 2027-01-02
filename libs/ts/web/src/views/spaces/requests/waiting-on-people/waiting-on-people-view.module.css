@@ -30,8 +30,9 @@
   border: 0;
 }
 
-/* The panel header starts closer to the edge than its body; line the title up with the faces. */
+/* The header is padded less than the body, so the title needs its own indent. */
 .panelTitle {
+  display: block;
   margin-inline-start: var(--space-xs);
   font: var(--type-body-lg);
   font-weight: 600;

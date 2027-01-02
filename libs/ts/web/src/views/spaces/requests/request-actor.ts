@@ -1,4 +1,5 @@
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { Request } from "./request";
 
 function agentTint(name: string): 1 | 2 | 3 {
@@ -49,6 +50,8 @@ export function askerActor(
     ...agent,
     name,
     type: "agent",
+    // `name` can open with the sponsor; the tile letter is the agent's.
+    initial: agent?.initial ?? personInitials(request.asker, 1),
     tint: agent?.tint ?? agentTint(request.asker),
     harness: agent?.harness ?? request.askerHarness,
   };

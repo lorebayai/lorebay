@@ -907,6 +907,7 @@ export function OverviewClient(props: OverviewClientProps) {
                         name: request.askerLabel ?? request.asker,
                         type: "agent",
                         tint: spaceActor(request.asker).tint,
+                        initial: spaceActor(request.asker).letter,
                       },
                     ]);
                   return entries;
