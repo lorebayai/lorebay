@@ -234,20 +234,27 @@ export function ResultReviewSheet({
 
   const hiddenCount = hiddenTextFilesCount(view);
   const unavailableHidden = hasUnavailableHiddenRuns(view);
-  const metaSentence =
-    hiddenCount > 0
-      ? t("web.tasks.taskReview.hiddenTextSentence", { count: hiddenCount })
-      : unavailableHidden
-        ? t("web.tasks.taskPage.hiddenTextScanUnavailable")
-        : !view.canAccept && view.acceptanceAuthority
-          ? view.acceptanceAuthority
-          : scene.noReviewerReason
-            ? withTrailingPeriod(scene.noReviewerReason)
-            : undefined;
+  const metaSentences: string[] = [];
+  if (hiddenCount > 0) {
+    metaSentences.push(
+      t("web.tasks.taskReview.hiddenTextSentence", { count: hiddenCount }),
+    );
+  }
+  if (unavailableHidden) {
+    metaSentences.push(t("web.tasks.taskPage.hiddenTextScanUnavailable"));
+  }
+  if (metaSentences.length === 0) {
+    if (!view.canAccept && view.acceptanceAuthority) {
+      metaSentences.push(view.acceptanceAuthority);
+    } else if (scene.noReviewerReason) {
+      metaSentences.push(withTrailingPeriod(scene.noReviewerReason));
+    }
+  }
   const showAskForReview =
     !accepted && view.canRequestReview && view.reviewers.length > 0;
   const showMetaLine =
-    !accepted && (Boolean(metaSentence) || showAskForReview || canShowDecline);
+    !accepted &&
+    (metaSentences.length > 0 || showAskForReview || canShowDecline);
 
   const conflict =
     view.verdictConflict?.kind === "already_decided" ||
@@ -408,7 +415,9 @@ export function ResultReviewSheet({
       {showMetaLine && (
         <div className={css.metaLine}>
           <div className={css.metaStart}>
-            {metaSentence && <p>{metaSentence}</p>}
+            {metaSentences.map((sentence) => (
+              <p key={sentence}>{sentence}</p>
+            ))}
             {showAskForReview && (
               <AskForReview
                 phone={view.phone}
