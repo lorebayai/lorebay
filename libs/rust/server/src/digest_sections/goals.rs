@@ -200,7 +200,11 @@ fn goal_status(
         Some(update) if update.at >= ask.window.start => {
             let headline = Value::Quote(email_quote(&update.headline, limit).unwrap_or_default());
             let author = Value::Text(update.author.clone());
-            let key = goal.health.as_deref().unwrap_or(update.health.as_str());
+            let key = if finished {
+                goal.state.as_str()
+            } else {
+                goal.health.as_deref().unwrap_or(update.health.as_str())
+            };
             let lead = Some(state_lead(key));
             let danger = !finished && key == "off_track";
             let note = message!(

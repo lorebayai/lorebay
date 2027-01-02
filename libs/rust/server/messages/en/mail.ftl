@@ -75,6 +75,8 @@ server-digest-goals-no-update = { $results ->
    *[other] No goal update yet; { $results } results.
     }
 server-digest-goals-health = { $health ->
+    [achieved] Achieved
+    [dropped] Dropped
     [on_track] On track
     [at_risk] At risk
     [off_track] Off track
