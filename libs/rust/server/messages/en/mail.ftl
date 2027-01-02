@@ -6,6 +6,12 @@ server-confirm-link-reason = Lorebay always sends confirm links. You're receivin
 server-digest-row-title = { $title }
 server-digest-question-quoted = "{ $words }"
 server-digest-question-words = { $words }
+server-digest-question-join = Let { $asker } join { $space }?
+server-digest-question-confirm = Confirm { $title }
+server-digest-question-approve = Approve { $title }
+server-digest-question-propose = Review proposed change to { $title }
+server-digest-question-deliver = Review result v{ $version } on { $title }
+server-digest-question-ownership = Take ownership of { $title }?
 server-digest-asker = { $asker }
 server-digest-a-task = a task
 server-digest-row-keyed-title = { $key } { $title }
@@ -54,9 +60,8 @@ server-digest-goals-outside = { $space }: { $done ->
     [one] 1 task done
    *[other] { $done } tasks done
     }, { $failed } failed
-server-digest-goals-update = { $headline } — { $author }, { $health }.
-server-digest-goals-update-derived = { $headline } — { $author }. The rules say this goal is { $health }.
-server-digest-goals-derived = The rules say this goal is { $health }.
+server-digest-goals-update = "{ $headline }" — { $author }, { $health }.
+server-digest-goals-update-derived = "{ $headline }" — { $author }. The rules say this goal is { $health }.
 server-digest-goals-no-update-since-derived = No goal update since { $date }. The rules say this goal is { $health }.
 server-digest-goals-no-update-derived = No goal update yet. The rules say this goal is { $health }.
 server-digest-goals-no-update-since = { $results ->
@@ -69,22 +74,6 @@ server-digest-goals-no-update = { $results ->
     [one] No goal update yet; 1 result.
    *[other] No goal update yet; { $results } results.
     }
-server-digest-goals-counts = { $counts }.
-server-digest-goals-count = { $kind ->
-    [results] { $count ->
-        [one] 1 result
-       *[other] { $count } results
-        }
-    [answers] { $count ->
-        [one] 1 answer
-       *[other] { $count } answers
-        }
-   *[knowledge] { $count ->
-        [one] 1 Knowledge change
-       *[other] { $count } Knowledge changes
-        }
-    }
-server-digest-goals-spend = Reported spend is { $amount }.
 server-digest-goals-health = { $health ->
     [on_track] On track
     [at_risk] At risk

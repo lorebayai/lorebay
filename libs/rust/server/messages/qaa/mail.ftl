@@ -5,8 +5,15 @@ server-confirm-link-reason = [qaa] Lorebay always sends confirm links. You're re
 
 server-digest-question-quoted = [qaa] "{ $words }"
 server-digest-question-words = [qaa] { $words }
+server-digest-question-join = [qaa] Let { $asker } join { $space }?
+server-digest-question-confirm = [qaa] Confirm { $title }
+server-digest-question-approve = [qaa] Approve { $title }
+server-digest-question-propose = [qaa] Review proposed change to { $title }
+server-digest-question-deliver = [qaa] Review result v{ $version } on { $title }
+server-digest-question-ownership = [qaa] Take ownership of { $title }?
 server-digest-asker = [qaa] { $asker }
-server-digest-goals-update-derived = [qaa] { $headline } — { $author }. The rules say this goal is { $health }.
+server-digest-goals-update = [qaa] "{ $headline }" — { $author }, { $health }.
+server-digest-goals-update-derived = [qaa] "{ $headline }" — { $author }. The rules say this goal is { $health }.
 server-digest-goals-no-update-since-derived = [qaa] No goal update since { $date }. The rules say this goal is { $health }.
 server-digest-goals-no-update-derived = [qaa] No goal update yet. The rules say this goal is { $health }.
 

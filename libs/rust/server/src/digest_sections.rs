@@ -163,7 +163,7 @@ fn row(
             .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
     let (line, preheader) = row_words(&item, asker.clone(), quote_limit);
-    let question = request_question(&item, &title, quote_limit);
+    let question = request_question(&item, &asker, &title, quote_limit);
     let asker_line = message!(messages, "server-digest-asker", asker = asker);
     let person = person.to_string();
     let waiting_since = waiting_since(&item, &person).0;
@@ -199,12 +199,18 @@ fn waiting_since(item: &PersonRequestListItem, person: &str) -> ApiTime {
 }
 
 /// Short question line for the daily email; quotes only author-written request words.
-fn request_question(item: &PersonRequestListItem, title: &Value, quote_limit: usize) -> Message {
+fn request_question(
+    item: &PersonRequestListItem,
+    asker: &Value,
+    title: &Value,
+    quote_limit: usize,
+) -> Message {
     if item.agent_join.is_some() {
         return message!(
             messages,
-            "server-digest-question-words",
-            words = title.clone()
+            "server-digest-question-join",
+            asker = asker.clone(),
+            space = title.clone()
         );
     }
     let (quoted, raw) = match &item.words {
@@ -223,11 +229,32 @@ fn request_question(item: &PersonRequestListItem, title: &Value, quote_limit: us
             message!(messages, "server-digest-question-quoted", words = words)
         }
         (false, Some(words)) => message!(messages, "server-digest-question-words", words = words),
-        (_, None) => message!(
+        (_, None) => fallback_question(item.words.as_ref(), title),
+    }
+}
+
+fn fallback_question(kind: Option<&RequestWords>, title: &Value) -> Message {
+    let title = title.clone();
+    match kind {
+        Some(RequestWords::Achievement(_)) => {
+            message!(messages, "server-digest-question-confirm", title = title)
+        }
+        Some(RequestWords::Approval(_)) => {
+            message!(messages, "server-digest-question-approve", title = title)
+        }
+        Some(RequestWords::Proposal(_)) => {
+            message!(messages, "server-digest-question-propose", title = title)
+        }
+        Some(RequestWords::Result(result)) => message!(
             messages,
-            "server-digest-question-words",
-            words = title.clone()
+            "server-digest-question-deliver",
+            version = Value::Count(result.version),
+            title = title
         ),
+        Some(RequestWords::Ownership { .. }) => {
+            message!(messages, "server-digest-question-ownership", title = title)
+        }
+        _ => message!(messages, "server-digest-question-words", words = title),
     }
 }
 

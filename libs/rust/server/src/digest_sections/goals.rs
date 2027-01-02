@@ -2,7 +2,7 @@ use lorebay_core::{
     ACTIVITY_SURFACE, GoalDigestRow, GoalDigestSpace, read_goal_changes_in, space_address,
 };
 use lorebay_messages::{Message, TimeStyle, Value, message};
-use lorebay_notifications::{DigestGoal, DigestSpace};
+use lorebay_notifications::{DigestGoal, DigestSpace, DigestUpdates};
 use lorebay_types::Surface;
 
 use super::*;
@@ -58,14 +58,15 @@ impl ServerDigestSections {
                 activity.clone(),
             )
         });
-        let outside = (space.done > 0 || space.failed > 0).then(|| {
+        let (done, failed) = outside_counts(&space, &ask.updates);
+        let outside = (done > 0 || failed > 0).then(|| {
             linked(
                 message!(
                     messages,
                     "server-digest-goals-outside",
                     space = Value::Text(space.name.clone()),
-                    done = Value::Count(space.done),
-                    failed = Value::Count(space.failed)
+                    done = Value::Count(done),
+                    failed = Value::Count(failed)
                 ),
                 activity,
             )
@@ -81,8 +82,8 @@ impl ServerDigestSections {
             goals,
             goals_url,
             more_count: space.more,
-            done: space.done,
-            failed: space.failed,
+            done,
+            failed,
             more,
             outside,
         })
@@ -101,15 +102,14 @@ impl ServerDigestSections {
             key = Value::Text(goal.key.clone()),
             title = Value::Text(goal.title.clone())
         );
-        let url = goal
-            .short_link
-            .as_deref()
-            .and_then(|link| Url::parse(link).ok())
-            .or_else(|| {
-                goal_pages
-                    .then(|| Url::parse(&format!("{space_url}/goals/{}", goal.key)).ok())
-                    .flatten()
-            });
+        let url = goal_pages
+            .then(|| {
+                goal.short_link
+                    .as_deref()
+                    .and_then(|link| Url::parse(link).ok())
+                    .or_else(|| Url::parse(&format!("{space_url}/goals/{}", goal.key)).ok())
+            })
+            .flatten();
         let (checks_passed, checks_total) = if goal.checks_total > 0 {
             (Some(goal.checks_passed), Some(goal.checks_total))
         } else {
@@ -126,6 +126,24 @@ impl ServerDigestSections {
             note: Some(note),
         }
     }
+}
+
+fn outside_counts(space: &GoalDigestSpace, updates: &DigestUpdates) -> (i64, i64) {
+    let done = space
+        .done_tasks
+        .iter()
+        .filter(|(id, _)| {
+            !updates.counted_results.contains(id) && !updates.waiting_results.contains(id)
+        })
+        .map(|(_, count)| *count)
+        .sum();
+    let failed = space
+        .failed_tasks
+        .iter()
+        .filter(|(id, _)| !updates.counted_failed.contains(id))
+        .map(|(_, count)| *count)
+        .sum();
+    (done, failed)
 }
 
 fn linked(subject: Message, url: Option<Url>) -> RenderedText {

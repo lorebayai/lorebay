@@ -154,11 +154,12 @@ since last Monday".
 
 ## The weekly digest
 
-One email per organization starting with goals off-track first. When no goal
-is off track, the large line says `All goals on track` (when every goal is
-on track) or `No goals off track` (when any goal is at risk, blocked, missing
-an update, or proposed), and the button reads `See your goals`. With zero
-goals, the weekly email falls back to the daily waiting or clear hero.
+One email per organization starting with changed goals off-track first. When no
+changed goal is off track, the large line says `All changed goals on track`
+(when every changed goal is on track) or `No changed goals off track` (when any
+changed goal is at risk, blocked, missing an update, or proposed), and the
+button reads `See your goals`. With zero changed goals, the weekly email falls
+back to the daily waiting or clear hero.
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
@@ -167,7 +168,7 @@ goals, the weekly email falls back to the daily waiting or clear hero.
 │                                                                                    │
 │ [Lorebay]                                                                          │
 │ Acme                                                                               │
-│ Your goals · Dec 4–Dec 11                                                          │
+│ Changed goals · Dec 4–Dec 11                                                       │
 │                                                                                    │
 │ 1 goal off track                                                                   │
 │ [ See what's wrong ]                                                               │
