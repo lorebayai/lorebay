@@ -428,6 +428,42 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    /// Non-capture completed stored files of `tasks` matching one of `file_ids` or `names`.
+    pub async fn deliverable_candidates(
+        &self,
+        tenant: Uuid,
+        tasks: &[Uuid],
+        file_ids: &[Uuid],
+        names: &[String],
+    ) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() || (file_ids.is_empty() && names.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut matcher = Condition::any();
+        if !file_ids.is_empty() {
+            matcher = matcher.add(Column::Id.is_in(super::unique_uuids(file_ids)));
+        }
+        if !names.is_empty() {
+            matcher = matcher.add(Column::FileName.is_in(names.iter().cloned()));
+        }
+        let mut rows = Vec::new();
+        for chunk in super::unique_uuids(tasks).chunks(super::RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::TaskId.is_in(chunk.iter().copied()))
+                    .filter(Column::Capture.eq(false))
+                    .filter(Column::LinkAddress.is_null())
+                    .filter(Column::CompletedAt.is_not_null())
+                    .filter(Column::FileName.is_not_null())
+                    .filter(matcher.clone())
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub async fn by_check_and_name(
         &self,
         (tenant, check): (Uuid, Uuid),

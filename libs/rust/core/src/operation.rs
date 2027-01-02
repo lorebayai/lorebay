@@ -2068,7 +2068,10 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Session(*sign_in, session.clone());
     }
     // The planner plans the blocked task without holding it, so its next response must carry the notice.
-    if matches!(item.kind, "upstream_canceled" | "link_reported") {
+    if matches!(
+        item.kind,
+        "upstream_canceled" | "blocker_removed" | "link_reported"
+    ) {
         return ArrivalRoute::Agent;
     }
     let Some(task) = task else {
@@ -4209,6 +4212,7 @@ pub enum WriteOperation {
     RemoveMute,
     RemovePerson,
     RemovePin,
+    RemoveTaskBlocker,
     ReopenGoal,
     ReportFile,
     RestoreFile,

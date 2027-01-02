@@ -215,6 +215,7 @@ fn task() -> TableCreateStatement {
         .col(text_null(SpaceTask::StateReason))
         .col(text_null(SpaceTask::StateReasonCode))
         .col(json_binary_null(SpaceTask::StateReasonValues))
+        .col(json_binary_null(SpaceTask::BlockersRemoved))
         .col(uuid_null(SpaceTask::StateChangedBy))
         .col(uuid_null(SpaceTask::StateChangedAgentId))
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))

@@ -12,7 +12,7 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
@@ -20,18 +20,19 @@ use lorebay_core::{
     CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
     CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, FileAdder, HistoryPageInput,
     JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
-    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
-    PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
-    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput,
-    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, StepUpWait, TargetKind,
-    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
-    TaskEnding, TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters,
-    TaskFinishInput, TaskFlag, TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery,
-    TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink,
-    TaskLink, TaskListPrompt, TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering,
-    TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft,
-    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
-    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
+    NewCheckpoint, NewTask, NewerFile, NotePassage, NotePassageInput, OpenNote, OpenNoteInput,
+    OpenNoteKind, PageArgument, PageOptions, ParentTask, PersonRef, RemoveTaskBlockerInput,
+    RemovedBlocker, RequestRelay, ResultConfidence, ResultDeliverable, ResultDeliverableTombstone,
+    ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef,
+    SpaceAccessError, SpaceIdentity, StepUpWait, TargetKind, TaskAccessError, TaskCancelCode,
+    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
+    TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
+    TaskFlag, TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups,
+    TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink,
+    TaskListPrompt, TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering, TaskOutlineInput,
+    TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
+    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
+    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
     TaskWaitingPerson, TaskWrite, TenantError, TombstoneDeliverableRole, VerifiedActorKind,
     VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
     VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
@@ -39,8 +40,9 @@ use lorebay_core::{
     get_space_join_prompt_for_tool, goals_to_file_under, list_namespace_tasks, list_task_groups,
     plan_task, read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, resolve_result_passages, resolve_verified_item_id,
-    return_task as core_return_task, review_task, take_over_task, verify_task,
+    record_task_opening_if_needed, remove_task_blocker, resolve_result_passages,
+    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
+    verify_task,
 };
 use lorebay_core::{
     ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
@@ -149,6 +151,14 @@ pub(crate) struct TaskLinkResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_sponsor: Option<PersonRef>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemovedBlockerResponse {
+    task: TaskLinkResponse,
+    by: TaskWaitingPersonResponse,
+    at: ApiTime,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -577,6 +587,14 @@ pub(crate) struct TaskPath {
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct RemoveTaskBlockerPath {
+    pub(crate) space: String,
+    pub(crate) task: Secret<String>,
+    pub(crate) blocker: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct NamespaceTaskPath {
     task: Secret<String>,
 }
@@ -779,6 +797,26 @@ pub(crate) enum ApiTombstoneDeliverableRole {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct NewerFileResponse {
+    file_id: String,
+    key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
+    name: String,
+    made_at: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    added_by: Option<FileAdder>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DeliverableTombstoneResponse {
     key: String,
     #[schema(required = true)]
@@ -788,6 +826,8 @@ pub(crate) struct DeliverableTombstoneResponse {
     tombstone: String,
     tombstone_code: String,
     tombstone_values: serde_json::Map<String, serde_json::Value>,
+    #[schema(required = true)]
+    newer: Option<Box<NewerFileResponse>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -1344,6 +1384,8 @@ pub(crate) struct TaskResponse {
     brief: Option<String>,
     blocked_by: Vec<TaskLinkResponse>,
     blocks: Vec<TaskLinkResponse>,
+    #[builder(default = Vec::new())]
+    blockers_removed: Vec<RemovedBlockerResponse>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     subtasks: Vec<TaskLinkResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1830,7 +1872,8 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
             .evidence_file_key(item.evidence_file_key)
             .evidence_tombstone(
                 item.evidence_tombstone
-                    .map(DeliverableTombstoneResponse::from),
+                    .map(DeliverableTombstoneResponse::try_from)
+                    .transpose()?,
             )
             .checkpoint(item.checkpoint)
             .state(item.state)
@@ -2071,9 +2114,28 @@ impl From<TombstoneDeliverableRole> for ApiTombstoneDeliverableRole {
     }
 }
 
-impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
-    fn from(tombstone: ResultDeliverableTombstone) -> Self {
-        Self::builder()
+impl TryFrom<NewerFile> for NewerFileResponse {
+    type Error = ApiProblem;
+
+    fn try_from(newer: NewerFile) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .file_id(newer.file_id)
+            .key(newer.key)
+            .short_link(newer.short_link)
+            .name(newer.name)
+            .made_at(api_time(newer.made_at)?)
+            .agent_id(newer.agent_id)
+            .agent_name(newer.agent_name)
+            .added_by(newer.added_by)
+            .build())
+    }
+}
+
+impl TryFrom<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
+    type Error = ApiProblem;
+
+    fn try_from(tombstone: ResultDeliverableTombstone) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
             .key(tombstone.key)
             .short_link(tombstone.short_link)
             .tombstone(tombstone.tombstone)
@@ -2081,7 +2143,13 @@ impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
             .tombstone_values(tombstone.tombstone_values)
             .name(tombstone.name)
             .role(tombstone.role)
-            .build()
+            .newer(
+                tombstone
+                    .newer
+                    .map(|newer| NewerFileResponse::try_from(*newer).map(Box::new))
+                    .transpose()?,
+            )
+            .build())
     }
 }
 
@@ -2091,7 +2159,7 @@ impl TryFrom<ResultDeliverable> for DeliverableResponse {
     fn try_from(deliverable: ResultDeliverable) -> Result<Self, Self::Error> {
         match deliverable {
             ResultDeliverable::File(file) => Ok(Self::File(Box::new((*file).try_into()?))),
-            ResultDeliverable::Tombstone(tombstone) => Ok(Self::Tombstone(tombstone.into())),
+            ResultDeliverable::Tombstone(tombstone) => Ok(Self::Tombstone(tombstone.try_into()?)),
         }
     }
 }
@@ -2556,6 +2624,19 @@ impl From<SpaceIdentity> for TaskSpaceResponse {
 pub(crate) struct TaskWaitingPersonResponse {
     id: String,
     name: String,
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    former: bool,
+}
+
+impl From<TaskWaitingPerson> for TaskWaitingPersonResponse {
+    fn from(person: TaskWaitingPerson) -> Self {
+        Self {
+            id: person.id,
+            name: person.name,
+            former: person.former,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -2581,10 +2662,7 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
             blocking: request.blocking,
             asked_at: request.asked_at,
             short_link: request.short_link,
-            waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
-                id: person.id,
-                name: person.name,
-            }),
+            waits_on: request.waits_on.map(Into::into),
         }
     }
 }
@@ -2598,22 +2676,36 @@ fn waiting_responses(
         .collect()
 }
 
+fn link_response(link: TaskLink) -> TaskLinkResponse {
+    let (agent_vendor, agent_sponsor) = mark_fields(link.agent_mark);
+    TaskLinkResponse {
+        task_id: link.task_id,
+        key: link.key,
+        short_link: link.short_link,
+        title: link.title,
+        state: link.state.into(),
+        quiet: link.quiet.then_some(true),
+        agent_name: link.agent_name,
+        agent_vendor,
+        agent_sponsor,
+    }
+}
+
 fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
-    links
+    links.into_iter().map(link_response).collect()
+}
+
+fn removed_blocker_responses(
+    removed: Vec<RemovedBlocker>,
+) -> Result<Vec<RemovedBlockerResponse>, ApiProblem> {
+    removed
         .into_iter()
-        .map(|link| {
-            let (agent_vendor, agent_sponsor) = mark_fields(link.agent_mark);
-            TaskLinkResponse {
-                task_id: link.task_id,
-                key: link.key,
-                short_link: link.short_link,
-                title: link.title,
-                state: link.state.into(),
-                quiet: link.quiet.then_some(true),
-                agent_name: link.agent_name,
-                agent_vendor,
-                agent_sponsor,
-            }
+        .map(|item| {
+            Ok(RemovedBlockerResponse {
+                task: link_response(item.task),
+                by: item.by.into(),
+                at: api_time(item.at)?,
+            })
         })
         .collect()
 }
@@ -2700,6 +2792,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .brief(task.brief.clone())
             .blocked_by(link_responses(task.blocked_by))
             .blocks(link_responses(task.blocks))
+            .blockers_removed(removed_blocker_responses(task.blockers_removed)?)
             .subtasks(link_responses(task.subtasks))
             .more_subtasks(task.more_subtasks)
             .knowledge(knowledge_responses(task.knowledge))
@@ -3955,6 +4048,126 @@ pub(crate) async fn cancel<S: WebApiState>(
     Ok(Json(task.try_into()?))
 }
 
+async fn resolve_pinned_blocker<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    blocker: &str,
+    ids: &mut Vec<Uuid>,
+) -> Result<Option<String>, ApiProblem> {
+    match read_task(state.library(), caller, space, blocker, None).await {
+        Ok(read) => {
+            let id = read.task.task_id.expose().to_owned();
+            ids.push(task_record(&id)?);
+            Ok(Some(id))
+        }
+        Err(TaskError::Access(TaskAccessError::NotFound) | TaskError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
+    operation_id = "remove_task_blocker",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("task" = String, Path, description = "The task's key or ID"),
+        ("blocker" = String, Path, description = "The canceled blocker task's key or ID"),
+    ),
+    responses(
+        (status = 200, body = TaskWriteResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.state_invalid; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn remove_blocker<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RemoveTaskBlockerPath>,
+    key: Option<IdempotencyKey>,
+) -> Result<Json<TaskWriteResponse>, ApiProblem> {
+    let task_path = TaskPath {
+        space: path.space,
+        task: path.task,
+    };
+    let (space, task_id, mut ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let pinned_blocker = if key.is_some() {
+        resolve_pinned_blocker(&state, &caller, &space, &path.blocker, &mut ids).await?
+    } else {
+        None
+    };
+    let call = (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
+        ids,
+    );
+    let fingerprint = pinned_blocker.as_deref().unwrap_or(&path.blocker);
+    let keyed = keyed_write(&caller, key, call, Some(&fingerprint))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RemoveTaskBlocker,
+        target: CallTarget::Object(TargetKind::Task, &task_id),
+    };
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let input = RemoveTaskBlockerInput::builder()
+        .blocker(pinned_blocker.unwrap_or(path.blocker))
+        .build();
+    let written = write_once(state.library(), call, async |write| {
+        let task = remove_task_blocker(write, &caller, target, input).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![task_record(task.read.task.task_id.expose())?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?;
+    let task = match written {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => {
+            repeated_task_write(state.library(), &caller, &outcome).await?
+        }
+    };
+    Ok(Json(task.try_into()?))
+}
+
+async fn repeated_task_write(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    outcome: &RecordedOutcome,
+) -> Result<TaskWrite, ApiProblem> {
+    Ok(TaskWrite {
+        reviewer_note: None,
+        read: read_task_by_id(
+            library,
+            caller,
+            &encode_task_id(outcome.result_ids[0]),
+            None,
+        )
+        .await?,
+        removed: Vec::new(),
+        say: None,
+        address: None,
+        review_request: None,
+    })
+}
+
 // The include and the opening a task read asks for.
 fn read_arguments<S: WebApiState>(
     state: &S,
@@ -4036,6 +4249,10 @@ fn verdict_routes<S: WebApiState>(bytes: usize) -> Router<S> {
             .route(
                 "/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
                 post(cancel::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
+                delete(remove_blocker::<S>),
             )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/tasks/{task}/review",

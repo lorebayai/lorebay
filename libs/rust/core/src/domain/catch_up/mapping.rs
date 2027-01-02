@@ -106,6 +106,7 @@ const IGNORED: &[&str] = &[
     "suggestion.read_back",
     "suggestion.sent",
     "suggestion.withdrawn",
+    "task.blocker_removed",
     "task.changed",
     "task.checkpoint_added",
     "task.flags_changed",
