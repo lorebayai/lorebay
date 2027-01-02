@@ -275,7 +275,7 @@ async fn maybe_attach_delivery(
         } else {
             match run_session_delivery(state, caller.clone(), &meta, &mut object).await {
                 Ok(outcome) => outcome,
-                Err(response) => return response,
+                Err(response) => return attach_refusal_notice(state, &caller, &meta, response).await,
             }
         };
     if !meta.is_session_start()
@@ -378,6 +378,9 @@ async fn attach_refusal_notice(
     response
         .extensions_mut()
         .insert(ProblemNotice(agent_only(composed)));
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
     response
 }
 
