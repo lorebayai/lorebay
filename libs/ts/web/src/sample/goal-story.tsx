@@ -1310,6 +1310,7 @@ function GoalRecordStory({
     ...(canEditTerms
       ? [
           {
+            id: "edit" as const,
             label: "Edit goal",
             run: show("edit"),
           },
@@ -1323,7 +1324,7 @@ function GoalRecordStory({
             record.request?.kind !== "offer")
             ? [{ label: "Offer to a new owner", run: show("offer") }]
             : []),
-          { label: "Drop this goal…", run: show("drop") },
+          { id: "drop" as const, label: "Drop this goal…", run: show("drop") },
         ]
       : []),
     ...((
@@ -1337,6 +1338,7 @@ function GoalRecordStory({
     )
       ? [
           {
+            id: "reopen" as const,
             label: "Reopen",
             run: () => {
               if (record) termsOwner?.act(record.id, { kind: "reopen" });
@@ -1363,6 +1365,7 @@ function GoalRecordStory({
       },
     },
     {
+      id: "history" as const,
       label: "History",
       run: () => {
         setTab("details");

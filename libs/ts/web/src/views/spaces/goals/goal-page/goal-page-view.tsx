@@ -121,7 +121,8 @@ export interface GoalPageViewProps extends SceneNavigation {
       | "open_live_view"
       | "edit"
       | "drop"
-      | "reopen";
+      | "reopen"
+      | "history";
     label: string;
     run: () => void;
   }[];
@@ -222,6 +223,7 @@ function GoalPage(input: GoalPageViewProps) {
     menu: input.menu?.filter(
       ({ id }) =>
         id === "copy_link" ||
+        id === "history" ||
         (id === "open_live_view"
           ? isReleased("live_view", navigation.released)
           : id === "copy_done_condition"
@@ -522,8 +524,15 @@ function GoalPage(input: GoalPageViewProps) {
       data-goal-actions=""
     />
   );
-  const orderedMenu = (menu ?? []).flatMap((item) => {
-    if (item.id === "copy_link" && hasHistory) {
+  const hasMenuHistory = Boolean(
+    menu?.some(
+      (item) =>
+        item.id === "history" ||
+        item.label === t("web.goalPages.page.historyMenu"),
+    ),
+  );
+  const rawMenu = (menu ?? []).flatMap((item) => {
+    if (item.id === "copy_link" && hasHistory && !hasMenuHistory) {
       return [
         {
           id: "history" as const,
@@ -535,18 +544,21 @@ function GoalPage(input: GoalPageViewProps) {
     }
     return [item];
   });
-  const menuItems =
-    hasHistory && !menu?.some(({ id }) => id === "copy_link")
+  const withHistory =
+    hasHistory && !hasMenuHistory && !menu?.some(({ id }) => id === "copy_link")
       ? [
-          ...orderedMenu.filter(({ id }) => id !== "drop"),
+          ...rawMenu,
           {
             id: "history" as const,
             label: t("web.goalPages.page.historyMenu"),
             run: openHistory,
           },
-          ...orderedMenu.filter(({ id }) => id === "drop"),
         ]
-      : orderedMenu;
+      : rawMenu;
+  const menuItems = [
+    ...withHistory.filter(({ id }) => id !== "drop"),
+    ...withHistory.filter(({ id }) => id === "drop"),
+  ];
   const tools = (onComments ||
     Boolean(menuItems.length) ||
     Boolean(pin) ||
