@@ -10,6 +10,7 @@ import appliesToPlugin from "./src/remark/applies-to";
 import outsideLinksPlugin, {
   type OutsideLinksOptions,
 } from "./src/remark/outside-links";
+import tableLabelsPlugin from "./src/remark/table-labels";
 
 // The default second CSS pass breaks `@starting-style` and drops the rules after it.
 process.env.USE_SIMPLE_CSS_MINIFIER = "true";
@@ -129,6 +130,7 @@ const config: Config = {
           beforeDefaultRemarkPlugins: [
             [outsideLinksPlugin, outsideLinksOptions],
             appliesToPlugin,
+            tableLabelsPlugin,
           ],
         },
         blog: false,

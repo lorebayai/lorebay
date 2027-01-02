@@ -43,6 +43,11 @@
   text-overflow: ellipsis;
 }
 
+/* The hint stays whole at large text sizes; typed text keeps its size. */
+.field .input::placeholder {
+  font-size: min(1em, 5.6vw);
+}
+
 .input::-webkit-search-cancel-button {
   appearance: none;
 }
