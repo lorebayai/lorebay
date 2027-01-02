@@ -541,6 +541,9 @@ pub(crate) struct PersonRequestListItemResponse {
     deciders: Option<Vec<PersonRequestPerson>>,
     #[schema(required = true)]
     words: Option<RequestWords>,
+    /// Present only when the operator erased a Question's prompt or option label.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    words_removed: bool,
     #[schema(required = true)]
     already_holds: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1272,6 +1275,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             decisions: item.decisions,
             deciders: item.deciders,
             words: item.words,
+            words_removed: item.words_removed,
             already_holds: item.already_holds,
             already_holds_code: item.already_holds_code,
             already_holds_values: item.already_holds_values,

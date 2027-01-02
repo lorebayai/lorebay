@@ -133,6 +133,9 @@ async fn assert_person_words_removed(
     assert_eq!(current["key"], key);
     assert_eq!(current["state"], "open");
     assert!(current["resolution"].is_null(), "{current}");
+    assert_eq!(current["words_removed"], json!(true), "{current}");
+    assert_eq!(current["decisions"], json!([]), "{current}");
+    assert!(current.get("deciders").is_none(), "{current}");
 }
 
 #[tokio::test]
@@ -232,6 +235,26 @@ async fn relayed_answer_refused_with_agent_sentence() {
     server.stop().await;
 }
 
+async fn assert_erased_resolved_question(
+    server: &Server,
+    caller: &Value,
+    id: &str,
+    answered: &Value,
+) {
+    let read_back = read(server, caller, id).await;
+    assert_eq!(read_back["state"], "resolved");
+    assert_eq!(read_back["resolution"]["by"]["name"], "alice");
+    assert_eq!(read_back["resolution"], answered["resolution"]);
+    assert_eq!(read_back["words_removed"], json!(true), "{read_back}");
+    assert!(
+        read_back["words"]["question"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("Erased by the server's operator")),
+        "{read_back}"
+    );
+    assert_eq!(read_back["decisions"], json!([]), "{read_back}");
+}
+
 #[tokio::test]
 async fn decision_during_due_not_me_reopens_erased_question() {
     let (server, sam, juno, harbor, task) =
@@ -249,10 +272,7 @@ async fn decision_during_due_not_me_reopens_erased_question() {
     let answered = relay_answer(&server, &juno, &sam, &question).await;
     let asker = answered["asker"]["name"].as_str().unwrap();
     erase_question_field(&server.directory, id, "prompt").await;
-
-    let before_not_me = read(&server, &sam, id).await;
-    assert_eq!(before_not_me["state"], "resolved");
-    assert_eq!(before_not_me["resolution"]["by"]["name"], "alice");
+    assert_erased_resolved_question(&server, &sam, id, &answered).await;
 
     let not_me = post_web(
         &server,
@@ -390,6 +410,9 @@ async fn erased_held_pick_expires_without_deciding() {
     let after = read(&server, &bob, &erased_id).await;
     assert_eq!(after["state"], "open");
     assert!(after["resolution"].is_null(), "{after}");
+    assert_eq!(after["words_removed"], json!(true), "{after}");
+    assert_eq!(after["decisions"], json!([]), "{after}");
+    assert!(after.get("deciders").is_none(), "{after}");
     let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
     assert_eq!(
         read_web(&server, &bob_web, &erased_id).await["hold"]["state"],
