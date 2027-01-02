@@ -34,8 +34,8 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { ArrowLeft, ChevronDown, Pencil } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowLeft, ChevronDown, Pencil, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
@@ -60,14 +60,29 @@ const cadenceKeys = {
 } as const;
 
 type Due = NonNullable<DatePickerProps["value"]>;
-type InitialGoalTerms = {
+export type InitialGoalCheck = {
+  id?: string;
+  key?: string;
+  wording: string;
+  proof: string;
+  kind?: CheckKind;
+  targetName?: string;
+  unit?: string;
+  direction?: "at_most" | "at_least";
+  baseline?: string;
+  target?: string;
+  decider?: string;
+  deciderLabel?: string;
+};
+export type InitialGoalTerms = {
   title: string;
   outcome: string;
   due: Due;
-  checks: readonly { wording: string; proof: string }[];
+  checks: readonly InitialGoalCheck[];
   constraints: string;
   cadence: string;
   budget: number | null;
+  budgetUnit?: string;
 };
 type CheckKind = "pass-fail" | "target" | "judgment";
 const kindKeys = {
@@ -93,14 +108,18 @@ const directionKeys = {
 } as const;
 type CheckDraft = {
   key: number;
+  id?: string;
+  checkKey?: string;
   wording: string;
   proof: string;
   kind: CheckKind;
+  targetName?: string;
   unit: string;
   direction: "at_most" | "at_least";
   baseline: string;
   target: string;
   decider: string;
+  deciderLabel?: string;
 };
 export type GoalSetupDraft = {
   name: string;
@@ -302,6 +321,9 @@ export type GoalSetupServerErrors = {
   due?: string;
   period?: string;
   check?: string;
+  checkErrors?: Partial<Record<number, string>>;
+  proofErrors?: Partial<Record<number, string>>;
+  deciderErrors?: Partial<Record<number, string>>;
   checksGroup?: string;
   constraints?: string;
   cadence?: string;
@@ -329,7 +351,9 @@ function hasSettingsError(errors?: GoalSetupServerErrors) {
   return Boolean(
     errors &&
     (settingsErrorKeys.some((key) => errors[key]) ||
-      Object.values(errors.targets ?? {}).some(Boolean)),
+      Object.values(errors.targets ?? {}).some(Boolean) ||
+      Object.values(errors.proofErrors ?? {}).some(Boolean) ||
+      Object.values(errors.deciderErrors ?? {}).some(Boolean)),
   );
 }
 
@@ -344,6 +368,9 @@ export function GoalSetupView({
   repeats,
   allowRepeating = true,
   allowCheckKinds = true,
+  allowGates,
+  allowOffer,
+  fixedSchedule = false,
   showBudgetUnit = false,
   showSettings,
   initial,
@@ -369,13 +396,16 @@ export function GoalSetupView({
   repeats?: boolean;
   allowRepeating?: boolean;
   allowCheckKinds?: boolean;
+  allowGates?: boolean;
+  allowOffer?: boolean;
+  fixedSchedule?: boolean;
   showBudgetUnit?: boolean;
   showSettings?: boolean;
   initial?: InitialGoalTerms;
   initialErrors?: Errors;
   serverErrors?: GoalSetupServerErrors;
   serverErrorsVersion?: number;
-  submitError?: string;
+  submitError?: ReactNode;
   pending?: boolean;
   onClearServerError?: (field: keyof GoalSetupServerErrors) => void;
   context?: string;
@@ -386,7 +416,22 @@ export function GoalSetupView({
     action: GoalSetupDraft,
     fields: {
       due: Due | null;
-      checks: readonly { wording: string; proof: string }[];
+      checks: readonly {
+        id?: string;
+        key?: string;
+        formKey?: number;
+        draftIndex?: number;
+        wording: string;
+        proof: string;
+        kind: CheckKind;
+        targetName?: string;
+        unit?: string;
+        direction?: "at_most" | "at_least";
+        baseline?: string;
+        target?: string;
+        decider?: string;
+        deciderLabel?: string;
+      }[];
     },
   ) => void;
 }) {
@@ -405,6 +450,8 @@ export function GoalSetupView({
         owner,
         ...members.map(({ name }) => name).filter((name) => name !== owner),
       ]);
+  const showGates = allowGates ?? (!initial && !requireFutureDue);
+  const showOffer = allowOffer ?? (!initial && !requireFutureDue);
   const checkKinds =
     allowCheckKinds &&
     !requireFutureDue &&
@@ -427,6 +474,8 @@ export function GoalSetupView({
       ? initial.checks.map((check, index) => ({
           ...blankCheck(index + 1, ownerKey),
           ...check,
+          key: index + 1,
+          checkKey: check.key,
         }))
       : [
           {
@@ -436,9 +485,9 @@ export function GoalSetupView({
         ],
   );
   const [repeatingState, setRepeating] = useState(
-    allowRepeating && !!repeats && !requireFutureDue,
+    allowRepeating && !fixedSchedule && !!repeats && !requireFutureDue,
   );
-  const repeating = allowRepeating && repeatingState;
+  const repeating = allowRepeating && !fixedSchedule && repeatingState;
   const [period, setPeriod] = useState<Period>(
     (Object.keys(periods) as Period[]).find(
       (value) => periods[value] === initial?.cadence,
@@ -452,7 +501,7 @@ export function GoalSetupView({
   const [constraints, setConstraints] = useState(initial?.constraints ?? "");
   const [cadence, setCadence] = useState(initial?.cadence ?? "Weekly");
   const [budget, setBudget] = useState(initial?.budget?.toString() ?? "");
-  const [budgetUnit, setBudgetUnit] = useState("");
+  const [budgetUnit, setBudgetUnit] = useState(initial?.budgetUnit ?? "");
   const [invalidCheck, setInvalidCheck] = useState(0);
   const [errors, setErrors] = useState<Errors>(initialErrors ?? {});
   const [settingsOpen, setSettingsOpen] = useState(
@@ -506,7 +555,12 @@ export function GoalSetupView({
     };
   }, [serverErrorsVersion]);
 
-  function shownError<K extends Exclude<keyof Errors, "targets">>(field: K) {
+  function shownError<
+    K extends Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
+  >(field: K) {
     return errors[field] ?? serverErrors?.[field];
   }
 
@@ -528,16 +582,46 @@ export function GoalSetupView({
     setErrors((previous) => ({
       ...previous,
       check: field === "wording" ? undefined : previous.check,
+      checkErrors: undefined,
+      proofErrors: undefined,
+      deciderErrors: undefined,
       checksGroup: undefined,
       targets: { ...previous.targets, [key]: undefined },
     }));
     onClearServerError?.("check");
+    onClearServerError?.("checkErrors");
+    onClearServerError?.("proofErrors");
+    onClearServerError?.("deciderErrors");
     onClearServerError?.("checksGroup");
+    onClearServerError?.("targets");
+  }
+
+  function removeCheck(key: number) {
+    setDraft((previous) =>
+      previous.length <= 1
+        ? previous
+        : previous.filter((check) => check.key !== key),
+    );
+    setErrors((previous) => ({
+      ...previous,
+      check: undefined,
+      checkErrors: undefined,
+      proofErrors: undefined,
+      deciderErrors: undefined,
+      checksGroup: undefined,
+      targets: { ...previous.targets, [key]: undefined },
+    }));
+    onClearServerError?.("check");
+    onClearServerError?.("checkErrors");
+    onClearServerError?.("proofErrors");
+    onClearServerError?.("deciderErrors");
+    onClearServerError?.("checksGroup");
+    onClearServerError?.("targets");
   }
 
   function save() {
     const entries = (
-      checkKinds
+      checkKinds || initial
         ? draft
         : draft.map((check) => ({ ...check, kind: "pass-fail" as const }))
     ).filter(({ wording }) => wording.trim());
@@ -563,15 +647,16 @@ export function GoalSetupView({
           ? t("web.goals.setup.nameError")
           : undefined,
       outcome: outcome.trim() ? undefined : t("web.goals.setup.outcomeError"),
-      due: repeating
-        ? undefined
-        : !due
-          ? t("web.goals.setup.dueMissingError")
-          : requireFutureDue && due <= today
-            ? t("web.goals.setup.dueFutureError")
-            : !initial && due < today
-              ? t("web.goals.setup.dueTodayOrLaterError")
-              : undefined,
+      due:
+        repeating || fixedSchedule
+          ? undefined
+          : !due
+            ? t("web.goals.setup.dueMissingError")
+            : requireFutureDue && due <= today
+              ? t("web.goals.setup.dueFutureError")
+              : !initial && due < today
+                ? t("web.goals.setup.dueTodayOrLaterError")
+                : undefined,
       targets: Object.keys(targetErrors).length ? targetErrors : undefined,
       check:
         incompleteCheck >= 0
@@ -604,11 +689,12 @@ export function GoalSetupView({
       {
         name: name.trim(),
         outcome: outcome.trim(),
-        due: repeating ? undefined : (due ?? undefined),
+        due: repeating || fixedSchedule ? undefined : (due ?? undefined),
         period: repeating ? period : undefined,
         checks: entries.map((check, index) => ({
-          id: "C-" + String(initial ? check.key : index + 1),
-          number: "C-" + String(initial ? check.key : index + 1),
+          id: check.id ?? "C-" + String(initial ? check.key : index + 1),
+          number:
+            check.checkKey ?? "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
           finding: check.proof.trim(),
@@ -619,7 +705,7 @@ export function GoalSetupView({
           target:
             check.kind === "target"
               ? {
-                  name: check.wording.trim(),
+                  name: check.targetName?.trim() || check.wording.trim(),
                   direction: check.direction,
                   unit: check.unit.trim(),
                   baseline: Number(check.baseline),
@@ -631,7 +717,7 @@ export function GoalSetupView({
               : undefined,
         })),
         constraints: constraints.trim(),
-        cadence: repeating ? undefined : cadence,
+        cadence: repeating || fixedSchedule ? undefined : cadence,
         budget: budget.trim() ? Number(budget) : undefined,
         budgetUnit:
           showBudgetUnit && budget.trim() && budgetUnit.trim()
@@ -643,10 +729,32 @@ export function GoalSetupView({
         offer: offer === noOffer ? undefined : offer,
       },
       {
-        due,
-        checks: entries.map(({ wording, proof }) => ({
-          wording: wording.trim(),
-          proof: proof.trim(),
+        due: fixedSchedule ? null : due,
+        checks: entries.map((check) => ({
+          id: check.id,
+          key: check.checkKey,
+          formKey: check.key,
+          draftIndex: draft.findIndex((item) => item.key === check.key),
+          wording: check.wording.trim(),
+          proof: check.proof.trim(),
+          kind: check.kind,
+          ...(check.kind === "target"
+            ? {
+                targetName: check.targetName?.trim() || check.wording.trim(),
+                unit: check.unit.trim(),
+                direction: check.direction,
+                baseline: check.baseline.trim(),
+                target: check.target.trim(),
+              }
+            : {}),
+          ...(check.kind === "judgment"
+            ? {
+                decider: check.decider,
+                deciderLabel:
+                  memberOptions.find((option) => option.value === check.decider)
+                    ?.label ?? check.deciderLabel,
+              }
+            : {}),
         })),
       },
     );
@@ -682,7 +790,12 @@ export function GoalSetupView({
     if (name.trim() && !shownError("name")) setEditingName(false);
   }
 
-  function error(field: Exclude<keyof Errors, "targets">) {
+  function error(
+    field: Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
+  ) {
     const message = shownError(field);
     return message ? (
       <p className={css.error} id={`${id}-${field}-error`} role="alert">
@@ -691,7 +804,12 @@ export function GoalSetupView({
     ) : undefined;
   }
 
-  function errorProps(field: Exclude<keyof Errors, "targets">) {
+  function errorProps(
+    field: Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
+  ) {
     const message = shownError(field);
     return {
       "aria-invalid": Boolean(message) || undefined,
@@ -764,6 +882,12 @@ export function GoalSetupView({
           });
           const targetError =
             errors.targets?.[check.key] ?? serverErrors?.targets?.[check.key];
+          const proofError =
+            errors.proofErrors?.[check.key] ??
+            serverErrors?.proofErrors?.[check.key];
+          const deciderError =
+            errors.deciderErrors?.[check.key] ??
+            serverErrors?.deciderErrors?.[check.key];
           return (
             <fieldset className={css.fields} key={check.key}>
               <legend className={css.label}>
@@ -793,7 +917,22 @@ export function GoalSetupView({
                     updateCheck(check.key, "proof", value);
                   }}
                   placeholder={t("web.goals.setup.proofPlaceholder")}
+                  aria-invalid={Boolean(proofError) || undefined}
+                  aria-describedby={
+                    proofError
+                      ? `${id}-proof-error-${String(check.key)}`
+                      : undefined
+                  }
                 />
+                {proofError && (
+                  <p
+                    className={css.error}
+                    id={`${id}-proof-error-${String(check.key)}`}
+                    role="alert"
+                  >
+                    {proofError}
+                  </p>
+                )}
               </div>
               {checkKinds && (
                 <>
@@ -827,11 +966,39 @@ export function GoalSetupView({
                         phone={phone}
                         label={t("web.goals.setup.whoDecides")}
                         value={check.decider}
+                        invalid={Boolean(deciderError)}
+                        describedBy={
+                          deciderError
+                            ? `${id}-decider-error-${String(check.key)}`
+                            : undefined
+                        }
                         set={(value) => {
                           updateCheck(check.key, "decider", value);
                         }}
-                        options={memberOptions}
+                        options={
+                          check.decider &&
+                          !memberOptions.some(
+                            (option) => option.value === check.decider,
+                          )
+                            ? [
+                                {
+                                  value: check.decider,
+                                  label: check.deciderLabel ?? check.decider,
+                                },
+                                ...memberOptions,
+                              ]
+                            : memberOptions
+                        }
                       />
+                      {deciderError && (
+                        <p
+                          className={css.error}
+                          id={`${id}-decider-error-${String(check.key)}`}
+                          role="alert"
+                        >
+                          {deciderError}
+                        </p>
+                      )}
                     </div>
                   )}
                   {check.kind === "target" && (
@@ -927,7 +1094,7 @@ export function GoalSetupView({
           />
           {error("constraints")}
         </div>
-        {!repeating && (
+        {!repeating && !fixedSchedule && (
           <div className={css.field}>
             <span className={css.label}>
               {t("web.goals.setup.updatesLabel")}
@@ -1010,58 +1177,58 @@ export function GoalSetupView({
             </div>
           )}
         </div>
-        {!requireFutureDue && (
-          <>
-            <GoalGateFields
+        {showGates && (
+          <GoalGateFields
+            phone={phone}
+            value={gate}
+            onChange={(next) => {
+              setGate(next);
+              clearField("gate");
+              clearField("gateApprover");
+            }}
+            optional
+            error={shownError("gate")}
+            approverError={shownError("gateApprover")}
+            approvers={memberOptions.map((option) => ({
+              id: option.value,
+              name: option.label,
+            }))}
+          />
+        )}
+        {showOffer && (
+          <div className={css.field}>
+            <span className={css.label}>
+              {t("web.goals.setup.offerToMember")}
+            </span>
+            <Picker
               phone={phone}
-              value={gate}
-              onChange={(next) => {
-                setGate(next);
-                clearField("gate");
-                clearField("gateApprover");
+              label={t("web.goals.setup.offerToMember")}
+              value={offer}
+              invalid={Boolean(shownError("offer"))}
+              describedBy={
+                shownError("offer") ? `${id}-offer-error` : undefined
+              }
+              set={(value) => {
+                setOffer(value);
+                clearField("offer");
               }}
-              optional
-              error={shownError("gate")}
-              approverError={shownError("gateApprover")}
-              approvers={memberOptions.map((option) => ({
-                id: option.value,
-                name: option.label,
-              }))}
+              options={[
+                {
+                  value: noOffer,
+                  label: t("web.goals.setup.noOne"),
+                },
+                ...members
+                  .filter(({ id: memberId, name: memberName }) =>
+                    ownerId ? memberId !== ownerId : memberName !== owner,
+                  )
+                  .map(({ id: memberId, name: memberName }) => ({
+                    value: memberId,
+                    label: memberName,
+                  })),
+              ]}
             />
-            <div className={css.field}>
-              <span className={css.label}>
-                {t("web.goals.setup.offerToMember")}
-              </span>
-              <Picker
-                phone={phone}
-                label={t("web.goals.setup.offerToMember")}
-                value={offer}
-                invalid={Boolean(shownError("offer"))}
-                describedBy={
-                  shownError("offer") ? `${id}-offer-error` : undefined
-                }
-                set={(value) => {
-                  setOffer(value);
-                  clearField("offer");
-                }}
-                options={[
-                  {
-                    value: noOffer,
-                    label: t("web.goals.setup.noOne"),
-                  },
-                  ...members
-                    .filter(({ id: memberId, name: memberName }) =>
-                      ownerId ? memberId !== ownerId : memberName !== owner,
-                    )
-                    .map(({ id: memberId, name: memberName }) => ({
-                      value: memberId,
-                      label: memberName,
-                    })),
-                ]}
-              />
-              {error("offer")}
-            </div>
-          </>
+            {error("offer")}
+          </div>
         )}
       </DisclosurePanel>
     </Disclosure>
@@ -1114,7 +1281,7 @@ export function GoalSetupView({
             <DialogDescription>{context}</DialogDescription>
           )}
         </DialogHeader>
-        <DialogBody className={layout.goalForm}>
+        <DialogBody scrollFade className={layout.goalForm}>
           <form
             id={id}
             className={css.form}
@@ -1172,8 +1339,25 @@ export function GoalSetupView({
                   <legend className={layout.question}>
                     {t("web.goals.setup.howWillWeKnow")}
                   </legend>
-                  {draft.map((check, index) => (
-                    <div className={css.field} key={check.key}>
+                  {draft.map((check, index) => {
+                    const rowError =
+                      errors.checkErrors?.[index] ??
+                      serverErrors?.checkErrors?.[index];
+                    const rowInvalid = Boolean(
+                      rowError ||
+                      (index === invalidCheck && shownError("check")) ||
+                      (index === singlePopulatedCheck &&
+                        shownError("checksGroup")),
+                    );
+                    const describedBy = rowError
+                      ? `${id}-check-error-${String(check.key)}`
+                      : index === invalidCheck && shownError("check")
+                        ? `${id}-check-error`
+                        : index === singlePopulatedCheck &&
+                            shownError("checksGroup")
+                          ? `${id}-checksGroup-error`
+                          : undefined;
+                    const inputNode = (
                       <Input
                         dir="auto"
                         id={`${id}-check-${String(check.key)}`}
@@ -1186,19 +1370,45 @@ export function GoalSetupView({
                         onValueChange={(value) => {
                           updateCheck(check.key, "wording", value);
                         }}
-                        {...(index === invalidCheck && shownError("check")
-                          ? errorProps("check")
-                          : index === singlePopulatedCheck &&
-                              shownError("checksGroup")
-                            ? {
-                                "aria-invalid": true,
-                                "aria-describedby": `${id}-checksGroup-error`,
-                              }
-                            : {})}
+                        aria-invalid={rowInvalid || undefined}
+                        aria-describedby={describedBy}
                       />
-                      {index === invalidCheck && error("check")}
-                    </div>
-                  ))}
+                    );
+                    return (
+                      <div className={css.field} key={check.key}>
+                        {initial ? (
+                          <div className={layout.checkRow}>
+                            {inputNode}
+                            <IconButton
+                              icon={Trash2}
+                              label={t("web.goals.setup.removeCheckNumber", {
+                                number: format.number(index + 1, {
+                                  useGrouping: false,
+                                }),
+                              })}
+                              type="button"
+                              disabled={pending || draft.length <= 1}
+                              onClick={() => {
+                                removeCheck(check.key);
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          inputNode
+                        )}
+                        {rowError && (
+                          <p
+                            className={css.error}
+                            id={`${id}-check-error-${String(check.key)}`}
+                            role="alert"
+                          >
+                            {rowError}
+                          </p>
+                        )}
+                        {index === invalidCheck && error("check")}
+                      </div>
+                    );
+                  })}
                   <Button
                     className={layout.addCheck}
                     variant="ghost"
@@ -1220,127 +1430,132 @@ export function GoalSetupView({
                   </Button>
                   {error("checksGroup")}
                 </fieldset>
-                <div className={css.field}>
-                  <span className={layout.dateHeading}>{dateLabel}</span>
-                  {repeating ? (
-                    <>
-                      <div id={`${id}-period`} className={layout.periodPicker}>
-                        <Picker
-                          phone={phone}
-                          label={dateLabel}
-                          value={period}
-                          invalid={Boolean(shownError("period"))}
-                          describedBy={[
-                            errorProps("period")["aria-describedby"],
-                            `${id}-period-end`,
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          set={(value) => {
-                            setPeriod(value);
-                            clearField("period");
-                          }}
-                          options={(Object.keys(periods) as Period[]).map(
-                            (value) => ({
-                              value,
-                              label: t(periodKeys[value]),
-                            }),
-                          )}
-                        />
-                      </div>
-                      <p id={`${id}-period-end`} className={layout.periodEnd}>
-                        {t("web.goals.setup.firstPeriodEnds", {
-                          date: dateText(firstPeriodEnd(periodToday, period)),
-                        })}
-                      </p>
-                      {error("period")}
-                      <label className={layout.repeats}>
-                        <Checkbox
-                          checked={repeating}
-                          onCheckedChange={(checked) => {
-                            setRepeating(checked === true);
-                            clearField("period");
-                            requestAnimationFrame(() =>
-                              document.getElementById(`${id}-due`)?.focus(),
-                            );
-                          }}
+                {!fixedSchedule && (
+                  <div className={css.field}>
+                    <span className={layout.dateHeading}>{dateLabel}</span>
+                    {repeating ? (
+                      <>
+                        <div
+                          id={`${id}-period`}
+                          className={layout.periodPicker}
                         >
-                          <CheckboxIndicator />
-                        </Checkbox>
-                        {t("web.goals.setup.repeats")}
-                      </label>
-                    </>
-                  ) : (
-                    <DatePicker
-                      today={today}
-                      value={due}
-                      presentation={phone ? "sheet" : "popover"}
-                      allowClear={false}
-                      onValueChange={(value) => {
-                        setDue(value);
-                        clearField("due");
-                      }}
-                      triggerLabel={(value) =>
-                        value
-                          ? t("web.goals.setup.dueTrigger", {
-                              date: dateText(value),
-                            })
-                          : dateText(value)
-                      }
-                      triggerChildren={(value) => (
-                        <span className={layout.dateValue}>
-                          {dateText(value)}
-                          <Icon icon={ChevronDown} />
-                        </span>
-                      )}
-                      renderTrigger={
-                        <Button
-                          id={`${id}-due`}
-                          type="button"
-                          className={layout.dateTrigger}
-                          size="touch"
-                          {...errorProps("due")}
-                        />
-                      }
-                      footerExtra={
-                        canRepeat
-                          ? (close) => (
-                              <Button
-                                type="button"
-                                size={phone ? "touch" : "sm"}
-                                variant="ghost"
-                                onClick={() => {
-                                  close();
-                                  setRepeating(true);
-                                  clearField("due");
-                                  requestAnimationFrame(() =>
-                                    document
-                                      .getElementById(`${id}-period`)
-                                      ?.querySelector<HTMLElement>(
-                                        '[data-slot="select-trigger"]',
-                                      )
-                                      ?.focus(),
-                                  );
-                                }}
-                              >
-                                {t("web.goals.setup.repeats")}
-                              </Button>
-                            )
-                          : undefined
-                      }
-                    />
-                  )}
-                  {error("due")}
-                </div>
+                          <Picker
+                            phone={phone}
+                            label={dateLabel}
+                            value={period}
+                            invalid={Boolean(shownError("period"))}
+                            describedBy={[
+                              errorProps("period")["aria-describedby"],
+                              `${id}-period-end`,
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            set={(value) => {
+                              setPeriod(value);
+                              clearField("period");
+                            }}
+                            options={(Object.keys(periods) as Period[]).map(
+                              (value) => ({
+                                value,
+                                label: t(periodKeys[value]),
+                              }),
+                            )}
+                          />
+                        </div>
+                        <p id={`${id}-period-end`} className={layout.periodEnd}>
+                          {t("web.goals.setup.firstPeriodEnds", {
+                            date: dateText(firstPeriodEnd(periodToday, period)),
+                          })}
+                        </p>
+                        {error("period")}
+                        <label className={layout.repeats}>
+                          <Checkbox
+                            checked={repeating}
+                            onCheckedChange={(checked) => {
+                              setRepeating(checked === true);
+                              clearField("period");
+                              requestAnimationFrame(() =>
+                                document.getElementById(`${id}-due`)?.focus(),
+                              );
+                            }}
+                          >
+                            <CheckboxIndicator />
+                          </Checkbox>
+                          {t("web.goals.setup.repeats")}
+                        </label>
+                      </>
+                    ) : (
+                      <DatePicker
+                        today={today}
+                        value={due}
+                        presentation={phone ? "sheet" : "popover"}
+                        allowClear={false}
+                        onValueChange={(value) => {
+                          setDue(value);
+                          clearField("due");
+                        }}
+                        triggerLabel={(value) =>
+                          value
+                            ? t("web.goals.setup.dueTrigger", {
+                                date: dateText(value),
+                              })
+                            : dateText(value)
+                        }
+                        triggerChildren={(value) => (
+                          <span className={layout.dateValue}>
+                            {dateText(value)}
+                            <Icon icon={ChevronDown} />
+                          </span>
+                        )}
+                        renderTrigger={
+                          <Button
+                            id={`${id}-due`}
+                            type="button"
+                            className={layout.dateTrigger}
+                            size="touch"
+                            {...errorProps("due")}
+                          />
+                        }
+                        footerExtra={
+                          canRepeat
+                            ? (close) => (
+                                <Button
+                                  type="button"
+                                  size={phone ? "touch" : "sm"}
+                                  variant="ghost"
+                                  onClick={() => {
+                                    close();
+                                    setRepeating(true);
+                                    clearField("due");
+                                    requestAnimationFrame(() =>
+                                      document
+                                        .getElementById(`${id}-period`)
+                                        ?.querySelector<HTMLElement>(
+                                          '[data-slot="select-trigger"]',
+                                        )
+                                        ?.focus(),
+                                    );
+                                  }}
+                                >
+                                  {t("web.goals.setup.repeats")}
+                                </Button>
+                              )
+                            : undefined
+                        }
+                      />
+                    )}
+                    {error("due")}
+                  </div>
+                )}
                 {settings}
               </>
             )}
           </form>
         </DialogBody>
         {submitError && (
-          <p className={layout.submitError} role="alert">
+          <div className={layout.submitError} role="alert">
             {submitError}
-          </p>
+          </div>
         )}
         <DialogFooter className={layout.footer}>
           {!phone && (

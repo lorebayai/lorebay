@@ -2860,6 +2860,43 @@ async fn check_failed_card(fixture: &Fixture) {
         texts.iter().any(|text| *text == "Failed · Failed step"),
         "{texts:?}"
     );
+    assert_web_failed_line(fixture, Some("Failed step")).await;
+    let is_failed = |e: &Event| {
+        e.kind == "task.finished"
+            && e.states.as_ref().and_then(|s| s.after.as_deref()) == Some("failed")
+    };
+    let ev = wait_for_events(&fixture.database, 1, is_failed)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(is_failed)
+        .unwrap();
+    let scope = ErasureScope {
+        kind: ScopeKind::Record,
+        id: ev.refs.record.as_ref().unwrap().id,
+    };
+    mark(fixture, &ev, scope, ErasureCause::Removal).await;
+    assert_web_failed_line(fixture, None).await;
+}
+
+async fn assert_web_failed_line(fixture: &Fixture, expected: Option<&str>) {
+    let web = list_feed(
+        &fixture.state,
+        &browser_caller(&fixture.person),
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let line = web
+        .items
+        .iter()
+        .flat_map(|c| &c.lines)
+        .find(|l| l.counts.get("task_failed") == Some(&1))
+        .unwrap();
+    assert_eq!(line.failure_reason.as_deref(), expected);
+    assert_eq!(line.actor.is_some(), expected.is_some());
 }
 
 async fn seeded_task_cards(fixture: &Fixture) -> Vec<lorebay_core::FeedCard> {
@@ -5487,5 +5524,204 @@ async fn measure_feed_reads(
         agent_statements: stmt3 - stmt2,
         agent_batches: batch3 - batch2,
         agent_ids: agent_page.items.iter().map(|card| card.id).collect(),
+    }
+}
+
+#[tokio::test]
+async fn web_feed_preserves_wording_version_and_hides_erased_facts() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        f.join_agent(&f.agent, SPACE).await;
+        let check_ev = seed_versioned_target_reading(f).await;
+        let ask = lorebay_core::AskQuestion::builder()
+            .to(f.person.person_id.clone())
+            .question("Private ask?".to_owned())
+            .build();
+        let asked = f
+            .state
+            .run_write(async |w| lorebay_core::ask_question(w, &f.agent, SPACE, ask).await)
+            .await
+            .unwrap();
+        let ask_ev = request_event(f, &asked.request.details.id, "request.created").await;
+        let _prop = f
+            .state
+            .run_write(async |w| {
+                let g: lorebay_core::ProposedGoal = serde_json::from_value(json!({
+                    "title": "Secret plan",
+                    "outcome": {"parts": [{"quoted": "Ship"}]},
+                    "checks": [{"wording": {"parts": [{"inferred": "Usable"}]}}],
+                    "due": "2099-12-31"
+                }))
+                .unwrap();
+                lorebay_core::propose_goal(w, &f.agent, SPACE, g).await
+            })
+            .await
+            .unwrap();
+        let prop_ev = latest_event(&f.database, "request.created").await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), [], GROUPED_WITHIN);
+        apply_batch(
+            &f.runtime,
+            consumer.after_commit().unwrap(),
+            &[
+                feed_event(&check_ev, Utc::now()),
+                feed_event(&ask_ev, Utc::now() + TimeDelta::seconds(1)),
+                feed_event(&prop_ev, Utc::now() + TimeDelta::seconds(2)),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_versioned_measure_and_erasure(f, &check_ev, &ask_ev, &prop_ev).await;
+    })
+    .await;
+}
+
+async fn seed_versioned_target_reading(f: &Fixture) -> Event {
+    use lorebay_core::{
+        GoalCheckChange, GoalCheckKind, GoalDirection, NewGoalCheck, NewGoalReading, NewGoalTarget,
+    };
+    let mut terms = super::goals::input();
+    terms.checks = vec![NewGoalCheck {
+        wording: Some("Opens fast".into()),
+        evidence_needed: None,
+        kind: Some(GoalCheckKind::Target),
+        target: Some(NewGoalTarget {
+            name: "Opens in".into(),
+            unit: "ms".into(),
+            direction: GoalDirection::AtMost,
+            baseline: 180.0,
+            baseline_unit: None,
+            target: 120.0,
+        }),
+        decider: None,
+    }];
+    let goal = feed_goal(f, terms).await;
+    let reading = NewFinding {
+        reading: Some(NewGoalReading {
+            value: Some(115.0),
+            unit: Some("ms".into()),
+        }),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/1".into()),
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| {
+            add_finding(w, &f.agent, feed_goal_at(&goal.key), "C-1", reading).await
+        })
+        .await
+        .unwrap();
+    let changes = lorebay_core::GoalChanges {
+        version: 1,
+        checks: vec![GoalCheckChange {
+            check: Some("C-1".into()),
+            target: Some(NewGoalTarget {
+                name: "Opens in".into(),
+                unit: "ms".into(),
+                direction: GoalDirection::AtMost,
+                baseline: 150.0,
+                baseline_unit: None,
+                target: 90.0,
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_goal(w, &f.person, SPACE, &goal.key, changes).await
+        })
+        .await
+        .unwrap();
+    latest_event(&f.database, "finding.added").await
+}
+
+async fn assert_versioned_measure_and_erasure(
+    f: &Fixture,
+    check_ev: &Event,
+    ask_ev: &Event,
+    prop_ev: &Event,
+) {
+    assert_versioned_measure_and_asks(f, ask_ev, prop_ev).await;
+    assert_erased_measure_and_ask(f, check_ev, ask_ev).await;
+}
+
+async fn assert_versioned_measure_and_asks(f: &Fixture, ask_ev: &Event, prop_ev: &Event) {
+    let web = list_feed(
+        &f.state,
+        &browser_caller(&f.person),
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let all = web
+        .items
+        .iter()
+        .flat_map(|c| flat_lines(&c.lines))
+        .collect::<Vec<_>>();
+    let reading_line = all
+        .iter()
+        .find(|l| l.counts.contains_key("check_reading"))
+        .unwrap();
+    let measure = reading_line.measure.as_ref().unwrap();
+    assert_eq!(measure.reading.value, 115.0);
+    assert_eq!(measure.target.baseline, 180.0);
+    assert_eq!(measure.target.target, 120.0);
+    let ask_id = ask_ev.refs.record.as_ref().unwrap().id.to_string();
+    let ask_line = all
+        .iter()
+        .find(|l| l.records.iter().any(|r| r.id == ask_id))
+        .unwrap();
+    assert_eq!(
+        ask_line.request.as_ref().unwrap().question.as_deref(),
+        Some("Private ask?")
+    );
+    let prop_id = prop_ev.refs.record.as_ref().unwrap().id.to_string();
+    let prop_line = all
+        .iter()
+        .find(|l| l.records.iter().any(|r| r.id == prop_id))
+        .unwrap();
+    assert!(prop_line.request.as_ref().unwrap().question.is_none());
+}
+
+async fn assert_erased_measure_and_ask(f: &Fixture, check_ev: &Event, ask_ev: &Event) {
+    let finding_id = Uuid::parse_str(check_ev.metadata["finding_id"].as_str().unwrap()).unwrap();
+    mark(
+        f,
+        check_ev,
+        ErasureScope {
+            kind: ScopeKind::Record,
+            id: finding_id,
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    let ask_id = ask_ev.refs.record.as_ref().unwrap().id;
+    mark(
+        f,
+        ask_ev,
+        ErasureScope {
+            kind: ScopeKind::Record,
+            id: ask_id,
+        },
+        ErasureCause::Erasure,
+    )
+    .await;
+    let after = list_feed(
+        &f.state,
+        &browser_caller(&f.person),
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let ask_id_str = ask_id.to_string();
+    for line in after.items.iter().flat_map(|c| flat_lines(&c.lines)) {
+        assert!(line.measure.is_none());
+        if line.records.iter().any(|r| r.id == ask_id_str) {
+            assert!(line.request.is_none());
+        }
     }
 }

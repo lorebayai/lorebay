@@ -1,13 +1,29 @@
-# Web API reference
+# Web API
 
-Generated from the server's assembled OpenAPI documents via
-`dump-reference`. Do not edit by hand; run `bash ci/docs/gen-web-api.sh`
-to regenerate.
+**Applies to:** Lorebay Cloud and self-hosted.
 
-Public endpoints are mounted under `bases.api` (which defaults to
-`<web>/api`, so `/v1/openapi.json` is served at `/api/v1/openapi.json`).
-Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
-are mounted directly at the Internal listener root.
+Every HTTP endpoint for scripts and programs that talk to Lorebay
+directly, with authentication, scope, status codes, and header rules.
+For error codes, problem fields, and stable IDs, see
+[Exact rules, codes and errors](../agent-builders/rules.md).
+
+Check the address in your browser: **lorebay.ai** is Lorebay Cloud;
+any other address is a company or self-hosted server.
+
+## On Lorebay Cloud (lorebay.ai)
+
+Call endpoints marked **Public** under your Lorebay Cloud API base
+(for example, `/api/v1/openapi.json`). Endpoints marked **Internal**
+are for self-hosted server internals and are not exposed on Lorebay
+Cloud.
+
+## On a company or self-hosted server
+
+Endpoints marked **Public** are mounted under `bases.api` (which
+defaults to `<web>/api`, so `/v1/openapi.json` is served at
+`/api/v1/openapi.json`). Endpoints marked **Internal** (such as
+`POST /v1/me/sessions` and `/openapi.json`) are mounted directly at
+the Internal listener root.
 
 Default endpoints enabled in `lorebayd`: **289** (238 public, 51 internal).
 Conditional endpoints (disabled by default): **1** (labeled in Notes with their prerequisite surface or host-provided capability).

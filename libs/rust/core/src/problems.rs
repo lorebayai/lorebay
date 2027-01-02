@@ -781,14 +781,16 @@ impl crate::GoalError {
             }
             Self::DropPreview {
                 preview,
+                effects,
                 confirmation,
                 ..
-            } => drop_preview_problem(self.message(), preview, confirmation, false),
+            } => drop_preview_problem(self.message(), preview, effects, confirmation, false),
             Self::DropPreviewChanged {
                 preview,
+                effects,
                 confirmation,
                 ..
-            } => drop_preview_problem(self.message(), preview, confirmation, true),
+            } => drop_preview_problem(self.message(), preview, effects, confirmation, true),
             Self::File(_) => return None,
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
                 InvalidField::builder()
@@ -861,6 +863,7 @@ impl crate::GoalError {
 fn drop_preview_problem(
     detail: Message,
     preview: &[Message],
+    effects: &crate::DropEffects,
     confirmation: &str,
     changed: bool,
 ) -> Problem {
@@ -878,6 +881,12 @@ fn drop_preview_problem(
     let lines = preview.iter().cloned().map(PreviewItem::Line);
     problem.preview = Some(lines.collect());
     problem.confirmation = Some(confirmation.to_owned());
+    if let Ok(value) = serde_json::to_value(effects)
+        && let Ok(members) =
+            ProblemMembers::try_from(serde_json::Map::from_iter([("effects".into(), value)]))
+    {
+        problem.members = members;
+    }
     problem
 }
 

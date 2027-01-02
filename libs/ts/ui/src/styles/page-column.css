@@ -86,6 +86,26 @@
 }
 
 :where(
+  [data-page-column="task-review"],
+  [data-page-frame]:has(
+    [data-page-column="task-review"]:not(aside *, [data-page-column] *)
+  )
+) {
+  --page-column: var(--page-column-task-review-width);
+}
+
+@media (width >= 1600px) {
+  :where(
+    [data-page-column="task-review"],
+    [data-page-frame]:has(
+      [data-page-column="task-review"]:not(aside *, [data-page-column] *)
+    )
+  ) {
+    --page-column: var(--page-column-task-review-wide-width);
+  }
+}
+
+:where(
   [data-page-column="wide"],
   [data-page-frame]:has(
     [data-page-column="wide"]:not(aside *, [data-page-column] *)

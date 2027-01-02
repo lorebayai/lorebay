@@ -1297,6 +1297,22 @@ function GoalRecordStory({
           },
         ]
       : []),
+    ...(canEditTerms
+      ? [
+          {
+            id: "edit" as const,
+            label: "Edit goal",
+            run: show("edit"),
+          },
+        ]
+      : []),
+    ...(visible.canConfirm &&
+    (!record ||
+      (termsOwner?.offerMembers.length &&
+        !ownership &&
+        record.request?.kind !== "offer"))
+      ? [{ label: "Offer to a new owner", run: show("offer") }]
+      : []),
     ...(visible.canConfirm && visible.hasAgent && !visible.closed
       ? [
           {
@@ -1307,51 +1323,6 @@ function GoalRecordStory({
           },
         ]
       : []),
-    ...(canEditTerms
-      ? [
-          {
-            label: "Edit goal",
-            run: show("edit"),
-          },
-        ]
-      : []),
-    ...(visible.canConfirm
-      ? [
-          ...(!record ||
-          (termsOwner?.offerMembers.length &&
-            !ownership &&
-            record.request?.kind !== "offer")
-            ? [{ label: "Offer to a new owner", run: show("offer") }]
-            : []),
-          { label: "Drop this goal…", run: show("drop") },
-        ]
-      : []),
-    ...((
-      record
-        ? record.finished &&
-          record.mayCheck &&
-          (recordAccess
-            ? record.ownerId === recordAccess.id
-            : visible.owner === visible.reader)
-        : currentState === "achieved-owner"
-    )
-      ? [
-          {
-            label: "Reopen",
-            run: () => {
-              if (record) termsOwner?.act(record.id, { kind: "reopen" });
-              else setCurrentState("active");
-            },
-          },
-        ]
-      : []),
-    {
-      id: "copy_link" as const,
-      label: "Copy link",
-      run: () => {
-        copyGoalText(visible.href, "Link copied");
-      },
-    },
     {
       id: "copy_done_condition" as const,
       label: "Copy the done condition",
@@ -1363,6 +1334,7 @@ function GoalRecordStory({
       },
     },
     {
+      id: "history" as const,
       label: "History",
       run: () => {
         setTab("details");
@@ -1373,6 +1345,36 @@ function GoalRecordStory({
         });
       },
     },
+    {
+      id: "copy_link" as const,
+      label: "Copy link",
+      run: () => {
+        copyGoalText(visible.href, "Link copied");
+      },
+    },
+    ...((
+      record
+        ? record.finished &&
+          record.mayCheck &&
+          (recordAccess
+            ? record.ownerId === recordAccess.id
+            : visible.owner === visible.reader)
+        : currentState === "achieved-owner"
+    )
+      ? [
+          {
+            id: "reopen" as const,
+            label: "Reopen",
+            run: () => {
+              if (record) termsOwner?.act(record.id, { kind: "reopen" });
+              else setCurrentState("active");
+            },
+          },
+        ]
+      : []),
+    ...(visible.canConfirm
+      ? [{ id: "drop" as const, label: "Drop this goal…", run: show("drop") }]
+      : []),
   ];
   const decisionNavigation = location && (
     <Notice role="status">Opened {location}</Notice>

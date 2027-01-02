@@ -7,10 +7,10 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AskHostRequest, AskQuestion, AskedRequest, Caller, FactsReader, HostRequestKind,
-    HostRequestWords, HostTarget, KindDecision, KindOperation, LibraryState, NewKnowledgeEntry,
-    NewSpace, PersonRequestContent, PersonRequestError, PersonRequestSource, Position,
-    REQUEST_REMINDER_DUE, REQUEST_REMINDERS_LEASE, RequestForm, RequestKinds, SpaceRole,
+    ActorChannel, AskHostRequest, AskHostTarget, AskQuestion, AskedRequest, Caller, FactsReader,
+    HostRequestKind, HostRequestWords, KindDecision, KindOperation, LibraryState,
+    NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestError, PersonRequestSource,
+    Position, REQUEST_REMINDER_DUE, REQUEST_REMINDERS_LEASE, RequestForm, RequestKinds, SpaceRole,
     add_request_reminders, add_space_member, ask_question, ask_request, create_space_as_owner,
     moment_facts, read_events, read_person_request, record_request_opening_if_needed,
     remove_person, submit_person_request,
@@ -700,7 +700,7 @@ async fn ask_host(
         kind: "ref.vendor_check".into(),
         space: space.map(str::to_owned),
         to: to.person_id.clone(),
-        target: Some(HostTarget {
+        target: Some(AskHostTarget {
             kind: "vendor".into(),
             id: "vendor-42".into(),
             title: "Vendor 42".into(),

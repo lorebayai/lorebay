@@ -4126,3 +4126,66 @@ fn assert_export_stepped_in_markdown(zip: &mut ZipArchive<Cursor<Vec<u8>>>, key:
     assert!(!section.contains("Discard this advice"), "{md}");
     assert!(!section.contains(": \n"), "{md}");
 }
+
+#[tokio::test]
+async fn space_export_keeps_wrapped_check_linked_approval_values() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let agent = &store.fixture.agent;
+        let goal = state
+            .run_write(async |write| set_goal(write, &owner, SPACE, goal_input()).await)
+            .await
+            .unwrap();
+        let goal_target = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: &goal.key,
+        };
+        state
+            .run_write(async |write| pursue_goal(write, agent, goal_target).await)
+            .await
+            .unwrap();
+        let task_input = NewTask::builder()
+            .title(TaskTitle::try_from("Verify deploy region".to_owned()).unwrap())
+            .goal(Some(goal.key.clone()))
+            .build();
+        let task = state
+            .run_write(async |write| create_task(write, agent, SPACE, task_input).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| claim_task(write, agent, target(&task)).await)
+            .await
+            .unwrap();
+        let check_id = goal.terms.checks[0].id;
+        let approval: AskApproval = serde_json::from_value(serde_json::json!({
+            "to": owner.person_id,
+            "task_id": task.task_id.expose(),
+            "check": check_id.to_string(),
+            "action": "Deploy region",
+            "values": [{ "name": "Region", "value": "eu-west-1" }]
+        }))
+        .unwrap();
+        let asked = state
+            .run_write(async |write| ask_approval(write, agent, SPACE, approval).await)
+            .await
+            .unwrap()
+            .request;
+        let (data, markdown) = export_request_files(
+            store,
+            &state,
+            &owner,
+            ExportScope::Space(SPACE),
+            &asked.details.id,
+        )
+        .await;
+        assert!(markdown.contains("- Region: eu-west-1\n"), "{markdown}");
+        assert_eq!(
+            data["values"],
+            serde_json::json!([{ "name": "Region", "value": "eu-west-1" }]),
+            "{data}"
+        );
+    })
+    .await;
+}

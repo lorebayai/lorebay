@@ -11,9 +11,10 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import type { GoalRead } from "../../api/goals";
+import { useRef, useState } from "react";
+import type { GoalHistory, GoalRead } from "../../api/goals";
 import { isReleased } from "../../capabilities";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { copyText } from "../../shell/copy-text";
 import { useAppRefresh } from "../../shell/navigation";
 import {
@@ -25,8 +26,11 @@ import {
 import type { GoalTab } from "../../views/spaces/goals/goal-page/goal-model";
 import { GoalPageView } from "../../views/spaces/goals/goal-page/goal-page-view";
 import { waitingConfirmation } from "../../views/spaces/goals/goal-page/goal-waiting";
+import { getGoalDoneConditionAction, reopenGoalAction } from "../actions/goal";
 import { useGoalDecision } from "./goal-decision";
+import { GoalDropDialog, GoalEditDialog } from "./goal-edit-drop";
 import { GoalFinding } from "./goal-finding";
+import { networkResult } from "./network-result";
 import { GoalMakeRepeat } from "./goal-make-repeat";
 import {
   defaultGoalTab,
@@ -55,6 +59,9 @@ export interface GoalClientProps {
   space: TaskSpaceAccess;
   spaceName?: string;
   goal: GoalRead;
+  history?: GoalHistory;
+  members?: readonly { id: string; name: string }[];
+  today?: string;
   stepUpToken?: string;
   inboxNoticeHref?: string;
   clock: { locale: string; now: number; timeZone: string };
@@ -69,6 +76,9 @@ export function GoalClient({
   space,
   spaceName,
   goal,
+  history,
+  members = [],
+  today,
   stepUpToken,
   inboxNoticeHref,
   clock,
@@ -77,10 +87,15 @@ export function GoalClient({
   const router = useRouter();
   const refresh = useAppRefresh();
   const phone = usePhone();
+  const todayValue = today ?? new Date(clock.now).toISOString().slice(0, 10);
   const [prevState, setPrevState] = useState(goal.state);
   const [tab, setTab] = useState<GoalTab>(() => defaultGoalTab(goal));
   const [openCheck, setOpenCheck] = useState<string | undefined>();
   const [manual, setManual] = useState<{ label: string; value: string }>();
+  const [reopenAcceptedState, setReopenAcceptedState] = useState<string>();
+  const reopening = useRef(false);
+  const reopenKeyRef = useRef<string | undefined>(undefined);
+  const copyingDone = useRef(false);
   const {
     openDialog,
     closeDialog,
@@ -106,6 +121,7 @@ export function GoalClient({
   if (prevState !== goal.state) {
     setPrevState(goal.state);
     setTab(defaultGoalTab(goal));
+    if (goal.state === "active") setReopenAcceptedState(undefined);
   }
   const checks = projectGoalChecks(t, goal, clock.locale, clock.timeZone, {
     namespace: scene.namespace,
@@ -267,6 +283,74 @@ export function GoalClient({
   }
 
   const liveHref = sceneRouteHref(webBase, scene, "goal_live", goal.key);
+  const copyDoneConditionOn = isReleased(
+    "copy_done_condition",
+    scene.navigation.released,
+  );
+  const handleCopyDoneCondition = () => {
+    if (copyingDone.current) return;
+    copyingDone.current = true;
+    void networkResult(() =>
+      getGoalDoneConditionAction({
+        namespace: namespaceId,
+        space: scene.spaceId,
+        goal: goal.id,
+      }),
+    )
+      .then((answer) => {
+        if (!answer.ok) {
+          setNotice(
+            refusalText(t, answer) ??
+              t("web.goalPages.page.decisionUnavailable"),
+          );
+          return;
+        }
+        copyValue(
+          answer.value.text,
+          t("web.goalPages.page.doneConditionCopied"),
+          t("web.goalPages.page.doneConditionManual"),
+        );
+      })
+      .catch(() => {
+        setNotice(t("web.goalPages.page.decisionUnavailable"));
+      })
+      .finally(() => {
+        copyingDone.current = false;
+      });
+  };
+  const handleReopen = () => {
+    if (reopening.current || reopenAcceptedState === goal.state) return;
+    reopening.current = true;
+    const key = reopenKeyRef.current ?? newIdempotencyKey();
+    reopenKeyRef.current = key;
+    void networkResult(() =>
+      reopenGoalAction({
+        namespace: namespaceId,
+        space: scene.spaceId,
+        goal: goal.id,
+        idempotencyKey: key,
+      }),
+    )
+      .then((answer) => {
+        if (!answer.ok) {
+          if (answer.code !== "unavailable") reopenKeyRef.current = undefined;
+          setNotice(
+            refusalText(t, answer) ?? t("web.goalPages.page.reopenFailed"),
+          );
+          if (answer.code === "goal.state_invalid") refresh();
+          return;
+        }
+        setReopenAcceptedState(goal.state);
+        reopenKeyRef.current = undefined;
+        refresh();
+      })
+      .catch(() => {
+        setNotice(t("web.goalPages.page.reopenFailed"));
+      })
+      .finally(() => {
+        reopening.current = false;
+      });
+  };
   const historyHref = sceneRouteHref(webBase, scene, "goal_history", goal.key);
   const openLive = liveHref && {
     id: "open_live_view" as const,
@@ -279,6 +363,26 @@ export function GoalClient({
   const menu = goalHref
     ? [
         ...(openLive ? [openLive] : []),
+        ...(canAct && goal.state === "active"
+          ? [
+              {
+                id: "edit" as const,
+                label: t("web.goalPages.page.editGoal"),
+                run: () => {
+                  openDialog({ kind: "edit" });
+                },
+              },
+            ]
+          : []),
+        ...(copyDoneConditionOn
+          ? [
+              {
+                id: "copy_done_condition" as const,
+                label: t("web.goalPages.page.copyDoneCondition"),
+                run: handleCopyDoneCondition,
+              },
+            ]
+          : []),
         ...(historyHref
           ? [
               {
@@ -287,6 +391,15 @@ export function GoalClient({
                 run: () => {
                   router.push(historyHref);
                 },
+              },
+            ]
+          : []),
+        ...(canAct && (goal.state === "achieved" || goal.state === "dropped")
+          ? [
+              {
+                id: "reopen" as const,
+                label: t("web.goalPages.page.reopenGoal"),
+                run: handleReopen,
               },
             ]
           : []),
@@ -312,6 +425,17 @@ export function GoalClient({
             );
           },
         },
+        ...(canAct && goal.state === "active"
+          ? [
+              {
+                id: "drop" as const,
+                label: t("web.goalPages.page.dropGoal"),
+                run: () => {
+                  openDialog({ kind: "drop" });
+                },
+              },
+            ]
+          : []),
       ]
     : [];
 
@@ -425,7 +549,13 @@ export function GoalClient({
           inboxBase,
           namespaceId,
         )}
-        details={projectGoalDetails(t, goal, clock.locale, clock.timeZone)}
+        details={projectGoalDetails(
+          t,
+          goal,
+          clock.locale,
+          clock.timeZone,
+          history,
+        )}
         onNavigate={(href) => {
           router.push(href);
         }}
@@ -442,6 +572,30 @@ export function GoalClient({
           canWrite={canWrite}
           phone={phone}
           onClose={closeDialog}
+        />
+      )}
+      {dialog?.kind === "edit" && canAct && goal.state === "active" && (
+        <GoalEditDialog
+          namespaceId={namespaceId}
+          spaceId={scene.spaceId}
+          goal={goal}
+          released={scene.navigation.released}
+          members={members}
+          today={todayValue}
+          locale={clock.locale}
+          phone={phone}
+          onClose={closeDialog}
+          onRefresh={refresh}
+        />
+      )}
+      {dialog?.kind === "drop" && canAct && goal.state === "active" && (
+        <GoalDropDialog
+          namespaceId={namespaceId}
+          spaceId={scene.spaceId}
+          goal={goal}
+          phone={phone}
+          onClose={closeDialog}
+          onRefresh={refresh}
         />
       )}
       {dialog?.kind === "make-repeat" && (

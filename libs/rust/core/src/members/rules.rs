@@ -1449,7 +1449,7 @@ async fn prepare_agent_viewer_departure(
 ) -> Result<Option<crate::DepartureRows>, SpaceMemberError> {
     match confirmation {
         RemovalConfirmation::Preview => Err(preview_agent_viewer(
-            write.transaction(),
+            (write.transaction(), &write.state().settings().catalogs),
             caller,
             input,
             (agent_name.to_owned(), space_name.to_owned()),
@@ -1470,13 +1470,13 @@ async fn prepare_agent_viewer_departure(
 }
 
 async fn preview_agent_viewer(
-    tx: &DatabaseTransaction,
+    (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     caller: &Caller,
     input: &AgentDepartureInput,
     (agent_name, space_name): (String, String),
     (space_id, sponsor_id, agent_id): (Uuid, Uuid, Uuid),
 ) -> SpaceMemberError {
-    let effects = match preview_agent_departure(tx, &caller.tenant_id, input).await {
+    let effects = match preview_agent_departure(tx, &caller.tenant_id, input, catalogs).await {
         Ok(effects) => effects,
         Err(error) => return agent_member_error(error),
     };
@@ -1504,7 +1504,7 @@ async fn verify_agent_viewer_confirmation(
         .map_err(agent_member_error)?;
     let now = write.pick_now().await?;
     let effects = rows
-        .effective_counts(write.transaction(), now)
+        .effective_counts(write.transaction(), now, &write.state().settings().catalogs)
         .await
         .map_err(agent_member_error)?;
     let preview =

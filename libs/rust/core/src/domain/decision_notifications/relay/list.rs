@@ -20,6 +20,7 @@ use super::super::super::{
     request_reads::waiting_notice,
     short_links::{request_short_link, short_link},
     space_access::check_active_person,
+    stored_reason::decode_request_option,
     waiting_requests::{WaitingRequestFilters, resolve_request_space, validate_request_filters},
 };
 use crate::entity::space_goal_pursuit;
@@ -357,7 +358,13 @@ fn relayed_item(
     let target = targets.target(row, settings, person_read);
     let mapped = request.and_then(|request| {
         let id = row.mapped_option_id?.to_string();
-        option_label(request, &id).map(|label| RelayOption { id, label })
+        let decoded = decode_request_option(request, &id, &settings.catalogs)?;
+        Some(RelayOption {
+            id,
+            label: decoded.text,
+            label_code: decoded.code,
+            label_values: decoded.values,
+        })
     });
     let attribution = attribution(
         row,
@@ -366,7 +373,7 @@ fn relayed_item(
         (target.as_ref(), pursuits),
         &agent,
     );
-    let outcome = relay_decision_outcome(row, request, mapped.as_ref());
+    let outcome = relay_decision_outcome(row, request, mapped.as_ref(), &settings.catalogs);
     let relay = build_request_relay(
         row,
         agent,
@@ -486,7 +493,7 @@ impl RelayTargets {
         person_read: bool,
     ) -> Option<RelayedDecisionTarget> {
         let request = row.request_id.and_then(|id| self.requests.get(&id));
-        let (key, title) = relay_target(row, self, request);
+        let (key, title) = relay_target(row, self, request, &settings.catalogs);
         let result = self.results.get(&row.id);
         let (kind, link_kind, id, token, version) = if let Some((entry, version)) = self.entry(row)
         {
@@ -534,16 +541,17 @@ fn relay_decision_outcome(
     row: &relay::Model,
     request: Option<&request::Model>,
     mapped: Option<&RelayOption>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> String {
     if matches!(row.operation.as_str(), "answer_request" | "answer_goal") {
         return request
             .filter(|request| request.decision_id == Some(row.id))
-            .map(decision_outcome)
+            .map(|request| decision_outcome(request, catalogs))
             .or_else(|| mapped.map(|option| option.label.clone()))
             .unwrap_or_else(|| "Answered".into());
     }
     if let Some(request) = request {
-        return relay_outcome(request, row);
+        return relay_outcome(request, row, catalogs);
     }
     match row.operation.as_str() {
         "up_to_date_knowledge" => "Marked up to date",

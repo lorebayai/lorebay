@@ -715,7 +715,11 @@ async fn named_withdrawals(
         listed,
         handoffs,
         visible,
-        (&named_requests, &readable_requests),
+        (
+            &named_requests,
+            &readable_requests,
+            &state.settings().catalogs,
+        ),
     ))
 }
 
@@ -1158,7 +1162,11 @@ fn render_withdrawals(
     requests: &[space_person_request::Model],
     handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
     visible: &BTreeMap<Uuid, String>,
-    (named_requests, readable_requests): (&HashSet<Uuid>, &BTreeSet<String>),
+    (named_requests, readable_requests, catalogs): (
+        &HashSet<Uuid>,
+        &BTreeSet<String>,
+        &lorebay_messages::Catalogs,
+    ),
 ) -> Vec<SpaceWithdrawnRequestsPreview> {
     let mut withdrawals = BTreeMap::<Option<Uuid>, (u64, Vec<DepartureRequestName>)>::new();
     for request in requests {
@@ -1169,7 +1177,7 @@ fn render_withdrawals(
             let (count, names) = withdrawals.entry(request.space_id).or_default();
             *count += 1;
             if named_requests.contains(&request.id) {
-                names.push(departure_request_name(request));
+                names.push(departure_request_name(request, catalogs));
             }
         }
     }
@@ -1235,7 +1243,14 @@ async fn preview_handoffs(
             .or_default()
             .push((successor, roles.authorized()));
     }
-    preview_departure_handoffs(transaction, &pending, roster, person_id, &new_owners).await
+    preview_departure_handoffs(
+        transaction,
+        &pending,
+        roster,
+        person_id,
+        (&new_owners, &state.settings().catalogs),
+    )
+    .await
 }
 
 async fn render_handoffs(

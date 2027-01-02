@@ -96,10 +96,11 @@ pub(super) use words::{
 };
 pub use write::set_goal;
 
-pub(in crate::domain) use check_state::state_words;
+pub(in crate::domain) use check_state::{finding_reading, state_words};
 pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::{check_counts, current_checks, summaries_with_updates};
 pub(in crate::domain) use revise::revise as revise_goal_request;
+pub(in crate::domain) use words::target as check_target;
 
 mod ack;
 mod bearings;
@@ -1789,12 +1790,14 @@ pub enum GoalError {
     DropPreview {
         goal: String,
         preview: Vec<Message>,
+        effects: Box<DropEffects>,
         confirmation: String,
     },
     #[error("{}", self.message().english())]
     DropPreviewChanged {
         goal: String,
         preview: Vec<Message>,
+        effects: Box<DropEffects>,
         confirmation: String,
     },
     #[error(transparent)]
@@ -2089,6 +2092,15 @@ pub struct GoalGateEdit {
     pub wording: Option<String>,
     /// The replacement deciding person by ID or username.
     pub person: Option<String>,
+}
+
+/// Structured counts and pursuer name carried alongside drop preview lines.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+pub struct DropEffects {
+    pub canceled_tasks: usize,
+    pub told_tasks: usize,
+    pub withdrawn_requests: usize,
+    pub released_agent: Option<String>,
 }
 
 /// A reason and confirmation for dropping a goal.

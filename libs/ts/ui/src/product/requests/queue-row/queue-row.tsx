@@ -40,6 +40,12 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   actor: KindActor;
   phone?: boolean;
   variant?: "compact";
+  /** Compact rows only: keeps the detail line in sight on a phone. */
+  showDetailOnPhone?: boolean;
+  /** Compact rows only: cuts the words at one line instead of two. */
+  singleLine?: boolean;
+  /** Compact rows only: the row is words, with nothing to open. */
+  readOnly?: boolean;
   unread?: boolean;
   unreadLabel?: string;
   waiting?: boolean;
@@ -92,6 +98,9 @@ export function QueueRow({
   onLinkClick,
   actor,
   phone,
+  showDetailOnPhone,
+  singleLine,
+  readOnly,
   variant,
   unread,
   unreadLabel,
@@ -127,6 +136,7 @@ export function QueueRow({
     variant === "compact" && minutes !== undefined && minutes >= 1440
       ? fmt.age(minutes, "words")
       : when;
+  const hideDetail = phone && !showDetailOnPhone;
   const tileLetter = actor.initial ?? personInitials(actor.name, 1);
   const content =
     variant === "compact" ? (
@@ -166,15 +176,17 @@ export function QueueRow({
             <strong className={css.indexWords} dir="auto" ref={original}>
               {isolateValues(words)}
             </strong>
-            {phone && actor.name && (
+            {hideDetail && actor.name && (
               <VisuallyHidden> · {actor.name}</VisuallyHidden>
             )}
-            {phone && !phoneOutcome && (accessibleSuffix ?? detailSuffix) && (
-              <VisuallyHidden>
-                {" · "}
-                {accessibleSuffix ?? detailSuffix}
-              </VisuallyHidden>
-            )}
+            {hideDetail &&
+              !phoneOutcome &&
+              (accessibleSuffix ?? detailSuffix) && (
+                <VisuallyHidden>
+                  {" · "}
+                  {accessibleSuffix ?? detailSuffix}
+                </VisuallyHidden>
+              )}
             {unread && unreadLabel && (
               <VisuallyHidden> · {unreadLabel}</VisuallyHidden>
             )}
@@ -188,7 +200,7 @@ export function QueueRow({
               </strong>
             )}
           </span>
-          {(!phone ||
+          {(!hideDetail ||
             detailError ||
             outcomeCue ||
             (showSpace && space) ||
@@ -200,16 +212,16 @@ export function QueueRow({
               role={detailError ? "alert" : undefined}
             >
               {detailError && <Icon icon={CircleAlert} />}
-              {(!phone || detailError || outcomeCue) && (
+              {(!hideDetail || detailError || outcomeCue) && (
                 <span className={css.detailText}>{detail}</span>
               )}
-              {!phone && detailSuffix && (
+              {!hideDetail && detailSuffix && (
                 <span className={css.quietSuffix}>
                   <span aria-hidden="true"> · </span>
                   <span data-row-status="">{detailSuffix}</span>
                 </span>
               )}
-              {phone && (detailError || outcomeCue) && detailSuffix && (
+              {hideDetail && (detailError || outcomeCue) && detailSuffix && (
                 <span className={css.quietSuffix}>
                   <span aria-hidden="true"> · </span>
                   <span data-row-status="">{detailSuffix}</span>
@@ -217,19 +229,19 @@ export function QueueRow({
               )}
               {!detailError && !outcomeCue && showSpace && space && (
                 <span className={css.quietSuffix}>
-                  {!phone && " · "}
+                  {!hideDetail && " · "}
                   <bdi>{space}</bdi>
                 </span>
               )}
               {phone && !detailError && !outcomeCue && showKind && (
                 <span className={css.quietSuffix}>
-                  {showSpace && space && " · "}
+                  {(!hideDetail || (showSpace && space)) && " · "}
                   {t(activityKindKeys[kind])}
                 </span>
               )}
               {phone && !detailError && !outcomeCue && showAge && shownWhen && (
                 <span className={css.quietSuffix}>
-                  {((showSpace && space) || showKind) && " · "}
+                  {(!hideDetail || (showSpace && space) || showKind) && " · "}
                   <bdi>{shownWhen}</bdi>
                 </span>
               )}
@@ -258,7 +270,7 @@ export function QueueRow({
               <bdi>{shownWhen}</bdi>
             </span>
           )}
-          {phone && (
+          {phone && !readOnly && (
             <Icon
               icon={ChevronRight}
               size="sm"
@@ -345,9 +357,14 @@ export function QueueRow({
         "data-read": read || undefined,
         "data-reserve-dot": reserveDot || undefined,
         "data-variant": variant,
+        "data-single-line": singleLine || undefined,
         children: (
           <>
-            {href ? (
+            {readOnly ? (
+              <div className={css.indexItem} data-read-only="">
+                {content}
+              </div>
+            ) : href ? (
               <a
                 href={href}
                 data-queue-row={id}

@@ -143,6 +143,7 @@
     "baselineLabel": "Baseline",
     "targetLabel": "Target",
     "addCheck": "Add another check",
+    "removeCheckNumber": "Remove check {number}",
     "moreSettings": "More settings",
     "constraintsLabel": "Constraints\u00a0<opt>·\u00a0optional</opt>",
     "updatesLabel": "Updates",

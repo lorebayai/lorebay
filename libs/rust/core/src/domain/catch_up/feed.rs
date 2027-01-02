@@ -14,7 +14,7 @@ use uuid::Uuid;
 use super::feed_query::{FeedSpace, Selection, feed_access, space_in};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use super::mutes::ActiveMutes;
-use crate::domain::goals::{GoalHealthValue, GoalState};
+use crate::domain::goals::{GoalHealthValue, GoalReading, GoalState, GoalTarget};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{member, space, space_person};
@@ -224,6 +224,22 @@ pub struct FeedLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub label_count: Option<usize>,
+    /// The permitted task failure reason in the author's words in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub failure_reason: Option<String>,
+    /// The previous goal owner on a pass-on line in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub from: Option<FeedPerson>,
+    /// The new goal owner on a pass-on line in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub to: Option<FeedPerson>,
+    /// A target check reading and its target definition in a web answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub measure: Option<FeedMeasure>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -231,6 +247,17 @@ pub struct FeedLine {
 pub struct FeedAsk {
     pub kind: String,
     pub blocking: bool,
+    /// The short recorded question or prompt when present and readable.
+    #[schema(required = true)]
+    pub question: Option<String>,
+}
+
+/// A target check reading paired with its wording-version target definition.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedMeasure {
+    pub reading: GoalReading,
+    pub target: GoalTarget,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

@@ -165,6 +165,7 @@ export interface TestedOutcome {
 
 export interface Tested {
   whoKind?: "agent" | "person";
+  whoId?: string;
   id: string;
   title: string;
   state: CheckState;

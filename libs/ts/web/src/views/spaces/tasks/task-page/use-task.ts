@@ -256,6 +256,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   liveResult?: LiveTaskResultBinding;
   duplicateTaskKeys?: ReadonlySet<string>;
   layout: "page" | "panel" | "sheet";
+  viewerId?: string;
   embedded?: "list" | "board";
   returnedPrompt?: { label: string; text: string };
   deliverable?: {
@@ -1727,6 +1728,7 @@ export function useTask(
     },
     setStepUp,
     focusVerdictId: props.focusVerdictId,
+    viewerId: props.viewerId,
     notMeError: props.notMeError,
     pendingTakeBackVerdictId: props.pendingTakeBackVerdictId,
     takeBackVerdict: (id?: string) => {

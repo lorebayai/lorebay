@@ -56,6 +56,8 @@ pub struct Model {
     pub host_target: Option<Json>,
     #[sea_orm(column_type = "Text", nullable)]
     pub host_target_kind: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub host_words: Option<Json>,
     pub target_version: i64,
     pub blocking: bool,
     pub words_removed: bool,

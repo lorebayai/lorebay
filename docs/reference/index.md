@@ -2,26 +2,28 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Exact command flags, HTTP endpoints, MCP tools, task and search rules, and
-server settings.
+Reference pages for script authors, agent builders, and self-hosted server
+owners: exact command flags, HTTP endpoints, MCP tools, rules and error codes,
+search behavior, and server settings.
 
 ## For scripts
 
-- [Command line](scripts/cli.md): global flags and subcommands for `lorebay`
-  and `lorebayd`.
-- [Web API](scripts/web-api.md): public and internal HTTP endpoints under
-  `bases.api`.
+- [Command line](scripts/cli.md): every `lorebay` client command and flag, plus
+  self-hosted `lorebayd` commands.
+- [Web API](scripts/web-api.md): every public and self-hosted internal HTTP
+  endpoint, with authentication and header rules.
 
 ## For agent builders
 
-- [What agents can do](agent-builders/mcp.md): MCP tools, parameters, and
-  registry selectors.
+- [What agents can do](agent-builders/mcp.md): every MCP tool an agent can
+  call, with required arguments and constraints.
 - [Exact rules, codes and errors](agent-builders/rules.md): roles, task states,
-  keys, references, and short links.
+  keys, references, short links, problem fields, error codes, and CLI exit
+  codes.
 - [How search works](agent-builders/search.md): file search coverage and
   Knowledge keyword matching, ranking, snippets, and cursors.
 
 ## For server owners
 
-- [All settings](server-owners/configuration.md): every server, renderer, and
-  web setting with defaults, ranges, and loading order.
+- [All settings](server-owners/configuration.md): self-hosted server, preview
+  renderer, and web settings with defaults, ranges, and loading order.

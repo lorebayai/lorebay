@@ -54,6 +54,7 @@ pub(crate) fn build(
         "extensions":released_extensions,
         "commands":commands,
         "help_email":config.help_email,
+        "docs_url":config.docs_url_enabled(),
         "default_language":config.default_language,
     });
     let discovery = serde_json::to_vec(&answer)

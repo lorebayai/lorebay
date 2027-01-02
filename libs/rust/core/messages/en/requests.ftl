@@ -20,6 +20,7 @@ core-request-already-withdrawn = Request is already withdrawn.
 core-request-withdrawn-without-actor = Nothing was recorded. { $request } was withdrawn at { $time }.
 core-request-approved-without-decider = Nothing new was recorded. { $request } was already approved at { $time }: '{ $words }'.
 core-request-not-held-join = Only a request Core opened for a held join takes a server's approval.
+core-request-allow-agent-join = Allow { $agent } to join
 core-request-private-change = A change only the people it concerns can see
 
 core-access-role-not-allowed-own-proposal = You proposed this, so an owner or admin approves it
@@ -71,6 +72,7 @@ core-validation-failed-hold-and-undo = Send hold or undo, not both.
 core-validation-failed-hold-and-held = Send hold or held, not both.
 core-validation-failed-held-id = Provide a hold UUID.
 core-validation-failed-host-reason-code = Reason code must be 1 to 100 portable ASCII key characters.
+core-validation-failed-host-message-unregistered = Message code isn't in any registered catalog, or its values don't match.
 core-validation-failed-host-withdrawal = Host withdrawal applies only to host request kinds.
 core-validation-failed-kind-achievement = { $request } asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet.
 core-validation-failed-kind-agent-join = { $request } is an agent's request to join. Use lorebay request approve or lorebay request decline.

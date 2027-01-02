@@ -36,7 +36,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Ellipsis,
   MessageSquare,
 } from "lucide-react";
@@ -122,6 +121,9 @@ export interface GoalPageViewProps extends SceneNavigation {
       | "copy_link"
       | "copy_done_condition"
       | "open_live_view"
+      | "edit"
+      | "drop"
+      | "reopen"
       | "history"
       | "make_repeat";
     label: string;
@@ -505,7 +507,6 @@ function GoalPage(input: GoalPageViewProps) {
     Boolean(details.history?.length) &&
     !menu?.some(({ id }) => id === "history");
   const pin = props.pin;
-  const copyLink = menu?.find(({ id }) => id === "copy_link");
   const openHistory = () => {
     setOpenFolds((current) => ({ ...current, details: true }));
     onTab("details");
@@ -528,10 +529,44 @@ function GoalPage(input: GoalPageViewProps) {
       data-goal-actions=""
     />
   );
+  const hasMenuHistory = Boolean(
+    menu?.some(
+      (item) =>
+        item.id === "history" ||
+        item.label === t("web.goalPages.page.historyMenu"),
+    ),
+  );
+  const rawMenu = (menu ?? []).flatMap((item) => {
+    if (item.id === "copy_link" && hasHistory && !hasMenuHistory) {
+      return [
+        {
+          id: "history" as const,
+          label: t("web.goalPages.page.historyMenu"),
+          run: openHistory,
+        },
+        item,
+      ];
+    }
+    return [item];
+  });
+  const withHistory =
+    hasHistory && !hasMenuHistory && !menu?.some(({ id }) => id === "copy_link")
+      ? [
+          ...rawMenu,
+          {
+            id: "history" as const,
+            label: t("web.goalPages.page.historyMenu"),
+            run: openHistory,
+          },
+        ]
+      : rawMenu;
+  const menuItems = [
+    ...withHistory.filter(({ id }) => id !== "drop"),
+    ...withHistory.filter(({ id }) => id === "drop"),
+  ];
   const tools = (onComments ||
-    Boolean(menu?.length) ||
+    Boolean(menuItems.length) ||
     Boolean(pin) ||
-    hasHistory ||
     phone) && (
     <div className={css.tools}>
       {!phone && onComments && (
@@ -569,34 +604,34 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </PhoneSheetAction>
               )}
-              {copyLink && (
-                <PhoneSheetAction icon={Copy} onClick={copyLink.run}>
-                  {copyLink.label}
-                </PhoneSheetAction>
-              )}
-              {menu?.map((item) =>
-                item === copyLink ? null : (
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map((item) => (
                   <PhoneSheetAction
                     key={item.id ?? item.label}
                     onClick={item.run}
                   >
                     {item.label}
                   </PhoneSheetAction>
-                ),
-              )}
-              {hasHistory && (
-                <PhoneSheetAction onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </PhoneSheetAction>
-              )}
+                ))}
               <PhoneSheetAction onClick={openDetailsSheet}>
                 {t("web.goalPages.page.seeDetails")}
               </PhoneSheetAction>
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map((item) => (
+                  <PhoneSheetAction
+                    key={item.id ?? item.label}
+                    onClick={item.run}
+                  >
+                    {item.label}
+                  </PhoneSheetAction>
+                ))}
             </>
           }
         />
       ) : (
-        (Boolean(menu?.length) || hasHistory || phone) && (
+        (Boolean(menuItems.length) || phone) && (
           <Menu presentation={phone ? "sheet" : "popover"}>
             <MenuTrigger render={moreTrigger} />
             <MenuContent>
@@ -609,21 +644,25 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </MenuItem>
               )}
-              {menu?.map(({ id, label, run }) => (
-                <MenuItem key={id ?? label} onClick={run}>
-                  {label}
-                </MenuItem>
-              ))}
-              {hasHistory && (
-                <MenuItem onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </MenuItem>
-              )}
+              {menuItems
+                .filter(({ id }) => id !== "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
               {phone && (
                 <MenuItem onClick={openDetailsSheet}>
                   {t("web.goalPages.page.seeDetails")}
                 </MenuItem>
               )}
+              {menuItems
+                .filter(({ id }) => id === "drop")
+                .map(({ id, label, run }) => (
+                  <MenuItem key={id ?? label} onClick={run}>
+                    {label}
+                  </MenuItem>
+                ))}
             </MenuContent>
           </Menu>
         )
@@ -930,6 +969,7 @@ function GoalPage(input: GoalPageViewProps) {
           )}
           {opened ? (
             <CheckSubView
+              showTargetReadings={canCheck}
               key={opened.id}
               check={opened}
               headingLevel={1}
@@ -940,7 +980,13 @@ function GoalPage(input: GoalPageViewProps) {
             />
           ) : checksOpenPhone ? (
             <div className={css.phoneChecksBody}>
-              <ChecksTab {...checks} phone inlineMode onCheck={checkThis} />
+              <ChecksTab
+                {...checks}
+                phone
+                inlineMode
+                showTargetReadings={canCheck}
+                onCheck={checkThis}
+              />
             </div>
           ) : showPhoneWaiting && waiting ? (
             <div className={css.phoneScreen}>
@@ -1199,6 +1245,7 @@ function GoalPage(input: GoalPageViewProps) {
                     phone={false}
                     onCheck={checkThis}
                     inlineMode
+                    showTargetReadings={canCheck}
                   />
                 </>
               )}

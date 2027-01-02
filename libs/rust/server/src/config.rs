@@ -56,6 +56,9 @@ pub struct ServerConfig {
     pub web_process_url: Option<String>,
     /// Address "Email us" writes to; discovery gives it to anyone who reaches the server.
     pub help_email: Option<String>,
+    /// User manual HTTP(S) address for discovery and the agent introduction; empty disables both.
+    #[builder(default = DEFAULT_DOCS_URL.to_owned())]
+    pub docs_url: String,
     /// An offered language; discovery gives it to the pages of someone whose browser asks for none.
     #[builder(default = DEFAULT_LANGUAGE.to_owned())]
     pub default_language: String,
@@ -190,6 +193,11 @@ impl ServerConfig {
         let mut root = checks.root();
         let (http, _) = self.capacity.http().check(&mut root.group("capacity"));
         http.readiness_timeout
+    }
+
+    /// Configured manual address when nonempty.
+    pub(crate) fn docs_url_enabled(&self) -> Option<&str> {
+        (!self.docs_url.is_empty()).then_some(self.docs_url.as_str())
     }
 
     /// Runs `check`, returning the settings each crate built.
@@ -428,6 +436,11 @@ impl ServerConfig {
         }) {
             group.refuse("help_email", "an email address");
         }
+        if let Some(value) = self.docs_url_enabled()
+            && parse_docs_url(value).is_none()
+        {
+            group.refuse("docs_url", "an HTTP or HTTPS URL with a host, or empty");
+        }
     }
 
     fn check_default_language(&self, catalogs: &Catalogs, group: &mut Group<'_>) {
@@ -579,9 +592,15 @@ impl Built {
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
+const DEFAULT_DOCS_URL: &str = "https://docs.lorebay.ai";
 const DEFAULT_LANGUAGE: &str = "en";
 const DEFAULT_ORG_NAME: &str = "Our organization";
 const DEFAULT_ORG_SLUG: &str = "team";
+
+pub(crate) fn parse_docs_url(value: &str) -> Option<Url> {
+    let url = Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.has_host()).then_some(url)
+}
 
 fn bootstrap_enabled() -> bool {
     true

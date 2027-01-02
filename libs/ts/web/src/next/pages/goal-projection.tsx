@@ -14,7 +14,12 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { GoalText } from "../../api/decision-review";
-import type { GoalRead, GoalReadCheck, GoalReadWaiting } from "../../api/goals";
+import type {
+  GoalHistory,
+  GoalRead,
+  GoalReadCheck,
+  GoalReadWaiting,
+} from "../../api/goals";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import type { DetailsTabProps } from "../../views/spaces/goals/goal-page/details-tab";
@@ -634,11 +639,31 @@ export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
   ].filter(Boolean);
 }
 
+export function projectGoalHistory(
+  history: GoalHistory | undefined,
+  locale: string,
+  timeZone: string,
+): DetailsTabProps["history"] {
+  if (!history) return undefined;
+  const local = formats(locale, timeZone);
+  const items = history.items.flatMap((chapter) =>
+    [...chapter.events].reverse().map((event, index) => ({
+      id: `${String(chapter.number)}:${event.kind}:${event.id}:${String(index)}`,
+      title: event.words,
+      detail: [event.by, `${local.monthDay(event.at)} ${local.time(event.at)}`]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+  );
+  return items.length > 0 ? items : undefined;
+}
+
 export function projectGoalDetails(
   t: Translate,
   goal: GoalRead,
   locale: string,
   timeZone: string,
+  history?: GoalHistory,
 ): DetailsTabProps {
   const utc = formats(locale, "UTC");
   const local = formats(locale, timeZone);
@@ -800,6 +825,7 @@ export function projectGoalDetails(
     outcome: <TermWords value={goal.terms.outcome} />,
     recorded: isProposed,
     terms,
+    history: projectGoalHistory(history, locale, timeZone),
   };
 }
 

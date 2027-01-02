@@ -26,6 +26,7 @@ import {
   fromGoalListAddress,
   goalsSearch,
   mapGoalSetupRefusal,
+  remapCheckServerErrors,
   toGoalListAddress,
   type GoalsQuery,
 } from "./goals-data";
@@ -133,7 +134,12 @@ export function GoalsClient({
     if (!next && shown.new === "1") change({ new: undefined });
   }
 
-  async function handleCreate(draft: GoalSetupDraft) {
+  async function handleCreate(
+    draft: GoalSetupDraft,
+    fields?: {
+      checks: readonly { formKey?: number; draftIndex?: number }[];
+    },
+  ) {
     if (submittingRef.current || !canSet) return;
     submittingRef.current = true;
     setPending(true);
@@ -168,11 +174,20 @@ export function GoalsClient({
         detail: refusalText(t, result),
         fieldErrors: "fieldErrors" in result ? result.fieldErrors : undefined,
       });
-      setServerErrors(mapped.serverErrors);
+      const draftIndices =
+        fields?.checks.map((check, i) => check.draftIndex ?? i) ?? [];
+      const formKeys =
+        fields?.checks.map((check, i) => check.formKey ?? i + 1) ?? [];
+      const remapped = remapCheckServerErrors(
+        mapped.serverErrors,
+        draftIndices,
+        formKeys,
+      );
+      setServerErrors(remapped);
       setServerErrorsVersion((v) => v + 1);
       setSubmitError(
         mapped.submitError ??
-          (!Object.values(mapped.serverErrors).some(Boolean)
+          (!Object.values(remapped).some(Boolean)
             ? t("web.goalPages.list.createUnavailable", { brand: t("brand") })
             : undefined),
       );
@@ -237,8 +252,8 @@ export function GoalsClient({
         const href = sceneRouteHref(webBase, scene, "goal", goal.key);
         if (href) router.push(href);
       }}
-      onCreate={(draft) => {
-        void handleCreate(draft);
+      onCreate={(draft, fields) => {
+        void handleCreate(draft, fields);
       }}
       onRetry={refresh}
       onBack={() => {
