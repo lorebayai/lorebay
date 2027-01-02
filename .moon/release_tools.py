@@ -97,12 +97,15 @@ def build_server_script(root, destination):
         for source in sorted((root / "deploy/server").glob("*.py")):
             shutil.copyfile(source, server_dir / source.name)
         (stage / "version").write_text(f"{version}\n", encoding="utf-8")
+        (stage / "__main__.py").write_text(
+            "import sys\nfrom server.__main__ import main\nsys.exit(main())\n",
+            encoding="utf-8",
+        )
         built = Path(temporary) / "lorebay-server"
         zipapp.create_archive(
             stage,
             target=built,
             interpreter="/usr/bin/env python3",
-            main="server.__main__:main",
         )
         built.chmod(0o755)
         os.replace(built, destination)
