@@ -734,28 +734,26 @@ async fn digest_daily_shows_top_three_more_link_and_omits_zero_counts() -> Resul
     Ok(())
 }
 
-#[tokio::test]
-async fn digest_weekly_orders_off_track_first_with_goal_bars_and_none_off_states() -> Result<()> {
-    let make = |name: &str, health: &str, passed: i64, total: i64| DigestGoal {
+fn weekly_goal(name: &str, health: &str, passed: i64, total: i64) -> Result<DigestGoal> {
+    Ok(DigestGoal {
         name: verbatim(name),
-        url: Some("https://lorebay.example.com/g/abc".parse().unwrap()),
+        url: Some("https://lorebay.example.com/g/abc".parse()?),
         checks_passed: Some(passed),
         checks_total: Some(total),
         state: Some("active".into()),
         health: Some(health.into()),
         note: Some(verbatim("Status note.")),
-    };
-    let off = vec![
-        make("G-1 Healthy goal", "on_track", 3, 3),
-        make("G-2 Slipped goal", "off_track", 1, 4),
-    ];
-    let email = send_custom_digest(
+    })
+}
+
+async fn send_weekly_goals(goals: Vec<DigestGoal>) -> Result<RenderedEmail> {
+    send_custom_digest(
         DigestFrequency::Weekly,
         Arc::new(FixedSections(DigestContributions {
             requests: Vec::new(),
             goals: vec![DigestSpace {
                 name: "Product".into(),
-                goals: off,
+                goals,
                 goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
                 more_count: 0,
                 done: 0,
@@ -765,6 +763,15 @@ async fn digest_weekly_orders_off_track_first_with_goal_bars_and_none_off_states
             }],
         })),
     )
+    .await
+}
+
+#[tokio::test]
+async fn digest_weekly_orders_off_track_first_with_goal_bars() -> Result<()> {
+    let email = send_weekly_goals(vec![
+        weekly_goal("G-1 Healthy goal", "on_track", 3, 3)?,
+        weekly_goal("G-2 Slipped goal", "off_track", 1, 4)?,
+    ])
     .await?;
     assert!(email.text.contains("Acme"), "{}", email.text);
     assert!(email.text.contains("1 goal off track"), "{}", email.text);
@@ -774,24 +781,13 @@ async fn digest_weekly_orders_off_track_first_with_goal_bars_and_none_off_states
     assert!(slipped < healthy);
     assert!(email.html.contains("1 of 4"), "{}", email.html);
     assert!(email.html.contains("width: 25%"), "{}", email.html);
+    Ok(())
+}
 
-    let all_on = send_custom_digest(
-        DigestFrequency::Weekly,
-        Arc::new(FixedSections(DigestContributions {
-            requests: Vec::new(),
-            goals: vec![DigestSpace {
-                name: "Product".into(),
-                goals: vec![make("G-1 Healthy goal", "on_track", 3, 3)],
-                goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
-                more_count: 0,
-                done: 0,
-                failed: 0,
-                more: None,
-                outside: None,
-            }],
-        })),
-    )
-    .await?;
+#[tokio::test]
+async fn digest_weekly_distinguishes_all_on_track_from_no_goals_off_track() -> Result<()> {
+    let all_on =
+        send_weekly_goals(vec![weekly_goal("G-1 Healthy goal", "on_track", 3, 3)?]).await?;
     assert!(
         all_on.text.contains("All goals on track"),
         "{}",
@@ -799,23 +795,7 @@ async fn digest_weekly_orders_off_track_first_with_goal_bars_and_none_off_states
     );
     assert!(all_on.text.contains("See your goals"), "{}", all_on.text);
 
-    let at_risk = send_custom_digest(
-        DigestFrequency::Weekly,
-        Arc::new(FixedSections(DigestContributions {
-            requests: Vec::new(),
-            goals: vec![DigestSpace {
-                name: "Product".into(),
-                goals: vec![make("G-3 Risky goal", "at_risk", 1, 2)],
-                goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
-                more_count: 0,
-                done: 0,
-                failed: 0,
-                more: None,
-                outside: None,
-            }],
-        })),
-    )
-    .await?;
+    let at_risk = send_weekly_goals(vec![weekly_goal("G-3 Risky goal", "at_risk", 1, 2)?]).await?;
     assert!(
         at_risk.text.contains("No goals off track"),
         "{}",

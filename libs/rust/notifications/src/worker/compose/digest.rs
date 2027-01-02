@@ -406,7 +406,15 @@ impl Gathering<'_> {
             self.left_out = true;
             return self.erased.push(DigestUpdateLine { text, occurred_at });
         }
-        self.count_kind(update, fields, task_title, context, &text);
+        self.count_kind(
+            &UpdateEntry {
+                update,
+                fields,
+                task_title,
+                text: &text,
+            },
+            context,
+        );
         let added = update.row.type_key == SPACES_ADDED;
         let Some((space, actor)) = added.then(|| addition(fields, context)).flatten() else {
             return self.list(text, occurred_at);
@@ -444,27 +452,22 @@ impl Gathering<'_> {
         }
     }
 
-    fn count_kind(
-        &mut self,
-        update: &StoredUpdate,
-        fields: &Fields,
-        task_title: Option<&str>,
-        context: &RenderContext,
-        text: &RenderedText,
-    ) {
-        if delivered_result(&update.row.type_key, &update.row.fields) {
+    fn count_kind(&mut self, entry: &UpdateEntry<'_>, context: &RenderContext) {
+        let row = &entry.update.row;
+        if delivered_result(&row.type_key, &row.fields) {
             self.updates.results += 1;
             if self.updates.result_rows.len() < self.lines
-                && let Some(title) = task_title.filter(|title| !title.trim().is_empty())
+                && let Some(title) = entry.task_title.filter(|title| !title.trim().is_empty())
             {
-                let maker = result_agent(fields).map(|id| {
+                let maker = result_agent(entry.fields).map(|id| {
                     message!(
                         messages,
                         "notifications-digest-result-maker",
                         agent = context.agent_name(id)
                     )
                 });
-                let url = text
+                let url = entry
+                    .text
                     .action
                     .as_ref()
                     .and_then(|action| action.link.as_ref())
@@ -479,9 +482,9 @@ impl Gathering<'_> {
                     url,
                 });
             }
-        } else if failed_task(&update.row.type_key, &update.row.fields) {
+        } else if failed_task(&row.type_key, &row.fields) {
             self.updates.failed_tasks += 1;
-        } else if update.row.kind.as_deref() == Some(UpdateKind::Goal.key()) {
+        } else if row.kind.as_deref() == Some(UpdateKind::Goal.key()) {
             self.updates.changed_goals += 1;
         }
     }
@@ -633,6 +636,13 @@ struct RankedGoal<'a> {
     order: usize,
 }
 
+struct UpdateEntry<'a> {
+    update: &'a StoredUpdate,
+    fields: &'a Fields,
+    task_title: Option<&'a str>,
+    text: &'a RenderedText,
+}
+
 impl Digest {
     fn content(
         &self,
@@ -659,7 +669,7 @@ impl Digest {
         } else if !contributions.requests.is_empty() {
             self.daily_waiting_content(context, &contributions.requests, counts, schedule)
         } else {
-            self.daily_clear_content(context, updates, contributions, counts, schedule)
+            self.daily_clear_content(context, updates, contributions, schedule)
         };
         let text = RenderedText {
             subject,
@@ -795,9 +805,9 @@ impl Digest {
         context: &RenderContext,
         updates: &DigestUpdates,
         contributions: &DigestContributions,
-        counts: DigestCounts,
         schedule: Message,
     ) -> (Message, Message, DigestBody) {
+        let counts = DigestCounts::from(updates, contributions);
         let primary: Vec<_> = if counts.results > 0 {
             updates
                 .result_rows
