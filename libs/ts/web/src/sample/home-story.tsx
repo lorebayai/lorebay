@@ -109,11 +109,11 @@ const attentionStates: {
   kind: WidgetKind;
   availability: HomeWidgetStatus;
 }[] = [
-  { state: "failed", kind: "changes", availability: { state: "failed" } },
-  { state: "slow", kind: "changes", availability: { state: "loading" } },
+  { state: "failed", kind: "agents", availability: { state: "failed" } },
+  { state: "slow", kind: "agents", availability: { state: "loading" } },
   {
     state: "stale",
-    kind: "changes",
+    kind: "agents",
     availability: { state: "stale", age: "2 h ago" },
   },
   {

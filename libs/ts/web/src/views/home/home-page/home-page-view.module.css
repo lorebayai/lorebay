@@ -1003,6 +1003,16 @@ button.requestLine:hover {
 }
 
 @media (width <= 640px) {
+  .skeletonCard {
+    align-content: center;
+    min-block-size: var(--space-target-touch);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .skeletonCard :is(.skeletonFigure, .skeletonRow) {
+    display: none;
+  }
+
   .panelFoot {
     padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
   }

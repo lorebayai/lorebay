@@ -2408,7 +2408,9 @@ function HomePageContent({
     </>
   );
   const editTriggerRef = useRef<HTMLButtonElement>(null);
-  const removedItems = useRef(new Map<string, LayoutItem>());
+  const removedItems = useRef(
+    new Map<string, { kind: string; nextId?: string }>(),
+  );
   const renderLayoutList = (isPhone: boolean) => {
     if (!editing) return null;
     const draftItems = editing.layout.items;
@@ -2500,7 +2502,6 @@ function HomePageContent({
         };
       });
     const waitingEntry = onEntries.find(({ kind }) => kind === "waiting");
-    const forcedWaiting = hadWaiting && !waitingEntry;
     if (hadWaiting) {
       onEntries = [
         waitingEntry ?? {
@@ -2616,28 +2617,59 @@ function HomePageContent({
             if (index === undefined) editing.onAdd(id.replace(/^off:/u, ""));
             else {
               const row = removedItems.current.get(id);
-              if (row)
+              if (row) {
+                const visible = new Set(
+                  onEntries
+                    .filter((entry) => !entry.lockedOn)
+                    .map(({ id }) => id),
+                );
+                const before = onEntries
+                  .slice(index)
+                  .find(({ id }) => visible.has(id));
+                const position = (id: string | undefined) =>
+                  id === undefined
+                    ? draftItems.length
+                    : draftItems.findIndex((item) => item.id === id);
+                const original = position(row.nextId);
+                const target = position(before?.id);
                 editing.onAdd(row.kind, undefined, {
                   id,
-                  index: Math.max(0, index - Number(forcedWaiting)),
+                  index:
+                    original >= 0 &&
+                    !draftItems
+                      .slice(
+                        Math.min(original, target),
+                        Math.max(original, target),
+                      )
+                      .some((item) => visible.has(item.id))
+                      ? original
+                      : target,
                 });
+              }
             }
           } else {
-            const row = draftItems.find((item) => item.id === id);
-            if (row) removedItems.current.set(id, row);
+            const position = draftItems.findIndex((item) => item.id === id);
+            if (position >= 0)
+              removedItems.current.set(id, {
+                kind: draftItems[position].kind,
+                nextId: draftItems[position + 1]?.id,
+              });
             changeDraft(draftItems.filter((item) => item.id !== id));
           }
         }}
         onReorder={(onIds) => {
           const byId = new Map(draftItems.map((item) => [item.id, item]));
-          const next = onIds.flatMap((id) => {
-            const found = byId.get(id);
-            return found ? [found] : [];
-          });
-          const untouched = draftItems.filter(
-            (item) => !onIds.includes(item.id),
+          const movable = onIds.filter(
+            (id) => !onEntries.find((entry) => entry.id === id)?.lockedOn,
           );
-          changeDraft([...next, ...untouched]);
+          const order = movable.values();
+          changeDraft(
+            draftItems.map((item) =>
+              movable.includes(item.id)
+                ? (byId.get(order.next().value ?? "") ?? item)
+                : item,
+            ),
+          );
         }}
         beforeSets={
           <>
@@ -2952,7 +2984,25 @@ function HomePageContent({
                       title: widgetCatalog.knowledge.title,
                     })}
                   </span>
-                  <Button variant="ghost" onClick={() => {}}>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      writeLayout(
+                        (current) => ({
+                          ...current,
+                          items: [
+                            ...current.items,
+                            widget("knowledge", "S", "suggested-knowledge"),
+                          ],
+                        }),
+                        async (next, scope) => {
+                          const result = await onLayoutChange(next, scope);
+                          if (result !== false) onDismissNotice?.("widget");
+                          return result;
+                        },
+                      );
+                    }}
+                  >
                     {t("web.home.view.addWidget")}
                   </Button>
                   <IconButton
