@@ -26,6 +26,10 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../../primitives/popover";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../primitives/scroll-area";
 import { Switch, SwitchThumb } from "../../primitives/switch";
 import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
@@ -211,6 +215,7 @@ export function LayoutList({
   const [showAllOff, setShowAllOff] = useState(false);
   const localTriggerRef = useRef<HTMLButtonElement | null>(null);
   const buttonRef = triggerRef ?? localTriggerRef;
+  const sheetScroll = useBlockScrollFade();
 
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
@@ -265,7 +270,7 @@ export function LayoutList({
             phone={phone}
           />
         )}
-        <span inert={!entry.on}>{entry.options}</span>
+        {entry.options && <span inert={!entry.on}>{entry.options}</span>}
         <Switch
           checked={entry.on}
           disabled={
@@ -501,24 +506,25 @@ export function LayoutList({
           </div>
         )}
         {beforeSets && <div className={css.section}>{beforeSets}</div>}
-        {hasSets && (
-          <div className={css.section}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className={css.setsRow}
-              trailingIcon={ChevronRight}
-              disabled={controlsDisabled}
-              onClick={() => {
-                setView("sets");
-              }}
-            >
-              {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
-            </Button>
-          </div>
-        )}
       </>
     );
+
+  const setsLink = view === "list" && hasSets && (
+    <div className={css.setsFooter}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={css.setsRow}
+        trailingIcon={ChevronRight}
+        disabled={controlsDisabled}
+        onClick={() => {
+          setView("sets");
+        }}
+      >
+        {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
+      </Button>
+    </div>
+  );
 
   const footer = confirming ? null : mode === "manual" ? (
     <>
@@ -599,7 +605,13 @@ export function LayoutList({
               </div>
             )}
             {error && <div className={css.error}>{error}</div>}
-            <div className={css.sheetScroll}>{body}</div>
+            <div
+              className={`${css.sheetScroll} ${scrollFadeClass}`}
+              ref={sheetScroll}
+            >
+              {body}
+            </div>
+            {setsLink}
             {footer}
           </div>
         </PhoneSheetContent>
@@ -676,6 +688,7 @@ export function LayoutList({
         >
           {body}
         </div>
+        {setsLink}
         {footer}
       </PopoverContent>
     </Popover>

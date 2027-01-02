@@ -71,11 +71,17 @@
 }
 
 .row {
+  --grip-width: var(--space-xl);
+
   display: flex;
   align-items: center;
   gap: var(--space-xs);
   min-block-size: var(--space-control-sm);
   padding-inline: var(--space-xs);
+  padding-inline-start: calc(
+    var(--space-border) + var(--space-3xs) + 10px + var(--grip-width)
+  );
+  padding-inline-end: calc(var(--space-border) + var(--space-sm));
   border-radius: var(--radius-md);
 }
 
@@ -112,6 +118,8 @@
 }
 
 .scopeButton {
+  --button-disabled-background-color: transparent;
+
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -121,6 +129,11 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   white-space: nowrap;
+}
+
+.setsFooter {
+  padding-inline: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .moreOff {
@@ -194,9 +207,8 @@
 }
 
 .footerNotice {
-  padding-block-end: var(--space-xs);
   margin: 0;
-  padding: var(--space-xs) var(--space-md) 0;
+  padding: var(--space-xs) var(--space-md);
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
 }
@@ -240,6 +252,10 @@
 }
 
 @media (pointer: coarse) {
+  .row {
+    --grip-width: var(--space-target-touch);
+  }
+
   .row,
   .setsRow {
     min-block-size: var(--space-target-touch);
