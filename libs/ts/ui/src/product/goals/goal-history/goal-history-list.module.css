@@ -247,10 +247,20 @@ a.event:hover .eventWords,
 }
 
 .event > :nth-child(2):empty {
-  visibility: hidden;
+  display: none;
 }
 
 @container (inline-size >= 39rem) {
+  .eventWords {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .eventArrow {
+    grid-column: 4;
+    grid-row: 1;
+  }
+
   .event:has(> :nth-child(2):empty) .eventWords {
     grid-column: 2 / -2;
   }
