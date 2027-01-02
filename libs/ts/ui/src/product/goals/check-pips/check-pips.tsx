@@ -354,6 +354,7 @@ export type CheckPipsBarProps = Omit<PartProps<"span">, "children"> & {
   /** Check states in check order, or up to the last 8 period states oldest first. */
   states: readonly CheckPipState[];
   unit?: "checks" | "periods";
+  tone?: "default" | "primary";
 };
 
 function mergeBarParts(states: readonly CheckPipState[]) {
@@ -375,7 +376,7 @@ function barLabel(
   const failed = states.filter((state) => state === "failed").length;
   const says = states.filter((state) => state === "says").length;
   if (unit === "periods") {
-    return t("ui.goals.checkPipsBar.periods", {
+    return t("ui.shared.checkPipsBar.periods", {
       totalNumber: states.length,
       passed: formats.number(passed),
       total: formats.number(states.length),
@@ -383,7 +384,7 @@ function barLabel(
       failed: formats.number(failed),
     });
   }
-  return t("ui.goals.checkPipsBar.checks", {
+  return t("ui.shared.checkPipsBar.checks", {
     totalNumber: states.length,
     passed: formats.number(passed),
     total: formats.number(states.length),
@@ -399,6 +400,7 @@ function barLabel(
 export function CheckPipsBar({
   states,
   unit = "checks",
+  tone = "default",
   className,
   render,
   ...props
@@ -416,6 +418,7 @@ export function CheckPipsBar({
         className: partClassName(styles.segments, className),
         "data-still": "",
         "data-size": "bar",
+        "data-tone": tone === "primary" ? "primary" : undefined,
         "data-dense":
           visible.length > 36
             ? "ultra"

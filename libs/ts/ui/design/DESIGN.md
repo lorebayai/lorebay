@@ -3759,6 +3759,21 @@ components:
   page-column-task: {width: 640px}
   page-column-task-result: {width: 640px}
   page-column-task-wide: {width: 1108px}
+  page-column-task-review: {width: 912px}
+  page-column-task-review-wide: {width: 1080px}
+  task-review-padding-block: {size: 36px}
+  task-review-padding-inline: {size: 44px}
+  task-review-padding-block-wide: {size: 48px}
+  task-review-padding-inline-wide: {size: 56px}
+  task-review-quote: {size: 2.5rem, typography: "600 var(--task-review-quote-size)/1.12 var(--font-fraunces)"}
+  task-review-quote-long: {size: 1.875rem, typography: "600 var(--task-review-quote-long-size)/1.18 var(--font-fraunces)"}
+  task-review-quote-phone: {size: 1.8125rem, typography: "600 var(--task-review-quote-phone-size)/1.15 var(--font-fraunces)"}
+  task-review-quote-phone-long: {size: 1.5625rem, typography: "600 var(--task-review-quote-phone-long-size)/1.2 var(--font-fraunces)"}
+  task-review-check-title: {size: 1.75rem, typography: "600 var(--task-review-check-title-size)/1.18 var(--font-fraunces)"}
+  task-review-check-title-phone: {size: 1.5rem, typography: "600 var(--task-review-check-title-phone-size)/1.2 var(--font-fraunces)"}
+  task-review-row: {height: 56px}
+  task-review-mark: {size: 14px}
+  task-review-mark-ring: {size: 1.5px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
   link-place: {textColor: "{colors.on-surface}"}
