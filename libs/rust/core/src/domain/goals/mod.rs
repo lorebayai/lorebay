@@ -161,7 +161,7 @@ mod reversing;
 mod revise;
 mod rounds;
 mod standing_reads;
-pub use standing_reads::{GoalStanding, GoalStandingPeriod};
+pub use standing_reads::{GoalStanding, GoalStandingCurrent, GoalStandingPeriod};
 mod standing;
 pub use standing::{GoalStandingInput, make_goal_standing};
 mod spend;
