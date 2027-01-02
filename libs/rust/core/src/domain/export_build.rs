@@ -2847,7 +2847,11 @@ fn decoded_export_values(
     row: &request::Model,
     catalogs: &lorebay_messages::Catalogs,
 ) -> Result<Vec<ApprovalValue>> {
-    let Some(items) = row.values.as_ref().and_then(Value::as_array) else {
+    let Some(items) = row.values.as_ref().and_then(|value| {
+        value
+            .as_array()
+            .or_else(|| value.get("values").and_then(Value::as_array))
+    }) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::with_capacity(items.len());
