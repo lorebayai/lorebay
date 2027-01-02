@@ -644,10 +644,6 @@ notifications-digest-waiting-heading = Waiting on you
 notifications-digest-updates-heading = New for you
 # The heading over a space's changed goals.
 notifications-digest-space-heading = { $space }
-notifications-digest-more-waiting = { $count ->
-        [one] { $count } more waiting on you
-       *[other] { $count } more waiting on you
-    }
 notifications-digest-more-updates = { $count ->
         [one] { $count } more in your Inbox
        *[other] { $count } more in your Inbox
@@ -668,10 +664,6 @@ notifications-digest-count-failed = { $count ->
 notifications-digest-count-goals = { $count ->
         [one] { $count } goal changed
        *[other] { $count } goals changed
-    }
-notifications-digest-count-other = { $count ->
-        [one] { $count } other update
-       *[other] { $count } other updates
     }
 notifications-digest-clear-results = { $count ->
         [one] new result

@@ -84,10 +84,6 @@ notifications-digest-quiet-weekly = [qaa] Nothing new since last Monday
 notifications-digest-waiting-heading = [qaa] Waiting on you
 notifications-digest-updates-heading = [qaa] New for you
 notifications-digest-space-heading = [qaa] { $space }
-notifications-digest-more-waiting = { $count ->
-        [one] [qaa] { $count } more waiting on you
-       *[other] [qaa] { $count } more waiting on you
-    }
 notifications-digest-more-updates = { $count ->
         [one] [qaa] { $count } more in your Inbox
        *[other] [qaa] { $count } more in your Inbox
@@ -108,10 +104,6 @@ notifications-digest-count-failed = { $count ->
 notifications-digest-count-goals = { $count ->
         [one] [qaa] { $count } goal changed
        *[other] [qaa] { $count } goals changed
-    }
-notifications-digest-count-other = { $count ->
-        [one] [qaa] { $count } other update
-       *[other] [qaa] { $count } other updates
     }
 notifications-digest-clear-results = { $count ->
         [one] [qaa] new result

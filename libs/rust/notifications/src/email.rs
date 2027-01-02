@@ -56,6 +56,7 @@ impl DigestBody {
             for row in &mut section.rows {
                 row.url.take_if(|url| !keep(url));
             }
+            section.more_link.take_if(|link| !keep(&link.url));
         }
     }
 }
@@ -63,6 +64,9 @@ impl DigestBody {
 pub(crate) struct DigestSection {
     pub(crate) heading: Option<Message>,
     pub(crate) rows: Vec<DigestRow>,
+    /// Renders rows with hairline dividers and primary waiting typography.
+    pub(crate) ruled: bool,
+    pub(crate) more_link: Option<Link>,
 }
 
 pub(crate) struct DigestRow {
@@ -71,6 +75,8 @@ pub(crate) struct DigestRow {
     pub(crate) subtitle: Option<Message>,
     /// Goal check count and bar, rendered between the title and the subtitle.
     pub(crate) checks: Option<Checks>,
+    /// Renders the row with goal-heading typography even when it has no checks.
+    pub(crate) is_goal: bool,
     pub(crate) details: Vec<Message>,
     pub(crate) url: Option<Url>,
 }
@@ -81,6 +87,7 @@ impl DigestRow {
             title: title.into(),
             subtitle: None,
             checks: None,
+            is_goal: false,
             details: Vec::new(),
             url: None,
         }

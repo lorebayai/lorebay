@@ -72,7 +72,6 @@ impl DeliveryWorker {
             date: short_date(ask.window.end, &ask.zone),
             from_date: short_date(ask.window.start, &ask.zone),
             same_day: same_day(ask.window.start, ask.window.end, &ask.zone),
-            lines: self.settings.emails.digest_lines,
             daily_requests: self.settings.emails.daily_requests,
         };
         let setting = DigestSettingRows::new(database.connection())
@@ -607,8 +606,6 @@ struct Digest {
     date: MessageValue,
     from_date: MessageValue,
     same_day: bool,
-    /// The updates, goals and result rows listed before the rest are only counted.
-    lines: usize,
     /// The waiting requests listed on the daily email before linking the rest.
     daily_requests: usize,
 }
@@ -922,8 +919,12 @@ impl Digest {
         let button = self.weekly_button(context, &ranked, off_track);
         let primary = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
         let inbox = self.waiting_url(context);
-        let all = self.all_updates(context).map(|link| link.url);
-        let sections = weekly_sections(contributions, updates, inbox, all, self.lines);
+        let counts = DigestCounts::from(updates, contributions);
+        let filter = CountFilter {
+            shown_results: 0,
+            omit: Some(ClearKind::Goals),
+        };
+        let sections = weekly_sections(contributions, inbox, self.daily_requests);
         let preheader = ranked
             .first()
             .map(|entry| entry.goal.name.clone())
@@ -935,7 +936,7 @@ impl Digest {
             button,
             primary,
             more_link: None,
-            counts: Vec::new(),
+            counts: self.count_links(context, counts, filter),
             note: None,
             sections,
             schedule,
@@ -1191,14 +1192,6 @@ impl Digest {
             let label = message!(messages, "notifications-digest-count-goals", count = count);
             links.extend(self.kind_link(context, "goals", label));
         }
-        if filter.omit != Some(ClearKind::Updates) && counts.other_updates > 0 {
-            let count = count_value(counts.other_updates);
-            let label = message!(messages, "notifications-digest-count-other", count = count);
-            links.extend(self.all_updates(context).map(|link| Link {
-                label,
-                url: link.url,
-            }));
-        }
         links
     }
 
@@ -1366,6 +1359,7 @@ fn clear_primary(counts: DigestCounts, updates: &DigestUpdates) -> Vec<DigestRow
             title: row.name.clone(),
             subtitle: row.maker.clone(),
             checks: None,
+            is_goal: false,
             details: Vec::new(),
             url: row.url.clone(),
         })
@@ -1446,6 +1440,7 @@ fn waiting_row(request: &DigestRequest, inbox: Option<&Url>) -> DigestRow {
             .clone()
             .or_else(|| request.text.lines.first().cloned()),
         checks: None,
+        is_goal: false,
         details: Vec::new(),
         url,
     }
@@ -1462,6 +1457,7 @@ fn goal_row(goal: &DigestGoal) -> DigestRow {
         title: goal.name.clone(),
         subtitle: goal.note.clone(),
         checks,
+        is_goal: true,
         details: Vec::new(),
         url: goal.url.clone(),
     }
@@ -1529,6 +1525,8 @@ fn clear_sections(
                     space = MessageValue::Text(space.name.clone())
                 )),
                 rows,
+                ruled: false,
+                more_link: None,
             });
         }
     }
@@ -1537,35 +1535,26 @@ fn clear_sections(
 
 fn weekly_sections(
     contributions: &DigestContributions,
-    updates: &DigestUpdates,
     waiting: Option<Url>,
-    all: Option<Url>,
-    lines: usize,
+    daily_requests: usize,
 ) -> Vec<DigestSection> {
     let mut sections = Vec::new();
-    if let Some(section) = waiting_section(&contributions.requests, waiting, lines) {
+    if let Some(section) = waiting_section(&contributions.requests, waiting, daily_requests) {
         sections.push(section);
     }
-    if let Some(section) = updates_section(updates, all) {
-        sections.push(section);
-    }
-    for space in &contributions.goals {
-        let rows: Vec<_> = space
-            .more
-            .iter()
-            .chain(space.outside.iter())
-            .map(contribution_row)
-            .collect();
-        if !rows.is_empty() {
-            sections.push(DigestSection {
-                heading: Some(message!(
-                    messages,
-                    "notifications-digest-space-heading",
-                    space = MessageValue::Text(space.name.clone())
-                )),
-                rows,
-            });
-        }
+    let rows: Vec<_> = contributions
+        .goals
+        .iter()
+        .flat_map(|space| space.more.iter().chain(space.outside.iter()))
+        .map(contribution_row)
+        .collect();
+    if !rows.is_empty() {
+        sections.push(DigestSection {
+            heading: None,
+            rows,
+            ruled: false,
+            more_link: None,
+        });
     }
     sections
 }
@@ -1573,28 +1562,32 @@ fn weekly_sections(
 fn waiting_section(
     requests: &[DigestRequest],
     inbox: Option<Url>,
-    lines: usize,
+    limit: usize,
 ) -> Option<DigestSection> {
     if requests.is_empty() {
         return None;
     }
-    let mut rows: Vec<_> = requests
+    let rows: Vec<_> = requests
         .iter()
-        .take(lines)
+        .take(limit)
         .map(|request| waiting_row(request, inbox.as_ref()))
         .collect();
-    let remaining = requests.len().saturating_sub(lines);
-    if remaining > 0 {
-        let count = count_value(remaining as u64);
-        let more = message!(messages, "notifications-digest-more-waiting", count = count);
-        rows.push(DigestRow {
-            url: inbox,
-            ..DigestRow::plain(more)
-        });
-    }
+    let remaining = requests.len().saturating_sub(limit);
+    let more_link = (remaining > 0).then_some(remaining).and_then(|count| {
+        Some(Link {
+            label: message!(
+                messages,
+                "notifications-digest-more-updates",
+                count = count_value(count as u64)
+            ),
+            url: inbox?,
+        })
+    });
     Some(DigestSection {
         heading: Some(message!(messages, "notifications-digest-waiting-heading")),
         rows,
+        ruled: true,
+        more_link,
     })
 }
 
@@ -1629,6 +1622,8 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
     Some(DigestSection {
         heading: Some(message!(messages, "notifications-digest-updates-heading")),
         rows,
+        ruled: false,
+        more_link: None,
     })
 }
 

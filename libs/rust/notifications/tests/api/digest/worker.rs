@@ -908,3 +908,103 @@ async fn digest_strips_non_local_goal_and_request_links() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn digest_clear_goal_section_puts_note_last_and_keeps_checks() -> Result<()> {
+    let email = send_custom_digest(
+        DigestFrequency::Daily,
+        Arc::new(FixedSections(DigestContributions {
+            requests: Vec::new(),
+            goals: vec![DigestSpace {
+                name: "Ops".into(),
+                goals: vec![weekly_goal("G-9 Deploy check", "off_track", 1, 4)?],
+                goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
+                more_count: 0,
+                off_track_count: 1,
+                on_track_count: 0,
+                total_goals: 1,
+                done: 0,
+                failed: 0,
+                more: None,
+                outside: None,
+            }],
+        })),
+    )
+    .await?;
+    let goal_pos = email
+        .text
+        .find("G-9 Deploy check")
+        .context("goal in text")?;
+    let note_pos = email
+        .text
+        .find("Nothing is waiting on you.")
+        .context("note in text")?;
+    assert!(goal_pos < note_pos, "{}", email.text);
+    assert!(email.text.contains("1 of 4"), "{}", email.text);
+    let html_goal = email
+        .html
+        .find("G-9 Deploy check")
+        .context("goal in html")?;
+    let html_note = email
+        .html
+        .find("Nothing is waiting on you.")
+        .context("note in html")?;
+    assert!(html_goal < html_note, "{}", email.html);
+    assert!(email.html.contains("width: 25%"), "{}", email.html);
+    Ok(())
+}
+
+#[tokio::test]
+async fn digest_weekly_caps_waiting_unheads_outside_and_styles_zero_check_goal() -> Result<()> {
+    let requests = (1..=4)
+        .map(|i| {
+            waiting_request(
+                &format!("Weekly ask {i}?"),
+                "Harbor",
+                &format!("https://lorebay.example.com/r/w{i}"),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let email = send_custom_digest(
+        DigestFrequency::Weekly,
+        Arc::new(FixedSections(DigestContributions {
+            requests,
+            goals: vec![DigestSpace {
+                name: "Ops".into(),
+                goals: vec![
+                    weekly_goal("G-1 With checks", "off_track", 1, 2)?,
+                    weekly_goal("G-2 No checks", "on_track", 0, 0)?,
+                ],
+                goals_url: Some("https://lorebay.example.com/team/goals".parse()?),
+                more_count: 1,
+                off_track_count: 1,
+                on_track_count: 1,
+                total_goals: 2,
+                done: 2,
+                failed: 0,
+                more: Some(digest_section("+1 more in Ops")?),
+                outside: Some(digest_section("Ops: 2 tasks done")?),
+            }],
+        })),
+    )
+    .await?;
+    assert!(email.text.contains("Weekly ask 3?"), "{}", email.text);
+    assert!(!email.text.contains("Weekly ask 4?"), "{}", email.text);
+    assert!(
+        email.text.contains("1 more in your Inbox"),
+        "{}",
+        email.text
+    );
+    assert!(
+        !email.text.contains("more waiting on you"),
+        "{}",
+        email.text
+    );
+    assert!(!email.html.contains(">Ops</h2>"), "{}", email.html);
+    assert!(email.text.contains("Ops: 2 tasks done"), "{}", email.text);
+    let zero_pos = email.html.find("No checks").context("zero goal")?;
+    let head = &email.html[zero_pos.saturating_sub(600)..zero_pos];
+    assert!(head.contains("700 18px/1.3"), "{head}");
+    assert!(!email.text.contains("other update"), "{}", email.text);
+    Ok(())
+}
