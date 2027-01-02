@@ -17,10 +17,10 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::auth_boundary::mounted_request;
+use crate::auth_boundary::{CREDENTIAL_REDIRECT, mounted_request};
 use crate::helpers::{
-    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
-    users_file_builder, write_users_file,
+    Fixture, browser_session, consent_oauth_code, exchange_oauth_code, join_space_agent, json_call,
+    mcp_tool_call, oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::languages::{HOST, messages};
 use crate::listeners::{configure, serve};
@@ -74,7 +74,7 @@ impl CallerPolicy for RefuseJoinPolicy {
             Allowance::Refused(
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
-                    .code("test.join_refused")
+                    .code("ref.hold")
                     .sentence(message!(messages, "ref-hold"))
                     .build(),
             )
@@ -165,13 +165,37 @@ impl World {
     }
 
     async fn connect_agent(&self, name: &str) -> Result<String> {
-        self.connect_agent_with_tool(name, "other").await
+        let prompt = json_call(
+            self.internal,
+            ("GET", "/v1/namespaces/team/join-prompt?tool=other"),
+            &self.alice,
+            Value::Null,
+            200,
+        )
+        .await;
+        Ok(oauth_agent_connection((self.public, self.internal), &self.alice, &prompt, name).await)
     }
 
-    async fn connect_agent_with_tool(&self, name: &str, tool: &str) -> Result<String> {
-        let path = format!("/v1/namespaces/team/join-prompt?tool={tool}");
+    async fn connect_agent_with_software(&self, name: &str, software: &str) -> Result<String> {
+        let path = format!("/v1/namespaces/team/join-prompt?tool={software}");
         let prompt = json_call(self.internal, ("GET", &path), &self.alice, Value::Null, 200).await;
-        Ok(oauth_agent_connection((self.public, self.internal), &self.alice, &prompt, name).await)
+        let registered = json_call(
+            self.public,
+            ("POST", "/api/oauth/register"),
+            "",
+            json!({
+                "client_name": name,
+                "software_id": software,
+                "redirect_uris": [CREDENTIAL_REDIRECT],
+                "token_endpoint_auth_method": "none"
+            }),
+            201,
+        )
+        .await;
+        let client = registered["client_id"].as_str().context("client id")?;
+        let resource = prompt["mcp_address"].as_str().context("mcp address")?;
+        let code = consent_oauth_code(self.internal, &self.alice, client, resource).await;
+        Ok(exchange_oauth_code(self.public, client, &code).await)
     }
 
     async fn join(&self, token: &str, space_id: &str, name: &str, code: &str) -> Result<String> {
@@ -267,7 +291,7 @@ async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_targ
     let (world, mut receiver) = World::start_recording().await.unwrap();
     let (space_id, code) = world.create_space("Mcp").await.unwrap();
     let token = world
-        .connect_agent_with_tool("Claude Code", "claude-code")
+        .connect_agent_with_software("Claude Code", "claude-code")
         .await
         .unwrap();
     let agent_id = world
@@ -389,12 +413,12 @@ async fn side_row_refusal_reports_refused_never_succeeded() {
         ("RefusedAgent", &code, 403),
     )
     .await;
-    assert_eq!(refused_body["code"], "test.join_refused");
+    assert_eq!(refused_body["code"], "ref.hold");
     let refused = drain_until(&mut receiver, "JoinSpace").await.unwrap();
     assert_eq!(
         refused.outcome,
         AgentWriteOutcomeKind::Refused {
-            code: "test.join_refused".to_owned()
+            code: "ref.hold".to_owned()
         }
     );
     assert!(refused.agent_id.is_none());
