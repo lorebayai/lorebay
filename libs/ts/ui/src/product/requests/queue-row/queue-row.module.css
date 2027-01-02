@@ -233,6 +233,12 @@
   inset-inline-start: 0;
 }
 
+.indexEntry[data-variant="compact"][data-phone][data-single-line]:has(
+    + .indexEntry[data-variant="compact"]
+  )::after {
+  inset-inline-start: calc(var(--queue-row-tile-size) + var(--space-sm));
+}
+
 .indexEntry[data-variant="compact"] .indexItem {
   grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
   align-items: center;
@@ -415,11 +421,6 @@
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.quietSuffix {
-  flex: none;
   white-space: nowrap;
 }
 
