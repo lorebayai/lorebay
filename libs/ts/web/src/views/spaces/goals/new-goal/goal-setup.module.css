@@ -85,12 +85,23 @@
   gap: var(--space-md);
 }
 
+/* On phones the select keeps its sheet beside the trigger, which a gapped column counts as a row. */
+.periodPicker {
+  display: grid;
+}
+
 .repeats {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
+  min-block-size: var(--space-control-md);
   font: var(--type-body-md);
+}
+
+@media (pointer: coarse) {
+  .repeats {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .checkFields {
@@ -110,6 +121,13 @@
   display: block;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.periodEnd {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .optional {

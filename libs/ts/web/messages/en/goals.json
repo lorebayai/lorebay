@@ -130,6 +130,7 @@
     "due": "Until when?",
     "dueTrigger": "Until when? {date}",
     "every": "Every",
+    "firstPeriodEnds": "The first period ends {date}.",
     "chooseDueDate": "Choose a due date",
     "repeats": "Repeats",
     "howWillWeKnow": "How will we know?",

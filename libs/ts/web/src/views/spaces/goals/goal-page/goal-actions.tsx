@@ -3,7 +3,9 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { EntityPicker } from "@lorebay/ui/entity-picker";
+import { useFormats } from "@lorebay/ui/format";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   Select,
   SelectContent,
@@ -13,8 +15,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+import css from "../decision-shell/decision-shell.module.css";
+import { firstPeriodEnd, type Period } from "../new-goal/period-preview";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
@@ -101,6 +105,122 @@ export function OfferOwnership({
           v: bdi,
         })}
       </p>
+    </DecisionShell>
+  );
+}
+
+const periodLabels = {
+  day: "web.goalPages.actions.everyDay",
+  week: "web.goalPages.actions.everyWeek",
+  two_weeks: "web.goalPages.actions.everyTwoWeeks",
+  month: "web.goalPages.actions.everyMonth",
+} as const;
+
+interface MakeRepeatProps {
+  context: string;
+  /** The reader's civil day, YYYY-MM-DD. */
+  today: string;
+  budget?: string;
+  confirmationWaits: boolean;
+  phone: boolean;
+  busy?: boolean;
+  outcome?: WriteOutcome;
+  onClose: () => void;
+  onConfirm: (period: Period) => void;
+}
+
+export function MakeRepeat({
+  context,
+  today,
+  budget,
+  confirmationWaits,
+  phone,
+  busy,
+  outcome,
+  onClose,
+  onConfirm,
+}: MakeRepeatProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const id = useId();
+  const [period, setPeriod] = useState<Period>("week");
+  const effects = [
+    `${id}-loses`,
+    budget && `${id}-budget`,
+    confirmationWaits && `${id}-request`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <DecisionShell
+      answer
+      title={t("web.goalPages.actions.makeRepeatTitle")}
+      context={context}
+      phone={phone}
+      onClose={onClose}
+      actions={
+        <>
+          <Button
+            size={phone ? "touch" : "lg"}
+            variant="primary"
+            loading={busy}
+            aria-describedby={effects}
+            onClick={() => {
+              onConfirm(period);
+            }}
+          >
+            {t("web.goalPages.actions.makeRepeat")}
+          </Button>
+          <Cancel phone={phone} onClick={onClose} />
+        </>
+      }
+    >
+      <div className={css.field}>
+        <Select
+          presentation={phone ? "sheet" : undefined}
+          value={period}
+          onValueChange={(next) => {
+            if (next) setPeriod(next);
+          }}
+        >
+          <SelectLabel>{t("web.goalPages.actions.repeats")}</SelectLabel>
+          <SelectTrigger size="lg" aria-describedby={`${id}-end`}>
+            <SelectValue>{t(periodLabels[period])}</SelectValue>
+          </SelectTrigger>
+          <SelectContent sheetTitle={t("web.goalPages.actions.repeats")}>
+            <SelectList>
+              {Object.entries(periodLabels).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {t(label)}
+                </SelectItem>
+              ))}
+            </SelectList>
+          </SelectContent>
+        </Select>
+      </div>
+      <p id={`${id}-end`}>
+        {t("web.goalPages.actions.firstPeriodEnds", {
+          date: format.dateTime(firstPeriodEnd(today, period), {
+            month: "long",
+            day: "numeric",
+          }),
+        })}
+      </p>
+      <p id={`${id}-loses`}>{t("web.goalPages.actions.makeRepeatLoses")}</p>
+      {budget && (
+        <p id={`${id}-budget`}>
+          {t.rich("web.goalPages.actions.makeRepeatBudget", {
+            budget,
+            v: bdi,
+          })}
+        </p>
+      )}
+      {confirmationWaits && (
+        <p id={`${id}-request`}>
+          {t("web.goalPages.actions.makeRepeatRequest")}
+        </p>
+      )}
+      <OutcomeLine outcome={outcome} />
     </DecisionShell>
   );
 }

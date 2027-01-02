@@ -545,6 +545,56 @@ export function projectGoalWork(
   };
 }
 
+const periodOutcomes = {
+  held: "held",
+  failed: "failed",
+  update_missing: "update-missing",
+} as const;
+
+export function projectGoalStanding(
+  t: Translate,
+  goal: GoalRead,
+  locale: string,
+) {
+  const { standing } = goal;
+  const unit = standing?.period ?? goal.terms.period;
+  if (goal.terms.deadline || !unit) return {};
+  // The server sends the newest first; the page draws the oldest first.
+  const periods = standing?.periods
+    .map(({ number, due_at, zone, result }) => ({
+      name: t("web.goalPages.page.periodName", { unit, number }),
+      date: formats(locale, zone).isoDay(due_at),
+      outcome: periodOutcomes[result],
+    }))
+    .reverse();
+  const current = standing?.current;
+  if (!current) {
+    return {
+      periodUnit: unit,
+      periods,
+      dateLabel: t("web.goalPages.page.everyPeriod", {
+        code: unit,
+        value: unit,
+      }),
+    };
+  }
+  const next = new Date(
+    `${formats(locale, current.zone).isoDay(current.due_at)}T00:00:00Z`,
+  );
+  next.setUTCDate(next.getUTCDate() + 1);
+  const date = formats(locale, "UTC").dateTime(
+    next,
+    unit === "day" || unit === "week"
+      ? { weekday: "long" }
+      : { month: "long", day: "numeric" },
+  );
+  return {
+    periodUnit: unit,
+    periods,
+    dateLabel: t("web.goalPages.page.repeatsAgain", { code: unit, date }),
+  };
+}
+
 export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
   if (
     goal.spend.budget === null &&
@@ -570,6 +620,7 @@ export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
     ...otherUnits,
     ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
     ...coverageLines,
+    goal.standing?.burn_rate ?? "",
   ].filter(Boolean);
 }
 

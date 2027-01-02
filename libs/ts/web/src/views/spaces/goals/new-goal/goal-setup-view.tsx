@@ -40,6 +40,7 @@ import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 import layout from "./goal-setup.module.css";
+import { firstPeriodEnd, type Period } from "./period-preview";
 import { defaultGoalDue, deriveGoalShortName } from "./short-name";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
@@ -80,7 +81,6 @@ const periods = {
   two_weeks: "two weeks",
   month: "month",
 } as const;
-type Period = keyof typeof periods;
 const periodKeys = {
   day: "web.goals.setup.periodDay",
   week: "web.goals.setup.periodWeek",
@@ -106,7 +106,7 @@ export type GoalSetupDraft = {
   name: string;
   outcome: string;
   due?: string;
-  period?: string;
+  period?: Period;
   checks: GoalListCheck[];
   constraints: string;
   cadence?: string;
@@ -300,6 +300,7 @@ export type GoalSetupServerErrors = {
   name?: string;
   outcome?: string;
   due?: string;
+  period?: string;
   check?: string;
   checksGroup?: string;
   constraints?: string;
@@ -465,6 +466,7 @@ export function GoalSetupView({
         repeating ||
         initialErrors?.name ||
         initialErrors?.due ||
+        initialErrors?.period ||
         initialErrors?.check ||
         initialErrors?.checksGroup,
       ),
@@ -601,7 +603,7 @@ export function GoalSetupView({
         name: name.trim(),
         outcome: outcome.trim(),
         due: repeating ? undefined : (due ?? undefined),
-        period: repeating ? periods[period] : undefined,
+        period: repeating ? period : undefined,
         checks: entries.map((check, index) => ({
           id: "C-" + String(initial ? check.key : index + 1),
           number: "C-" + String(initial ? check.key : index + 1),
@@ -1217,33 +1219,42 @@ export function GoalSetupView({
                   {error("checksGroup")}
                 </fieldset>
                 <div className={css.field}>
-                  {!repeating && (
-                    <span className={layout.dateHeading}>{dateLabel}</span>
-                  )}
+                  <span className={layout.dateHeading}>{dateLabel}</span>
                   {repeating ? (
                     <div className={layout.formDates}>
                       <div className={css.field}>
                         <span className={css.label}>
                           {t("web.goals.setup.every")}
                         </span>
-                        <Picker
-                          phone={phone}
-                          label={t("web.goals.setup.every")}
-                          value={period}
-                          set={setPeriod}
-                          options={(Object.keys(periods) as Period[]).map(
-                            (value) => ({
-                              value,
-                              label: t(periodKeys[value]),
-                            }),
-                          )}
-                        />
+                        <div className={layout.periodPicker}>
+                          <Picker
+                            phone={phone}
+                            label={t("web.goals.setup.every")}
+                            value={period}
+                            invalid={Boolean(shownError("period"))}
+                            describedBy={
+                              errorProps("period")["aria-describedby"] ??
+                              `${id}-period-end`
+                            }
+                            set={(value) => {
+                              setPeriod(value);
+                              clearField("period");
+                            }}
+                            options={(Object.keys(periods) as Period[]).map(
+                              (value) => ({
+                                value,
+                                label: t(periodKeys[value]),
+                              }),
+                            )}
+                          />
+                        </div>
                       </div>
                       <label className={layout.repeats}>
                         <Checkbox
                           checked={repeating}
                           onCheckedChange={(checked) => {
                             setRepeating(checked === true);
+                            clearField("period");
                             requestAnimationFrame(() =>
                               document.getElementById(`${id}-due`)?.focus(),
                             );
@@ -1253,6 +1264,11 @@ export function GoalSetupView({
                         </Checkbox>
                         {t("web.goals.setup.repeats")}
                       </label>
+                      <p id={`${id}-period-end`} className={layout.periodEnd}>
+                        {t("web.goals.setup.firstPeriodEnds", {
+                          date: dateText(firstPeriodEnd(today, period)),
+                        })}
+                      </p>
                     </div>
                   ) : (
                     <DatePicker
@@ -1315,6 +1331,7 @@ export function GoalSetupView({
                     />
                   )}
                   {error("due")}
+                  {error("period")}
                 </div>
                 {settings}
               </>

@@ -5,6 +5,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
+import { formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
@@ -26,6 +27,7 @@ import { GoalPageView } from "../../views/spaces/goals/goal-page/goal-page-view"
 import { waitingConfirmation } from "../../views/spaces/goals/goal-page/goal-waiting";
 import { useGoalDecision } from "./goal-decision";
 import { GoalFinding } from "./goal-finding";
+import { GoalMakeRepeat } from "./goal-make-repeat";
 import {
   defaultGoalTab,
   goalCanConfirm,
@@ -34,6 +36,7 @@ import {
   projectGoalClaimText,
   projectGoalDetails,
   projectGoalSpendLines,
+  projectGoalStanding,
   projectGoalStatus,
   projectGoalUpdates,
   projectGoalWork,
@@ -271,9 +274,21 @@ export function GoalClient({
       router.push(liveHref);
     },
   };
+  const canRepeat = canAct && goal.kind === "finite" && goal.state === "active";
   const menu = goalHref
     ? [
         ...(openLive ? [openLive] : []),
+        ...(canRepeat
+          ? [
+              {
+                id: "make_repeat" as const,
+                label: t("web.goalPages.actions.makeRepeatMenu"),
+                run: () => {
+                  openDialog({ kind: "make-repeat" });
+                },
+              },
+            ]
+          : []),
         {
           id: "copy_link" as const,
           label: t("web.goalPages.page.copyLink"),
@@ -370,14 +385,7 @@ export function GoalClient({
             ? { date: goal.terms.deadline, started: goal.created_at }
             : undefined
         }
-        dateLabel={
-          !goal.terms.deadline && goal.terms.period
-            ? t("web.goalPages.page.everyPeriod", {
-                code: goal.terms.period,
-                value: goal.terms.period,
-              })
-            : undefined
-        }
+        {...projectGoalStanding(t, goal, clock.locale)}
         spend={primarySpend}
         working={projectGoalWorking(t, goal, liveHref)}
         waiting={waiting}
@@ -420,6 +428,19 @@ export function GoalClient({
           goal={goal}
           check={checking}
           canWrite={canWrite}
+          phone={phone}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.kind === "make-repeat" && (
+        <GoalMakeRepeat
+          namespaceId={namespaceId}
+          spaceId={scene.spaceId}
+          goal={goal}
+          today={formats(clock.locale, clock.timeZone).isoDay(clock.now)}
+          confirmationWaits={goal.waiting.some(
+            (wait) => "request" in wait && wait.kind === "achievement",
+          )}
           phone={phone}
           onClose={closeDialog}
         />

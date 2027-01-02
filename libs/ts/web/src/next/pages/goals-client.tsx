@@ -72,7 +72,7 @@ function buildPayload(
     idempotencyKey,
     title: draft.name,
     outcome: draft.outcome,
-    due: draft.due ?? "",
+    ...(draft.period ? { period: draft.period } : { due: draft.due ?? "" }),
     ...(draft.constraints ? { constraints: draft.constraints } : {}),
     ...(cadence ? { cadence } : {}),
     checks: draft.checks.map((c) => ({
@@ -212,7 +212,6 @@ export function GoalsClient({
               ownerId: readerId,
               today,
               members,
-              allowRepeating: false,
               allowCheckKinds: false,
               showBudgetUnit: true,
               pending,

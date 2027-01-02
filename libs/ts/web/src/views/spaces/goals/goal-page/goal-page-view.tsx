@@ -93,6 +93,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   backHref?: string;
   dateLabel?: string;
   periods?: readonly StandingPeriod[];
+  periodUnit?: string;
   tasksCount?: number;
   readyInfo?: GoalReadyInfo;
   liveSpendLines?: readonly string[];
@@ -115,7 +116,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition" | "open_live_view";
+    id?: "copy_link" | "copy_done_condition" | "make_repeat" | "open_live_view";
     label: string;
     run: () => void;
   }[];
@@ -626,6 +627,7 @@ function GoalPage(input: GoalPageViewProps) {
           date: dueFormat.monthDay(due.date),
         })
       : undefined);
+  const periodUnit = props.periodUnit ?? "week";
   const recentPeriods = periods?.slice(-8) ?? [];
   const periodsHeld = recentPeriods.filter(
     ({ outcome }) => outcome === "held",
@@ -652,7 +654,7 @@ function GoalPage(input: GoalPageViewProps) {
 
   const earlierWeeksFold = hasPeriods && periods && (
     <GoalFold
-      title={t("web.goalPages.page.earlierWeeksFold")}
+      title={t("web.goalPages.page.earlierWeeksFold", { unit: periodUnit })}
       count={periods.length}
       open={openFolds.periods}
       onOpenChange={(open) => {
@@ -778,8 +780,9 @@ function GoalPage(input: GoalPageViewProps) {
   const showPhoneWaitingWarning = Boolean(
     (isWarningTone && status.reason) || status.additional,
   );
-  const phoneDateText = dateText?.replace(/^(Due|Every) /u, (match) =>
-    match.toLowerCase(),
+  const phoneDateText = dateText?.replace(
+    /^(Due|Every|Daily|Weekly|Monthly)\b/u,
+    (match) => match.toLowerCase(),
   );
   const statusAdditionalBlock = status.additional && (
     <div className={css.additionalReasons}>
@@ -974,6 +977,7 @@ function GoalPage(input: GoalPageViewProps) {
                     <GoalPeriods periods={periods} phone />
                     <h2>
                       {t("web.goalPages.page.periodsPhoneSummary", {
+                        unit: periodUnit,
                         held: periodsHeld,
                         total: periodsTotal,
                       })}
@@ -1151,6 +1155,7 @@ function GoalPage(input: GoalPageViewProps) {
                   {!status.reason && (
                     <p className={css.statusReason}>
                       {t("web.goalPages.page.periodsGoodSummary", {
+                        unit: periodUnit,
                         held: periodsHeld,
                         total: periodsTotal,
                       })}
