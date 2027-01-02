@@ -1671,23 +1671,7 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
     LibraryState::new(settings, test_interfaces(database, gates)).unwrap()
 }
 
-fn test_settings(gates: &mut Gates) -> LibrarySettings {
-    let request_kinds = take(&mut gates.request_kinds);
-    let mut core = gates.core.take().unwrap_or_default();
-    if let Some(tasks) = gates.task_timers.take() {
-        core.tasks = tasks;
-    }
-    if let Some(texts) = gates.texts.take() {
-        core.texts = texts;
-    }
-    core.paces = gates.paces.take().unwrap_or(core.paces);
-    if let Some(reminder) = gates.request_reminder.take() {
-        core.requests.remind_after = reminder;
-    }
-    if let Some(kept) = gates.changes_kept.take() {
-        core.changes_kept = kept;
-    }
-    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
+fn test_surfaces(gates: &mut Gates) -> HashSet<lorebay_types::Surface> {
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,
         lorebay_core::COMMENTS_SURFACE,
@@ -1707,6 +1691,27 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
         surfaces.insert(lorebay_core::SEEN_STATE_SURFACE);
     }
     surfaces.extend(take(&mut gates.surfaces));
+    surfaces
+}
+
+fn test_settings(gates: &mut Gates) -> LibrarySettings {
+    let request_kinds = take(&mut gates.request_kinds);
+    let mut core = gates.core.take().unwrap_or_default();
+    if let Some(tasks) = gates.task_timers.take() {
+        core.tasks = tasks;
+    }
+    if let Some(texts) = gates.texts.take() {
+        core.texts = texts;
+    }
+    core.paces = gates.paces.take().unwrap_or(core.paces);
+    if let Some(reminder) = gates.request_reminder.take() {
+        core.requests.remind_after = reminder;
+    }
+    if let Some(kept) = gates.changes_kept.take() {
+        core.changes_kept = kept;
+    }
+    core.report_wait = gates.report_wait.take().unwrap_or(core.report_wait);
+    let surfaces = test_surfaces(gates);
     let catalogs = gates.catalogs.take().unwrap_or_else(|| {
         Arc::new(Catalogs::new(&[
             &lorebay_problem::MESSAGES,

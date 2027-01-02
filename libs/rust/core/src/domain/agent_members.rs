@@ -2066,12 +2066,12 @@ pub(super) async fn open_host_request(
         write.state().settings().core.short_link_tries,
     )
     .await?;
+    let host_words = allow_agent_join_words(&identity.name, &write.state().settings().catalogs)?;
     let r = build_host_request_model(
         caller,
-        identity,
         (agent, host_waiter),
         (host_kind, target_kind, target, time),
-        (link_token, &write.state().settings().catalogs),
+        (link_token, host_words),
     )?;
     let r_id = r.id;
     let r_tenant = r.tenant_id;
@@ -2103,17 +2103,14 @@ pub(super) async fn open_host_request(
     Ok(r_id)
 }
 
-fn build_host_request_model(
-    caller: &Caller,
-    identity: &AgentIdentity,
-    (agent, host_waiter): (Uuid, Uuid),
-    (host_kind, target_kind, target, time): (String, &str, serde_json::Value, DateTimeWithTimeZone),
-    (link_token, catalogs): (String, &Catalogs),
-) -> Result<space_person_request::Model, AgentMembershipError> {
+fn allow_agent_join_words(
+    agent_name: &str,
+    catalogs: &Catalogs,
+) -> Result<Option<JsonValue>, AgentMembershipError> {
     let prompt_message = message!(
         messages,
         "core-request-allow-agent-join",
-        agent = Value::Text(identity.name.clone())
+        agent = Value::Text(agent_name.to_owned())
     );
     let stored_prompt = StoredText::validate(
         catalogs,
@@ -2122,10 +2119,18 @@ fn build_host_request_model(
         "action",
     )
     .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let host_words = HostWordsColumn::builder()
+    Ok(HostWordsColumn::builder()
         .prompt(Some(stored_prompt))
         .build()
-        .to_json();
+        .to_json())
+}
+
+fn build_host_request_model(
+    caller: &Caller,
+    (agent, host_waiter): (Uuid, Uuid),
+    (host_kind, target_kind, target, time): (String, &str, serde_json::Value, DateTimeWithTimeZone),
+    (link_token, host_words): (String, Option<JsonValue>),
+) -> Result<space_person_request::Model, AgentMembershipError> {
     Ok(space_person_request::Model {
         text_folded: String::new(),
         id: Uuid::now_v7(),

@@ -3288,6 +3288,32 @@ impl RequestProjection<'_> {
             .filter(|count| *count > i64::from(self.settings.core.requests.collapse_after))
     }
 
+    fn resolution_outcome_words(
+        &self,
+        row: &space_person_request::Model,
+        resolution_relay: Option<&RequestRelay>,
+        knowledge: Option<(&'static str, String, bool)>,
+        web: bool,
+    ) -> Result<(String, bool, bool, Option<String>), PersonRequestError> {
+        let catalogs = &self.settings.catalogs;
+        if let Some(verdict) = self.resolution_verdict(row, resolution_relay)? {
+            let detail = web.then(|| verdict.decline_detail()).flatten();
+            return Ok((verdict.words, false, verdict.voided_by.is_some(), detail));
+        }
+        let (outcome, bare) = knowledge.map_or_else(
+            || {
+                (
+                    decision_outcome(row, catalogs),
+                    web && own_words(row, catalogs).is_none(),
+                )
+            },
+            |(_, outcome, bare)| (outcome, bare),
+        );
+        let (outcome, bare, names_take_back, detail) =
+            self.knowledge_resolution_words(row, (outcome, bare));
+        Ok((outcome, bare, names_take_back, detail))
+    }
+
     fn resolution(
         &self,
         row: &space_person_request::Model,
@@ -3309,44 +3335,10 @@ impl RequestProjection<'_> {
         let resolution_relay = relay.map(|relay| self.relay(row, relay)).transpose()?;
         let reader = self.mode.reader(self.caller);
         let web = reader.is_some_and(|r| !r.is_agent() && r.channel == Some(ActorChannel::Web));
-        let catalogs = &self.settings.catalogs;
         let (outcome, bare, names_take_back, detail) =
-            match self.resolution_verdict(row, resolution_relay.as_ref())? {
-                Some(verdict) => {
-                    let detail = web.then(|| verdict.decline_detail()).flatten();
-                    (verdict.words, false, verdict.voided_by.is_some(), detail)
-                }
-                None => {
-                    let (outcome, bare) = knowledge.map_or_else(
-                        || {
-                            (
-                                decision_outcome(row, catalogs),
-                                web && own_words(row, catalogs).is_none(),
-                            )
-                        },
-                        |(_, outcome, bare)| (outcome, bare),
-                    );
-                    self.knowledge_resolution_words(row, (outcome, bare))
-                }
-            };
-        let outcome_option = resolution_relay
-            .as_ref()
-            .and_then(|relay| relay.mapped_option.as_ref())
-            .and_then(|option| {
-                option
-                    .label_code
-                    .as_ref()
-                    .map(|code| (code.clone(), option.label_values.clone()))
-            })
-            .or_else(|| {
-                row.resolution_option_id
-                    .and_then(|id| decode_request_option(row, &id.to_string(), catalogs))
-                    .and_then(|decoded| decoded.code.map(|code| (code, decoded.values)))
-            });
-        let (outcome_code, outcome_values) = match outcome_option {
-            Some((code, values)) => (Some(code), values),
-            None => (None, None),
-        };
+            self.resolution_outcome_words(row, resolution_relay.as_ref(), knowledge, web)?;
+        let (outcome_code, outcome_values) =
+            resolution_outcome_code(row, resolution_relay.as_ref(), &self.settings.catalogs);
         let channel = self.resolution_channel(row)?;
         Ok(Some(RequestResolution {
             by: row
@@ -3734,19 +3726,9 @@ impl RequestProjection<'_> {
                 })
             })
             .transpose()?;
-        let option = hold.option_id.map(|id| {
-            let id = id.to_string();
-            let decoded = decode_request_option(row, &id, &self.settings.catalogs);
-            HeldOption {
-                id,
-                label: decoded
-                    .as_ref()
-                    .map(|text| text.text.clone())
-                    .unwrap_or_default(),
-                label_code: decoded.as_ref().and_then(|text| text.code.clone()),
-                label_values: decoded.and_then(|text| text.values),
-            }
-        });
+        let option = hold
+            .option_id
+            .map(|id| held_option(row, id, &self.settings.catalogs));
         Ok(Some(RequestHold {
             id: hold.id.to_string(),
             kind: hold.kind.clone(),
@@ -5021,6 +5003,48 @@ async fn decider_rosters(
         rosters.entry(member.space_id).or_default().push(member);
     }
     Ok(rosters)
+}
+
+fn resolution_outcome_code(
+    row: &space_person_request::Model,
+    relay: Option<&RequestRelay>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> (Option<String>, Option<Map<String, Value>>) {
+    let found = relay
+        .and_then(|relay| relay.mapped_option.as_ref())
+        .and_then(|option| {
+            option
+                .label_code
+                .as_ref()
+                .map(|code| (code.clone(), option.label_values.clone()))
+        })
+        .or_else(|| {
+            row.resolution_option_id
+                .and_then(|id| decode_request_option(row, &id.to_string(), catalogs))
+                .and_then(|decoded| decoded.code.map(|code| (code, decoded.values)))
+        });
+    match found {
+        Some((code, values)) => (Some(code), values),
+        None => (None, None),
+    }
+}
+
+fn held_option(
+    row: &space_person_request::Model,
+    id: Uuid,
+    catalogs: &lorebay_messages::Catalogs,
+) -> HeldOption {
+    let id = id.to_string();
+    let decoded = decode_request_option(row, &id, catalogs);
+    HeldOption {
+        id,
+        label: decoded
+            .as_ref()
+            .map(|text| text.text.clone())
+            .unwrap_or_default(),
+        label_code: decoded.as_ref().and_then(|text| text.code.clone()),
+        label_values: decoded.and_then(|text| text.values),
+    }
 }
 
 fn result_decision(

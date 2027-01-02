@@ -2881,6 +2881,48 @@ fn decoded_export_options(
     Some(Value::Array(decoded))
 }
 
+fn request_entry_title(
+    row: &request::Model,
+    proposals: &[KnowledgeRequestProposal],
+    goals: &HashMap<Uuid, String>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> String {
+    match (row.kind.as_str(), proposals) {
+        ("knowledge", [proposal]) => format!("{} {}", proposal.entry_key, proposal.title),
+        ("knowledge", _) => "Knowledge proposals".into(),
+        _ => request_title(row, goals, catalogs),
+    }
+}
+
+fn request_entry_people(
+    row: &request::Model,
+    proposals: &[KnowledgeRequestProposal],
+    taken_back: &[ExportTakenBackDecision],
+    names: &RequestNames,
+) -> Vec<ExportPerson> {
+    let decisions = taken_back
+        .iter()
+        .chain(proposals.iter().flat_map(|p| &p.taken_back_decisions));
+    let person_ids = once(row.requested_by)
+        .chain(row.decided_by)
+        .chain(proposals.iter().filter_map(|p| p.decided_by))
+        .chain(decisions.filter_map(|item| Uuid::parse_str(&item.decision.voided_by.id).ok()));
+    build_export_people(person_ids, &names.people)
+}
+
+fn request_entry_reason(
+    row: &request::Model,
+    names: &RequestNames,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Result<Option<String>> {
+    Ok(request_reason(row, |id| {
+        names
+            .person(id)
+            .context("Not me withdrawal is missing its decider name")
+    })?
+    .map(|reason| reason.message(catalogs).english()))
+}
+
 fn request_entry(
     row: request::Model,
     (task_keys, goals): (&HashMap<Uuid, String>, &HashMap<Uuid, String>),
@@ -2894,11 +2936,7 @@ fn request_entry(
     let values = (row.kind == "approval")
         .then(|| decoded_export_values(&row, catalogs))
         .transpose()?;
-    let title = match (row.kind.as_str(), proposals) {
-        ("knowledge", [proposal]) => format!("{} {}", proposal.entry_key, proposal.title),
-        ("knowledge", _) => "Knowledge proposals".into(),
-        _ => request_title(&row, goals, catalogs),
-    };
+    let title = request_entry_title(&row, proposals, goals, catalogs);
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
@@ -2907,12 +2945,7 @@ fn request_entry(
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
     let values = values.as_deref();
-    let reason = request_reason(&row, |id| {
-        names
-            .person(id)
-            .context("Not me withdrawal is missing its decider name")
-    })?
-    .map(|reason| reason.message(catalogs).english());
+    let reason = request_entry_reason(&row, names, catalogs)?;
     let taken_back = if row.kind == "knowledge" {
         Vec::new()
     } else {
@@ -2930,14 +2963,7 @@ fn request_entry(
         (proposals, names, &taken_back),
         (reason.as_deref(), verdict_reason, catalogs),
     )?;
-    let decisions = taken_back
-        .iter()
-        .chain(proposals.iter().flat_map(|p| &p.taken_back_decisions));
-    let person_ids = once(row.requested_by)
-        .chain(row.decided_by)
-        .chain(proposals.iter().filter_map(|p| p.decided_by))
-        .chain(decisions.filter_map(|item| Uuid::parse_str(&item.decision.voided_by.id).ok()));
-    let people = build_export_people(person_ids, &names.people);
+    let people = request_entry_people(&row, proposals, &taken_back, names);
     let mut data = request_data(
         &row,
         (&key, &title),

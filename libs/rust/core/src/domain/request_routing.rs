@@ -1672,7 +1672,6 @@ mod tests {
     use super::*;
 
     fn pending_join(space_id: Uuid, requested_by: Uuid) -> space_person_request::Model {
-        let now = Utc::now().fixed_offset();
         space_person_request::Model {
             id: Uuid::now_v7(),
             tenant_id: Uuid::now_v7(),
@@ -1699,7 +1698,7 @@ mod tests {
             reason_values: None,
             decided_by: None,
             decided_at: None,
-            created_at: now,
+            created_at: Utc::now().fixed_offset(),
             host_kind: None,
             host_target: None,
             host_target_kind: None,

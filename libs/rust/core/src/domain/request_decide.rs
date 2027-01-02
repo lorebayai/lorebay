@@ -3393,6 +3393,41 @@ async fn act(
     resolve_immediate(write, caller, row, (operation, now), (input, hold, relay)).await
 }
 
+fn check_host_preview(
+    row: &space_person_request::Model,
+    preview: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if row.host_kind.is_some()
+        && let Some(preview) = preview
+        && host_request_preview(row).as_deref() != Some(preview)
+    {
+        return Err(PersonRequestError::LeavePreviewChanged {
+            detail: message!(messages, "core-preview-changed"),
+            preview: Vec::new(),
+        });
+    }
+    Ok(())
+}
+
+fn apply_resolved_fields(
+    row: &mut space_person_request::Model,
+    (caller, operation, now, decision): (&Caller, WriteOperation, DateTime<Utc>, Uuid),
+    (channel, device, tool): (&str, Option<String>, Option<String>),
+    input: &RequestAnswer,
+) {
+    row.status = "resolved".into();
+    row.decided_by = stored_id(caller.person_id());
+    row.decided_at = Some(now.fixed_offset());
+    row.decided_channel = Some(channel.into());
+    row.decided_device = device;
+    row.decided_tool = tool;
+    row.decision_id = Some(decision);
+    row.resolution_decision = Some(decision_operation(operation).into());
+    row.resolution_option_id = input.option.as_deref().and_then(stored_id);
+    row.resolution_text = input.text.clone();
+    row.open_task_id = None;
+}
+
 async fn resolve_immediate(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -3402,15 +3437,7 @@ async fn resolve_immediate(
 ) -> Result<(), PersonRequestError> {
     let change = if operation == WriteOperation::ApproveRequest {
         ask_policy_about_kind(write, caller, row).await?;
-        if row.host_kind.is_some()
-            && let Some(preview) = input.preview.as_deref()
-            && host_request_preview(row).as_deref() != Some(preview)
-        {
-            return Err(PersonRequestError::LeavePreviewChanged {
-                detail: message!(messages, "core-preview-changed"),
-                preview: Vec::new(),
-            });
-        }
+        check_host_preview(row, input.preview.as_deref())?;
         control_operations::prepare_change(write, caller, row, input.preview.as_deref()).await?
     } else {
         Prepared::Nothing
@@ -3441,17 +3468,12 @@ async fn resolve_immediate(
         (decision, decided_channel, relay.is_some(), now),
     )
     .await?;
-    row.status = "resolved".into();
-    row.decided_by = stored_id(caller.person_id());
-    row.decided_at = Some(now.fixed_offset());
-    row.decided_channel = Some(decided_channel.into());
-    row.decided_device = decided_device;
-    row.decided_tool = decided_tool;
-    row.decision_id = Some(decision);
-    row.resolution_decision = Some(decision_operation(operation).into());
-    row.resolution_option_id = input.option.as_deref().and_then(stored_id);
-    row.resolution_text = input.text.clone();
-    row.open_task_id = None;
+    apply_resolved_fields(
+        row,
+        (caller, operation, now, decision),
+        (decided_channel, decided_device, decided_tool),
+        &input,
+    );
     apply_resolution_change(
         (write, caller, row),
         (change, relay, &decider),

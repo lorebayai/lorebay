@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_messages::{Value as MsgValue, message};
+use lorebay_messages::{Catalogs, Value as MsgValue, message};
 use lorebay_storage::ScopeKind;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
@@ -463,7 +464,7 @@ struct TaskResults {
     latest_verdicts: HashMap<Uuid, verdict::Model>,
     requests: HashMap<Uuid, request::Model>,
     open: OpenExtras,
-    catalogs: std::sync::Arc<lorebay_messages::Catalogs>,
+    catalogs: Arc<Catalogs>,
 }
 
 async fn open_review_requests(

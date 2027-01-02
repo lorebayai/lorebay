@@ -1541,57 +1541,66 @@ async fn ask_request_stores_coded_approval_and_target_without_english() {
     .await;
 }
 
+fn coded_question_input(to: &Caller) -> AskHostRequest {
+    let text = |value: &str| MessageValue::Text(value.to_owned());
+    AskHostRequest {
+        kind: "ref.vendor_check".into(),
+        space: Some(SPACE.into()),
+        to: to.person_id.clone(),
+        target: None,
+        words: HostRequestWords::Question {
+            question: RequestText::coded(
+                "host.question",
+                message!(host_v1_messages, "host-question", vendor = text("Acme")),
+            ),
+            options: vec![
+                HostQuestionOption::builder()
+                    .label(RequestText::coded(
+                        "host.option",
+                        message!(host_v1_messages, "host-option", choice = text("A")),
+                    ))
+                    .recommended(true)
+                    .build(),
+                HostQuestionOption::builder()
+                    .label(RequestText::coded(
+                        "host.option",
+                        message!(host_v1_messages, "host-option", choice = text("B")),
+                    ))
+                    .build(),
+            ],
+            why: Some(RequestText::coded(
+                "host.why",
+                message!(host_v1_messages, "host-why", vendor = text("Acme")),
+            )),
+            meanwhile: Some(RequestText::coded(
+                "host.meanwhile",
+                message!(host_v1_messages, "host-meanwhile", vendor = text("Acme")),
+            )),
+            if_no_answer: Some(HostIfNoAnswer {
+                text: RequestText::coded(
+                    "host.fallback",
+                    message!(host_v1_messages, "host-fallback", choice = text("A")),
+                ),
+                by: lorebay_http::ApiTime(Utc::now() + chrono::Duration::hours(1)),
+            }),
+        },
+        task_id: None,
+        blocking: None,
+    }
+}
+
 #[tokio::test]
 async fn ask_request_stores_coded_question_fields_without_english() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let state = host_catalog_state(fixture, RequestForm::Question, &host_v1_messages::MESSAGES);
-        let text = |value: &str| MessageValue::Text(value.to_owned());
-        let input = AskHostRequest {
-            kind: "ref.vendor_check".into(),
-            space: Some(SPACE.into()),
-            to: fixture.person.person_id.clone(),
-            target: None,
-            words: HostRequestWords::Question {
-                question: RequestText::coded(
-                    "host.question",
-                    message!(host_v1_messages, "host-question", vendor = text("Acme")),
-                ),
-                options: vec![
-                    HostQuestionOption::builder()
-                        .label(RequestText::coded(
-                            "host.option",
-                            message!(host_v1_messages, "host-option", choice = text("A")),
-                        ))
-                        .recommended(true)
-                        .build(),
-                    HostQuestionOption::builder()
-                        .label(RequestText::coded(
-                            "host.option",
-                            message!(host_v1_messages, "host-option", choice = text("B")),
-                        ))
-                        .build(),
-                ],
-                why: Some(RequestText::coded(
-                    "host.why",
-                    message!(host_v1_messages, "host-why", vendor = text("Acme")),
-                )),
-                meanwhile: Some(RequestText::coded(
-                    "host.meanwhile",
-                    message!(host_v1_messages, "host-meanwhile", vendor = text("Acme")),
-                )),
-                if_no_answer: Some(HostIfNoAnswer {
-                    text: RequestText::coded(
-                        "host.fallback",
-                        message!(host_v1_messages, "host-fallback", choice = text("A")),
-                    ),
-                    by: lorebay_http::ApiTime(Utc::now() + chrono::Duration::hours(1)),
-                }),
-            },
-            task_id: None,
-            blocking: None,
-        };
-        let asked = ask(&state, &fixture.agent, input).await.unwrap();
+        let asked = ask(
+            &state,
+            &fixture.agent,
+            coded_question_input(&fixture.person),
+        )
+        .await
+        .unwrap();
         let id = asked.request.details.id.clone();
         let row = request_row_json(fixture, &id).await.unwrap();
         for col in ["prompt", "why", "meanwhile", "if_no_answer_text"] {
@@ -1667,6 +1676,25 @@ async fn ask_request_refuses_unregistered_host_message_code() {
     .await;
 }
 
+async fn read_action_and_preview(
+    state: &LibraryState,
+    person: &Caller,
+    id: &str,
+) -> anyhow::Result<(String, String)> {
+    let details =
+        serde_json::to_value(read_person_request(state, person, SPACE, id).await?.details)?;
+    Ok((
+        details["words"]["action"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        details["decisions"][0]["bound"]["preview"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ))
+}
+
 #[tokio::test]
 async fn approve_request_checks_host_preview_digest_and_ignores_language() {
     with_sqlite(async |fixture, _| {
@@ -1683,61 +1711,46 @@ async fn approve_request_checks_host_preview_digest_and_ignores_language() {
         .await
         .unwrap();
         let id = asked.request.details.id.clone();
-        let details_v1 = serde_json::to_value(
-            read_person_request(&state_v1, &fixture.person, SPACE, &id)
-                .await
-                .unwrap()
-                .details,
-        )
-        .unwrap();
-        let preview_v1 = details_v1["decisions"][0]["bound"]["preview"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let details_v2 = serde_json::to_value(
-            read_person_request(&state_v2, &fixture.person, SPACE, &id)
-                .await
-                .unwrap()
-                .details,
-        )
-        .unwrap();
-        assert_eq!(details_v2["words"]["action"], "Permit partner Acme now");
-        let stale = state_v2
-            .run_write(async |write| {
-                approve_request(
-                    write,
-                    &browser(&fixture.person),
-                    SPACE,
-                    &id,
-                    RequestApproval {
-                        preview: Some("0000000000000000".into()),
-                        ..RequestApproval::default()
-                    },
-                )
-                .await
-            })
+        let (_, preview_v1) = read_action_and_preview(&state_v1, &fixture.person, &id)
+            .await
+            .unwrap();
+        let (action_v2, _) = read_action_and_preview(&state_v2, &fixture.person, &id)
+            .await
+            .unwrap();
+        assert_eq!(action_v2, "Permit partner Acme now");
+        let stale = approve_with_preview(&state_v2, &fixture.person, &id, "0000000000000000")
             .await
             .unwrap_err();
         assert_eq!(stale.code(), "request.preview_changed");
-        let ok = state_v2
-            .run_write(async |write| {
-                approve_request(
-                    write,
-                    &browser(&fixture.person),
-                    SPACE,
-                    &id,
-                    RequestApproval {
-                        preview: Some(preview_v1),
-                        ..RequestApproval::default()
-                    },
-                )
-                .await
-            })
+        let ok = approve_with_preview(&state_v2, &fixture.person, &id, &preview_v1)
             .await
             .unwrap();
         assert!(matches!(ok, ApproveRequestOutcome::Done(_)));
     })
     .await;
+}
+
+async fn approve_with_preview(
+    state: &LibraryState,
+    person: &Caller,
+    id: &str,
+    preview: &str,
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                &browser(person),
+                SPACE,
+                id,
+                RequestApproval {
+                    preview: Some(preview.to_owned()),
+                    ..RequestApproval::default()
+                },
+            )
+            .await
+        })
+        .await
 }
 
 #[tokio::test]
@@ -1775,47 +1788,58 @@ async fn ask_request_keeps_plain_words_verbatim() {
     .await;
 }
 
+struct JoinHoldPolicy(lorebay_core::HeldJoin);
+
+impl CallerPolicy for JoinHoldPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let held = self.0.clone();
+        Box::pin(async move {
+            Ok(match call.target {
+                CallTarget::AgentJoin { .. } if call.new_agent => Allowance::Hold(held),
+                _ => Allowance::Allowed,
+            })
+        })
+    }
+}
+
+fn held_join_fixture() -> lorebay_core::HeldJoin {
+    lorebay_core::HeldJoin {
+        kind: "ref.vendor_check".into(),
+        code: "test.held_join",
+        line: message!(messages, "test-held-join"),
+        request: None,
+    }
+}
+
+fn held_join_state(fixture: &Fixture, held: &lorebay_core::HeldJoin) -> LibraryState {
+    registered_with(
+        fixture,
+        RequestForm::Approval,
+        Gates {
+            caller_policy: Some(Arc::new(JoinHoldPolicy(held.clone()))),
+            ..Gates::default()
+        },
+    )
+    .0
+}
+
 #[tokio::test]
-async fn personal_token_hold_and_org_join_store_coded_prompt() {
+async fn personal_token_hold_stores_coded_prompt() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
-        let held = lorebay_core::HeldJoin {
-            kind: "ref.vendor_check".into(),
-            code: "test.held_join",
-            line: message!(messages, "test-held-join"),
-            request: None,
-        };
-        struct JoinHoldPolicy(lorebay_core::HeldJoin);
-        impl CallerPolicy for JoinHoldPolicy {
-            fn permissions<'a>(
-                &'a self,
-                tx: &'a DatabaseTransaction,
-                caller: &'a Caller,
-            ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
-                AllowAll.permissions(tx, caller)
-            }
-            fn allow<'a>(
-                &'a self,
-                _tx: &'a DatabaseTransaction,
-                call: &'a CallContext<'a>,
-            ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-                let held = self.0.clone();
-                Box::pin(async move {
-                    Ok(match call.target {
-                        CallTarget::AgentJoin { .. } if call.new_agent => Allowance::Hold(held),
-                        _ => Allowance::Allowed,
-                    })
-                })
-            }
-        }
-        let (state, _) = registered_with(
-            fixture,
-            RequestForm::Approval,
-            Gates {
-                caller_policy: Some(Arc::new(JoinHoldPolicy(held.clone()))),
-                ..Gates::default()
-            },
-        );
+        let held = held_join_fixture();
+        let state = held_join_state(fixture, &held);
         let token = lorebay_core::TokenIdentity::builder()
             .id(Uuid::now_v7().to_string())
             .name("Deploy token")
@@ -1847,6 +1871,16 @@ async fn personal_token_hold_and_org_join_store_coded_prompt() {
         assert_eq!(host_words["prompt"]["code"], "test.held_join");
         let target: Value = row.try_get("", "host_target").unwrap();
         assert_eq!(target["title"], "Deploy token");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn org_join_hold_stores_coded_prompt() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let held = held_join_fixture();
+        let state = held_join_state(fixture, &held);
         let agent = lorebay_core::AgentIdentity {
             id: Uuid::now_v7().to_string(),
             name: "Scout".into(),
@@ -1856,38 +1890,7 @@ async fn personal_token_hold_and_org_join_store_coded_prompt() {
             agent_sign_in_id: Some(Uuid::now_v7().to_string()),
             ..fixture.person.clone()
         };
-        let admission = state
-            .run_write(async |write| {
-                let resolved =
-                    lorebay_core::resolve_space(write.transaction(), &agent_caller, SPACE).await?;
-                let code = lorebay_core::agent_join_code(
-                    write.transaction(),
-                    &agent_caller.tenant_id,
-                    &resolved.id,
-                )
-                .await?;
-                let held = match write
-                    .begin_agent_join(&agent_caller, &resolved.id, "Scout", true)
-                    .await?
-                {
-                    Allowance::Hold(held) => Some(held),
-                    _ => None,
-                };
-                lorebay_core::admit_named_agent(
-                    write,
-                    &agent_caller,
-                    lorebay_core::AgentAdmissionInput {
-                        graph_changed: false,
-                        agent,
-                        code,
-                        held,
-                        now: lorebay_types::now_millis().map_err(anyhow::Error::from)?,
-                    },
-                )
-                .await
-            })
-            .await
-            .unwrap();
+        let admission = admit_held_join(&state, &agent_caller, agent).await.unwrap();
         let join_req_id = admission.request.expect("held join opens request");
         let join_row = request_row_json(fixture, &join_req_id).await.unwrap();
         assert!(
@@ -1905,4 +1908,42 @@ async fn personal_token_hold_and_org_join_store_coded_prompt() {
         assert_eq!(join_target["title"], "Scout");
     })
     .await;
+}
+
+async fn admit_held_join(
+    state: &LibraryState,
+    agent_caller: &Caller,
+    agent: lorebay_core::AgentIdentity,
+) -> anyhow::Result<lorebay_core::AgentAdmission> {
+    state
+        .run_write(async |write| {
+            let resolved =
+                lorebay_core::resolve_space(write.transaction(), agent_caller, SPACE).await?;
+            let code = lorebay_core::agent_join_code(
+                write.transaction(),
+                &agent_caller.tenant_id,
+                &resolved.id,
+            )
+            .await?;
+            let held = match write
+                .begin_agent_join(agent_caller, &resolved.id, "Scout", true)
+                .await?
+            {
+                Allowance::Hold(held) => Some(held),
+                _ => None,
+            };
+            Ok(lorebay_core::admit_named_agent(
+                write,
+                agent_caller,
+                lorebay_core::AgentAdmissionInput {
+                    graph_changed: false,
+                    agent,
+                    code,
+                    held,
+                    now: lorebay_types::now_millis().map_err(anyhow::Error::from)?,
+                },
+            )
+            .await?)
+        })
+        .await
 }
