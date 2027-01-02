@@ -104,6 +104,7 @@ fn next_period(
     next.zone = owner_zone.into();
     next.outcome = None;
     next.ended_at = None;
+    next.result = None;
     next.tasks_done = None;
     next.tasks_failed = None;
     next.tasks_open = None;
