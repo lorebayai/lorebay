@@ -738,7 +738,10 @@ impl<'a> View<'a> {
             }
             _ => message!(messages, "notifications-card-asks", asker = asker),
         };
-        let org = context.name_or(Some(tenant), message!(messages, "notifications-your-org"));
+        let org = context.name_or(
+            Some(tenant),
+            message!(messages, "notifications-your-organization-first"),
+        );
         let line = if self.in_space {
             let space = self.place.clone();
             message!(

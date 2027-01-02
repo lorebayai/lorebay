@@ -11,11 +11,13 @@ use jiff::civil::{Date, Time};
 use jiff::tz::{Offset, TimeZone};
 use jiff::{Span, Timestamp};
 use lorebay_database::{Database, WriteError};
+use lorebay_messages::Message;
 use lorebay_types::Clock;
 use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr, DeriveActiveEnum, EnumIter, Set, Unchanged};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, from_value, to_value};
 use typed_builder::TypedBuilder;
+use url::Url;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -72,6 +74,42 @@ pub struct DigestRequest {
     pub blocking: bool,
     /// When it began to wait on the reader.
     pub waiting_since: DateTime<Utc>,
+    /// Short question line for the daily email row; falls back to `text.subject`.
+    #[builder(default = None)]
+    pub question: Option<Message>,
+    /// Who asks, for the muted line beneath the question.
+    #[builder(default = None)]
+    pub asker: Option<Message>,
+}
+
+/// One goal row for the weekly email, with its check bar and status line.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DigestGoal {
+    pub name: Message,
+    #[builder(default = None)]
+    pub url: Option<Url>,
+    #[builder(default = None)]
+    pub checks_passed: Option<i64>,
+    #[builder(default = None)]
+    pub checks_total: Option<i64>,
+    #[builder(default = None)]
+    pub state: Option<String>,
+    #[builder(default = None)]
+    pub health: Option<String>,
+    #[builder(default = None)]
+    pub note: Option<Message>,
+}
+
+/// One delivered result row for the daily clear-day email.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DigestResult {
+    pub name: Message,
+    #[builder(default = None)]
+    pub maker: Option<Message>,
+    #[builder(default = None)]
+    pub url: Option<Url>,
 }
 
 /// One space's changed goals, headed by the space's name.
@@ -79,7 +117,15 @@ pub struct DigestRequest {
 #[builder(field_defaults(setter(into)))]
 pub struct DigestSpace {
     pub name: String,
-    pub goals: Vec<RenderedText>,
+    pub goals: Vec<DigestGoal>,
+    #[builder(default = None)]
+    pub goals_url: Option<Url>,
+    #[builder(default = 0)]
+    pub more_count: usize,
+    #[builder(default = 0)]
+    pub done: i64,
+    #[builder(default = 0)]
+    pub failed: i64,
     #[builder(default = None)]
     pub more: Option<RenderedText>,
     #[builder(default = None)]
@@ -103,6 +149,14 @@ pub struct DigestUpdates {
     /// How many of the total the lines say: additions to spaces share one line.
     #[builder(default = 0)]
     pub listed: u64,
+    #[builder(default = 0)]
+    pub results: u64,
+    #[builder(default = 0)]
+    pub failed_tasks: u64,
+    #[builder(default = 0)]
+    pub changed_goals: u64,
+    #[builder(default = Vec::new())]
+    pub result_rows: Vec<DigestResult>,
 }
 
 /// Adds no requests or goals to an Inbox digest.

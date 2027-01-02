@@ -399,18 +399,8 @@ impl Content {
         if let Some(card) = &mut self.card {
             card.retain_links(|url| is_local_target(url, base));
         }
-        let sections = self
-            .digest
-            .iter_mut()
-            .flat_map(|digest| &mut digest.sections);
-        for row in sections.flat_map(|section| &mut section.rows) {
-            if row
-                .url
-                .as_ref()
-                .is_some_and(|url| !is_local_target(url, base))
-            {
-                row.url = None;
-            }
+        if let Some(digest) = &mut self.digest {
+            digest.retain_links(|url| is_local_target(url, base));
         }
     }
 }
@@ -473,16 +463,29 @@ impl<'a> Policy<'a> {
     }
 }
 
-/// The names as one value, a comma between them; `None` where there are none.
+/// The names in natural phrasing: "Juno", "Juno and Orion", or "Juno and 2 others".
 fn listed(names: BTreeMap<String, MessageValue>) -> Option<MessageValue> {
-    names.into_values().reduce(|list, next| {
-        MessageValue::Message(message!(
+    let mut values = names.into_values();
+    let first = values.next()?;
+    let Some(second) = values.next() else {
+        return Some(first);
+    };
+    let rest = values.count();
+    if rest == 0 {
+        return Some(MessageValue::Message(message!(
             messages,
-            "notifications-relay-names",
-            list = list,
-            next = next,
-        ))
-    })
+            "notifications-relay-two",
+            first = first,
+            second = second,
+        )));
+    }
+    let count = MessageValue::Count(i64::try_from(rest + 1).unwrap_or(i64::MAX));
+    Some(MessageValue::Message(message!(
+        messages,
+        "notifications-relay-others",
+        first = first,
+        count = count,
+    )))
 }
 
 async fn recipient(

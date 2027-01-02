@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use lorebay_core::{InboxTask, ProposalFacts};
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
@@ -9,22 +9,24 @@ use lorebay_storage::restore_released_at;
 use url::Url;
 use uuid::Uuid;
 
+use crate::card::{Button, Checks, Heading};
 use crate::delivery::event_key;
-use crate::email::{DigestBody, DigestRow, DigestSection};
+use crate::email::{DigestBody, DigestRow, DigestSection, is_local_target};
 use crate::entity::digest_setting;
 use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
-use crate::zone::{short_date, time_in};
+use crate::zone::{same_day, short_date, time_in};
 use crate::{
     ANSWER_NOT_SENT_KEY, Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker,
-    DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_FORMER_OWNER_RETURNED,
-    SPACES_REMOVED, TaskNames, UpdateKind, added_to, addition, delivered_result, email_quote,
-    format_email_quote, is_erased, messages, open_label, readable_fields, with_moment_facts,
+    DigestAsk, DigestContributions, DigestGoal, DigestRequest, DigestResult, DigestUpdateLine,
+    DigestUpdates, Fields, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, RenderContext, RenderedText, SPACES_ADDED,
+    SPACES_FORMER_OWNER_RETURNED, SPACES_REMOVED, TaskNames, UpdateKind, added_to, addition,
+    delivered_result, email_quote, failed_task, format_email_quote, is_erased, messages,
+    open_label, readable_fields, result_agent, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -68,8 +70,10 @@ impl DeliveryWorker {
             personal: self.is_personal(scope.account_id, tenant).await?,
             cadence: Cadence::from_source(&row.source_key)?,
             date: short_date(ask.window.end, &ask.zone),
-            now: self.now(),
+            from_date: short_date(ask.window.start, &ask.zone),
+            same_day: same_day(ask.window.start, ask.window.end, &ask.zone),
             lines: self.settings.emails.digest_lines,
+            daily_requests: self.settings.emails.daily_requests,
         };
         let setting = DigestSettingRows::new(database.connection())
             .find(scope.account_id)
@@ -269,7 +273,8 @@ impl DeliveryWorker {
                 ..gathering.context.clone()
             };
             if let Some((fields, text)) = self.digest_text(&update, facts, &context) {
-                gathering.list_update(&update, &fields, &context, text);
+                let title = task.map(|task| task.title.as_str());
+                gathering.list_update(&update, (&fields, title), &context, text);
             }
         }
         Ok(())
@@ -392,7 +397,7 @@ impl Gathering<'_> {
     fn list_update(
         &mut self,
         update: &StoredUpdate,
-        fields: &Fields,
+        (fields, task_title): (&Fields, Option<&str>),
         context: &RenderContext,
         text: RenderedText,
     ) {
@@ -401,6 +406,7 @@ impl Gathering<'_> {
             self.left_out = true;
             return self.erased.push(DigestUpdateLine { text, occurred_at });
         }
+        self.count_kind(update, fields, task_title, context, &text);
         let added = update.row.type_key == SPACES_ADDED;
         let Some((space, actor)) = added.then(|| addition(fields, context)).flatten() else {
             return self.list(text, occurred_at);
@@ -438,6 +444,48 @@ impl Gathering<'_> {
         }
     }
 
+    fn count_kind(
+        &mut self,
+        update: &StoredUpdate,
+        fields: &Fields,
+        task_title: Option<&str>,
+        context: &RenderContext,
+        text: &RenderedText,
+    ) {
+        if delivered_result(&update.row.type_key, &update.row.fields) {
+            self.updates.results += 1;
+            if self.updates.result_rows.len() < self.lines
+                && let Some(title) = task_title.filter(|title| !title.trim().is_empty())
+            {
+                let maker = result_agent(fields).map(|id| {
+                    message!(
+                        messages,
+                        "notifications-digest-result-maker",
+                        agent = context.agent_name(id)
+                    )
+                });
+                let url = text
+                    .action
+                    .as_ref()
+                    .and_then(|action| action.link.as_ref())
+                    .map(|link| link.url.clone());
+                self.updates.result_rows.push(DigestResult {
+                    name: message!(
+                        messages,
+                        "notifications-digest-result-name",
+                        title = MessageValue::Text(title.to_owned())
+                    ),
+                    maker,
+                    url,
+                });
+            }
+        } else if failed_task(&update.row.type_key, &update.row.fields) {
+            self.updates.failed_tasks += 1;
+        } else if update.row.kind.as_deref() == Some(UpdateKind::Goal.key()) {
+            self.updates.changed_goals += 1;
+        }
+    }
+
     /// Says an erased notice beside other news, in the room the counted ones leave.
     fn list_erased(&mut self) {
         if self.updates.total > 0 {
@@ -457,7 +505,7 @@ impl Gathering<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum Cadence {
     Daily,
     Weekly,
@@ -525,9 +573,64 @@ struct Digest {
     personal: bool,
     cadence: Cadence,
     date: MessageValue,
-    now: DateTime<Utc>,
-    /// The requests listed before the rest are only counted.
+    from_date: MessageValue,
+    same_day: bool,
+    /// The updates, goals and result rows listed before the rest are only counted.
     lines: usize,
+    /// The waiting requests listed on the daily email before linking the rest.
+    daily_requests: usize,
+}
+
+#[derive(Clone, Copy)]
+struct DigestCounts {
+    results: u64,
+    failed_tasks: u64,
+    changed_goals: u64,
+    other_updates: u64,
+}
+
+impl DigestCounts {
+    fn from(updates: &DigestUpdates, contributions: &DigestContributions) -> Self {
+        let goal_changes: u64 = contributions
+            .goals
+            .iter()
+            .map(|space| (space.goals.len() + space.more_count) as u64)
+            .sum();
+        let outside_done: u64 = contributions
+            .goals
+            .iter()
+            .map(|space| u64::try_from(space.done.max(0)).unwrap_or(0))
+            .sum();
+        let outside_failed: u64 = contributions
+            .goals
+            .iter()
+            .map(|space| u64::try_from(space.failed.max(0)).unwrap_or(0))
+            .sum();
+        let outside_uncounted: u64 = contributions
+            .goals
+            .iter()
+            .filter(|space| space.outside.is_some() && space.done <= 0 && space.failed <= 0)
+            .count() as u64;
+        let counted = updates
+            .results
+            .saturating_add(updates.failed_tasks)
+            .saturating_add(updates.changed_goals);
+        Self {
+            results: updates.results.saturating_add(outside_done),
+            failed_tasks: updates.failed_tasks.saturating_add(outside_failed),
+            changed_goals: updates.changed_goals.max(goal_changes),
+            other_updates: updates
+                .total
+                .saturating_sub(counted)
+                .saturating_add(outside_uncounted),
+        }
+    }
+}
+
+struct RankedGoal<'a> {
+    goal: &'a DigestGoal,
+    goals_url: Option<&'a Url>,
+    order: usize,
 }
 
 impl Digest {
@@ -538,133 +641,605 @@ impl Digest {
         contributions: &DigestContributions,
         schedule: Message,
     ) -> Content {
-        let requests = &contributions.requests;
-        let goals = || contributions.goals.iter().flat_map(|space| &space.goals);
-        let open = message!(messages, "notifications-open-your-inbox");
-        let waiting = context.namespace_link(self.tenant, WAITING_PATH, open);
-        let mut sections = digest_sections(
-            contributions,
-            (waiting.map(|link| link.url), self.now, self.lines),
-            updates,
-            self.all_updates(context).map(|link| link.url),
-        );
-        if sections.is_empty() {
-            sections.push(DigestSection {
-                heading: None,
-                rows: vec![DigestRow::plain(self.cadence.quiet_line())],
-            });
-        }
-        let first = requests
-            .first()
-            .map(|request| &request.text)
-            .or_else(|| updates.lines.first().map(|line| &line.text))
-            .or_else(|| goals().next())
-            .or_else(|| {
-                contributions
-                    .goals
-                    .iter()
-                    .find_map(|space| space.outside.as_ref())
-            });
-        let outside = contributions
+        let counts = DigestCounts::from(updates, contributions);
+        let has_goals = contributions
             .goals
             .iter()
-            .filter(|space| space.outside.is_some())
-            .count();
-        let changed = updates
-            .total
-            .saturating_add((goals().count() + outside) as u64);
+            .any(|space| !space.goals.is_empty());
+        let quiet = contributions.requests.is_empty()
+            && updates.total == 0
+            && contributions
+                .goals
+                .iter()
+                .all(|space| space.goals.is_empty() && space.outside.is_none());
+        let (subject, preheader, body) = if quiet {
+            self.quiet_content(context, schedule)
+        } else if self.cadence == Cadence::Weekly && has_goals {
+            self.weekly_content(context, updates, contributions, schedule)
+        } else if !contributions.requests.is_empty() {
+            self.daily_waiting_content(context, &contributions.requests, counts, schedule)
+        } else {
+            self.daily_clear_content(context, updates, contributions, counts, schedule)
+        };
         let text = RenderedText {
-            subject: self.subject(requests.len(), changed),
-            preheader: Some(first.map_or_else(
-                || self.cadence.quiet_line(),
-                |text| text.preheader.as_ref().unwrap_or(&text.subject).clone(),
-            )),
+            subject,
+            preheader: Some(preheader),
             lines: Vec::new(),
-            action: Some(self.button(context, requests.len(), updates.total)),
+            action: None,
         };
         Content {
-            digest: Some(DigestBody {
-                title: self.title(),
-                sections,
-                schedule,
-                preheader_chars: context.quote.line,
-            }),
+            digest: Some(body),
             ..Content::from(text)
         }
     }
 
-    fn title(&self) -> Message {
-        let date = self.date.clone();
+    fn kicker(&self) -> Message {
         if self.personal {
-            return message!(messages, "notifications-digest-title-personal", date = date);
+            message!(messages, "notifications-digest-for-you")
+        } else {
+            message!(
+                messages,
+                "notifications-digest-result-name",
+                title = self.namespace.clone()
+            )
         }
-        let namespace = self.namespace.clone();
+    }
+
+    fn daily_meta(&self) -> Message {
         message!(
             messages,
-            "notifications-digest-title",
-            namespace = namespace,
-            date = date
+            "notifications-digest-result-name",
+            title = self.date.clone()
         )
     }
 
-    fn subject(&self, waiting: usize, updates: u64) -> Message {
-        let (org, date) = (self.namespace.clone(), self.date.clone());
-        let count = count_value(updates);
-        let waiting_count = count_value(waiting as u64);
-        match (self.personal, waiting, updates) {
-            (false, 0, 0) => message!(
+    fn weekly_meta(&self) -> Message {
+        if self.same_day {
+            message!(
                 messages,
-                "notifications-digest-nothing",
+                "notifications-digest-weekly-day",
+                date = self.date.clone()
+            )
+        } else {
+            message!(
+                messages,
+                "notifications-digest-weekly-range",
+                from = self.from_date.clone(),
+                to = self.date.clone()
+            )
+        }
+    }
+
+    fn quiet_content(
+        &self,
+        context: &RenderContext,
+        schedule: Message,
+    ) -> (Message, Message, DigestBody) {
+        let quiet = self.cadence.quiet_line();
+        let button = self.quiet_button(context);
+        let body = DigestBody {
+            kicker: self.kicker(),
+            meta: if self.cadence == Cadence::Weekly {
+                self.weekly_meta()
+            } else {
+                self.daily_meta()
+            },
+            heading: Heading::Words(quiet.clone()),
+            button,
+            primary: Vec::new(),
+            more_link: None,
+            counts: Vec::new(),
+            note: None,
+            sections: Vec::new(),
+            schedule,
+            preheader_chars: context.quote.line,
+        };
+        (self.subject_nothing(), quiet, body)
+    }
+
+    fn daily_waiting_content(
+        &self,
+        context: &RenderContext,
+        requests: &[DigestRequest],
+        counts: DigestCounts,
+        schedule: Message,
+    ) -> (Message, Message, DigestBody) {
+        let inbox = self.waiting_url(context);
+        let primary: Vec<_> = requests
+            .iter()
+            .take(self.daily_requests)
+            .map(|request| waiting_row(request, inbox.as_ref()))
+            .collect();
+        let remaining = requests.len().saturating_sub(self.daily_requests);
+        let more_link = (remaining > 0).then_some(remaining).and_then(|count| {
+            Some(Link {
+                label: message!(
+                    messages,
+                    "notifications-digest-more-inbox",
+                    count = count_value(count as u64)
+                ),
+                url: inbox.clone()?,
+            })
+        });
+        let waiting = requests.len() as u64;
+        let first = requests.first();
+        let subject = self.subject_waiting(waiting, first.map(request_title));
+        let preheader = first.map_or_else(|| self.cadence.quiet_line(), request_preheader);
+        let button = inbox.map(|url| {
+            Button::builder()
+                .label(message!(messages, "notifications-digest-answer-now"))
+                .url(url)
+                .build()
+        });
+        let body = DigestBody {
+            kicker: self.kicker(),
+            meta: self.daily_meta(),
+            heading: Heading::Count {
+                count: count_value(waiting),
+                words: message!(messages, "notifications-digest-waiting-words"),
+            },
+            button,
+            primary,
+            more_link,
+            counts: self.count_links(context, counts, 0),
+            note: None,
+            sections: Vec::new(),
+            schedule,
+            preheader_chars: context.quote.line,
+        };
+        (subject, preheader, body)
+    }
+
+    fn daily_clear_content(
+        &self,
+        context: &RenderContext,
+        updates: &DigestUpdates,
+        contributions: &DigestContributions,
+        counts: DigestCounts,
+        schedule: Message,
+    ) -> (Message, Message, DigestBody) {
+        let primary: Vec<_> = if counts.results > 0 {
+            updates
+                .result_rows
+                .iter()
+                .map(|row| DigestRow {
+                    title: row.name.clone(),
+                    subtitle: row.maker.clone(),
+                    checks: None,
+                    details: Vec::new(),
+                    url: row.url.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (subject, heading) = self.clear_heading(counts);
+        let count_links = self.count_links(context, counts, primary.len() as u64);
+        let sections = if primary.is_empty() {
+            clear_sections(
+                updates,
+                contributions,
+                self.all_updates(context).map(|link| link.url),
+            )
+        } else {
+            Vec::new()
+        };
+        let preheader = clear_preheader(&primary, updates, contributions)
+            .unwrap_or_else(|| self.cadence.quiet_line());
+        let button = self.all_updates(context).map(|link| {
+            Button::builder()
+                .label(message!(messages, "notifications-digest-see-them"))
+                .url(link.url)
+                .build()
+        });
+        let body = DigestBody {
+            kicker: self.kicker(),
+            meta: self.daily_meta(),
+            heading,
+            button,
+            primary,
+            more_link: None,
+            counts: count_links,
+            note: Some(message!(messages, "notifications-digest-nothing-waiting")),
+            sections,
+            schedule,
+            preheader_chars: context.quote.line,
+        };
+        (subject, preheader, body)
+    }
+
+    fn weekly_content(
+        &self,
+        context: &RenderContext,
+        updates: &DigestUpdates,
+        contributions: &DigestContributions,
+        schedule: Message,
+    ) -> (Message, Message, DigestBody) {
+        let mut ranked = ranked_goals(contributions);
+        ranked.sort_by_key(|entry| {
+            (
+                goal_health_rank(entry.goal.state.as_deref(), entry.goal.health.as_deref()),
+                entry.order,
+            )
+        });
+        let off_track = ranked
+            .iter()
+            .filter(|entry| {
+                !is_finished(entry.goal.state.as_deref())
+                    && entry.goal.health.as_deref() == Some("off_track")
+            })
+            .count() as u64;
+        let on_track = ranked
+            .iter()
+            .filter(|entry| {
+                !is_finished(entry.goal.state.as_deref())
+                    && entry.goal.health.as_deref() == Some("on_track")
+            })
+            .count() as u64;
+        let all_on_track = off_track == 0
+            && ranked.iter().all(|entry| {
+                !is_finished(entry.goal.state.as_deref())
+                    && entry.goal.health.as_deref() == Some("on_track")
+            });
+        let (subject, heading) = self.weekly_heading(off_track, on_track, all_on_track);
+        let button = self.weekly_button(context, &ranked, off_track);
+        let primary = ranked.iter().map(|entry| goal_row(entry.goal)).collect();
+        let inbox = self.waiting_url(context);
+        let all = self.all_updates(context).map(|link| link.url);
+        let sections = weekly_sections(contributions, updates, inbox, all, self.lines);
+        let preheader = ranked
+            .first()
+            .map(|entry| entry.goal.name.clone())
+            .unwrap_or_else(|| self.cadence.quiet_line());
+        let body = DigestBody {
+            kicker: self.kicker(),
+            meta: self.weekly_meta(),
+            heading,
+            button,
+            primary,
+            more_link: None,
+            counts: Vec::new(),
+            note: None,
+            sections,
+            schedule,
+            preheader_chars: context.quote.line,
+        };
+        (subject, preheader, body)
+    }
+
+    fn weekly_heading(
+        &self,
+        off_track: u64,
+        on_track: u64,
+        all_on_track: bool,
+    ) -> (Message, Heading) {
+        if off_track > 0 {
+            let off = count_value(off_track);
+            let subject = self.weekly_off_track_subject(off.clone(), on_track);
+            let heading = Heading::Count {
+                count: off.clone(),
+                words: message!(messages, "notifications-digest-off-track", count = off),
+            };
+            return (subject, heading);
+        }
+        let (org, date) = (self.namespace.clone(), self.date.clone());
+        let (key, heading_key) = match (all_on_track, self.personal) {
+            (true, true) => (
+                "notifications-digest-weekly-all-on-subject-personal",
+                "notifications-digest-all-on-track",
+            ),
+            (true, false) => (
+                "notifications-digest-weekly-all-on-subject",
+                "notifications-digest-all-on-track",
+            ),
+            (false, true) => (
+                "notifications-digest-weekly-none-off-subject-personal",
+                "notifications-digest-no-off-track",
+            ),
+            (false, false) => (
+                "notifications-digest-weekly-none-off-subject",
+                "notifications-digest-no-off-track",
+            ),
+        };
+        let subject = self.org_date_message(key, org, date);
+        let words = match heading_key {
+            "notifications-digest-all-on-track" => {
+                message!(messages, "notifications-digest-all-on-track")
+            }
+            _ => message!(messages, "notifications-digest-no-off-track"),
+        };
+        (subject, Heading::Words(words))
+    }
+
+    fn weekly_off_track_subject(&self, off: MessageValue, on_track: u64) -> Message {
+        let (org, date) = (self.namespace.clone(), self.date.clone());
+        match (self.personal, on_track > 0) {
+            (false, true) => message!(
+                messages,
+                "notifications-digest-weekly-off-and-on-subject",
+                org = org,
+                off = off,
+                on = count_value(on_track),
+                date = date
+            ),
+            (false, false) => message!(
+                messages,
+                "notifications-digest-weekly-off-track-subject",
+                org = org,
+                off = off,
+                date = date
+            ),
+            (true, true) => message!(
+                messages,
+                "notifications-digest-weekly-off-and-on-subject-personal",
+                off = off,
+                on = count_value(on_track),
+                date = date
+            ),
+            (true, false) => message!(
+                messages,
+                "notifications-digest-weekly-off-track-subject-personal",
+                off = off,
+                date = date
+            ),
+        }
+    }
+
+    fn org_date_message(&self, key: &str, org: MessageValue, date: MessageValue) -> Message {
+        match key {
+            "notifications-digest-weekly-all-on-subject-personal" => message!(
+                messages,
+                "notifications-digest-weekly-all-on-subject-personal",
+                date = date
+            ),
+            "notifications-digest-weekly-all-on-subject" => message!(
+                messages,
+                "notifications-digest-weekly-all-on-subject",
                 org = org,
                 date = date
             ),
-            (false, 0, _) => message!(
+            "notifications-digest-weekly-none-off-subject-personal" => message!(
+                messages,
+                "notifications-digest-weekly-none-off-subject-personal",
+                date = date
+            ),
+            _ => message!(
+                messages,
+                "notifications-digest-weekly-none-off-subject",
+                org = org,
+                date = date
+            ),
+        }
+    }
+
+    fn weekly_button(
+        &self,
+        context: &RenderContext,
+        ranked: &[RankedGoal<'_>],
+        off_track: u64,
+    ) -> Option<Button> {
+        let local = |url: Option<&Url>| {
+            let url = url?;
+            context
+                .web_base
+                .as_ref()
+                .is_some_and(|base| is_local_target(url, base))
+                .then(|| url.clone())
+        };
+        let all = || self.all_updates(context).map(|link| link.url);
+        let (label, url) = if off_track > 0 {
+            let first = ranked.iter().find(|entry| {
+                !is_finished(entry.goal.state.as_deref())
+                    && entry.goal.health.as_deref() == Some("off_track")
+            });
+            let url = first
+                .and_then(|entry| local(entry.goal.url.as_ref()).or_else(|| local(entry.goals_url)))
+                .or_else(all);
+            (message!(messages, "notifications-digest-see-wrong"), url)
+        } else {
+            let unique_space = ranked
+                .iter()
+                .map(|entry| entry.goals_url)
+                .collect::<Vec<_>>();
+            let one_url = unique_space
+                .first()
+                .copied()
+                .filter(|first| first.is_some() && unique_space.iter().all(|other| other == first))
+                .flatten();
+            let url = local(one_url).or_else(all);
+            (message!(messages, "notifications-digest-see-goals"), url)
+        };
+        url.map(|url| Button::builder().label(label).url(url).build())
+    }
+
+    fn clear_heading(&self, counts: DigestCounts) -> (Message, Heading) {
+        let (kind, raw) = if counts.results > 0 {
+            (ClearKind::Results, counts.results)
+        } else if counts.failed_tasks > 0 {
+            (ClearKind::Failed, counts.failed_tasks)
+        } else if counts.changed_goals > 0 {
+            (ClearKind::Goals, counts.changed_goals)
+        } else {
+            (ClearKind::Updates, counts.other_updates.max(1))
+        };
+        let count = count_value(raw);
+        let subject = self.clear_subject(kind, count.clone());
+        let words = clear_words(kind, count.clone());
+        (subject, Heading::Count { count, words })
+    }
+
+    fn clear_subject(&self, kind: ClearKind, count: MessageValue) -> Message {
+        let (org, date) = (self.namespace.clone(), self.date.clone());
+        match (kind, self.personal) {
+            (ClearKind::Results, true) => message!(
+                messages,
+                "notifications-digest-clear-subject-results-personal",
+                count = count,
+                date = date
+            ),
+            (ClearKind::Results, false) => message!(
+                messages,
+                "notifications-digest-clear-subject-results",
+                org = org,
+                count = count,
+                date = date
+            ),
+            (ClearKind::Failed, true) => message!(
+                messages,
+                "notifications-digest-clear-subject-failed-personal",
+                count = count,
+                date = date
+            ),
+            (ClearKind::Failed, false) => message!(
+                messages,
+                "notifications-digest-clear-subject-failed",
+                org = org,
+                count = count,
+                date = date
+            ),
+            (ClearKind::Goals, true) => message!(
+                messages,
+                "notifications-digest-clear-subject-goals-personal",
+                count = count,
+                date = date
+            ),
+            (ClearKind::Goals, false) => message!(
+                messages,
+                "notifications-digest-clear-subject-goals",
+                org = org,
+                count = count,
+                date = date
+            ),
+            (ClearKind::Updates, true) => message!(
+                messages,
+                "notifications-digest-updates-personal",
+                count = count,
+                date = date
+            ),
+            (ClearKind::Updates, false) => message!(
                 messages,
                 "notifications-digest-updates",
                 org = org,
                 count = count,
-                date = date,
+                date = date
             ),
-            (false, _, 0) => message!(
-                messages,
-                "notifications-digest-waiting",
-                org = org,
-                waiting = waiting_count,
-                date = date,
-            ),
-            (false, ..) => message!(
-                messages,
-                "notifications-digest-waiting-updates",
-                org = org,
-                waiting = waiting_count,
-                count = count,
-                date = date,
-            ),
-            (true, 0, 0) => message!(
+        }
+    }
+
+    fn count_links(
+        &self,
+        context: &RenderContext,
+        counts: DigestCounts,
+        shown_results: u64,
+    ) -> Vec<Link> {
+        let mut links = Vec::new();
+        let remaining_results = counts.results.saturating_sub(shown_results);
+        if remaining_results > 0
+            && let Some(url) = self.kind_url(context, "results_and_tasks")
+        {
+            links.push(Link {
+                label: message!(
+                    messages,
+                    "notifications-digest-count-results",
+                    count = count_value(remaining_results)
+                ),
+                url,
+            });
+        }
+        if counts.failed_tasks > 0
+            && let Some(url) = self.kind_url(context, "results_and_tasks")
+        {
+            links.push(Link {
+                label: message!(
+                    messages,
+                    "notifications-digest-count-failed",
+                    count = count_value(counts.failed_tasks)
+                ),
+                url,
+            });
+        }
+        if counts.changed_goals > 0
+            && let Some(url) = self.kind_url(context, "goals")
+        {
+            links.push(Link {
+                label: message!(
+                    messages,
+                    "notifications-digest-count-goals",
+                    count = count_value(counts.changed_goals)
+                ),
+                url,
+            });
+        }
+        if counts.other_updates > 0
+            && let Some(link) = self.all_updates(context)
+        {
+            links.push(Link {
+                label: message!(
+                    messages,
+                    "notifications-digest-count-other",
+                    count = count_value(counts.other_updates)
+                ),
+                url: link.url,
+            });
+        }
+        links
+    }
+
+    fn subject_nothing(&self) -> Message {
+        let (org, date) = (self.namespace.clone(), self.date.clone());
+        if self.personal {
+            message!(
                 messages,
                 "notifications-digest-nothing-personal",
                 date = date
-            ),
-            (true, 0, _) => message!(
+            )
+        } else {
+            message!(
                 messages,
-                "notifications-digest-updates-personal",
-                count = count,
-                date = date,
+                "notifications-digest-nothing",
+                org = org,
+                date = date
+            )
+        }
+    }
+
+    fn subject_waiting(&self, waiting: u64, first: Option<Message>) -> Message {
+        let waiting_count = count_value(waiting);
+        match (self.personal, first) {
+            (false, Some(first)) => message!(
+                messages,
+                "notifications-digest-waiting-first",
+                org = self.namespace.clone(),
+                waiting = waiting_count,
+                first = MessageValue::Message(first)
             ),
-            (true, _, 0) => message!(
+            (true, Some(first)) => message!(
+                messages,
+                "notifications-digest-waiting-first-personal",
+                waiting = waiting_count,
+                first = MessageValue::Message(first)
+            ),
+            (false, None) => message!(
+                messages,
+                "notifications-digest-waiting",
+                org = self.namespace.clone(),
+                waiting = waiting_count,
+                date = self.date.clone()
+            ),
+            (true, None) => message!(
                 messages,
                 "notifications-digest-waiting-personal",
                 waiting = waiting_count,
-                date = date,
-            ),
-            (true, ..) => message!(
-                messages,
-                "notifications-digest-waiting-updates-personal",
-                waiting = waiting_count,
-                count = count,
-                date = date,
+                date = self.date.clone()
             ),
         }
+    }
+
+    fn waiting_url(&self, context: &RenderContext) -> Option<Url> {
+        let open = message!(messages, "notifications-open-your-inbox");
+        context
+            .namespace_link(self.tenant, WAITING_PATH, open)
+            .map(|link| link.url)
     }
 
     /// The Inbox's All view; its default view shows only what waits on the reader.
@@ -675,65 +1250,247 @@ impl Digest {
         Some(link)
     }
 
-    fn button(&self, context: &RenderContext, waiting: usize, updates: u64) -> Action {
-        let link = if waiting > 0 {
-            let answer = message!(messages, "notifications-digest-answer");
-            context.namespace_link(self.tenant, WAITING_PATH, answer)
-        } else if updates > 0 {
-            self.all_updates(context)
-        } else if self.personal {
+    fn kind_url(&self, context: &RenderContext, kind: &str) -> Option<Url> {
+        let mut link = self.all_updates(context)?;
+        link.url.query_pairs_mut().append_pair("kind", kind);
+        Some(link.url)
+    }
+
+    fn quiet_button(&self, context: &RenderContext) -> Option<Button> {
+        let link = if self.personal {
             context
                 .namespace_link(self.tenant, "/", context.start_label())
                 .or_else(|| context.home_link())
         } else {
             context.namespace_page(self.tenant, open_label(self.namespace.clone()))
-        };
-        Action {
-            sentence: None,
-            link,
+        }?;
+        Some(Button::builder().label(link.label).url(link.url).build())
+    }
+}
+
+fn ranked_goals(contributions: &DigestContributions) -> Vec<RankedGoal<'_>> {
+    let mut order = 0;
+    let mut ranked = Vec::new();
+    for space in &contributions.goals {
+        for goal in &space.goals {
+            ranked.push(RankedGoal {
+                goal,
+                goals_url: space.goals_url.as_ref(),
+                order,
+            });
+            order += 1;
+        }
+    }
+    ranked
+}
+
+fn is_finished(state: Option<&str>) -> bool {
+    matches!(state, Some("achieved" | "dropped"))
+}
+
+fn goal_health_rank(state: Option<&str>, health: Option<&str>) -> i32 {
+    if state == Some("proposed") {
+        return 5;
+    }
+    if is_finished(state) {
+        return 6;
+    }
+    match health {
+        Some("off_track") => 0,
+        Some("blocked_goal") => 1,
+        Some("at_risk") => 2,
+        Some("update_missing") => 3,
+        Some("proposed") => 5,
+        _ => 4,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ClearKind {
+    Failed,
+    Goals,
+    Results,
+    Updates,
+}
+
+fn clear_words(kind: ClearKind, count: MessageValue) -> Message {
+    match kind {
+        ClearKind::Results => {
+            message!(
+                messages,
+                "notifications-digest-clear-results",
+                count = count
+            )
+        }
+        ClearKind::Failed => message!(messages, "notifications-digest-clear-failed", count = count),
+        ClearKind::Goals => message!(messages, "notifications-digest-clear-goals", count = count),
+        ClearKind::Updates => {
+            message!(
+                messages,
+                "notifications-digest-clear-updates",
+                count = count
+            )
         }
     }
 }
 
-fn digest_sections(
-    contributions: &DigestContributions,
-    (waiting, now, lines): (Option<Url>, DateTime<Utc>, usize),
+fn request_preheader(request: &DigestRequest) -> Message {
+    request
+        .text
+        .preheader
+        .clone()
+        .unwrap_or_else(|| request_title(request))
+}
+
+fn request_title(request: &DigestRequest) -> Message {
+    request
+        .question
+        .clone()
+        .unwrap_or_else(|| request.text.subject.clone())
+}
+
+fn waiting_row(request: &DigestRequest, inbox: Option<&Url>) -> DigestRow {
+    let url = request
+        .text
+        .action
+        .as_ref()
+        .and_then(|action| action.link.as_ref())
+        .map(|link| link.url.clone())
+        .or_else(|| inbox.cloned());
+    DigestRow {
+        title: request_title(request),
+        subtitle: request
+            .asker
+            .clone()
+            .or_else(|| request.text.lines.first().cloned()),
+        checks: None,
+        details: Vec::new(),
+        url,
+    }
+}
+
+fn goal_row(goal: &DigestGoal) -> DigestRow {
+    let checks = match (goal.checks_passed, goal.checks_total) {
+        (Some(passed), Some(total)) if total > 0 => {
+            Some(Checks::builder().passed(passed).total(total).build())
+        }
+        _ => None,
+    };
+    DigestRow {
+        title: goal.name.clone(),
+        subtitle: goal.note.clone(),
+        checks,
+        details: Vec::new(),
+        url: goal.url.clone(),
+    }
+}
+
+fn clear_preheader(
+    primary: &[DigestRow],
     updates: &DigestUpdates,
+    contributions: &DigestContributions,
+) -> Option<Message> {
+    primary
+        .first()
+        .map(|row| row.title.clone())
+        .or_else(|| {
+            updates.lines.first().map(|line| {
+                line.text
+                    .preheader
+                    .clone()
+                    .unwrap_or_else(|| line.text.subject.clone())
+            })
+        })
+        .or_else(|| {
+            contributions
+                .goals
+                .iter()
+                .flat_map(|space| &space.goals)
+                .next()
+                .map(|goal| goal.name.clone())
+        })
+        .or_else(|| {
+            contributions
+                .goals
+                .iter()
+                .find_map(|space| space.outside.as_ref().map(|text| text.subject.clone()))
+        })
+}
+
+fn clear_sections(
+    updates: &DigestUpdates,
+    contributions: &DigestContributions,
     all: Option<Url>,
 ) -> Vec<DigestSection> {
-    let requests = waiting_section(&contributions.requests, waiting, now, lines);
-    let spaces = contributions
-        .goals
-        .iter()
-        .filter(|space| !space.goals.is_empty() || space.outside.is_some())
-        .map(|space| {
-            let name = MessageValue::Text(space.name.clone());
-            DigestSection {
+    let mut sections = Vec::new();
+    if let Some(section) = updates_section(updates, all) {
+        sections.push(section);
+    }
+    for space in &contributions.goals {
+        let rows: Vec<_> = space
+            .goals
+            .iter()
+            .map(goal_row)
+            .chain(
+                space
+                    .more
+                    .iter()
+                    .chain(space.outside.iter())
+                    .map(contribution_row),
+            )
+            .collect();
+        if !rows.is_empty() {
+            sections.push(DigestSection {
                 heading: Some(message!(
                     messages,
                     "notifications-digest-space-heading",
-                    space = name
+                    space = MessageValue::Text(space.name.clone())
                 )),
-                rows: space
-                    .goals
-                    .iter()
-                    .chain(space.more.iter())
-                    .chain(space.outside.iter())
-                    .map(contribution_row)
-                    .collect(),
-            }
-        });
-    requests
-        .into_iter()
-        .chain(updates_section(updates, all))
-        .chain(spaces)
-        .collect()
+                rows,
+            });
+        }
+    }
+    sections
+}
+
+fn weekly_sections(
+    contributions: &DigestContributions,
+    updates: &DigestUpdates,
+    waiting: Option<Url>,
+    all: Option<Url>,
+    lines: usize,
+) -> Vec<DigestSection> {
+    let mut sections = Vec::new();
+    if let Some(section) = waiting_section(&contributions.requests, waiting, lines) {
+        sections.push(section);
+    }
+    if let Some(section) = updates_section(updates, all) {
+        sections.push(section);
+    }
+    for space in &contributions.goals {
+        let rows: Vec<_> = space
+            .more
+            .iter()
+            .chain(space.outside.iter())
+            .map(contribution_row)
+            .collect();
+        if !rows.is_empty() {
+            sections.push(DigestSection {
+                heading: Some(message!(
+                    messages,
+                    "notifications-digest-space-heading",
+                    space = MessageValue::Text(space.name.clone())
+                )),
+                rows,
+            });
+        }
+    }
+    sections
 }
 
 fn waiting_section(
     requests: &[DigestRequest],
     inbox: Option<Url>,
-    now: DateTime<Utc>,
     lines: usize,
 ) -> Option<DigestSection> {
     if requests.is_empty() {
@@ -742,16 +1499,7 @@ fn waiting_section(
     let mut rows: Vec<_> = requests
         .iter()
         .take(lines)
-        .map(|request| {
-            let row = contribution_row(&request.text);
-            let blocking = || message!(messages, "notifications-digest-blocking");
-            DigestRow {
-                chip: request.blocking.then(blocking),
-                aside: Some(wait_words(now - request.waiting_since)),
-                url: row.url.or_else(|| inbox.clone()),
-                ..row
-            }
-        })
+        .map(|request| waiting_row(request, inbox.as_ref()))
         .collect();
     let remaining = requests.len().saturating_sub(lines);
     if remaining > 0 {
@@ -762,13 +1510,8 @@ fn waiting_section(
             ..DigestRow::plain(more)
         });
     }
-    let count = count_value(requests.len() as u64);
     Some(DigestSection {
-        heading: Some(message!(
-            messages,
-            "notifications-digest-waiting-heading",
-            count = count
-        )),
+        heading: Some(message!(messages, "notifications-digest-waiting-heading")),
         rows,
     })
 }
@@ -776,20 +1519,6 @@ fn waiting_section(
 /// A count a message can pick a plural form by.
 fn count_value(count: u64) -> MessageValue {
     MessageValue::Count(i64::try_from(count).unwrap_or(i64::MAX))
-}
-
-/// A wait in its largest whole unit, as the pages write it.
-fn wait_words(waited: TimeDelta) -> Message {
-    if waited.num_days() > 0 {
-        let count = MessageValue::Count(waited.num_days());
-        message!(messages, "notifications-digest-wait-days", count = count)
-    } else if waited.num_hours() > 0 {
-        let count = MessageValue::Count(waited.num_hours());
-        message!(messages, "notifications-digest-wait-hours", count = count)
-    } else {
-        let count = MessageValue::Count(waited.num_minutes().max(1));
-        message!(messages, "notifications-digest-wait-minutes", count = count)
-    }
 }
 
 fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<DigestSection> {
@@ -815,13 +1544,8 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
             ..DigestRow::plain(more)
         });
     }
-    let count = count_value(updates.total);
     Some(DigestSection {
-        heading: Some(message!(
-            messages,
-            "notifications-digest-updates-heading",
-            count = count
-        )),
+        heading: Some(message!(messages, "notifications-digest-updates-heading")),
         rows,
     })
 }

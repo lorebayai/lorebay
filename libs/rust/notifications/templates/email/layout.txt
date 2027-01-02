@@ -23,18 +23,41 @@
 {{ button.label|plain(data.locale) }}: {{ button.url }}{% endif %}
 {%- for line in card.under %}
 {{ line|plain(data.locale) }}{% endfor %}
+{% else if let Some(digest) = data.digest -%}
+{{ digest.kicker|plain(data.locale) }}
+{{ digest.meta|plain(data.locale) }}
+
+{% if let Some(count) = digest.heading.count() %}{{ count|number(data.locale) }} {% endif %}{{ digest.heading.words()|plain(data.locale) }}
+{%- if let Some(button) = digest.button %}
+
+{{ button.label|plain(data.locale) }}: {{ button.url }}{% endif %}
+{%- for row in digest.primary %}
+
+{{ row.title|plain(data.locale) }}{% if let Some(checks) = row.checks %} · {{ (&checks.figure())|plain(data.locale) }} {{ (&checks.noun())|plain(data.locale) }}{% endif %}{% if let Some(subtitle) = row.subtitle %}
+{{ subtitle|plain(data.locale) }}{% endif %}{% if let Some(url) = row.url %}
+{{ url }}{% endif %}{% endfor %}
+{%- if let Some(link) = digest.more_link %}
+
+{{ link.label|plain(data.locale) }}: {{ link.url }}{% endif %}
+{%- if !digest.counts.is_empty() %}
+{% for link in digest.counts %}
+{{ link.label|plain(data.locale) }}: {{ link.url }}{%- endfor %}{% endif %}
+{%- if let Some(note) = digest.note %}
+
+{{ note|plain(data.locale) }}{% endif %}
+{% for section in digest.sections %}{% if let Some(heading) = section.heading %}
+{{ heading|plain(data.locale) }}
+{%- endif %}{% for row in section.rows %}
+{{ row.title|plain(data.locale) }}{% if let Some(subtitle) = row.subtitle %}
+{{ subtitle|plain(data.locale) }}{% endif %}{% for detail in row.details %}
+{{ detail|plain(data.locale) }}{%- endfor %}{% if let Some(url) = row.url %}
+{{ url }}{%- endif %}
+{%- endfor %}
+{%- endfor %}
 {% else -%}
 {{ data.title|plain(data.locale) }}
 {% for line in data.rendered.body_lines(data.locale) %}
 {{ line|plain(data.locale) }}{% if data.body_paragraphs && !loop.last %}{{ "\n" }}{% endif %}{%- endfor %}
-{% for section in data.sections %}{% if let Some(heading) = section.heading %}
-{{ heading|plain(data.locale) }}
-{%- endif %}{% for row in section.rows %}
-{% if let Some(chip) = row.chip %}[{{ chip|plain(data.locale) }}] {% endif %}{{ row.title|plain(data.locale) }}{% if let Some(aside) = row.aside %} · {{ aside|plain(data.locale) }}{% endif %}{% for detail in row.details %}
-{{ detail|plain(data.locale) }}{%- endfor %}{% if let Some(url) = row.url %}
-{{ url }}{%- endif %}
-{%- endfor %}
-{% endfor %}
 {%- if let Some(action) = data.rendered.action %}
 {%- if let Some(sentence) = action.sentence %}
 {{ sentence|plain(data.locale) }}{%- endif %}{% if let Some(link) = action.link %}

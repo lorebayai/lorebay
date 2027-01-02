@@ -4,7 +4,7 @@ use askama::{Error, Template};
 use lorebay_messages::{Locale, Message, message};
 use url::{Host, Url};
 
-use crate::card::Card;
+use crate::card::{Button, Card, Checks, Heading};
 use crate::types::format_email_quote;
 use crate::{
     Category, EmailClass, EmailRule, InlineImage, Link, NotificationClass, Notifier, RenderedEmail,
@@ -19,12 +19,36 @@ pub(crate) const LOGO: InlineImage = InlineImage {
 
 /// What a digest shows in place of a notice's subject and lines.
 pub(crate) struct DigestBody {
-    pub(crate) title: Message,
+    pub(crate) kicker: Message,
+    pub(crate) meta: Message,
+    pub(crate) heading: Heading,
+    pub(crate) button: Option<Button>,
+    pub(crate) primary: Vec<DigestRow>,
+    pub(crate) more_link: Option<Link>,
+    pub(crate) counts: Vec<Link>,
+    pub(crate) note: Option<Message>,
     pub(crate) sections: Vec<DigestSection>,
     /// When the digest comes and why, for the footer.
     pub(crate) schedule: Message,
     /// `emails.advanced.quote.line`, applied after wording the preheader in the reader's language.
     pub(crate) preheader_chars: usize,
+}
+
+impl DigestBody {
+    /// Drops every link `keep` refuses, and buttons or count links that only open one.
+    pub(crate) fn retain_links(&mut self, keep: impl Fn(&Url) -> bool) {
+        self.button.take_if(|button| !keep(&button.url));
+        for row in &mut self.primary {
+            row.url.take_if(|url| !keep(url));
+        }
+        self.more_link.take_if(|link| !keep(&link.url));
+        self.counts.retain(|link| keep(&link.url));
+        for section in &mut self.sections {
+            for row in &mut section.rows {
+                row.url.take_if(|url| !keep(url));
+            }
+        }
+    }
 }
 
 pub(crate) struct DigestSection {
@@ -33,11 +57,11 @@ pub(crate) struct DigestSection {
 }
 
 pub(crate) struct DigestRow {
-    /// A state word ahead of the title.
-    pub(crate) chip: Option<Message>,
     pub(crate) title: Message,
-    /// Muted words beside the title.
-    pub(crate) aside: Option<Message>,
+    /// Muted line beneath the title (asker, maker, or one-line goal note).
+    pub(crate) subtitle: Option<Message>,
+    /// Goal check count and bar, rendered between the title and the subtitle.
+    pub(crate) checks: Option<Checks>,
     pub(crate) details: Vec<Message>,
     pub(crate) url: Option<Url>,
 }
@@ -45,9 +69,9 @@ pub(crate) struct DigestRow {
 impl DigestRow {
     pub(crate) fn plain(title: impl Into<Message>) -> Self {
         Self {
-            chip: None,
             title: title.into(),
-            aside: None,
+            subtitle: None,
+            checks: None,
             details: Vec::new(),
             url: None,
         }
@@ -174,17 +198,15 @@ pub(crate) fn render_email(
         preheader: preheader(rendered, context, locale)?,
         rendered,
         card: context.card,
-        title: context.digest.map_or_else(
-            || match context.card {
-                Some(_) => envelope.subject,
-                None => context.title.unwrap_or(&rendered.subject),
-            },
-            |digest| &digest.title,
-        ),
+        digest: context.digest,
+        title: if context.card.is_some() || context.digest.is_some() {
+            envelope.subject
+        } else {
+            context.title.unwrap_or(&rendered.subject)
+        },
         logo: LOGO.name,
         home: context.home.as_ref(),
         footer,
-        sections: context.digest.map_or(&[][..], |digest| &digest.sections),
         second_link: context.second_link,
         unsubscribe: context
             .unsubscribe_page
@@ -319,11 +341,11 @@ struct Layout<'a> {
     preheader: Option<String>,
     rendered: &'a RenderedText,
     card: Option<&'a Card>,
+    digest: Option<&'a DigestBody>,
     title: &'a Message,
     logo: &'static str,
     home: Option<&'a Url>,
     footer: &'a [Message],
-    sections: &'a [DigestSection],
     second_link: Option<&'a Link>,
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,

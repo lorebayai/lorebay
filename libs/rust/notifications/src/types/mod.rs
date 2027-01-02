@@ -37,7 +37,9 @@ pub(crate) use spaces::{
     SPACES_ADDED, SPACES_ARCHIVED, SPACES_FORMER_OWNER_RETURNED, SPACES_GOALS_RECEIVED,
     SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, added_to, addition, is_owner_succession,
 };
-pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
+pub(crate) use tasks::{
+    TASKS_FINISHED, delivered_result, failed_task, result_agent, task_activity,
+};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
 /// Releases the account's sign-in and security settings.
