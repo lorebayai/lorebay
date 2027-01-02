@@ -24,25 +24,24 @@ use lorebay_core::{
     OpenNoteKind, PageArgument, PageOptions, ParentTask, PersonRef, RemoveTaskBlockerInput,
     RemovedBlocker, RequestRelay, ResultConfidence, ResultDeliverable, ResultDeliverableTombstone,
     ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef,
-    SpaceAccessError, SpaceIdentity, StepUpWait, TargetKind, TaskAccessError, TaskCancelCode,
-    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
-    TaskError, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
-    TaskFlag, TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups,
-    TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink,
-    TaskListPrompt, TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering, TaskOutlineInput,
-    TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
-    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
-    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
-    TaskWaitingPerson, TaskWrite, TenantError, TombstoneDeliverableRole, VerifiedActorKind,
-    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
-    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
-    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
-    get_space_join_prompt_for_tool, goals_to_file_under, list_namespace_tasks, list_task_groups,
-    plan_task, read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
-    read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, remove_task_blocker, resolve_result_passages,
-    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
-    verify_task,
+    SpaceAccessError, SpaceIdentity, StepUpWait, TargetKind, TaskCancelCode, TaskCancelReason,
+    TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskError,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
+    TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskListPromptAgent, TaskNote, TaskOffer, TaskOffering, TaskOutlineInput, TaskOutlineTextInput,
+    TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion,
+    TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
+    TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWaitingPerson, TaskWrite, TenantError,
+    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task, get_space_join_prompt_for_tool,
+    goals_to_file_under, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_task, read_task_by_id, read_task_history, read_task_outline,
+    read_task_outline_text, read_task_verdict, read_verified_item, record_task_opening_if_needed,
+    remove_task_blocker, resolve_result_passages, resolve_verified_item_id,
+    return_task as core_return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
     ActorChannel, WebTaskGroup, WebTaskGroupQuery, WebTaskGroups, list_web_task_groups,
@@ -4048,32 +4047,6 @@ pub(crate) async fn cancel<S: WebApiState>(
     Ok(Json(task.try_into()?))
 }
 
-async fn resolve_pinned_blocker<S: WebApiState>(
-    state: &S,
-    caller: &Caller,
-    space: &str,
-    blocker: &str,
-    ids: &mut Vec<Uuid>,
-) -> Result<Option<String>, ApiProblem> {
-    match read_task(state.library(), caller, space, blocker, None).await {
-        Ok(read) => {
-            let id = read.task.task_id.expose().to_owned();
-            ids.push(task_record(&id)?);
-            Ok(Some(id))
-        }
-        Err(TaskError::Access(TaskAccessError::NotFound) | TaskError::NotFound) => {
-            // Deleted blockers keep the same idempotency digest when addressed by canonical ID.
-            if let Some(uuid) = decode_task_id(blocker) {
-                ids.push(uuid);
-                Ok(Some(encode_task_id(uuid)))
-            } else {
-                Ok(None)
-            }
-        }
-        Err(error) => Err(error.into()),
-    }
-}
-
 #[utoipa::path(
     delete,
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
@@ -4110,19 +4083,13 @@ pub(crate) async fn remove_blocker<S: WebApiState>(
         space: path.space,
         task: path.task,
     };
-    let (space, task_id, mut ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
-    let pinned_blocker = if key.is_some() {
-        resolve_pinned_blocker(&state, &caller, &space, &path.blocker, &mut ids).await?
-    } else {
-        None
-    };
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
     let call = (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
         ids,
     );
-    let fingerprint = pinned_blocker.as_deref().unwrap_or(&path.blocker);
-    let keyed = keyed_write(&caller, key, call, Some(&fingerprint))?;
+    let keyed = keyed_write(&caller, key, call, Some(&path.blocker))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -4134,7 +4101,7 @@ pub(crate) async fn remove_blocker<S: WebApiState>(
         task_id: &task_id,
     };
     let input = RemoveTaskBlockerInput::builder()
-        .blocker(pinned_blocker.unwrap_or(path.blocker))
+        .blocker(path.blocker)
         .build();
     let written = write_once(state.library(), call, async |write| {
         let task = remove_task_blocker(write, &caller, target, input).await?;

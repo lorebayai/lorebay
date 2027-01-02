@@ -58,66 +58,117 @@ async fn checkpoint_replays_after_deleting_source_named_by_key() -> Result<()> {
 }
 
 #[tokio::test]
-async fn remove_blocker_replays_after_deleting_blocker_named_by_id() -> Result<()> {
+async fn remove_blocker_replays_after_deleting_blocker() -> Result<()> {
     let world = start_audited_server().await;
     let space = create_space(world.public, &world.alice, "Blocker replay").await;
     let slug = space["slug"].as_str().unwrap();
     let agent = connect_agent((world.public, world.internal), "alice", slug, "Planner").await;
     let base = format!("/api/v1/namespaces/team/spaces/{slug}");
-    let parent = json_call(
+    let (task_id, by_key, by_id) = setup_canceled_blockers(world.public, &agent, &base).await?;
+    let by_key_id = by_key["task_id"].as_str().unwrap();
+    let by_key_ref = by_key["key"].as_str().unwrap();
+    let by_id_id = by_id["task_id"].as_str().unwrap();
+
+    let key_route = format!("{base}/tasks/{task_id}/blockers/{by_key_ref}");
+    let key_headers = idempotency_headers(&world.alice);
+    let first_by_key = request_headers(world.public, "DELETE", &key_route, "", &key_headers).await;
+    let first_by_key = mounted_body(&first_by_key, 200);
+    assert_eq!(first_by_key["outcome"], "done");
+    assert_eq!(first_by_key["task_id"], task_id);
+
+    let reused = request_headers(
         world.public,
+        "DELETE",
+        &format!("{base}/tasks/{task_id}/blockers/{by_id_id}"),
+        "",
+        &key_headers,
+    )
+    .await;
+    assert_eq!(mounted_body(&reused, 422)["code"], "idempotency.key_reused");
+
+    let id_route = format!("{base}/tasks/{task_id}/blockers/{by_id_id}");
+    let id_headers = idempotency_headers(&world.alice);
+    let first_by_id = request_headers(world.public, "DELETE", &id_route, "", &id_headers).await;
+    let first_by_id = mounted_body(&first_by_id, 200);
+    assert_eq!(first_by_id["outcome"], "done");
+    assert_eq!(first_by_id["task_id"], task_id);
+    assert_eq!(first_by_id["blocked_by"], json!([]));
+
+    for blocker_id in [by_key_id, by_id_id] {
+        delete_task_in_host(&world, slug, blocker_id).await;
+    }
+    for (route, headers) in [(&key_route, &key_headers), (&id_route, &id_headers)] {
+        let repeat = request_headers(world.public, "DELETE", route, "", headers).await;
+        let repeat = mounted_body(&repeat, 200);
+        assert_eq!(repeat["outcome"], "done");
+        assert_eq!(repeat["task_id"], task_id);
+    }
+    world.shutdown().await;
+    Ok(())
+}
+
+fn idempotency_headers(token: &str) -> String {
+    format!(
+        "Authorization: Bearer {token}\r\nIdempotency-Key: {}\r\n",
+        Uuid::now_v7()
+    )
+}
+
+async fn setup_canceled_blockers(
+    public: SocketAddr,
+    agent: &str,
+    base: &str,
+) -> Result<(String, Value, Value)> {
+    let parent = json_call(
+        public,
         ("POST", &format!("{base}/tasks")),
-        &agent,
+        agent,
         json!({"title":"Parent"}),
         201,
     )
     .await;
-    let parent_id = parent["task_id"].as_str().unwrap();
-    let blocker = json_call(
-        world.public,
+    let parent_id = parent["task_id"].as_str().context("parent task ID")?;
+    let by_key = json_call(
+        public,
         ("POST", &format!("{base}/tasks")),
-        &agent,
-        json!({"title":"Blocker"}),
+        agent,
+        json!({"title":"Blocker by key"}),
         201,
     )
     .await;
-    let blocker_id = blocker["task_id"].as_str().unwrap();
+    let by_id = json_call(
+        public,
+        ("POST", &format!("{base}/tasks")),
+        agent,
+        json!({"title":"Blocker by id"}),
+        201,
+    )
+    .await;
+    let by_key_id = by_key["task_id"].as_str().context("by_key task ID")?;
+    let by_id_id = by_id["task_id"].as_str().context("by_id task ID")?;
     let blocked = json_call(
-        world.public,
+        public,
         ("POST", &format!("{base}/tasks")),
-        &agent,
-        json!({"title":"Blocked","parent":parent_id,"blocked_by":[blocker_id]}),
+        agent,
+        json!({"title":"Blocked","parent":parent_id,"blocked_by":[by_key_id, by_id_id]}),
         201,
     )
     .await;
-    let task_id = blocked["task_id"].as_str().unwrap();
-    json_call(
-        world.public,
-        ("POST", &format!("{base}/tasks/{blocker_id}/cancel")),
-        &agent,
-        json!({"reason":{"code":"duplicate","words":"Duplicate work","of":parent_id},"confirm":true}),
-        200,
-    )
-    .await;
-
-    let route = format!("{base}/tasks/{task_id}/blockers/{blocker_id}");
-    let headers = format!(
-        "Authorization: Bearer {}\r\nIdempotency-Key: {}\r\n",
-        world.alice,
-        Uuid::now_v7()
-    );
-    let first = request_headers(world.public, "DELETE", &route, "", &headers).await;
-    let first = mounted_body(&first, 200);
-    assert_eq!(first["outcome"], "done");
-    assert_eq!(first["task_id"], task_id);
-    assert_eq!(first["blocked_by"], json!([]));
-    delete_task_in_host(&world, slug, blocker_id).await;
-    let repeat = request_headers(world.public, "DELETE", &route, "", &headers).await;
-    let repeat = mounted_body(&repeat, 200);
-    assert_eq!(repeat["outcome"], "done");
-    assert_eq!(repeat["task_id"], task_id);
-    world.shutdown().await;
-    Ok(())
+    let task_id = blocked["task_id"]
+        .as_str()
+        .context("blocked task ID")?
+        .to_owned();
+    for blocker_id in [by_key_id, by_id_id] {
+        json_call(
+            public,
+            ("POST", &format!("{base}/tasks/{blocker_id}/cancel")),
+            agent,
+            json!({"reason":{"code":"duplicate","words":"Duplicate work","of":parent_id},"confirm":true}),
+            200,
+        )
+        .await;
+    }
+    Ok((task_id, by_key, by_id))
 }
 
 async fn finish_source(public: SocketAddr, agent: &str, base: &str, parent: &str) -> Result<Value> {
