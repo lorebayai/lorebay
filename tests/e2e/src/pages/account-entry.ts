@@ -212,7 +212,7 @@ export class ForgotPasswordPage {
     if (documentPost) await expectDocumentPost(this.page, submit);
     else await submit();
     await expect(
-      this.page.getByText("Sent again", { exact: true }),
+      this.page.getByText("Sent again", { exact: true }).first(),
     ).toBeVisible();
   }
 
