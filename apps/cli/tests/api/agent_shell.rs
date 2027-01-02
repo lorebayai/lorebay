@@ -14,7 +14,7 @@ use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
     CREDENTIALS_FILE, CliHome, FakeServer, Server, WAIT, api, assert_json_error, assert_success,
-    body, create, list_items,
+    body, create, goal_check_args, list_items, write_test_file,
 };
 
 const SENTENCE_A: &str = "Lorebay access through Claude Code has expired. Make one Lorebay call through MCP, then run this command again.";
@@ -667,11 +667,16 @@ async fn agent_shell_refuses_person_only_command() {
             fake.username
         )
     );
+    assert_profile_and_attachment_refusals(&fake, &env).await;
+    assert_person_only_commands(&fake.home, &env, &fake.username).await;
+}
+
+async fn assert_profile_and_attachment_refusals(fake: &FakeServer, env: &[(String, String)]) {
     for args in [
         &["profile", "show", "--json"][..],
         &["profile", "change", "--name", "Changed", "--json"],
     ] {
-        let refused = run_shell(&fake.home, &env, args).await;
+        let refused = run_shell(&fake.home, env, args).await;
         assert_eq!(
             assert_json_error(&refused, 1, "caller.person_only")["detail"],
             format!(
@@ -680,8 +685,51 @@ async fn agent_shell_refuses_person_only_command() {
             )
         );
     }
-
-    assert_person_only_commands(&fake.home, &env, &fake.username).await;
+    let entry_id = Uuid::now_v7().to_string();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let entry = json!({"id": entry_id, "key": "K-1", "path": "Guide", "version": 1});
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/ops/knowledge/K-1"),
+        200,
+        entry,
+    )
+    .await;
+    let forbidden = json!({"code": "caller.person_only", "status": 403, "exit_code": 1, "detail": "A person is required"});
+    fake.mount_json(
+        "POST",
+        &format!("{ns_path}/spaces/ops/knowledge/{entry_id}/attach"),
+        403,
+        forbidden,
+    )
+    .await;
+    let file = write_test_file(fake.home.directory.path(), "note.txt", b"evidence");
+    let check_args = goal_check_args(&file, "ops", true);
+    assert_json_error(
+        &run_shell(&fake.home, env, &check_args).await,
+        2,
+        "validation.failed",
+    );
+    let attach = run_shell(
+        &fake.home,
+        env,
+        &[
+            "knowledge",
+            "attach",
+            "K-1",
+            &file,
+            "--space",
+            "ops",
+            "--json",
+        ],
+    )
+    .await;
+    assert_eq!(
+        assert_json_error(&attach, 1, "caller.person_only")["detail"],
+        "A person is required"
+    );
+    let reqs = fake.server.received_requests().await.unwrap();
+    assert!(!reqs.iter().any(|r| r.url.path().contains("/files/")));
 }
 
 async fn assert_person_only_commands(home: &CliHome, env: &[(String, String)], sponsor: &str) {

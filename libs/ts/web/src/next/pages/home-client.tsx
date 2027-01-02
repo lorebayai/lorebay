@@ -35,7 +35,6 @@ import {
   type HomeEdit,
   type HomeLayout,
   type HomeMode,
-  type HomePanel,
   type HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
@@ -110,7 +109,6 @@ type Editing = {
   draft: HomeWidgetAnswer[];
   /** A template or a reset replaced every widget, so nothing is merged into the draft. */
   replaced: boolean;
-  panel: HomePanel;
   layoutChanged: boolean;
 };
 
@@ -205,10 +203,10 @@ function withoutRemovedSpaces(
     : [];
 }
 
-function viewItem(saved: HomeWidgetAnswer): LayoutItem {
+function viewItem(saved: HomeWidgetAnswer, id: string): LayoutItem {
   const scope = saved.filters.spaces;
   return {
-    id: saved.id,
+    id,
     kind: homeWidgets[saved.kind]?.view ?? saved.kind,
     size: sizes[saved.size],
     subjectSpaceId: saved.from_space ?? undefined,
@@ -270,9 +268,11 @@ export function HomeClient({
   const [layoutChanged, setLayoutChanged] = useState(false);
   const [hasPendingRetry, setHasPendingRetry] = useState(false);
   // Remembers removed cards while the list stays open so re-enabling restores size/scope/position.
-  const removedRef = useRef<
-    Map<string, { widget: HomeWidgetAnswer; index: number }>
-  >(new Map());
+  const removedRef = useRef<Map<string, { widget: HomeWidgetAnswer }>>(
+    new Map(),
+  );
+  const [rowIds, setRowIds] = useState<ReadonlyMap<string, string>>(new Map());
+  const rowId = ({ id }: HomeWidgetAnswer) => rowIds.get(id) ?? id;
   const inFlightSave = useRef(false);
   const inFlightDraft = useRef<{
     widgets: readonly HomeWidgetAnswer[];
@@ -435,14 +435,14 @@ export function HomeClient({
     all: readonly HomeWidgetAnswer[],
     items: readonly LayoutItem[],
   ): HomeWidgetAnswer[] {
-    const shown = new Set(drawn(all).map(({ id }) => id));
-    const byId = new Map(all.map((widget) => [widget.id, widget]));
+    const shown = new Set(drawn(all).map(rowId));
+    const byId = new Map(all.map((widget) => [rowId(widget), widget]));
     const next = items.flatMap((item) => {
       const widget = byId.get(item.id);
       return widget && shown.has(item.id) ? [savedItem(item, widget)] : [];
     });
     const merged = all.flatMap((widget) =>
-      shown.has(widget.id) ? next.splice(0, 1) : [widget],
+      shown.has(rowId(widget)) ? next.splice(0, 1) : [widget],
     );
     return [...merged, ...next];
   }
@@ -453,7 +453,7 @@ export function HomeClient({
   ): HomeLayout {
     return {
       id: templateIds[answer.template] ?? "balanced",
-      items: drawn(widgets).map(viewItem),
+      items: drawn(widgets).map((widget) => viewItem(widget, rowId(widget))),
       pinIds: answer.pins.map(({ id }) => id),
       revision: answer.revision,
       ...(firstVisit ? { trackTemplate: "first" } : {}),
@@ -490,7 +490,7 @@ export function HomeClient({
     index: number,
     filters: HomeWidgetAnswer["filters"] = {},
   ): HomeWidgetAnswer {
-    const id = `${addedPrefix}${String(index)}-${String(Date.now())}`;
+    const id = `${addedPrefix}${String(index)}-${crypto.randomUUID()}`;
     return { id, kind: code, size, from_space: null, filters };
   }
 
@@ -509,7 +509,6 @@ export function HomeClient({
           template: key,
           replaced: true,
           draft: nextDraft,
-          panel: null,
         },
     );
     enqueueSave({
@@ -555,11 +554,10 @@ export function HomeClient({
   const readPending = () => pendingSave.current;
 
   /** Replaces temporary `added-*` IDs in a queued write with the real UUIDs just returned by the server. */
-  function reconcileIds(
-    queued: readonly HomeWidgetAnswer[],
+  function resolvedIds(
     previousDraft: readonly HomeWidgetAnswer[],
     served: readonly HomeWidgetAnswer[],
-  ): HomeWidgetAnswer[] {
+  ) {
     const usedServed = new Set<string>();
     const tempToReal = new Map<string, string>();
     for (const item of previousDraft) {
@@ -576,7 +574,13 @@ export function HomeClient({
         tempToReal.set(item.id, match.id);
       }
     }
-    if (!tempToReal.size) return [...queued];
+    return tempToReal;
+  }
+
+  function reconcileIds(
+    queued: readonly HomeWidgetAnswer[],
+    tempToReal: ReadonlyMap<string, string>,
+  ) {
     return queued.map((item) => {
       const real = tempToReal.get(item.id);
       return real ? { ...item, id: real } : item;
@@ -613,14 +617,19 @@ export function HomeClient({
           keep(answer);
           const queued = readPending();
           const hasMore = queued !== null;
+          const ids = resolvedIds(next.widgets, answer.widgets);
+          if (ids.size) {
+            setRowIds((current) => {
+              const updated = new Map(current);
+              for (const [temporary, real] of ids)
+                updated.set(real, current.get(temporary) ?? temporary);
+              return updated;
+            });
+          }
           if (queued) {
             pendingSave.current = {
               ...queued,
-              widgets: reconcileIds(
-                queued.widgets,
-                next.widgets,
-                answer.widgets,
-              ),
+              widgets: reconcileIds(queued.widgets, ids),
             };
           }
           setEditing((old) =>
@@ -629,11 +638,7 @@ export function HomeClient({
                 ? {
                     ...old,
                     base: answer,
-                    draft: reconcileIds(
-                      old.draft,
-                      next.widgets,
-                      answer.widgets,
-                    ),
+                    draft: reconcileIds(old.draft, ids),
                     layoutChanged: false,
                   }
                 : {
@@ -695,12 +700,11 @@ export function HomeClient({
       { ...editing.base, template: editing.template },
       editing.draft,
     ),
-    panel: editing.panel,
     itemCount: editing.draft.length,
     layoutChanged: editing.layoutChanged || layoutChanged,
     saveError,
     onRetrySave:
-      hasPendingRetry && pendingSave.current
+      hasPendingRetry && saveError
         ? () => {
             setSaveError(undefined);
             void flushSaveQueue();
@@ -709,9 +713,9 @@ export function HomeClient({
     onItemsChange: (items) => {
       const next = merge(editing.draft, items);
       const nextIds = new Set(next.map(({ id }) => id));
-      editing.draft.forEach((widget, index) => {
+      editing.draft.forEach((widget) => {
         if (!nextIds.has(widget.id))
-          removedRef.current.set(widget.id, { widget, index });
+          removedRef.current.set(rowId(widget), { widget });
       });
       setEditing((old) => old && { ...old, draft: next });
       enqueueSave({ widgets: next, template: editing.template });
@@ -748,43 +752,33 @@ export function HomeClient({
     onCancel: () => {
       // Keep any pending/failed write alive across closing so reopening shows the real draft.
       setEditing(undefined);
+      removedRef.current.clear();
     },
     onReset: () => {
       applyTemplate(editing.template);
     },
-    onPanelChange: (panel) => {
-      setEditing((old) => old && { ...old, panel });
-    },
-    onAdd: (kind, spaceId) => {
+    onAdd: (kind, spaceId, restore) => {
       const code = homeWidgetCode(kind);
       if (!code || !widgetKind(kind)) return false;
-      const entries = [...removedRef.current.entries()];
-      const match = [...entries]
-        .reverse()
-        .find(([, entry]) => entry.widget.kind === code);
-      const remembered = match?.[1];
-      if (match) removedRef.current.delete(match[0]);
-      const baseDraft = editing.draft;
-      const widget = remembered
-        ? {
-            ...added(
-              code,
-              remembered.widget.size,
-              baseDraft.length,
-              remembered.widget.filters,
-            ),
-            from_space: remembered.widget.from_space,
-          }
-        : added(
-            code,
-            "m",
-            baseDraft.length,
-            spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {},
-          );
-      const draft = [...baseDraft];
-      if (remembered)
-        draft.splice(Math.min(remembered.index, draft.length), 0, widget);
-      else draft.push(widget);
+      const remembered = restore && removedRef.current.get(restore.id);
+      if (restore && !remembered) return false;
+      const draft = [...editing.draft];
+      const widget = added(
+        code,
+        remembered?.widget.size ?? "m",
+        draft.length,
+        remembered?.widget.filters ??
+          (spaceId && takesSpaces(kind) ? { spaces: [spaceId] } : {}),
+      );
+      if (restore && remembered) {
+        removedRef.current.delete(restore.id);
+        setRowIds((current) => new Map(current).set(widget.id, restore.id));
+        const before = drawn(draft)[restore.index];
+        draft.splice(before ? draft.indexOf(before) : draft.length, 0, {
+          ...widget,
+          from_space: remembered.widget.from_space,
+        });
+      } else draft.push(widget);
       setEditing((old) => (old ? { ...old, draft } : old));
       enqueueSave({ widgets: draft, template: editing.template });
       return true;
@@ -799,7 +793,7 @@ export function HomeClient({
         const limited = from_space ? [from_space] : (filters.spaces ?? []);
         return limited.length > 0 && !limited.some((id) => known.has(id));
       })
-      .map(({ id }) => id),
+      .map(rowId),
   );
   const namespaceHref =
     basedRouteHref(webBase, "namespace", { namespace: namespace.slug }) ??
@@ -914,7 +908,7 @@ export function HomeClient({
       layoutChanged={!editing && layoutChanged}
       saveError={!editing ? saveError : undefined}
       onRetrySave={
-        !editing && hasPendingRetry && pendingSave.current
+        !editing && hasPendingRetry && saveError
           ? () => {
               setSaveError(undefined);
               void flushSaveQueue();
@@ -956,9 +950,14 @@ export function HomeClient({
       canEdit
       offered={offered}
       layout={viewLayout(saved)}
-      savedPreferences={savedPreferences(saved.widgets)}
+      savedPreferences={savedPreferences(
+        (editing?.draft ?? saved.widgets).map((widget) => ({
+          ...widget,
+          id: rowId(widget),
+        })),
+      )}
       edit={edit}
-      onStartEdit={(panel) => {
+      onStartEdit={() => {
         const latestPending = pendingSave.current ?? inFlightDraft.current;
         if (latestPending) {
           setEditing({
@@ -966,7 +965,6 @@ export function HomeClient({
             template: latestPending.template ?? latestBaseRef.current.template,
             draft: [...latestPending.widgets],
             replaced: Boolean(latestPending.replaced),
-            panel,
             layoutChanged,
           });
           return;
@@ -980,7 +978,6 @@ export function HomeClient({
           template: saved.template,
           draft: [...saved.widgets],
           replaced: false,
-          panel,
           layoutChanged: false,
         });
       }}

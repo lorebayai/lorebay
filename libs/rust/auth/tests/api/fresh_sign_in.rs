@@ -125,11 +125,16 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         assert!(interval > 0 && interval < expires_in);
         let (poll, device) = step_paths(&step)?;
         let details = get_step(&auth, &device, alice, StatusCode::OK).await?;
-        let code = details["user_code"].as_str().context("missing code")?;
-        let question = format!(
-            "Confirm adding an unattended run to Team access from the Lorebay CLI on an unnamed computer? Code {code}"
+        let _code = details["user_code"].as_str().context("missing code")?;
+        assert_eq!(
+            details["step"],
+            json!({
+                "question": "An unnamed computer wants to add an unattended run to Team access",
+                "action": "Add run",
+                "confirmed": "An unnamed computer can add an unattended run to Team access now",
+                "target": "Team access",
+            })
         );
-        assert_eq!(details["step"], json!({ "question": question }));
         assert!(details.get("namespaces").is_none());
         assert_step_state(&auth, &poll, bearer, "waiting").await?;
         let session = confirm_after_sign_in(&auth, &device, alice, &challenge).await?;
@@ -143,6 +148,7 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let outcome = run(&auth, &caller, &write).await?;
         assert_cli_poll_order(&auth, &caller, bearer, token(&session)?).await?;
         assert_recorded(&auth, &caller, &write, &outcome).await?;
+        assert_empty_target_omitted(&auth, &caller, bearer, alice).await?;
         harness
             .clock
             .set(harness.clock.now() + Duration::from_secs(601));
@@ -151,6 +157,32 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
     })
     .await?;
     with_database(cli_step_uses_web_window).await
+}
+
+async fn assert_empty_target_omitted(
+    auth: &AuthState,
+    caller: &FreshCaller,
+    bearer: &str,
+    browser: &str,
+) -> Result<()> {
+    let mut write = fresh_write()?;
+    write.action = FreshAction {
+        operation: "change_password",
+        step: "step.change_password",
+        target: "",
+    };
+    let challenge = refused(auth, caller, &write).await?;
+    let (_, device) = step_paths(&start_step(auth, bearer, &challenge, StatusCode::OK).await?)?;
+    let details = get_step(auth, &device, browser, StatusCode::OK).await?;
+    assert_eq!(
+        details["step"],
+        json!({
+            "question": "An unnamed computer wants to change your password",
+            "action": "Change password",
+            "confirmed": "An unnamed computer can change your password now",
+        })
+    );
+    Ok(())
 }
 
 async fn assert_renamed_write_requires_confirmation(

@@ -19,22 +19,12 @@ use crate::http::{Http, invalid_response, required_text, upload_api_path};
 use crate::output;
 use crate::writes::WriteKey;
 
-/// Maximum inline upload size (1 MiB). TODO(#3082): upload larger files in parts.
-pub(super) const INLINE_LIMIT: u64 = 1_048_576;
-
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum UploadKind {
     Capture,
     TaskFile,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(super) struct InlineUpload {
-    pub digest: String,
-    pub body: Value,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -67,57 +57,7 @@ pub(super) struct UploadedTaskFile {
     pub start_removed: Vec<String>,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum ReadBound {
-    AllowParts,
-    InlineOnly,
-}
-
-/// Reads at most `INLINE_LIMIT` bytes once, hashing and encoding the same bytes.
-pub(super) fn read_inline_upload(path: &Path) -> Result<InlineUpload> {
-    let prepared = read_upload(path, INLINE_LIMIT, ReadBound::InlineOnly)?;
-    let Some(content) = prepared.inline_content else {
-        return Err(Failure::local(
-            CLI_USAGE,
-            "Files larger than 1 MiB are not supported from the CLI yet; attach them via the streamed API.",
-        ));
-    };
-    let body = json!({
-        "name": prepared.name,
-        "content": content,
-        "encoding": "base64",
-    });
-    Ok(InlineUpload::builder()
-        .digest(prepared.digest)
-        .body(body)
-        .build())
-}
-
-/// The server's inline limit may be below this client's.
-pub(super) fn inline_refusal(error: Failure, mode: OutputMode) -> Failure {
-    let body = error.body();
-    let too_large = body["status"] == 413
-        || body["status"] == 422
-            && body["errors"].as_array().is_some_and(|fields| {
-                fields.iter().any(|field| {
-                    matches!(field["field"].as_str(), Some("content" | "file.content"))
-                        && field["code"] == "too_large"
-                })
-            });
-    if matches!(mode, OutputMode::Json) || !too_large {
-        return error;
-    }
-    Failure::local(
-        CLI_USAGE,
-        "The file exceeds this server's inline upload limit; attach it via the streamed API.",
-    )
-}
-
 pub(super) fn prepare_upload(path: &Path, inline_limit: u64) -> Result<PreparedUpload> {
-    read_upload(path, inline_limit, ReadBound::AllowParts)
-}
-
-fn read_upload(path: &Path, inline_limit: u64, bound: ReadBound) -> Result<PreparedUpload> {
     let name = file_name(path)?;
     let mut file = open_upload_file(path)?;
     let mut buffer = [0_u8; STREAM_CHUNK_BYTES];
@@ -125,18 +65,8 @@ fn read_upload(path: &Path, inline_limit: u64, bound: ReadBound) -> Result<Prepa
     let mut size: u64 = 0;
     let mut inline_bytes = Some(Vec::new());
     loop {
-        let to_read = match bound {
-            ReadBound::InlineOnly => {
-                let remaining = inline_limit.saturating_add(1).saturating_sub(size);
-                usize::try_from(remaining).map_or(buffer.len(), |cap| cap.min(buffer.len()))
-            }
-            ReadBound::AllowParts => buffer.len(),
-        };
-        if to_read == 0 {
-            break;
-        }
         let read = file
-            .read(&mut buffer[..to_read])
+            .read(&mut buffer)
             .map_err(|error| Failure::local(CLI_USAGE, format!("Could not read file: {error}")))?;
         if read == 0 {
             break;
@@ -146,9 +76,6 @@ fn read_upload(path: &Path, inline_limit: u64, bound: ReadBound) -> Result<Prepa
             .ok_or_else(|| Failure::local(CLI_USAGE, "The file size exceeds supported bounds."))?;
         if size > inline_limit {
             inline_bytes = None;
-            if bound == ReadBound::InlineOnly {
-                break;
-            }
         }
         let chunk = &buffer[..read];
         hasher.update(chunk);
@@ -215,10 +142,29 @@ async fn drive_task_upload(
             start_key,
         )
         .await?;
+    let start_removed = if start_answer.get("upload").and_then(Value::as_str).is_some() {
+        removed_strings(&start_answer["removed"])
+    } else {
+        Vec::new()
+    };
+    let file = complete_upload(space, &http, prepared, path, start_answer).await?;
+    Ok(UploadedTaskFile::builder()
+        .file(file)
+        .start_removed(start_removed)
+        .build())
+}
+
+pub(super) async fn complete_upload(
+    space: &Space,
+    http: &Http,
+    prepared: &PreparedUpload,
+    path: &Path,
+    start_answer: Value,
+) -> Result<Value> {
     if start_answer.get("upload").and_then(Value::as_str).is_none() {
-        return Ok(UploadedTaskFile::builder().file(start_answer).build());
+        return Ok(start_answer);
     }
-    upload_parts_and_report(space, &http, prepared, path, &start_answer).await
+    upload_parts_and_report(space, http, prepared, path, &start_answer).await
 }
 
 async fn upload_parts_and_report(
@@ -227,7 +173,7 @@ async fn upload_parts_and_report(
     prepared: &PreparedUpload,
     path: &Path,
     start_answer: &Value,
-) -> Result<UploadedTaskFile> {
+) -> Result<Value> {
     let store_id = required_text(start_answer, "id")?;
     let upload_url = required_text(start_answer, "upload")?;
     let declared = start_answer["declared_size"]
@@ -271,12 +217,7 @@ async fn upload_parts_and_report(
             report_result.as_ref().err().map_or(0, Failure::exit_code),
         )
         .await?;
-    let file = report_result?;
-    let start_removed = removed_strings(&start_answer["removed"]);
-    Ok(UploadedTaskFile::builder()
-        .file(file)
-        .start_removed(start_removed)
-        .build())
+    report_result
 }
 
 async fn send_parts(
@@ -332,14 +273,19 @@ fn read_part(file: &mut File, offset: u64, target: &mut [u8]) -> Result<()> {
     })
 }
 
-fn start_request(prepared: &PreparedUpload, spec: &TaskUploadSpec) -> Value {
-    let mut request = json!({ "name": prepared.name });
+pub(super) fn file_start_body(prepared: &PreparedUpload) -> Value {
+    let mut body = json!({ "name": prepared.name });
     if let Some(content) = &prepared.inline_content {
-        request["content"] = json!(content);
-        request["encoding"] = json!("base64");
+        body["content"] = json!(content);
+        body["encoding"] = json!("base64");
     } else {
-        request["size"] = json!(prepared.size);
+        body["size"] = json!(prepared.size);
     }
+    body
+}
+
+fn start_request(prepared: &PreparedUpload, spec: &TaskUploadSpec) -> Value {
+    let mut request = file_start_body(prepared);
     if spec.kind == UploadKind::Capture {
         request["capture"] = json!(true);
     }
