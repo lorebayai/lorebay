@@ -69,7 +69,6 @@ import {
   templateChanges,
   type CardSummaryFactTone,
   type LayoutListEntry,
-  type PageWidget,
 } from "@lorebay/ui/widget-grid";
 import {
   useCallback,

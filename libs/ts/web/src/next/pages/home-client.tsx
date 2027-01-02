@@ -271,8 +271,8 @@ export function HomeClient({
   const removedRef = useRef<Map<string, { widget: HomeWidgetAnswer }>>(
     new Map(),
   );
-  const rowIds = useRef(new Map<string, string>());
-  const rowId = ({ id }: HomeWidgetAnswer) => rowIds.current.get(id) ?? id;
+  const [rowIds, setRowIds] = useState<ReadonlyMap<string, string>>(new Map());
+  const rowId = ({ id }: HomeWidgetAnswer) => rowIds.get(id) ?? id;
   const inFlightSave = useRef(false);
   const inFlightDraft = useRef<{
     widgets: readonly HomeWidgetAnswer[];
@@ -554,11 +554,10 @@ export function HomeClient({
   const readPending = () => pendingSave.current;
 
   /** Replaces temporary `added-*` IDs in a queued write with the real UUIDs just returned by the server. */
-  function reconcileIds(
-    queued: readonly HomeWidgetAnswer[],
+  function resolvedIds(
     previousDraft: readonly HomeWidgetAnswer[],
     served: readonly HomeWidgetAnswer[],
-  ): HomeWidgetAnswer[] {
+  ) {
     const usedServed = new Set<string>();
     const tempToReal = new Map<string, string>();
     for (const item of previousDraft) {
@@ -573,10 +572,15 @@ export function HomeClient({
       if (match) {
         usedServed.add(match.id);
         tempToReal.set(item.id, match.id);
-        rowIds.current.set(match.id, rowId(item));
       }
     }
-    if (!tempToReal.size) return [...queued];
+    return tempToReal;
+  }
+
+  function reconcileIds(
+    queued: readonly HomeWidgetAnswer[],
+    tempToReal: ReadonlyMap<string, string>,
+  ) {
     return queued.map((item) => {
       const real = tempToReal.get(item.id);
       return real ? { ...item, id: real } : item;
@@ -613,15 +617,19 @@ export function HomeClient({
           keep(answer);
           const queued = readPending();
           const hasMore = queued !== null;
-          if (!queued) reconcileIds([], next.widgets, answer.widgets);
+          const ids = resolvedIds(next.widgets, answer.widgets);
+          if (ids.size) {
+            setRowIds((current) => {
+              const updated = new Map(current);
+              for (const [temporary, real] of ids)
+                updated.set(real, current.get(temporary) ?? temporary);
+              return updated;
+            });
+          }
           if (queued) {
             pendingSave.current = {
               ...queued,
-              widgets: reconcileIds(
-                queued.widgets,
-                next.widgets,
-                answer.widgets,
-              ),
+              widgets: reconcileIds(queued.widgets, ids),
             };
           }
           setEditing((old) =>
@@ -630,11 +638,7 @@ export function HomeClient({
                 ? {
                     ...old,
                     base: answer,
-                    draft: reconcileIds(
-                      old.draft,
-                      next.widgets,
-                      answer.widgets,
-                    ),
+                    draft: reconcileIds(old.draft, ids),
                     layoutChanged: false,
                   }
                 : {
@@ -700,7 +704,7 @@ export function HomeClient({
     layoutChanged: editing.layoutChanged || layoutChanged,
     saveError,
     onRetrySave:
-      hasPendingRetry && pendingSave.current
+      hasPendingRetry && saveError
         ? () => {
             setSaveError(undefined);
             void flushSaveQueue();
@@ -768,7 +772,7 @@ export function HomeClient({
       );
       if (restore && remembered) {
         removedRef.current.delete(restore.id);
-        rowIds.current.set(widget.id, restore.id);
+        setRowIds((current) => new Map(current).set(widget.id, restore.id));
         const before = drawn(draft)[restore.index];
         draft.splice(before ? draft.indexOf(before) : draft.length, 0, {
           ...widget,
@@ -904,7 +908,7 @@ export function HomeClient({
       layoutChanged={!editing && layoutChanged}
       saveError={!editing ? saveError : undefined}
       onRetrySave={
-        !editing && hasPendingRetry && pendingSave.current
+        !editing && hasPendingRetry && saveError
           ? () => {
               setSaveError(undefined);
               void flushSaveQueue();

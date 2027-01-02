@@ -181,14 +181,6 @@ const homeKinds: Partial<Record<WidgetKey, SpaceHomeWidgetKind>> = {
   feed: "feed",
   returned: "returned",
 };
-const galleryQuestions: Record<string, string> = {
-  Attention: "What is waiting on me?",
-  Outcomes: "Are my goals getting done?",
-  Agents: "What are my agents doing?",
-  "Catch-up": "What changed while I was away?",
-  Knowledge: "Is the knowledge I rely on sound?",
-  Shortcuts: "Where do I go next?",
-};
 const goalKeys = ["G-1", "G-4", "G-5"];
 const crewDeadlines: readonly DeadlineRecord[] = [
   {
