@@ -50,19 +50,13 @@ jobs:
       - name: Build Entity Preparer
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: bash ci/generate-entities.sh --build-only
-      - name: Build Batch Targets
+      - name: Build Integration Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run root:integration-batch root:integration-postgres-batch -- all --no-run
-      - name: Build Reference Host
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo build --locked --package lorebay-server --example reference_host
-      # The integration batch's `--no-run` skips task dependencies, so the daemon binary needs its own build.
+        run: moon run root:integration-build
+      # A CLI-only run builds the plain daemon binary instead of the daemon test build.
       - name: Build Daemon Binary
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo build --locked --package lorebay-daemon
-      - name: Build Renderer Sidecar
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo build --locked --package lorebay-renderer --features sidecar --bin lorebay-renderer
       - name: Report Cache Sizes
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: du -sh ~/.cargo/registry ~/.cache/lorebay/* target

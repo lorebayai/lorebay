@@ -219,11 +219,62 @@ jobs:
         if: steps.rust.outputs.affected == 'true'
         run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-http -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry
 
+  build-rust:
+    # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    cache-mode: read
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: $/.github/actions/setup-moon
+      - name: Check Integration Tests
+        id: integration
+        run: python3 -B .moon/integration-batch.py integration all --affected --check >> "$GITHUB_OUTPUT"
+      - name: Check Postgres Tests
+        id: postgres
+        run: python3 -B .moon/integration-batch.py integration-postgres all --affected --check >> "$GITHUB_OUTPUT"
+      - name: Check Renderer Tests
+        id: renderer
+        run: python3 -B .moon/integration-batch.py integration renderer --affected --check >> "$GITHUB_OUTPUT"
+      - name: Setup Rust
+        if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
+        uses: $/.github/actions/setup-rust
+      - name: Build Test Binaries
+        if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
+        run: moon run root:integration-build -- --affected
+      - name: Build Renderer Notices
+        if: steps.renderer.outputs.affected == 'true'
+        env:
+          RELEASE_TARGET: x86_64-unknown-linux-gnu
+        run: python3 -B .moon/release.py notices libs/rust/renderer
+      - name: Pack Test Binaries
+        if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
+        env:
+          PACK_INTEGRATION: ${{ steps.integration.outputs.affected }}
+          PACK_POSTGRES: ${{ steps.postgres.outputs.affected }}
+          PACK_RENDERER: ${{ steps.renderer.outputs.affected }}
+        run: python3 -B .moon/integration-batch.py pack
+      - name: Upload Test Binaries
+        if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rust-tests
+          path: target/rust-tests.tar.zst
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
   integration-shard:
     name: integration (${{ matrix.shard }})
-    # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
-    runs-on: ${{ matrix.shard == 'renderer' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    needs: build-rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     cache-mode: read
     strategy:
       fail-fast: false
@@ -242,9 +293,15 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: python3 -B .moon/integration-batch.py integration "$PART" --affected --check >> "$GITHUB_OUTPUT"
-      - name: Setup Rust
+      - name: Download Test Binaries
         if: steps.tests.outputs.affected == 'true'
-        uses: $/.github/actions/setup-rust
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rust-tests
+          path: target
+      - name: Unpack Test Binaries
+        if: steps.tests.outputs.affected == 'true'
+        run: tar --zstd -xf target/rust-tests.tar.zst
       - name: Setup Docker Buildx
         if: matrix.shard == 'renderer' && steps.tests.outputs.affected == 'true'
         uses: docker/setup-buildx-action@v4.4.1
@@ -256,13 +313,13 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
           RENDERER_PREBUILT: "true"
-        run: moon run root:integration-batch -- "$PART" --affected
+        run: moon run root:integration-batch -- "$PART" --prebuilt
 
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})
+    needs: build-rust
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    cache-mode: read
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -280,14 +337,20 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: python3 -B .moon/integration-batch.py integration-postgres "$PART" --affected --check >> "$GITHUB_OUTPUT"
-      - name: Setup Rust
+      - name: Download Test Binaries
         if: steps.tests.outputs.affected == 'true'
-        uses: $/.github/actions/setup-rust
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: rust-tests
+          path: target
+      - name: Unpack Test Binaries
+        if: steps.tests.outputs.affected == 'true'
+        run: tar --zstd -xf target/rust-tests.tar.zst
       - name: Run Postgres Tests
         if: steps.tests.outputs.affected == 'true'
         env:
           PART: ${{ matrix.shard }}
-        run: moon run root:integration-postgres-batch -- "$PART" --affected
+        run: moon run root:integration-postgres-batch -- "$PART" --prebuilt
 
   ci:
     if: always()
@@ -302,6 +365,7 @@ jobs:
         lint-crates,
         entities,
         unit,
+        build-rust,
         integration-shard,
         integration-postgres-shard,
       ]
