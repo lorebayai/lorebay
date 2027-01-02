@@ -29,8 +29,9 @@
   position: sticky;
   z-index: 3;
   inset-block-start: 0;
+  margin-inline: calc(-1 * var(--space-xs));
+  padding-inline: 0;
   background: var(--color-surface);
-  padding-inline: var(--space-2xs);
 }
 
 .navStart {
@@ -188,8 +189,7 @@
 .wrapper[data-phone] .sheet {
   flex: 1 1 auto;
   gap: var(--space-md);
-  padding: var(--space-sm) var(--space-md)
-    max(var(--space-md), env(safe-area-inset-bottom));
+  padding: var(--space-sm) 0 max(var(--space-md), env(safe-area-inset-bottom));
   background: transparent;
   border-radius: 0;
   box-shadow: none;
@@ -462,12 +462,11 @@
   z-index: 2;
   inset-block-end: 0;
   margin-block-start: auto;
-  margin-inline: calc(-1 * var(--space-md));
+  margin-inline: 0;
   margin-block-end: calc(
     -1 * max(var(--space-md), env(safe-area-inset-bottom))
   );
-  padding: var(--space-sm) var(--space-md)
-    max(var(--space-md), env(safe-area-inset-bottom));
+  padding: var(--space-sm) 0 max(var(--space-md), env(safe-area-inset-bottom));
   background: var(--color-surface);
 }
 

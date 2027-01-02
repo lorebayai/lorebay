@@ -24,10 +24,9 @@
 
 .sheet[data-phone] {
   flex: 1 1 auto;
-  gap: var(--space-sm);
+  gap: var(--space-md);
   min-block-size: 0;
-  padding: var(--space-xs) var(--space-md)
-    max(var(--space-md), env(safe-area-inset-bottom));
+  padding: var(--space-xs) 0 max(var(--space-md), env(safe-area-inset-bottom));
   background: transparent;
   border-radius: 0;
   box-shadow: none;
@@ -315,7 +314,7 @@
   align-items: center;
   column-gap: var(--space-xs);
   row-gap: 0;
-  min-block-size: 0;
+  min-block-size: var(--task-review-row-height);
   padding-block: var(--space-xs);
 }
 
@@ -410,12 +409,11 @@
 
 .sheet[data-phone] .footer {
   margin-block-start: auto;
-  margin-inline: calc(-1 * var(--space-md));
+  margin-inline: 0;
   margin-block-end: calc(
     -1 * max(var(--space-md), env(safe-area-inset-bottom))
   );
-  padding: var(--space-sm) var(--space-md)
-    max(var(--space-md), env(safe-area-inset-bottom));
+  padding: var(--space-sm) 0 max(var(--space-md), env(safe-area-inset-bottom));
   background: var(--color-surface);
   border-radius: 0;
 }
