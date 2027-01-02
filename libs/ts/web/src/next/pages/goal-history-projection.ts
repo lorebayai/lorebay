@@ -3,6 +3,21 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { GoalHistory } from "../../api/goals";
 import type { GoalHistoryChapter } from "../../views/spaces/goals/goal-page/goal-history-view";
 
+const eventsThatNameTheActor = new Set([
+  "terms_version",
+  "approved_again",
+  "reopened",
+  "pursuit_started",
+  "pursuit_ended",
+  "check_changed",
+  "offered",
+  "owner_changed",
+  "offer_declined",
+  "achieved",
+  "dropped",
+  "returned_to_proposed",
+]);
+
 export function projectGoalHistory(
   t: Translate,
   items: GoalHistory["items"],
@@ -30,7 +45,9 @@ export function projectGoalHistory(
       title: item.name,
       summary: fmt.list(
         [
-          item.plan_change,
+          item.events.some(({ kind }) => kind === "plan_revision")
+            ? item.plan_change
+            : "",
           ...item.spend.map(({ amount, unit }) =>
             t("web.goalPages.history.amount", {
               amount: fmt.number(amount),
@@ -51,7 +68,10 @@ export function projectGoalHistory(
           hour: "numeric",
           minute: "numeric",
         }),
-        actor: { kind: "text", name: event.by },
+        actor: {
+          kind: "text",
+          name: eventsThatNameTheActor.has(event.kind) ? "" : event.by,
+        },
         text: event.kind === "terms_version" ? "" : event.words,
         terms: event.kind === "terms_version" ? event.words : undefined,
         href,

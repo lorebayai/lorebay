@@ -250,6 +250,12 @@ a.event:hover .eventWords,
   visibility: hidden;
 }
 
+@container (inline-size >= 39rem) {
+  .event:has(> :nth-child(2):empty) .eventWords {
+    grid-column: 2 / -2;
+  }
+}
+
 @container (inline-size < 39rem) {
   .chapterRow {
     min-block-size: 56px;
@@ -287,6 +293,10 @@ a.event:hover .eventWords,
   .eventWords,
   .eventArrow {
     grid-row: 3;
+  }
+
+  .event:has(> :nth-child(2):empty) :is(.eventWords, .eventArrow) {
+    grid-row: 2;
   }
 
   .event > :nth-child(2),
