@@ -14,7 +14,9 @@ export default {
     host: installed,
     specs: "./src/installed",
   }),
-  // This journey needs a private database-accounts server, absent from installed targets.
-  grepInvert:
+  // These journeys need a private database-accounts server, absent from installed targets.
+  grepInvert: [
     /web\/account\/accounts: delete from the CLI through the step-up page$/u,
+    /web\/people\/members: Review a changed removal preview before removing a person$/u,
+  ],
 };
