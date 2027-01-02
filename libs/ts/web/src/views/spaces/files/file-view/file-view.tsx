@@ -3135,7 +3135,7 @@ function FileRecordView({
       {selectedWorkWarning && <Notice>{selectedWorkWarning}</Notice>}
       <p
         className={[sheetCss.well, sheetCss.emptyWell].join(" ")}
-        role={preparing ? "status" : undefined}
+        role={preparing || plainImageFailed ? "status" : undefined}
       >
         {stagedReason}
       </p>
