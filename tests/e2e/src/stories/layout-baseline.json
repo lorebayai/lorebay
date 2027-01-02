@@ -895,12 +895,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-requests-waiting-on-people-inbox--waiting-on-people-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-requests-waiting-on-you-full-review--confirm-many-checks",
     "state": "open",
     "check": "scroll-slice"
@@ -998,12 +992,6 @@
   {
     "book": "web",
     "id": "spaces-spaces-space-overview--every-widget",
-    "state": "open",
-    "check": "zero-row"
-  },
-  {
-    "book": "web",
-    "id": "spaces-spaces-space-overview--live-tasks-panel",
     "state": "open",
     "check": "zero-row"
   },

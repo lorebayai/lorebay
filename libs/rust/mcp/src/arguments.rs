@@ -112,7 +112,15 @@ impl Arguments {
     pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut arguments = self.clone();
         arguments.values.remove("goal_id");
+        arguments.values.remove("check_id");
         arguments.ask_input_with_goal()
+    }
+
+    pub fn question_input(&self) -> Result<lorebay_core::AskQuestion, ToolError> {
+        let check = self.optional_string("check_id").map(id_only);
+        let mut input: lorebay_core::AskQuestion = self.ask_input()?;
+        input.check = check;
+        Ok(input)
     }
 
     pub fn approval_input(&self) -> Result<lorebay_core::AskApproval, ToolError> {
@@ -121,8 +129,10 @@ impl Arguments {
             .get("goal_id")
             .map(|value| parse_goal_id(value, false))
             .transpose()?;
+        let check = self.optional_string("check_id").map(id_only);
         let mut input: lorebay_core::AskApproval = self.ask_input()?;
         input.goal = goal;
+        input.check = check;
         Ok(input)
     }
 

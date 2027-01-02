@@ -12,6 +12,7 @@ type GoalDialogKind =
   | "confirm"
   | "review"
   | "not-yet"
+  | "make-repeat"
   | "drop"
   | "offer"
   | "edit"

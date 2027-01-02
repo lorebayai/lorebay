@@ -114,6 +114,31 @@
   min-block-size: var(--space-2xl);
 }
 
+.reviewLinkTrigger {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link-place-text-color);
+  font: var(--type-body-md);
+  text-decoration: underline;
+  text-decoration-thickness: var(--space-border);
+  text-underline-offset: var(--space-3xs);
+  cursor: pointer;
+}
+
+.reviewLinkTrigger:hover {
+  color: var(--color-primary);
+}
+
+.reviewLinkTrigger:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-sm);
+}
+
 .dialog[data-phone] .close {
   min-inline-size: var(--space-target-touch);
   min-block-size: var(--space-target-touch);

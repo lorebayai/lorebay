@@ -1,0 +1,11 @@
+.consequences {
+  display: grid;
+  gap: var(--space-sm);
+  text-align: start;
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}

@@ -1,7 +1,8 @@
 use super::*;
 use crate::helpers::{DEVICE_A, create_password_session_for, create_password_session_ok};
 
-use crate::requests::person_requests::helpers::body;
+use crate::requests::person_requests::helpers::{body, requests_path};
+use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
 
 #[tokio::test]
@@ -200,4 +201,330 @@ async fn goal_link_sign_in_steps_up_once_without_a_request() {
     )
     .await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn not_yet_check_selection_survives_readback_replay_voiding_and_refusals() {
+    assert_direct_goal_not_yet_check_lifecycle().await;
+    assert_achievement_not_yet_check_lifecycle().await;
+}
+
+async fn assert_direct_goal_not_yet_check_lifecycle() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let g1 = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let c1_id = g1["terms"]["checks"][0]["id"].as_str().unwrap();
+    assert_direct_not_yet_refusals(&server, &person).await;
+    assert_direct_not_yet_save_and_clear(
+        &server,
+        &person,
+        &findings,
+        (c1_id, g1["revision"].as_i64().unwrap()),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_direct_not_yet_refusals(server: &Server, person: &Value) {
+    for body in [
+        json!({"reason": "   ", "check": "C-1"}),
+        json!({"reason": "Later", "check": "C-99"}),
+    ] {
+        let res = request(
+            server,
+            person,
+            Method::POST,
+            &format!("{GOALS}/G-1/not-yet"),
+            body,
+        )
+        .await;
+        assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    }
+}
+
+async fn assert_direct_not_yet_save_and_clear(
+    server: &Server,
+    person: &Value,
+    findings: &str,
+    (c1_id, revision): (&str, i64),
+) {
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let headers = ("127.0.0.1", None, None);
+    let saved = web_post_with(
+        server,
+        &web,
+        &format!("{GOALS}/G-1/not-yet"),
+        headers,
+        json!({"reason": "Needs CI rerun", "check": "C-1", "revision": revision}),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    for read in [
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await,
+        list_page(server, person, GOALS, &[]).await["items"][0].clone(),
+    ] {
+        assert_eq!(read["confirmation"]["not_yet"]["check_id"], c1_id, "{read}");
+    }
+    request(
+        server,
+        person,
+        Method::POST,
+        findings,
+        json!({"verdict": "pass", "evidence": "https://ci.example.com/runs/rerun", "wording_version": 1}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let cleared = web_post_with(
+        server,
+        &web,
+        &format!("{GOALS}/G-1/not-yet"),
+        headers,
+        json!({"reason": "General hold"}),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert!(
+        list_page(server, person, &format!("{GOALS}/G-1"), &[]).await["confirmation"]["not_yet"]
+            ["check_id"]
+            .is_null()
+    );
+}
+
+async fn assert_achievement_not_yet_check_lifecycle() {
+    let (server, owner, _pursuer) = setup().await;
+    let relay = authorize_claude_agent(&server, &owner, "Relay").await;
+    let goal: Value = request(
+        &server,
+        &owner,
+        Method::POST,
+        GOALS,
+        json!({
+            "title": "Launch plan",
+            "outcome": "Ready",
+            "checks": [{"wording": "C1"}, {"wording": "C2"}],
+            "due": "2099-12-31"
+        }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    let check1_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    let check2_id = goal["terms"]["checks"][1]["id"].as_str().unwrap();
+    for key in ["C-1", "C-2"] {
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{GOALS}/G-1/checks/{key}/findings"),
+            json!({"verdict": "pass", "evidence": "https://ci.example.com/runs/1", "wording_version": 1}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
+    }
+    let waiting = list_page(&server, &owner, &format!("{GOALS}/G-1"), &[]).await;
+    let req_id = waiting["waiting"][0]["request"]["id"].as_str().unwrap();
+    let req_key = waiting["waiting"][0]["request"]["key"].as_str().unwrap();
+    assert_relayed_not_yet_replay_and_void(
+        &server,
+        &owner,
+        &relay,
+        (goal_id, check1_id, check2_id, req_id, req_key),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_relayed_not_yet_replay_and_void(
+    server: &Server,
+    owner: &Value,
+    relay: &Value,
+    (goal_id, check1_id, check2_id, req_id, req_key): (&str, &str, &str, &str, &str),
+) {
+    let ny_args = json!({
+        "goal_id": goal_id,
+        "request": req_key,
+        "check_id": check1_id,
+        "reason": "Re-verify C1",
+        "quote": "Please re-verify C1.",
+        "idempotency_key": Uuid::now_v7()
+    });
+    assert_eq!(
+        call(server, relay, "not_yet_goal", ny_args.clone()).await["confirmation"]["not_yet"]["check_id"],
+        check1_id
+    );
+    assert_eq!(
+        call(server, relay, "not_yet_goal", ny_args).await["confirmation"]["not_yet"]["check_id"],
+        check1_id
+    );
+    let changed_replay = request(
+        server,
+        owner,
+        Method::POST,
+        &format!("{GOALS}/G-1/not-yet"),
+        json!({"request": req_key, "reason": "Re-verify C1", "check": check2_id}),
+    )
+    .await;
+    assert_problem(
+        changed_replay,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
+    assert_void_clears_not_yet_check(server, owner, req_id, req_key).await;
+}
+
+async fn assert_void_clears_not_yet_check(
+    server: &Server,
+    owner: &Value,
+    req_id: &str,
+    req_key: &str,
+) {
+    let reqs = requests_path();
+    let resolved = list_page(server, owner, &format!("{reqs}/{req_id}"), &[]).await;
+    body(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{reqs}/{req_id}/not-me"),
+            json!({"decision": resolved["resolution"]["not_me"]["decision"]}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        list_page(server, owner, &format!("{GOALS}/G-1"), &[]).await["waiting"][0]["request"]["id"],
+        req_id
+    );
+    let owner_web = create_password_session_ok(server, DEVICE_A).await;
+    let no_check = web_post_with(
+        server,
+        &owner_web,
+        &format!("{GOALS}/G-1/not-yet"),
+        ("127.0.0.1", None, None),
+        json!({"request": req_key, "reason": "Wait on launch"}),
+    )
+    .await;
+    assert_eq!(no_check.status(), StatusCode::OK);
+    assert!(
+        list_page(server, owner, &format!("{GOALS}/G-1"), &[]).await["confirmation"]["not_yet"]
+            ["check_id"]
+            .is_null()
+    );
+}
+
+#[tokio::test]
+async fn confirmed_reached_goal_records_released_pursuing_agent_receipt() {
+    let (server, person, agent) = setup().await;
+    let g1: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let pursued = call(&server, &agent, "pursue_goal", json!({"goal_id": g1["id"]})).await;
+    let agent_id = pursued["pursuer"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let confirmed =
+        confirm_passed_goal(&server, &person, "G-1", "https://ci.example.com/runs/1").await;
+    assert_eq!(confirmed["finished"]["released_agent"]["id"], agent_id);
+    assert!(confirmed["pursuer"].is_null());
+    assert!(
+        confirmed["finished"]["words"]
+            .as_str()
+            .unwrap()
+            .starts_with("Reached ")
+    );
+
+    let _g2: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    confirm_passed_goal(&server, &person, "G-2", "https://ci.example.com/runs/2").await;
+    let g3: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(&server, &agent, "pursue_goal", json!({"goal_id": g3["id"]})).await;
+    request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-3/drop"),
+        json!({"reason": "Canceled", "confirm": true}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    assert_released_agent_reads(&server, &person, &agent_id).await;
+    server.stop().await;
+}
+
+async fn confirm_passed_goal(server: &Server, person: &Value, key: &str, ev: &str) -> Value {
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/{key}/checks/C-1/findings"),
+        json!({"verdict": "pass", "evidence": ev, "wording_version": 1}),
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let preview = assert_problem(
+        request(
+            server,
+            person,
+            Method::POST,
+            &format!("{GOALS}/{key}/confirm"),
+            json!({}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    request(
+        server,
+        person,
+        Method::POST,
+        &format!("{GOALS}/{key}/confirm"),
+        json!({"revision": preview["preview"][0]["revision"], "confirm": true}),
+    )
+    .await
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap()
+}
+
+async fn assert_released_agent_reads(server: &Server, person: &Value, agent_id: &str) {
+    let read1 = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read1["finished"]["released_agent"]["id"], agent_id);
+    assert!(read1["pursuer"].is_null());
+    let listed = list_page(server, person, GOALS, &[("view", "finished")]).await;
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(
+        items.iter().find(|g| g["key"] == "G-1").unwrap()["finished"]["released_agent"]["id"],
+        agent_id
+    );
+    assert!(
+        items.iter().find(|g| g["key"] == "G-2").unwrap()["finished"]["released_agent"].is_null()
+    );
+    assert!(
+        items.iter().find(|g| g["key"] == "G-3").unwrap()["finished"]["released_agent"].is_null()
+    );
 }

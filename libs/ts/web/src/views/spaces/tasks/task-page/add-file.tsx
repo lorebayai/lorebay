@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FileUploadRow } from "@lorebay/ui/file-upload";
+import { MenuItem } from "@lorebay/ui/menu";
 import type { Translate } from "@lorebay/ui/messages";
 import { useEffect, useState, type ReactNode } from "react";
 import { UPLOAD_PART_BYTES } from "../../../../api/files";
@@ -64,6 +65,11 @@ export function AddFileButton({
       {t("web.taskFiles.add")}
     </Button>
   );
+}
+
+export function AddFileMenuItem({ onChoose }: { onChoose: () => void }) {
+  const t = useTranslations();
+  return <MenuItem onSelect={onChoose}>{t("web.taskFiles.add")}</MenuItem>;
 }
 
 export function AddFileHeaderRow({

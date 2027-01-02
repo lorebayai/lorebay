@@ -14,7 +14,12 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { GoalText } from "../../api/decision-review";
-import type { GoalRead, GoalReadCheck, GoalReadWaiting } from "../../api/goals";
+import type {
+  GoalHistory,
+  GoalRead,
+  GoalReadCheck,
+  GoalReadWaiting,
+} from "../../api/goals";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import type { DetailsTabProps } from "../../views/spaces/goals/goal-page/details-tab";
@@ -554,6 +559,57 @@ export function projectGoalWork(
   };
 }
 
+const periodOutcomes = {
+  held: "held",
+  failed: "failed",
+  update_missing: "update-missing",
+} as const;
+
+export function projectGoalStanding(
+  t: Translate,
+  goal: GoalRead,
+  locale: string,
+) {
+  const { standing } = goal;
+  const unit = standing?.period ?? goal.terms.period;
+  if (goal.terms.deadline || !unit) return {};
+  // The server sends the newest first; the page draws the oldest first.
+  const periods = standing?.periods
+    .map(({ number, due_at, zone, result }) => ({
+      name: t("web.goalPages.page.periodName", { unit, number }),
+      date: formats(locale, zone).isoDay(due_at),
+      outcome: periodOutcomes[result],
+    }))
+    .reverse();
+  const current = standing?.current;
+  if (!current) {
+    return {
+      periodUnit: unit,
+      periods,
+      dateLabel: t("web.goalPages.page.everyPeriod", {
+        code: unit,
+        value: unit,
+      }),
+    };
+  }
+  const next = new Date(
+    `${formats(locale, current.zone).isoDay(current.due_at)}T00:00:00Z`,
+  );
+  next.setUTCDate(next.getUTCDate() + 1);
+  const date = formats(locale, "UTC").dateTime(
+    next,
+    unit === "day" || unit === "week"
+      ? { weekday: "long" }
+      : { month: "long", day: "numeric" },
+  );
+  return {
+    periodUnit: unit,
+    periods,
+    dateLabel: t("web.goalPages.page.repeatsAgain", { code: unit, date }),
+    repeatsOn: date,
+  };
+}
+
 export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
   if (
     goal.spend.budget === null &&
@@ -579,7 +635,27 @@ export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
     ...otherUnits,
     ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
     ...coverageLines,
+    goal.standing?.burn_rate ?? "",
   ].filter(Boolean);
+}
+
+export function projectGoalHistory(
+  history: GoalHistory | undefined,
+  locale: string,
+  timeZone: string,
+): DetailsTabProps["history"] {
+  if (!history) return undefined;
+  const local = formats(locale, timeZone);
+  const items = history.items.flatMap((chapter) =>
+    [...chapter.events].reverse().map((event, index) => ({
+      id: `${String(chapter.number)}:${event.kind}:${event.id}:${String(index)}`,
+      title: event.words,
+      detail: [event.by, `${local.monthDay(event.at)} ${local.time(event.at)}`]
+        .filter(Boolean)
+        .join(" · "),
+    })),
+  );
+  return items.length > 0 ? items : undefined;
 }
 
 export function projectGoalDetails(
@@ -587,6 +663,7 @@ export function projectGoalDetails(
   goal: GoalRead,
   locale: string,
   timeZone: string,
+  history?: GoalHistory,
 ): DetailsTabProps {
   const utc = formats(locale, "UTC");
   const local = formats(locale, timeZone);
@@ -748,6 +825,7 @@ export function projectGoalDetails(
     outcome: <TermWords value={goal.terms.outcome} />,
     recorded: isProposed,
     terms,
+    history: projectGoalHistory(history, locale, timeZone),
   };
 }
 

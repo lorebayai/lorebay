@@ -21,7 +21,7 @@ use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::space_files::FileVisibility;
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_goal, space_goal_finding,
-    space_goal_term_check,
+    space_goal_term_check, space_goal_terms,
 };
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, GoalFindingRepository,
@@ -197,16 +197,7 @@ impl Board {
             })
             .cloned()
             .collect::<Vec<_>>();
-        let mut latest = HashMap::new();
-        for row in &rows {
-            let key = (row.check_id, row.wording_version);
-            let previous: &mut space_goal_finding::Model =
-                latest.entry(key).or_insert_with(|| row.clone());
-            if row.number > previous.number {
-                *previous = row.clone();
-            }
-        }
-        board.latest = latest.into_values().collect();
+        board.latest = latest_findings_by_wording(&rows, (from, at), Some(version));
         board.setters = rows.iter().map(|r| (r.id, r.clone())).collect();
         board.recent = recent_findings(&rows, version, None, shown);
         board.absent.clear();
@@ -908,6 +899,59 @@ fn cached_findings(
         .map(|f| (f.id, f.clone()))
         .collect();
     (latest, recent, setters)
+}
+
+pub(super) fn latest_findings_by_wording(
+    rows: &[space_goal_finding::Model],
+    (from, at): (Option<DateTime<FixedOffset>>, DateTime<FixedOffset>),
+    version: Option<i64>,
+) -> Vec<space_goal_finding::Model> {
+    let mut latest = HashMap::new();
+    for row in rows.iter().filter(|r| {
+        from.is_none_or(|from| r.created_at >= from)
+            && r.created_at <= at
+            && version.is_none_or(|v| r.wording_version <= v)
+    }) {
+        let key = (row.check_id, row.wording_version);
+        let previous: &mut space_goal_finding::Model =
+            latest.entry(key).or_insert_with(|| row.clone());
+        if row.number > previous.number {
+            *previous = row.clone();
+        }
+    }
+    latest.into_values().collect()
+}
+
+/// Independent-pass and total check counts at `at` using the terms version in force then.
+pub(super) fn counts_at(
+    (row, at, from): (
+        &space_goal::Model,
+        DateTime<FixedOffset>,
+        Option<DateTime<FixedOffset>>,
+    ),
+    terms: &[space_goal_terms::Model],
+    term_checks: &[space_goal_term_check::Model],
+    findings: &[space_goal_finding::Model],
+) -> (usize, usize) {
+    let version = terms
+        .iter()
+        .filter(|t| t.made_at <= at)
+        .max_by_key(|t| t.version)
+        .map_or(row.terms_version, |t| t.version);
+    let latest = latest_findings_by_wording(findings, (from, at), None);
+    let mut passed = 0;
+    let mut total = 0;
+    for check in term_checks.iter().filter(|c| c.version == version) {
+        total += 1;
+        if latest.iter().any(|finding| {
+            finding.check_id == check.check_id
+                && finding.wording_version == check.wording_version
+                && finding.state == PASSED
+        }) {
+            passed += 1;
+        }
+    }
+    (passed, total)
 }
 
 fn recent_findings(

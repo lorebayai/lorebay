@@ -79,7 +79,7 @@ export function storyLiveNowInput(
           chapters: [
             { number: 1, label: "3 tasks ended" },
             { number: 2, label: "4 tasks ended" },
-            { number: 3, label: "now · 1 failed" },
+            { number: 3, label: "Now, 1 failed" },
           ],
           counts: { done: 7, failed: 1, working: 2 },
           checks: goal.checks,

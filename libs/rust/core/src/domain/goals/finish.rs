@@ -14,16 +14,20 @@ use super::change::{
     draft, goal_key, lock_owned_goal, next_version, require_revision as require_goal_revision,
     require_state,
 };
+use super::change_proposal::{TaskScope, lock_tasks_and_requests};
 use super::confirmation::{self, Touched};
+use super::gates::GateScope;
 use super::health;
+use super::input::clean_line;
 use super::pursuit::{
     end_pursuits, latest_row, pursuer_name, queue_goal_agent_notices, queue_pursuer_notice,
 };
 use super::read::render;
+use super::reopened_gates;
 use super::words::{
     goal_achieved_reason, goal_dropped_reason, goal_returned_reason, queue_goal_task_notices,
 };
-use super::{GoalDrop, GoalError, GoalWrite};
+use super::{DropEffects, GoalDrop, GoalError, GoalWrite};
 use crate::StoredReason;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
@@ -106,27 +110,23 @@ pub async fn drop_goal(
     let row = &locked.goal;
     require_state(write, row).await?;
     require_goal_revision(row, input.revision)?;
-    super::input::clean_line(
+    if !input.confirm {
+        lock_tasks_and_requests(write, &locked, TaskScope::None, None).await?;
+        let pursuer = pursuer_name(write, caller, row.id).await?;
+        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
+        let (preview, effects) = drop_preview_lines(write, row, pursuer.as_ref(), &open).await?;
+        return Err(GoalError::DropPreview {
+            goal: goal_key(row),
+            preview,
+            effects,
+        });
+    }
+    clean_line(
         &mut input.reason,
         "reason",
         write.state().settings().core.texts.reason,
         message!(messages, "core-validation-failed-goal-reason-line"),
     )?;
-    if !input.confirm {
-        super::change_proposal::lock_tasks_and_requests(
-            write,
-            &locked,
-            super::change_proposal::TaskScope::None,
-            None,
-        )
-        .await?;
-        let pursuer = pursuer_name(write, caller, row.id).await?;
-        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
-        return Err(GoalError::DropPreview {
-            goal: goal_key(row),
-            preview: ending_preview_lines(row, pursuer.as_ref(), &open, PreviewCase::Separate),
-        });
-    }
     let open = lock_open_with_descendants(write, row.id, &[], &locked.goals).await?;
     let ending = Ending::Dropped(input.reason);
     let updated = end_goal(write, caller, row, (ending, open)).await?;
@@ -139,6 +139,70 @@ pub async fn drop_goal(
         None,
     )
     .await
+}
+
+async fn drop_preview_lines(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    pursuer: Option<&(String, space_goal_pursuit::Model)>,
+    open: &[space_task::Model],
+) -> Result<(Vec<Message>, DropEffects), GoalError> {
+    let mut preview = ending_preview_lines(goal, pursuer, open, PreviewCase::Separate);
+    let request_count = count_drop_requests(write, goal.id, open).await?;
+    if request_count > 0 {
+        preview.push(message!(
+            messages,
+            "goal-drop-preview-withdraw-requests",
+            count = MessageValue::Count(i64::try_from(request_count).unwrap_or(i64::MAX)),
+        ));
+    }
+    let canceled_tasks = open.iter().filter(|task| task.state == "planned").count();
+    let told_tasks = open.len().saturating_sub(canceled_tasks);
+    let effects = DropEffects {
+        canceled_tasks,
+        told_tasks,
+        withdrawn_requests: request_count,
+        released_agent: pursuer.map(|(name, _)| name.clone()),
+    };
+    Ok((preview, effects))
+}
+
+async fn count_drop_requests(
+    write: &Write<'_>,
+    goal_id: Uuid,
+    open: &[space_task::Model],
+) -> Result<usize, GoalError> {
+    let now = health::now(write)?;
+    let tx = write.transaction();
+    let repo = PersonRequestRepository::builder().connection(tx).build();
+    let goal_gates = reopened_gates(tx, GateScope::Goals(&[goal_id]), now).await?;
+    let mut ids: BTreeSet<Uuid> = repo
+        .open_on_goal(goal_id, now, &goal_gates)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            matches!(
+                row.kind.as_str(),
+                "blocked_goal" | "ownership" | "goal_change" | "achievement"
+            )
+        })
+        .map(|row| row.id)
+        .collect();
+    let planned_ids: Vec<Uuid> = open
+        .iter()
+        .filter(|task| task.state == "planned")
+        .map(|task| task.id)
+        .collect();
+    if !planned_ids.is_empty() {
+        let task_gates = reopened_gates(tx, GateScope::Tasks(&planned_ids), now).await?;
+        ids.extend(
+            repo.effective_open_for_tasks(&planned_ids, now, &task_gates)
+                .await?
+                .into_iter()
+                .map(|row| row.id),
+        );
+    }
+    Ok(ids.len())
 }
 
 /// What ending a goal does to its pursuit and open tasks, a line each.

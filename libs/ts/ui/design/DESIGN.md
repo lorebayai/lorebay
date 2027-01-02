@@ -1522,8 +1522,11 @@ here.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
-  then names in order, each with its count, no bars. Wait counts over a day
-  follow in words.
+  then names in order, each a closed row with an avatar, the name, its count
+  ("3, 1 holds up work") and a chevron, no bars. A row opens its requests in
+  place on a sunken band; on a phone it opens them as their own step. Request
+  rows keep one line for the question, and the wait stands at the end once over
+  a day. Grouping, order, age and filters sit in Display.
 - **Feed.** One sheet in a centered 640px column, up to 860px from a 1600px
   viewport. Hairlines divide posts. Each post gives a whole sentence and one
   fact, with at most one picture in the sheet. Keep reading lines the same
@@ -1660,8 +1663,8 @@ here.
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
-  and older. Print the words as '`oldest <wait>`', then only the non-empty
-  buckets in that order, such as 'oldest 5 d · today 2 · 1–3 d 3 · 4–7 d 1'.
+  and older. Print the words as 'Oldest: `<wait>`', then only the non-empty
+  buckets in that order, such as 'Oldest: 5 d · today 2 · 1–3 d 3 · 4–7 d 1'.
   Bars draw only non-empty buckets, each with its count; an all-zero chart
   uses the bar series' draft treatment. Compact cards and phones use a thin split
   with label-first counts. The Figure table gives each bucket's full age
@@ -1950,9 +1953,11 @@ here.
   "Edit" at the end. "Edit" opens the 460px question sheet with that one
   field; switches and menus change in the row at once. On phones (56px high),
   the value sits under the label with an arrow and the whole row opens.
-- **SidePanel.** 400px wide, always over the page over a scrim, for things
-  without their own page (such as a person in Members). On phones, it opens as
-  a screen.
+- **SidePanel.** 400px wide, always over the page, for things without their
+  own page (such as a person in Members), over a scrim. The Waiting on people
+  and Asked by you panel floats `md` in from the screen's edges with `xl`
+  corners and `shadow-float`, and leaves the page undimmed. On phones, it opens
+  as a screen.
 - **Menus.** Row actions use a 248px raised menu with 12px corners, an
   `outline-subtle` border, `shadow-float`, and bare separators. View
   options use a 220px menu with group labels and trailing checks. Checkbox
@@ -2394,6 +2399,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-single-line: {height: 62px}
   queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}
@@ -3759,6 +3765,34 @@ components:
   page-column-task: {width: 640px}
   page-column-task-result: {width: 640px}
   page-column-task-wide: {width: 1108px}
+  page-column-task-review: {width: 912px}
+  page-column-task-review-wide: {width: 1080px}
+  task-review-padding-block: {size: 36px}
+  task-review-padding-inline: {size: 44px}
+  task-review-padding-block-wide: {size: 48px}
+  task-review-padding-inline-wide: {size: 56px}
+  task-review-quote: {size: 2.5rem, typography: "600 var(--task-review-quote-size)/1.12 var(--font-fraunces)"}
+  task-review-quote-wide: {size: 2.875rem, typography: "600 var(--task-review-quote-wide-size)/1.12 var(--font-fraunces)"}
+  task-review-quote-long: {size: 1.875rem, typography: "600 var(--task-review-quote-long-size)/1.18 var(--font-fraunces)"}
+  task-review-quote-wide-long: {size: 2.125rem, typography: "600 var(--task-review-quote-wide-long-size)/1.16 var(--font-fraunces)"}
+  task-review-quote-phone: {size: 1.8125rem, typography: "600 var(--task-review-quote-phone-size)/1.14 var(--font-fraunces)"}
+  task-review-quote-phone-long: {size: 1.5625rem, typography: "600 var(--task-review-quote-phone-long-size)/1.18 var(--font-fraunces)"}
+  task-review-check-title: {size: 2.125rem, typography: "600 var(--task-review-check-title-size)/1.16 var(--font-fraunces)"}
+  task-review-check-title-long: {size: 1.625rem, typography: "600 var(--task-review-check-title-long-size)/1.2 var(--font-fraunces)"}
+  task-review-check-title-wide: {size: 2.5rem, typography: "600 var(--task-review-check-title-wide-size)/1.14 var(--font-fraunces)"}
+  task-review-check-title-wide-long: {size: 1.875rem, typography: "600 var(--task-review-check-title-wide-long-size)/1.18 var(--font-fraunces)"}
+  task-review-check-title-phone: {size: 1.75rem, typography: "600 var(--task-review-check-title-phone-size)/1.18 var(--font-fraunces)"}
+  task-review-check-title-phone-long: {size: 1.25rem, typography: "600 var(--task-review-check-title-phone-long-size)/1.22 var(--font-fraunces)"}
+  task-review-evidence-mono: {size: 0.9375rem, typography: "400 var(--task-review-evidence-mono-size)/1.55 var(--font-ibm-plex-mono)"}
+  task-review-field-text: {size: 1rem, typography: "400 var(--task-review-field-text-size)/1.5 var(--font-instrument-sans)"}
+  task-review-count: {size: 1.625rem, typography: "600 var(--task-review-count-size)/1.1 var(--font-fraunces)"}
+  task-review-count-wide: {size: 1.875rem, typography: "600 var(--task-review-count-wide-size)/1.1 var(--font-fraunces)"}
+  task-review-count-phone: {size: 1.5rem, typography: "600 var(--task-review-count-phone-size)/1.1 var(--font-fraunces)"}
+  task-review-row: {height: 56px}
+  task-review-row-wide: {height: 62px}
+  task-review-row-text-wide: {size: 0.9375rem, typography: "400 var(--task-review-row-text-wide-size)/1.45 var(--font-instrument-sans)"}
+  task-review-mark: {size: 14px}
+  task-review-mark-ring: {size: 1.5px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
   link-place: {textColor: "{colors.on-surface}"}

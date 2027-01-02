@@ -53,7 +53,7 @@ import css from "./tabs.module.css";
 
 const LINK_MAX_BYTES = 2048;
 
-function isUsableLink(
+export function isUsableLink(
   raw: string | undefined,
   scope: SceneNavigation | undefined,
 ): raw is string {
@@ -439,7 +439,7 @@ function outcomeVerdictLabel(t: Translate, outcome: TestedOutcome): string {
   );
 }
 
-function safeEvidenceHref(
+export function safeEvidenceHref(
   raw: string,
   scope: SceneNavigation | undefined,
 ): { href: string; external: boolean } | undefined {
@@ -471,7 +471,7 @@ function safeEvidenceHref(
 const URL_IN_TEXT = /(https?:\/\/[^\s<>"'`]+)/gu;
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/u;
 
-function renderLinkedText(
+export function renderLinkedText(
   text: string,
   scope: SceneNavigation | undefined,
 ): ReactNode {

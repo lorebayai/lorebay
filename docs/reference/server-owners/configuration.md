@@ -229,7 +229,7 @@ alone changes nothing:
 | `tasks.advanced.quiet_factor` | `2` | `1` to `20` | Multiplier of an agent's usual gap before a task becomes quiet. |
 | `tasks.advanced.quiet_samples` | `5` | `1` to `100` | Recorded gaps needed before using an agent's own usual gap. |
 | `tasks.advanced.stalled_after` | `24h` | `1h` to `30d` | Delay before a task is marked not started, an agent silent or a goal unpursued. |
-| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long achieved or dropped goals remain listed. |
+| `tasks.advanced.goals_done_shown_for` | `30d` | `1d` to `365d` | How long reached or dropped goals remain listed. |
 | `tasks.advanced.goal_items_shown` | `20` | `1` to `100` | Done tasks and open questions included in one goal read. |
 | `tasks.advanced.goal_spend_margin` | `10` | `0` to `100` | Allowed budget lead ahead of elapsed time in percentage points. |
 | `tasks.advanced.goal_late_share` | `75` | `1` to `100` | Percentage of the deadline span after which a check must pass. |

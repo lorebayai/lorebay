@@ -31,7 +31,11 @@
   outline-offset: -2px;
 }
 
-.indexItem:hover {
+.indexItem[data-read-only] {
+  cursor: auto;
+}
+
+.indexItem:not([data-read-only]):hover {
   --row-surface: var(--color-surface-hover);
   background: var(--color-surface-hover);
 }
@@ -223,10 +227,16 @@
   content: none;
 }
 
-.indexEntry[data-variant="compact"][data-phone]:has(
+.indexEntry[data-variant="compact"][data-phone]:not([data-single-line]):has(
     + .indexEntry[data-variant="compact"]
   )::after {
   inset-inline-start: 0;
+}
+
+.indexEntry[data-variant="compact"][data-phone][data-single-line]:has(
+    + .indexEntry[data-variant="compact"]
+  )::after {
+  inset-inline-start: calc(var(--queue-row-tile-size) + var(--space-sm));
 }
 
 .indexEntry[data-variant="compact"] .indexItem {
@@ -345,6 +355,48 @@
   line-height: 1.35;
 }
 
+.indexEntry[data-variant="compact"][data-single-line] .indexWords {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Large text leaves one line no room, so the words take two and the facts wrap. */
+@container (inline-size < 16rem) {
+  .indexEntry[data-variant="compact"][data-single-line] .indexWords {
+    display: -webkit-box;
+    white-space: normal;
+  }
+
+  .indexEntry[data-variant="compact"][data-single-line] .indexAttribution {
+    display: block;
+    white-space: normal;
+  }
+
+  .indexEntry[data-variant="compact"][data-single-line] .detailText {
+    white-space: normal;
+  }
+
+  .indexEntry[data-variant="compact"][data-single-line] .quietSuffix {
+    white-space: pre-wrap;
+  }
+}
+
+.indexEntry[data-variant="compact"][data-single-line] .indexAge {
+  font: var(--type-body-md);
+}
+
+.indexEntry[data-variant="compact"][data-single-line]:not([data-phone])
+  .indexItem {
+  min-block-size: var(--queue-row-single-line-height);
+}
+
+.indexEntry[data-variant="compact"][data-single-line]:not([data-phone]):has(
+    + .indexEntry[data-variant="compact"]
+  )::after {
+  inset-inline-end: var(--space-sm);
+}
+
 .indexEntry[data-variant="compact"][data-read] .indexWords,
 .indexEntry[data-variant="compact"][data-read] .shortenedWords {
   font-weight: 400;
@@ -378,11 +430,6 @@
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.quietSuffix {
-  flex: none;
   white-space: nowrap;
 }
 
