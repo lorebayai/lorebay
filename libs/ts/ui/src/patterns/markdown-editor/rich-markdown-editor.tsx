@@ -260,9 +260,6 @@ export const RichMarkdownEditor = forwardRef<
       StarterKit.configure({
         heading: { levels: [1, 2, 3], HTMLAttributes: { dir: "auto" } },
         paragraph: { HTMLAttributes: { dir: "auto" } },
-        bulletList: { HTMLAttributes: { dir: "auto" } },
-        orderedList: { HTMLAttributes: { dir: "auto" } },
-        listItem: { HTMLAttributes: { dir: "auto" } },
         blockquote: { HTMLAttributes: { dir: "auto" } },
         code: { HTMLAttributes: { dir: "ltr" } },
         codeBlock: { HTMLAttributes: { dir: "ltr" } },
