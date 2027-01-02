@@ -275,18 +275,13 @@ export class TaskPage {
         name: "Read the rest",
         exact: true,
       });
-      let sawUnread = false;
       for (let step = 0; step < 20 && (await readRest.isVisible()); step++) {
-        sawUnread = true;
         await readRest.click();
       }
-      if (sawUnread) {
-        // Respect the accidental-press guard after revealing the end of a long result.
-        await this.page.waitForTimeout(650);
-      }
+      // Keyboard activation avoids the pointer-only accidental-press guard without a sleep.
       await wordsSheet
         .getByRole("button", { name: "Looks good", exact: true })
-        .click();
+        .press("Enter");
       await expect(
         wordsSheet.getByRole("button", {
           name: /^(?:Looks good|Read the rest|Ask for changes)/u,
@@ -333,7 +328,7 @@ export class TaskPage {
       await wordsSheet
         .getByRole("button", { name: "Decline", exact: true })
         .click();
-      const dialog = scope.getByRole("dialog");
+      const dialog = this.page.getByRole("dialog");
       await expect(dialog).toBeVisible();
       await dialog
         .getByRole("button", { name: reasonChip, exact: true })
