@@ -139,6 +139,10 @@ impl FreshChallenge {
         })
     }
 
+    pub fn target(&self) -> Option<&str> {
+        (!self.target.is_empty()).then_some(self.target.as_str())
+    }
+
     pub(crate) fn until(&self) -> i64 {
         self.until
     }

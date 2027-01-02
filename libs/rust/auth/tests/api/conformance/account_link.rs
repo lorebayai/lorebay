@@ -192,6 +192,7 @@ async fn confirmed(
             "question": format!("An unnamed computer wants to make a setup link for {target}"),
             "action": "Make setup link",
             "confirmed": format!("An unnamed computer can make a setup link for {target} now"),
+            "target": target,
         })
     );
     confirm_step(state, &device, browser, StatusCode::OK).await?;

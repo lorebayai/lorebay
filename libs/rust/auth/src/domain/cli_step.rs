@@ -158,7 +158,7 @@ pub(crate) async fn poll_step(
     Ok(step)
 }
 
-/// The question, action button label, and confirmed title for a step, worded in `locale`.
+/// The question, action button label, confirmed title, and optional target for a step, worded in `locale`.
 pub(super) fn step_question(
     state: &AuthState,
     row: &Model,
@@ -180,6 +180,7 @@ pub(super) fn step_question(
                 .question(step.question.render(&locale)?)
                 .action(step.action.render(&locale)?)
                 .confirmed(step.confirmed.render(&locale)?)
+                .target(challenge.target().map(str::to_owned))
                 .build(),
         )
     });

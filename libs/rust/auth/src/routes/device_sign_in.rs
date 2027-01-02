@@ -200,6 +200,10 @@ struct DeviceStepResponse {
     action: String,
     /// The title shown once confirmed, in the request's language.
     confirmed: String,
+    /// The shortened target label for this step when the step names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -221,6 +225,7 @@ impl From<DeviceDetails> for DeviceResponse {
                         .question(step.question)
                         .action(step.action)
                         .confirmed(step.confirmed)
+                        .target(step.target)
                         .build(),
                 ),
             ),

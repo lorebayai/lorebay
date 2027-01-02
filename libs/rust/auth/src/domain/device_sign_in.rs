@@ -177,6 +177,7 @@ pub(crate) struct DeviceStep {
     pub question: String,
     pub action: String,
     pub confirmed: String,
+    pub target: Option<String>,
 }
 
 #[derive(Clone, Debug)]
