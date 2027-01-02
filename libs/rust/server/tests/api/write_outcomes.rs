@@ -1,6 +1,5 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -13,7 +12,6 @@ use lorebay_messages::message;
 use lorebay_server::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObserver};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
-use tokio::runtime::Builder;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -30,9 +28,6 @@ use crate::listeners::{configure, serve};
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(10);
 const SPACES: &str = "/api/v1/namespaces/team/spaces";
 const TEAM_SPACES: &str = "/v1/namespaces/team/spaces";
-// Debug builds of the in-process server's deepest MCP writes exceed the 2 MiB default libtest
-// stack; match the daemon's 4 MiB worker stack.
-const TEST_STACK_BYTES: usize = 4 * 1024 * 1024;
 
 struct ChannelObserver {
     sender: mpsc::UnboundedSender<AgentWriteOutcome>,
@@ -760,23 +755,8 @@ async fn assert_refusal_success_replay_target(
     Ok(())
 }
 
-#[test]
-fn goal_request_writes_keep_request_target_across_refusal_success_and_replay() {
-    thread::Builder::new()
-        .stack_size(TEST_STACK_BYTES)
-        .spawn(|| {
-            Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(run_goal_request_writes_test());
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-async fn run_goal_request_writes_test() {
+#[tokio::test]
+async fn goal_request_writes_keep_request_target_across_refusal_success_and_replay() {
     let (world, mut receiver) = World::start_recording().await.unwrap();
     let (space_id, code) = world.create_space("GoalReqTarget").await.unwrap();
     let proposer = world.connect_agent("Proposer").await.unwrap();

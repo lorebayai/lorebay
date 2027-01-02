@@ -1,6 +1,8 @@
 use rmcp::model::JsonObject;
 use std::borrow::Cow;
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -1236,6 +1238,12 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     }
 }
 
+/// Builds and boxes a large future in a frame that returns before the first poll.
+/// A debug build would keep several copies of it in an awaiting caller's frame, even under `Box::pin`.
+fn boxed<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(make())
+}
+
 impl McpServer {
     async fn run_observed_tool(
         &self,
@@ -1249,15 +1257,13 @@ impl McpServer {
         ),
     ) -> Result<CallToolResponse, CallToolResult> {
         if !(self.write_outcome_observer.is_some() && caller.is_agent()) {
-            return self
-                .run_with_timeout(tool, caller, request, call_context)
-                .await;
+            return boxed(|| self.run_with_timeout(tool, caller, request, call_context)).await;
         }
         let is_retry = request.request_state.is_some() || request.input_responses.is_some();
         let initial = initial_mcp_trace(caller, tool, &request, is_retry);
         let (outcome, trace) = scope_write_outcome(
             initial,
-            Box::pin(self.run_with_timeout(tool, caller, request, call_context)),
+            boxed(|| self.run_with_timeout(tool, caller, request, call_context)),
         )
         .await;
         match outcome {
