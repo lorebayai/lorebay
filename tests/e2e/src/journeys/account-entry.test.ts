@@ -304,7 +304,7 @@ async function runPasswordResetWalk(
   await verifySignIn.submit(login, person.password);
   await verifySignIn.expectWrongCredentials();
   await verifySignIn.signIn(login, newPassword);
-  await expectSignInRequired(retainedPage, web);
+  await expectSignInRequired(await retainedCtx.newPage(), web);
 
   const signedOutRecovery = new ForgotPasswordPage(
     await (
