@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
-use chrono::{DateTime, FixedOffset};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -15,9 +14,7 @@ use super::{
 };
 use crate::DecisionItem;
 use crate::domain::goals::history::Names;
-use crate::entity::{
-    space_goal_check, space_goal_period, space_goal_round, space_goal_term_check, space_task,
-};
+use crate::entity::{space_goal_check, space_goal_round, space_goal_term_check, space_task};
 use crate::repository::{GoalRoundDecisionRepository, GoalRoundFoundRepository};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -73,7 +70,7 @@ impl Checks {
             |end| {
                 self.board.at(
                     &records.findings,
-                    (standing_start(chapter, records), end),
+                    (records.standing_start(chapter), end),
                     version,
                     shown,
                 )
@@ -88,11 +85,7 @@ impl Checks {
         records: &Records,
         counts: &GoalOutlineTasks,
     ) -> Result<GoalOutlineChapter, GoalError> {
-        let terms = records
-            .terms
-            .iter()
-            .filter(|t| chapter.end.is_none_or(|at| t.made_at <= at))
-            .max_by_key(|t| t.version);
+        let terms = records.standing_terms(chapter);
         let version = terms.map_or(read.goal.terms_version, |t| t.version);
         let snapshot = self.board_at(
             chapter,
@@ -129,15 +122,7 @@ pub(super) async fn load_with_cache(
     let live_counts = map_work_counts(live_state_counts(&cache.tasks));
     let standing_periods: HashMap<i64, Uuid> = chapters
         .iter()
-        .filter_map(|chapter| {
-            let end = chapter.end?;
-            standing_start(chapter, records)?;
-            let period = chapter
-                .periods
-                .iter()
-                .find(|p| standing_period_end(p) == end)?;
-            Some((chapter.number, period.id))
-        })
+        .filter_map(|chapter| Some((chapter.number, records.standing_period(chapter)?.id)))
         .collect();
     let period_ids: Vec<_> = standing_periods.values().copied().collect();
     let standing_counts =
@@ -178,13 +163,6 @@ fn live_state_counts(tasks: &[space_task::Model]) -> Vec<(String, i64)> {
         .collect()
 }
 
-fn standing_period_end(period: &space_goal_period::Model) -> DateTime<FixedOffset> {
-    period
-        .ended_at
-        .filter(|_| period.outcome.as_deref() == Some("ended"))
-        .map_or(period.due_at, |end| period.due_at.min(end))
-}
-
 fn chapter_counts(
     chapter: &Chapter,
     live: &GoalOutlineTasks,
@@ -207,22 +185,6 @@ fn chapter_counts(
             open: p.tasks_open.unwrap_or_default(),
         })
         .unwrap_or_default()
-}
-
-fn standing_start(chapter: &Chapter, records: &Records) -> Option<DateTime<FixedOffset>> {
-    let period = chapter.periods.first()?;
-    records
-        .terms
-        .iter()
-        .any(|terms| {
-            terms.period.is_some()
-                && if terms.version == 1 {
-                    period.starts_at >= terms.made_at
-                } else {
-                    period.starts_at > terms.made_at
-                }
-        })
-        .then_some(period.starts_at)
 }
 
 fn chapter_objects(

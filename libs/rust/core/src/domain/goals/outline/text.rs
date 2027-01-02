@@ -11,8 +11,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::super::{
-    Goal, GoalError, GoalPlan, GoalRead, PursuitTarget, bearings, cache::GoalCache, confirmation,
-    health_reads, words,
+    Goal, GoalAmount, GoalError, GoalPlan, GoalRead, PursuitTarget, bearings, cache::GoalCache,
+    confirmation, health_reads, words,
 };
 use super::{
     GoalOutlineChapter, GoalOutlineHeader, Objects, Read, Records, from_task, records, work,
@@ -43,6 +43,18 @@ pub struct GoalOutlineTextChapter {
     pub name: String,
     pub state: String,
     pub dates: String,
+    /// Settled result of a closed standing period (`held`, `failed`, `update_missing`, or `skipped`), omitted when live, finite, or unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub period_result: Option<String>,
+    /// Reported per-period spending totals grouped by unit for a standing chapter, omitted on finite chapters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub spend_amounts: Option<Vec<GoalAmount>>,
+    /// Whether reported split spend in the standing period's budget unit exceeds its budget, omitted when unavailable or finite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub over_budget: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -334,11 +346,21 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
         .chapters
         .values()
         .filter(|ch| query.chapter.is_none_or(|n| ch.heading.number == n))
-        .map(|ch| GoalOutlineTextChapter {
-            number: ch.heading.number,
-            name: super::render::chapter_name(loaded, ch, 200),
-            state: ch.heading.state.clone(),
-            dates: ch.heading.dates.clone(),
+        .map(|ch| {
+            let standing = loaded
+                .periods
+                .iter()
+                .find(|p| p.number == ch.heading.number)
+                .is_some_and(|p| loaded.records.standing_start(p).is_some());
+            GoalOutlineTextChapter {
+                number: ch.heading.number,
+                name: super::render::chapter_name(loaded, ch, 200),
+                state: ch.heading.state.clone(),
+                dates: ch.heading.dates.clone(),
+                period_result: standing.then(|| ch.heading.period_result.clone()).flatten(),
+                spend_amounts: standing.then(|| ch.heading.spend.clone()),
+                over_budget: standing.then_some(ch.heading.over_budget).flatten(),
+            }
         })
         .collect::<Vec<_>>();
     if query.newest {
