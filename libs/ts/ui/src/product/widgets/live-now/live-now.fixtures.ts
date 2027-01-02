@@ -77,9 +77,9 @@ export function storyLiveNowInput(
         viewers: [namedPerson("Miles Carter")],
         tally: {
           chapters: [
-            { number: 1, label: "Reviewed the plan sheet", tasksEnded: 3 },
-            { number: 2, label: "Updated the launch copy", tasksEnded: 4 },
-            { number: 3, label: "Checking the launch checklist" },
+            { number: 1, label: "3 tasks ended" },
+            { number: 2, label: "4 tasks ended" },
+            { number: 3, label: "now · 1 failed" },
           ],
           counts: { done: 7, failed: 1, working: 2 },
           checks: goal.checks,

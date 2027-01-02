@@ -29,18 +29,6 @@ export type LiveReading = {
   href: string;
 };
 
-export function liveHomeRows(
-  rows: readonly LiveReading[],
-  { scope, filters }: Pick<WidgetContentProps, "scope" | "filters">,
-) {
-  return rows.filter(
-    (run) =>
-      inScope(scope, run.spaceId) &&
-      (!filters?.agent || run.agent === filters.agent) &&
-      (!filters?.goal || run.title === filters.goal),
-  );
-}
-
 export function HomeLiveNow({
   size,
   phone,
@@ -67,14 +55,21 @@ export function HomeLiveNow({
       request,
     ]),
   );
-  const items = liveHomeRows(data.live, { scope, filters }).sort(
-    (a, b) =>
-      Number(Boolean(b.requestId && waitingIds.has(b.requestId))) -
-        Number(Boolean(a.requestId && waitingIds.has(a.requestId))) ||
-      (order === "oldest"
-        ? (a.startedAt ?? a.reportedAt) - (b.startedAt ?? b.reportedAt)
-        : b.reportedAt - a.reportedAt),
-  );
+  const items = data.live
+    .filter(
+      (run) =>
+        inScope(scope, run.spaceId) &&
+        (!filters?.agent || run.agent === filters.agent) &&
+        (!filters?.goal || run.title === filters.goal),
+    )
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.requestId && waitingIds.has(b.requestId))) -
+          Number(Boolean(a.requestId && waitingIds.has(a.requestId))) ||
+        (order === "oldest"
+          ? (a.startedAt ?? a.reportedAt) - (b.startedAt ?? b.reportedAt)
+          : b.reportedAt - a.reportedAt),
+    );
   if (!items.length)
     return (
       <Empty

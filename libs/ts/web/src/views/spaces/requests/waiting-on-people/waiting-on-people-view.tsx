@@ -1,30 +1,21 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Ellipsis } from "lucide-react";
-import {
-  Accordion,
-  AccordionHeader,
-  AccordionItem,
-  AccordionPanel,
-  AccordionTrigger,
-} from "@lorebay/ui/accordion";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
-import { AgentMark } from "@lorebay/ui/agent-mark";
-import { DisplayMenu } from "@lorebay/ui/display-menu";
-import { personInitials } from "@lorebay/ui/person-initials";
 import { useFormats } from "@lorebay/ui/format";
 import { ageHistogramLabels, countWaitAges } from "@lorebay/ui/age-histogram";
 import { isolateValues } from "@lorebay/ui/ltr-value";
-import { type FilterSelections } from "@lorebay/ui/filter-bar";
+import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
 import { KindMark, type KindActor } from "@lorebay/ui/kind-mark";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { PhonePane } from "@lorebay/ui/request-pane";
-import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
+import { StackedBar } from "@lorebay/ui/stacked-bar";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
 import { useContext, useState, type ReactNode } from "react";
-import { z } from "zod";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -66,28 +57,6 @@ export function countPeopleRequestVerbs(requests: readonly Request[]) {
 }
 
 const grouping = ["Kind", "Person", "Goal"] as const;
-const displayChoices = z.object({
-  group: z.enum(grouping),
-  newestFirst: z.boolean(),
-  showAge: z.boolean(),
-  filters: z.record(z.string(), z.array(z.string())),
-});
-type DisplayChoices = Omit<z.infer<typeof displayChoices>, "filters"> & {
-  filters: FilterSelections;
-};
-
-function readDisplay(key: string | undefined): DisplayChoices {
-  if (key)
-    try {
-      const result = displayChoices.safeParse(
-        JSON.parse(window.localStorage.getItem(key) ?? "null"),
-      );
-      if (result.success) return result.data;
-    } catch {
-      // Storage can be unavailable when the browser blocks it.
-    }
-  return { group: "Person", newestFirst: false, showAge: false, filters: {} };
-}
 
 const named = (value: string) => ({ value, label: value });
 
@@ -188,32 +157,16 @@ export function PeoplePanel({
     ({ request: { target } }) =>
       (!isSpace || target.spaceId === spaceId) && readable(target.spaceId),
   );
-  const displayKey =
-    readerId && spaceId
-      ? `lorebay.display.waiting-on-people.${spaceId}.${readerId}`
-      : undefined;
-  const [choices, setChoices] = useState(() => readDisplay(displayKey));
-  const { newestFirst, showAge } = choices;
-  const scroll = useBlockScrollFade(phone);
-  function updateDisplay(patch: Partial<DisplayChoices>) {
-    const next = { ...choices, ...patch };
-    setChoices(next);
-    if (displayKey)
-      try {
-        window.localStorage.setItem(displayKey, JSON.stringify(next));
-      } catch {
-        // Keep the current panel usable if storage refuses the write.
-      }
-  }
+  const [localGroup, setLocalGroup] = useState<string>("Kind");
+  const [localFilters, setLocalFilters] = useState<FilterSelections>({});
   const hasGoals = !isSpace || source.some(({ goal }) => goal !== undefined);
   const groupings = grouping.filter((group) => hasGoals || group !== "Goal");
   const format = useFormats();
   const groupBy =
-    groupings.find((group) => group === (view?.group ?? choices.group)) ??
-    "Person";
-  const filters = view?.filters ?? choices.filters;
-  const setFilters =
-    view?.onFilters ?? ((filters) => updateDisplay({ filters }));
+    groupings.find((group) => group === (view?.group ?? localGroup)) ?? "Kind";
+  const filters = view?.filters ?? localFilters;
+  const setGroupBy = view?.onGroup ?? setLocalGroup;
+  const setFilters = view?.onFilters ?? setLocalFilters;
   const byId =
     readerId !== undefined || source.some(({ request }) => request.askerId);
   const fields = [
@@ -293,8 +246,9 @@ export function PeoplePanel({
       }),
     );
   const rows = matching(filters).sort(
-    (a, b) => (newestFirst ? 1 : -1) * (a.request.minutes - b.request.minutes),
+    (a, b) => b.request.minutes - a.request.minutes,
   );
+  const oldest = rows[0]?.request.age;
   const isReader = ({ person, personId }: PeopleRequest) =>
     readerId === undefined && personId === undefined
       ? person === "You"
@@ -315,11 +269,7 @@ export function PeoplePanel({
           : t("web.requestPages.waitingOnPeople.heading", { kind: kindKey });
     const key =
       groupBy === "Person"
-        ? row.personId
-          ? `person:${row.personId}`
-          : isSpace && !row.request.assignedTo
-            ? "unassigned"
-            : `request:${row.request.id}`
+        ? (row.personId ?? row.person)
         : groupBy === "Goal"
           ? (row.goal ?? "No goal")
           : kindKey;
@@ -337,7 +287,7 @@ export function PeoplePanel({
   if (yours.length)
     sections.unshift({
       key: "yours",
-      name: t("web.requestPages.waitingOnPeople.you"),
+      name: t("web.requestPages.waitingOnPeople.yours"),
       items: yours,
     });
   const counts = countPeopleRequestVerbs(rows.map(({ request }) => request));
@@ -359,96 +309,64 @@ export function PeoplePanel({
       spaceId: isSpace ? spaceId : undefined,
     }),
   );
-  const display = source.length > 0 && (
-    <DisplayMenu
-      iconOnly
-      presentation={phone ? "sheet" : "popover"}
-      triggerIcon={phone ? Ellipsis : undefined}
-      groups={{
-        value: groupBy,
-        options: groupings.map((id) => ({
-          id,
-          label: t("web.requestPages.waitingOnPeople.groupBy", { group: id }),
-        })),
-        onChange: (value) => {
-          const group = grouping.find((group) => group === value);
-          if (group) {
-            if (view) view.onGroup(group);
-            else updateDisplay({ group });
-          }
-        },
-      }}
-      sorts={{
-        value: newestFirst ? "newest" : "oldest",
-        options: [
-          {
-            id: "oldest",
-            label: t("web.requestPages.waitingOnPeople.oldestFirst"),
-          },
-          {
-            id: "newest",
-            label: t("web.requestPages.waitingOnPeople.newestFirst"),
-          },
-        ],
-        onChange: (value) => {
-          updateDisplay({ newestFirst: value === "newest" });
-        },
-      }}
-      facts={[
-        {
-          id: "age",
-          label: t("web.requestPages.waitingOnPeople.age"),
-          shown: showAge,
-        },
-      ]}
-      onFactChange={(_, shown) => {
-        updateDisplay({ showAge: shown });
-      }}
-      filters={filterFields.map(({ id, label, options }) => ({
-        id,
-        label,
-        multiple: true,
-        options: options.map(({ value, ...option }) => ({
-          id: value,
-          ...option,
-        })),
-        values: filters[id] ?? [],
-        onValuesChange: (values) => {
-          setFilters({ ...filters, [id]: values });
-        },
-      }))}
-    />
-  );
-  const Groups = groupBy === "Person" ? Accordion : "div";
   const content: ReactNode = (
-    <div
-      className={phone ? `${css.people} ${scrollFadeClass}` : css.people}
-      ref={scroll}
-      data-phone={phone || undefined}
-      role={phone ? "region" : undefined}
-      aria-label={phone ? title : undefined}
-      tabIndex={phone ? 0 : undefined}
-    >
+    <div className={css.people} data-phone={phone || undefined}>
+      <h2 className={css.peopleTitle} data-pane-heading tabIndex={-1}>
+        {title}
+      </h2>
       {failure}
-      {source.length > 0 && (!isSpace || groupBy !== "Person") && (
-        <div className={css.peopleSummary} role="status">
-          <span className={css.summary}>
-            {t("web.requestPages.waitingOnPeople.waitingCount", {
-              countNumber: rows.length,
-              count: format.number(rows.length, { useGrouping: false }),
-            })}
-            {isSpace && blocking > 0 && (
-              <>
-                {" · "}
-                {t("web.requestPages.waitingOnPeople.blockingCount", {
-                  countNumber: blocking,
-                  count: format.number(blocking, { useGrouping: false }),
-                })}
-              </>
-            )}
-          </span>
-          <VerbCounts phone={phone} counts={counts} />
-        </div>
+      {source.length > 0 && (
+        <>
+          <div className={css.peopleSummary} role="status">
+            <span className={css.summary}>
+              {format.list(
+                [
+                  t("web.requestPages.waitingOnPeople.waitingCount", {
+                    countNumber: rows.length,
+                    count: format.number(rows.length, { useGrouping: false }),
+                  }),
+                  isSpace &&
+                    t("web.requestPages.waitingOnPeople.blockingCount", {
+                      countNumber: blocking,
+                      count: format.number(blocking, { useGrouping: false }),
+                    }),
+                  oldest && ageHistogramLabels(t).oldest(oldest),
+                ].filter((part): part is string => Boolean(part)),
+                "dot",
+              )}
+            </span>
+            <VerbCounts phone={phone} counts={counts} />
+          </div>
+          <div className={css.peopleFilters}>
+            <div className={css.groupControl}>
+              <span>{t("web.requestPages.waitingOnPeople.group")}</span>
+              <SegmentedControl
+                className={css.groupSelect}
+                aria-label={t("web.requestPages.waitingOnPeople.group")}
+                value={groupBy}
+                onValueChange={(value) => {
+                  if (typeof value === "string") setGroupBy(value);
+                }}
+              >
+                {groupings.map((value) => (
+                  <SegmentedControlItem key={value} value={value}>
+                    {t("web.requestPages.waitingOnPeople.groupBy", {
+                      group: value,
+                    })}
+                  </SegmentedControlItem>
+                ))}
+              </SegmentedControl>
+            </div>
+            <FilterBar
+              variant={phone ? "staged" : "inline"}
+              className={css.peopleFilterChips}
+              fields={filterFields}
+              value={filters}
+              onValueChange={setFilters}
+              getResultCount={(value) => matching(value).length}
+            />
+          </div>
+        </>
       )}
       {!failure &&
         rows.length === 0 &&
@@ -473,126 +391,76 @@ export function PeoplePanel({
             }
           />
         ))}
-      <Groups key={groupBy}>
-        {sections.map(({ key, name, items }) => {
-          const blocked = items.filter(
-            ({ request }) => request.blocking,
-          ).length;
-          const oldest = Math.max(
-            ...items.map(({ request }) => request.minutes),
-          );
-          const spread =
-            showAge &&
-            format.list(
-              [
-                ageHistogramLabels(t).oldest(format.age(oldest, "words")),
-                ...Object.entries(
-                  countWaitAges(items.map(({ request }) => request.minutes)),
-                ).flatMap(([bucket, count]) =>
-                  count
-                    ? [
-                        t("web.requestPages.waitingOnPeople.ageBucket", {
-                          bucket,
-                          count,
-                        }),
-                      ]
-                    : [],
-                ),
-              ],
-              "comma",
-            );
-          const entries = items.map((row) => {
-            const { request, canDecide, href } = row;
-            const acts =
-              isSpace &&
-              Boolean(canDecide) &&
-              (mayAct ?? navigation.permissions?.has("write_content"));
-            return {
-              row,
-              acts,
-              destination:
-                !isSpace || acts
-                  ? peopleRequestHref(base, navigation, request, href)
-                  : undefined,
-              words: t("web.requestPages.waitingOnPeople.quotedWords", {
-                question: request.question,
+      {sections.map(({ key, name, items }) => {
+        const ages = countWaitAges(items.map(({ request }) => request.minutes));
+        const parts = Object.entries(ageHistogramLabels(t).buckets).flatMap(
+          ([id, { tick, label }]) => {
+            const count = ages[id as keyof typeof ages];
+            return count
+              ? [{ id, tick: tick.toLowerCase(), label, count }]
+              : [];
+          },
+        );
+        const spread = format.list(
+          [
+            ageHistogramLabels(t).oldest(items[0]?.request.age ?? ""),
+            ...parts.map(({ tick, count }) =>
+              t("web.requestPages.waitingOnPeople.bucketCount", {
+                tick,
+                countNumber: count,
+                count: format.number(count, { useGrouping: false }),
               }),
-            };
-          });
-          const waitingWords = entries.flatMap(({ destination, words }) =>
-            destination ? [words] : [],
-          );
-          const lead = items[0];
-          const person =
-            lead && (actors[lead.personId ?? lead.person]?.name ?? lead.person);
-          const label = t("web.requestPages.waitingOnPeople.personCount", {
-            count: items.length,
-            blocked,
-          });
-          const requestRows = (
+            ),
+          ],
+          "dot",
+        );
+        const entries = items.map((row) => {
+          const { request, canDecide, href } = row;
+          const acts =
+            isSpace &&
+            Boolean(canDecide) &&
+            (mayAct ?? navigation.permissions?.has("write_content"));
+          return {
+            row,
+            acts,
+            destination:
+              !isSpace || acts
+                ? peopleRequestHref(base, navigation, request, href)
+                : undefined,
+            words: t("web.requestPages.waitingOnPeople.quotedWords", {
+              question: request.question,
+            }),
+          };
+        });
+        const waitingWords = entries.flatMap(({ destination, words }) =>
+          destination ? [words] : [],
+        );
+        return (
+          <section key={key}>
+            <div className={css.peopleGroupHead}>
+              <h3>
+                <bdi>{name}</bdi>{" "}
+                <span>
+                  {format.number(items.length, { useGrouping: false })}
+                </span>
+              </h3>
+              <div className={css.peopleAges}>
+                {phone && (
+                  <StackedBar
+                    name={t("web.requestPages.waitingOnPeople.stackedBarName", {
+                      name: `\u2068${name}\u2069`,
+                    })}
+                    parts={parts}
+                    legend={false}
+                    cells={false}
+                  />
+                )}
+                <span className={css.summary}>{spread}</span>
+              </div>
+            </div>
             <div className={css.peopleRows}>
-              {spread && <p className={css.summary}>{spread}</p>}
               {entries.map(({ row, acts, destination, words }) => {
                 const { request, person, personId } = row;
-                const key = `${request.target.spaceId}:${request.id}`;
-                function open(event: React.MouseEvent<HTMLElement>) {
-                  if (!destination || !isPlainLinkClick(event)) return;
-                  followRouteLink(event, destination, navigation.onNavigate);
-                  close();
-                }
-                if (isSpace && groupBy === "Person") {
-                  const asker = request.askerLabel ?? request.asker;
-                  const Row = destination ? "a" : "div";
-                  return (
-                    <Row
-                      key={key}
-                      href={destination}
-                      onClick={destination ? open : undefined}
-                      className={css.requestRow}
-                    >
-                      {request.person ? (
-                        <Avatar size="md" aria-hidden="true">
-                          <AvatarFallback>
-                            {personInitials(asker, 2)}
-                          </AvatarFallback>
-                        </Avatar>
-                      ) : (
-                        <AgentMark
-                          name={asker}
-                          bareName={request.asker}
-                          harness={request.askerHarness}
-                          badge="corner"
-                          size="md"
-                          hideName
-                          nested
-                        />
-                      )}
-                      <div className={css.readOnlyCopy}>
-                        <strong dir="auto">
-                          {isolateValues(request.fullTitle || request.question)}
-                        </strong>
-                        <span>
-                          {request.blocking ? (
-                            t.rich(
-                              "web.requestPages.waitingOnPeople.askerBlocking",
-                              {
-                                name: asker,
-                                bdi: (chunks) => <bdi>{chunks}</bdi>,
-                              },
-                            )
-                          ) : (
-                            <bdi>{asker}</bdi>
-                          )}
-                        </span>
-                      </div>
-                      {request.minutes >= 24 * 60 && (
-                        <bdi className={css.summary}>
-                          {format.age(request.minutes, "words")}
-                        </bdi>
-                      )}
-                    </Row>
-                  );
-                }
                 const reader = isReader(row);
                 const actor = actors[personId ?? person] ?? { name: person };
                 const detail = t.rich(
@@ -604,6 +472,7 @@ export function PeoplePanel({
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   },
                 );
+                const key = `${request.target.spaceId}:${request.id}`;
                 if (!destination)
                   return (
                     <div className={css.readOnlyRow} key={key}>
@@ -617,7 +486,7 @@ export function PeoplePanel({
                           {t("web.requests.name.spaceOnlyUnnamed", {
                             kind: request.kind,
                           })}
-                          <bdi>{format.age(request.minutes, "words")}</bdi>
+                          <bdi>{request.age}</bdi>
                         </span>
                         <strong dir="auto">{isolateValues(words)}</strong>
                         <span>{detail}</span>
@@ -632,7 +501,7 @@ export function PeoplePanel({
                     phone={phone}
                     actor={actor}
                     href={destination}
-                    when={format.age(request.minutes, "words")}
+                    when={request.age}
                     words={words}
                     waitingWords={waitingWords}
                     detail={detail}
@@ -643,62 +512,40 @@ export function PeoplePanel({
                     }
                     pressed={false}
                     choose={() => {}}
-                    onClick={open}
+                    onClick={(event) => {
+                      if (!isPlainLinkClick(event)) return;
+                      followRouteLink(
+                        event,
+                        destination,
+                        navigation.onNavigate,
+                      );
+                      close();
+                    }}
                   />
                 );
               })}
             </div>
-          );
-          return groupBy === "Person" ? (
-            <AccordionItem key={key} value={key}>
-              <AccordionHeader>
-                <AccordionTrigger className={css.personTrigger}>
-                  <span className={css.personLine}>
-                    <Avatar size="md" aria-hidden="true">
-                      <AvatarFallback>
-                        {personInitials(person ?? name, 2)}
-                      </AvatarFallback>
-                    </Avatar>
-                    <bdi>{name}</bdi>
-                    <span className={css.summary}>{label}</span>
-                  </span>
-                </AccordionTrigger>
-              </AccordionHeader>
-              <AccordionPanel className={css.personPanel}>
-                {requestRows}
-              </AccordionPanel>
-            </AccordionItem>
-          ) : (
-            <section key={key}>
-              <h3 className={css.groupHeading}>
-                <bdi>{name}</bdi> {label}
-              </h3>
-              {requestRows}
-            </section>
-          );
-        })}
-      </Groups>
+          </section>
+        );
+      })}
     </div>
   );
   return phone && canGoBack ? (
     <PhonePane
       title={title}
-      showTitle
       back={
         isSpace
           ? t("web.requestPages.waitingOnPeople.backOverview")
           : t("web.requestPages.waitingOnPeople.backHome")
       }
       close={close}
-      moreActions={display}
     >
       {content}
     </PhonePane>
   ) : (
     <SidePanel
       open
-      variant="record"
-      recordHeader={{ title, actions: display }}
+      variant="overlay"
       className={css.peoplePanel}
       label={title}
       onOpenChange={(open) => {

@@ -462,8 +462,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       spaceId,
       params,
     }) ?? goals?.create;
-  const emptyGoalsHref = visibleRoute("goals", params, spaceId);
-  const emptyHref = emptyGoalsHref ?? visibleRoute("tasks", params, spaceId);
   const connectHref = visibleRoute("my_agents");
   const setupInvite = props.setupInvite;
   const inviteHref =
@@ -1042,28 +1040,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         !waiting &&
         !line &&
         !hasFailed &&
-        !props.unansweredNotice &&
         displayedItems.length === 0 && (
           <EmptyState
             className={css.emptyState}
             reason="seal"
             title={t("web.spaceOverview.overview.emptySpaceViewer")}
-            description={t("web.spaceOverview.overview.emptySpaceViewerLine")}
-            action={
-              emptyHref && (
-                <Button
-                  variant="secondary"
-                  render={<a href={emptyHref} />}
-                  onClick={(event) => {
-                    followRouteLink(event, emptyHref, navigation.onNavigate);
-                  }}
-                >
-                  {emptyGoalsHref
-                    ? t("web.spaceOverview.overview.openGoals")
-                    : t("web.spaceOverview.overview.openTasks")}
-                </Button>
-              )
-            }
+            description={null}
           />
         )}
       {!homePicker && props.receipt && <p role="status">{props.receipt}</p>}

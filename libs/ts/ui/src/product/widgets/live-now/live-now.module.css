@@ -99,6 +99,7 @@
 }
 
 .byline,
+.chapters,
 .chapters > li,
 .faces,
 .checks,
@@ -129,8 +130,7 @@
 }
 
 .chapters {
-  display: grid;
-  gap: var(--space-3xs);
+  gap: var(--space-3xs) 14px;
 }
 
 .chapters > li {

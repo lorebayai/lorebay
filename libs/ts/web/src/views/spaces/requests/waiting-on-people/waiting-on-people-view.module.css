@@ -5,91 +5,72 @@
   min-block-size: 0;
 }
 .peoplePanel {
-  --side-panel-width: var(--people-panel-width);
-}
-
-.peoplePanel[data-variant="overlay"][data-record]:not([data-phone]) {
-  block-size: calc(100dvh - var(--space-md) * 2);
-  margin-block: var(--space-md);
-  margin-inline-end: var(--space-md);
-  border-radius: var(--radius-xl);
-}
-
-.peoplePanel h2 {
-  font: var(--type-body-lg);
-  font-weight: 600;
+  --side-panel-width: 35rem;
 }
 
 .people[data-phone] {
   padding: var(--space-md);
   overflow: auto;
-  overscroll-behavior: contain;
-}
-
-.people[data-phone] .personTrigger[data-closed] > svg {
-  transform: rotate(-90deg);
-}
-
-:global([dir="rtl"]) .people[data-phone] .personTrigger[data-closed] > svg {
-  transform: rotate(90deg);
 }
 
 .peopleSummary,
-.personLine {
+.peopleFilters,
+.groupControl,
+.peopleGroupHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-2xs) var(--space-sm);
 }
 
-.personTrigger {
-  font: var(--type-body-md);
-  font-weight: 600;
+.groupControl {
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
-.personTrigger > span {
-  flex: 1;
-}
-
-.personLine > bdi {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.groupControl > span {
+  flex: none;
   white-space: nowrap;
 }
 
-.personPanel {
-  max-inline-size: none;
-  padding: 0;
-  background: var(--color-surface-sunken);
+.groupControl .groupSelect {
+  inline-size: fit-content;
 }
 
-.groupHeading {
-  margin-block: var(--space-sm) 0;
+.people[data-phone] .peopleFilterChips {
+  min-block-size: var(--space-target-touch);
+}
+
+.people[data-phone] .peopleSummary {
+  display: grid;
+}
+
+.peopleGroupHead h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-on-surface);
   font: var(--type-headline-sm);
 }
 
-.peopleRows {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.peopleGroupHead h3 span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 
-.requestRow {
+.peopleAges {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm);
-  color: inherit;
-  text-decoration: none;
-  overflow-wrap: anywhere;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
 }
 
-.requestRow + .requestRow {
+.peopleRows {
+  margin-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-
-a.requestRow:hover,
-a.requestRow:focus-visible {
-  background: var(--color-surface-hover);
 }
 .peopleTitle {
   margin: 0;

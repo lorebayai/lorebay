@@ -400,7 +400,7 @@ function OverviewStory({
     state === "live-tasks-panel" ? "live-tasks" : "",
   );
   const [streamGroup, setStreamGroup] = useState<"Kind" | "Person" | "Goal">(
-    "Person",
+    "Kind",
   );
   const [streamFilters, setStreamFilters] = useState<
     Readonly<Record<string, readonly string[]>>

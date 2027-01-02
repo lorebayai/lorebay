@@ -1517,9 +1517,8 @@ here.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
-  then names in order, each with its count, no bars. An opened person on
-  Waiting on people shows each request's title and asker. Blocking requests
-  say they hold up work. From one day on, the age stands at the end in words.
+  then names in order, each with its count, no bars. Wait counts over a day
+  follow in words.
 - **Feed.** One sheet in a centered 640px column, up to 860px from a 1600px
   viewport. Hairlines divide posts. Each post gives a whole sentence and one
   fact, with at most one picture in the sheet. Keep reading lines the same
@@ -2373,7 +2372,6 @@ components:
   knowledge-pane-side: {width: 304px}
   home-page: {width: 1080px}
   overview-page: {width: 1080px}
-  people-panel: {width: 400px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
   card-summary-row: {height: 56px}

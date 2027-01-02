@@ -134,7 +134,6 @@ import {
 } from "./model";
 import {
   SecondaryContent,
-  emptySecondary,
   secondaryHidden,
   type HomeSecondaryData,
 } from "./secondary";
@@ -1384,82 +1383,75 @@ function HomePageContent({
     queue.total !== undefined
       ? Math.max(queue.total, open.length)
       : open.length;
-  function goalRows(
-    kind: WidgetKind,
-    scopes: readonly string[],
-    preferences: Preferences,
-  ) {
-    return rowsFor(kind, scopes).filter((goal) =>
-      matchesGoal(goal, preferences),
-    );
-  }
-  function agentRows(scopes: readonly string[], preferences: Preferences) {
-    return roster.filter(
-      (agent) =>
-        agentInSpace(
-          agent,
-          (space) => !scopes.length || scopes.includes(space),
-          !scopes.length,
-        ) && matchesAgent(agent, preferences),
-    );
-  }
-  function cardIsEmpty(item: LayoutItem, kind: WidgetKind) {
-    if (reading(kind, null).state !== "ready" || leftItems?.has(item.id))
-      return false;
-    const subject =
-      kind === "storage" ? storageSubject(item) : item.subjectSpaceId;
-    const scope = subject
-      ? [subject]
-      : (item.scope ?? (item.space ? [item.space] : []));
-    const preferences = prefs[item.id] ?? defaultPreferences;
-    const { filters } = preferences;
-    const followAlong = layout.id === "follow";
-    switch (kind) {
-      case "waiting":
-        return !hadWaiting;
-      case "goals":
-        return !goalRows(kind, scope, preferences).length;
-      case "agents":
-        return !agentRows(scope, preferences).length;
-      case "changes": {
-        const current = currentGoalSpace(subject, scope);
-        return current
-          ? !goalRows(kind, [current], preferences).length
-          : !changeRows(subject, scope, preferences).length;
-      }
-      case "week":
-        return !hasThisWeekDeadlines({
-          size: item.size,
-          phone,
-          scope: visibleSpaceIds.filter(
-            (id) => !scope.length || scope.includes(id),
-          ),
-          waiting: widgetRequests,
-          goals,
-          data: widgets,
-          filters,
-          followAlong,
-        });
-      default:
-        return emptySecondary({
-          kind,
-          data: widgets,
-          scope,
-          visibleSpaces: visibleSpaceIds,
-          filters,
-          waiting: open,
-          readOnly: viewer,
-          followAlong,
-          resultReview,
-        });
-    }
-  }
   const renderItems = activeEdit
     ? items
     : items.filter(
         (item) =>
-          !widgetKind(item.kind) ||
-          (widgetAllowed(item.kind, item) && !cardIsEmpty(item, item.kind)),
+          (!widgetKind(item.kind) || widgetAllowed(item.kind, item)) &&
+          !(
+            item.kind === "done" &&
+            !leftItems?.has(item.id) &&
+            !loading &&
+            widgetStates?.done?.state !== "failed" &&
+            widgetStates?.done?.state !== "loading" &&
+            secondaryHidden(
+              widgets,
+              item.scope ?? (item.space ? [item.space] : undefined),
+              layout.id === "follow",
+              resultReview,
+            )
+          ) &&
+          !(
+            item.kind === "waiting" &&
+            !hadWaiting &&
+            waitingState === "ready"
+          ) &&
+          !(
+            !leftItems?.has(item.id) &&
+            !loading &&
+            widgetKind(item.kind) &&
+            reading(item.kind, null).state === "ready" &&
+            (() => {
+              const itemScopes = item.subjectSpaceId
+                ? [item.subjectSpaceId]
+                : (item.scope ?? (item.space ? [item.space] : []));
+              const inItemScope = (spaceId?: string) =>
+                !itemScopes.length ||
+                (spaceId !== undefined && itemScopes.includes(spaceId));
+              if (item.kind === "week")
+                return !hasThisWeekDeadlines({
+                  size: item.size,
+                  phone,
+                  scope: itemScopes,
+                  waiting: widgetRequests,
+                  goals,
+                  data: widgets,
+                  filters: prefs[item.id]?.filters,
+                  followAlong: layout.id === "follow",
+                });
+              if (item.kind === "results")
+                return !widgets.latestResults.some((result) =>
+                  inItemScope(result.spaceId),
+                );
+              if (item.kind === "changes") {
+                const firstSpace =
+                  firstVisit && recentChanges.length === 0
+                    ? (item.subjectSpaceId ?? newestSpaceId)
+                    : undefined;
+                return (
+                  !recentChanges.some((change) => inItemScope(change.space)) &&
+                  !currentGoals.some(
+                    ({ space }) => space === firstSpace && inItemScope(space),
+                  )
+                );
+              }
+              if (item.kind === "knowledge")
+                return !widgets.knowledge.batches.some((batch) =>
+                  inItemScope(batch.space.id),
+                );
+              return false;
+            })()
+          ),
       );
   const cardOptions = Object.entries(widgetCatalog).filter(
     ([kind]) => widgetKind(kind) && widgetAllowed(kind),
@@ -1598,9 +1590,9 @@ function HomePageContent({
       kind === "storage" ? storageSubject(item) : item.subjectSpaceId;
     const scopes = subjectSpaceId ? [subjectSpaceId] : savedScopes;
     const scoped = (space: string) => !scopes.length || scopes.includes(space);
-    const sortedGoals = goalRows(kind, scopes, preference).sort((a, b) =>
-      compareGoals(a, b, preference.order),
-    );
+    const sortedGoals = rowsFor(kind, scopes)
+      .filter((goal) => matchesGoal(goal, preference))
+      .sort((a, b) => compareGoals(a, b, preference.order));
     const sortedRequests = orderRequests(
       open.filter((request) => scoped(request.target.spaceId)),
       preference,
@@ -1611,9 +1603,13 @@ function HomePageContent({
     const promoted = waiting && waitingFirst && items[0]?.id === item.id;
     const waitingRequests = promoted ? open : sortedRequests;
     const waitingLead = waitingRequests[0];
-    const sortedAgents = agentRows(scopes, preference).sort((a, b) =>
-      compareAgents(a, b, preference.order),
-    );
+    const sortedAgents = roster
+      .filter(
+        (entry) =>
+          agentInSpace(entry, scoped, !scopes.length) &&
+          matchesAgent(entry, preference),
+      )
+      .sort((a, b) => compareAgents(a, b, preference.order));
     const current =
       kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
     const title = current
@@ -1947,6 +1943,7 @@ function HomePageContent({
     const subjectSpaceId =
       kind === "storage" ? storageSubject(item) : item.subjectSpaceId;
     const scopes = subjectSpaceId ? [subjectSpaceId] : savedScopes;
+    const scoped = (space: string) => !scopes.length || scopes.includes(space);
     const current =
       kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
     const label = current
@@ -1969,9 +1966,9 @@ function HomePageContent({
       factTone = "muted";
     } else if (availability !== "loading") {
       if (kind === "goals" || current) {
-        const sortedGoals = goalRows(kind, scopes, preference).sort((a, b) =>
-          compareGoals(a, b, preference.order),
-        );
+        const sortedGoals = rowsFor(kind, scopes)
+          .filter((goal) => matchesGoal(goal, preference))
+          .sort((a, b) => compareGoals(a, b, preference.order));
         const targetGoals = current
           ? sortedGoals.filter((goal) => goal.space === current)
           : sortedGoals;
@@ -2007,7 +2004,11 @@ function HomePageContent({
           factTone = "success";
         }
       } else if (kind === "agents") {
-        const sortedAgents = agentRows(scopes, preference);
+        const sortedAgents = roster.filter(
+          (entry) =>
+            agentInSpace(entry, scoped, !scopes.length) &&
+            matchesAgent(entry, preference),
+        );
         const failedCount = suppressFailed
           ? 0
           : sortedAgents.filter((agent) => agent.state === "Failed").length;

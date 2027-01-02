@@ -137,7 +137,6 @@ export function RequestPane({
 export type PhonePaneProps = {
   open?: boolean;
   title: string;
-  showTitle?: boolean;
   keyLabel?: string;
   positionLabel?: string;
   moreActions?: ReactNode;
@@ -153,7 +152,6 @@ export type PhonePaneProps = {
 export function PhonePane({
   open = true,
   title,
-  showTitle,
   keyLabel,
   positionLabel,
   moreActions,
@@ -181,9 +179,7 @@ export function PhonePane({
         finalFocus={finalFocus}
         data-request-phone-pane=""
       >
-        {!showTitle && (
-          <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
-        )}
+        <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
         <div className={styles.phonePaneHead}>
           <div className={styles.phonePaneBar}>
             <div className={styles.phonePaneStart}>
@@ -193,11 +189,6 @@ export function PhonePane({
                 size="touch"
                 onClick={close}
               />
-              {showTitle && (
-                <DialogTitle className={styles.phonePaneTitle}>
-                  {title}
-                </DialogTitle>
-              )}
               {positionLabel && (
                 <span className={styles.phonePanePosition}>
                   {positionLabel}

@@ -58,7 +58,7 @@ export type LiveNowTask = {
 );
 
 export type LiveNowTally = {
-  chapters: readonly { number: number; label: string; tasksEnded?: number }[];
+  chapters: readonly { number: number; label: string }[];
   checks: readonly CheckPipItem[];
   counts: { done: number; failed: number; working: number };
 };
@@ -218,16 +218,9 @@ function RunTally({
           role="list"
           aria-label={t("ui.spaceOverview.liveNow.chapters")}
         >
-          {chapters.map(({ number, label, tasksEnded }) => (
+          {chapters.map(({ number, label }) => (
             <li key={number}>
-              <span>
-                {tasksEnded
-                  ? t("ui.spaceOverview.liveNow.chapterTasksEnded", {
-                      label,
-                      count: tasksEnded,
-                    })
-                  : label}
-              </span>
+              <Tag>{String(number)}</Tag> <span>{label}</span>
             </li>
           ))}
         </ul>

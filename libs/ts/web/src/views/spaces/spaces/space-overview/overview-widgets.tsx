@@ -836,8 +836,8 @@ export function OverviewWidgetBody({
                     followRouteLink(event, target, navigation.onNavigate);
                 }}
               >
-                {t("web.spaceOverview.overview.moreGoalsCount", {
-                  count: data.goals.length - rowLimits[size],
+                {t("web.spaceOverview.overview.seeAllGoalsCount", {
+                  count: data.goals.length,
                 })}
               </Button>
             )}

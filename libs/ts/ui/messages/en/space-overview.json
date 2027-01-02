@@ -102,7 +102,6 @@
     "stateFailed": "Failed",
     "stateWorking": "Working",
     "chapters": "Chapters",
-    "chapterTasksEnded": "{label}. {count, plural, one {# task ended} other {# tasks ended}}.",
     "tasksByState": "{title}, its tasks by state",
     "checkLabel": "{key} {text}. {state}",
     "checksCount": "Checks {passed, number} of {total, number}",
