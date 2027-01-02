@@ -119,6 +119,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::SetGoal
         | WriteOperation::MovePin
         | WriteOperation::RemovePin
+        | WriteOperation::RemoveTaskBlocker
         | WriteOperation::ChangeSpaceLayout
         | WriteOperation::ChangeSpaceTemplate
         | WriteOperation::RestoreSpaceLayout

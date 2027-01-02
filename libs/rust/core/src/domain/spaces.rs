@@ -1920,16 +1920,28 @@ async fn authorize_repeat_target(
         if operation == WriteOperation::RemoveComment {
             super::comments::require_removal_owner(&authorized)?;
         }
-        if operation == WriteOperation::CancelTask {
-            authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
-        }
-        if matches!(
-            operation,
-            WriteOperation::ChangeTask | WriteOperation::FinishTask
-        ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
-        {
-            authorize_task_change_repeat(handle, caller, target).await?;
-        }
+        authorize_space_task_repeat(handle, caller, (operation, target, authorized.role)).await?;
+    }
+    Ok(())
+}
+
+async fn authorize_space_task_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (operation, target, role): (WriteOperation, CallTarget<'_>, SpaceRole),
+) -> Result<(), SpaceError> {
+    if matches!(
+        operation,
+        WriteOperation::CancelTask | WriteOperation::RemoveTaskBlocker
+    ) {
+        authorize_cancel_repeat(handle, caller, target, role).await?;
+    }
+    if matches!(
+        operation,
+        WriteOperation::ChangeTask | WriteOperation::FinishTask
+    ) && !matches!(role, SpaceRole::Owner | SpaceRole::Admin)
+    {
+        authorize_task_change_repeat(handle, caller, target).await?;
     }
     Ok(())
 }
@@ -2442,12 +2454,12 @@ fn repeat_roles(
         RecordKeyOutcome, RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery,
         RecordStepUpOpener, RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile,
         RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
-        RemoveMute, RemovePerson, RemovePin, ReportFile, RestoreFile, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
-        RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry, RotateJoinCode,
-        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, SuggestGoal,
-        SuggestTask, UpToDateKnowledge, VerifyTask, ViewKnowledge, WithdrawPersonRequest,
-        WithdrawReport, WithdrawRequest, WithdrawSuggestion,
+        RemoveMute, RemovePerson, RemovePin, RemoveTaskBlocker, ReportFile, RestoreFile,
+        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
+        ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry,
+        RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
+        SuggestGoal, SuggestTask, UpToDateKnowledge, VerifyTask, ViewKnowledge,
+        WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2486,6 +2498,10 @@ fn repeat_roles(
         DeleteFile => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
+        }
+        RemoveTaskBlocker => {
+            caller.person()?;
+            Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
         CreateExport => {
             caller.person()?;
