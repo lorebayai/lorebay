@@ -284,6 +284,8 @@ pub(crate) struct PersonRemovalFacts {
     pub(crate) passing_requests: BTreeMap<String, u64>,
     #[serde(default)]
     pub(crate) private_requests: PrivateRequestsFacts,
+    #[serde(default)]
+    pub(crate) outside_requests: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) passing_goals: BTreeMap<Uuid, Uuid>,
     #[serde(default)]
@@ -338,6 +340,7 @@ impl PersonRemovalFacts {
             withdrawn_requests,
             passing_requests,
             private_requests,
+            outside_requests: departure.outside_requests,
             passing_goals,
             private_goals,
             space_owners,
@@ -354,6 +357,7 @@ impl PersonRemovalFacts {
             && current.private_requests.count <= self.private_requests.count
             && current.private_requests.unassigned <= self.private_requests.unassigned
             && current.private_requests.spaces <= self.private_requests.spaces
+            && current.outside_requests <= self.outside_requests
             && current.private_goals.goals <= self.private_goals.goals
             && current.private_goals.spaces <= self.private_goals.spaces
             && current.private_space_owners.spaces <= self.private_space_owners.spaces

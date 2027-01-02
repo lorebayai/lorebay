@@ -1102,6 +1102,55 @@ async fn create_token_approval_stays_readable_when_token_name_length_shrinks() -
     .await
 }
 
+async fn remove_person_preview_token(auth: &AuthState, path: &str, bearer: &str) -> Result<String> {
+    let preview = auth_request(
+        auth,
+        Method::DELETE,
+        path,
+        json!({"confirm": false}),
+        Some(bearer),
+    )
+    .await?;
+    Ok(
+        response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
+            .as_str()
+            .context("missing confirmation")?
+            .to_owned(),
+    )
+}
+
+async fn assert_remove_person_preview_changed(
+    auth: &AuthState,
+    path: &str,
+    bearer: &str,
+    target: &Caller,
+    confirmation: &str,
+) -> Result<()> {
+    let key = Uuid::now_v7().to_string();
+    let confirmed = auth_request_with_headers(
+        auth,
+        (Method::DELETE, path),
+        json!({"confirm": true, "confirmation": confirmation}),
+        Some(bearer),
+        &[("Idempotency-Key", &key)],
+    )
+    .await?;
+    let refused = response_json(confirmed, StatusCode::CONFLICT).await?;
+    assert_eq!(refused["code"], "request.preview_changed");
+    assert!(
+        person_by_id(
+            auth.database.connection(),
+            &target.tenant_id,
+            &target.person_id
+        )
+        .await?
+        .context("bob")?
+        .removed_at
+        .is_none()
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn remove_person_refuses_when_agent_starts_task_after_preview() -> Result<()> {
     with_database(async |db| {
@@ -1111,19 +1160,7 @@ async fn remove_person_refuses_when_agent_starts_task_after_preview() -> Result<
         let session = create_browser_session(&auth, "alice").await?;
         let bearer = token(&session)?;
         let path = format!("/namespaces/org-a/people/{}", target.person_id);
-        let preview = auth_request(
-            &auth,
-            Method::DELETE,
-            &path,
-            json!({"confirm": false}),
-            Some(bearer),
-        )
-        .await?;
-        let confirmation =
-            response_json(preview, StatusCode::UNPROCESSABLE_ENTITY).await?["confirmation"]
-                .as_str()
-                .context("missing confirmation")?
-                .to_owned();
+        let confirmation = remove_person_preview_token(&auth, &path, bearer).await?;
         let worker = Caller {
             agent: Some(AgentIdentity {
                 id,
@@ -1135,29 +1172,40 @@ async fn remove_person_refuses_when_agent_starts_task_after_preview() -> Result<
         auth.library
             .run_write(async |write| create_task(write, &worker, "team", title).await)
             .await?;
-        let key = Uuid::now_v7().to_string();
-        let confirmed = auth_request_with_headers(
-            &auth,
-            (Method::DELETE, &path),
-            json!({"confirm": true, "confirmation": confirmation}),
-            Some(bearer),
-            &[("Idempotency-Key", &key)],
-        )
-        .await?;
-        let refused = response_json(confirmed, StatusCode::CONFLICT).await?;
-        assert_eq!(refused["code"], "request.preview_changed");
-        assert!(
-            person_by_id(
-                auth.database.connection(),
-                &target.tenant_id,
-                &target.person_id
-            )
-            .await?
-            .context("bob")?
-            .removed_at
-            .is_none()
-        );
-        Ok(())
+        assert_remove_person_preview_changed(&auth, &path, bearer, &target, &confirmation).await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn remove_person_refuses_when_outside_request_opens_after_preview() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _, agent, _, _) = sponsored(db).await?;
+        let kinds = RequestKinds::from(vec![Arc::new(TestOutsideKind) as Arc<dyn HostRequestKind>]);
+        let auth = harness.with_policy_and_kinds(&auth, Arc::new(AllowAll), kinds)?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let session = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&session)?;
+        let path = format!("/namespaces/org-a/people/{}", target.person_id);
+        let confirmation = remove_person_preview_token(&auth, &path, bearer).await?;
+        let outside = AskHostRequest {
+            kind: "test.outside".into(),
+            space: None,
+            to: target.person_id.clone(),
+            target: None,
+            words: HostRequestWords::Approval {
+                action: "Allow outside action".into(),
+                values: Vec::new(),
+                meanwhile: None,
+            },
+            task_id: None,
+            blocking: None,
+        };
+        auth.library
+            .run_write(async |write| ask_request(write, &agent, outside).await)
+            .await?;
+        assert_remove_person_preview_changed(&auth, &path, bearer, &target, &confirmation).await
     })
     .await
 }
