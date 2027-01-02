@@ -269,15 +269,16 @@ async fn maybe_attach_delivery(
     let Ok(Value::Object(mut object)) = serde_json::from_slice::<Value>(&bytes) else {
         return Response::from_parts(parts, Body::from(bytes));
     };
-    let (resolved_caller, mut changed) =
-        if meta.skips_session_delivery() || should_skip_object(&object) {
-            (None, false)
-        } else {
-            match run_session_delivery(state, caller.clone(), &meta, &mut object).await {
-                Ok(outcome) => outcome,
-                Err(response) => return attach_refusal_notice(state, &caller, &meta, response).await,
-            }
-        };
+    let (resolved_caller, mut changed) = if meta.skips_session_delivery()
+        || should_skip_object(&object)
+    {
+        (None, false)
+    } else {
+        match run_session_delivery(state, caller.clone(), &meta, &mut object).await {
+            Ok(outcome) => outcome,
+            Err(response) => return attach_refusal_notice(state, &caller, &meta, response).await,
+        }
+    };
     if !meta.is_session_start()
         && let Some(notice_caller) =
             resolve_notice_caller(state, resolved_caller.unwrap_or(caller), &meta).await

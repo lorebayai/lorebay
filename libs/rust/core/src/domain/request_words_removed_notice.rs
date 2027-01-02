@@ -154,7 +154,10 @@ async fn readable_candidates(
     } else {
         readable_space_roles(tx, caller, &live_space_ids).await?
     };
-    let outside_token_ok = if open_candidates.iter().any(|(row, _)| row.space_id.is_none()) {
+    let outside_token_ok = if open_candidates
+        .iter()
+        .any(|(row, _)| row.space_id.is_none())
+    {
         token_outside_space(tx, caller, None).await?.is_none()
     } else {
         false
