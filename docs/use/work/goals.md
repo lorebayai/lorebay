@@ -44,7 +44,7 @@ select an attached file to preview or download it.
 A goal that repeats shows how often it repeats and when the next period starts.
 Its page and the **Goals** list show how its last periods went.
 
-## Make a goal repeat
+### Make a goal repeat
 
 The goal's owner can turn an active goal with a due date into one that repeats.
 On the goal's page, open **Goal actions**, choose **Make it repeat…**, pick
