@@ -26,8 +26,7 @@ import {
 import { postUploadPart, type StagedStore } from "./upload-part";
 
 type Failure =
-  | { kind: "refused" | "failed"; message: string }
-  | { kind: "file" };
+  { kind: "refused" | "failed"; message: string } | { kind: "file" };
 
 type Attempt = {
   marker: string;

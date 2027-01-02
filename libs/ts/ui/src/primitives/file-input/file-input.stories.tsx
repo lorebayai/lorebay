@@ -60,11 +60,7 @@ export const PhotoIndeterminate: Story = {
 export const PhotoNoConnection: Story = {
   render: () => (
     <Stage>
-      <PhotoExample
-        state="uploaded"
-        initialError="No connection"
-        retryable
-      />
+      <PhotoExample state="uploaded" initialError="No connection" retryable />
     </Stage>
   ),
 };
@@ -147,11 +143,7 @@ export const LogoIndeterminate: Story = {
 export const LogoNoConnection: Story = {
   render: () => (
     <Stage>
-      <LogoExample
-        state="uploaded"
-        initialError="No connection"
-        retryable
-      />
+      <LogoExample state="uploaded" initialError="No connection" retryable />
     </Stage>
   ),
 };
@@ -159,11 +151,7 @@ export const LogoNoConnection: Story = {
 export const LogoFailed: Story = {
   render: () => (
     <Stage>
-      <LogoExample
-        state="uploaded"
-        initialError="Couldn’t be sent"
-        retryable
-      />
+      <LogoExample state="uploaded" initialError="Couldn’t be sent" retryable />
     </Stage>
   ),
 };

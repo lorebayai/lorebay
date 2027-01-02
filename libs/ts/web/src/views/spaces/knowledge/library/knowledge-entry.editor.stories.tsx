@@ -618,22 +618,28 @@ function EditorAttachmentUploadStory({
   const t = useTranslations();
   const format = useFormats();
   const base = seedDraft(keptFirst, keptRoot.name);
-  const sampleFile = Object.defineProperty(new File(["sample"], fileName), "size", {
-    value: fileSize,
-  });
+  const sampleFile = Object.defineProperty(
+    new File(["sample"], fileName),
+    "size",
+    {
+      value: fileSize,
+    },
+  );
   const [draft, setDraft] = useState<Draft>(() => ({
     ...base,
     body: "Updated launch guidance that stays in the editor if the file cannot be sent.",
     attachments: [
       {
         id: "saved-1",
-        name: "pricing-rules-summary.pdf",
+        name: "launch-rules-summary.pdf",
+        href: "#launch-rules-summary",
         by: world.me.name,
         date: "Nov 25",
       },
       {
         id: "saved-2",
         name: "launch-checklist-final.xlsx",
+        href: "#launch-checklist-final",
         by: world.people[1]?.name ?? world.me.name,
         date: "Nov 24",
       },

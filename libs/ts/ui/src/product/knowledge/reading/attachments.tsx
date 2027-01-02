@@ -52,37 +52,39 @@ export function EntryAttachments({
         </h3>
         <FileUploadList phone={phone}>
           {uploadRow}
-          {attachments.map(({ id, name, kind, by, date, onOpen, removeAction }, index) => (
-            <FileListRow
-              key={id ?? `${name}:${String(index)}`}
-              variant="upload"
-              id={id ?? `${name}:${String(index)}`}
-              title={name}
-              description={
-                by === undefined || date === undefined
-                  ? undefined
-                  : t.rich("ui.knowledge.reading.attachedByLine", {
-                      by,
-                      date,
-                      name: (chunks) => (
-                        <bdi className={styles.attachmentName}>{chunks}</bdi>
-                      ),
-                    })
-              }
-              cover={{ kind: kind ?? "document" }}
-              phone={phone}
-              onOpen={onOpen}
-              action={
-                removeAction
-                  ? {
-                      label: removeAction.label,
-                      icon: X,
-                      onSelect: removeAction.onSelect,
-                    }
-                  : undefined
-              }
-            />
-          ))}
+          {attachments.map(
+            ({ id, name, kind, by, date, onOpen, removeAction }, index) => (
+              <FileListRow
+                key={id ?? `${name}:${String(index)}`}
+                variant="upload"
+                id={id ?? `${name}:${String(index)}`}
+                title={name}
+                description={
+                  by === undefined || date === undefined
+                    ? undefined
+                    : t.rich("ui.knowledge.reading.attachedByLine", {
+                        by,
+                        date,
+                        name: (chunks) => (
+                          <bdi className={styles.attachmentName}>{chunks}</bdi>
+                        ),
+                      })
+                }
+                cover={{ kind: kind ?? "document" }}
+                phone={phone}
+                onOpen={onOpen}
+                action={
+                  removeAction
+                    ? {
+                        label: removeAction.label,
+                        icon: X,
+                        onSelect: removeAction.onSelect,
+                      }
+                    : undefined
+                }
+              />
+            ),
+          )}
         </FileUploadList>
       </section>
     );

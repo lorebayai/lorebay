@@ -1330,14 +1330,9 @@ export function EntryEditor({
                       name: file.name,
                     }),
                     onSelect: () => {
-                      removeFileAt(
-                        (draft.attachmentFile ? 1 : 0) + index,
-                        {
-                          attachments: savedFiles.filter(
-                            (kept) => kept !== file,
-                          ),
-                        },
-                      );
+                      removeFileAt((draft.attachmentFile ? 1 : 0) + index, {
+                        attachments: savedFiles.filter((kept) => kept !== file),
+                      });
                     },
                   },
             }))}

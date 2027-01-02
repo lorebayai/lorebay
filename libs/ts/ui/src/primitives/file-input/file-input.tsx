@@ -520,9 +520,7 @@ export function FileInput({
                       ref={logoRowRef}
                       className={styles.logoRow}
                       data-phone={phoneLogo || undefined}
-                      data-has-action={
-                        (!phoneLogo && canRetry) || undefined
-                      }
+                      data-has-action={(!phoneLogo && canRetry) || undefined}
                       tabIndex={-1}
                     >
                       <span className={styles.thumb} aria-hidden="true">

@@ -105,12 +105,7 @@ export function justAddedLabel(t: Translate) {
 }
 
 export type UploadPhase =
-  | "chosen"
-  | "queued"
-  | "sending"
-  | "refused"
-  | "failed"
-  | "sent";
+  "chosen" | "queued" | "sending" | "refused" | "failed" | "sent";
 
 export interface InlineUploadState {
   phase: UploadPhase;
@@ -234,9 +229,7 @@ export function InlineUploadRow({
       moreLabel={t("web.taskFiles.moreActions", { name })}
       phone={phone}
       onRetry={
-        onRetry &&
-        current.phase === "failed" &&
-        current.code !== "missing_file"
+        onRetry && current.phase === "failed" && current.code !== "missing_file"
           ? onRetry
           : undefined
       }

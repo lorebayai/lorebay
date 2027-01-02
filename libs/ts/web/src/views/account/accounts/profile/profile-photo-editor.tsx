@@ -122,11 +122,11 @@ export function ProfilePhotoEditor({
   const adjust = useRef<HTMLButtonElement>(null);
   const cropBody = useRef<HTMLDivElement>(null);
   const cropPreviouslyOpened = useRef(false);
-  const lastSubmittedRef = useRef<
+  const [lastSubmitted, setLastSubmitted] = useState<
     { kind: "upload"; file: File } | { kind: "remove" } | undefined
   >(undefined);
   const saving = save?.state === "saving";
-  const isUploading = saving && lastSubmittedRef.current?.kind !== "remove";
+  const isUploading = saving && lastSubmitted?.kind !== "remove";
   const message =
     save?.state === "error"
       ? save.code === "network"
@@ -170,7 +170,7 @@ export function ProfilePhotoEditor({
     }
     setCropTooLarge(false);
     setSelected(file);
-    lastSubmittedRef.current = { kind: "upload", file };
+    setLastSubmitted({ kind: "upload", file });
     setCrop(undefined);
     onSave(file);
   }
@@ -178,8 +178,7 @@ export function ProfilePhotoEditor({
   const canRetry =
     save?.state === "error" &&
     Boolean(save.retryable) &&
-    (lastSubmittedRef.current?.kind === "upload" ||
-      displayedSelected instanceof File);
+    (lastSubmitted?.kind === "upload" || displayedSelected instanceof File);
 
   return (
     <Dialog
@@ -248,8 +247,8 @@ export function ProfilePhotoEditor({
                 canRetry
                   ? () => {
                       const file =
-                        lastSubmittedRef.current?.kind === "upload"
-                          ? lastSubmittedRef.current.file
+                        lastSubmitted?.kind === "upload"
+                          ? lastSubmitted.file
                           : displayedSelected instanceof File
                             ? displayedSelected
                             : undefined;
@@ -292,7 +291,7 @@ export function ProfilePhotoEditor({
                 variant="secondary"
                 disabled={saving}
                 onClick={() => {
-                  lastSubmittedRef.current = { kind: "remove" };
+                  setLastSubmitted({ kind: "remove" });
                   onSave(null);
                 }}
               >

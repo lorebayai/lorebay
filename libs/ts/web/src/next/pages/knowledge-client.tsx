@@ -1240,8 +1240,7 @@ function KnowledgeWorkspace({
     | undefined
   >(undefined);
   const [unansweredMarker, setUnansweredMarker] = useState<string>();
-  const [attachmentUpload, setAttachmentUpload] =
-    useState<InlineUploadState>();
+  const [attachmentUpload, setAttachmentUpload] = useState<InlineUploadState>();
   const restoreAttemptRef = useRef<
     { entryId: string; from: number; version: number; key: string } | undefined
   >(undefined);
@@ -3255,8 +3254,16 @@ function KnowledgeWorkspace({
         router.refresh();
         return undefined;
       }
-      const { path, version, error, errorKey, conflict, status, code, retryable } =
-        settled.value;
+      const {
+        path,
+        version,
+        error,
+        errorKey,
+        conflict,
+        status,
+        code,
+        retryable,
+      } = settled.value;
       const errorText = refusalText(t, {
         detail: error,
         messageKey: errorKey,
@@ -3272,9 +3279,12 @@ function KnowledgeWorkspace({
         conflict,
         submitted.draft,
       );
-      if (submitted.draft.attachmentFile && (code || status !== undefined || error)) {
-        const received = previousAttempt?.uploaded?.received ?? 0;
-        if (retryable && previousAttempt) {
+      if (
+        submitted.draft.attachmentFile &&
+        (code || status !== undefined || error)
+      ) {
+        const received = previousAttempt.uploaded?.received ?? 0;
+        if (retryable) {
           const nextMarker = publishMarker(nextSession, "", false);
           const nextKeys = new Map<string, string>();
           const editKey = previousAttempt.keys.get("edit");
@@ -3356,9 +3366,7 @@ function KnowledgeWorkspace({
     if (settled.value.kind === "proposed") {
       const closesEditor = isUnchangedDraft(latestEditorRef.current, submitted);
       if (closesEditor) {
-        if (!submitted.proposal) {
-          clearDraftFor(submitted.creating, submitted.recordId);
-        }
+        clearDraftFor(submitted.creating, submitted.recordId);
         await leaveBackStep();
         releaseLeaveGuard();
         skipUnloadRef.current = true;
@@ -3431,9 +3439,7 @@ function KnowledgeWorkspace({
       return undefined;
     }
 
-    if (!submitted.proposal) {
-      clearDraftFor(submitted.creating, submitted.recordId);
-    }
+    clearDraftFor(submitted.creating, submitted.recordId);
     await leaveBackStep();
     releaseLeaveGuard();
     skipUnloadRef.current = true;

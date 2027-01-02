@@ -104,9 +104,7 @@ export const OrganizationUploading: Story = {
 };
 
 export const OrganizationNoConnection: Story = {
-  render: () => (
-    <Organization uploaded error="No connection" retryable />
-  ),
+  render: () => <Organization uploaded error="No connection" retryable />,
 };
 
 export const OrganizationUploaded: Story = {
