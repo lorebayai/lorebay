@@ -82,6 +82,9 @@ impl ServerDigestSections {
             goals,
             goals_url,
             more_count: space.more,
+            off_track_count: space.off_track,
+            on_track_count: space.on_track,
+            total_goals: space.total_goals,
             done,
             failed,
             more,
@@ -115,7 +118,7 @@ impl ServerDigestSections {
         } else {
             (None, None)
         };
-        let note = goal_note(&goal, ask, self.quote_limit);
+        let note = goal_note(&goal, ask, self.quote.text);
         DigestGoal {
             name,
             url,
@@ -132,9 +135,7 @@ fn outside_counts(space: &GoalDigestSpace, updates: &DigestUpdates) -> (i64, i64
     let done = space
         .done_tasks
         .iter()
-        .filter(|(id, _)| {
-            !updates.counted_results.contains(id) && !updates.waiting_results.contains(id)
-        })
+        .filter(|(id, _)| !updates.counted_results.contains(id))
         .map(|(_, count)| *count)
         .sum();
     let failed = space

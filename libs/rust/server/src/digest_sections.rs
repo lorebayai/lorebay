@@ -9,8 +9,8 @@ use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, Value, message};
 use lorebay_notifications::{
-    Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, RenderedText,
-    email_quote, personal_org, qualified_agent,
+    Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, QuoteLimits,
+    RenderedText, email_quote, personal_org, qualified_agent,
 };
 use url::Url;
 use uuid::Uuid;
@@ -25,7 +25,7 @@ pub(crate) struct ServerDigestSections {
     database: Database,
     library: LibraryState,
     web_base: Url,
-    quote_limit: usize,
+    quote: QuoteLimits,
     goal_limit: usize,
 }
 
@@ -34,13 +34,13 @@ impl ServerDigestSections {
         database: Database,
         library: LibraryState,
         web_base: Url,
-        (quote_limit, goal_limit): (usize, usize),
+        (quote, goal_limit): (QuoteLimits, usize),
     ) -> Self {
         Self {
             database,
             library,
             web_base,
-            quote_limit,
+            quote,
             goal_limit,
         }
     }
@@ -71,7 +71,7 @@ impl ServerDigestSections {
             .into_iter()
             .map(|item| {
                 let link = request_link(&item, self.web_base.as_str(), ask.tenant_id);
-                row(item, (ask.person_id, &namespace), (link, self.quote_limit))
+                row(item, (ask.person_id, &namespace), (link, self.quote))
             })
             .collect())
     }
@@ -133,7 +133,7 @@ fn request_link(item: &PersonRequestListItem, web_base: &str, namespace_id: Uuid
 fn row(
     item: PersonRequestListItem,
     (person, namespace): (Uuid, &Value),
-    (link, quote_limit): (Option<Url>, usize),
+    (link, quote): (Option<Url>, QuoteLimits),
 ) -> DigestRequest {
     let text = |words: &str| Value::Text(words.into());
     let asker = match &item.asker {
@@ -162,8 +162,9 @@ fn row(
             .as_ref()
             .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
-    let (line, preheader) = row_words(&item, asker.clone(), quote_limit);
-    let question = request_question(&item, &asker, &title, quote_limit);
+    let (line, preheader) = row_words(&item, asker.clone(), quote.text);
+    let question = request_question(&item, &asker, &title, quote.text);
+    let subject_question = request_question(&item, &asker, &title, quote.line);
     let asker_line = message!(messages, "server-digest-asker", asker = asker);
     let person = person.to_string();
     let waiting_since = waiting_since(&item, &person).0;
@@ -184,6 +185,7 @@ fn row(
         blocking: item.blocking,
         waiting_since,
         question: Some(question),
+        subject_question: Some(subject_question),
         asker: Some(asker_line),
     }
 }
