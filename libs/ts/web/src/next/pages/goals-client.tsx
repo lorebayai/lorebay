@@ -52,6 +52,7 @@ export interface GoalsClientProps {
   goals: readonly GoalListGoal[];
   members: readonly { id: string; name: string }[];
   today: string;
+  periodToday: string;
   query: GoalsQuery;
   canSet: boolean;
   openNew: boolean;
@@ -99,6 +100,7 @@ export function GoalsClient({
   goals,
   members,
   today,
+  periodToday,
   query,
   canSet,
   openNew,
@@ -211,6 +213,7 @@ export function GoalsClient({
           ? {
               ownerId: readerId,
               today,
+              periodToday,
               members,
               allowCheckKinds: false,
               showBudgetUnit: true,

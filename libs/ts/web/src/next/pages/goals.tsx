@@ -61,7 +61,9 @@ async function readGoalsRoute(scope: Params, search: Search) {
       .map((m) => ({ id: m.person.id, name: m.person.name })),
     discovery,
     locale,
-    today: formats(locale, timeZone).isoDay(new Date()),
+    // The server checks a due date against the UTC day, but starts a period on the owner's day.
+    today: new Date().toISOString().slice(0, 10),
+    periodToday: formats(locale, timeZone).isoDay(new Date()),
   };
 }
 
@@ -94,6 +96,7 @@ async function GoalsPage({
     discovery,
     locale,
     today,
+    periodToday,
   } = result.value;
   redirectToCurrentSpace(address, "goals", await params, space);
   const scene = {
@@ -123,6 +126,7 @@ async function GoalsPage({
         )}
         members={members}
         today={today}
+        periodToday={periodToday}
         query={query}
         canSet={canSet}
         openNew={query.new === "1" && canSet}

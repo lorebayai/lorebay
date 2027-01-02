@@ -338,6 +338,7 @@ export function GoalSetupView({
   ownerId,
   released,
   today,
+  periodToday = today,
   members,
   initialKind = "pass-fail",
   repeats,
@@ -362,6 +363,7 @@ export function GoalSetupView({
   ownerId?: string;
   released: ReadonlySet<string>;
   today: string;
+  periodToday?: string;
   members: readonly { id: string; name: string }[];
   initialKind?: CheckKind;
   repeats?: boolean;
@@ -1248,7 +1250,7 @@ export function GoalSetupView({
                       </div>
                       <p id={`${id}-period-end`} className={layout.periodEnd}>
                         {t("web.goals.setup.firstPeriodEnds", {
-                          date: dateText(firstPeriodEnd(today, period)),
+                          date: dateText(firstPeriodEnd(periodToday, period)),
                         })}
                       </p>
                       {error("period")}
