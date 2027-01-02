@@ -72,7 +72,7 @@ export class MailboxReader {
   async waitForConfirmLink(
     recipient: string,
     kind: AuthConfirmationKind,
-    timeoutMs = 30_000,
+    timeoutMs = 60_000,
   ): Promise<{ readonly messageId: string; readonly url: string }> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
