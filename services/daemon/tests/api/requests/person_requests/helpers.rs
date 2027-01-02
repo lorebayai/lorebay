@@ -21,9 +21,11 @@ pub async fn setup_team() -> (Server, Value, Value, Value, Value) {
 pub async fn setup_team_configured(
     configure: impl FnOnce(&mut Value),
 ) -> (Server, Value, Value, Value, Value) {
-    let server =
-        Server::configured_with_users(&[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)], configure)
-            .await;
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        configure,
+    )
+    .await;
     let sam = server.tokens().await;
     create_space(&server, &sam, "Team").await;
     tasks::space_member(&server, &sam, Method::POST, "owner").await;

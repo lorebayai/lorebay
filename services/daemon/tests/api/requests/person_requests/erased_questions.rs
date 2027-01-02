@@ -319,12 +319,7 @@ async fn hold_first_option(
         .as_str()
         .unwrap()
         .to_owned();
-    set_hold_deadline(
-        &server.directory,
-        &hold_id,
-        Utc::now() + Duration::hours(1),
-    )
-    .await;
+    set_hold_deadline(&server.directory, &hold_id, Utc::now() + Duration::hours(1)).await;
     (id, key, hold_id)
 }
 
