@@ -1,11 +1,14 @@
 use lorebay_core::{
     ACTIVITY_SURFACE, GoalDigestRow, GoalDigestSpace, read_goal_changes_in, space_address,
-    spend_amount,
 };
 use lorebay_messages::{Message, TimeStyle, Value, message};
-use lorebay_notifications::DigestSpace;
+use lorebay_notifications::{DigestGoal, DigestSpace};
+use lorebay_types::Surface;
 
 use super::*;
+
+const SPACE_PAGES_SURFACE: Surface = Surface("space_pages");
+const GOAL_PAGE_SURFACE: Surface = Surface("goal_page");
 
 impl ServerDigestSections {
     pub(super) async fn goals(&self, ask: &DigestAsk) -> Result<Vec<DigestSpace>> {
@@ -30,17 +33,19 @@ impl ServerDigestSections {
     }
 
     fn goal_space(&self, ask: &DigestAsk, space: GoalDigestSpace) -> Result<DigestSpace> {
+        let released = &self.library.settings().released;
         let address = space_address(
             self.web_base.as_str(),
             &ask.tenant_id.to_string(),
             &space.id.to_string(),
         );
-        let activity = self
-            .library
-            .settings()
-            .released
+        let activity = released
             .contains(ACTIVITY_SURFACE)
             .then(|| Url::parse(&format!("{address}/feed")))
+            .transpose()?;
+        let goals_url = released
+            .contains(SPACE_PAGES_SURFACE)
+            .then(|| Url::parse(&format!("{address}/goals")))
             .transpose()?;
         let more = (space.more > 0).then(|| {
             linked(
@@ -65,68 +70,61 @@ impl ServerDigestSections {
                 activity,
             )
         });
+        let goal_pages = released.contains(GOAL_PAGE_SURFACE);
         let goals = space
             .goals
             .into_iter()
-            .map(|goal| self.goal_row(ask, goal))
+            .map(|goal| self.goal_row(ask, &address, goal_pages, goal))
             .collect();
         Ok(DigestSpace {
             name: space.name,
             goals,
+            goals_url,
+            more_count: space.more,
+            done: space.done,
+            failed: space.failed,
             more,
             outside,
         })
     }
 
-    fn goal_row(&self, ask: &DigestAsk, goal: GoalDigestRow) -> RenderedText {
-        let title = message!(
+    fn goal_row(
+        &self,
+        ask: &DigestAsk,
+        space_url: &str,
+        goal_pages: bool,
+        goal: GoalDigestRow,
+    ) -> DigestGoal {
+        let name = message!(
             messages,
             "server-digest-row-keyed-title",
             key = Value::Text(goal.key.clone()),
             title = Value::Text(goal.title.clone())
         );
-        // The goal page is not built, so these rows have no action.
-        let mut text = linked(title, None);
-        text.lines = self.goal_lines(ask, &goal);
-        text
-    }
-
-    fn goal_lines(&self, ask: &DigestAsk, goal: &GoalDigestRow) -> Vec<Message> {
-        let mut lines = Vec::new();
-        lines.push(update_line(goal, ask, self.quote_limit));
-        let recent = goal
-            .update
-            .as_ref()
-            .is_some_and(|update| update.at >= ask.window.start);
-        if let Some(current) = goal.health.as_deref()
-            && (!recent
-                || goal
-                    .update
-                    .as_ref()
-                    .is_some_and(|update| current != update.health))
-        {
-            lines.push(message!(
-                messages,
-                "server-digest-goals-derived",
-                health = Value::Message(health(current))
-            ));
+        let url = goal
+            .short_link
+            .as_deref()
+            .and_then(|link| Url::parse(link).ok())
+            .or_else(|| {
+                goal_pages
+                    .then(|| Url::parse(&format!("{space_url}/goals/{}", goal.key)).ok())
+                    .flatten()
+            });
+        let (checks_passed, checks_total) = if goal.checks_total > 0 {
+            (Some(goal.checks_passed), Some(goal.checks_total))
+        } else {
+            (None, None)
+        };
+        let note = goal_note(&goal, ask, self.quote_limit);
+        DigestGoal {
+            name,
+            url,
+            checks_passed,
+            checks_total,
+            state: Some(goal.state),
+            health: goal.health,
+            note: Some(note),
         }
-        let counts = activity_counts(goal, recent);
-        if !counts.is_empty() {
-            lines.push(message!(
-                messages,
-                "server-digest-goals-counts",
-                counts = Value::List(counts)
-            ));
-        }
-        for (unit, amount) in &goal.spend {
-            lines.push(message!(
-                messages,
-                "server-digest-goals-spend",
-                amount = Value::Text(reported_amount(*amount, unit))
-            ));
-        }
-        lines
     }
 }
 
@@ -157,54 +155,60 @@ fn health(value: &str) -> Message {
     )
 }
 
-fn update_line(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
+fn goal_note(goal: &GoalDigestRow, ask: &DigestAsk, limit: usize) -> Message {
     match &goal.update {
-        Some(update) if update.at >= ask.window.start => message!(
-            messages,
-            "server-digest-goals-update",
-            headline = Value::Quote(email_quote(&update.headline, limit).unwrap_or_default()),
-            author = Value::Text(update.author.clone()),
-            health = Value::Message(health(&update.health))
-        ),
-        Some(update) => message!(
-            messages,
-            "server-digest-goals-no-update-since",
-            date = Value::Time {
+        Some(update) if update.at >= ask.window.start => {
+            let headline = Value::Quote(email_quote(&update.headline, limit).unwrap_or_default());
+            let author = Value::Text(update.author.clone());
+            match goal.health.as_deref() {
+                Some(current) if current != update.health => message!(
+                    messages,
+                    "server-digest-goals-update-derived",
+                    headline = headline,
+                    author = author,
+                    health = Value::Message(health(current))
+                ),
+                _ => message!(
+                    messages,
+                    "server-digest-goals-update",
+                    headline = headline,
+                    author = author,
+                    health = Value::Message(health(&update.health))
+                ),
+            }
+        }
+        Some(update) => {
+            let date = Value::Time {
                 at: update.at,
                 zone: Some(ask.zone.clone()),
-                style: TimeStyle::ShortDate
-            },
-            results = Value::Count(goal.results)
-        ),
-        None => message!(
-            messages,
-            "server-digest-goals-no-update",
-            results = Value::Count(goal.results)
-        ),
+                style: TimeStyle::ShortDate,
+            };
+            match goal.health.as_deref() {
+                Some(current) => message!(
+                    messages,
+                    "server-digest-goals-no-update-since-derived",
+                    date = date,
+                    health = Value::Message(health(current))
+                ),
+                None => message!(
+                    messages,
+                    "server-digest-goals-no-update-since",
+                    date = date,
+                    results = Value::Count(goal.results)
+                ),
+            }
+        }
+        None => match goal.health.as_deref() {
+            Some(current) => message!(
+                messages,
+                "server-digest-goals-no-update-derived",
+                health = Value::Message(health(current))
+            ),
+            None => message!(
+                messages,
+                "server-digest-goals-no-update",
+                results = Value::Count(goal.results)
+            ),
+        },
     }
-}
-
-fn reported_amount(amount: f64, unit: &str) -> String {
-    let amount = format!("{amount:.2}");
-    let amount = amount.trim_end_matches('0').trim_end_matches('.');
-    spend_amount(amount, unit)
-}
-
-fn activity_counts(goal: &GoalDigestRow, recent: bool) -> Vec<Value> {
-    [
-        (if recent { goal.results } else { 0 }, "results"),
-        (goal.answers, "answers"),
-        (goal.knowledge, "knowledge"),
-    ]
-    .into_iter()
-    .filter(|(count, _)| *count > 0)
-    .map(|(count, kind)| {
-        Value::Message(message!(
-            messages,
-            "server-digest-goals-count",
-            count = Value::Count(count),
-            kind = Value::Text(kind.into())
-        ))
-    })
-    .collect()
 }

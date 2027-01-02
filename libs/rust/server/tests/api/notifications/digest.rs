@@ -55,7 +55,7 @@ async fn digest_shows_health_when_goal_has_no_update() -> Result<()> {
         );
         assert!(text.contains("Finished plan"), "{text}");
         assert!(!text.contains("The rules say this goal is New."), "{text}");
-        assert!(!text.contains("/goals/"), "{text}");
+        assert!(text.contains("/g/"), "{text}");
     }
     serving.abort();
     let _ = serving.await;

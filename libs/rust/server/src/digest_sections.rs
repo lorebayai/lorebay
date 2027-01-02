@@ -162,17 +162,11 @@ fn row(
             .as_ref()
             .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
-    let (line, preheader) = row_words(&item, asker, quote_limit);
+    let (line, preheader) = row_words(&item, asker.clone(), quote_limit);
+    let question = request_question(&item, &title, quote_limit);
+    let asker_line = message!(messages, "server-digest-asker", asker = asker);
     let person = person.to_string();
-    let waiting_since = item
-        .assignments
-        .iter()
-        .filter(|assignment| assignment.to.as_ref().is_some_and(|to| to.id == person))
-        .map(|assignment| assignment.at)
-        .max()
-        .and_then(ApiTime::from_millis)
-        .unwrap_or(item.asked_at)
-        .0;
+    let waiting_since = waiting_since(&item, &person).0;
     let action = link.map(|url| Action {
         sentence: None,
         link: Some(Link {
@@ -189,6 +183,51 @@ fn row(
         },
         blocking: item.blocking,
         waiting_since,
+        question: Some(question),
+        asker: Some(asker_line),
+    }
+}
+
+fn waiting_since(item: &PersonRequestListItem, person: &str) -> ApiTime {
+    item.assignments
+        .iter()
+        .filter(|assignment| assignment.to.as_ref().is_some_and(|to| to.id == person))
+        .map(|assignment| assignment.at)
+        .max()
+        .and_then(ApiTime::from_millis)
+        .unwrap_or(item.asked_at)
+}
+
+/// Short question line for the daily email; quotes only author-written request words.
+fn request_question(item: &PersonRequestListItem, title: &Value, quote_limit: usize) -> Message {
+    if item.agent_join.is_some() {
+        return message!(
+            messages,
+            "server-digest-question-words",
+            words = title.clone()
+        );
+    }
+    let (quoted, raw) = match &item.words {
+        Some(RequestWords::Achievement(words)) => (false, Some(words.wordings())),
+        Some(RequestWords::BlockedGoal { needs }) => (true, Some(needs.clone())),
+        Some(RequestWords::Ownership { ask, .. }) => (true, Some(ask.clone())),
+        Some(RequestWords::Approval(words)) => (true, Some(words.action.clone())),
+        Some(RequestWords::Proposal(_)) => (true, rationale(item)),
+        Some(RequestWords::Question(words)) => (true, Some(words.question.clone())),
+        Some(RequestWords::Result(words)) => (true, Some(words.headline.clone())),
+        None => (false, None),
+    };
+    let clipped = raw.and_then(|words| email_quote(&words, quote_limit).map(Value::Text));
+    match (quoted, clipped) {
+        (true, Some(words)) => {
+            message!(messages, "server-digest-question-quoted", words = words)
+        }
+        (false, Some(words)) => message!(messages, "server-digest-question-words", words = words),
+        (_, None) => message!(
+            messages,
+            "server-digest-question-words",
+            words = title.clone()
+        ),
     }
 }
 

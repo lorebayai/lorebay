@@ -4,6 +4,9 @@ server-confirm-link-reason = Lorebay always sends confirm links. You're receivin
 
 # A summary email's rows for the requests waiting on the reader.
 server-digest-row-title = { $title }
+server-digest-question-quoted = "{ $words }"
+server-digest-question-words = { $words }
+server-digest-asker = { $asker }
 server-digest-a-task = a task
 server-digest-row-keyed-title = { $key } { $title }
 server-digest-row-open = Open { $title }
@@ -52,7 +55,10 @@ server-digest-goals-outside = { $space }: { $done ->
    *[other] { $done } tasks done
     }, { $failed } failed
 server-digest-goals-update = { $headline } — { $author }, { $health }.
+server-digest-goals-update-derived = { $headline } — { $author }. The rules say this goal is { $health }.
 server-digest-goals-derived = The rules say this goal is { $health }.
+server-digest-goals-no-update-since-derived = No goal update since { $date }. The rules say this goal is { $health }.
+server-digest-goals-no-update-derived = No goal update yet. The rules say this goal is { $health }.
 server-digest-goals-no-update-since = { $results ->
     [0] No goal update since { $date }.
     [one] No goal update since { $date }; 1 result in this digest.

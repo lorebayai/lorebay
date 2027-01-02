@@ -3933,12 +3933,24 @@ layout, so they read as the same product.
 - Email has no icons or file pictures. A 40px square in the agent's color,
   with its initial and its tool's mark, may stand beside who acts. The initial
   still reads with images off.
-- A digest request or goal row starts with the underlined title link.
-  The line below gives the author and quote in `body-lg` and
-  `on-surface`. Put the wait beside the title and any spend, time and counts
-  after the quote in muted `body-sm`. Use words for spend and time. Separate
-  rows with `md` spacing and sections with `lg` spacing and a rule, each
-  under a semibold `body-lg` heading.
+- The daily email starts with the organization's name (or “For you” in a
+  Personal namespace) and date, then a large waiting count (`72px` numeral)
+  and a 52px filled teal “Answer now” button. Below sit up to three waiting
+  rows (underlined question link and muted asker line), a “more in your
+  Inbox” link when more wait, a rule, and one line of linked counts for
+  results, failed tasks, changed goals, and other updates (omitting any
+  zero). When nothing waits and news exists, it leads with the first
+  non-zero count, “See them”, result rows (name and maker), and “Nothing is
+  waiting on you.”
+- The weekly email starts with the organization's name (or “For you”) and
+  “Your goals” with its date range, then how many goals are off track (or
+  “All goals on track” / “No goals off track”) and a 52px filled teal “See
+  what's wrong” (or “See your goals”) button. Goals follow off-track first
+  with underlined title link, `<p> of <t> checks`, the 6px teal bar, and
+  one status line showing current health when set. Any waiting requests,
+  updates, and outside-goal work follow below rules, with no bracketed
+  counts or chips. With no goals, the weekly email falls back to the daily
+  hero instead of claiming goals are on track.
 - An email can supply a hidden preheader for the mail client's inbox
   preview. The digest uses up to 80 characters for the first waiting
   request's asker and words, or its first included update or quiet line
