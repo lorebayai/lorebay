@@ -478,7 +478,7 @@ pub async fn read_started_agent_file(
 
 async fn read_started_task_file(
     state: &LibraryState,
-    handle: &OperationHandle<'_>,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     (parent, row): (file::Model, version::Model),
 ) -> Result<StartedAgentFile, AgentFileError> {
