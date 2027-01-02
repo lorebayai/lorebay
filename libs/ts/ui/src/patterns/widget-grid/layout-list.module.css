@@ -194,6 +194,7 @@
 }
 
 .footerNotice {
+  padding-block-end: var(--space-xs);
   margin: 0;
   padding: var(--space-xs) var(--space-md) 0;
   color: var(--color-on-surface-muted);

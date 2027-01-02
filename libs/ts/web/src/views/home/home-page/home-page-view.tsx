@@ -126,7 +126,6 @@ import {
   type HomeLayout,
   type HomeLayoutChange,
   type HomeMode,
-  type HomePanel,
   type HomeQueue,
   type HomeSpace,
   type HomeWidgetStatus,
@@ -197,7 +196,7 @@ export interface HomePageViewProps {
   attention: "waiting" | "changes";
   layout: HomeLayout;
   edit?: HomeEdit;
-  onStartEdit?: (panel: HomePanel) => void;
+  onStartEdit?: () => void;
   /** A promise that rejects says the change was not saved. */
   onTemplateChange?: (id: string, scope: HomeActionScope) => unknown;
   onLayoutChange?: HomeLayoutChange;
@@ -485,18 +484,21 @@ function EmptySpaceContact({
 
 function EditLayoutButton({
   onStartEdit,
+  triggerRef,
 }: {
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   onStartEdit: NonNullable<HomePageViewProps["onStartEdit"]>;
 }) {
   const t = useTranslations();
   return (
     <Button
+      ref={triggerRef}
       className={css.editLayout}
       variant="secondary"
       leadingIcon={LayoutGrid}
       data-home-edit-start=""
       onClick={() => {
-        onStartEdit(null);
+        onStartEdit();
       }}
     >
       {t("web.home.view.editLayout")}
@@ -651,9 +653,9 @@ export function HomePageView(props: HomePageViewProps) {
   const onStartEdit = props.onStartEdit;
   const startEditing =
     onStartEdit &&
-    ((panel: HomePanel) => {
+    (() => {
       setActionError(undefined);
-      onStartEdit(panel);
+      onStartEdit();
     });
   const {
     frame,
@@ -1402,7 +1404,7 @@ function HomePageContent({
           !(
             item.kind === "waiting" &&
             !hadWaiting &&
-            (waitingState === "ready" || waitingState === "loading")
+            waitingState === "ready"
           ) &&
           !(
             !leftItems?.has(item.id) &&
@@ -1551,16 +1553,16 @@ function HomePageContent({
     return undefined;
   }
 
-  function renderWidget(item: LayoutItem, preview = false) {
+  function renderWidget(item: LayoutItem) {
     const spaceWidget = spaceWidgets?.[item.kind];
     if (spaceWidget)
       return (
         <WidgetFrame
           title={spaceWidget.title}
           icon={spaceWidget.icon}
-          size={phone && !preview ? "phone" : item.size}
+          size={phone ? "phone" : item.size}
           headingLevel={2}
-          onTitleOpen={preview ? undefined : spaceWidget.onOpen}
+          onTitleOpen={spaceWidget.onOpen}
         >
           {spaceWidget.body}
         </WidgetFrame>
@@ -1569,14 +1571,13 @@ function HomePageContent({
     if (!widgetKind(kind)) {
       const fill = hostWidget?.[item.id];
       if (filled(fill)) return fill;
-      return preview ? null : (
+      return (
         <Card>
           <p className={css.widgetMessage}>{t("web.home.view.cantShow")}</p>
         </Card>
       );
     }
     if (!widgetAllowed(kind, item)) {
-      if (preview) return null;
       return (
         <WidgetCard kind={kind} spaces={[]}>
           <p className={css.widgetMessage}>{t("web.home.view.cantView")}</p>
@@ -1601,7 +1602,7 @@ function HomePageContent({
     const waiting = kind === "waiting";
     const promoted = waiting && waitingFirst && items[0]?.id === item.id;
     const waitingRequests = promoted ? open : sortedRequests;
-    const waitingLead = preview ? undefined : waitingRequests[0];
+    const waitingLead = waitingRequests[0];
     const sortedAgents = roster
       .filter(
         (entry) =>
@@ -1621,11 +1622,8 @@ function HomePageContent({
     const left =
       !promoted && (leftName !== undefined || Boolean(leftItems?.has(item.id)));
     const status = widgetStates?.[kind];
-    // A preview shows its source's own state, so one still on its way doesn't read as empty.
-    const availability = preview
-      ? (status?.state ?? "ready")
-      : reading(kind, null).state;
-    const staleAge = !preview && status?.state === "stale" ? status.age : null;
+    const availability = reading(kind, null).state;
+    const staleAge = status?.state === "stale" ? status.age : null;
     const body = left ? (
       <div className={css.widgetMessage}>
         <span>
@@ -1673,8 +1671,8 @@ function HomePageContent({
           waitingLead ? requestInboxHref(waitingLead) : undefined
         }
         onAnswer={queue.onAnswer ? answer : undefined}
-        hideTotal={availability === "ready" && !offline && !preview}
-        headingLevel={!!open.length && !preview ? 2 : 3}
+        hideTotal={availability === "ready" && !offline}
+        headingLevel={!!open.length ? 2 : 3}
         quiet={
           activeEdit ||
           !!read ||
@@ -1690,8 +1688,8 @@ function HomePageContent({
           offline ||
           availability !== "ready"
         }
-        phone={phone && !preview}
-        preview={preview}
+        phone={phone}
+
         inboxHref={inboxHref}
         onNavigate={navigation.onNavigate}
       />
@@ -1704,29 +1702,29 @@ function HomePageContent({
             ? sortedGoals.filter((item) => item.space === current)
             : sortedGoals
         }
-        onOpen={preview ? undefined : onOpen}
+        onOpen={onOpen}
         limit={3}
         detail={false}
         history={false}
         requests={widgetRequests}
         current={Boolean(current)}
-        phone={phone && !preview}
+        phone={phone}
       />
     ) : kind === "agents" ? (
       <AgentList
         spaces={spaces}
         agents={sortedAgents}
         requests={widgetRequests}
-        phone={phone && !preview}
-        onOpen={preview ? undefined : onOpen}
+        phone={phone}
+        onOpen={onOpen}
         onAsk={!canAnswer || offline ? undefined : openRequest}
         limit={phone ? 1 : 3}
         compact
-        hideFailedTally={!phone && !preview}
+        hideFailedTally={!phone}
         detail={false}
-        shownRequest={preview ? undefined : first?.id}
+        shownRequest={first?.id}
         onBring={
-          canStart && !preview && agentsHref
+          canStart && agentsHref
             ? () => {
                 navigate(agentsHref);
               }
@@ -1748,8 +1746,8 @@ function HomePageContent({
           activityHref={activityHref}
           changes={changeRows(subjectSpaceId, scopes, preference)}
           limit={3}
-          phone={phone && !preview}
-          onOpen={preview ? undefined : onOpen}
+          phone={phone}
+          onOpen={onOpen}
         />
       </>
     ) : (
@@ -1761,8 +1759,8 @@ function HomePageContent({
         filters={preference.filters}
         kind={kind}
         size={item.size}
-        phone={phone && !preview}
-        preview={preview}
+        phone={phone}
+
         scope={scopes}
         visibleSpaces={visibleSpaceIds}
         waiting={open}
@@ -1793,8 +1791,6 @@ function HomePageContent({
           return { ...entry, space: next[0], scope: next };
         });
     }
-
-    if (preview) return body;
 
     const headerHref = widgetDestination(kind, scopes, subjectSpaceId, current);
     const agentFailedCount =
@@ -1833,8 +1829,13 @@ function HomePageContent({
           title={title}
           headingNote={headingNote}
           waiting={kind === "waiting" && !!open.length}
-          hideHeader={kind === "waiting" && !!open.length && !preview}
-          preview={preview}
+          hideHeader={
+            kind === "waiting" &&
+            !!open.length &&
+            availability !== "failed" &&
+            availability !== "loading"
+          }
+
           onOpen={
             left ||
             activeEdit ||
@@ -2407,6 +2408,8 @@ function HomePageContent({
       )}
     </>
   );
+  const editTriggerRef = useRef<HTMLButtonElement>(null);
+  const removedItems = useRef(new Map<string, LayoutItem>());
   const renderLayoutList = (isPhone: boolean) => {
     if (!editing) return null;
     const draftItems = editing.layout.items;
@@ -2416,7 +2419,7 @@ function HomePageContent({
     const kindCounts = new Map<string, number>();
     for (const item of draftItems)
       kindCounts.set(item.kind, (kindCounts.get(item.kind) ?? 0) + 1);
-    const onEntries: LayoutListEntry[] = draftItems
+    let onEntries: LayoutListEntry[] = draftItems
       .filter(
         (item) => !widgetKind(item.kind) || widgetAllowed(item.kind, item),
       )
@@ -2497,7 +2500,21 @@ function HomePageContent({
           onScopeChange: canScope ? applyScope : undefined,
         };
       });
-    const onKinds = new Set(draftItems.map(({ kind }) => kind));
+    const waitingEntry = onEntries.find(({ kind }) => kind === "waiting");
+    const forcedWaiting = hadWaiting && !waitingEntry;
+    if (hadWaiting) {
+      onEntries = [
+        waitingEntry ?? {
+          id: "waiting-forced",
+          kind: "waiting",
+          label: currentTitles("waiting"),
+          on: true,
+          lockedOn: true,
+        },
+        ...onEntries.filter(({ kind }) => kind !== "waiting"),
+      ];
+    }
+    const onKinds = new Set(onEntries.map(({ kind }) => kind));
     const offEntries: LayoutListEntry[] = cardOptions
       .filter(([kind]) => !onKinds.has(kind))
       .map(([kind, { title }]) => ({
@@ -2538,6 +2555,8 @@ function HomePageContent({
     const primaryError = editing.saveError ?? actionError;
     return (
       <LayoutList
+        key={String(Boolean(editing.layoutChanged))}
+        triggerRef={editTriggerRef}
         open
         phone={isPhone}
         disabled={offline}
@@ -2545,6 +2564,7 @@ function HomePageContent({
         trigger={
           !isPhone ? (
             <Button
+              ref={editTriggerRef}
               className={css.editLayout}
               variant="secondary"
               leadingIcon={LayoutGrid}
@@ -2585,13 +2605,25 @@ function HomePageContent({
             : undefined
         }
         onOpenChange={(next) => {
-          if (!next) cancelEdit();
+          if (!next) {
+            removedItems.current.clear();
+            cancelEdit();
+          }
         }}
-        onToggle={(id, on) => {
+        onToggle={(id, on, index) => {
           if (on) {
-            const kind = id.replace(/^off:/u, "");
-            editing.onAdd(kind);
+            if (index === undefined) editing.onAdd(id.replace(/^off:/u, ""));
+            else {
+              const row = removedItems.current.get(id);
+              if (row)
+                editing.onAdd(row.kind, undefined, {
+                  id,
+                  index: Math.max(0, index - Number(forcedWaiting)),
+                });
+            }
           } else {
+            const row = draftItems.find((item) => item.id === id);
+            if (row) removedItems.current.set(id, row);
             changeDraft(draftItems.filter((item) => item.id !== id));
           }
         }}
@@ -2651,21 +2683,28 @@ function HomePageContent({
       !renderItems.some((item) => item.kind === kind),
   );
   const mandatoryReadNotice =
-    failedMandatory.length && (onRetryWidget || onRefresh) ? (
-      <Notice tone="danger" role="alert">
-        <span>{t("web.home.view.loadFailedLine")}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            if (onRetryWidget) failedMandatory.forEach(onRetryWidget);
-            else onRefresh?.();
-          }}
-        >
-          {t("web.home.view.tryAgain")}
-        </Button>
+    failedMandatory.length > 0 &&
+    failedMandatory.map((kind) => (
+      <Notice key={kind} tone="danger" role="alert">
+        <span>
+          {t("web.home.view.cardLoadFailed", {
+            card: widgetCatalog[kind].title,
+          })}
+        </span>
+        {(onRetryWidget || onRefresh) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (onRetryWidget) onRetryWidget(kind);
+              else onRefresh?.();
+            }}
+          >
+            {t("web.home.view.loadAgain")}
+          </Button>
+        )}
       </Notice>
-    ) : undefined;
+    ));
   const phoneMoreInbox =
     phone && waitingTotal > 1 && inboxHref ? (
       <p className={css.phoneMore}>
@@ -2742,6 +2781,7 @@ function HomePageContent({
         <MenuTrigger
           render={
             <IconButton
+              ref={editTriggerRef}
               icon={Ellipsis}
               label={t("web.home.view.homeMenu")}
               size="touch"
@@ -2752,7 +2792,7 @@ function HomePageContent({
         <MenuContent align="end" aria-label={t("web.home.view.homeMenu")}>
           <MenuItem
             onSelect={() => {
-              onStartEdit(null);
+              onStartEdit();
             }}
           >
             {t("web.home.view.editLayout")}
@@ -2845,11 +2885,13 @@ function HomePageContent({
                     {renderHomeSentence(t, sentence, navigation.onNavigate)}
                   </span>
                 </h1>
-                {!phoneHeaderMenu &&
-                  ready &&
-                  canEdit &&
-                  !activeEdit &&
-                  onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
+                {!phone && ready && canEdit && !editing && onStartEdit && (
+                  <EditLayoutButton
+                    onStartEdit={onStartEdit}
+                    triggerRef={editTriggerRef}
+                  />
+                )}
+                {phone && !phoneHeaderMenu && layoutMenu}
                 {phoneHeaderMenu && layoutMenu && (
                   <PhoneHeaderEnd>{layoutMenu}</PhoneHeaderEnd>
                 )}
@@ -2977,18 +3019,12 @@ function HomePageContent({
                 className={css.templateSkeleton}
               >
                 <VisuallyHidden>{t("web.home.view.loading")}</VisuallyHidden>
-                {arrangement(phone, renderItems, (item) => (
-                  <div
-                    className={css.skeletonCard}
-                    data-size={item.size}
-                    aria-hidden="true"
-                  >
+                {arrangement(phone, renderItems, () => (
+                  <div className={css.skeletonCard} aria-hidden="true">
                     <Skeleton className={css.skeletonHeading} />
                     <Skeleton className={css.skeletonFigure} />
                     <Skeleton className={css.skeletonRow} />
-                    {item.size !== "S" && (
-                      <Skeleton className={css.skeletonRow} />
-                    )}
+                    <Skeleton className={css.skeletonRow} />
                   </div>
                 ))}
               </div>

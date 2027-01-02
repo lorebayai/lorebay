@@ -996,8 +996,6 @@ function OverviewStory({
   function closeEdit() {
     setConflict(false);
     setEditState("saved");
-    setGalleryOpen("closed");
-    setTemplatesOpen(false);
   }
   const canEdit = mayEdit && addressState(state) === "ready";
   const saveLayout = (next: readonly PageWidget[], chosen?: string) => {

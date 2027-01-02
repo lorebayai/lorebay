@@ -166,14 +166,7 @@ export type SpaceOverviewViewProps = {
   phoneFooter?: HTMLElement | null;
 };
 
-const loadingWidgets: readonly PageWidget[] = [
-  { id: "goals", kind: "goals", size: "M" },
-  { id: "deadlines", kind: "deadlines", size: "S" },
-  { id: "waiting", kind: "waiting", size: "M" },
-  { id: "changes", kind: "changes", size: "S" },
-  { id: "agents", kind: "agents", size: "M" },
-  { id: "feed", kind: "feed", size: "S" },
-];
+const loadingWidgets = ["goals", "waiting", "agents", "results"];
 
 function OverviewHeading({
   title,
@@ -214,11 +207,9 @@ function LoadingOverview({
       </div>
       <Delayed aria-hidden="true">
         <CardGrid count={loadingWidgets.length} phone={phone}>
-          {loadingWidgets.map(({ id, kind }) => (
+          {loadingWidgets.map((id) => (
             <CardGridItem key={id}>
-              <div data-section={phone ? undefined : kind}>
-                <Skeleton className={css.loadingSheet} shape="sheet" />
-              </div>
+              <Skeleton className={css.loadingSheet} shape="sheet" />
             </CardGridItem>
           ))}
         </CardGrid>
@@ -472,6 +463,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       spaceId,
       params,
     }) ?? goals?.create;
+  const emptyGoalsHref = visibleRoute("goals", params, spaceId);
+  const emptyHref = emptyGoalsHref ?? visibleRoute("tasks", params, spaceId);
   const connectHref = visibleRoute("my_agents");
   const setupInvite = props.setupInvite;
   const inviteHref =
@@ -744,6 +737,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       }));
       return (
         <LayoutList
+          key={editorData.session}
           open
           phone={props.phone}
           mode="manual"
@@ -769,8 +763,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           onOpenChange={(next) => {
             if (!next && !edit.saving) edit.onCancel();
           }}
-          onToggle={(id, on) => {
-            layout.toggleWidget?.(id, on);
+          onToggle={(id, on, index) => {
+            layout.toggleWidget?.(id, on, index);
           }}
           onReorder={(orderedIds) => {
             const byId = new Map(edit.items.map((item) => [item.id, item]));
@@ -1049,12 +1043,28 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         !waiting &&
         !line &&
         !hasFailed &&
+        !props.unansweredNotice &&
         displayedItems.length === 0 && (
           <EmptyState
             className={css.emptyState}
             reason="seal"
             title={t("web.spaceOverview.overview.emptySpaceViewer")}
-            description={null}
+            description={t("web.spaceOverview.overview.emptySpaceViewerLine")}
+            action={
+              emptyHref && (
+                <Button
+                  variant="secondary"
+                  render={<a href={emptyHref} />}
+                  onClick={(event) => {
+                    followRouteLink(event, emptyHref, navigation.onNavigate);
+                  }}
+                >
+                  {emptyGoalsHref
+                    ? t("web.spaceOverview.overview.openGoals")
+                    : t("web.spaceOverview.overview.openTasks")}
+                </Button>
+              )
+            }
           />
         )}
       {!homePicker && props.receipt && <p role="status">{props.receipt}</p>}
@@ -1268,7 +1278,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         })()
       ) : (
         <CardGrid count={displayedItems.length} phone={props.phone}>
-          {displayedItems.map((item) => {
+          {[
+            ...displayedItems,
+            ...(layout.removed ?? []).filter(
+              ({ id }) => !displayedItems.some((item) => item.id === id),
+            ),
+          ].map((item) => {
             const widget = widgets[item.kind];
             if (!widget) return null;
             const frame = {
@@ -1292,7 +1307,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 navigation={navigation}
               />
             );
-            return <CardGridItem key={item.id}>{node}</CardGridItem>;
+            return (
+              <CardGridItem
+                key={item.id}
+                hidden={layout.removed?.some(({ id }) => id === item.id)}
+              >
+                {node}
+              </CardGridItem>
+            );
           })}
         </CardGrid>
       )}

@@ -288,30 +288,8 @@
   padding-block-end: calc(1lh + var(--space-lg) + 2 * var(--space-xs));
 }
 
-.loadingTrayTitle {
-  inline-size: min(7rem, 70%);
-  margin: var(--space-xs);
-}
-
 .loadingSheet {
-  --skeleton-block-height: 260px;
-}
-
-[data-section="waiting"] > .loadingSheet {
-  --skeleton-block-height: 345px;
-}
-
-[data-section="agents"] > .loadingSheet {
-  --skeleton-block-height: 530px;
-}
-
-.phoneEdit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-xs);
-  min-inline-size: 0;
+  --skeleton-block-height: var(--card-grid-height);
 }
 
 .phoneSummaryList {

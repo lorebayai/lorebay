@@ -62,10 +62,11 @@ type SpaceLayoutState = Pick<SpaceLayout, "items" | "onEdit"> & {
       onSaveMine: () => void;
     };
   };
+  removed?: readonly PageWidget[];
   template?: string;
   applyTemplate?: (id: string) => void;
   resetTemplate?: () => void;
-  toggleWidget?: (id: string, on: boolean) => void;
+  toggleWidget?: (id: string, on: boolean, index?: number) => void;
 };
 
 export function useSpaceLayout(
@@ -79,9 +80,9 @@ export function useSpaceLayout(
   const [draft, setDraft] = useState(layout.items);
   const [template, setTemplate] = useState(editor?.template);
   const [replaced, setReplaced] = useState(false);
-  const [removed, setRemoved] = useState<
-    Readonly<Record<string, { item: PageWidget; index: number }>>
-  >({});
+  const [removed, setRemoved] = useState<Readonly<Record<string, PageWidget>>>(
+    {},
+  );
   if (started !== session) {
     setStarted(session);
     setDraft(layout.items);
@@ -109,21 +110,21 @@ export function useSpaceLayout(
       setRemoved({});
     }
   }
-  function toggleWidget(id: string, on: boolean) {
+  function toggleWidget(id: string, on: boolean, index?: number) {
     if (on) {
       const kind = id.replace(/^off:/u, "");
-      const remembered = removed[kind];
+      const remembered = removed[id];
       if (remembered) {
         setDraft((rows) => {
-          if (rows.some((row) => row.id === remembered.item.id)) return rows;
+          if (rows.some((row) => row.id === remembered.id)) return rows;
           const next = [...rows];
-          const at = Math.min(Math.max(0, remembered.index), next.length);
-          next.splice(at, 0, remembered.item);
+          const at = Math.min(index ?? next.length, next.length);
+          next.splice(at, 0, remembered);
           return next;
         });
         setRemoved((current) =>
           Object.fromEntries(
-            Object.entries(current).filter(([key]) => key !== kind),
+            Object.entries(current).filter(([key]) => key !== id),
           ),
         );
         return;
@@ -146,7 +147,7 @@ export function useSpaceLayout(
       if (found) {
         setRemoved((current) => ({
           ...current,
-          [found.kind]: { item: found, index },
+          [id]: found,
         }));
       }
       setDraft((rows) => rows.filter((item) => item.id !== id));
@@ -211,6 +212,7 @@ export function useSpaceLayout(
     edit,
     onEdit: layout.onEdit,
     template,
+    removed: Object.values(removed),
     applyTemplate,
     resetTemplate: reset,
     toggleWidget,

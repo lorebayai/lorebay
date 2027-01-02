@@ -875,7 +875,6 @@ function ThrowingHomeEdit() {
           editing
             ? {
                 layout: draft,
-                panel: null,
                 saveError:
                   saveAttempts === 1
                     ? "Couldn’t save this change. Try again."
@@ -909,7 +908,6 @@ function ThrowingHomeEdit() {
                   setEditing(false);
                 },
                 onReset: setDraft,
-                onPanelChange: () => undefined,
                 onAdd: () => false,
               }
             : undefined
@@ -967,14 +965,12 @@ function StorageLayoutStory() {
         editing
           ? {
               layout,
-              panel: null,
               onCancel: () => {
                 setEditing(false);
               },
               onItemsChange: () => false,
               onSave: () => false,
               onReset: () => undefined,
-              onPanelChange: () => undefined,
               onAdd: () => false,
             }
           : undefined

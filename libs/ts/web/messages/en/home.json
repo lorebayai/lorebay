@@ -330,6 +330,8 @@
     "switchToDecide": "Switch Home to Decide",
     "dismissSetup": "Dismiss setup message",
     "addWidgetQuestion": "Add {title} to Home?",
+    "cardLoadFailed": "{card} didn’t load.",
+    "loadAgain": "Load again",
     "addWidget": "Add",
     "dismissWidget": "Dismiss",
     "findOpenSpace": "Find an open space in <spaceMark>{space}</spaceMark>.",

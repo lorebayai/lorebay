@@ -44,7 +44,6 @@ export type HomeLayout = {
   revision?: number;
   trackTemplate?: "first" | "setup";
 };
-export type HomePanel = "templates" | null;
 export const homeWidgetLimit = 50;
 
 export type HomeActionScope = Readonly<{
@@ -78,7 +77,6 @@ export type HomeLayoutChange =
 
 export type HomeEdit = {
   layout: HomeLayout;
-  panel: HomePanel;
   /** Every widget the save would write, drawn or not, for the layout limit. */
   itemCount?: number;
   /** Return true to accept these exact items before the controlled layout renders. */
@@ -94,8 +92,11 @@ export type HomeEdit = {
   onCancel: () => void;
   /** Resets the draft widgets to the template, keeping the draft's pin order. */
   onReset: (draft: HomeLayout) => void;
-  onPanelChange: (panel: HomePanel) => void;
-  onAdd: (kind: string, spaceId?: string) => boolean;
+  onAdd: (
+    kind: string,
+    spaceId?: string,
+    restore?: { id: string; index: number },
+  ) => boolean;
 };
 
 export type HomeWidgetStatus =

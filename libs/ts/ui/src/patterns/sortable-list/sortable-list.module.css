@@ -50,6 +50,10 @@
     background-color var(--duration-popover) var(--easing-in-out);
 }
 
+.gripSpace {
+  flex: 0 0 var(--space-xl);
+}
+
 .grip {
   position: relative;
   display: grid;
@@ -79,6 +83,10 @@
 }
 
 @media (pointer: coarse) {
+  .gripSpace {
+    flex-basis: var(--space-target-touch);
+  }
+
   .grip {
     width: var(--space-target-touch);
     height: var(--space-target-touch);

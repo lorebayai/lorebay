@@ -84,10 +84,6 @@
   gap: var(--space-xs);
 }
 
-.previewSheet {
-  --skeleton-block-height: 9rem;
-}
-
 .waitingFigure ul {
   display: grid;
   gap: 0;

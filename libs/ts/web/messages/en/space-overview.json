@@ -4,6 +4,9 @@
     "homeCardAdd": "Add",
     "homeCardAdded": "Added",
     "homeCardDone": "Done",
+    "openGoals": "Open goals",
+    "openTasks": "Open tasks",
+    "emptySpaceViewerLine": "Goals, requests, and active work will show up here.",
     "emptySpaceViewer": "Nothing to show yet.",
     "holdsUpCount": "{count, plural, one {# holds up work} other {# hold up work}}",
     "waitingPersonBlocking": "{count}, {blocking, plural, one {# holds up work} other {# hold up work}}",
@@ -25,7 +28,7 @@
     "phoneNewResultsCount": "{count, plural, one {# new} other {# new}}",
     "phoneLoadFailed": "Couldn’t load",
     "layoutUpdatesEveryone": "Saving updates the layout for everyone in this space.",
-    "seeAllGoalsCount": "{count, plural, one {See # goal} other {See all # goals}}",
+    "moreGoalsCount": "{count, plural, one {# more goal} other {# more goals}}",
     "answered": "Answered {answer}",
     "holdsUpWork": "Holds up work",
     "actorHoldsUpWork": "{name}, holds up work",
@@ -57,6 +60,8 @@
     "sortNearestDeadline": "Nearest deadline"
   },
   "client": {
+    "cardLoadFailed": "{card} didn’t load.",
+    "loadAgain": "Load again",
     "nobody": "nobody yet",
     "toAnswer": "to answer",
     "toApprove": "to approve",

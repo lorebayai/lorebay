@@ -21,7 +21,6 @@ import {
   homeWidgetLimit,
   type HomeLayout,
   type HomeMode,
-  type HomePanel,
   type HomeWidgetStatus,
 } from "../views/home/home-page/model";
 import type { Decisions as KnowledgeDecisions } from "../views/spaces/knowledge/review/review-model";
@@ -327,11 +326,11 @@ function HomeScenario({
   useEffect(() => {
     if (!linked) saveLayout(layoutKey, layout);
   }, [layoutKey, layout, linked]);
+  const [removedCards, setRemovedCards] = useState<
+    ReadonlyMap<string, LayoutItem>
+  >(new Map());
   const [draft, setDraft] = useState<HomeLayout>(layout);
   const [editing, setEditing] = useState(initialEdit.includes(state));
-  const [panel, setPanel] = useState<HomePanel>(
-    state === "templates" ? "templates" : null,
-  );
   const [mode, setMode] = useState(accountMode(state));
   const [failed, setFailed] = useState(state === "page-failed");
   const [refused, setRefused] = useState(state === "edit-refused");
@@ -737,9 +736,18 @@ function HomeScenario({
         editing
           ? {
               layout: draft,
-              panel,
-              onPanelChange: setPanel,
               onItemsChange: (items) => {
+                setRemovedCards(
+                  (current) =>
+                    new Map([
+                      ...current,
+                      ...draft.items
+                        .filter(
+                          ({ id }) => !items.some((item) => item.id === id),
+                        )
+                        .map((item) => [item.id, item] as const),
+                    ]),
+                );
                 setDraft((old) => ({ ...old, items }));
               },
               onPinOrderChange: phone
@@ -751,7 +759,6 @@ function HomeScenario({
               onCancel: () => {
                 setChanged(false);
                 setEditing(false);
-                setPanel(null);
               },
               layoutChanged: changed,
               onSave: () => {
@@ -762,14 +769,21 @@ function HomeScenario({
                 setChanged(false);
                 setLayout(draft);
                 setEditing(false);
-                setPanel(null);
               },
               onReset: () => {
                 setDraft(startLayout(draft.id));
               },
-              onAdd: (kind) => {
+              onAdd: (kind, _spaceId, restore) => {
                 if (draft.items.length >= homeWidgetLimit || !widgetKind(kind))
                   return false;
+                if (restore) {
+                  const item = removedCards.get(restore.id);
+                  if (!item) return false;
+                  const items = [...draft.items];
+                  items.splice(restore.index, 0, item);
+                  setDraft({ ...draft, items });
+                  return true;
+                }
                 const storageSpace =
                   kind === "storage"
                     ? data.spaces.find(({ id, lead }) => lead && id === "crew")
@@ -794,10 +808,9 @@ function HomeScenario({
             }
           : undefined
       }
-      onStartEdit={(next) => {
+      onStartEdit={() => {
         setDraft(layout);
         setEditing(true);
-        setPanel(next);
       }}
       onTemplateChange={(id) => {
         if (editing) setDraft(startLayout(id));
@@ -805,7 +818,6 @@ function HomeScenario({
           setLayout(startLayout(id));
           setSetupDismissed(true);
         }
-        setPanel(null);
       }}
       onOpenAddress={mountedFrame.onNavigate}
       onRefresh={() => {
