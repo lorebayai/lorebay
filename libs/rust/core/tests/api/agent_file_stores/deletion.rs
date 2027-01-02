@@ -92,6 +92,7 @@ async fn deletion_checks_space_access_before_reason() {
                         version: 1,
                         reason: String::new(),
                         confirm: true,
+                        confirmation: None,
                     },
                 )
                 .await
@@ -275,6 +276,7 @@ async fn remove(
                     version,
                     reason: reason.into(),
                     confirm,
+                    confirmation: None,
                 },
             )
             .await
@@ -302,11 +304,36 @@ async fn deletion_previews_references_and_keeps_attributed_tombstone() {
             .unwrap();
         let preview = preview_delete(&state, &f.person, &file.key, 1).await;
         assert_eq!(preview.number, 1);
+        assert!(preview.confirmation.is_some());
         assert_eq!(preview.results.len(), 1);
         assert_eq!(preview.results[0]["task"], task.key);
+        assert_eq!(preview.results[0]["task_title"], "Release evidence");
         assert_eq!(preview.results[0]["version"], 1);
         assert_eq!(preview.results[0]["task_id"], *task.task_id.expose());
         assert_eq!(preview.pins.len(), 1);
+        assert_eq!(preview.pins[0]["by_name"], "alice");
+        assert_eq!(preview.pins[0]["by_former"], false);
+        let stale = state
+            .run_write(async |write| {
+                delete_file_version(
+                    write,
+                    &f.person,
+                    FileAt {
+                        space: SPACE,
+                        file: &file.key,
+                    },
+                    FileVersionDeletion {
+                        version: 1,
+                        reason: "Outdated".into(),
+                        confirm: true,
+                        confirmation: Some("stale".into()),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "request.preview_changed");
         remove(store, &f.person, &file.key, (1, "Outdated", true))
             .await
             .unwrap();
