@@ -142,8 +142,8 @@ def atomic_write(path, content, mode=0o644):
         with handle:
             handle.write(content)
             handle.flush()
-            os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
         os.replace(temp_path, path)
         sync_dir(path.parent)
     finally:
@@ -162,8 +162,8 @@ def atomic_copy(source, destination, mode=0o644):
         with handle, Path(source).open("rb") as src:
             shutil.copyfileobj(src, handle)
             handle.flush()
-            os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
         os.replace(temp_path, destination)
         sync_dir(destination.parent)
     finally:
