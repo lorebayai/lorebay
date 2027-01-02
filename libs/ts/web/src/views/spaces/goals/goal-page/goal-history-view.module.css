@@ -9,6 +9,18 @@
   padding-block-start: var(--space-lg);
 }
 
+@container page-frame (inline-size >= 1000px) {
+  .page {
+    max-inline-size: 960px;
+  }
+}
+
+@container page-frame (inline-size >= 1240px) {
+  .page {
+    max-inline-size: var(--page-column-record-width);
+  }
+}
+
 .page:has(.back) {
   gap: var(--space-xs);
   padding-block-start: var(--space-3xs);
@@ -19,9 +31,20 @@
   padding-inline-start: 0;
 }
 
-.notice,
-.empty {
+.notice {
   inline-size: 100%;
+}
+
+.page:has(> .empty) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-block-start: 0;
+}
+
+.empty {
+  flex: 1;
+  align-content: center;
 }
 
 .loadMore {

@@ -1561,8 +1561,10 @@ here.
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a
   Display button opening a bottom sheet.
-- **Goal history list.** Centered 640px column
-  with a back link to the goal. One-line closed chapter rows show a check mark
+- **Goal history list.** Centered column with a back link to the goal, up to
+  640px below 1000px of page width, 960px from 1000px, and 1120px from 1240px.
+  Empty history centers the seal, heading, description and return link in the
+  available workspace. One-line closed chapter rows show a check mark
   (or red X and "Failed" when the chapter had an unreplaced failure), headline
   and date; author, summary, cover thumbnail and key events sit inside the
   expanded body. Older chapters fold into named months.
