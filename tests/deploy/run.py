@@ -1657,7 +1657,10 @@ class Suite:
             self.execute(host, "rm", "-f", "/tmp/hold443.pid", check=False)
         self.say("PASS setup_refuses_port_443_and_leaves_nothing")
 
-    def setup_expect_refusal(self, host, archives, expected, description, admin="server-admin"):
+    def setup_expect_refusal(self, host, archives, expected, description, admin="server-admin", own_cert=True):
+        cert_args = (
+            ("--certificate", "/srv/inputs/certificate.pem", "--key", "/srv/inputs/key.pem") if own_cert else ()
+        )
         res = self.execute(
             host,
             "python3",
@@ -1670,10 +1673,7 @@ class Suite:
             self.domain,
             "--admin",
             admin,
-            "--certificate",
-            "/srv/inputs/certificate.pem",
-            "--key",
-            "/srv/inputs/key.pem",
+            *cert_args,
             check=False,
         )
         require(
@@ -1717,6 +1717,20 @@ class Suite:
                 admin=admin,
             )
         self.say("PASS setup_refuses_invalid_admin_usernames_and_leaves_nothing")
+
+    def setup_refusal_openssl(self, host):
+        self.execute(host, "mv", "/usr/bin/openssl", "/usr/bin/openssl.real")
+        try:
+            self.setup_expect_refusal(
+                host,
+                "/srv/archives",
+                "OpenSSL",
+                "missing openssl in Let's Encrypt mode",
+                own_cert=False,
+            )
+        finally:
+            self.execute(host, "mv", "-f", "/usr/bin/openssl.real", "/usr/bin/openssl", check=False)
+        self.say("PASS setup_refuses_missing_openssl_and_leaves_nothing")
 
     def setup_interrupted_and_rerun(self, host):
         inner = (
@@ -1800,6 +1814,7 @@ class Suite:
             self.setup_refusal_443(host)
             self.setup_refusal_checksum(host)
             self.setup_refusal_admin(host)
+            self.setup_refusal_openssl(host)
             setup_link, setup_out = self.setup_interrupted_and_rerun(host)
             self.execute(host, "lorebay-server", "lorebayd", "--version")
             self.execute(host, "lorebay-server", "lorebayd", "restore", "status")

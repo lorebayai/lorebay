@@ -230,6 +230,14 @@ def _check_host(tls_mode):
             fail("Docker with Compose is required: https://docs.docker.com/engine/install/")
         if result.returncode != 0:
             fail("Docker with Compose is required: https://docs.docker.com/engine/install/")
+    try:
+        openssl_result = subprocess.run(
+            ("openssl", "version"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+    except OSError:
+        fail("OpenSSL is required; install the openssl package and try again")
+    if openssl_result.returncode != 0:
+        fail("OpenSSL is required; install the openssl package and try again")
     if tls_mode == "letsencrypt" and not Path("/run/systemd/system").is_dir():
         fail("systemd is required for Let's Encrypt renewal; use --certificate and --key instead")
     probe = ROOT_DIR

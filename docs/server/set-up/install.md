@@ -8,7 +8,8 @@ commands and two answers. To install without Docker, see
 
 ## What you need
 
-- An `x86_64` Linux server with Docker (with Compose) and Python 3.11+.
+- An `x86_64` Linux server with Docker (with Compose), Python 3.11+, and
+  OpenSSL.
 - A lowercase DNS name pointing at the server.
 - Ports `80` and `443` open and free.
 
