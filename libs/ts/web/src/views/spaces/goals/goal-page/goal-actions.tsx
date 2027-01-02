@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { EntityPicker } from "@lorebay/ui/entity-picker";
 import { useFormats } from "@lorebay/ui/format";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -144,36 +145,46 @@ export function MakeRepeat({
   const format = useFormats();
   const id = useId();
   const [period, setPeriod] = useState<Period>("week");
-  const effects = [
-    `${id}-loses`,
-    budget && `${id}-budget`,
-    confirmationWaits && `${id}-request`,
-  ]
-    .filter(Boolean)
-    .join(" ");
   return (
-    <DecisionShell
-      answer
-      title={t("web.goalPages.actions.makeRepeatTitle")}
-      context={context}
-      phone={phone}
-      onClose={onClose}
-      actions={
+    <ConfirmDialog
+      open
+      presentation={phone ? "sheet" : "dialog"}
+      title={t("web.goalPages.actions.makeRepeatTitle", {
+        name: isolate(context),
+      })}
+      description={
         <>
-          <Button
-            size={phone ? "touch" : "lg"}
-            variant="primary"
-            loading={busy}
-            aria-describedby={effects}
-            onClick={() => {
-              onConfirm(period);
-            }}
-          >
-            {t("web.goalPages.actions.makeRepeat")}
-          </Button>
-          <Cancel phone={phone} onClick={onClose} />
+          <span className={css.sentence}>
+            {t("web.goalPages.actions.makeRepeatLoses")}
+          </span>
+          {budget && (
+            <span className={css.sentence}>
+              {t.rich("web.goalPages.actions.makeRepeatBudget", {
+                budget,
+                v: bdi,
+              })}
+            </span>
+          )}
+          {confirmationWaits && (
+            <span className={css.sentence}>
+              {t("web.goalPages.actions.makeRepeatRequest")}
+            </span>
+          )}
         </>
       }
+      cancelLabel={t("web.goalPages.actions.cancel")}
+      confirmLabel={t("web.goalPages.actions.makeRepeat")}
+      confirmLoading={busy}
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (busy) {
+          details.cancel();
+        } else if (details.returnValue === "confirm") {
+          // The box stays until the server answers.
+          details.cancel();
+          onConfirm(period);
+        } else onClose();
+      }}
     >
       <div className={css.field}>
         <Select
@@ -197,31 +208,17 @@ export function MakeRepeat({
             </SelectList>
           </SelectContent>
         </Select>
-      </div>
-      <p id={`${id}-end`}>
-        {t("web.goalPages.actions.firstPeriodEnds", {
-          date: format.dateTime(firstPeriodEnd(today, period), {
-            month: "long",
-            day: "numeric",
-          }),
-        })}
-      </p>
-      <p id={`${id}-loses`}>{t("web.goalPages.actions.makeRepeatLoses")}</p>
-      {budget && (
-        <p id={`${id}-budget`}>
-          {t.rich("web.goalPages.actions.makeRepeatBudget", {
-            budget,
-            v: bdi,
+        <span id={`${id}-end`}>
+          {t("web.goalPages.actions.firstPeriodEnds", {
+            date: format.dateTime(firstPeriodEnd(today, period), {
+              month: "long",
+              day: "numeric",
+            }),
           })}
-        </p>
-      )}
-      {confirmationWaits && (
-        <p id={`${id}-request`}>
-          {t("web.goalPages.actions.makeRepeatRequest")}
-        </p>
-      )}
+        </span>
+      </div>
       <OutcomeLine outcome={outcome} />
-    </DecisionShell>
+    </ConfirmDialog>
   );
 }
 

@@ -408,8 +408,7 @@ export function sampleStatus(
     return { word: "New", reason: "No agent yet" };
   if (state === "first-update")
     return { word: "New", reason: "First update due Nov 27." };
-  if (state.startsWith("standing"))
-    return { word: "On track", reason: "Held 7 of 8 weeks", tone: "on" };
+  if (state.startsWith("standing")) return { word: "On track", tone: "on" };
   if (sample.isReady)
     return {
       word: "Ready",

@@ -141,6 +141,13 @@
 .label {
   font: var(--type-label-md);
 }
+.sentence {
+  display: block;
+  color: var(--color-on-surface);
+}
+.sentence + .sentence {
+  margin-block-start: var(--space-md);
+}
 .list {
   margin: 0;
   padding: 0;

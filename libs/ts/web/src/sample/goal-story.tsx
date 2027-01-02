@@ -1765,8 +1765,11 @@ function GoalRecordStory({
             due={record && !record.due ? undefined : visible.due}
             dateLabel={
               details.periods || visible.period
-                ? `Every ${visible.period || "week"}`
+                ? `${{ day: "Daily", month: "Monthly" }[visible.period ?? ""] ?? "Weekly"}, again on Monday`
                 : undefined
+            }
+            againLabel={
+              details.periods || visible.period ? "again on Monday" : undefined
             }
             spend={
               visible.spend && {

@@ -92,6 +92,8 @@ export interface GoalPageViewProps extends SceneNavigation {
   spaceName?: string;
   backHref?: string;
   dateLabel?: string;
+  /** Replaces the date where the periods already say how often. */
+  againLabel?: string;
   periods?: readonly StandingPeriod[];
   periodUnit?: string;
   tasksCount?: number;
@@ -784,6 +786,7 @@ function GoalPage(input: GoalPageViewProps) {
     /^(Due|Every|Daily|Weekly|Monthly)\b/u,
     (match) => match.toLowerCase(),
   );
+  const periodsDateText = props.againLabel ?? phoneDateText;
   const statusAdditionalBlock = status.additional && (
     <div className={css.additionalReasons}>
       <Disclosure>
@@ -984,7 +987,7 @@ function GoalPage(input: GoalPageViewProps) {
                     </h2>
                     <p data-tone={status.tone === "off" ? "off" : undefined}>
                       {status.word}
-                      {phoneDateText ? `, ${phoneDateText}` : ""}
+                      {periodsDateText ? `, ${periodsDateText}` : ""}
                     </p>
                     {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
