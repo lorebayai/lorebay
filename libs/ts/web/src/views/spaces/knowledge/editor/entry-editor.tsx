@@ -472,7 +472,9 @@ export function EntryEditor({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const [mode, setMode] = useState<MarkdownEditorMode>("formatted");
+  const [mode, setMode] = useState<MarkdownEditorMode>(() =>
+    canEditFormatted(draft.body) ? "formatted" : "markdown",
+  );
   const [formatting, setFormatting] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const newFolderInput = useRef<HTMLInputElement>(null);
@@ -610,7 +612,6 @@ export function EntryEditor({
     );
 
   const unsupported = !canEditFormatted(draft.body);
-  const effectiveMode: MarkdownEditorMode = unsupported ? "markdown" : mode;
   const unfollowable = deadLinks(draft.body, markdownLinks);
 
   const titleField = (
@@ -885,15 +886,13 @@ export function EntryEditor({
             <Button
               variant="ghost"
               size={size}
-              leadingIcon={effectiveMode === "markdown" ? Check : undefined}
-              aria-pressed={effectiveMode === "markdown"}
-              disabled={unsupported}
+              leadingIcon={mode === "markdown" ? Check : undefined}
+              aria-pressed={mode === "markdown"}
+              disabled={mode === "markdown" && unsupported}
               focusableWhenDisabled
               onClick={() => {
-                if (unsupported) return;
-                setMode(
-                  effectiveMode === "formatted" ? "markdown" : "formatted",
-                );
+                if (mode === "markdown" && unsupported) return;
+                setMode(mode === "formatted" ? "markdown" : "formatted");
               }}
             />
           }
@@ -1299,7 +1298,7 @@ export function EntryEditor({
       <MarkdownEditor
         value={draft.body}
         variant="inline"
-        mode={header ? effectiveMode : undefined}
+        mode={header ? mode : undefined}
         onModeChange={setMode}
         onPasteText={(text) => {
           const cleaned = cleanPaste(text);

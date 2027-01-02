@@ -176,17 +176,22 @@ test("core/spaces/knowledge: Edit formatted prose without visible Markdown marks
   );
   await knowledge.editEntry("Refund rules");
   const body = knowledge.write();
-  await expect(body.locator("h2")).toHaveText("Refund rules");
+  await expect(
+    body.getByRole("heading", { name: "Refund rules" }),
+  ).toBeVisible();
   await expect(body.locator("strong")).toHaveText("Small flaw");
-  await expect(body.locator("li")).toContainText("20% back.");
-  await expect(body.locator('a[data-entry-link="valid"]')).toHaveText(
-    "Handoff",
-  );
+  await expect(body.getByRole("listitem")).toContainText("20% back.");
+  await expect(body.getByRole("link", { name: "Handoff" })).toBeVisible();
   await expect(body).not.toContainText("##");
   await expect(body).not.toContainText("**");
   await expect(body).not.toContainText("entry:");
   await knowledge.switchToMarkdown();
   await expect(knowledge.write()).toHaveValue(original);
+  await session.page
+    .getByRole("textbox", { name: "In one sentence" })
+    .fill("Updated summary without touching the body.");
+  await knowledge.submit("Publish");
+  await expect(knowledge.entryMoreButton("Refund rules")).toBeVisible();
   expect((await showEntry(session, space, entry.id)).content).toBe(original);
 });
 

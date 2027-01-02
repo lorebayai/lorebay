@@ -200,7 +200,6 @@
 
 .rich [data-markdown-surface] :is(p, h1, h2, h3, li) {
   unicode-bidi: plaintext;
-  text-align: match-parent;
 }
 
 .rich [data-markdown-surface] :is(p, li) {
@@ -292,7 +291,15 @@
   text-underline-offset: 3px;
 }
 
-.rich [data-markdown-surface] a[data-entry-link="valid"] {
+.rich [data-markdown-surface] a[data-entry-href] {
+  border-radius: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.rich
+  [data-markdown-surface]
+  a[data-entry-href]:has([data-entry-link="valid"]) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
@@ -310,7 +317,9 @@
   vertical-align: 0.06em;
 }
 
-.rich [data-markdown-surface] a[data-entry-link="valid"]::before {
+.rich
+  [data-markdown-surface]
+  a[data-entry-href]:has([data-entry-link="valid"])::before {
   flex: none;
   inline-size: var(--markdown-view-entry-icon-size);
   block-size: var(--markdown-view-entry-icon-size);
@@ -320,13 +329,18 @@
     center / contain no-repeat;
 }
 
-.rich [data-markdown-surface] a[data-entry-link="broken"] {
+.rich
+  [data-markdown-surface]
+  a[data-entry-href]:has([data-entry-link="broken"]) {
   color: var(--color-on-surface-muted);
+}
+
+.rich [data-markdown-surface] [data-entry-link="broken"] {
   text-decoration: line-through;
   text-decoration-color: var(--color-on-surface-subtle);
 }
 
-.rich [data-markdown-surface] a[data-entry-link="broken"]::after {
+.rich [data-markdown-surface] [data-entry-link="broken"]::after {
   display: inline-block;
   margin-inline-start: 6px;
   color: var(--color-on-surface-muted);
@@ -522,6 +536,11 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.root[data-variant="inline"] .editor[data-no-bar] {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-xs);
 }
 
 .root[data-variant="inline"] :is(.label, .hint) {

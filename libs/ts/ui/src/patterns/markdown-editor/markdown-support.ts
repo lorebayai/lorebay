@@ -22,6 +22,23 @@ const tableDelimiter = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 const entryBadChars = /[\s\u0000-\u001f\u007f]/;
 
+function hasSetextUnderline(prose: string): boolean {
+  const lines = prose.split("\n");
+  for (let index = 1; index < lines.length; index += 1) {
+    const previous = lines[index - 1];
+    const current = lines[index];
+    if (
+      previous !== undefined &&
+      current !== undefined &&
+      previous.trim().length > 0 &&
+      setextUnderline.test(current)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasTable(prose: string): boolean {
   const lines = prose.split("\n");
   for (let index = 0; index < lines.length - 1; index += 1) {
@@ -70,7 +87,7 @@ export function canEditFormatted(markdown: string): boolean {
   if (
     hasTable(prose) ||
     deepHeading.test(prose) ||
-    setextUnderline.test(prose) ||
+    hasSetextUnderline(prose) ||
     horizontalRule.test(prose) ||
     markdownImage.test(prose) ||
     rawHtmlTag.test(prose) ||

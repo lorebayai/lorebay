@@ -34,7 +34,11 @@ import {
   type Draft,
   type KnowledgeDraftTarget,
 } from "../editor/entry-draft";
-import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
+import {
+  EditorWaitingBand,
+  EntryEditorActions,
+  EntryEditorPage,
+} from "../editor/entry-workflow";
 import { KnowledgeView } from "./knowledge-view";
 import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -603,6 +607,113 @@ export const NonLatinCombiningMarks: Story = {
       decodeURIComponent(entryLink.getAttribute("href") ?? ""),
     ).toMatch(/\/pricing\/हिन्दी-नियम$/u);
   },
+};
+
+function InlineEditorVariantStory({
+  phone,
+  ruleUnchanged = false,
+  unsupported = false,
+  waiting = false,
+}: {
+  phone: boolean;
+  ruleUnchanged?: boolean;
+  unsupported?: boolean;
+  waiting?: boolean;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const agent = world.agents[0];
+  const base: Draft = {
+    ...seedDraft(keptFirst, keptRoot.name),
+    rule: ruleUnchanged ? true : keptFirst.rule,
+    body: unsupported
+      ? "## Refund bands\n\n| Reason | Share back |\n| --- | --- |\n| Small flaw | 20% |"
+      : keptFirst.body,
+  };
+  const [draft, setDraft] = useState<Draft>(base);
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <EntryEditorPage
+        namespace={world.org.slug}
+        spaceId={keptSpace.id}
+        spaceSlug={keptSpace.id}
+        webBase={mount}
+        navigation={sampleNavigation(arrangeFrame, undefined, true)}
+        phone={phone}
+        formId="variant-editor"
+        spaceName={keptSpace.name}
+        base={base}
+        draft={draft}
+        entries={[keptFirst, keptSecond]}
+        folders={[keptRoot.name]}
+        creating={false}
+        canSetReviewDate={false}
+        canMarkRule={ruleUnchanged}
+        impact={ruleImpact(
+          t,
+          format,
+          ruleUnchanged ? 7200 : 0,
+          ruleUnchanged ? 10_000 : 0,
+          base.body,
+          draft.body,
+        )}
+        today={knowledgeDate}
+        onUpdate={setDraft}
+        folderOf={() => keptRoot.name}
+        entryHref={() => undefined}
+        waitingBand={
+          waiting && agent ? (
+            <EditorWaitingBand
+              hue="rules"
+              phone={phone}
+              actor={{
+                name: agent.name,
+                bareName: agent.name,
+                harness: agent.harness,
+              }}
+              label={t("web.library.client.review")}
+              onReview={() => {}}
+            />
+          ) : undefined
+        }
+        actions={
+          <EntryEditorActions
+            phone={phone}
+            formId="variant-editor"
+            spaceName={keptSpace.name}
+            base={base}
+            draft={draft}
+            contributor={false}
+            onClose={() => {}}
+          />
+        }
+        onBack={() => {}}
+        onDialog={() => {}}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const RuleUnchangedPhone: Story = {
+  name: "Rule unchanged on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <InlineEditorVariantStory phone ruleUnchanged />,
+};
+
+export const UnsupportedMarkdownEditor: Story = {
+  name: "Editor · unsupported Markdown",
+  render: () => <InlineEditorVariantStory phone={false} unsupported />,
+};
+
+export const WaitingChange: Story = {
+  name: "Editor · waiting change",
+  render: () => <InlineEditorVariantStory phone={false} waiting />,
+};
+
+export const WaitingChangePhone: Story = {
+  name: "Editor · waiting change on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <InlineEditorVariantStory phone waiting />,
 };
 
 function EditorAttachmentUploadStory({

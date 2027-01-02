@@ -1,12 +1,12 @@
 "use client";
 
-import { mergeAttributes } from "@tiptap/core";
+import { Extension, mergeAttributes } from "@tiptap/core";
 import Link, { isAllowedUri } from "@tiptap/extension-link";
 import Placeholder, {
   type PlaceholderOptions,
 } from "@tiptap/extension-placeholder";
 import { Markdown } from "@tiptap/markdown";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -61,8 +61,38 @@ export interface RichMarkdownEditorProps {
 type EntriesMap = Readonly<Record<string, MarkdownEntryLink>>;
 
 const entryLinkPluginKey = new PluginKey("entryLinkDecorations");
-const externalSyncMeta = "lorebayExternalSync";
 const entryBadChars = /[\s\u0000-\u001f\u007f]/;
+
+const formattedGuards = Extension.create({
+  name: "formattedGuards",
+  priority: 1,
+  addCommands() {
+    return {
+      // Returning false prevents list nesting and lets Tab move focus out cleanly.
+      sinkListItem: () => () => false,
+    };
+  },
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        appendTransaction(transactions, _oldState, newState) {
+          if (!transactions.some((tr) => tr.docChanged)) return null;
+          let tr: Transaction | null = null;
+          newState.doc.descendants((node, pos) => {
+            if (node.type.name === "codeBlock" && node.attrs.language) {
+              tr ??= newState.tr;
+              tr.setNodeMarkup(pos, undefined, {
+                ...node.attrs,
+                language: null,
+              });
+            }
+          });
+          return tr;
+        },
+      }),
+    ];
+  },
+});
 
 function buildEntryLinkExtension(
   entryLinksRef: RefObject<EntriesMap>,
@@ -85,14 +115,16 @@ function buildEntryLinkExtension(
           entryLinksRef.current,
           href.slice("entry:".length),
         );
+        const rest = { ...HTMLAttributes };
+        delete rest.href;
+        delete rest.title;
+        delete rest.target;
+        delete rest.rel;
         return [
           "a",
-          mergeAttributes(HTMLAttributes, {
-            href,
-            "data-entry-link": entry ? "valid" : "broken",
-            ...(entry
-              ? { title: entry.title }
-              : { "data-broken-label": brokenLabelRef.current }),
+          mergeAttributes(rest, {
+            "data-entry-href": href,
+            ...(entry ? { href: entry.href } : {}),
           }),
           0,
         ];
@@ -158,6 +190,23 @@ function buildEntryLinkExtension(
   });
 }
 
+function plainTextContent(text: string) {
+  if (!text.includes("\n")) {
+    return { type: "text", text };
+  }
+  return text.split(/\n{2,}/).map((block) => {
+    const content = block
+      .split("\n")
+      .flatMap((line, index) => [
+        ...(index > 0 ? [{ type: "hardBreak" }] : []),
+        ...(line ? [{ type: "text", text: line }] : []),
+      ]);
+    return content.length > 0
+      ? { type: "paragraph", content }
+      : { type: "paragraph" };
+  });
+}
+
 function makePasteToken(existing: string, pasted: string): string {
   const combined = `${existing}\n${pasted}`;
   let token = `LBMARKDOWNPASTE${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -189,6 +238,7 @@ export const RichMarkdownEditor = forwardRef<
   ref,
 ) {
   const lastEmittedRef = useRef(value);
+  const suppressUpdateRef = useRef(false);
   const pickerSelectionRef = useRef<{ from: number; to: number } | null>(null);
   const entryLinksRef = useRef(entryLinks);
   const brokenLabelRef = useRef(brokenLabel);
@@ -210,6 +260,8 @@ export const RichMarkdownEditor = forwardRef<
       StarterKit.configure({
         heading: { levels: [1, 2, 3], HTMLAttributes: { dir: "auto" } },
         paragraph: { HTMLAttributes: { dir: "auto" } },
+        bulletList: { HTMLAttributes: { dir: "auto" } },
+        orderedList: { HTMLAttributes: { dir: "auto" } },
         listItem: { HTMLAttributes: { dir: "auto" } },
         blockquote: { HTMLAttributes: { dir: "auto" } },
         code: { HTMLAttributes: { dir: "ltr" } },
@@ -219,12 +271,12 @@ export const RichMarkdownEditor = forwardRef<
         horizontalRule: false,
         link: false,
       }),
+      formattedGuards,
       buildEntryLinkExtension(entryLinksRef, brokenLabelRef),
       Markdown,
       Placeholder.configure({ placeholder: placeholder ?? "" }),
     ],
-    // Placeholder text updates via the editor's extension options effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Placeholder text updates via the extension options effect below.
     [],
   );
 
@@ -243,8 +295,14 @@ export const RichMarkdownEditor = forwardRef<
       if (!canEditFormatted(cleaned)) {
         event.preventDefault();
         const token = makePasteToken(lastEmittedRef.current, cleaned);
-        instance.commands.insertContent(token);
-        const serialized = instance.getMarkdown();
+        suppressUpdateRef.current = true;
+        let serialized: string;
+        try {
+          instance.commands.insertContent({ type: "text", text: token });
+          serialized = instance.getMarkdown();
+        } finally {
+          suppressUpdateRef.current = false;
+        }
         const index = serialized.indexOf(token);
         const merged =
           index === -1
@@ -273,7 +331,7 @@ export const RichMarkdownEditor = forwardRef<
 
       if (cleanedResult.removed > 0) {
         event.preventDefault();
-        if (cleaned) instance.commands.insertContent(cleaned);
+        if (cleaned) instance.commands.insertContent(plainTextContent(cleaned));
         else instance.commands.deleteSelection();
         return true;
       }
@@ -296,14 +354,13 @@ export const RichMarkdownEditor = forwardRef<
         "aria-labelledby": labelId,
         ...(describedBy ? { "aria-describedby": describedBy } : {}),
         ...(required ? { "aria-required": "true" } : {}),
-        dir: "auto",
         spellcheck: "true",
         "data-markdown-surface": "",
       },
       handlePaste,
     },
     onUpdate: ({ editor: current, transaction }) => {
-      if (!transaction.docChanged || transaction.getMeta(externalSyncMeta)) {
+      if (!transaction.docChanged || suppressUpdateRef.current) {
         return;
       }
       const markdown = current.getMarkdown();
@@ -343,7 +400,6 @@ export const RichMarkdownEditor = forwardRef<
           "aria-labelledby": labelId,
           ...(describedBy ? { "aria-describedby": describedBy } : {}),
           ...(required ? { "aria-required": "true" } : {}),
-          dir: "auto",
           spellcheck: "true",
           "data-markdown-surface": "",
         },
@@ -361,6 +417,11 @@ export const RichMarkdownEditor = forwardRef<
     if (!editor || editor.isDestroyed) return;
     if (value === lastEmittedRef.current) return;
     if (editor.view.composing) return;
+    if (!canEditFormatted(value)) {
+      lastEmittedRef.current = value;
+      onModeChangeRef.current?.("markdown");
+      return;
+    }
     lastEmittedRef.current = value;
     editor.commands.setContent(value, {
       contentType: "markdown",
@@ -382,17 +443,13 @@ export const RichMarkdownEditor = forwardRef<
         : { heading: false, bold: false, list: false, link: false },
   });
 
-  const lastActiveRef = useRef<RichFormattingState>({
-    heading: false,
-    bold: false,
-    list: false,
-    link: false,
-  });
+  const lastActiveRef = useRef<RichFormattingState | null>(null);
 
   useEffect(() => {
     if (!active) return;
     const prev = lastActiveRef.current;
     if (
+      prev &&
       prev.heading === active.heading &&
       prev.bold === active.bold &&
       prev.list === active.list &&

@@ -87,19 +87,21 @@ export function MarkdownEditor({
   const richRef = useRef<RichMarkdownEditorHandle>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const pickerSelection = useRef<[number, number] | null>(null);
-  const [localMode, setLocalMode] = useState<MarkdownEditorMode>(defaultMode);
+  const [localMode, setLocalMode] = useState<MarkdownEditorMode>(() =>
+    canEditFormatted(value) ? defaultMode : "markdown",
+  );
   const [hasMoreTools, setHasMoreTools] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [active, setActive] = useState<RichFormattingState>(emptyActive);
   const unsupported = !canEditFormatted(value);
-  const requestedMode = controlledMode ?? localMode;
-  const mode: MarkdownEditorMode = unsupported ? "markdown" : requestedMode;
+  const mode: MarkdownEditorMode = controlledMode ?? localMode;
   const isMarkdown = mode === "markdown";
+  const showNotice = isMarkdown && unsupported;
   const BodyField = variant === "inline" ? Textarea : "textarea";
   const showModes = controlledMode === undefined;
   const showFormatting = showTools;
   const showBar = showModes || showFormatting;
-  const describedBy = unsupported ? `${hintId} ${noticeId}` : hintId;
+  const describedBy = showNotice ? `${hintId} ${noticeId}` : hintId;
   const brokenLabel = t("ui.markdownEditor.markdownEditor.linkBroken");
   const validEntries = useMemo(
     () => entries.filter(({ slug }) => /^[\p{L}\p{N}_-]+$/u.test(slug)),
@@ -119,6 +121,7 @@ export function MarkdownEditor({
 
   function changeMode(next: MarkdownEditorMode) {
     if (next === "formatted" && unsupported) return;
+    if (next === "markdown") setActive(emptyActive);
     if (controlledMode === undefined) setLocalMode(next);
     onModeChange?.(next);
   }
@@ -164,7 +167,7 @@ export function MarkdownEditor({
       <p id={hintId} className={styles.hint}>
         {t("ui.markdownEditor.markdownEditor.hint")}
       </p>
-      <div className={styles.editor}>
+      <div className={styles.editor} data-no-bar={!showBar || undefined}>
         {showBar && (
           <div
             className={styles.bar}
@@ -184,7 +187,7 @@ export function MarkdownEditor({
                 <SegmentedControlItem
                   className={styles.modeItem}
                   value="formatted"
-                  disabled={unsupported}
+                  disabled={isMarkdown && unsupported}
                 >
                   {t("ui.markdownEditor.markdownEditor.formatted")}
                 </SegmentedControlItem>
@@ -329,7 +332,7 @@ export function MarkdownEditor({
             )}
           </div>
         )}
-        {unsupported && (
+        {showNotice && (
           <p id={noticeId} className={styles.notice} role="status">
             {t("ui.markdownEditor.markdownEditor.unsupportedNotice")}
           </p>
