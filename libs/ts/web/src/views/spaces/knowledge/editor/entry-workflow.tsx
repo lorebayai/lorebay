@@ -666,6 +666,7 @@ export function EntryHistory({
           <section
             ref={paperRef}
             className={css.historyPaper}
+            tabIndex={phone ? undefined : 0}
             aria-label={t("web.library.history.versionDetailsLabel", {
               version: chosen.n,
             })}

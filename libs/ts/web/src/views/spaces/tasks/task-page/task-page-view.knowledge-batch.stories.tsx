@@ -140,7 +140,7 @@ function KnowledgeBatchStory({
         knowledgeDecisions: proposals.map(({ id, title, proposed_by }) => ({
           id,
           words: title,
-          actor: proposed_by.name,
+          actor: proposed_by.kind === "lorebay" ? null : proposed_by.name,
           reason: null,
         })),
       }
@@ -170,7 +170,9 @@ function KnowledgeBatchStory({
                   <Button
                     variant="secondary"
                     size={phone ? "touch" : "sm"}
-                    onClick={() => setPicked(id)}
+              onClick={() => {
+                setPicked(id);
+              }}
                   >
                     {t("web.knowledgeErase.eraseForGoodAction")}
                   </Button>
