@@ -4350,10 +4350,10 @@
       "section": "setup/email",
       "group": "email",
       "env": "LOREBAY__NOTIFIER__SECURITY_KEY",
-      "label": "Email API key for security emails",
-      "meaning": "Email API only, not SMTP: secret key used when sending `security_from` mail.",
+      "label": "Mailgun key for security emails",
+      "meaning": "Mailgun only: secret API key used when sending `security_from` mail.",
       "default": "unset",
-      "range": "The sending domain's API key"
+      "range": "Mailgun domain API key"
     },
     {
       "key": "notifier.transactional_from",
@@ -4371,10 +4371,10 @@
       "section": "setup/email",
       "group": "email",
       "env": "LOREBAY__NOTIFIER__TRANSACTIONAL_KEY",
-      "label": "Email API key for account and request emails",
-      "meaning": "Email API only, not SMTP: secret key used when sending `transactional_from` mail.",
+      "label": "Mailgun key for account and request emails",
+      "meaning": "Mailgun only: secret API key used when sending `transactional_from` mail.",
       "default": "unset",
-      "range": "The sending domain's API key"
+      "range": "Mailgun domain API key"
     },
     {
       "key": "notifier.activity_from",
@@ -4392,21 +4392,21 @@
       "section": "setup/email",
       "group": "email",
       "env": "LOREBAY__NOTIFIER__ACTIVITY_KEY",
-      "label": "Email API key for digest emails",
-      "meaning": "Email API only, not SMTP: secret key used when sending `activity_from` mail.",
+      "label": "Mailgun key for digest emails",
+      "meaning": "Mailgun only: secret API key used when sending `activity_from` mail.",
       "default": "unset",
-      "range": "The sending domain's API key"
+      "range": "Mailgun domain API key"
     },
     {
       "key": "notifier.mailgun_api_url",
       "section": "setup/email",
       "group": "email",
       "env": "LOREBAY__NOTIFIER__MAILGUN_API_URL",
-      "label": "Email API address",
-      "meaning": "Base URL of the email API.",
+      "label": "Mailgun address",
+      "meaning": "Mailgun API base URL.",
       "default": "`https://api.mailgun.net`",
       "range": "HTTPS or loopback HTTP URL",
-      "example": "https://mail.example.com"
+      "example": "https://api.eu.mailgun.net"
     },
     {
       "key": "notifier.smtp_server",

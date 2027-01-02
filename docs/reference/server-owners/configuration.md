@@ -643,12 +643,12 @@ the provider accepted the message, which does not guarantee inbox delivery.
 | --- | --- | --- | --- |
 | `notifier.adapter` | `none` | `none`, `mailgun` or `smtp` | Outgoing email adapter (`none` leaves notifications Inbox-only). |
 | `notifier.security_from` | unset | Email address | Sender address for security emails (password resets, confirmation links). |
-| `notifier.security_key` | unset | The sending domain's API key | Email API only, not SMTP: secret key used when sending `security_from` mail. |
+| `notifier.security_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `security_from` mail. |
 | `notifier.transactional_from` | unset | Email address | Sender address for transactional emails. |
-| `notifier.transactional_key` | unset | The sending domain's API key | Email API only, not SMTP: secret key used when sending `transactional_from` mail. |
+| `notifier.transactional_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `transactional_from` mail. |
 | `notifier.activity_from` | unset | Email address | Sender address for activity digests and summaries. |
-| `notifier.activity_key` | unset | The sending domain's API key | Email API only, not SMTP: secret key used when sending `activity_from` mail. |
-| `notifier.mailgun_api_url` | `https://api.mailgun.net` | HTTPS or loopback HTTP URL | Base URL of the email API. |
+| `notifier.activity_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `activity_from` mail. |
+| `notifier.mailgun_api_url` | `https://api.mailgun.net` | HTTPS or loopback HTTP URL | Mailgun API base URL. |
 | `notifier.smtp_server` | unset | `host[:port]` | SMTP server; IPv6 addresses use brackets. Default port 587. |
 | `notifier.smtp_username` | unset | Secret string | SMTP login name; set together with `smtp_password`. |
 | `notifier.smtp_password` | unset | Secret string | SMTP password; set together with `smtp_username`. |
