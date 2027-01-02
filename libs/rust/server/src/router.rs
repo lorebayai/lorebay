@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use axum::extract::Request;
+use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::header::{CACHE_CONTROL, ETAG};
+use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{Next, from_fn, from_fn_with_state, map_response};
 use axum::response::{IntoResponse, Response};
@@ -16,13 +17,14 @@ use lorebay_auth::{
 use lorebay_core::{
     FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE, MUTES_SURFACE, OVERVIEW_SURFACE,
     PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
-    SEEN_STATE_SURFACE, STEP_UP_SURFACE,
+    SEEN_STATE_SURFACE, STEP_UP_SURFACE, WriteOperation, decode_task_id,
 };
 use lorebay_http::{
-    AdmissionCount, Config, HttpSettings, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse,
-    admit_requests, apply_deadlines, apply_limits, apply_listener, apply_problems,
-    count_open_answers, mark_route, observe_requests, omit_exit_codes, openapi_route,
-    without_exit_codes,
+    AdmissionCount, AgentWriteOutcome, AgentWriteOutcomeKind, Config, HttpSettings, ListenerKind,
+    NOT_FOUND_GENERIC, ProblemResponse, WriteOutcomeTrace, admit_requests, apply_deadlines,
+    apply_limits, apply_listener, apply_problems, count_open_answers, dispatch_write_outcome,
+    is_observed_refusal, mark_route, observe_requests, omit_exit_codes, openapi_route,
+    problem_code, scope_write_outcome, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
@@ -32,6 +34,7 @@ use lorebay_types::Surface;
 use lorebay_web_api::{WebApiState, file_routes};
 use tower::{ServiceExt, service_fn};
 use url::Url;
+use uuid::Uuid;
 
 use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
@@ -580,9 +583,120 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         own_limits = own_limits.merge(live_api_routes(state));
     }
     bounded = bounded.merge(browser_session_routes(state, listener));
+    let observe = from_fn_with_state(state.clone(), observe_web_api);
     let delivery = from_fn_with_state(state.clone(), delivery::attach_delivery);
-    let routes = apply_deadlines(bounded.layer(delivery.clone())).merge(own_limits.layer(delivery));
+    let bounded = bounded.layer(observe.clone()).layer(delivery.clone());
+    let routes = apply_deadlines(bounded).merge(own_limits.layer(observe).layer(delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
+}
+
+async fn observe_web_api(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let Some(observer) = state.write_outcome.as_ref() else {
+        return next.run(request).await;
+    };
+    if !matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = request.into_parts();
+    let params = Path::<Vec<(String, String)>>::from_request_parts(&mut parts, &())
+        .await
+        .map(|Path(values)| values)
+        .unwrap_or_default();
+    let operation = web_api_fallback_operation(&parts);
+    let target_id = web_api_seed_target(operation, &params);
+    let initial = WriteOutcomeTrace::builder()
+        .operation(operation.map(WriteOperation::as_str))
+        .target_id(target_id)
+        .build();
+    let request = Request::from_parts(parts, body);
+    let (response, trace) = scope_write_outcome(initial, next.run(request)).await;
+    if let Some(outcome) = build_web_api_outcome(&state, &response, trace) {
+        dispatch_write_outcome(Some(observer), outcome);
+    }
+    response
+}
+
+fn web_api_fallback_operation(parts: &Parts) -> Option<WriteOperation> {
+    let template = parts.extensions.get::<MatchedPath>()?.as_str();
+    let normalized = template
+        .find("/v1/")
+        .map_or(template, |index| &template[index..]);
+    lorebay_auth::write_operation_for_route(&parts.method, normalized).or_else(|| {
+        lorebay_web_api::write_operation_for_route(&parts.method, normalized, &parts.uri)
+    })
+}
+
+fn web_api_seed_target(
+    operation: Option<WriteOperation>,
+    params: &[(String, String)],
+) -> Option<Uuid> {
+    let value = |name: &str| {
+        params
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, v)| v.as_str())
+    };
+    if operation.is_some_and(WriteOperation::targets_space) {
+        return value("space").and_then(|raw| Uuid::parse_str(raw).ok());
+    }
+    if let Some(task) = value("task") {
+        return decode_task_id(task);
+    }
+    for name in ["goal", "request", "suggestion", "proposal", "file"] {
+        if let Some(raw) = value(name) {
+            return Uuid::parse_str(raw).ok();
+        }
+    }
+    if let Some(rest) = value("rest") {
+        let entry = rest.trim_start_matches('/').split('/').next();
+        if let Some(id) = entry.and_then(|raw| Uuid::parse_str(raw).ok()) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn build_web_api_outcome(
+    state: &AppState,
+    response: &Response,
+    trace: WriteOutcomeTrace,
+) -> Option<AgentWriteOutcome> {
+    if trace.bulk {
+        return None;
+    }
+    let (Some(tenant_id), Some(agent_sign_in_id), Some(operation)) =
+        (trace.tenant_id, trace.agent_sign_in_id, trace.operation)
+    else {
+        return None;
+    };
+    let status = response.status();
+    let outcome = if status.is_success() {
+        AgentWriteOutcomeKind::Succeeded
+    } else {
+        let code = problem_code(response)?;
+        if !is_observed_refusal(status.as_u16(), code) {
+            return None;
+        }
+        AgentWriteOutcomeKind::Refused {
+            code: code.to_owned(),
+        }
+    };
+    Some(
+        AgentWriteOutcome::builder()
+            .tenant_id(tenant_id)
+            .agent_sign_in_id(agent_sign_in_id)
+            .agent_id(trace.agent_id)
+            .vendor_code(trace.vendor_code)
+            .operation(operation)
+            .target_id(trace.target_id)
+            .outcome(outcome)
+            .occurred_at(state.library().clock_time())
+            .replayed(trace.replayed)
+            .build(),
+    )
 }
 
 fn internal_web_api_routes(state: &AppState) -> Router<AppState> {

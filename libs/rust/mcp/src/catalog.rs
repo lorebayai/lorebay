@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 use lorebay_config::format_duration;
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, CallOperation, CallTarget, FileSettings, LibrarySettings,
-    TargetKind, TaskGroup, TextSettings, WriteOperation,
+    TargetKind, TaskGroup, TextSettings, WriteOperation, decode_task_id,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
+use uuid::Uuid;
 
 use crate::arguments::parse_goal_id;
 use crate::error::ToolError;
@@ -213,6 +214,195 @@ impl OwnedCallTarget {
             Self::Object(kind, id) => CallTarget::Object(*kind, id),
             Self::Space(id) => CallTarget::Space(id),
         }
+    }
+}
+
+pub(crate) fn write_operation(
+    tool: &RegisteredTool,
+    arguments: Option<&JsonObject>,
+) -> Option<WriteOperation> {
+    match tool.handler {
+        ToolHandler::Core(name) => core_write_operation(name, arguments),
+        ToolHandler::Host(_) => match tool.definition.name.as_ref() {
+            "join_space" => Some(WriteOperation::JoinSpace),
+            "join_org" => Some(WriteOperation::JoinOrg),
+            "create_space" => Some(WriteOperation::CreateSpace),
+            _ => None,
+        },
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive tool target seed map keeps every tool explicit"
+)]
+pub(crate) fn seed_target_id(
+    tool: &RegisteredTool,
+    arguments: Option<&JsonObject>,
+) -> Option<Uuid> {
+    let ToolHandler::Core(name) = tool.handler else {
+        return None;
+    };
+    let arg = |key: &str| tool_argument(arguments, key);
+    let parse_uuid = |key: &str| arg(key).and_then(|value| Uuid::parse_str(&value).ok());
+    match name {
+        ToolName::AcceptTask
+        | ToolName::AddCheckpoint
+        | ToolName::CancelTask
+        | ToolName::ChangeTask
+        | ToolName::ClaimTask
+        | ToolName::DeclineTask
+        | ToolName::FinishTask
+        | ToolName::LinkFile
+        | ToolName::NotMeTask
+        | ToolName::ProposeKnowledge
+        | ToolName::ReturnTask
+        | ToolName::ReviewTask
+        | ToolName::SuggestTask
+        | ToolName::VerifyTask => arg("task_id").and_then(|value| decode_task_id(&value)),
+        ToolName::AcceptGoal
+        | ToolName::AckGoal
+        | ToolName::AddFinding
+        | ToolName::AddGoalUpdate
+        | ToolName::AddRound
+        | ToolName::AddSpendReport
+        | ToolName::AnswerGoal
+        | ToolName::ApproveGoal
+        | ToolName::BindGoal
+        | ToolName::BlockGoal
+        | ToolName::ConfirmGoal
+        | ToolName::DeclineGoal
+        | ToolName::JoinGoal
+        | ToolName::NotYetGoal
+        | ToolName::OfferGoal
+        | ToolName::ProposeGoalChange
+        | ToolName::PursueGoal
+        | ToolName::ReleaseGoal
+        | ToolName::RevisePlan
+        | ToolName::SuggestGoal => parse_uuid("goal_id"),
+        ToolName::AnswerRequest
+        | ToolName::DeclineRequest
+        | ToolName::NotMeRequest
+        | ToolName::RevisePersonRequest
+        | ToolName::WithdrawRequest => parse_uuid("request_id"),
+        ToolName::AddressSuggestion
+        | ToolName::CorrectSuggestion
+        | ToolName::DeclineSuggestion
+        | ToolName::ReadBackSuggestion
+        | ToolName::WithdrawSuggestion => parse_uuid("suggestion_id"),
+        ToolName::NotMeKnowledge | ToolName::UpToDateKnowledge => parse_uuid("entry_id"),
+        ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => parse_uuid("proposal_id"),
+        ToolName::UploadAgentFile => {
+            if arg("store_id").is_some() {
+                None
+            } else {
+                arg("task_id").and_then(|value| decode_task_id(&value))
+            }
+        }
+        ToolName::AskApproval
+        | ToolName::AskQuestion
+        | ToolName::CreateTask
+        | ToolName::OfferTask
+        | ToolName::ProposeGoal
+        | ToolName::ProposePersonalContext
+        | ToolName::SetPersonalContext
+        | ToolName::StartTask => parse_uuid("space_id"),
+        _ => None,
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation map keeps every tool explicit"
+)]
+fn core_write_operation(name: ToolName, arguments: Option<&JsonObject>) -> Option<WriteOperation> {
+    match name {
+        ToolName::AcceptGoal => Some(WriteOperation::AcceptGoal),
+        ToolName::AcceptTask => Some(WriteOperation::AcceptTask),
+        ToolName::AckGoal => Some(WriteOperation::AckGoal),
+        ToolName::AddCheckpoint => Some(WriteOperation::AddCheckpoint),
+        ToolName::AddFinding => Some(WriteOperation::AddFinding),
+        ToolName::AddGoalUpdate => Some(WriteOperation::AddGoalUpdate),
+        ToolName::AddRound => Some(WriteOperation::AddRound),
+        ToolName::AddSpendReport => Some(WriteOperation::AddSpendReport),
+        ToolName::AddressSuggestion => Some(WriteOperation::AddressSuggestion),
+        ToolName::AnswerGoal => Some(WriteOperation::AnswerGoal),
+        ToolName::AnswerRequest => Some(WriteOperation::AnswerRequest),
+        ToolName::ApproveGoal => Some(WriteOperation::ApproveGoal),
+        ToolName::ApproveKnowledge => Some(WriteOperation::ApprovePersonRequest),
+        ToolName::AskApproval => Some(WriteOperation::AskApproval),
+        ToolName::AskQuestion => Some(WriteOperation::AskQuestion),
+        ToolName::BindGoal => Some(WriteOperation::BindGoal),
+        ToolName::BlockGoal => Some(WriteOperation::BlockGoal),
+        ToolName::CancelTask => Some(WriteOperation::CancelTask),
+        ToolName::ChangeTask => Some(WriteOperation::ChangeTask),
+        ToolName::ClaimTask => Some(WriteOperation::ClaimTask),
+        ToolName::ConfirmGoal => Some(WriteOperation::ConfirmGoal),
+        ToolName::CorrectSuggestion => Some(WriteOperation::CorrectSuggestion),
+        ToolName::CreateTask => Some(WriteOperation::CreateTask),
+        ToolName::DeclineGoal => Some(WriteOperation::DeclineGoal),
+        ToolName::DeclineKnowledge => Some(WriteOperation::RejectPersonRequest),
+        ToolName::DeclineRequest => Some(WriteOperation::DeclineRequest),
+        ToolName::DeclineSuggestion => Some(WriteOperation::DeclineSuggestion),
+        ToolName::DeclineTask => Some(WriteOperation::DeclineTask),
+        ToolName::FinishTask => Some(WriteOperation::FinishTask),
+        ToolName::JoinGoal => Some(WriteOperation::JoinGoal),
+        ToolName::LinkFile => Some(WriteOperation::LinkFile),
+        ToolName::NotMeKnowledge => Some(WriteOperation::NotMeKnowledge),
+        ToolName::NotMeRequest => Some(WriteOperation::NotMeRequest),
+        ToolName::NotMeTask => Some(WriteOperation::NotMeTask),
+        ToolName::NotYetGoal => Some(WriteOperation::NotYetGoal),
+        ToolName::OfferGoal => Some(WriteOperation::OfferGoal),
+        ToolName::OfferTask => Some(WriteOperation::AskQuestion),
+        ToolName::ProposeGoal => Some(WriteOperation::ProposeGoal),
+        ToolName::ProposeGoalChange => Some(WriteOperation::ProposeGoalChange),
+        ToolName::ProposeKnowledge => Some(WriteOperation::SubmitPersonRequest),
+        ToolName::ProposePersonalContext => Some(WriteOperation::ProposePersonalContext),
+        ToolName::PursueGoal => Some(WriteOperation::PursueGoal),
+        ToolName::ReadBackSuggestion => Some(WriteOperation::ReadBackSuggestion),
+        ToolName::ReleaseGoal => Some(WriteOperation::ReleaseGoal),
+        ToolName::ReturnTask => Some(WriteOperation::ReturnTask),
+        ToolName::ReviewTask => Some(WriteOperation::ReviewTask),
+        ToolName::RevisePersonRequest => Some(WriteOperation::RevisePersonRequest),
+        ToolName::RevisePlan => Some(WriteOperation::RevisePlan),
+        ToolName::SetPersonalContext => Some(WriteOperation::SetPersonalContext),
+        ToolName::StartTask => Some(WriteOperation::StartTask),
+        ToolName::SuggestGoal => Some(WriteOperation::SuggestGoal),
+        ToolName::SuggestTask => Some(WriteOperation::SuggestTask),
+        ToolName::UpToDateKnowledge => Some(WriteOperation::UpToDateKnowledge),
+        ToolName::UploadAgentFile => Some(if tool_argument(arguments, "store_id").is_some() {
+            WriteOperation::CompleteAgentFile
+        } else {
+            WriteOperation::RegisterAgentFile
+        }),
+        ToolName::VerifyTask => Some(WriteOperation::VerifyTask),
+        ToolName::WithdrawRequest => Some(WriteOperation::WithdrawRequest),
+        ToolName::WithdrawSuggestion => Some(WriteOperation::WithdrawSuggestion),
+        ToolName::GetAgentFileUrl
+        | ToolName::GetFile
+        | ToolName::GetGoal
+        | ToolName::GetGoalBearings
+        | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalDoneCondition
+        | ToolName::GetGoalHistory
+        | ToolName::GetGoalOutline
+        | ToolName::GetKnowledge
+        | ToolName::GetLink
+        | ToolName::GetPersonRequest
+        | ToolName::GetPersonalContext
+        | ToolName::GetSpace
+        | ToolName::GetTask
+        | ToolName::GetTaskHistory
+        | ToolName::GetTaskOutline
+        | ToolName::ListArrivals
+        | ToolName::ListFiles
+        | ToolName::ListGoals
+        | ToolName::ListKnowledge
+        | ToolName::ListMembers
+        | ToolName::ListPeople
+        | ToolName::ListPersonRequests
+        | ToolName::ListSpaces
+        | ToolName::ListTasks => None,
     }
 }
 

@@ -1953,6 +1953,7 @@ pub(super) async fn lock_request_with(
         .read(space, ItemRef::parse(KeyKind::Request, request))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    lorebay_http::record_write_target_if_unset(Some(discovered.id));
     lock_request_goals_and_task(write, &discovered).await?;
     if let Some(goal) = discovered.goal_id {
         super::goals::hold_after_close(write, &[goal]).await?;
@@ -1985,6 +1986,7 @@ pub(super) async fn lock_request_in_tenant(
         .read_in_tenant(tenant, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    lorebay_http::record_write_target_if_unset(Some(discovered.id));
     let locked_spaces = lock_attached_join_spaces(write, &discovered).await?;
     lock_request_goals_and_task(write, &discovered).await?;
     let row = repo
@@ -2337,16 +2339,27 @@ async fn form_error(
     match error {
         PersonRequestError::AlreadyDecided(_)
         | PersonRequestError::AlreadyStale(_)
-        | PersonRequestError::Withdrawn(_) => Ok(FormOutcome::Outcome(error.message().english())),
+        | PersonRequestError::Withdrawn(_) => {
+            lorebay_http::record_write_refusal_code(error.code());
+            Ok(FormOutcome::Outcome(error.message().english()))
+        }
         PersonRequestError::Access(SpaceAccessError::Held { sentence, .. }) => {
+            lorebay_http::record_write_refusal_code("space.held");
             Ok(FormOutcome::ReadOnly(sentence.english()))
         }
-        PersonRequestError::WordsRemoved(line) => Ok(FormOutcome::Removed(line.english())),
-        PersonRequestError::RelayNotAllowed(sentence) => Ok(FormOutcome::Refused {
-            sentence: sentence.english(),
-            page: approval_page((write.transaction(), write.state()), &caller.tenant_id, row)
-                .await?,
-        }),
+        PersonRequestError::WordsRemoved(line) => {
+            lorebay_http::record_write_refusal_code("request.words_removed");
+            Ok(FormOutcome::Removed(line.english()))
+        }
+        PersonRequestError::RelayNotAllowed(sentence) => {
+            let page =
+                approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
+            lorebay_http::record_write_refusal_code("request.relay_not_allowed");
+            Ok(FormOutcome::Refused {
+                sentence: sentence.english(),
+                page,
+            })
+        }
         error => Err(error),
     }
 }

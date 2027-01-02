@@ -80,6 +80,10 @@ impl VerifiedCaller {
             },
             agent,
             agent_sign_in_id,
+            vendor_code: match self {
+                Self::Agent(caller) => caller.vendor_code.clone(),
+                Self::Person(_) => None,
+            },
             agent_session_key: match self {
                 Self::Agent(caller) => caller.session.clone(),
                 Self::Person(_) => None,
@@ -140,7 +144,7 @@ pub(crate) async fn load_verified_caller(
         }
         _ => browser_tenant(&transaction, account_id, access.org_tenant, target).await?,
     };
-    check_agent_connection(
+    let vendor_code = check_agent_connection(
         access,
         &transaction,
         (&verified.method, offer_hint),
@@ -163,6 +167,7 @@ pub(crate) async fn load_verified_caller(
                 .tenant_kind(kind)
                 .org_role(org_role)
                 .agent_sign_in_id(session_id.to_string())
+                .vendor_code(vendor_code)
                 .agent(None)
                 .build(),
         ));
@@ -242,7 +247,7 @@ async fn check_agent_connection(
     (method, offer_hint): (&str, Option<&TaskPluginOfferHint>),
     (account_id, session_id): (Uuid, Uuid),
     tenant_id: &str,
-) -> Result<(), AccessError> {
+) -> Result<Option<String>, AccessError> {
     if method == AGENT_SIGN_IN_METHOD {
         let Some(sign_in) = AgentSignInRepository::builder()
             .connection(transaction)
@@ -270,8 +275,9 @@ async fn check_agent_connection(
         {
             hint.mark_pending();
         }
+        return Ok(sign_in.vendor_code);
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn cli_device(

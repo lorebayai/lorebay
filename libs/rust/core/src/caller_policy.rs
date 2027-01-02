@@ -8,6 +8,7 @@ use std::time::Duration;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::id::decode_task_id;
 use crate::domain::stored::stored_id;
 use crate::domain::tenant_space;
 use crate::entity::space;
@@ -157,6 +158,34 @@ pub enum CallTarget<'a> {
     ShortLink(&'a str),
     /// A space by its slug or ID, as the call names it; a call that names a space and an object in it targets the space.
     Space(&'a str),
+}
+
+impl CallTarget<'_> {
+    /// Parses the primary target UUID from a raw `CallTarget`, decoding Crockford Base32 task IDs.
+    pub fn primary_uuid(&self) -> Option<Uuid> {
+        match self {
+            Self::Object(TargetKind::Task, id) => decode_task_id(id),
+            Self::Object(_, id) | Self::Space(id) => Uuid::parse_str(id).ok(),
+            Self::AgentJoin { .. } | Self::None | Self::ShortLink(_) => None,
+        }
+    }
+}
+
+pub(crate) fn target_uuid_for_operation(
+    operation: WriteOperation,
+    target: CallTarget<'_>,
+) -> Option<Uuid> {
+    if operation == WriteOperation::CompleteAgentFile {
+        return None;
+    }
+    match target {
+        CallTarget::Object(_, _) => target.primary_uuid(),
+        CallTarget::Space(_) if operation.targets_space() => target.primary_uuid(),
+        CallTarget::AgentJoin { .. }
+        | CallTarget::None
+        | CallTarget::ShortLink(_)
+        | CallTarget::Space(_) => None,
+    }
 }
 
 /// The kind of object a call target names.

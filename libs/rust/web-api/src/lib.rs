@@ -27,6 +27,7 @@ pub use seen_state::seen_state_routes;
 pub use space_layouts::space_layout_routes;
 pub use view_choices::view_choice_routes;
 pub use web_api_state::*;
+pub use write_operation::write_operation_for_route;
 
 mod caller;
 mod comments;
@@ -66,6 +67,7 @@ mod times;
 mod view_choices;
 mod web_api_state;
 mod write_keys;
+mod write_operation;
 
 mod person_requests_actions;
 

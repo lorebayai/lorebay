@@ -454,6 +454,10 @@ pub async fn read_started_agent_file(
             store_target(None, file_id),
             async |handle| {
                 let row = authorized_started_store(handle, caller, file_id).await?;
+                lorebay_http::record_write_target_for(
+                    WriteOperation::CompleteAgentFile.as_str(),
+                    Some(row.file_id),
+                );
                 let parent =
                     file_parent(handle.transaction(), (row.tenant_id, row.file_id), None).await?;
                 if !is_scrubbed_removed_goal_file(&parent, &row) {
@@ -466,45 +470,54 @@ pub async fn read_started_agent_file(
                 if parent.knowledge_id.is_some() {
                     return read_started_knowledge_file(state, handle, caller, (parent, row)).await;
                 }
-                let task_id = row.task_id.ok_or(AgentFileError::NotFound)?;
-                let task = TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_id(&task_id.to_string())
-                    .await?
-                    .ok_or(AgentFileError::NotFound)?;
-                if row.completed_at.is_some() {
-                    return Ok(StartedAgentFile::Completed(
-                        replayed(
-                            handle.transaction(),
-                            state.settings(),
-                            caller,
-                            (parent, &row),
-                            (encode_task_id(task.random_id), task.title),
-                        )
-                        .await?,
-                    ));
-                }
-                if row.refused_at.is_some() {
-                    return Err(ended_store_error(&row, caller, &state.settings().catalogs));
-                }
-                if !caller.is_agent() {
-                    check_file_report((state, handle), &task, caller).await?;
-                    preflight_store_hold(handle, &row).await?;
-                }
-                part_open(&row, received(&row)?)?;
-                let store = store_answer(
-                    handle,
-                    caller,
-                    (&parent, &row),
-                    state,
-                    (encode_task_id(task.random_id), task.title),
-                )
-                .await?;
-                Ok(StartedAgentFile::Open(store))
+                read_started_task_file(state, handle, caller, (parent, row)).await
             },
         )
         .await
+}
+
+async fn read_started_task_file(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (parent, row): (file::Model, version::Model),
+) -> Result<StartedAgentFile, AgentFileError> {
+    let task_id = row.task_id.ok_or(AgentFileError::NotFound)?;
+    let task = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&task_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    if row.completed_at.is_some() {
+        return Ok(StartedAgentFile::Completed(
+            replayed(
+                handle.transaction(),
+                state.settings(),
+                caller,
+                (parent, &row),
+                (encode_task_id(task.random_id), task.title),
+            )
+            .await?,
+        ));
+    }
+    if row.refused_at.is_some() {
+        return Err(ended_store_error(&row, caller, &state.settings().catalogs));
+    }
+    if !caller.is_agent() {
+        check_file_report((state, handle), &task, caller).await?;
+        preflight_store_hold(handle, &row).await?;
+    }
+    part_open(&row, received(&row)?)?;
+    let store = store_answer(
+        handle,
+        caller,
+        (&parent, &row),
+        state,
+        (encode_task_id(task.random_id), task.title),
+    )
+    .await?;
+    Ok(StartedAgentFile::Open(store))
 }
 
 fn is_scrubbed_removed_goal_file(parent: &file::Model, row: &version::Model) -> bool {
@@ -549,6 +562,10 @@ pub async fn read_agent_file_store_size(
     store: &str,
 ) -> Result<u64, AgentFileError> {
     let (_, _, row) = read_store(state, caller, None, store).await?;
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     stored_declared_size(&row)
 }
 
@@ -630,6 +647,10 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (parent, row) = check_report_with_refusals(state, caller, &report).await?;
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     if row.completed_at.is_some() || is_staged(&row) {
         return Ok(PreparedReport {
@@ -1115,6 +1136,10 @@ async fn complete_agent_file_body(
         StoreCheck::Complete,
     )
     .await?;
+    lorebay_http::record_write_target_for(
+        WriteOperation::CompleteAgentFile.as_str(),
+        Some(row.file_id),
+    );
     let task = task.ok_or(AgentFileError::NotFound)?;
     report_ready(
         &row,

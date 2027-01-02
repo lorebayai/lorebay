@@ -114,6 +114,7 @@ async fn revise_in_space(
         .read(&observed_space.space.id.to_string(), item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    lorebay_http::record_write_target(Some(observed.id));
     if matches!(observed.kind.as_str(), "goal_proposal" | "goal_change") {
         return super::goals::revise_goal_request(write, caller, space, &observed, revision).await;
     }

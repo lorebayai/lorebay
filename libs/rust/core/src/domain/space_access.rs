@@ -15,6 +15,7 @@ use super::agent_space_access::{join_refusal_space_name, join_withdrawn_error};
 use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::{require_stored_id, stored_id};
+use crate::WriteOperation;
 use crate::caller_policy::{target_space_row, visible_target_space};
 use crate::entity::member;
 use crate::entity::space::Model;
@@ -777,6 +778,13 @@ pub(super) async fn check_space_membership(
     let handle = access.handle();
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
+    if let OperationAccess::Write(write) = access
+        && write
+            .current_operation()
+            .is_some_and(WriteOperation::targets_space)
+    {
+        lorebay_http::record_write_target_if_unset(Some(space.id));
+    }
     if lock_agent {
         share_agent_membership(handle, caller, space.id).await?;
     }

@@ -57,7 +57,7 @@ use crate::token_policy;
 use crate::{RequestKinds, ServerWords};
 use crate::{StorageOrigin, StorageTotals};
 
-use crate::events::default_event_kind;
+use crate::events::{default_event_kind, operation_name};
 use crate::{
     AGENT_JOINED, AGENT_OK_GIVEN, AccountCall, AllowAll, Allowance, CallContext, CallOperation,
     CallTarget, CallerError, CallerPolicy, Entitlements, EventKind, EventLog, EventWake,
@@ -207,6 +207,8 @@ pub struct Caller {
     pub person_sign_in_id: Option<String>,
     pub agent: Option<AgentIdentity>,
     pub agent_sign_in_id: Option<String>,
+    #[builder(default = None)]
+    pub vendor_code: Option<String>,
     #[builder(default = None)]
     pub agent_session_key: Option<String>,
     pub tenant_id: String,
@@ -1065,6 +1067,11 @@ impl LibraryState {
 
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
+    }
+
+    /// Current UTC time from the library's clock.
+    pub fn clock_time(&self) -> DateTime<Utc> {
+        self.read_time()
     }
 
     pub(crate) fn read_time(&self) -> DateTime<Utc> {
@@ -4245,6 +4252,48 @@ pub enum WriteOperation {
     WithdrawReport,
     WithdrawRequest,
     WithdrawSuggestion,
+}
+
+impl WriteOperation {
+    /// Stable name matching the operation's wire identifier.
+    pub const fn as_str(self) -> &'static str {
+        operation_name(self)
+    }
+
+    /// Whether the operation's primary target is a space rather than a child object.
+    pub const fn targets_space(self) -> bool {
+        matches!(
+            self,
+            Self::AddMember
+                | Self::ArchiveSpace
+                | Self::AskApproval
+                | Self::AskQuestion
+                | Self::ChangeMember
+                | Self::ChangeSpace
+                | Self::ChangeSpaceHold
+                | Self::ChangeSpaceLayout
+                | Self::ChangeSpaceRoleCap
+                | Self::ChangeSpaceTemplate
+                | Self::CreateKnowledgeEntry
+                | Self::CreateTask
+                | Self::DeleteSpace
+                | Self::DismissSetupCard
+                | Self::HideSetupCard
+                | Self::JoinSpace
+                | Self::JoinSpaceAsOwner
+                | Self::LeaveSpace
+                | Self::MarkSeen
+                | Self::ProposeGoal
+                | Self::ProposePersonalContext
+                | Self::RecordSpaceContextDelivery
+                | Self::RemoveMember
+                | Self::RestoreSpace
+                | Self::RestoreSpaceLayout
+                | Self::RotateJoinCode
+                | Self::SetPersonalContext
+                | Self::StartTask
+        )
+    }
 }
 
 /// How delivery verification checks the agent inside the write transaction.

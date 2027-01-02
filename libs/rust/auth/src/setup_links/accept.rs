@@ -333,6 +333,7 @@ pub(super) fn joining_caller(person: Uuid, tenant: String, channel: ActorChannel
         person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
+        vendor_code: None,
         agent_session_key: None,
         tenant_id: tenant,
         tenant_kind: TenantKind::Org,

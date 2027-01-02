@@ -24,7 +24,8 @@ use crate::repository::{
     GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    Caller, LibraryState, NewRoundUsed, OperationHandle, SpaceEntry, messages, open_space,
+    Caller, LibraryState, NewRoundUsed, OperationHandle, SpaceEntry, WriteOperation, messages,
+    open_space,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -313,6 +314,7 @@ async fn check_task_party_with_goal(
         None => None,
     };
     let task = task.ok_or(TaskAccessError::NotFound)?;
+    record_task_write_target(access, task.random_id, task.space_id);
     let role = match path_role {
         Some(role) => role,
         None => role_in_space(handle, caller, &task.space_id.to_string())
@@ -335,6 +337,22 @@ async fn check_task_party_with_goal(
     };
     check_named_party((state, connection), &task, caller, role, check.action).await?;
     Ok((task, role, goals, descendants))
+}
+
+fn record_task_write_target(access: OperationAccess<'_>, task_id: Uuid, space_id: Uuid) {
+    let OperationAccess::Write(write) = access else {
+        return;
+    };
+    match write.current_operation() {
+        Some(op) if op.targets_space() => {
+            lorebay_http::record_write_target_if_unset(Some(space_id));
+        }
+        Some(WriteOperation::CompleteAgentFile) => {}
+        Some(WriteOperation::RefuseAgentFile) => {
+            lorebay_http::record_write_target_if_unset(Some(task_id));
+        }
+        _ => lorebay_http::record_write_target(Some(task_id)),
+    }
 }
 
 async fn share_person_filing_role(

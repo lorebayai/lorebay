@@ -342,6 +342,7 @@ pub async fn withdraw_person_request(
     let mut parent = withdrawal_parent(write, caller, target)
         .await
         .map_err(unknown_request)?;
+    lorebay_http::record_write_target(Some(parent.id));
     check_withdrawable(&parent)?;
     let request_id = parent.id.to_string();
     let space = parent.space_id.map(|id| id.to_string());

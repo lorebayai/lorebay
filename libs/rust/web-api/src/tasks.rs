@@ -3175,17 +3175,18 @@ pub(crate) async fn create<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateTaskRequest>,
 ) -> Result<(StatusCode, Json<CreatedTaskResponse>), ApiProblem> {
+    let operation = if request.parent.is_some() {
+        WriteOperation::CreateTask
+    } else {
+        WriteOperation::StartTask
+    };
+    lorebay_http::record_write_operation(operation.as_str());
     let (parent, goal, title): (Option<String>, Option<String>, TaskTitle) = (
         request.parent.clone(),
         request.goal.clone(),
         request.clone().try_into()?,
     );
     caller.agent()?;
-    let operation = if parent.is_some() {
-        WriteOperation::CreateTask
-    } else {
-        WriteOperation::StartTask
-    };
     let space = if key.is_some() {
         resolve_write_space(state.library(), &caller, &path.space, operation).await?
     } else {

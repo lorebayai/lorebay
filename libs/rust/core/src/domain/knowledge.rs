@@ -635,12 +635,14 @@ pub async fn resolve_knowledge_target_id(
     operation: impl Into<CallOperation>,
     target: &KnowledgeTarget,
 ) -> Result<Option<Uuid>, KnowledgeError> {
-    resolve_target_id(
+    let id = resolve_target_id(
         (state, caller),
         (space, operation.into(), target),
         TargetScope::Current,
     )
-    .await
+    .await?;
+    lorebay_http::record_write_target_if_unset(id);
+    Ok(id)
 }
 
 pub async fn resolve_readable_knowledge_target_id(
@@ -1526,6 +1528,7 @@ pub(super) async fn knowledge_write_entry(
             locked_entry(transaction, id, target).await
         })
         .await?;
+    lorebay_http::record_write_target_if_unset(Some(entry.id));
     let entry = require_live_entry(write, caller, entry).await?;
     Ok((space_id, role, entry))
 }

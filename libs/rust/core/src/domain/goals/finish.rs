@@ -767,6 +767,7 @@ async fn lock_goal_scope(
         .by_space_and_number(space, reference)
         .await?
         .ok_or(GoalError::NotFound)?;
+    lorebay_http::record_write_target_if_unset(Some(observed.id));
     let extra = if with_descendants {
         descendant_tasks(tx, observed.id).await?
     } else {

@@ -412,7 +412,8 @@ const SECOND: Duration = Duration::from_secs(1);
 #[derive(Clone, Copy, Debug)]
 struct RenderedProblemCode(&'static str);
 
-pub(crate) fn problem_code(response: &Response) -> Option<&'static str> {
+/// Returns the problem code attached to a rendered or unrendered problem response.
+pub fn problem_code(response: &Response) -> Option<&'static str> {
     if let Some(problem) = response.extensions().get::<Box<Problem>>() {
         return Some(if problem_status(problem.code).is_some() {
             problem.code.code

@@ -14,6 +14,7 @@ pub use rate_limit_port::*;
 pub use readiness::*;
 pub use retention::*;
 pub use serve::*;
+pub use write_outcome::*;
 
 mod admission;
 mod capacity;
@@ -38,3 +39,4 @@ mod rate_limit_port;
 mod readiness;
 mod retention;
 mod serve;
+mod write_outcome;

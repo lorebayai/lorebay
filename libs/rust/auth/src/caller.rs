@@ -325,7 +325,25 @@ async fn extract_verified_caller(
         .build();
     let caller =
         match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
-            Ok(Some(caller)) => agent_namespace_boundary(state, parts, caller).await?,
+            Ok(Some(caller)) => {
+                if let VerifiedCaller::Agent(agent) = &caller
+                    && let (Ok(tenant_id), Ok(sign_in_id)) = (
+                        Uuid::parse_str(&agent.tenant_id),
+                        Uuid::parse_str(&agent.agent_sign_in_id),
+                    )
+                {
+                    lorebay_http::record_write_actor(
+                        tenant_id,
+                        sign_in_id,
+                        agent
+                            .agent
+                            .as_ref()
+                            .and_then(|item| Uuid::parse_str(&item.id).ok()),
+                        agent.vendor_code.clone(),
+                    );
+                }
+                agent_namespace_boundary(state, parts, caller).await?
+            }
             Ok(None) => return Err(unauthorized_outcome(&parts.headers)),
             Err(error) => return Err(verification_problem(error)),
         };
@@ -451,6 +469,12 @@ async fn agent_namespace_boundary(
         )
         .await
         .map_err(verification_problem)?;
+    lorebay_http::record_write_agent(
+        selected
+            .agent
+            .as_ref()
+            .and_then(|item| Uuid::parse_str(&item.id).ok()),
+    );
     selected.agent()?;
     connection.agent = selected.agent.clone();
     connection.session = selected.agent_session_key.clone();

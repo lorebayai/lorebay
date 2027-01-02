@@ -8,6 +8,7 @@ use url::Url;
 
 use lorebay_core::{FileStreams, LibraryState, RequestSizes};
 use lorebay_database::Database;
+use lorebay_http::WriteOutcomeObserver;
 use lorebay_types::{Bases, Parts, Released};
 
 use crate::registry::ToolRegistry;
@@ -51,11 +52,12 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         .get::<RequestSizes>()
         .context("missing RequestSizes")?
         .mcp;
+    let write_outcome_observer = parts.get::<Arc<dyn WriteOutcomeObserver>>();
     let transport = transport(
         &library,
         streams,
         tools.clone(),
-        released,
+        (released, write_outcome_observer),
         (REQUEST_CARD_DISPLAY_NAME, body_limit),
     )?;
     Ok(McpState {

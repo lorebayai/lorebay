@@ -513,6 +513,7 @@ pub async fn correct_suggestion(
         .await??;
     let (initial, _) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
+    lorebay_http::record_write_target(Some(initial.id));
     let Some(goal_id) = initial.goal_id else {
         require_suggestion_author(caller, &initial)?;
         return Err(SuggestionError::StateInvalid(message!(
@@ -920,6 +921,7 @@ async fn open_suggestion_for_write(
 ) -> Result<(suggestion::Model, SuggestionOwner), SuggestionError> {
     let (row, role) =
         load_suggestion_for_caller(OperationAccess::Write(write), caller, target).await?;
+    lorebay_http::record_write_target_if_unset(Some(row.id));
     open_space(write, row.space_id, SpaceEntry::Target(role)).await?;
     let tx = write.transaction();
     // Lock the owner before authorization so a concurrent takeover cannot displace the caller.

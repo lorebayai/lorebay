@@ -870,6 +870,7 @@ pub(super) async fn lock_goal_in(
     let mut authorized =
         check_space_membership(write.access(), caller, &space_id, READ_ROLES, false).await?;
     let locked = lock_decision_goals(write, operation, authorized.space.id, target.goal_id).await?;
+    lorebay_http::record_write_target_if_unset(Some(locked.goal.id));
     if owner_decision(operation) {
         require_decider(write.handle(), caller, operation, &authorized, &locked.goal).await?;
     }

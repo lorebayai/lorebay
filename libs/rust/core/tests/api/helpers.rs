@@ -1606,6 +1606,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
+        vendor_code: None,
         agent_session_key: None,
         channel: None,
         tenant_id: TENANT_ID.to_owned(),

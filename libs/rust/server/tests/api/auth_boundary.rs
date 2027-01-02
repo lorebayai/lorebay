@@ -387,6 +387,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             tenant_id: tenant.clone(),
             agent: None,
             agent_sign_in_id: None,
+            vendor_code: None,
             agent_session_key: None,
             channel: None,
             tenant_kind: TenantKind::Org,

@@ -1250,6 +1250,7 @@ async fn join_agent(
     let target = lorebay_core::resolve_space(&transaction, caller, space)
         .await
         .map_err(|error| named_problem(NamedAgentError::Membership(error.into())))?;
+    lorebay_http::record_write_target(Uuid::parse_str(&target.id).ok());
     transaction
         .commit()
         .await
@@ -2011,6 +2012,17 @@ pub(crate) async fn renew_claim(
     let agent_caller = renewal_token::verify_renewal_bearer(&state, bearer(&headers))
         .await
         .map_err(renewal_problem)?;
+    if let (Ok(tenant_id), Ok(sign_in_id)) = (
+        Uuid::parse_str(&agent_caller.tenant_id),
+        Uuid::parse_str(&agent_caller.agent_sign_in_id),
+    ) {
+        lorebay_http::record_write_actor(
+            tenant_id,
+            sign_in_id,
+            None,
+            agent_caller.vendor_code.clone(),
+        );
+    }
     let library_caller = VerifiedCaller::Agent(agent_caller).library_caller();
     read_namespace(&state.library, &library_caller, &namespace).await?;
     let body: Map<String, Value> = read_json(request, &state).await?;
@@ -2047,6 +2059,29 @@ fn agent_page(page: PageQuery) -> PageOptions {
         .page_size(u64::from(page.limit()))
         .cursor(page.cursor().map(str::to_owned))
         .build()
+}
+
+/// Maps an Auth write route template and HTTP method to its fallback write operation.
+pub fn write_operation_for_route(method: &Method, template: &str) -> Option<WriteOperation> {
+    match (method.as_str(), template) {
+        ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join") => {
+            Some(WriteOperation::JoinSpace)
+        }
+        ("POST", "/v1/namespaces/{namespace}/join") => Some(WriteOperation::JoinOrg),
+        ("POST", "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals") => {
+            Some(WriteOperation::ClaimTask)
+        }
+        ("POST", "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect")
+        | ("POST", "/v1/namespaces/{namespace}/agents/{agent}/disconnect")
+        | ("POST", "/v1/namespaces/{namespace}/people")
+        | ("PATCH", "/v1/namespaces/{namespace}/people/{person}")
+        | ("DELETE", "/v1/namespaces/{namespace}/people/{person}")
+        | ("POST", "/v1/namespaces/{namespace}/tokens")
+        | ("POST", "/v1/namespaces/{namespace}/tokens/{token}/revoke") => {
+            Some(WriteOperation::AskApproval)
+        }
+        _ => None,
+    }
 }
 
 fn agent_problem(error: AgentError) -> AuthProblem {
