@@ -558,6 +558,8 @@
 }
 
 .root[data-variant="inline"] .tools .tool {
+  --button-content-padding: 0;
+
   min-inline-size: var(--space-control-md);
   padding: 0;
   font-size: 0;
