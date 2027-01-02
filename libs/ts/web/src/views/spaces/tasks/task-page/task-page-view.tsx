@@ -1507,6 +1507,7 @@ function TaskPage({
       data-phone-header-pending={serverMarkup || undefined}
       data-tight={view.tight || undefined}
       data-phone={phone || undefined}
+      data-phone-bleed={(phone && wordsReview) || undefined}
       data-words-review={wordsReview || undefined}
       data-sheet={phoneSheet || undefined}
       data-delivered={delivered || undefined}

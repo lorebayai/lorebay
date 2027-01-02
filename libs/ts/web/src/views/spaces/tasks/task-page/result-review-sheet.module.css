@@ -2,7 +2,7 @@
   container: review-sheet / inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
+  gap: var(--space-md);
   box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
@@ -17,6 +17,7 @@
 
 @media (width >= 1600px) {
   .sheet {
+    gap: var(--space-lg);
     padding: var(--task-review-padding-block-wide-size)
       var(--task-review-padding-inline-wide-size);
   }
@@ -27,7 +28,7 @@
   gap: var(--space-md);
   min-block-size: 0;
   padding: var(--space-xs) 0 max(var(--space-md), env(safe-area-inset-bottom));
-  background: transparent;
+  background: var(--color-surface-raised);
   border-radius: 0;
   box-shadow: none;
 }
@@ -58,7 +59,7 @@
 
 .header {
   display: grid;
-  gap: var(--space-md);
+  gap: var(--space-sm);
   min-inline-size: 0;
 }
 
@@ -83,8 +84,17 @@
 }
 
 .asker strong {
+  margin-inline-end: var(--space-3xs);
   color: var(--color-on-surface);
   font-weight: 600;
+}
+
+.openQuote {
+  display: inline-block;
+}
+
+.sheet:not([data-phone]) .openQuote {
+  margin-inline-start: -0.44em;
 }
 
 .quote {
@@ -98,15 +108,21 @@
 }
 
 .quote[data-long] {
+  max-inline-size: 32ch;
   font: var(--task-review-quote-long-typography);
 }
 
 @media (width >= 1600px) {
+  .asker {
+    font: var(--task-review-row-text-wide-typography);
+  }
+
   .quote {
     font: var(--task-review-quote-wide-typography);
   }
 
   .quote[data-long] {
+    max-inline-size: 32ch;
     font: var(--task-review-quote-wide-long-typography);
   }
 }
@@ -126,7 +142,7 @@
 
 .checksArea {
   display: grid;
-  gap: var(--space-sm);
+  gap: 0;
   min-inline-size: 0;
 }
 
@@ -142,6 +158,7 @@
   display: grid;
   gap: var(--space-xs);
   min-inline-size: 0;
+  margin-block-end: var(--space-sm);
 }
 
 .progressLine {
@@ -157,6 +174,12 @@
   font: var(--task-review-count-typography);
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--type-display-lg-tracking);
+}
+
+@media (width >= 1600px) {
+  .progressCount {
+    font: var(--task-review-count-wide-typography);
+  }
 }
 
 .sheet[data-phone] .progressCount {
@@ -199,6 +222,13 @@
   cursor: pointer;
   touch-action: manipulation;
   transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+@media (width >= 1600px) {
+  .sheet:not([data-phone]) .row {
+    min-block-size: var(--task-review-row-wide-height);
+    font: var(--task-review-row-text-wide-typography);
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -286,8 +316,14 @@
 .state {
   grid-area: state;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
   white-space: nowrap;
+}
+
+@media (width >= 1600px) {
+  .sheet:not([data-phone]) .state {
+    font: var(--task-review-row-text-wide-typography);
+  }
 }
 
 .state[data-state="failed"] {
@@ -376,11 +412,11 @@
   z-index: 2;
   inset-block-end: 0;
   display: grid;
-  gap: var(--space-md);
+  gap: var(--space-sm);
   min-inline-size: 0;
   margin-inline: calc(-1 * var(--task-review-padding-inline-size));
   margin-block-end: calc(-1 * var(--task-review-padding-block-size));
-  padding: var(--space-sm) var(--task-review-padding-inline-size)
+  padding: var(--space-3xs) var(--task-review-padding-inline-size)
     var(--task-review-padding-block-size);
   background: var(--color-surface-raised);
   border-end-start-radius: var(--radius-xl);
@@ -391,7 +427,7 @@
   .footer {
     margin-inline: calc(-1 * var(--task-review-padding-inline-wide-size));
     margin-block-end: calc(-1 * var(--task-review-padding-block-wide-size));
-    padding: var(--space-sm) var(--task-review-padding-inline-wide-size)
+    padding: var(--space-xs) var(--task-review-padding-inline-wide-size)
       var(--task-review-padding-block-wide-size);
   }
 }
@@ -414,12 +450,12 @@
     -1 * max(var(--space-md), env(safe-area-inset-bottom))
   );
   padding: var(--space-sm) 0 max(var(--space-md), env(safe-area-inset-bottom));
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
   border-radius: 0;
 }
 
 .sheet[data-phone] .footer[data-fade-above]::before {
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
 }
 
 @media (height < 640px) {
@@ -461,7 +497,14 @@
   gap: var(--space-xs) var(--space-sm);
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
+}
+
+@media (width >= 1600px) {
+  .sheet:not([data-phone]) .metaStart,
+  .sheet:not([data-phone]) .declineLink {
+    font: var(--task-review-row-text-wide-typography);
+  }
 }
 
 .metaStart p {
@@ -470,7 +513,7 @@
 
 .declineLink {
   margin-inline-start: auto;
-  min-block-size: var(--space-target-touch);
+  min-block-size: var(--space-control-sm);
   padding: 0 var(--space-3xs);
   border: 0;
   border-radius: var(--radius-sm);
@@ -484,6 +527,10 @@
   transition:
     color var(--duration-fast) var(--easing-out),
     transform var(--duration-button-press) var(--easing-out);
+}
+
+.sheet[data-phone] .declineLink {
+  min-block-size: var(--space-target-touch);
 }
 
 .declineLink:hover {
@@ -514,7 +561,7 @@
 
 .actions > button {
   inline-size: 100%;
-  min-block-size: var(--space-control-lg);
+  min-block-size: var(--space-target-touch);
 }
 
 .actions > button:only-child {
@@ -554,7 +601,7 @@
   justify-content: space-between;
   gap: var(--space-xs) var(--space-sm);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
 }
 
 .decidedLine p {

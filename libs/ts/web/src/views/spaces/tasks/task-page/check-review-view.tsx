@@ -576,8 +576,12 @@ export function CheckReviewView({
               ))}
 
               {claims.length === 0 &&
-                independent.length === 0 &&
-                hasAnyEvidence && (
+                hasAnyEvidence &&
+                (Boolean(item.evidenceFileKey || item.evidenceTombstone) ||
+                  (Boolean(item.evidence) &&
+                    !independent.some(
+                      (entry) => entry.evidence === item.evidence,
+                    ))) && (
                   <li className={css.outcome}>
                     <EvidenceContent
                       item={item}

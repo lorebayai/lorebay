@@ -152,7 +152,7 @@
   border-block-start: 0;
 }
 
-.page[data-page-column="task-review"] .folds > * {
+.page[data-page-column="task-review"] .folds > *:not(:last-child) {
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
@@ -201,7 +201,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-xs) var(--space-sm);
   min-inline-size: 0;
 }
@@ -481,6 +481,16 @@
   letter-spacing: var(--type-headline-lg-tracking);
 }
 
+.page[data-page-column="task-review"]:not([data-phone]) .header :is(h1, h2) {
+  font: var(--type-page-title);
+  font-variation-settings: var(--type-page-title-variation);
+  letter-spacing: var(--type-page-title-tracking);
+}
+
+.page[data-page-column="task-review"]:not([data-phone]) .titleRow {
+  align-items: center;
+}
+
 .header .titleWithStatus > :is(h1, h2) {
   flex: 0 1 auto;
 }
@@ -741,6 +751,17 @@
   unicode-bidi: plaintext;
   text-align: -webkit-match-parent;
   text-align: match-parent;
+}
+
+.page[data-phone][data-words-review] {
+  min-block-size: 100dvh;
+  padding-block-end: 0;
+  padding-inline: var(--space-gutter-phone);
+  background: var(--color-surface-raised);
+}
+
+.page[data-phone][data-words-review] .phoneHeaderRow {
+  background: var(--color-surface-raised);
 }
 
 .page[data-phone][data-words-review] .phoneHeaderTitle {

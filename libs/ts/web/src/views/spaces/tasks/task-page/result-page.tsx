@@ -662,6 +662,21 @@ function WordsResultReview({
   const [restoreFocusId, setRestoreFocusId] = useState<string | undefined>();
   const [animateSwap, setAnimateSwap] = useState(false);
   const [passedOpen, setPassedOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(() =>
+    Boolean(view.resultComments?.linkedCommentId),
+  );
+  const [seenJump, setSeenJump] = useState(view.commentJump);
+  const [seenLinked, setSeenLinked] = useState(
+    view.resultComments?.linkedCommentId,
+  );
+  if (view.commentJump !== seenJump) {
+    setSeenJump(view.commentJump);
+    if (view.resultComments) setCommentsOpen(true);
+  }
+  if (view.resultComments?.linkedCommentId !== seenLinked) {
+    setSeenLinked(view.resultComments?.linkedCommentId);
+    if (view.resultComments?.linkedCommentId) setCommentsOpen(true);
+  }
   const [announcement, setAnnouncement] = useState<{
     text: string;
     count: number;
@@ -756,15 +771,25 @@ function WordsResultReview({
             passedOpen={passedOpen}
             onPassedOpenChange={setPassedOpen}
           />
-          {view.resultComments && (
-            <CommentsPanel
-              record={view.resultComments}
-              layout="result"
-              phone={view.phone}
-              labelId={view.resultCommentsHeading}
-            />
-          )}
         </>
+      )}
+      {view.resultComments && (
+        <CommentsPanel
+          record={view.resultComments}
+          layout="file"
+          phone={view.phone}
+          open={commentsOpen}
+          onClose={() => {
+            setCommentsOpen(false);
+          }}
+          finalFocus={() =>
+            !view.phone
+              ? document.querySelector<HTMLElement>(
+                  "[data-words-comments-button]",
+                )
+              : document.querySelector<HTMLElement>("[data-task-menu]")
+          }
+        />
       )}
       <VisuallyHidden role="status">
         <span key={announcement.count}>{announcement.text}</span>

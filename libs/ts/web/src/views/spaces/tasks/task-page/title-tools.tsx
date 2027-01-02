@@ -4,7 +4,11 @@ import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
-import { commentLauncher } from "../../comments/comments-panel";
+import {
+  commentCount,
+  commentLauncher,
+  commentsName,
+} from "../../comments/comments-panel";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -116,20 +120,44 @@ export function TitleTools({
         (!phoneHeader && Boolean(view.resultComments)) || undefined
       }
     >
-      {!phoneHeader && view.resultComments && !verdictOnly && (
-        <Button
-          variant="ghost"
-          size={view.phone ? "touch" : "md"}
-          className={css.commentLauncher}
-          leadingIcon={MessageSquare}
-          aria-controls={
-            view.tab === "result" ? view.resultCommentsHeading : undefined
-          }
-          onClick={view.openResultComments}
-        >
-          {commentLauncher(t, view.resultComments, " ")}
-        </Button>
-      )}
+      {!phoneHeader &&
+        view.resultComments &&
+        !verdictOnly &&
+        (wordsReview ? (
+          (() => {
+            const count = commentCount(view.resultComments);
+            return (
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon={MessageSquare}
+                data-words-comments-button=""
+                aria-haspopup="dialog"
+                aria-label={
+                  count && count > 0
+                    ? `${commentsName(t)} ${String(count)}`
+                    : commentsName(t)
+                }
+                onClick={view.openResultComments}
+              >
+                {count && count > 0 ? count : undefined}
+              </Button>
+            );
+          })()
+        ) : (
+          <Button
+            variant="ghost"
+            size={view.phone ? "touch" : "md"}
+            className={css.commentLauncher}
+            leadingIcon={MessageSquare}
+            aria-controls={
+              view.tab === "result" ? view.resultCommentsHeading : undefined
+            }
+            onClick={view.openResultComments}
+          >
+            {commentLauncher(t, view.resultComments, " ")}
+          </Button>
+        ))}
       {(view.phone ||
         link ||
         promptAsk ||

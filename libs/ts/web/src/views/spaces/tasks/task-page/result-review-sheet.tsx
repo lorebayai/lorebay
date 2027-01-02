@@ -309,7 +309,8 @@ export function ResultReviewSheet({
           dir="auto"
           data-prose=""
         >
-          “{headlineText}”
+          <span className={css.openQuote}>“</span>
+          {headlineText}”
         </h2>
       </header>
 
