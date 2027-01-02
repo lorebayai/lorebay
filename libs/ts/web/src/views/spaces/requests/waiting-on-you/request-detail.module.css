@@ -610,11 +610,6 @@
   margin-block: var(--space-lg);
 }
 
-.amountFacts {
-  background: transparent;
-  padding: 0;
-}
-
 .endPane[data-phone-end] :global([data-unsent-words]) {
   inline-size: 100%;
 }
