@@ -2,7 +2,8 @@
 
 `lorebay-server` builds the server from the OSS crates. Hosts call `Server::builder(config)`
 to supply adapters and register routes, MCP tools, jobs, consumers, notifications, problem
-codes, purges, migrations and surfaces. `run()` binds the configured listeners and handles
+codes, purges, migrations and surfaces. `.on_write_outcome(...)` observes completed
+authenticated agent writes (IDs and codes only) off the response path. `run()` binds the configured listeners and handles
 SIGINT and SIGTERM. `ServerBuilder::serve(listeners, shutdown)` takes a caller's shutdown
 future and pre-bound `ServerListeners`: Public for `Serve`, Internal for either role, and
 Render for `Work`. Omit Public and Render when their role is absent. Both entry points

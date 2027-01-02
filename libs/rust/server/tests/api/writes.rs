@@ -1908,6 +1908,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
+        vendor_code: None,
         agent_session_key: None,
         channel: None,
         org_role: Some(OrgRole::Admin),

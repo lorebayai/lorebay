@@ -653,6 +653,7 @@ fn team_caller(
         tenant_id: team_id.to_owned(),
         agent: None,
         agent_sign_in_id: None,
+        vendor_code: None,
         agent_session_key: None,
         channel: None,
         tenant_kind: TenantKind::Org,

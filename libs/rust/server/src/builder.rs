@@ -34,7 +34,7 @@ use lorebay_core::{
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
     DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, ProblemSettings, RateLimitStore,
-    default_rate_limit_store,
+    WriteOutcomeObserver, default_rate_limit_store,
 };
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
@@ -372,6 +372,17 @@ impl ServerBuilder {
     /// Runs the host's callback inside every fresh acceptance that uses a setup link.
     pub fn on_setup_link_used(mut self, callback: Arc<dyn SetupLinkUsedCallback>) -> Self {
         self.parts.insert(callback);
+        self
+    }
+
+    /// Registers an optional best-effort observer for authenticated agent write outcomes.
+    ///
+    /// Outcomes are emitted off the response path after a write completes on MCP or the Web API,
+    /// carrying IDs and codes only. Person callers, bulk calls, auth/permission failures, rate
+    /// limits, timeouts, `idempotency.in_progress`, and server errors are excluded. Errors and
+    /// panics from the observer are logged at `WARN` with no other effect.
+    pub fn on_write_outcome(mut self, observer: Arc<dyn WriteOutcomeObserver>) -> Self {
+        self.parts.insert(observer);
         self
     }
 

@@ -53,6 +53,7 @@ mod sign_up_links;
 mod task_list_prompt;
 mod web_proxy;
 mod web_task_list;
+mod write_outcomes;
 mod writes;
 
 #[tokio::test]

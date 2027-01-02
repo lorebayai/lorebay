@@ -1,0 +1,536 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use futures_util::future::BoxFuture;
+use lorebay_core::decode_task_id;
+use lorebay_server::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObserver};
+use lorebay_types::Surface;
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
+use uuid::Uuid;
+
+use crate::auth_boundary::mounted_request;
+use crate::helpers::{
+    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
+    users_file_builder, write_users_file,
+};
+use crate::listeners::{configure, serve};
+
+const RECEIVE_TIMEOUT: Duration = Duration::from_secs(10);
+const SPACES: &str = "/api/v1/namespaces/team/spaces";
+const TEAM_SPACES: &str = "/v1/namespaces/team/spaces";
+
+struct ChannelObserver {
+    sender: mpsc::UnboundedSender<AgentWriteOutcome>,
+    gate: Option<(Arc<Notify>, Arc<Notify>)>,
+    fail: bool,
+}
+
+impl WriteOutcomeObserver for ChannelObserver {
+    fn observe(&self, outcome: AgentWriteOutcome) -> BoxFuture<'_, Result<()>> {
+        let sender = self.sender.clone();
+        let gate = self.gate.clone();
+        let fail = self.fail;
+        Box::pin(async move {
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.notified().await;
+            }
+            let _ = sender.send(outcome);
+            if fail {
+                return Err(anyhow::anyhow!("observer boom"));
+            }
+            Ok(())
+        })
+    }
+}
+
+struct World {
+    fixture: Fixture,
+    serving: tokio::task::JoinHandle<Result<()>>,
+    public: SocketAddr,
+    internal: SocketAddr,
+    alice: String,
+}
+
+impl World {
+    async fn start(
+        observer: Arc<dyn WriteOutcomeObserver>,
+        release_off: &[Surface],
+    ) -> Result<Self> {
+        let mut fixture = Fixture::new().await;
+        configure(&mut fixture.config);
+        for surface in release_off {
+            fixture.config.release.insert(surface.0.to_owned(), false);
+        }
+        let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+        fixture.config.users_file = Some(users);
+        let builder = users_file_builder(fixture.config.clone()).on_write_outcome(observer);
+        let (serving, (public, internal, _)) = serve(builder).await;
+        let public = public.context("missing public listener")?;
+        let alice = browser_session(internal, "alice").await;
+        Ok(Self {
+            fixture,
+            serving,
+            public,
+            internal,
+            alice,
+        })
+    }
+
+    async fn start_recording() -> Result<(Self, mpsc::UnboundedReceiver<AgentWriteOutcome>)> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let observer = Arc::new(ChannelObserver {
+            sender,
+            gate: None,
+            fail: false,
+        });
+        let world = Self::start(observer, &[]).await?;
+        Ok((world, receiver))
+    }
+
+    async fn create_space(&self, name: &str) -> Result<(String, String)> {
+        let created = json_call(
+            self.internal,
+            ("POST", TEAM_SPACES),
+            &self.alice,
+            json!({ "name": name }),
+            201,
+        )
+        .await;
+        let id = created["id"].as_str().context("space id")?.to_owned();
+        let prompt_path = format!("{TEAM_SPACES}/{id}/join-prompt?tool=other");
+        let prompt = json_call(
+            self.internal,
+            ("GET", &prompt_path),
+            &self.alice,
+            Value::Null,
+            200,
+        )
+        .await;
+        let code = prompt["join_code"]
+            .as_str()
+            .context("join code")?
+            .to_owned();
+        Ok((id, code))
+    }
+
+    async fn connect_agent(&self, name: &str) -> Result<String> {
+        let prompt = json_call(
+            self.internal,
+            ("GET", "/v1/namespaces/team/join-prompt?tool=other"),
+            &self.alice,
+            Value::Null,
+            200,
+        )
+        .await;
+        Ok(oauth_agent_connection((self.public, self.internal), &self.alice, &prompt, name).await)
+    }
+
+    async fn join(&self, token: &str, space_id: &str, name: &str, code: &str) -> Result<String> {
+        let joined = join_space_agent(self.public, token, space_id, (name, code, 200)).await;
+        joined["agent"]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .context("joined agent id")
+    }
+
+    async fn close(self) {
+        self.serving.abort();
+        let _ = self.serving.await;
+        self.fixture.close().await;
+    }
+}
+
+async fn next_outcome(
+    receiver: &mut mpsc::UnboundedReceiver<AgentWriteOutcome>,
+) -> Result<AgentWriteOutcome> {
+    tokio::time::timeout(RECEIVE_TIMEOUT, receiver.recv())
+        .await
+        .context("timed out waiting for write outcome")?
+        .context("write outcome channel closed")
+}
+
+async fn keyed_agent_call(
+    public: SocketAddr,
+    target: (&str, &str),
+    (token, agent_id, key): (&str, &str, Option<&str>),
+    body: Value,
+) -> String {
+    let mut headers = format!("Content-Type: application/json\r\nLorebay-Agent: {agent_id}\r\n");
+    if let Some(key) = key {
+        headers.push_str(&format!("Idempotency-Key: {key}\r\n"));
+    }
+    let payload = body.to_string();
+    mounted_request(
+        public,
+        (target.0, target.1, Some(token), &headers, &payload),
+    )
+    .await
+}
+
+async fn drain_until(
+    receiver: &mut mpsc::UnboundedReceiver<AgentWriteOutcome>,
+    operation: &str,
+) -> Result<AgentWriteOutcome> {
+    loop {
+        let item = next_outcome(receiver).await?;
+        if item.operation == operation {
+            return Ok(item);
+        }
+    }
+}
+
+async fn setup_task(
+    world: &World,
+    space_id: &str,
+    token: &str,
+    agent_id: &str,
+) -> Result<(String, Uuid)> {
+    let path = format!("{SPACES}/{space_id}/tasks");
+    let raw = keyed_agent_call(
+        world.public,
+        ("POST", &path),
+        (token, agent_id, None),
+        json!({ "title": "Write report" }),
+    )
+    .await;
+    let (_, body) = raw.split_once("\r\n\r\n").context("missing body")?;
+    let parsed: Value = serde_json::from_str(body)?;
+    let task_id = parsed["task_id"].as_str().context("task id")?.to_owned();
+    let task_uuid = decode_task_id(&task_id).context("decode task id")?;
+    Ok((task_id, task_uuid))
+}
+
+#[tokio::test]
+async fn mcp_refused_then_committed_and_replayed_reports_same_operation_and_target() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("Mcp").await.unwrap();
+    let token = world.connect_agent("McpWriter").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "McpWriter", &code)
+        .await
+        .unwrap();
+    let (task_id, task_uuid) = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let key = Uuid::now_v7().to_string();
+
+    let bad = mcp_tool_call(
+        world.public,
+        &token,
+        "change_task",
+        json!({ "agent_id": agent_id, "task_id": task_id, "title": "   " }),
+    )
+    .await;
+    assert!(bad.contains("isError\":true"), "{bad}");
+    let first = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert!(matches!(
+        first.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert_eq!(first.target_id, Some(task_uuid));
+    assert!(!first.replayed);
+
+    let ok = mcp_tool_call(
+        world.public,
+        &token,
+        "change_task",
+        json!({ "agent_id": agent_id, "task_id": task_id, "title": "Updated", "idempotency_key": key }),
+    )
+    .await;
+    assert!(!ok.contains("isError\":true"), "{ok}");
+    let second = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert_eq!(second.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(second.target_id, Some(task_uuid));
+    assert_eq!(second.agent_id, Some(Uuid::parse_str(&agent_id).unwrap()));
+    assert!(!second.replayed);
+
+    let replay = mcp_tool_call(
+        world.public,
+        &token,
+        "change_task",
+        json!({ "agent_id": agent_id, "task_id": task_id, "title": "Updated", "idempotency_key": key }),
+    )
+    .await;
+    assert!(!replay.contains("isError\":true"), "{replay}");
+    let third = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert_eq!(third.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(third.target_id, Some(task_uuid));
+    assert!(third.replayed);
+    assert_eq!(first.agent_sign_in_id, third.agent_sign_in_id);
+    world.close().await;
+}
+
+#[tokio::test]
+async fn web_api_write_reports_refusal_success_and_replay() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("Web").await.unwrap();
+    let token = world.connect_agent("WebWriter").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "WebWriter", &code)
+        .await
+        .unwrap();
+    let (task_id, task_uuid) = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let path = format!("{SPACES}/{space_id}/tasks/{task_id}");
+    let key = Uuid::now_v7().to_string();
+
+    let bad = keyed_agent_call(
+        world.public,
+        ("PATCH", &path),
+        (&token, &agent_id, None),
+        json!({ "title": "   " }),
+    )
+    .await;
+    assert!(bad.starts_with("HTTP/1.1 422 "), "{bad}");
+    let first = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert!(matches!(
+        first.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert_eq!(first.target_id, Some(task_uuid));
+    assert!(!first.replayed);
+
+    let ok = keyed_agent_call(
+        world.public,
+        ("PATCH", &path),
+        (&token, &agent_id, Some(&key)),
+        json!({ "title": "Renamed" }),
+    )
+    .await;
+    assert!(ok.starts_with("HTTP/1.1 200 "), "{ok}");
+    let second = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert_eq!(second.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(second.target_id, Some(task_uuid));
+    assert!(!second.replayed);
+
+    let replay = keyed_agent_call(
+        world.public,
+        ("PATCH", &path),
+        (&token, &agent_id, Some(&key)),
+        json!({ "title": "Renamed" }),
+    )
+    .await;
+    assert!(replay.starts_with("HTTP/1.1 200 "), "{replay}");
+    let third = drain_until(&mut receiver, "ChangeTask").await.unwrap();
+    assert_eq!(third.outcome, AgentWriteOutcomeKind::Succeeded);
+    assert_eq!(third.target_id, Some(task_uuid));
+    assert!(third.replayed);
+    world.close().await;
+}
+
+#[tokio::test]
+async fn side_row_refusal_reports_refused_never_succeeded() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("Taken").await.unwrap();
+    let first_token = world.connect_agent("SharedTool").await.unwrap();
+    world
+        .join(&first_token, &space_id, "SharedName", &code)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+
+    let second_token = world.connect_agent("OtherTool").await.unwrap();
+    let conflict = join_space_agent(
+        world.public,
+        &second_token,
+        &space_id,
+        ("SharedName", &code, 409),
+    )
+    .await;
+    assert_eq!(conflict["code"], "agent.name_other_vendor");
+    let refused = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+    assert_eq!(
+        refused.outcome,
+        AgentWriteOutcomeKind::Refused {
+            code: "agent.name_other_vendor".to_owned()
+        }
+    );
+    assert_eq!(refused.target_id, Some(Uuid::parse_str(&space_id).unwrap()));
+    world.close().await;
+}
+
+#[tokio::test]
+async fn pre_agent_refusal_reports_sign_in_without_agent() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, _code) = world.create_space("PreAgent").await.unwrap();
+    let token = world.connect_agent("NewConn").await.unwrap();
+    let refused = join_space_agent(
+        world.public,
+        &token,
+        &space_id,
+        ("NewAgent", "WRONG-CODE", 409),
+    )
+    .await;
+    assert_eq!(refused["code"], "space.join_code_invalid");
+    let observed = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+    assert!(matches!(
+        observed.outcome,
+        AgentWriteOutcomeKind::Refused { .. }
+    ));
+    assert!(observed.agent_id.is_none());
+    assert_eq!(
+        observed.target_id,
+        Some(Uuid::parse_str(&space_id).unwrap())
+    );
+    world.close().await;
+}
+
+#[tokio::test]
+async fn bulk_up_to_date_emits_nothing_when_all_succeed() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("Bulk").await.unwrap();
+    let token = world.connect_agent("BulkAgent").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "BulkAgent", &code)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+    let knowledge_path = format!("{TEAM_SPACES}/{space_id}/knowledge");
+    let first = json_call(
+        world.internal,
+        ("POST", &knowledge_path),
+        &world.alice,
+        json!({ "path": "alpha", "summary": "Alpha", "content": "alpha" }),
+        201,
+    )
+    .await;
+    let second = json_call(
+        world.internal,
+        ("POST", &knowledge_path),
+        &world.alice,
+        json!({ "path": "beta", "summary": "Beta", "content": "beta" }),
+        201,
+    )
+    .await;
+    let bulk = mcp_tool_call(
+        world.public,
+        &token,
+        "up_to_date_knowledge",
+        json!({
+            "agent_id": agent_id,
+            "space_id": space_id,
+            "entry_id": first["id"],
+            "version": 1,
+            "entries": [{ "entry": second["id"], "version": 1 }]
+        }),
+    )
+    .await;
+    assert!(bulk.contains("\"outcome\":\"done\""), "{bulk}");
+    // Follow with a sentinel write to prove no bulk event was queued before it.
+    let _ = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let sentinel = next_outcome(&mut receiver).await.unwrap();
+    assert_eq!(sentinel.operation, "StartTask");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn person_calls_emit_nothing() {
+    let (world, mut receiver) = World::start_recording().await.unwrap();
+    let (space_id, code) = world.create_space("PersonOnly").await.unwrap();
+    let _entry = json_call(
+        world.internal,
+        ("POST", &format!("{TEAM_SPACES}/{space_id}/knowledge")),
+        &world.alice,
+        json!({ "path": "note", "summary": "Note", "content": "body" }),
+        201,
+    )
+    .await;
+    let token = world.connect_agent("SentinelAgent").await.unwrap();
+    world
+        .join(&token, &space_id, "SentinelAgent", &code)
+        .await
+        .unwrap();
+    let first = next_outcome(&mut receiver).await.unwrap();
+    assert_eq!(first.operation, "JoinSpace");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn excluded_errors_emit_nothing() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let observer = Arc::new(ChannelObserver {
+        sender,
+        gate: None,
+        fail: false,
+    });
+    let world = World::start(observer, &[Surface("suggestions")])
+        .await
+        .unwrap();
+    let (space_id, code) = world.create_space("Excluded").await.unwrap();
+    let token = world.connect_agent("ExclAgent").await.unwrap();
+    let agent_id = world
+        .join(&token, &space_id, "ExclAgent", &code)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "JoinSpace").await.unwrap();
+    let (task_id, _) = setup_task(&world, &space_id, &token, &agent_id)
+        .await
+        .unwrap();
+    let _ = drain_until(&mut receiver, "StartTask").await.unwrap();
+    let unauth_path = format!("{SPACES}/{space_id}/tasks");
+    let unauth = mounted_request(
+        world.public,
+        (
+            "POST",
+            &unauth_path,
+            None,
+            "Content-Type: application/json\r\n",
+            "{}",
+        ),
+    )
+    .await;
+    assert!(unauth.starts_with("HTTP/1.1 401 "), "{unauth}");
+    let closed_path = format!("{SPACES}/{space_id}/tasks/{task_id}/suggestions");
+    let closed = keyed_agent_call(
+        world.public,
+        ("POST", &closed_path),
+        (&token, &agent_id, None),
+        json!({ "text": "Blocked by gate" }),
+    )
+    .await;
+    assert!(closed.starts_with("HTTP/1.1 501 "), "{closed}");
+    let sentinel = mcp_tool_call(
+        world.public,
+        &token,
+        "create_space",
+        json!({ "agent_id": agent_id, "name": "Sentinel" }),
+    )
+    .await;
+    assert!(!sentinel.contains("isError\":true"), "{sentinel}");
+    let observed = next_outcome(&mut receiver).await.unwrap();
+    assert_eq!(observed.operation, "CreateSpace");
+    world.close().await;
+}
+
+#[tokio::test]
+async fn failing_and_delayed_observer_does_not_affect_response() {
+    let (sender, mut receiver) = mpsc::unbounded_channel();
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let observer = Arc::new(ChannelObserver {
+        sender,
+        gate: Some((Arc::clone(&entered), Arc::clone(&release))),
+        fail: true,
+    });
+    let world = World::start(observer, &[]).await.unwrap();
+    let (space_id, code) = world.create_space("Delayed").await.unwrap();
+    let token = world.connect_agent("SlowAgent").await.unwrap();
+
+    let joined = join_space_agent(world.public, &token, &space_id, ("SlowAgent", &code, 200)).await;
+    assert_eq!(joined["outcome"], "done");
+    tokio::time::timeout(RECEIVE_TIMEOUT, entered.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    let delivered = next_outcome(&mut receiver).await.unwrap();
+    assert_eq!(delivered.operation, "JoinSpace");
+    assert_eq!(delivered.outcome, AgentWriteOutcomeKind::Succeeded);
+    world.close().await;
+}

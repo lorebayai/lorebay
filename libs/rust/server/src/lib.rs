@@ -11,6 +11,7 @@ pub use history::*;
 pub use host_files::*;
 pub use host_route::*;
 pub use listeners::*;
+pub use lorebay_http::{AgentWriteOutcome, AgentWriteOutcomeKind, WriteOutcomeObserver};
 pub use messages::*;
 pub use migration::*;
 pub use migrations::*;

@@ -64,6 +64,19 @@ Register host extensions on `ServerBuilder` before `.run()`, `.serve(...)` or
   `.on_accounts(...)` runs after org/users-file/Server-admin setup,
   `.on_setup_link_used(...)` runs inside fresh setup-link acceptance, and
   `.initialize(...)` binds host adapters to opened `AppState` before serving.
+- **Write-outcome observer:** `.on_write_outcome(Arc<dyn WriteOutcomeObserver>)`
+  opts in to best-effort `AgentWriteOutcome` callbacks after authenticated
+  agent writes complete on MCP or the Web API. Each observation carries IDs and
+  codes only (`tenant_id`, `agent_sign_in_id`, optional `agent_id`,
+  `vendor_code`, `operation`, optional primary `target_id`, `outcome`
+  (`Succeeded` for committed `done`/`waiting` writes or `Refused { code }`),
+  UTC `occurred_at`, and `replayed`). Request bodies, error details, names,
+  slugs, person IDs, and idempotency keys are never passed. Person callers,
+  bulk calls, auth/permission failures (`401`, `403 caller.*`,
+  `403 agent.disconnected`), rate limits (`429`), timeouts (`408`),
+  `idempotency.in_progress`, and server errors (`5xx`) are excluded. Callbacks
+  run on a background task outside transactions and off the response path;
+  returned errors and panics are logged at `WARN` with no other effect.
 - **Command override:** `.command(ServerCommand)` bypasses clap parsing in
   `run()`.
 

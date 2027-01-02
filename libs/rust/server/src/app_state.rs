@@ -1,3 +1,4 @@
+use std::fmt;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -6,7 +7,7 @@ use axum::extract::FromRef;
 use lorebay_audit::AuditExportBatch;
 use lorebay_auth::AuthState;
 use lorebay_core::RequestSizes;
-use lorebay_http::{HttpLimits, LargeBodies, ProblemSettings};
+use lorebay_http::{HttpLimits, LargeBodies, ProblemSettings, WriteOutcomeObserver};
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_messages::Catalogs;
@@ -24,13 +25,14 @@ use crate::web_proxy::WebProxy;
 use crate::{HostFiles, ServerConfig};
 
 /// What every route of a server shares: each route-serving crate's state, whole.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AppState {
     pub(crate) audit_export: AuditExportBatch,
     pub(crate) bases: Bases,
     pub(crate) documents: Arc<Documents>,
     pub(crate) web_api: WebApiParts,
     pub(crate) web_proxy: Option<WebProxy>,
+    pub(crate) write_outcome: Option<Arc<dyn WriteOutcomeObserver>>,
     auth: AuthState,
     live: LiveState,
     mcp: McpState,
@@ -70,6 +72,7 @@ impl AppState {
             skill: parts.get::<SkillDocument>().context("missing skill")?,
             bases: parts.get::<Bases>().context("missing Bases")?,
             web_api: WebApiParts::new(parts)?,
+            write_outcome: parts.get::<Arc<dyn WriteOutcomeObserver>>(),
             web_proxy: WebProxy::new(
                 config,
                 &parts.get::<Bases>().context("missing Bases")?,
@@ -113,6 +116,16 @@ impl AppState {
             serde_json::to_value(&self.documents.full)?,
             serde_json::to_value(&self.documents.public)?,
         ))
+    }
+}
+
+impl fmt::Debug for AppState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AppState")
+            .field("bases", &self.bases)
+            .field("released", &self.released)
+            .finish_non_exhaustive()
     }
 }
 
