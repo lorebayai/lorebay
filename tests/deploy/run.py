@@ -1531,10 +1531,10 @@ class Suite:
             "snapshot",
             "--exclude-db",
             "--data",
-            "/srv/lorebay/data",
+            "/srv/lorebay/server/data",
             "/srv/lorebay",
             "/usr/local/bin/lorebay-server",
-            "/srv/lorebay/data",
+            "/srv/lorebay/server/data",
         ]
         return json.loads(self.execute(host, *args).stdout)
 
@@ -1742,10 +1742,17 @@ class Suite:
             timeout=600,
         )
         out = rerun.stdout + rerun.stderr
-        require(f"Lorebay is running at https://{self.domain}" in out, "Setup rerun did not finish")
+        require("Web address" in out and "Your user name" in out, "Setup prompts did not match")
+        running_line = f"Lorebay is running at https://{self.domain}."
+        hint_line = "Open it to choose your password."
+        require(running_line in out and hint_line in out, "Setup rerun did not finish")
         links = re.findall(rf"https://{re.escape(self.domain)}/sign-in/setup\?code=\S+", out)
         require(len(links) == 1, f"Expected one setup link in output, got {len(links)}")
         setup_link = links[0]
+        require(
+            out.index(running_line) < out.index(setup_link) < out.index(hint_line),
+            "Setup output lines out of order",
+        )
         self.secrets.append(setup_link)
         self.say(out.strip())
         return setup_link, out
@@ -1773,14 +1780,31 @@ class Suite:
             self.say("PASS setup_signed_in_server_admin_over_https")
 
             for path, expected in (
-                ("/srv/lorebay/lorebay.env", "0:0 600"),
+                ("/srv/lorebay/server/lorebay.env", "0:0 600"),
                 ("/srv/lorebay/tls", "0:0 700"),
                 ("/srv/lorebay/tls/live/key.pem", "0:0 600"),
-                ("/srv/lorebay/data", "65532:65532 700"),
+                ("/srv/lorebay/server/data", "65532:65532 700"),
             ):
                 actual = self.execute(host, "stat", "-c", "%u:%g %a", path).stdout.strip()
                 require(actual == expected, f"Mode/owner mismatch on {path}: {actual}")
-            env_text = self.execute(host, "cat", "/srv/lorebay/lorebay.env").stdout
+            release_target = self.execute(host, "readlink", "/srv/lorebay/server/release").stdout.strip()
+            require(
+                release_target == f"/srv/lorebay/releases/{self.version}",
+                f"Unexpected release symlink target: {release_target}",
+            )
+            require(
+                self.execute(
+                    host, "test", "-x", f"/srv/lorebay/releases/{self.version}/lorebay-server", check=False
+                ).returncode
+                == 0,
+                "Release folder is missing lorebay-server",
+            )
+            require(
+                self.execute(host, "test", "-f", "/srv/lorebay/state", check=False).returncode == 0
+                and self.execute(host, "test", "!", "-e", "/srv/lorebay/server/state", check=False).returncode == 0,
+                "Setup state must live outside /srv/lorebay/server",
+            )
+            env_text = self.execute(host, "cat", "/srv/lorebay/server/lorebay.env").stdout
             for line in env_text.splitlines():
                 key, _, val = line.partition("=")
                 if key in ("HASH_KEY", "PREVIEWS_GRANT_KEY", "ACTIONS_KEY") and val:
@@ -1789,8 +1813,8 @@ class Suite:
                 host,
                 "sh",
                 "-c",
-                "docker compose --project-name lorebay --env-file /srv/lorebay/lorebay.env "
-                "-f /srv/lorebay/deploy/docker/compose.yml logs --no-color",
+                "docker compose --project-name lorebay --env-file /srv/lorebay/server/lorebay.env "
+                "-f /srv/lorebay/server/release/deploy/docker/compose.yml logs --no-color",
             )
             compose_logs = logs_result.stdout + logs_result.stderr
             for secret in self.secrets:
@@ -1803,15 +1827,31 @@ class Suite:
             before_snap = self.setup_snapshot(host)
             before_states = self.setup_container_states(host)
             second = self.execute(host, "lorebay-server", "setup")
-            require("already set up; nothing changed" in second.stdout, "Second setup was not idempotent")
+            require("Lorebay is already set up in /srv/lorebay." in second.stdout, "Second setup was not idempotent")
             require(self.setup_snapshot(host) == before_snap, "Second setup modified host files")
             require(self.setup_container_states(host) == before_states, "Second setup restarted containers")
+            self.execute(host, "mv", "/srv/lorebay/state", "/tmp/lorebay-state.bak")
+            try:
+                no_state = self.execute(host, "lorebay-server", "setup")
+                require(
+                    "Lorebay is already set up in /srv/lorebay." in no_state.stdout,
+                    "Existing DB without state was not treated as already set up",
+                )
+                require(
+                    self.setup_container_states(host) == before_states,
+                    "Setup without state restarted containers",
+                )
+            finally:
+                self.execute(host, "mv", "/tmp/lorebay-state.bak", "/srv/lorebay/state")
+            require(self.setup_snapshot(host) == before_snap, "Setup without state modified host files")
             self.say("PASS second_setup_changes_nothing")
 
-            orig_cfg = self.execute(host, "cat", "/srv/lorebay/settings/lorebayd.json").stdout
+            orig_cfg = self.execute(host, "cat", "/srv/lorebay/server/settings/lorebayd.json").stdout
             bad_cfg = json.loads(orig_cfg)
             bad_cfg["org"] = {"slug": "Bad Slug!"}
-            self.execute(host, "sh", "-c", "cat > /srv/lorebay/settings/lorebayd.json", input=json.dumps(bad_cfg))
+            self.execute(
+                host, "sh", "-c", "cat > /srv/lorebay/server/settings/lorebayd.json", input=json.dumps(bad_cfg)
+            )
             bad_restart = self.execute(host, "lorebay-server", "restart", check=False)
             require(
                 bad_restart.returncode != 0 and "org.slug" in bad_restart.stdout + bad_restart.stderr,
@@ -1829,7 +1869,7 @@ class Suite:
                 f"https://{self.domain}/readyz",
             )
             require(json.loads(ready.stdout)["status"] == "ok", "Server stopped answering after refused restart")
-            self.execute(host, "sh", "-c", "cat > /srv/lorebay/settings/lorebayd.json", input=orig_cfg)
+            self.execute(host, "sh", "-c", "cat > /srv/lorebay/server/settings/lorebayd.json", input=orig_cfg)
             self.execute(host, "lorebay-server", "restart")
             self.execute(
                 host,

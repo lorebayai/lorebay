@@ -17,32 +17,39 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
-import uuid
 from pathlib import Path
 
 from helpers import (
+    atomic_copy,
+    atomic_symlink,
     atomic_write,
     certificate,
     copy_pair,
     domain_name,
+    ensure_dir,
     fail,
     fetch_release_files,
     lock,
     run,
+    sync_dir,
+    sync_tree,
 )
 
 from server.common import (
     ACME_DIR,
     CERTBOT_IMAGE,
     DATA_DIR,
-    DEPLOY_DIR,
     DOCKER_UID,
     ENV_FILE,
     INSTALLED_BIN,
     LETSENCRYPT_DIR,
     LOCK_FILE,
+    RELEASES_DIR,
+    RELEASE_LINK,
     ROOT_DIR,
+    SERVER_DIR,
     SETTINGS_DIR,
+    STATE_FILE,
     SYSTEMD_DIR,
     TLS_DIR,
     compose_command,
@@ -53,6 +60,8 @@ from server.common import (
     zipapp_path,
     zipapp_version,
 )
+
+MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024
 
 RENEW_SERVICE = """[Unit]
 Description=Renew Lorebay TLS certificate
@@ -143,6 +152,15 @@ def _check_host(tls_mode):
             fail("Docker with Compose is required: https://docs.docker.com/engine/install/")
     if tls_mode == "letsencrypt" and not Path("/run/systemd/system").is_dir():
         fail("systemd is required for Let's Encrypt renewal; use --certificate and --key instead")
+    probe = ROOT_DIR
+    while not probe.exists():
+        probe = probe.parent
+    free_bytes = shutil.disk_usage(probe).free
+    if free_bytes < MIN_FREE_BYTES:
+        fail(
+            f"Too little free space under {probe} for {ROOT_DIR}: need at least 2 GiB free "
+            f"({free_bytes // (1024 * 1024)} MiB available); free space and try again"
+        )
 
 
 def _bind_dual_stack(port):
@@ -284,14 +302,30 @@ def _extract_bundle(archive_path, destination):
         fail("Deployment bundle is missing deploy/docker/compose.yml")
 
 
-def _install_deploy_tree(extracted_deploy):
-    staged = ROOT_DIR / f".deploy-new-{uuid.uuid4().hex}"
-    previous = ROOT_DIR / f".deploy-old-{uuid.uuid4().hex}"
-    shutil.copytree(extracted_deploy, staged, symlinks=True)
-    if DEPLOY_DIR.exists():
-        os.replace(DEPLOY_DIR, previous)
-    os.replace(staged, DEPLOY_DIR)
-    shutil.rmtree(previous, ignore_errors=True)
+def _install_release_dir(version_tag, archives):
+    ensure_dir(RELEASES_DIR, 0o755)
+    release_dir = RELEASES_DIR / version_tag
+    partial_dir = RELEASES_DIR / f"{version_tag}.partial"
+    shutil.rmtree(partial_dir, ignore_errors=True)
+    if release_dir.exists() and not (release_dir / "deploy/docker/compose.yml").is_file():
+        shutil.rmtree(release_dir, ignore_errors=True)
+    if release_dir.is_dir():
+        return release_dir
+    with tempfile.TemporaryDirectory(prefix="lorebay-server-") as temporary:
+        tmp = Path(temporary)
+        fetch_release_files(("lorebay-deploy.tar.gz",), tmp, version_tag, archives=archives)
+        partial_dir.mkdir(mode=0o755)
+        try:
+            _extract_bundle(tmp / "lorebay-deploy.tar.gz", partial_dir)
+            script_copy = partial_dir / "lorebay-server"
+            shutil.copyfile(zipapp_path(), script_copy)
+            script_copy.chmod(0o755)
+            sync_tree(partial_dir)
+            os.replace(partial_dir, release_dir)
+            sync_dir(RELEASES_DIR)
+        finally:
+            shutil.rmtree(partial_dir, ignore_errors=True)
+    return release_dir
 
 
 def _write_env_file(address):
@@ -323,8 +357,7 @@ def _write_env_file(address):
 
 
 def _install_certificate(args, address, resuming, prev_tls):
-    TLS_DIR.mkdir(mode=0o700, exist_ok=True)
-    TLS_DIR.chmod(0o700)
+    ensure_dir(TLS_DIR, 0o700)
     live_cert = TLS_DIR / "live/certificate.pem"
     live_key = TLS_DIR / "live/key.pem"
     tls_mode = "own" if args.certificate else "letsencrypt"
@@ -340,10 +373,8 @@ def _install_certificate(args, address, resuming, prev_tls):
     if tls_mode == "own":
         copy_pair(args.certificate, args.key, TLS_DIR / "pair-initial")
     else:
-        LETSENCRYPT_DIR.mkdir(mode=0o700, exist_ok=True)
-        LETSENCRYPT_DIR.chmod(0o700)
-        ACME_DIR.mkdir(mode=0o755, exist_ok=True)
-        ACME_DIR.chmod(0o755)
+        ensure_dir(LETSENCRYPT_DIR, 0o700)
+        ensure_dir(ACME_DIR, 0o755)
         server, thread = _serve_port_80(acme_dir=ACME_DIR)
         try:
             run(
@@ -372,23 +403,12 @@ def _install_certificate(args, address, resuming, prev_tls):
             thread.join(timeout=5)
         live_le = LETSENCRYPT_DIR / "live" / address
         copy_pair(live_le / "fullchain.pem", live_le / "privkey.pem", TLS_DIR / "pair-initial")
-    (TLS_DIR / "next").symlink_to("pair-initial")
-    os.replace(TLS_DIR / "next", TLS_DIR / "live")
+    atomic_symlink("pair-initial", TLS_DIR / "live")
 
 
 def _install_self(tls_mode):
-    source = zipapp_path()
     INSTALLED_BIN.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=INSTALLED_BIN.parent, prefix=".lorebay-server-", delete=False
-    ) as handle:
-        temp_path = Path(handle.name)
-    try:
-        shutil.copyfile(source, temp_path)
-        temp_path.chmod(0o755)
-        os.replace(temp_path, INSTALLED_BIN)
-    finally:
-        temp_path.unlink(missing_ok=True)
+    atomic_copy(zipapp_path(), INSTALLED_BIN, mode=0o755)
     if tls_mode == "letsencrypt":
         atomic_write(SYSTEMD_DIR / "lorebay-server-renew.service", RENEW_SERVICE, mode=0o644)
         atomic_write(SYSTEMD_DIR / "lorebay-server-renew.timer", RENEW_TIMER, mode=0o644)
@@ -411,13 +431,16 @@ def _run_setup_locked(args):
     if state is not None:
         status = state.get("status")
         if status == "done":
-            print(f"Lorebay is already set up at https://{state['address']}; nothing changed")
+            print(f"Lorebay is already set up in {ROOT_DIR}.")
             return 0
         if status != "started":
-            fail(f"Unrecognized setup state in {ROOT_DIR / 'state'}")
+            fail(f"Unrecognized setup state in {STATE_FILE}")
         resuming = True
         prev_tls = state.get("tls")
     else:
+        if (DATA_DIR / "lorebay.sqlite3").is_file():
+            print(f"Lorebay is already set up in {ROOT_DIR}.")
+            return 0
         if ROOT_DIR.exists() or ROOT_DIR.is_symlink():
             fail(f"An existing installation is at {ROOT_DIR}; refusing to touch it")
         for path in (
@@ -438,12 +461,12 @@ def _run_setup_locked(args):
     address = (
         _normalize_address(args.address)
         if args.address is not None
-        else _prompt_value("Web address (e.g. lorebay.example.com)", "--address", state.get("address") if resuming else None, _normalize_address)
+        else _prompt_value("Web address", "--address", state.get("address") if resuming else None, _normalize_address)
     )
     admin = (
         _validate_admin(args.admin)
         if args.admin is not None
-        else _prompt_value("First Server admin username", "--admin", state.get("admin") if resuming else None, _validate_admin)
+        else _prompt_value("Your user name", "--admin", state.get("admin") if resuming else None, _validate_admin)
     )
 
     _check_host(tls_mode)
@@ -461,29 +484,24 @@ def _run_setup_locked(args):
     if not (resuming and _existing_compose_containers()):
         _check_ports_and_address(address)
 
-    version_tag = f"v{zipapp_version()}"
-    with tempfile.TemporaryDirectory(prefix="lorebay-server-") as temporary:
-        tmp = Path(temporary)
-        fetch_release_files(("lorebay-deploy.tar.gz",), tmp, version_tag, archives=args.archives)
-        extracted = tmp / "extracted"
-        extracted.mkdir()
-        _extract_bundle(tmp / "lorebay-deploy.tar.gz", extracted)
-
-        ROOT_DIR.mkdir(mode=0o755, exist_ok=True)
-        ROOT_DIR.chmod(0o755)
-        new_state = {"status": "started", "address": address, "admin": admin, "tls": tls_mode}
-        save_state(new_state)
-        _install_deploy_tree(extracted / "deploy")
-
+    ensure_dir(ROOT_DIR, 0o755)
+    new_state = {"status": "started", "address": address, "admin": admin, "tls": tls_mode}
+    save_state(new_state)
+    ensure_dir(SERVER_DIR, 0o755)
     _write_env_file(address)
-    SETTINGS_DIR.mkdir(mode=0o755, exist_ok=True)
-    SETTINGS_DIR.chmod(0o755)
-    config = json.loads((DEPLOY_DIR / "docker/lorebayd.json").read_text(encoding="utf-8"))
+    release_dir = _install_release_dir(f"v{zipapp_version()}", args.archives)
+    ensure_dir(SETTINGS_DIR, 0o755)
+    config = json.loads((release_dir / "deploy/docker/lorebayd.json").read_text(encoding="utf-8"))
     config["server_admins"] = [{"name": admin, "username": admin}]
     atomic_write(SETTINGS_DIR / "lorebayd.json", json.dumps(config, indent=2) + "\n", mode=0o644)
+    atomic_symlink(str(release_dir), RELEASE_LINK)
+    created_data = not DATA_DIR.exists()
     DATA_DIR.mkdir(mode=0o700, exist_ok=True)
     os.chown(DATA_DIR, DOCKER_UID, DOCKER_UID)
     DATA_DIR.chmod(0o700)
+    if created_data:
+        sync_dir(DATA_DIR)
+        sync_dir(SERVER_DIR)
 
     _install_certificate(args, address, resuming, prev_tls)
     _install_self(tls_mode)
@@ -491,8 +509,9 @@ def _run_setup_locked(args):
     print("Starting Lorebay...", flush=True)
     run(*compose_command(new_state), "up", "-d", "--wait")
     verify_https(address)
+    print(f"Lorebay is running at https://{address}.", flush=True)
     print_setup_link(new_state)
     new_state["status"] = "done"
     save_state(new_state)
-    print(f"Lorebay is running at https://{address}", flush=True)
+    print("Open it to choose your password.", flush=True)
     return 0

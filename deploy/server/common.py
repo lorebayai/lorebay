@@ -10,11 +10,13 @@ from pathlib import Path
 from helpers import atomic_write, fail, leaf_der, output
 
 ROOT_DIR = Path("/srv/lorebay")
+SERVER_DIR = ROOT_DIR / "server"
+RELEASES_DIR = ROOT_DIR / "releases"
+RELEASE_LINK = SERVER_DIR / "release"
 STATE_FILE = ROOT_DIR / "state"
-ENV_FILE = ROOT_DIR / "lorebay.env"
-DEPLOY_DIR = ROOT_DIR / "deploy"
-SETTINGS_DIR = ROOT_DIR / "settings"
-DATA_DIR = ROOT_DIR / "data"
+ENV_FILE = SERVER_DIR / "lorebay.env"
+SETTINGS_DIR = SERVER_DIR / "settings"
+DATA_DIR = SERVER_DIR / "data"
 TLS_DIR = ROOT_DIR / "tls"
 LETSENCRYPT_DIR = ROOT_DIR / "letsencrypt"
 ACME_DIR = ROOT_DIR / "acme"
@@ -69,10 +71,10 @@ def compose_command(state):
         "--env-file",
         str(ENV_FILE),
         "-f",
-        str(DEPLOY_DIR / "docker/compose.yml"),
+        str(RELEASE_LINK / "deploy/docker/compose.yml"),
     ]
     if state.get("tls") == "letsencrypt":
-        command.extend(["-f", str(DEPLOY_DIR / "docker/acme.yml")])
+        command.extend(["-f", str(RELEASE_LINK / "deploy/docker/acme.yml")])
     return command
 
 

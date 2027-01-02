@@ -55,5 +55,5 @@ certificate, and deletes the previous pair (restoring it on failure).
   only renews Let's Encrypt installs; use `lorebay-server replace-certificate`
   above.
 - **Nonstandard HTTPS port:** Run `deploy/common/replace-certificate.py` from
-  `/srv/lorebay/deploy` with `--connect` pointing to an address that serves
-  nginx on port `443`.
+  `/srv/lorebay/server/release` with `--connect` pointing to an address that
+  serves nginx on port `443`.

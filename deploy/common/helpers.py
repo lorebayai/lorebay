@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -98,17 +99,85 @@ def fetch_release_files(
             fail("Release SHA256SUMS checksum mismatch or missing archive entry")
 
 
+def sync_file(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_tree(root):
+    for dirpath, _dirnames, filenames in os.walk(root, topdown=False):
+        for name in filenames:
+            entry = Path(dirpath) / name
+            if not entry.is_symlink() and entry.is_file():
+                sync_file(entry)
+        sync_dir(dirpath)
+
+
+def ensure_dir(path, mode=0o755):
+    created = not path.exists()
+    path.mkdir(mode=mode, exist_ok=True)
+    path.chmod(mode)
+    if created:
+        sync_dir(path)
+        sync_dir(path.parent)
+
+
 def atomic_write(path, content, mode=0o644):
-    with tempfile.NamedTemporaryFile(
+    handle = tempfile.NamedTemporaryFile(
         mode="w", dir=path.parent, prefix=f".{path.name}-", delete=False
-    ) as handle:
-        try:
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle:
             handle.write(content)
             handle.flush()
+            os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), mode)
-            os.replace(handle.name, path)
-        finally:
-            Path(handle.name).unlink(missing_ok=True)
+        os.replace(temp_path, path)
+        sync_dir(path.parent)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def atomic_copy(source, destination, mode=0o644):
+    handle = tempfile.NamedTemporaryFile(
+        mode="wb",
+        dir=destination.parent,
+        prefix=f".{destination.name}-",
+        delete=False,
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle, Path(source).open("rb") as src:
+            shutil.copyfileobj(src, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.fchmod(handle.fileno(), mode)
+        os.replace(temp_path, destination)
+        sync_dir(destination.parent)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def atomic_symlink(target, link):
+    temp_link = link.parent / f".{link.name}-{uuid.uuid4().hex}"
+    try:
+        temp_link.symlink_to(target)
+        os.replace(temp_link, link)
+    finally:
+        temp_link.unlink(missing_ok=True)
+    sync_dir(link.parent)
 
 
 def domain_name(value):
@@ -188,6 +257,8 @@ def copy_pair(cert, key, directory):
         destination = directory / name
         shutil.copyfile(source, destination)
         destination.chmod(0o600)
+    sync_tree(directory)
+    sync_dir(directory.parent)
 
 
 def leaf_der(cert):

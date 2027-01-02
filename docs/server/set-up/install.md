@@ -34,8 +34,9 @@ sudo python3 lorebay-server setup
 
 ## What you see now
 
-The terminal prints `Lorebay is running at https://…` and the one-time setup
-link, and your browser signs you in and opens **Home** as a Server admin.
+The terminal prints `Lorebay is running at https://….`, the setup link, and
+`Open it to choose your password.`; opening the link signs you in and opens
+**Home** as a Server admin.
 
 ## If it doesn't work
 
@@ -50,4 +51,4 @@ link, and your browser signs you in and opens **Home** as a Server admin.
   [Web address and HTTPS](https.md)).
 - **Setup link ended:** Run `sudo lorebay-server restart` once it expires to
   print a new link, or add the username to `resets` in
-  `/srv/lorebay/settings/lorebayd.json` and restart.
+  `/srv/lorebay/server/settings/lorebayd.json` and restart.

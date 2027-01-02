@@ -9,16 +9,18 @@ and publish no port. For standard installation, use `lorebay-server` in
 
 For a manual Compose setup, install Docker with Compose, Python 3.11+, OpenSSL,
 curl, coreutils and util-linux. Download and verify `lorebay-deploy.tar.gz` and
-`SHA256SUMS`, unpack into `/srv/lorebay`, prepare `/srv/lorebay/lorebay.env`
-from `deploy/docker/example.env` (`0600`) and
-`/srv/lorebay/settings/lorebayd.json` from `deploy/docker/lorebayd.json`
+`SHA256SUMS`, unpack into `/srv/lorebay/releases/<version>`, symlink
+`/srv/lorebay/server/release` to it, prepare `/srv/lorebay/server/lorebay.env`
+from `deploy/docker/example.env` (`0600`), and prepare
+`/srv/lorebay/server/settings/lorebayd.json` from `deploy/docker/lorebayd.json`
 (`0644`, with `server_admins` and optional `org` / `users_file`):
 
 ```bash
-mkdir -p /srv/lorebay/settings /srv/lorebay/data
-install -m 0600 deploy/docker/example.env /srv/lorebay/lorebay.env
-install -m 0644 deploy/docker/lorebayd.json /srv/lorebay/settings/lorebayd.json
-chown 65532:65532 /srv/lorebay/data && chmod 0700 /srv/lorebay/data
+mkdir -p /srv/lorebay/server/settings /srv/lorebay/server/data
+ln -sfn /srv/lorebay/releases/v0.1.4 /srv/lorebay/server/release
+install -m 0600 deploy/docker/example.env /srv/lorebay/server/lorebay.env
+install -m 0644 deploy/docker/lorebayd.json /srv/lorebay/server/settings/lorebayd.json
+chown 65532:65532 /srv/lorebay/server/data && chmod 0700 /srv/lorebay/server/data
 ```
 
 Compose disables automatic creation for all bind mounts; ancestors must allow
@@ -26,8 +28,8 @@ UID `65532` traversal. Create the certificate directory (`0700`, `live` symlink
 to `pair-initial`), validate, and start:
 
 ```bash
-docker compose --env-file /srv/lorebay/lorebay.env -f deploy/docker/compose.yml config --quiet
-docker compose --env-file /srv/lorebay/lorebay.env -f deploy/docker/compose.yml up -d --wait
+docker compose --env-file /srv/lorebay/server/lorebay.env -f /srv/lorebay/server/release/deploy/docker/compose.yml config --quiet
+docker compose --env-file /srv/lorebay/server/lorebay.env -f /srv/lorebay/server/release/deploy/docker/compose.yml up -d --wait
 curl "https://$DOMAIN/readyz"
 ```
 
