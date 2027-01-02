@@ -1165,7 +1165,7 @@ enum Previewed {
     Waiting(Value),
 }
 
-/// Previews what confirming a goal achieved does, asks, then confirms it.
+/// Previews what confirming a goal reached does, asks, then confirms it.
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
@@ -1369,7 +1369,7 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
     Ok(())
 }
 
-/// Answers that a goal isn't achieved yet.
+/// Answers that a goal isn't reached yet.
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,

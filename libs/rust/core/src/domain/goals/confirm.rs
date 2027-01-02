@@ -1,4 +1,4 @@
-//! The owner's two decisions on a finite goal: confirm it achieved, or answer Not yet.
+//! The owner's two decisions on a finite goal: confirm it reached, or answer Not yet.
 
 use crate::domain::person_request_withdraw::withdrawn_error_in;
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,7 +57,7 @@ use crate::{
 const CONFIRMED: &str = "confirm_goal";
 const DEFERRED: &str = "not_yet_goal";
 
-/// What confirming a goal achieved takes.
+/// What confirming a goal reached takes.
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalConfirm {
@@ -142,7 +142,7 @@ impl Answer<'_> {
     }
 }
 
-/// Confirms a finite goal achieved, or previews what confirming does.
+/// Confirms a finite goal reached, or previews what confirming does.
 pub async fn confirm_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -182,7 +182,7 @@ pub async fn confirm_goal(
     Box::pin(finish_confirmation(write, caller, context, (input, open))).await
 }
 
-/// Answers that a goal isn't achieved yet, for a one-line reason; a new finding asks again.
+/// Answers that a goal isn't reached yet, for a one-line reason; a new finding asks again.
 pub async fn not_yet_goal(
     write: &mut Write<'_>,
     caller: &Caller,

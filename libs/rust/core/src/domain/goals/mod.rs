@@ -1334,7 +1334,7 @@ pub struct Goal {
     /// The reader's confirmation label or the owner's dated Not yet, or null.
     #[schema(required = true)]
     pub confirmation: Option<GoalConfirmation>,
-    /// When and by whom the goal was achieved or dropped, or null.
+    /// When and by whom the goal was reached or dropped, or null.
     #[schema(required = true)]
     pub finished: Option<GoalFinished>,
     /// The last ownership pass-on, with its cause and explanation, or null.
@@ -1405,7 +1405,7 @@ pub struct GoalSummary {
     /// The reader's confirmation label or the owner's dated Not yet, or null.
     #[schema(required = true)]
     pub confirmation: Option<GoalConfirmation>,
-    /// When and by whom the goal was achieved or dropped, or null.
+    /// When and by whom the goal was reached or dropped, or null.
     #[schema(required = true)]
     pub finished: Option<GoalFinished>,
     /// The last ownership pass-on, with its cause and explanation, or null.
