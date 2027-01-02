@@ -717,10 +717,17 @@ async fn assert_refusal_success_replay_target(
     world: &World,
     receiver: &mut mpsc::UnboundedReceiver<AgentWriteOutcome>,
     (token, operation, target_uuid): (&str, &str, Uuid),
-    (tool, bad_args, good_args): (&str, Value, Value),
+    (tool, bad_args, mut good_args): (&str, Value, Value),
 ) -> Result<()> {
     let bad = mcp_tool_call(world.public, token, tool, bad_args).await;
     assert!(bad.contains("isError\":true"), "{tool} bad: {bad}");
+    if let Some((_, body)) = bad.split_once("\r\n\r\n")
+        && let Ok(parsed) = serde_json::from_str::<Value>(body)
+        && let Some(preview) = parsed["result"]["structuredContent"].get("preview")
+    {
+        good_args["confirm"] = json!(true);
+        good_args["preview"] = preview.clone();
+    }
     let first = drain_until(receiver, operation).await?;
     assert!(matches!(
         first.outcome,
@@ -779,7 +786,7 @@ async fn goal_request_writes_keep_request_target_across_refusal_success_and_repl
             approver.as_str(),
             "NotMeRequest",
             "not_me_request",
-            json!({ "agent_id": approver_id, "request_id": req_id, "decision": "not-a-uuid" }),
+            json!({ "agent_id": approver_id, "request_id": req_id }),
             json!({ "agent_id": approver_id, "request_id": req_id, "quote": "Alice took it back", "idempotency_key": not_me_key }),
         ),
     ];
