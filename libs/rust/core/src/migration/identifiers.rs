@@ -419,6 +419,7 @@ pub(super) enum SpacePersonRequest {
     HostKind,
     HostTarget,
     HostTargetKind,
+    HostWords,
     Id,
     IfNoAnswerAt,
     IfNoAnswerText,

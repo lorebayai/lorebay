@@ -31,6 +31,7 @@ use super::request_decide::decision_outcome;
 use super::request_not_me::decision_noun;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::spaces::space_address;
+use super::stored_reason::decode_request_prompt;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
 /// A finding that changed its check's state, with the check's number.
@@ -196,7 +197,7 @@ pub(super) fn format_handoff(
         .map(|number| format_key(KeyKind::Request, number));
     let address = request_web_address(lookups, request, key.as_deref());
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let label = request_name(request);
+    let label = request_name(request, &lookups.settings.catalogs);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let by = person_if_private(shared, assignment.by_person_id, lookups.names)?;
@@ -238,12 +239,15 @@ pub(super) fn format_handoff(
 }
 
 /// What words call a request: its key, else a server request's own words in quotation marks.
-pub(super) fn request_name(request: &space_person_request::Model) -> Option<String> {
+pub(super) fn request_name(
+    request: &space_person_request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<String> {
     if let Some(number) = request.number {
         return Some(format_key(KeyKind::Request, number));
     }
     request.host_kind.as_ref()?;
-    let words = request.prompt.as_deref()?;
+    let words = decode_request_prompt(request, catalogs)?.text;
     Some(format!("\u{201c}{words}\u{201d}"))
 }
 
@@ -273,7 +277,7 @@ pub(super) fn format_withdrawal(
             |address| format!("A request was withdrawn · open in Lorebay: {address}"),
         )
     } else {
-        let label = request_name(request);
+        let label = request_name(request, &lookups.settings.catalogs);
         let label = label.as_deref().unwrap_or("The request");
         let reason = withdrawal_reason(request, &lookups.settings.catalogs)
             .map(|reason| reason.english())
@@ -324,7 +328,7 @@ pub(super) fn format_taken_back(
             |address| format!("A decision was taken back · open in Lorebay: {address}"),
         )
     } else {
-        let label = request_name(request);
+        let label = request_name(request, &lookups.settings.catalogs);
         let label = label.as_deref().unwrap_or("The request");
         let label = relay_change_label(label, relay);
         let noun = decision_noun(
@@ -1257,7 +1261,7 @@ fn answer_words(
     request: &space_person_request::Model,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
-    let name = request_name(request);
+    let name = request_name(request, &lookups.settings.catalogs);
     let label = name.as_deref().unwrap_or("The request");
     match request.kind.as_str() {
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
@@ -1290,7 +1294,7 @@ fn answer_words(
                     None => format!("{label} dismissed by {decider} {channel} at {time}"),
                 }
             } else {
-                let outcome = decision_outcome(request);
+                let outcome = decision_outcome(request, &lookups.settings.catalogs);
                 format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
             }
         }),

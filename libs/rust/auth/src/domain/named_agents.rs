@@ -5180,8 +5180,13 @@ pub(super) async fn control_agent(
         apply_agent_disconnect(write, caller, target, &connections, &departure).await?
     } else {
         write.finish_without_record();
-        lorebay_core::preview_agent_departure(write.transaction(), &caller.tenant_id, &departure)
-            .await?
+        lorebay_core::preview_agent_departure(
+            write.transaction(),
+            &caller.tenant_id,
+            &departure,
+            &write.state().settings().catalogs,
+        )
+        .await?
     };
     Ok(AgentControl {
         outcome: control.mode.outcome().into(),
@@ -5605,6 +5610,7 @@ async fn replay_control_agent(
                 .actor_id(Some(caller.person_id.clone()))
                 .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
                 .build(),
+            &state.library.settings().catalogs,
         )
         .await
         .map_err(NamedAgentError::from)?

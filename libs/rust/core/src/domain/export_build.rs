@@ -55,14 +55,17 @@ use super::knowledge_provenance::{KnowledgeProvenance, ProvenanceSource, read_ex
 use super::metrics::workflow_metrics;
 use super::people::people_with_former;
 use super::person_request_list::{
-    RequestAgentNames, TakenBackRequestDecision, approval_values, computed_requests,
-    duplicate_entries, expired_voids, format_decline_reason, knowledge_decision_outcome,
-    project_picks, relay_voider, reopen_voided_proposals, request_agents, request_reason,
-    taken_back_decisions,
+    RequestAgentNames, TakenBackRequestDecision, computed_requests, duplicate_entries,
+    expired_voids, format_decline_reason, knowledge_decision_outcome, project_picks, relay_voider,
+    reopen_voided_proposals, request_agents, request_reason, taken_back_decisions,
 };
 use super::person_requests::{person_is_party, withhold_change_words};
 use super::request_decide::{database_now, decision_label, decision_outcome, live_database_now};
 use super::space_hold::EffectivePick;
+use super::stored_reason::{
+    DecodedText, HostWordsColumn, decode_approval_value_item, decode_option_item,
+    decode_request_prompt,
+};
 use super::task_result_sections::DecisionItem;
 use super::task_review::TaskReviewState;
 use super::task_verdicts::decline_category;
@@ -1713,12 +1716,13 @@ async fn read_requests(
     let goals = goal_names(tx, &rows).await?;
     let mut proposals = knowledge_request_proposals(state, tx, &rows, &history).await?;
     let names = RequestNames::load(handle, tenant_id, &rows, &proposals, &history).await?;
+    let catalogs = handle.catalogs();
     for row in &rows {
         for proposal in proposals.get_mut(&row.id).into_iter().flatten() {
-            proposal.taken_back_decisions = history.taken_back(row, Some(proposal.id), &names);
+            proposal.taken_back_decisions =
+                history.taken_back(row, Some(proposal.id), &names, catalogs);
         }
     }
-    let catalogs = handle.catalogs();
     let entries = rows
         .into_iter()
         .map(|mut row| {
@@ -2645,13 +2649,14 @@ impl ExportRequestHistory {
         row: &request::Model,
         proposal: Option<Uuid>,
         names: &RequestNames,
+        catalogs: &lorebay_messages::Catalogs,
     ) -> Vec<ExportTakenBackDecision> {
         taken_back_decisions(
             row,
             &self.relays,
             (&self.holds, &self.picks),
             proposal,
-            |id| {
+            (catalogs, |id| {
                 let (name, former) = names
                     .people
                     .get(&id.to_string())
@@ -2662,7 +2667,7 @@ impl ExportRequestHistory {
                     name,
                     former,
                 })
-            },
+            }),
         )
         .into_iter()
         .map(|decision| ExportTakenBackDecision {
@@ -2815,7 +2820,11 @@ impl RequestNames {
 }
 
 /// An Achievement request's title starts with its goal, which its words don't name.
-fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String {
+fn request_title(
+    row: &request::Model,
+    goals: &HashMap<Uuid, String>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> String {
     if row.kind == "ownership" {
         return row
             .goal_id
@@ -2826,11 +2835,96 @@ fn request_title(row: &request::Model, goals: &HashMap<Uuid, String>) -> String 
     if erase_target(row).is_some() {
         return erase_entry_prompt();
     }
-    let prompt = row.prompt.clone().unwrap_or_else(|| row.kind.clone());
+    let prompt = decode_request_prompt(row, catalogs)
+        .map_or_else(|| row.kind.clone(), |decoded| decoded.text);
     match row.goal_id.and_then(|id| goals.get(&id)) {
         Some(goal) => format!("{goal}: {prompt}"),
         None => prompt,
     }
+}
+
+fn decoded_export_values(
+    row: &request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Result<Vec<ApprovalValue>> {
+    let Some(items) = row.values.as_ref().and_then(|value| {
+        value
+            .as_array()
+            .or_else(|| value.get("values").and_then(Value::as_array))
+    }) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        if let Some((name, value)) = decode_approval_value_item(item, catalogs) {
+            out.push(ApprovalValue {
+                name: name.text,
+                value: value.text,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn decoded_export_options(
+    row: &request::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<Value> {
+    let items = row.options.as_ref()?.as_array()?;
+    let decoded: Vec<Value> = items
+        .iter()
+        .filter_map(|item| {
+            let (id, label, recommended) = decode_option_item(item, catalogs)?;
+            Some(json!({
+                "id": id,
+                "label": label.text,
+                "recommended": recommended,
+            }))
+        })
+        .collect();
+    Some(Value::Array(decoded))
+}
+
+fn request_entry_title(
+    row: &request::Model,
+    proposals: &[KnowledgeRequestProposal],
+    goals: &HashMap<Uuid, String>,
+    catalogs: &lorebay_messages::Catalogs,
+) -> String {
+    match (row.kind.as_str(), proposals) {
+        ("knowledge", [proposal]) => format!("{} {}", proposal.entry_key, proposal.title),
+        ("knowledge", _) => "Knowledge proposals".into(),
+        _ => request_title(row, goals, catalogs),
+    }
+}
+
+fn request_entry_people(
+    row: &request::Model,
+    proposals: &[KnowledgeRequestProposal],
+    taken_back: &[ExportTakenBackDecision],
+    names: &RequestNames,
+) -> Vec<ExportPerson> {
+    let decisions = taken_back
+        .iter()
+        .chain(proposals.iter().flat_map(|p| &p.taken_back_decisions));
+    let person_ids = once(row.requested_by)
+        .chain(row.decided_by)
+        .chain(proposals.iter().filter_map(|p| p.decided_by))
+        .chain(decisions.filter_map(|item| Uuid::parse_str(&item.decision.voided_by.id).ok()));
+    build_export_people(person_ids, &names.people)
+}
+
+fn request_entry_reason(
+    row: &request::Model,
+    names: &RequestNames,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Result<Option<String>> {
+    Ok(request_reason(row, |id| {
+        names
+            .person(id)
+            .context("Not me withdrawal is missing its decider name")
+    })?
+    .map(|reason| reason.message(catalogs).english()))
 }
 
 fn request_entry(
@@ -2844,13 +2938,9 @@ fn request_entry(
     ),
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
-        .then(|| approval_values(row.values.as_ref()))
+        .then(|| decoded_export_values(&row, catalogs))
         .transpose()?;
-    let title = match (row.kind.as_str(), proposals) {
-        ("knowledge", [proposal]) => format!("{} {}", proposal.entry_key, proposal.title),
-        ("knowledge", _) => "Knowledge proposals".into(),
-        _ => request_title(&row, goals),
-    };
+    let title = request_entry_title(&row, proposals, goals, catalogs);
     let key = row
         .number
         .map_or_else(|| row.id.to_string(), |n| format_key(KeyKind::Request, n));
@@ -2859,16 +2949,11 @@ fn request_entry(
         .and_then(|task| task_keys.get(&task))
         .map(String::as_str);
     let values = values.as_deref();
-    let reason = request_reason(&row, |id| {
-        names
-            .person(id)
-            .context("Not me withdrawal is missing its decider name")
-    })?
-    .map(|reason| reason.message(catalogs).english());
+    let reason = request_entry_reason(&row, names, catalogs)?;
     let taken_back = if row.kind == "knowledge" {
         Vec::new()
     } else {
-        history.taken_back(&row, None, names)
+        history.taken_back(&row, None, names, catalogs)
     };
     let verdict_reason = row
         .decision_id
@@ -2880,17 +2965,16 @@ fn request_entry(
         (&title, task_key),
         values,
         (proposals, names, &taken_back),
-        (reason.as_deref(), verdict_reason),
+        (reason.as_deref(), verdict_reason, catalogs),
     )?;
-    let decisions = taken_back
-        .iter()
-        .chain(proposals.iter().flat_map(|p| &p.taken_back_decisions));
-    let person_ids = once(row.requested_by)
-        .chain(row.decided_by)
-        .chain(proposals.iter().filter_map(|p| p.decided_by))
-        .chain(decisions.filter_map(|item| Uuid::parse_str(&item.decision.voided_by.id).ok()));
-    let people = build_export_people(person_ids, &names.people);
-    let mut data = request_data(&row, (&key, &title), values, task_key, reason.as_deref());
+    let people = request_entry_people(&row, proposals, &taken_back, names);
+    let mut data = request_data(
+        &row,
+        (&key, &title),
+        values,
+        (task_key, reason.as_deref()),
+        catalogs,
+    );
     data["people"] = json!(people);
     request_decisions_data(&mut data, &row, proposals, &taken_back, verdict_reason);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
@@ -2966,7 +3050,7 @@ fn request_markdown(
         &RequestNames,
         &[ExportTakenBackDecision],
     ),
-    (reason, verdict_reason): (Option<&str>, Option<&str>),
+    (reason, verdict_reason, catalogs): (Option<&str>, Option<&str>, &lorebay_messages::Catalogs),
 ) -> Result<String> {
     let mut markdown = format!("# {title}\n\nStatus: {}\n\n", row.status);
     if let Some(name) = names.requester(row) {
@@ -2999,16 +3083,17 @@ fn request_markdown(
         }
         writeln!(markdown)?;
     }
-    if let Some(options) = row.options.as_ref().and_then(Value::as_array)
-        && !options.is_empty()
+    if let Some(options) = decoded_export_options(row, catalogs)
+        && let Some(items) = options.as_array()
+        && !items.is_empty()
     {
         writeln!(markdown, "Options:\n")?;
-        for label in options.iter().filter_map(|option| option["label"].as_str()) {
+        for label in items.iter().filter_map(|option| option["label"].as_str()) {
             writeln!(markdown, "- {label}")?;
         }
         writeln!(markdown)?;
     }
-    write_request_resolution(&mut markdown, row, (verdict_reason, taken_back))?;
+    write_request_resolution(&mut markdown, row, (verdict_reason, taken_back), catalogs)?;
     for decision in taken_back {
         decision.write_markdown(&mut markdown, names)?;
     }
@@ -3075,6 +3160,7 @@ fn write_request_resolution(
     markdown: &mut String,
     row: &request::Model,
     (verdict_reason, taken_back): (Option<&str>, &[ExportTakenBackDecision]),
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<()> {
     if taken_back
         .iter()
@@ -3087,7 +3173,9 @@ fn write_request_resolution(
         .as_deref()
         .filter(|_| row.status == "resolved" && row.kind != "knowledge");
     match decision {
-        Some("answer_request") => writeln!(markdown, "Answer: {}\n", decision_outcome(row))?,
+        Some("answer_request") => {
+            writeln!(markdown, "Answer: {}\n", decision_outcome(row, catalogs))?
+        }
         Some(_) => {
             write!(markdown, "Decision: {}", decision_label(row))?;
             if let Some(text) = verdict_reason.or(row.resolution_text.as_deref()) {
@@ -3338,9 +3426,19 @@ fn request_data(
     row: &request::Model,
     (key, title): (&str, &str),
     values: Option<&[ApprovalValue]>,
-    task_key: Option<&str>,
-    reason: Option<&str>,
+    (task_key, reason): (Option<&str>, Option<&str>),
+    catalogs: &lorebay_messages::Catalogs,
 ) -> serde_json::Value {
+    let host_words = HostWordsColumn::from_row(row);
+    let why = DecodedText::from_pair(row.why.as_deref(), host_words.why.as_ref(), catalogs)
+        .map(|decoded| decoded.text);
+    let meanwhile = DecodedText::from_pair(
+        row.meanwhile.as_deref(),
+        host_words.meanwhile.as_ref(),
+        catalogs,
+    )
+    .map(|decoded| decoded.text);
+    let options = decoded_export_options(row, catalogs);
     let mut data = json!({
         "id": row.id,
         "key": key,
@@ -3351,9 +3449,9 @@ fn request_data(
         "requester_agent_id": row.requester_agent_id,
         "created_at": row.created_at,
         "reason": reason,
-        "options": row.options,
-        "why": row.why,
-        "meanwhile": row.meanwhile,
+        "options": options,
+        "why": why,
+        "meanwhile": meanwhile,
         "decided_by": row.decided_by,
         "decided_at": row.decided_at,
         "decided_channel": row.decided_channel,

@@ -2,8 +2,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use lorebay_core::{
-    AskHostRequest, Caller, HostRequestKind, HostRequestWords, HostTarget, LibraryState, OrgRole,
-    TenantKind, ask_request, list_spaces,
+    AskHostRequest, AskHostTarget, Caller, HostRequestKind, HostRequestWords, LibraryState,
+    OrgRole, TenantKind, ask_request, list_spaces,
 };
 use lorebay_http::PageSizes;
 use lorebay_web_api::WebApiState;
@@ -228,7 +228,7 @@ async fn verify_space_less_ask_and_namespace_reads(
                     kind: "test.host_join".into(),
                     space: None,
                     to: setup.bob_id.clone(),
-                    target: Some(HostTarget {
+                    target: Some(AskHostTarget {
                         kind: "vendor".into(),
                         id: "vendor-9".into(),
                         title: "Vendor 9".into(),

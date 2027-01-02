@@ -893,6 +893,7 @@ async fn assert_sponsored_preview(fixture: &Fixture) -> Result<()> {
         &fixture.person.tenant_id,
         fixture.person.person_id(),
         (None, AgentMembershipEffect::Remove),
+        &fixture.state.settings().catalogs,
     )
     .await?;
 

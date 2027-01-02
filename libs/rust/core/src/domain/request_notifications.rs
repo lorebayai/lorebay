@@ -23,6 +23,9 @@ use super::person_request_list::{
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
+use super::stored_reason::{
+    HostWordsColumn, TextKey, decode_host_target, decode_option_item, decode_request_prompt,
+};
 use crate::entity::{
     space as sspace, space_goal, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
@@ -31,7 +34,7 @@ use crate::repository::{
     GoalRepository, KnowledgeProposalRepository, PersonRequestRepository, TaskRepository,
     WaitingRequestRepository, WaitingSelection,
 };
-use crate::{Caller, CallerPolicy, HostTarget, TargetKind};
+use crate::{Caller, CallerPolicy, TargetKind};
 
 const READ_BATCH: usize = 500;
 
@@ -80,11 +83,12 @@ pub struct RequestNotificationFacts {
 pub(super) struct QuestionKey {
     requested_by: Uuid,
     requester_agent_id: Option<Uuid>,
-    prompt: Option<String>,
-    options: Vec<String>,
+    prompt: TextKey,
+    options: Vec<TextKey>,
 }
 
 struct OpenContext<'a> {
+    catalogs: &'a lorebay_messages::Catalogs,
     web_base: &'a str,
     tenant_id: String,
     namespace_slug: Option<String>,
@@ -171,7 +175,7 @@ fn as_pending(row: &mut spr::Model, pending: &HashMap<Uuid, Option<Uuid>>) -> bo
 pub async fn request_notifications_in(
     tx: &DatabaseTransaction,
     reader: (&dyn CallerPolicy, &Caller),
-    web_base: &str,
+    (web_base, catalogs): (&str, &lorebay_messages::Catalogs),
     request_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, RequestNotificationRead>> {
     let ids = unique_ids(request_ids);
@@ -208,8 +212,14 @@ pub async fn request_notifications_in(
     if open.is_empty() {
         return Ok(out);
     }
-    let context =
-        load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
+    let context = load_open_context(
+        tx,
+        (web_base, catalogs),
+        (tenant_id, person_id),
+        &open,
+        (now, reader),
+    )
+    .await?;
     let mut erase_titles = erase_request_titles(tx, reader, tenant_id, &open).await?;
     for mut row in open {
         if let Some(title) = erase_titles.remove(&row.id) {
@@ -257,7 +267,7 @@ pub async fn waiting_agent_sponsors_in(
 
 async fn load_open_context<'a>(
     tx: &DatabaseTransaction,
-    web_base: &'a str,
+    (web_base, catalogs): (&'a str, &'a lorebay_messages::Catalogs),
     (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
     (now, reader): (DateTime<Utc>, (&dyn CallerPolicy, &Caller)),
@@ -278,6 +288,7 @@ async fn load_open_context<'a>(
     let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
     let rationales = load_rationales(tx, open).await?;
     Ok(OpenContext {
+        catalogs,
         web_base,
         tenant_id: tenant_id.to_string(),
         namespace_slug,
@@ -595,11 +606,14 @@ fn open_request_words(
             .english()
         }
         "knowledge" => context.rationales.get(&row.id).cloned().unwrap_or_default(),
-        _ => request_row_words(row)?,
+        _ => request_row_words(row, context.catalogs)?,
     })
 }
 
-pub(super) fn request_row_words(row: &spr::Model) -> Option<String> {
+pub(super) fn request_row_words(
+    row: &spr::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<String> {
     Some(match row.kind.as_str() {
         // The stored prompt is the server's label, which an email would quote as the asker's.
         "goal_proposal" | "goal_change" => row
@@ -615,7 +629,9 @@ pub(super) fn request_row_words(row: &spr::Model) -> Option<String> {
             .checks(AchievementValues::read(row).ok()?.checks)
             .build()
             .wordings(),
-        _ => row.prompt.clone().unwrap_or_default(),
+        _ => decode_request_prompt(row, catalogs)
+            .map(|decoded| decoded.text)
+            .unwrap_or_default(),
     })
 }
 
@@ -651,7 +667,7 @@ fn build_open_facts(
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
         words,
-        options: option_labels(row),
+        options: option_labels(row, context.catalogs),
         target_key,
         target_title,
         missing_target,
@@ -685,9 +701,7 @@ fn target(
     context: &OpenContext<'_>,
 ) -> (Option<String>, Option<String>, Option<TargetKind>) {
     if let Some(value) = &row.host_target {
-        let title = serde_json::from_value::<HostTarget>(value.clone())
-            .ok()
-            .map(|target| target.title);
+        let title = decode_host_target(value, context.catalogs).map(|target| target.title);
         return (None, title, None);
     }
     let (key, kind, name) = if let Some(id) = row.goal_id {
@@ -715,22 +729,40 @@ fn open_question_waiting_on(row: &spr::Model, person_id: Uuid) -> bool {
 }
 
 pub(super) fn question_key(row: &spr::Model) -> QuestionKey {
+    let host_words = HostWordsColumn::from_row(row);
     QuestionKey {
         requested_by: row.requested_by,
         requester_agent_id: row.requester_agent_id,
-        prompt: row.prompt.clone(),
-        options: option_labels(row),
+        prompt: TextKey::from_pair(row.prompt.as_deref(), host_words.prompt.as_ref()),
+        options: option_keys(row),
     }
 }
 
-fn option_labels(row: &spr::Model) -> Vec<String> {
+fn option_keys(row: &spr::Model) -> Vec<TextKey> {
     row.options
         .as_ref()
         .and_then(Value::as_array)
         .map(|items| {
             items
                 .iter()
-                .filter_map(|item| item.get("label").and_then(Value::as_str).map(str::to_owned))
+                .filter_map(|item| {
+                    TextKey::from_object(item.as_object()?, "label", ("label_code", "label_values"))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn option_labels(row: &spr::Model, catalogs: &lorebay_messages::Catalogs) -> Vec<String> {
+    row.options
+        .as_ref()
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    decode_option_item(item, catalogs).map(|(_, label, _)| label.text)
+                })
                 .collect()
         })
         .unwrap_or_default()

@@ -884,6 +884,7 @@ fn new_result_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        host_words: None,
         operation: None,
         arguments: None,
         opened_for_join: false,
