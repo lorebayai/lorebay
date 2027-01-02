@@ -147,6 +147,93 @@
   }
 }
 
+.page[data-page-column="task-review"]
+  .folds
+  :global([data-slot="collapsible-trigger"][data-variant="row"])
+  svg {
+  transform: rotate(90deg);
+}
+
+.page[data-page-column="task-review"]
+  .folds
+  :global([data-slot="collapsible-trigger"][data-variant="row"][data-open])
+  svg {
+  transform: rotate(180deg);
+}
+
+.desktopBackLink {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-3xs);
+  min-block-size: var(--space-control-sm);
+  margin-inline-start: calc(-1 * var(--space-3xs));
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-decoration: none;
+}
+
+.desktopBackLink:hover {
+  color: var(--color-on-surface);
+}
+
+.desktopBackLink:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+.desktopBackLink svg {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+.titleWithStatus {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs) var(--space-sm);
+  min-inline-size: 0;
+}
+
+.titleWithStatus > :is(h1, h2) {
+  flex: 0 1 auto;
+}
+
+.inlineStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex: none;
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+  white-space: nowrap;
+}
+
+.inlineStatus:focus {
+  outline: none;
+}
+
+.inlineStatusDot {
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-outline-strong);
+}
+
+.inlineStatusDot[data-tone="ok"] {
+  background: var(--color-dot-success);
+}
+
+.inlineStatusDot[data-tone="risk"] {
+  background: var(--color-dot-danger);
+}
+
+.inlineStatusDot[data-tone="wait"] {
+  background: var(--color-dot-warning);
+}
+
 .filesTrigger {
   inline-size: 100%;
   padding-inline: 0;
@@ -645,6 +732,12 @@
   unicode-bidi: plaintext;
   text-align: -webkit-match-parent;
   text-align: match-parent;
+}
+
+.page[data-phone][data-words-review] .phoneHeaderTitle {
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.2;
 }
 
 .phoneHeaderTitle:focus:not(:focus-visible) {

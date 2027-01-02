@@ -621,7 +621,7 @@
     "youAskedForChanges": "You asked for changes to version {version, number}",
     "youDeclinedVersion": "You declined version {version, number}",
     "youJustNowOwnAgent": "You, just now · ⁨{first}⁩’s own agent’s work",
-    "askerAsksResult": "<agent>{name}</agent> asks · Is this result right?",
+    "askerAsksResult": "<agent>{name} asks</agent> · Is this result right?",
     "checksNoun": "{count, plural, one {check} other {checks}}",
     "showPassedChecks": "Show {count, number} that passed",
     "builderSaysPasses": "⁨{name}⁩ says it passes",
@@ -645,7 +645,8 @@
     "previousCheck": "Previous check",
     "nextCheck": "Next check",
     "backAction": "Back",
-    "checkCountOf": "{passed, number} of {total, number}"
+    "checkCountOf": "{passed, number} of {total, number}",
+    "tasksBackLink": "Tasks"
   },
   "goalPicker": {
     "label": "Goal",

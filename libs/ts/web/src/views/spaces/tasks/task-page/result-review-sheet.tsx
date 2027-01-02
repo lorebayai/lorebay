@@ -5,23 +5,16 @@ import type { Translate } from "@lorebay/ui/messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { CheckPipsBar } from "@lorebay/ui/check-pips";
-import {
-  Disclosure,
-  DisclosurePanel,
-  DisclosureTrigger,
-} from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { TextEnd, useReadFirstVersion } from "@lorebay/ui/read-first";
-import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Check, ChevronRight, ChevronsDown } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronsDown } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resultPartReadKey } from "../../requests/read-first-keys";
 import {
   isPersonViewer,
   LONG_HEADLINE_CHARS,
-  orderReviewChecks,
   REVIEW_BAR_THRESHOLD,
   reviewBarStates,
   withTrailingPeriod,
@@ -42,8 +35,6 @@ import { DeliveredWork } from "./views";
 import css from "./result-review-sheet.module.css";
 
 const PRESS_GUARD_MS = 600;
-const observeChecksScroll = (node: HTMLDivElement | null) =>
-  node ? observeBlockScrollEdges(node) : undefined;
 
 function checkRowStateText(
   t: Translate,
@@ -122,6 +113,7 @@ function CheckRowItem({
 
 export function ResultReviewSheet({
   view,
+  ordered,
   animate,
   onOpenCheck,
   restoreFocusId,
@@ -130,6 +122,7 @@ export function ResultReviewSheet({
   onPassedOpenChange,
 }: {
   view: TaskView;
+  ordered: readonly Tested[];
   animate: boolean;
   onOpenCheck: (checkId: string, viaKeyboard: boolean) => void;
   restoreFocusId?: string;
@@ -141,6 +134,7 @@ export function ResultReviewSheet({
   useReadFirstVersion();
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const passedTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusFirstPassed = useRef(false);
   const shownAt = useRef(0);
   const hadUnread = useRef(false);
   const [fadeFooter, setFadeFooter] = useState(false);
@@ -168,7 +162,6 @@ export function ResultReviewSheet({
   const canShowDecline = !accepted && view.canDecideResult;
   const headlineText = scene.headline || view.decisionAsk?.title || scene.title;
   const longHeadline = headlineText.length > LONG_HEADLINE_CHARS;
-  const ordered = useMemo(() => orderReviewChecks(view.tested), [view.tested]);
   const useBar = ordered.length >= REVIEW_BAR_THRESHOLD;
   const passedChecks = useMemo(
     () => (useBar ? ordered.filter((item) => item.state === "passed") : []),
@@ -181,10 +174,20 @@ export function ResultReviewSheet({
   const barStates = useBar ? reviewBarStates(ordered) : [];
 
   useLayoutEffect(() => {
-    if (!isUnread && hadUnread.current) {
+    if (isUnread) {
+      hadUnread.current = true;
+      shownAt.current = performance.now();
+    } else if (hadUnread.current) {
       shownAt.current = performance.now();
     }
   }, [isUnread]);
+
+  useEffect(() => {
+    if (!focusFirstPassed.current || !passedOpen) return;
+    focusFirstPassed.current = false;
+    const firstId = passedChecks[0]?.id;
+    if (firstId) rowRefs.current.get(firstId)?.focus({ preventScroll: false });
+  }, [passedOpen, passedChecks]);
 
   useEffect(() => {
     if (!restoreFocusId) return;
@@ -200,21 +203,27 @@ export function ResultReviewSheet({
   }, [restoreFocusId, passedOpen, passedChecks, onFocusRestored]);
 
   useEffect(() => {
+    const box = checksRef.current;
     const update = () => {
-      const box = checksRef.current;
       if (!box) {
         setFadeFooter(false);
         return;
       }
       const rect = box.getBoundingClientRect();
-      setFadeFooter(rect.bottom > window.innerHeight - 100);
+      setFadeFooter(rect.bottom > window.innerHeight - 108);
     };
     update();
-    window.addEventListener("scroll", update, { passive: true });
+    document.addEventListener("scroll", update, {
+      capture: true,
+      passive: true,
+    });
     window.addEventListener("resize", update, { passive: true });
+    const observer = box ? new ResizeObserver(update) : undefined;
+    if (box && observer) observer.observe(box);
     return () => {
-      window.removeEventListener("scroll", update);
+      document.removeEventListener("scroll", update, { capture: true });
       window.removeEventListener("resize", update);
+      observer?.disconnect();
     };
   }, [ordered.length, passedOpen]);
 
@@ -247,6 +256,8 @@ export function ResultReviewSheet({
       : view.decisionError;
   const staleChanged =
     view.verdictConflict?.kind === "version_changed" || view.stale;
+  const earlierVersion =
+    view.latestVersion !== undefined && view.version !== view.latestVersion;
   const notMe = view.takeBackVerdict(scene.standingVerdictId);
   const receiptText = accepted
     ? scene.agentGone
@@ -276,14 +287,20 @@ export function ResultReviewSheet({
             nested
           />
           <span>
-            {t.rich("web.tasks.taskReview.askerAsksResult", {
-              name: scene.agent,
-              agent: (chunks) => (
-                <strong>
-                  <bdi>{chunks}</bdi>
-                </strong>
-              ),
-            })}
+            {accepted ? (
+              <strong>
+                <bdi>{scene.agent}</bdi>
+              </strong>
+            ) : (
+              t.rich("web.tasks.taskReview.askerAsksResult", {
+                name: scene.agent,
+                agent: (chunks) => (
+                  <strong>
+                    <bdi>{chunks}</bdi>
+                  </strong>
+                ),
+              })
+            )}
           </span>
         </div>
         <h2
@@ -313,13 +330,7 @@ export function ResultReviewSheet({
         />
       )}
 
-      <div
-        ref={(node) => {
-          checksRef.current = node;
-          observeChecksScroll(node);
-        }}
-        className={[css.checksArea, css.checksScroll].filter(Boolean).join(" ")}
-      >
+      <div ref={checksRef} className={css.checksArea}>
         {ordered.length === 0 ? (
           <p className={css.noChecks}>
             {t("web.tasks.taskReview.noChecksAgreed")}
@@ -344,9 +355,20 @@ export function ResultReviewSheet({
                 <CheckPipsBar tone="primary" states={barStates} />
               </div>
             )}
-            {mainChecks.length > 0 && (
-              <ul className={css.list} role="list">
-                {mainChecks.map((item) => (
+            <ul className={css.list} role="list">
+              {mainChecks.map((item) => (
+                <CheckRowItem
+                  key={item.id}
+                  item={item}
+                  viewerId={view.viewerId}
+                  fallbackAgent={scene.agent}
+                  onOpen={onOpenCheck}
+                  registerRef={registerRef}
+                />
+              ))}
+              {useBar &&
+                passedOpen &&
+                passedChecks.map((item) => (
                   <CheckRowItem
                     key={item.id}
                     item={item}
@@ -356,47 +378,59 @@ export function ResultReviewSheet({
                     registerRef={registerRef}
                   />
                 ))}
-              </ul>
-            )}
-            {useBar && passedChecks.length > 0 && (
-              <Disclosure
-                open={passedOpen}
-                onOpenChange={onPassedOpenChange}
-                className={css.passedFold}
-              >
-                <DisclosureTrigger
+            </ul>
+            {useBar && passedChecks.length > 0 && !passedOpen && (
+              <div className={css.passedFold}>
+                <button
                   ref={passedTriggerRef}
-                  variant="detail"
+                  type="button"
                   className={css.passedTrigger}
+                  aria-expanded={false}
+                  onClick={() => {
+                    focusFirstPassed.current = true;
+                    onPassedOpenChange(true);
+                  }}
                 >
-                  {t("web.tasks.taskReview.showPassedChecks", {
-                    count: passedChecks.length,
-                  })}
-                </DisclosureTrigger>
-                <DisclosurePanel className={css.passedPanel}>
-                  <ul
-                    className={[css.list, css.listFolded]
-                      .filter(Boolean)
-                      .join(" ")}
-                    role="list"
-                  >
-                    {passedChecks.map((item) => (
-                      <CheckRowItem
-                        key={item.id}
-                        item={item}
-                        viewerId={view.viewerId}
-                        fallbackAgent={scene.agent}
-                        onOpen={onOpenCheck}
-                        registerRef={registerRef}
-                      />
-                    ))}
-                  </ul>
-                </DisclosurePanel>
-              </Disclosure>
+                  <span>
+                    {t("web.tasks.taskReview.showPassedChecks", {
+                      count: passedChecks.length,
+                    })}
+                  </span>
+                  <Icon icon={ChevronDown} />
+                </button>
+              </div>
             )}
           </>
         )}
       </div>
+
+      {showMetaLine && (
+        <div className={css.metaLine}>
+          <div className={css.metaStart}>
+            {metaSentence && <p>{metaSentence}</p>}
+            {showAskForReview && (
+              <AskForReview
+                phone={view.phone}
+                reviewers={view.reviewers}
+                onSelect={view.askForReview}
+                variant="link"
+              />
+            )}
+          </div>
+          {canShowDecline && (
+            <button
+              type="button"
+              className={css.declineLink}
+              disabled={view.pendingVerdict}
+              onClick={() => {
+                view.openReview("declined");
+              }}
+            >
+              {t("web.tasks.taskReview.declineAction")}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className={css.footer} data-fade-above={fadeFooter || undefined}>
         {!view.reviewOpen &&
@@ -418,8 +452,38 @@ export function ResultReviewSheet({
             />
           )}
 
+        {!view.reviewOpen &&
+          !view.verdictDialog &&
+          !view.verdictStatus &&
+          !conflict &&
+          (staleChanged || earlierVersion) &&
+          view.latestVersion !== undefined && (
+            <OutcomeLine
+              outcome={{
+                kind: "refused",
+                message: t("web.tasks.taskPage.readingEarlierVersion", {
+                  version: view.version,
+                  latest: view.latestVersion,
+                }),
+              }}
+              action={{
+                label: staleChanged
+                  ? t("web.tasks.taskReview.viewLatestVersion")
+                  : t("web.tasks.taskPage.backToVersion", {
+                      version: view.latestVersion,
+                    }),
+                onClick: view.latest,
+              }}
+            />
+          )}
+
         {accepted ? (
-          <div className={css.decidedBlock} role="status">
+          <div
+            className={css.decidedBlock}
+            data-decision-receipt=""
+            tabIndex={-1}
+            role="status"
+          >
             {receiptText && <p className={css.decidedReceipt}>{receiptText}</p>}
             <div className={css.decidedLine}>
               <p>
@@ -440,101 +504,69 @@ export function ResultReviewSheet({
             </div>
           </div>
         ) : (
-          <>
-            {showMetaLine && (
-              <div className={css.metaLine}>
-                <div className={css.metaStart}>
-                  {metaSentence && <p>{metaSentence}</p>}
-                  {showAskForReview && (
-                    <AskForReview
-                      phone={view.phone}
-                      reviewers={view.reviewers}
-                      onSelect={view.askForReview}
-                      variant="link"
-                    />
-                  )}
-                </div>
-                {canShowDecline && (
-                  <button
-                    type="button"
-                    className={css.declineLink}
-                    disabled={view.pendingVerdict}
-                    onClick={() => {
-                      view.openReview("declined");
-                    }}
-                  >
-                    {t("web.tasks.taskReview.declineAction")}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {(canShowChanges || canShowMain) && (
-              <div className={css.actions}>
-                {canShowChanges && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size={view.phone ? "touch" : "lg"}
-                    disabled={view.pendingVerdict}
-                    onClick={() => {
-                      view.openReview("changes");
-                    }}
-                  >
-                    {t("web.tasks.taskReview.requestChanges")}
-                  </Button>
-                )}
-                {canShowMain && (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size={view.phone ? "touch" : "lg"}
-                    data-main-action=""
-                    focusableWhenDisabled
-                    loading={view.pendingVerdict && !view.verdictStatus}
-                    disabled={
-                      view.pendingVerdict || (!isUnread && !canAcceptNow)
+          (canShowChanges || canShowMain) && (
+            <div className={css.actions}>
+              {canShowChanges && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size={view.phone ? "touch" : "lg"}
+                  disabled={view.pendingVerdict}
+                  onClick={() => {
+                    view.openReview("changes");
+                  }}
+                >
+                  {t("web.tasks.taskReview.requestChanges")}
+                </Button>
+              )}
+              {canShowMain && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size={view.phone ? "touch" : "lg"}
+                  data-main-action=""
+                  focusableWhenDisabled
+                  loading={view.pendingVerdict && !view.verdictStatus}
+                  disabled={view.pendingVerdict || (!isUnread && !canAcceptNow)}
+                  leadingIcon={isUnread ? ChevronsDown : undefined}
+                  onKeyDown={(event) => {
+                    if (
+                      event.repeat &&
+                      (event.key === "Enter" || event.key === " ")
+                    )
+                      event.preventDefault();
+                  }}
+                  onClick={(event) => {
+                    if (unread) {
+                      hadUnread.current = true;
+                      revealUnreadPart(view, unread, view.version);
+                      return;
                     }
-                    leadingIcon={isUnread ? ChevronsDown : undefined}
-                    onKeyDown={(event) => {
-                      if (
-                        event.repeat &&
-                        (event.key === "Enter" || event.key === " ")
-                      )
-                        event.preventDefault();
-                    }}
-                    onClick={(event) => {
-                      if (unread) {
-                        hadUnread.current = true;
-                        revealUnreadPart(view, unread, view.version);
-                        return;
-                      }
-                      if (
-                        event.detail > 0 &&
-                        hadUnread.current &&
-                        performance.now() - shownAt.current < PRESS_GUARD_MS
-                      ) {
-                        return;
-                      }
-                      if (canAcceptNow) {
-                        view.decide(
-                          "accepted",
-                          undefined,
-                          event.detail > 0,
-                          undefined,
-                          true,
-                        );
-                      }
-                    }}
-                  >
-                    {isUnread
-                      ? t("web.tasks.taskReview.readTheRest")
-                      : t("web.tasks.looksGood")}
-                  </Button>
-                )}
-              </div>
-            )}
-          </>
+                    if (
+                      event.detail > 0 &&
+                      hadUnread.current &&
+                      performance.now() - shownAt.current < PRESS_GUARD_MS
+                    ) {
+                      return;
+                    }
+                    if (canAcceptNow) {
+                      view.decide(
+                        "accepted",
+                        undefined,
+                        event.detail > 0,
+                        undefined,
+                        true,
+                      );
+                    }
+                  }}
+                >
+                  {isUnread
+                    ? t("web.tasks.taskReview.readTheRest")
+                    : t("web.tasks.looksGood")}
+                </Button>
+              )}
+            </div>
+          )
         )}
       </div>
     </section>

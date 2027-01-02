@@ -91,20 +91,27 @@ function EvidenceContent({
   rawEvidence,
   view,
   scope,
+  useItemFile = false,
+  onOpenFile,
 }: {
   item: Tested;
   rawEvidence: string | undefined;
   view: TaskView;
   scope: SceneNavigation | undefined;
+  useItemFile?: boolean;
+  onOpenFile?: () => void;
 }) {
-  const file =
-    view.files.find(
-      ({ id }) => id === item.evidenceFileKey || id === rawEvidence,
-    ) ??
-    (rawEvidence && !item.evidenceFileKey
-      ? view.files.find(({ filename }) => filename === rawEvidence)
-      : undefined);
-  const tombstone = file?.tombstone ?? item.evidenceTombstone;
+  const file = useItemFile
+    ? (view.files.find(
+        ({ id }) => id === item.evidenceFileKey || id === rawEvidence,
+      ) ??
+      (rawEvidence && !item.evidenceFileKey
+        ? view.files.find(({ filename }) => filename === rawEvidence)
+        : undefined))
+    : undefined;
+  const tombstone = useItemFile
+    ? (file?.tombstone ?? item.evidenceTombstone)
+    : undefined;
 
   if (file) {
     return (
@@ -114,6 +121,7 @@ function EvidenceContent({
           className={css.evidenceFile}
           onClick={() => {
             view.openResultFile(file);
+            if (!view.phone) onOpenFile?.();
           }}
         >
           <Icon icon={FileText} />
@@ -189,13 +197,18 @@ export function CheckReviewView({
   animate: boolean;
   onBack: () => void;
   onSelectCheck: (id: string, viaKeyboard: boolean) => void;
-  onSaved: (nextId: string | undefined, announcement: string) => void;
+  onSaved: (
+    nextId: string | undefined,
+    announcement: string,
+    viaKeyboard: boolean,
+  ) => void;
 }) {
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingRef = useRef(false);
+  const submitViaKeyboard = useRef(false);
   const inputId = useId();
   const hintId = useId();
 
@@ -237,20 +250,25 @@ export function CheckReviewView({
 
   if (!item) return null;
 
-  const { independent, claim } = splitCheckOutcomes(item, view.scene.agent);
+  const { independent, claims } = splitCheckOutcomes(item, view.scene.agent);
   const hasAnyEvidence = Boolean(
     item.evidence ||
     item.evidenceFileKey ||
     item.evidenceTombstone ||
     independent.some((entry) => entry.evidence) ||
-    claim?.evidence,
+    claims.some((entry) => entry.evidence),
   );
-  const isEmpty = independent.length === 0 && !claim && !hasAnyEvidence;
+  const isEmpty =
+    independent.length === 0 && claims.length === 0 && !hasAnyEvidence;
   const trimmed = words.trim();
   const canSubmit =
     !blocked && Boolean(activeOutcome) && Boolean(trimmed) && !pending;
 
-  async function save(result: "passed" | "failed", submission: string) {
+  async function save(
+    result: "passed" | "failed",
+    submission: string,
+    viaKeyboard = false,
+  ) {
     if (!item || pendingRef.current || blocked) return;
     pendingRef.current = true;
     setPending(true);
@@ -285,10 +303,17 @@ export function CheckReviewView({
             position: nextIndex + 1,
             total,
           }),
+          viaKeyboard,
         );
       } else {
-        onSaved(undefined, t("web.tasks.taskReview.allChecksAnswered"));
+        onSaved(
+          undefined,
+          t("web.tasks.taskReview.allChecksAnswered"),
+          viaKeyboard,
+        );
       }
+    } catch {
+      setError({ message: t("web.tasks.taskReview.saveCheckRetry") });
     } finally {
       pendingRef.current = false;
       setPending(false);
@@ -447,10 +472,11 @@ export function CheckReviewView({
               );
             })}
 
-            {claim && (
+            {claims.map((claim, idx) => (
               <li
+                key={claim.id}
                 className={
-                  independent.length > 0
+                  independent.length > 0 && idx === 0
                     ? [css.outcome, css.divider].filter(Boolean).join(" ")
                     : css.outcome
                 }
@@ -486,28 +512,34 @@ export function CheckReviewView({
                   </p>
                 )}
                 {(claim.evidence ||
-                  item.evidenceFileKey ||
-                  item.evidenceTombstone) && (
+                  (claim.useItemFile &&
+                    (item.evidenceFileKey || item.evidenceTombstone))) && (
                   <EvidenceContent
                     item={item}
                     rawEvidence={claim.evidence}
                     view={view}
                     scope={scope}
+                    useItemFile={claim.useItemFile}
+                    onOpenFile={onBack}
                   />
                 )}
               </li>
-            )}
+            ))}
 
-            {!claim && independent.length === 0 && hasAnyEvidence && (
-              <li className={css.outcome}>
-                <EvidenceContent
-                  item={item}
-                  rawEvidence={item.evidence}
-                  view={view}
-                  scope={scope}
-                />
-              </li>
-            )}
+            {claims.length === 0 &&
+              independent.length === 0 &&
+              hasAnyEvidence && (
+                <li className={css.outcome}>
+                  <EvidenceContent
+                    item={item}
+                    rawEvidence={item.evidence}
+                    view={view}
+                    scope={scope}
+                    useItemFile
+                    onOpenFile={onBack}
+                  />
+                </li>
+              )}
           </ul>
         )}
 
@@ -518,7 +550,9 @@ export function CheckReviewView({
             onSubmit={(event) => {
               event.preventDefault();
               if (!canSubmit) return;
-              void save(activeOutcome, trimmed);
+              const viaKeyboard = submitViaKeyboard.current;
+              submitViaKeyboard.current = false;
+              void save(activeOutcome, trimmed, viaKeyboard);
             }}
           >
             <div className={css.field}>
@@ -586,6 +620,9 @@ export function CheckReviewView({
                   data-main-action=""
                   loading={pending}
                   disabled={!canSubmit}
+                  onClick={(event) => {
+                    submitViaKeyboard.current = event.detail === 0;
+                  }}
                 >
                   {t(
                     activeOutcome === "failed"
@@ -635,9 +672,9 @@ export function CheckReviewView({
                   size={view.phone ? "touch" : "lg"}
                   data-main-action=""
                   loading={pending}
-                  onClick={() => {
+                  onClick={(event) => {
                     setError(undefined);
-                    if (usableLink) void save("passed", "");
+                    if (usableLink) void save("passed", "", event.detail === 0);
                     else {
                       setActiveOutcome("passed");
                       view.setCheckDraft(item, "passed", words);

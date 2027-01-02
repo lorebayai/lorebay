@@ -1472,8 +1472,12 @@ export function projectTask(
       completedResult,
       checkpoints,
     );
+    const hasReviewItems =
+      documents.length > 0 ||
+      resultFiles.some(({ group }) => group === "review");
     const hidesVerified =
       !opensOnFile &&
+      !hasReviewItems &&
       review.canDecideResult &&
       (review.ask?.kind === "verdict" || review.sceneStatus === "delivered");
     return {

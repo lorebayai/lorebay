@@ -6,7 +6,7 @@ export const EVIDENCE_LIST_THRESHOLD = 4;
 export const EVIDENCE_COLLAPSED_LINES = 3;
 export const EVIDENCE_DESKTOP_COLS = 4;
 export const EVIDENCE_PHONE_COLS = 2;
-export const LONG_HEADLINE_CHARS = 90;
+export const LONG_HEADLINE_CHARS = 65;
 
 const STATE_ORDER: Record<CheckState, number> = {
   failed: 0,
@@ -121,16 +121,20 @@ export function parseEvidenceList(raw: string | undefined): string[] | null {
   return cleaned;
 }
 
+export interface CheckClaimEntry {
+  id: string;
+  byName: string;
+  harness?: string;
+  pass: boolean;
+  at?: string;
+  note?: string;
+  evidence?: string;
+  useItemFile?: boolean;
+}
+
 export interface SplitCheckOutcomes {
   independent: TestedOutcome[];
-  claim?: {
-    byName: string;
-    harness?: string;
-    pass: boolean;
-    at?: string;
-    note?: string;
-    evidence?: string;
-  };
+  claims: CheckClaimEntry[];
 }
 
 export function splitCheckOutcomes(
@@ -139,50 +143,54 @@ export function splitCheckOutcomes(
 ): SplitCheckOutcomes {
   const outcomes = item.outcomes ? [...item.outcomes].reverse() : [];
   const independent = outcomes.filter((entry) => entry.independent);
-  const nonIndependent = outcomes.find((entry) => !entry.independent);
+  const nonIndependent = outcomes.filter((entry) => !entry.independent);
+  const claims: CheckClaimEntry[] = nonIndependent.map((entry, idx) => ({
+    id: entry.id,
+    byName: entry.by.name,
+    harness: entry.by.harness,
+    pass: entry.pass,
+    at: entry.at || undefined,
+    note: entry.note,
+    evidence: entry.evidence,
+    useItemFile: idx === nonIndependent.length - 1,
+  }));
   const hasClaim =
     item.claimedOutcome !== undefined && item.claimedOutcome !== "not_run";
-  if (nonIndependent) {
-    return {
-      independent,
-      claim: {
-        byName: nonIndependent.by.name,
-        harness: nonIndependent.by.harness,
-        pass: nonIndependent.pass,
-        at: nonIndependent.at || undefined,
-        note: nonIndependent.note,
-        evidence: nonIndependent.evidence ?? item.evidence,
-      },
-    };
+  const itemEvidenceCovered =
+    !item.evidence || claims.some((entry) => entry.evidence === item.evidence);
+  if (hasClaim && (claims.length === 0 || !itemEvidenceCovered)) {
+    claims.push({
+      id: `${item.id}-claim`,
+      byName: item.claimedBy ?? fallbackAgent,
+      harness: item.claimHarness ?? item.harness,
+      pass: item.claimedOutcome !== "fail",
+      at:
+        independent.length === 0 && claims.length === 0 ? item.when : undefined,
+      note:
+        independent.length === 0 && claims.length === 0
+          ? item.words
+          : undefined,
+      evidence: item.evidence,
+      useItemFile: true,
+    });
+  } else if (
+    claims.length === 0 &&
+    independent.length === 0 &&
+    item.who &&
+    item.state !== "unchecked"
+  ) {
+    claims.push({
+      id: `${item.id}-legacy`,
+      byName: item.who,
+      harness: item.harness,
+      pass: item.state !== "failed",
+      at: item.when,
+      note: item.words,
+      evidence: item.evidence,
+      useItemFile: true,
+    });
   }
-  if (hasClaim) {
-    const byName = item.claimedBy ?? fallbackAgent;
-    return {
-      independent,
-      claim: {
-        byName,
-        harness: item.claimHarness ?? item.harness,
-        pass: item.claimedOutcome !== "fail",
-        at: independent.length === 0 ? item.when : undefined,
-        note: independent.length === 0 ? item.words : undefined,
-        evidence: item.evidence,
-      },
-    };
-  }
-  if (independent.length === 0 && item.who && item.state !== "unchecked") {
-    return {
-      independent,
-      claim: {
-        byName: item.who,
-        harness: item.harness,
-        pass: item.state !== "failed",
-        at: item.when,
-        note: item.words,
-        evidence: item.evidence,
-      },
-    };
-  }
-  return { independent };
+  return { independent, claims };
 }
 
 export function withTrailingPeriod(sentence: string): string {

@@ -7,7 +7,7 @@ import { LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, X } from "lucide-react";
 import { VersionSwitcher } from "./version-switcher";
 import { routePath } from "../../../../routes";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
@@ -396,7 +396,7 @@ function HeaderStatus({ view }: { view: TaskView }) {
       view.returnReason ??
       (scene.status === "returned" ? view.verdictReason : undefined),
     );
-  const showStatusLine = !wordsReview || view.verdict !== "accepted";
+  const showStatusLine = !wordsReview;
   return (
     <>
       {showStatusLine && (
@@ -454,11 +454,29 @@ export function Header({
   const t = useTranslations();
   const { scene, phone, versionPage } = view;
   const unavailable = versionPage?.unavailable;
+  const wordsReview = isWordsResultReview(view);
   const closeFocusVerdicts =
     phone && view.onCloseFocus && view.supplementVerdicts;
   const Title = level === 1 ? "h1" : "h2";
+  const tasksHref = routePath("tasks", {
+    namespace: view.namespace,
+    space: view.spaceSlug,
+  });
+  const desktopWordsHeader =
+    !phone && level === 1 && wordsReview && !unavailable;
+  const inlineStatus = desktopWordsHeader && Boolean(scene.word);
   return (
     <header className={css.header}>
+      {desktopWordsHeader && (
+        <TaskLink
+          className={css.desktopBackLink}
+          href={tasksHref}
+          aria-label={t("web.tasks.taskPage.backToTasks")}
+        >
+          <Icon icon={ChevronLeft} />
+          <span>{t("web.tasks.taskReview.tasksBackLink")}</span>
+        </TaskLink>
+      )}
       <div className={css.titleRow}>
         {view.onCloseFocus ? (
           <>
@@ -472,6 +490,24 @@ export function Header({
               onClick={view.onCloseFocus}
             />
           </>
+        ) : inlineStatus ? (
+          <div className={css.titleWithStatus}>
+            <Title data-task-heading="" tabIndex={-1}>
+              {scene.title}
+            </Title>
+            <span
+              className={css.inlineStatus}
+              data-task-status=""
+              tabIndex={-1}
+            >
+              <span
+                className={css.inlineStatusDot}
+                data-tone={scene.tone}
+                aria-hidden="true"
+              />
+              <span>{scene.word}</span>
+            </span>
+          </div>
         ) : (
           <Title data-task-heading="" tabIndex={-1}>
             {scene.title}

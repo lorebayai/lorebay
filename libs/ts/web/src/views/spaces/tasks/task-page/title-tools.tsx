@@ -53,9 +53,13 @@ export function TitleTools({
     compareDocs.length > 0 &&
     !view.compareOpen;
   const wordsReview = isWordsResultReview(view);
-  const canAddFile = Boolean(view.adding?.onChoose);
+  const acceptedWordsReview =
+    wordsReview &&
+    (view.verdict === "accepted" ||
+      (view.decidedNow && scene.status === "accepted"));
+  const canAddFile = wordsReview && Boolean(view.adding?.onChoose);
   const showReviewMenu =
-    !wordsReview &&
+    (!wordsReview || (acceptedWordsReview && view.supplementVerdicts)) &&
     (view.supplementVerdicts ||
       (view.canDecideResult &&
         !view.historyRequest &&

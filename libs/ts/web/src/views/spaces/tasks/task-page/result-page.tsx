@@ -645,6 +645,14 @@ function WordsResultReview({
   view: TaskView;
   onCheckOpenChange?: (open: boolean) => void;
 }) {
+  const scopeKey = `${view.taskId}:${String(view.version)}`;
+  const [orderState, setOrderState] = useState<{
+    key: string;
+    ids: string[];
+  }>(() => ({
+    key: scopeKey,
+    ids: orderReviewChecks(view.tested).map((item) => item.id),
+  }));
   const [openCheckId, setOpenCheckId] = useState<string | undefined>(() =>
     view.initialCheck &&
     view.tested.some((item) => item.id === view.initialCheck)
@@ -658,7 +666,29 @@ function WordsResultReview({
     text: string;
     count: number;
   }>({ text: "", count: 0 });
-  const ordered = orderReviewChecks(view.tested);
+  const activeIds =
+    orderState.key === scopeKey
+      ? orderState.ids
+      : orderReviewChecks(view.tested).map((item) => item.id);
+  if (orderState.key !== scopeKey) {
+    setOrderState({
+      key: scopeKey,
+      ids: activeIds,
+    });
+  }
+  const byId = new Map(view.tested.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const ordered = [];
+  for (const id of activeIds) {
+    const entry = byId.get(id);
+    if (entry) {
+      ordered.push(entry);
+      seen.add(id);
+    }
+  }
+  for (const entry of view.tested) {
+    if (!seen.has(entry.id)) ordered.push(entry);
+  }
   const isCheckOpen = Boolean(
     openCheckId && ordered.some((item) => item.id === openCheckId),
   );
@@ -692,12 +722,12 @@ function WordsResultReview({
             setAnimateSwap(!viaKeyboard);
             setOpenCheckId(nextId);
           }}
-          onSaved={(nextId, text) => {
+          onSaved={(nextId, text, viaKeyboard) => {
             setAnnouncement((current) => ({
               text,
               count: current.count + 1,
             }));
-            setAnimateSwap(true);
+            setAnimateSwap(!viaKeyboard);
             if (nextId) {
               setOpenCheckId(nextId);
             } else {
@@ -707,20 +737,34 @@ function WordsResultReview({
           }}
         />
       ) : (
-        <ResultReviewSheet
-          view={view}
-          animate={animateSwap}
-          onOpenCheck={(checkId, viaKeyboard) => {
-            setAnimateSwap(!viaKeyboard);
-            setOpenCheckId(checkId);
-          }}
-          restoreFocusId={restoreFocusId}
-          onFocusRestored={() => {
-            setRestoreFocusId(undefined);
-          }}
-          passedOpen={passedOpen}
-          onPassedOpenChange={setPassedOpen}
-        />
+        <>
+          {view.takenBackDecisions?.map(({ id, words }) => (
+            <Notice key={id}>{words}</Notice>
+          ))}
+          <ResultReviewSheet
+            view={view}
+            ordered={ordered}
+            animate={animateSwap}
+            onOpenCheck={(checkId, viaKeyboard) => {
+              setAnimateSwap(!viaKeyboard);
+              setOpenCheckId(checkId);
+            }}
+            restoreFocusId={restoreFocusId}
+            onFocusRestored={() => {
+              setRestoreFocusId(undefined);
+            }}
+            passedOpen={passedOpen}
+            onPassedOpenChange={setPassedOpen}
+          />
+          {view.resultComments && (
+            <CommentsPanel
+              record={view.resultComments}
+              layout="result"
+              phone={view.phone}
+              labelId={view.resultCommentsHeading}
+            />
+          )}
+        </>
       )}
       <VisuallyHidden role="status">
         <span key={announcement.count}>{announcement.text}</span>
