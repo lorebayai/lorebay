@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { ConnectorDiagramCopy } from "@lorebay/ui/connector-diagrams";
+import type { ConnectorDiagramCopy } from "../../../tables/connector";
 import { FocusedPage, FocusedPageLoading } from "@lorebay/ui/focused-page";
 import { Link } from "@lorebay/ui/link";
 import { Logo } from "@lorebay/ui/logo";

@@ -633,6 +633,10 @@ export const AdminLinkCopyRefused: Story = {
     await expect(
       await page.findByLabelText("Text to copy by hand"),
     ).toHaveTextContent(claude.adminHref);
+    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
+    await expect(
+      await page.findByText(/Waiting for your admin/u),
+    ).toBeVisible();
   },
 };
 

@@ -9,6 +9,7 @@ import { useContext, useEffect, useState } from "react";
 import { useTranslations } from "#translator";
 
 import { OverlayPresence } from "../../shell/overlay-presence";
+import { useAppNavigate } from "../../shell/navigation";
 import {
   basedRouteHref,
   connectToolAddress,
@@ -36,6 +37,7 @@ export function useSpaceJoin({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const appNavigate = useAppNavigate();
   const duration = useContext(LongToastDuration);
   const [toaster] = useState(() => createToaster({ duration }));
   useEffect(
@@ -74,12 +76,11 @@ export function useSpaceJoin({
 
   return {
     open: () => {
-      if (routeIsVisible(navigation, "my_agents") && navigation.onNavigate) {
+      const navigate = navigation.onNavigate ?? appNavigate;
+      if (routeIsVisible(navigation, "my_agents")) {
         const agentsHref = basedRouteHref(webBase, "my_agents");
         if (agentsHref) {
-          navigation.onNavigate(
-            connectToolAddress(agentsHref, namespace.slug, space.id),
-          );
+          navigate(connectToolAddress(agentsHref, namespace.slug, space.id));
           return;
         }
       }

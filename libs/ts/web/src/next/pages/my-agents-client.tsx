@@ -430,11 +430,9 @@ function MyAgentsClientInNamespace({
         );
         if (tool) url.searchParams.set("tool", tool);
       }
-      startTransition(() => {
-        router.replace(url.href, { scroll: false });
-      });
+      window.history.replaceState(null, "", url.href);
     },
-    [initialJoin?.account, preservedNamespace, router, webBase],
+    [initialJoin?.account, preservedNamespace, webBase],
   );
   const join = joinControl && {
     ...joinControl,
@@ -475,6 +473,8 @@ function MyAgentsClientInNamespace({
         initialTool,
       );
       setSelection({ kind: "join" });
+    } else if (!openConnect && syncedConnect.openConnect) {
+      setSelection((current) => (current?.kind === "join" ? null : current));
     }
   }
 
@@ -1070,12 +1070,27 @@ function MyAgentsClientInNamespace({
           namespace.id,
           agent,
           "follow_up",
-          { task },
         );
         if (response.status === 401) router.refresh();
         if (!response.ok)
           throw new Error("Couldn’t load the follow-up prompt.");
-        return agentPromptResponse.parse(await response.json()).prompt;
+        const { prompt } = agentPromptResponse.parse(await response.json());
+        const escaped = task.replaceAll(
+          /[.*+?^${}()|[\]\\]/gu,
+          String.raw`\$&`,
+        );
+        if (new RegExp(String.raw`\b${escaped}\b`, "u").test(prompt)) {
+          return prompt;
+        }
+        const item = roster.liveItems.find(({ id }) => id === agent);
+        const spaceSlug = item?.current_task?.space.slug;
+        if (spaceSlug) {
+          return t("web.agents.myAgents.continueTaskPrompt", {
+            key: task,
+            space: spaceSlug,
+          });
+        }
+        return prompt;
       }}
       connectTools={connectTools}
       showToolGrid={showToolGrid}

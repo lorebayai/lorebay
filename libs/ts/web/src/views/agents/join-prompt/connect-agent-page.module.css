@@ -132,7 +132,7 @@
 
 .toolItemText {
   display: grid;
-  gap: var(--connect-agent-gap-hair);
+  gap: var(--connect-agent-gap-hair-size);
   min-inline-size: 0;
 }
 
@@ -427,25 +427,6 @@
   min-inline-size: 0;
 }
 
-.donePluginLinks :global([data-slot="collapsible-trigger"]) {
-  inline-size: auto;
-  min-block-size: 0;
-  padding: 0;
-  color: var(--color-on-surface);
-  font: var(--type-body-sm);
-  text-decoration: underline;
-  text-decoration-color: var(--color-outline-strong);
-  text-underline-offset: 0.2em;
-}
-
-.donePluginLinks :global([data-slot="collapsible-trigger"] > svg) {
-  display: none;
-}
-
-.donePluginLinks :global([data-slot="collapsible-trigger"] > span) {
-  flex: 0 1 auto;
-}
-
 .doneButton.doneButton {
   inline-size: 100%;
 }
@@ -528,7 +509,7 @@
 
 .page[data-phone] .claudeFactRow {
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--connect-agent-gap-tight) var(--space-sm);
+  gap: var(--connect-agent-gap-tight-size) var(--space-sm);
 }
 
 .page[data-phone] .claudeFactLabel {

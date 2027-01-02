@@ -2707,13 +2707,11 @@ components:
   my-agents-tool-row: {height: 56px}
   my-agents-tool-logo: {size: 28px}
   my-agents-dot: {size: 7px}
-  my-agents-gap-hair: {size: 1px}
   my-agents-action: {width: 200px}
   connect-agent: {width: 640px}
   connect-agent-wide: {width: 880px}
   connect-agent-action: {width: 200px}
   connect-agent-phone-title: {size: 2.125rem}
-  connect-agent-tool-logo: {size: 0.78em}
   connect-agent-dot: {size: 8px}
   connect-agent-gap-hair: {size: 1px}
   connect-agent-gap-tight: {size: 2px}

@@ -290,6 +290,7 @@ export function useJoinControl({
   }
   const [prevOpen, setPrevOpen] = useState(flowOpen);
   const [openSeq, setOpenSeq] = useState(0);
+  const [watchRun, setWatchRun] = useState(0);
   const [joinedState, setJoinedState] = useState<{
     key: string;
     agent: JoinedAgent;
@@ -443,6 +444,7 @@ export function useJoinControl({
   );
   const onConnectStart = useCallback(() => {
     if (!panelSpaceId || !panelTool) return;
+    setWatchRun((run) => run + 1);
     if (shown) {
       panelReq.send(panelSpaceId, panelTool, true, "load");
       return;
@@ -453,6 +455,7 @@ export function useJoinControl({
   }, [panelReq, panelSpaceId, panelTool, shown]);
   const onCheck = useCallback(() => {
     if (!panelTool || !panelSpaceId || !ownServer) return;
+    setWatchRun((run) => run + 1);
     setAttempt(panelTool);
     panelReq.send(panelSpaceId, panelTool, false, "check");
   }, [ownServer, panelReq, panelSpaceId, panelTool]);
@@ -576,14 +579,15 @@ export function useJoinControl({
     if (!joinKey || (!accountMode && !panelSpaceId) || activeJoined) return;
     let stopped = false;
     let expired = false;
+    const isStopped = () => stopped || expired;
     const ms = Math.max(2000, check.checkIntervalSeconds * 1000);
     const maxMs = Math.max(ms, check.checkDurationSeconds * 1000);
     const spaceId = panelSpaceId;
     const poll = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (isStopped() || document.visibilityState !== "visible") return;
       try {
         const items = await readUnfilteredAgents(webBase, namespace.id);
-        if (stopped || expired) return;
+        if (isStopped()) return;
         const live = items.filter((item) => item.disconnected === null);
         if (baselineRef.current?.key !== joinKey) {
           baselineRef.current = {
@@ -659,6 +663,8 @@ export function useJoinControl({
     const deadline = window.setTimeout(() => {
       expired = true;
       window.clearInterval(id);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
     }, maxMs);
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
@@ -671,6 +677,7 @@ export function useJoinControl({
     };
   }, [
     joinKey,
+    watchRun,
     accountMode,
     panelSpaceId,
     activeJoined,

@@ -1380,7 +1380,7 @@ export function MyAgentsView({
     <section
       className={styles.workspace}
       data-empty={noAgents || undefined}
-      data-focus={Boolean(singleRecord || useToolGrid) || undefined}
+      data-focus={useToolGrid ? "picker" : singleRecord ? "single" : undefined}
       data-phone={phone || undefined}
       aria-label={t("web.agents.myAgents.title")}
     >

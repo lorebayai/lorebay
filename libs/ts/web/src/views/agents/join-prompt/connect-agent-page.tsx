@@ -6,6 +6,17 @@ import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@lorebay/ui/dialog";
+import {
   Disclosure,
   DisclosurePanel,
   DisclosureTrigger,
@@ -35,7 +46,6 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
-import { SheetDetails } from "../../../shell/sheet-details";
 import { ConnectSteps } from "./connect-steps";
 import { messageSteps, showMessageLabel } from "./connect-message";
 import {
@@ -443,21 +453,44 @@ function DoneView({
                   {t("web.connectAi.join.pluginWhatItDoes")}
                 </button>
               ) : (
-                <SheetDetails
-                  phone
-                  label={t("web.connectAi.join.pluginWhatItDoes")}
-                  phoneLabel={t("web.connectAi.join.pluginWhatItDoes")}
-                  backLabel={t("web.connectAi.join.back")}
-                >
-                  <FactList variant="sheet" facts={facts} />
-                  <p className={styles.claudeHint}>
-                    {codex
-                      ? t("web.connectAi.join.pluginAlreadyAddedCodex", {
-                          brand,
-                        })
-                      : t("web.connectAi.join.pluginAlreadyAddedClaudeCode")}
-                  </p>
-                </SheetDetails>
+                <Dialog presentation="sheet">
+                  <DialogTrigger
+                    render={
+                      <button type="button" className={styles.readLinkSmall} />
+                    }
+                  >
+                    {t("web.connectAi.join.pluginWhatItDoes")}
+                  </DialogTrigger>
+                  <DialogBackdrop />
+                  <DialogContent layout="divided">
+                    <DialogHeader>
+                      <DialogTitle>
+                        {t("web.connectAi.join.pluginWhatItDoes")}
+                      </DialogTitle>
+                    </DialogHeader>
+                    <DialogBody>
+                      <div className={styles.donePluginDetails}>
+                        <FactList variant="sheet" facts={facts} />
+                        <p className={styles.claudeHint}>
+                          {codex
+                            ? t("web.connectAi.join.pluginAlreadyAddedCodex", {
+                                brand,
+                              })
+                            : t(
+                                "web.connectAi.join.pluginAlreadyAddedClaudeCode",
+                              )}
+                        </p>
+                      </div>
+                    </DialogBody>
+                    <DialogFooter>
+                      <DialogClose
+                        render={<Button variant="secondary" size="touch" />}
+                      >
+                        {t("web.connectAi.join.back")}
+                      </DialogClose>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               )}
             </div>
           </div>
@@ -549,8 +582,8 @@ function MessageStepsBody({
         <div className={styles.sheetHead}>
           <p className={styles.titleLead} role="status" aria-live="polite">
             {tool.id === "claude-code"
-              ? t("web.connectAi.control.connectedClaudeCode")
-              : t("web.connectAi.control.connectedAntigravity")}
+              ? t("web.connectAi.page.connectedClaudeCodeLine")
+              : t("web.connectAi.page.connectedAntigravityLine")}
           </p>
           {message && (
             <CopyButton
@@ -562,6 +595,15 @@ function MessageStepsBody({
               size={phone ? "touch" : "lg"}
               hideIcon
               disabled={offline}
+              onResult={(result) => {
+                setCopyFailed(result === "failed");
+              }}
+            />
+          )}
+          {copyFailed && message && (
+            <ManualCopy
+              value={message}
+              label={t("web.connectAi.join.textToCopyByHand")}
             />
           )}
         </div>
@@ -815,15 +857,17 @@ function ClaudeStepsBody({
           {
             id: "open",
             state: isConnected ? "done" : "current",
-            title: t("web.connectAi.page.openClaudeConnectors"),
+            title: managed
+              ? t("web.connectAi.page.claudeManagedStep1Title", { brand })
+              : t("web.connectAi.page.openClaudeConnectors"),
             children: (
               <>
-                {phone && (
+                {phone && !isConnected && (
                   <p className={styles.claudeHint}>
                     {t("web.connectAi.page.claudePhoneDesktopHint")}
                   </p>
                 )}
-                {managed ? (
+                {managed && !isConnected ? (
                   <div className={styles.errorBox}>
                     <p className={styles.titleLead}>
                       {t("web.connectAi.join.claudeManagedStep1")}
@@ -865,10 +909,31 @@ function ClaudeStepsBody({
                       </div>
                     )}
                     {adminLinkFailed && isReleased("admin_links", released) && (
-                      <ManualCopy
-                        value={tool.adminHref}
-                        label={t("web.connectAi.join.textToCopyByHand")}
-                      />
+                      <div
+                        className={styles.errorBox}
+                        onCopy={(event) => {
+                          if (
+                            event.currentTarget.ownerDocument
+                              .getSelection()
+                              ?.toString() === tool.adminHref
+                          ) {
+                            onAdmin();
+                          }
+                        }}
+                      >
+                        <ManualCopy
+                          value={tool.adminHref}
+                          label={t("web.connectAi.join.textToCopyByHand")}
+                        />
+                        <Button
+                          size={phone ? "touch" : "lg"}
+                          variant="ghost"
+                          disabled={offline}
+                          onClick={onAdmin}
+                        >
+                          {t("web.connectAi.join.iCopiedIt")}
+                        </Button>
+                      </div>
                     )}
                   </div>
                 ) : !isConnected ? (

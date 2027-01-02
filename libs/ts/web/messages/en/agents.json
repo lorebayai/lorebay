@@ -238,6 +238,7 @@
     "copied": "Copied",
     "copyPrompt": "Copy prompt",
     "copyPromptFailed": "Couldn’t load the prompt. Try again.",
+    "continueTaskPrompt": "Continue {key} in {space} from its latest checkpoint.",
     "openTask": "Open task",
     "finished": "Finished",
     "thenTry": "Then try",

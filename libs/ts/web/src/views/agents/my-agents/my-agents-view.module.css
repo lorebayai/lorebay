@@ -665,6 +665,16 @@
   max-inline-size: calc(var(--my-agents-focus-width) + var(--space-md) * 2);
 }
 
+.workspace[data-focus="picker"]:not([data-phone]) {
+  max-inline-size: calc(var(--my-agents-picker-width) + var(--space-md) * 2);
+}
+
+@media (width >= 1600px) {
+  .workspace[data-focus="picker"]:not([data-phone]) {
+    max-inline-size: calc(var(--my-agents-focus-width) + var(--space-md) * 2);
+  }
+}
+
 .workspace[data-focus][data-phone] {
   display: flex;
   flex-direction: column;
