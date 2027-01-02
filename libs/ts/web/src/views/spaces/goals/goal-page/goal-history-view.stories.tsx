@@ -238,6 +238,8 @@ export const ChapterWithUnavailableEventCopyRefused: Story = {
         "Crew launch live view",
       ) + "?at=ch3";
     await expect(fallback).toHaveTextContent(href);
-    await expect(chapterClipboard.writes).toEqual([href]);
+    await expect(chapterClipboard.writes).toEqual([
+      new URL(href, canvasElement.ownerDocument.baseURI).href,
+    ]);
   },
 };
