@@ -98,9 +98,10 @@ def group_page(group, settings):
         "",
         "**Applies to:** Self-hosted only.",
         "",
-        "Each key with its default, allowed values and meaning. To set one, see",
-        "[Change settings](../../server/set-up/settings.md); for the loading order, see",
-        "[All settings](configuration.md).",
+        "Each key with its default, allowed values and meaning. To set a `lorebayd` key,",
+        "edit `lorebayd.json` or set its `LOREBAY__` variable (nested keys use `__`), then",
+        "restart `lorebayd`. [Change settings](../../server/set-up/settings.md) finds a key",
+        "by name or word. For the loading order, see [All settings](configuration.md).",
     ]
     present = [name for name in SOURCES if any(source(s) == name for s in settings)]
     for name in present:

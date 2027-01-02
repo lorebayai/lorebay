@@ -3,8 +3,8 @@
 **Applies to:** Self-hosted only.
 
 Every server, preview renderer, and web setting for self-hosted server owners,
-with defaults, allowed ranges, and loading order. For step-by-step
-instructions, see [Change a setting](../../server/set-up/settings.md).
+with defaults, allowed ranges, and loading order. To change a server setting,
+edit `lorebayd.json` or set its `LOREBAY__` variable, then restart `lorebayd`.
 
 Lorebay's server (`lorebayd`) loads defaults first, then `--config` JSON,
 `--dotenv`, and `LOREBAY__` environment variables in that order. Names are

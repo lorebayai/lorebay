@@ -1602,7 +1602,7 @@
       "meaning": "Largest file accepted inside one inline upload call (unset: smallest of `1MiB`, `part_size` and `largest_file`; keep nginx's general limit at least `6 × inline_upload + 64 KiB`).",
       "default": "`1MiB`",
       "range": "`64KiB` to `8MiB`, at most `part_size` and `largest_file`",
-      "example": "2MiB"
+      "example": "512KiB"
     },
     {
       "key": "files.advanced.part_size",
@@ -1613,7 +1613,7 @@
       "meaning": "Size of one multipart upload part (raise nginx's upload location limit with it).",
       "default": "`8MiB`",
       "range": "`5MiB` to `64MiB`, whole `64KiB` frames",
-      "example": "16MiB"
+      "example": "6MiB"
     },
     {
       "key": "files.advanced.uploads_at_once",
@@ -2625,7 +2625,7 @@
       "meaning": "How long a pooled web-process connection stays idle (above `5s`, Node may close it mid-reuse).",
       "default": "`4s`",
       "range": "`1s` to `10m`",
-      "example": "10s"
+      "example": "3s"
     },
     {
       "key": "capacity.advanced.proxy.body",
