@@ -9,8 +9,12 @@ import { Button } from "@lorebay/ui/button";
 import { Banner } from "@lorebay/ui/banner";
 import { History } from "lucide-react";
 import { ErrorState } from "@lorebay/ui/error-state";
-import { FactList } from "@lorebay/ui/fact-list";
-import { GonePage } from "@lorebay/ui/tombstone";
+import {
+  DeletedVersionAction,
+  DeletedVersionView,
+  deletedVersionSentence,
+} from "../../views/spaces/files/file-view/deleted-version-view";
+import type { NewestLiveFile } from "../handlers/file-version";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -273,66 +277,88 @@ export function FileUnavailable({
   layout,
   version,
   tombstone,
+  tombstoneValues,
   newest,
   newestHref,
   timeZone,
   readAt,
   retry,
+  onBack,
 }: {
   scene: FileScene;
   webBase: string;
   layout: "page" | "panel";
   version?: string;
   tombstone?: string;
-  newest?: { number: number; created_at: string };
+  tombstoneValues?: Record<string, unknown>;
+  newest?: NewestLiveFile;
   newestHref?: string;
   timeZone?: string;
   readAt?: number;
   retry?: () => void;
+  onBack?: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const sidePanelPhone = useSidePanelPhone();
+  const pagePhone = usePhone();
+  const phone = layout === "panel" ? sidePanelPhone : pagePhone;
   const files = spaceFilesHref(webBase, scene);
   if (tombstone && version && !retry) {
     const newestDate =
       newest && timeZone && readAt !== undefined
         ? formats(locale, timeZone).date(newest.created_at, readAt)
         : undefined;
+    const by =
+      typeof tombstoneValues?.by === "string" && tombstoneValues.by.length > 0
+        ? tombstoneValues.by
+        : undefined;
+    const date =
+      typeof tombstoneValues?.at === "string" &&
+      !Number.isNaN(Date.parse(tombstoneValues.at)) &&
+      timeZone &&
+      readAt !== undefined
+        ? formats(locale, timeZone).date(tombstoneValues.at, readAt)
+        : undefined;
+    const reason =
+      typeof tombstoneValues?.reason === "string" &&
+      tombstoneValues.reason.trim().length > 0
+        ? tombstoneValues.reason.trim()
+        : undefined;
+    const isDeletedSentence = Boolean(by || reason || date);
     return (
-      <GonePage
+      <DeletedVersionView
+        fileTitle={newest?.title}
+        filename={newest?.name ? fileBasename(newest.name) : undefined}
+        version={version}
+        phone={phone}
         headingLevel={layout === "panel" ? 2 : 1}
-        title={t("web.files.fileView.goneVersionTitle", { version })}
-        line={tombstone}
+        onBack={onBack}
+        line={
+          isDeletedSentence
+            ? deletedVersionSentence(t, { by, date, reason })
+            : tombstone
+        }
         action={
           newestHref && newest ? (
-            <Button
-              variant="primary"
-              size="lg"
-              render={<a href={newestHref} />}
-            >
-              {newestDate
-                ? t("web.files.fileView.goneOpenNewest", { date: newestDate })
-                : t("web.files.fileView.goneOpenNewestVersion", {
-                    version: newest.number,
-                  })}
-            </Button>
+            <DeletedVersionAction
+              phone={phone}
+              href={newestHref}
+              label={
+                newestDate
+                  ? t("web.files.fileView.goneOpenNewest", { date: newestDate })
+                  : t("web.files.fileView.goneOpenNewestVersion", {
+                      version: newest.number,
+                    })
+              }
+            />
           ) : files ? (
-            <Button variant="primary" size="lg" render={<a href={files} />}>
-              {t("web.files.fileView.goneBackToFiles")}
-            </Button>
+            <DeletedVersionAction
+              phone={phone}
+              href={files}
+              label={t("web.files.fileView.goneBackToFiles")}
+            />
           ) : undefined
-        }
-        detailsLabel={t("web.files.fileView.deleteSeeDetails")}
-        details={
-          <FactList
-            variant="detail"
-            facts={[
-              {
-                label: t("web.files.fileView.deleteFactVersion"),
-                value: version,
-              },
-            ]}
-          />
         }
       />
     );
@@ -387,6 +413,7 @@ export function FileClient({
   const t = useTranslations();
   const locale = useLocale();
   const currentPath = usePathname();
+  const router = useRouter();
   const refresh = useAppRefresh();
   const refusedRead = useRef<string | undefined>(undefined);
   const { v, compare } = selection;
@@ -530,22 +557,38 @@ export function FileClient({
   }
   if (!detail || detail.kind === "erased") {
     const newest = detail && "newest" in detail ? detail.newest : undefined;
+    const targetFileId = fileId ?? newest?.id;
     const newestHref =
-      newest && fileId
+      newest && targetFileId
         ? fileVersionHref(
-            spaceFileHref(webBase, scene, fileId) ?? "",
+            spaceFileHref(webBase, scene, targetFileId) ?? "",
             newest.number,
           )
         : undefined;
+    const tombstoneValues =
+      detail && "tombstone_values" in detail
+        ? detail.tombstone_values
+        : undefined;
+    const rawVersion =
+      detail && "number" in detail
+        ? String(detail.number)
+        : typeof tombstoneValues?.version === "number" &&
+            Number.isInteger(tombstoneValues.version)
+          ? String(tombstoneValues.version)
+          : v;
     return (
       <FileUnavailable
         {...props}
-        version={detail && "number" in detail ? String(detail.number) : v}
+        version={rawVersion}
         newest={newest}
         newestHref={newestHref}
+        tombstoneValues={tombstoneValues}
         timeZone={props.timeZone}
         readAt={readAt}
         retry={!detail ? retry : undefined}
+        onBack={() => {
+          router.back();
+        }}
         tombstone={
           detail
             ? fileTombstoneText(t, detail, {

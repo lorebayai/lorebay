@@ -2,6 +2,14 @@ import type { GoneFileFields } from "@lorebay/ui/file-tombstone";
 import { WebApiError } from "../../server/caller";
 import { deletedVersionFields, isDeletedVersion } from "./file-content";
 
+export type NewestLiveFile = {
+  id?: string;
+  title?: string;
+  name?: string;
+  number: number;
+  created_at: string;
+};
+
 export async function readFileVersion<T extends object>(
   read: (version?: string) => Promise<T>,
   version?: string,
@@ -9,7 +17,7 @@ export async function readFileVersion<T extends object>(
 ): Promise<{
   file: T | GoneFileFields;
   notKept?: string;
-  newest?: { number: number; created_at: string };
+  newest?: NewestLiveFile;
 }> {
   const selected = async (v?: string) =>
     read(v).catch((error: unknown) => {
@@ -33,7 +41,22 @@ export async function readFileVersion<T extends object>(
         typeof latest.version === "number" &&
         "created_at" in latest &&
         typeof latest.created_at === "string"
-          ? { number: latest.version, created_at: latest.created_at }
+          ? {
+              id:
+                "id" in latest && typeof latest.id === "string"
+                  ? latest.id
+                  : undefined,
+              title:
+                "title" in latest && typeof latest.title === "string"
+                  ? latest.title
+                  : undefined,
+              name:
+                "name" in latest && typeof latest.name === "string"
+                  ? latest.name
+                  : undefined,
+              number: latest.version,
+              created_at: latest.created_at,
+            }
           : undefined;
       return { file, newest };
     }

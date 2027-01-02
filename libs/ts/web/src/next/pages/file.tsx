@@ -51,9 +51,11 @@ async function readFileRoute(
       file: filePath,
       v,
     });
-  let { file } = await readFileVersion(read, selection.v, {
+  const initial = await readFileVersion(read, selection.v, {
     keepErased: !selection.compare,
   });
+  let { file } = initial;
+  const { newest } = initial;
   if (
     "tombstone" in file &&
     selection.compare &&
@@ -79,7 +81,7 @@ async function readFileRoute(
     kind: "file" as const,
     ...page,
     filePath,
-    fileId: live?.id,
+    fileId: live?.id ?? newest?.id,
     selection,
     pin,
     timeZone,

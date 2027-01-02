@@ -27,7 +27,11 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { Input } from "@lorebay/ui/input";
-import { GonePage } from "@lorebay/ui/tombstone";
+import {
+  DeletedVersionAction,
+  DeletedVersionView,
+  deletedVersionSentence,
+} from "./deleted-version-view";
 import {
   ImageCompare,
   splitDifference,
@@ -503,6 +507,7 @@ function DeleteVersionDialog({
     onSubmit(trimmed);
   }
 
+  const loading = outcome?.kind === "pending";
   const noticeOutcome =
     outcome ??
     (previewState.status === "ready" && previewState.changed
@@ -548,6 +553,7 @@ function DeleteVersionDialog({
       {...presence}
       presentation={phone ? "sheet" : "dialog"}
       layout="impact"
+      width="reading"
       tone="danger"
       title={
         targetDate
@@ -561,10 +567,43 @@ function DeleteVersionDialog({
       confirmLabel={t("web.files.fileView.deleteConfirm")}
       cancelLabel={t("web.files.fileView.deleteCancel")}
       keepOnOutsidePress={words.length > 0}
-      confirmLoading={pending}
+      confirmLoading={loading}
       confirmDisabled={pending || previewState.status !== "ready"}
       notice={
-        noticeOutcome ? <OutcomeLine outcome={noticeOutcome} /> : undefined
+        <div className={css.deleteNoticeStack}>
+          {noticeOutcome && <OutcomeLine outcome={noticeOutcome} />}
+          <form
+            noValidate
+            className={css.deleteReasonField}
+            onSubmit={(event) => {
+              event.preventDefault();
+              attemptSubmit();
+            }}
+          >
+            <label htmlFor={inputId} className={css.deleteReasonLabel}>
+              {t("web.files.fileView.reasonLabel")}
+            </label>
+            <Input
+              ref={inputRef}
+              id={inputId}
+              data-confirm-field=""
+              aria-required
+              aria-invalid={reasonError || undefined}
+              value={words}
+              onChange={(event) => {
+                setWords(event.target.value);
+                if (reasonError && event.target.value.trim()) {
+                  setReasonError(false);
+                }
+              }}
+            />
+            {reasonError && (
+              <p className={css.deleteReasonError} role="alert">
+                {t("web.files.fileView.deleteReasonRequired")}
+              </p>
+            )}
+          </form>
+        </div>
       }
       consequences={
         <div className={css.deleteFacts}>
@@ -609,36 +648,6 @@ function DeleteVersionDialog({
               </DisclosurePanel>
             </Disclosure>
           </div>
-          <form
-            noValidate
-            className={css.deleteReasonField}
-            onSubmit={(event) => {
-              event.preventDefault();
-              attemptSubmit();
-            }}
-          >
-            <label htmlFor={inputId} className={css.deleteReasonLabel}>
-              {t("web.files.fileView.reasonLabel")}
-            </label>
-            <Input
-              ref={inputRef}
-              id={inputId}
-              aria-required
-              aria-invalid={reasonError || undefined}
-              value={words}
-              onChange={(event) => {
-                setWords(event.target.value);
-                if (reasonError && event.target.value.trim()) {
-                  setReasonError(false);
-                }
-              }}
-            />
-            {reasonError && (
-              <p className={css.deleteReasonError} role="alert">
-                {t("web.files.fileView.deleteReasonRequired")}
-              </p>
-            )}
-          </form>
         </div>
       }
       onConfirm={() => {
@@ -647,7 +656,7 @@ function DeleteVersionDialog({
       onOpenChange={(open, details) => {
         if (open) return;
         if (details.returnValue === "confirm") details.cancel();
-        else if (!pending) onClose();
+        else if (!loading) onClose();
       }}
     />
   );
@@ -843,9 +852,7 @@ function Confirmation({
       title={
         removing
           ? t("web.files.fileView.removeTitle")
-          : restoring
-            ? t("web.files.fileView.restoreTitle")
-            : t("web.files.fileView.deleteTitle", { version })
+          : t("web.files.fileView.restoreTitle")
       }
       description={
         removing
@@ -854,39 +861,28 @@ function Confirmation({
                 title: `\u2068${file.checks[0].title}\u2069`,
               })
             : t("web.files.fileView.removeAttachedDescription")
-          : restoring
-            ? outcome && (outcome.kind !== "pending" || outcome.message)
-              ? undefined
-              : t("web.files.fileView.restoreDescription")
-            : t.rich("web.files.fileView.deleteFallbackDescription", {
-                filename: file.filename,
-                version,
-                size: copy.size,
-                ltr: (chunks) => <LtrValue>{chunks}</LtrValue>,
-              })
+          : outcome && (outcome.kind !== "pending" || outcome.message)
+            ? undefined
+            : t("web.files.fileView.restoreDescription")
       }
       tone={restoring ? "default" : "danger"}
       finalFocus={restoring ? restoreFocus : undefined}
       confirmLabel={
         removing
           ? t("web.files.fileView.removeConfirm")
-          : restoring
-            ? t("web.files.fileView.restoreConfirm")
-            : t("web.files.fileView.deleteConfirm")
+          : t("web.files.fileView.restoreConfirm")
       }
       cancelLabel={
         removing
           ? t("web.files.fileView.removeCancel")
-          : restoring
-            ? t("web.files.fileView.cancel")
-            : t("web.files.fileView.deleteCancel")
+          : t("web.files.fileView.cancel")
       }
       confirmDisabled={
         restoring
           ? outcome?.kind === "pending" ||
             outcome?.kind === "failed" ||
             outcome?.blocked
-          : pending || (!removing && !words.trim())
+          : pending
       }
       confirmLoading={restoring ? outcome?.kind === "pending" : pending}
       dismissible={!restoring || outcome?.kind !== "pending"}
@@ -1775,10 +1771,10 @@ function FileRecordView({
     );
   }
   function deleteControls(version: FileCopy) {
-    if (!canDeleteVersion(version)) return;
+    if (phone || !canDeleteVersion(version)) return;
     return (
       <Button
-        size={phone ? "touch" : "sm"}
+        size="sm"
         variant="ghost"
         aria-label={t("web.files.fileView.deleteVersionLabel", {
           version: version.number,
@@ -3291,89 +3287,44 @@ function FileRecordView({
   );
   const deletedVersionPage =
     !opening && !file.removed ? (
-      <div className={css.goneWrap} data-phone={phone || undefined}>
-        <header className={css.goneHeader}>
-          {phone ? (
-            <>
-              <IconButton
-                icon={ArrowLeft}
-                label={t("web.files.fileView.goBack")}
-                onClick={onBack}
-              />
-              <h1 className={css.goneTitle} dir="auto">
-                {file.title}
-              </h1>
-            </>
-          ) : (
-            <button type="button" className={css.goneBack} onClick={onBack}>
-              <Icon icon={ArrowLeft} />
-              <span>{file.title}</span>
-            </button>
-          )}
-        </header>
-        <div className={css.goneBody}>
-          <GonePage
-            headingLevel={phone ? 2 : headingLevel}
-            title={t("web.files.fileView.goneVersionTitle", {
-              version: copy.number,
-            })}
-            line={
-              copy.tombstone ??
-              (copy.deleted
-                ? t.rich("web.files.tombstone.deletedRich", {
-                    by: copy.deleted.by,
-                    date: copy.deleted.date,
-                    reason: copy.deleted.reason,
-                    v: (chunks) => <bdi>{chunks}</bdi>,
-                  })
-                : "")
-            }
-            action={
-              newest ? (
-                <Button
-                  variant="primary"
-                  size={phone ? "touch" : "lg"}
-                  onClick={() => {
-                    change({ record: file.id, version: newest.number });
-                  }}
-                >
-                  {newest.date
-                    ? t("web.files.fileView.goneOpenNewest", {
-                        date: newest.date,
-                      })
-                    : t("web.files.fileView.goneOpenNewestVersion", {
-                        version: newest.number,
-                      })}
-                </Button>
-              ) : libraryHref ? (
-                <Button
-                  variant="primary"
-                  size={phone ? "touch" : "lg"}
-                  render={<a href={libraryHref} />}
-                >
-                  {t("web.files.fileView.goneBackToFiles")}
-                </Button>
-              ) : undefined
-            }
-            detailsLabel={t("web.files.fileView.deleteSeeDetails")}
-            details={
-              <FactList
-                variant="detail"
-                facts={[
-                  {
-                    label: t("web.files.fileView.deleteFactFile"),
-                    value: file.filename,
-                  },
-                  {
-                    label: t("web.files.fileView.deleteFactVersion"),
-                    value: String(copy.number),
-                  },
-                ]}
-              />
-            }
-          />
-        </div>
-      </div>
+      <DeletedVersionView
+        fileTitle={file.title}
+        filename={file.filename}
+        version={copy.number}
+        phone={phone}
+        headingLevel={headingLevel}
+        onBack={onBack}
+        line={
+          copy.deleted
+            ? deletedVersionSentence(t, copy.deleted)
+            : (copy.tombstone ?? deletedVersionSentence(t, {}))
+        }
+        action={
+          newest ? (
+            <DeletedVersionAction
+              phone={phone}
+              label={
+                newest.date
+                  ? t("web.files.fileView.goneOpenNewest", {
+                      date: newest.date,
+                    })
+                  : t("web.files.fileView.goneOpenNewestVersion", {
+                      version: newest.number,
+                    })
+              }
+              onClick={() => {
+                change({ record: file.id, version: newest.number });
+              }}
+            />
+          ) : libraryHref ? (
+            <DeletedVersionAction
+              phone={phone}
+              label={t("web.files.fileView.goneBackToFiles")}
+              href={libraryHref}
+            />
+          ) : undefined
+        }
+      />
     ) : undefined;
   return (
     <>

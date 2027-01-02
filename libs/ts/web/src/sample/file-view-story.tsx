@@ -601,6 +601,8 @@ function FileRecordStory({
     const file = sourceFiles.find(({ id }) => id === address.record);
     const action =
       state === "delete-version" ||
+      state === "delete-version-empty" ||
+      state === "delete-version-full" ||
       state === "delete-version-held" ||
       state === "delete-version-archived-owner"
         ? ({ kind: "delete", version: 2 } as const)
@@ -1268,30 +1270,45 @@ function FileRecordStory({
             number: deleteVersion,
             size: 148_000,
             createdAt: "2026-11-18T14:00:00Z",
-            checks: (record?.checks ?? []).slice(0, 1).map((check, idx) => ({
-              id: check.id,
-              goal: `G-${String(idx + 1)}`,
-              check: `C-${String(idx + 1)}`,
-              goalTitle: record?.goal?.title ?? world.goals[0]?.name,
-              checkWording: check.title,
-            })),
-            results: record?.task
-              ? [
-                  {
-                    taskId: record.task.key,
-                    task: record.task.key,
-                    taskTitle: record.task.title,
-                    version: 1,
-                  },
-                ]
-              : [],
-            pins: (record?.pins ?? [])
-              .filter((pin) => pin.version === deleteVersion)
-              .map((pin, idx) => ({
-                id: `pin-${String(idx + 1)}`,
-                place: idx + 1,
-                byName: pin.by,
-              })),
+            checks:
+              state === "delete-version-empty"
+                ? []
+                : (record?.checks ?? []).slice(0, 1).map((check, idx) => ({
+                    id: check.id,
+                    goal: `G-${String(idx + 1)}`,
+                    check: `C-${String(idx + 1)}`,
+                    goalTitle: record?.goal?.title ?? world.goals[0]?.name,
+                    checkWording: check.title,
+                  })),
+            results:
+              state === "delete-version-empty" || !record?.task
+                ? []
+                : [
+                    {
+                      taskId: record.task.key,
+                      task: record.task.key,
+                      taskTitle: record.task.title,
+                      version: 1,
+                    },
+                  ],
+            pins:
+              state === "delete-version-empty"
+                ? []
+                : state === "delete-version-full"
+                  ? [
+                      {
+                        id: "pin-1",
+                        place: 1,
+                        byName: world.me.name,
+                      },
+                    ]
+                  : (record?.pins ?? [])
+                      .filter((pin) => pin.version === deleteVersion)
+                      .map((pin, idx) => ({
+                        id: `pin-${String(idx + 1)}`,
+                        place: idx + 1,
+                        byName: pin.by,
+                      })),
           },
         }
       : undefined;

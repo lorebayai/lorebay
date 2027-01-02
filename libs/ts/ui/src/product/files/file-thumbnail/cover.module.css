@@ -124,8 +124,7 @@
     color-mix(in oklab, var(--paper) 58%, var(--tray)),
     color-mix(in oklab, var(--paper) 82%, var(--tray))
   );
-  border: 2px dashed
-    light-dark(var(--color-on-surface-muted), var(--color-outline-hover));
+  border: 2px dashed var(--color-on-surface-muted);
 }
 
 .lines {

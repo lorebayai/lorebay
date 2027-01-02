@@ -210,7 +210,7 @@ export const RestoredVersionListPhone: Story = {
     );
     await expect(
       within(versions).queryByRole("button", {
-        name: /^Use this version again|More actions for file/u,
+        name: /^(?:Use this version again|Delete|More actions for file)/u,
       }),
     ).not.toBeInTheDocument();
     await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
@@ -357,6 +357,14 @@ export const AttachedPhone: Story = {
 export const DeleteVersion: Story = {
   ...story("delete-version"),
   name: "Delete a file version",
+};
+export const DeleteVersionEmpty: Story = {
+  ...story("delete-version-empty"),
+  name: "Delete a file version with no references",
+};
+export const DeleteVersionFull: Story = {
+  ...story("delete-version-full"),
+  name: "Delete a file version with check, result, and pin",
 };
 export const DeleteVersionPhone: Story = {
   ...story("delete-version", true),
@@ -941,4 +949,49 @@ export const PreviewLoadFailurePhone: Story = {
   name: "Preview load failure on a phone",
   args: { ...PreviewLoadFailure.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const emptyPreviewFacts = {
+  width: null,
+  height: null,
+  pages: null,
+  slide_hashes: null,
+  duration_ms: null,
+  rows: null,
+  columns: null,
+  sheets: null,
+  entries: null,
+  frame_interval_ms: null,
+  plays_from_source: null,
+};
+
+const overLimitPreview = {
+  kind: "document" as const,
+  preview: {
+    version_id: "00000000-0000-0000-0000-000000000001",
+    state: "failed" as const,
+    reason: "over_limit",
+    detail: null,
+    renditions: [],
+    facts: emptyPreviewFacts,
+    changed_slides: null,
+  },
+  overLimit: { size: 40_100_000, limit: 40_000_000 },
+  fault: false,
+};
+
+export const OverLimitPreview: Story = {
+  name: "Over-limit preview sheet",
+  args: {
+    records: [
+      {
+        ...faultedFile,
+        versions: faultedFile.versions.map((copy) => ({
+          ...copy,
+          size: "38.2 MB",
+        })),
+      },
+    ],
+    plainPreview: overLimitPreview,
+  },
 };

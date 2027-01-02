@@ -1,0 +1,139 @@
+"use client";
+
+import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
+import { FactList } from "@lorebay/ui/fact-list";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import type { Translate } from "@lorebay/ui/messages";
+import { GonePage } from "@lorebay/ui/tombstone";
+import { ArrowLeft } from "lucide-react";
+import type { ReactNode } from "react";
+import css from "./file-view.module.css";
+
+export function DeletedVersionView({
+  fileTitle,
+  filename,
+  version,
+  line,
+  phone,
+  headingLevel = 1,
+  onBack,
+  action,
+}: {
+  fileTitle?: string;
+  filename?: string;
+  version: string | number;
+  line: ReactNode;
+  phone: boolean;
+  headingLevel?: 1 | 2;
+  onBack?: () => void;
+  action?: ReactNode;
+}) {
+  const t = useTranslations();
+  const label = fileTitle || t("web.files.fileView.goneFallbackTitle");
+  return (
+    <div className={css.goneWrap} data-phone={phone || undefined}>
+      {onBack && (
+        <header
+          className={css.goneHeader}
+          data-phone-header={phone ? "" : undefined}
+        >
+          {phone ? (
+            <>
+              <IconButton
+                icon={ArrowLeft}
+                label={t("web.files.fileView.goBack")}
+                onClick={onBack}
+              />
+              <h1 className={css.goneTitle} dir="auto">
+                {label}
+              </h1>
+            </>
+          ) : (
+            <button type="button" className={css.goneBack} onClick={onBack}>
+              <Icon icon={ArrowLeft} />
+              <span>{label}</span>
+            </button>
+          )}
+        </header>
+      )}
+      <div className={css.goneBody} data-phone={phone || undefined}>
+        <GonePage
+          headingLevel={phone && onBack ? 2 : headingLevel}
+          title={t("web.files.fileView.goneVersionTitle", { version })}
+          line={line}
+          action={action}
+          detailsLabel={t("web.files.fileView.deleteSeeDetails")}
+          details={
+            <FactList
+              variant="detail"
+              facts={[
+                ...(filename
+                  ? [
+                      {
+                        label: t("web.files.fileView.deleteFactFile"),
+                        value: filename,
+                      },
+                    ]
+                  : []),
+                {
+                  label: t("web.files.fileView.deleteFactVersion"),
+                  value: String(version),
+                },
+              ]}
+            />
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
+export function deletedVersionSentence(
+  t: Translate,
+  parts: { by?: string; date?: string; reason?: string },
+): ReactNode {
+  const { by, date, reason } = parts;
+  const v = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  if (by && date && reason)
+    return t.rich("web.files.fileView.goneLineByDateReason", {
+      by,
+      date,
+      reason,
+      v,
+    });
+  if (by && date)
+    return t.rich("web.files.fileView.goneLineByDate", { by, date, v });
+  if (date && reason)
+    return t.rich("web.files.fileView.goneLineDateReason", { date, reason, v });
+  if (by && reason)
+    return t.rich("web.files.fileView.goneLineByReason", { by, reason, v });
+  if (reason) return t.rich("web.files.fileView.goneLineReason", { reason, v });
+  if (date) return t("web.files.fileView.goneLineDate", { date });
+  return t("web.files.fileView.goneLinePlain");
+}
+
+export function DeletedVersionAction({
+  label,
+  phone,
+  href,
+  onClick,
+}: {
+  label: string;
+  phone: boolean;
+  href?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <Button
+      variant="primary"
+      size={phone ? "touch" : "lg"}
+      className={phone ? css.goneActionPhone : undefined}
+      render={href ? <a href={href} /> : undefined}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+}

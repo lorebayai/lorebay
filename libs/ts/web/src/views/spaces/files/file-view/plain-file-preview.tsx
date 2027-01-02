@@ -320,13 +320,13 @@ export function PlainPreviewViewer({
         strip={strip}
         renew={actions?.renew}
         onFailure={() => {
-          if (!strip) {
+          if (!strip && (part === "display" || part === "still")) {
             setFailedImage({ address, path });
             onLoadFailed?.(true);
           }
         }}
         onLoad={
-          strip
+          strip || (part !== "display" && part !== "still")
             ? undefined
             : () => {
                 setFailedImage(undefined);
