@@ -28,6 +28,7 @@ import {
 import { ChoiceChip, ToggleChips } from "@lorebay/ui/toggle-chips";
 import { Notice } from "@lorebay/ui/notice";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Check, ChevronsDown, EyeOff } from "lucide-react";
 import {
   useEffect,
@@ -51,10 +52,14 @@ import {
   hiddenTextFilesCount,
   isResultSummaryPart,
   resultHasBody,
+  resultItemIds,
   resultReadPartIds,
   revealUnreadPart,
   unreadResultPart,
 } from "./result-read";
+import { CheckReviewView } from "./check-review-view";
+import { orderReviewChecks } from "./check-evidence";
+import { ResultReviewSheet } from "./result-review-sheet";
 import { Headline } from "./tabs";
 import { renderTaskCheckpoint } from "./task-result-review";
 import { SeeDetailsLine } from "./task-sheet";
@@ -70,6 +75,20 @@ export function isWaitingResultReview(view: TaskView) {
     view.canDecideResult &&
     !view.compareOpen &&
     (view.decisionAsk?.kind === "verdict" || unrequested)
+  );
+}
+
+export function isWordsResultReview(view: TaskView) {
+  const acceptedResult =
+    (view.scene.kind === "result" || view.scene.kind === "delivered") &&
+    (view.verdict === "accepted" ||
+      (view.decidedNow && view.scene.status === "accepted"));
+  return (
+    view.layout === "page" &&
+    !view.compareOpen &&
+    !view.historyRequest &&
+    resultItemIds(view).length === 0 &&
+    (isWaitingResultReview(view) || acceptedResult)
   );
 }
 import { TestedContent } from "./tested-popover";
@@ -619,7 +638,116 @@ function ResultDecisionBar({
   );
 }
 
-export function ResultPage({
+function WordsResultReview({
+  view,
+  onCheckOpenChange,
+}: {
+  view: TaskView;
+  onCheckOpenChange?: (open: boolean) => void;
+}) {
+  const [openCheckId, setOpenCheckId] = useState<string | undefined>(() =>
+    view.initialCheck &&
+    view.tested.some((item) => item.id === view.initialCheck)
+      ? view.initialCheck
+      : undefined,
+  );
+  const [restoreFocusId, setRestoreFocusId] = useState<string | undefined>();
+  const [animateSwap, setAnimateSwap] = useState(false);
+  const [passedOpen, setPassedOpen] = useState(false);
+  const [announcement, setAnnouncement] = useState<{
+    text: string;
+    count: number;
+  }>({ text: "", count: 0 });
+  const ordered = orderReviewChecks(view.tested);
+  const isCheckOpen = Boolean(
+    openCheckId && ordered.some((item) => item.id === openCheckId),
+  );
+
+  useEffect(() => {
+    onCheckOpenChange?.(isCheckOpen);
+  }, [isCheckOpen, onCheckOpenChange]);
+
+  useEffect(
+    () => () => {
+      onCheckOpenChange?.(false);
+    },
+    [onCheckOpenChange],
+  );
+
+  return (
+    <>
+      {isCheckOpen && openCheckId ? (
+        <CheckReviewView
+          key={`${view.taskId}:${String(view.version)}:${openCheckId}`}
+          view={view}
+          ordered={ordered}
+          checkId={openCheckId}
+          animate={animateSwap}
+          onBack={() => {
+            setAnimateSwap(false);
+            setRestoreFocusId(openCheckId);
+            setOpenCheckId(undefined);
+          }}
+          onSelectCheck={(nextId, viaKeyboard) => {
+            setAnimateSwap(!viaKeyboard);
+            setOpenCheckId(nextId);
+          }}
+          onSaved={(nextId, text) => {
+            setAnnouncement((current) => ({
+              text,
+              count: current.count + 1,
+            }));
+            setAnimateSwap(true);
+            if (nextId) {
+              setOpenCheckId(nextId);
+            } else {
+              setRestoreFocusId(openCheckId);
+              setOpenCheckId(undefined);
+            }
+          }}
+        />
+      ) : (
+        <ResultReviewSheet
+          view={view}
+          animate={animateSwap}
+          onOpenCheck={(checkId, viaKeyboard) => {
+            setAnimateSwap(!viaKeyboard);
+            setOpenCheckId(checkId);
+          }}
+          restoreFocusId={restoreFocusId}
+          onFocusRestored={() => {
+            setRestoreFocusId(undefined);
+          }}
+          passedOpen={passedOpen}
+          onPassedOpenChange={setPassedOpen}
+        />
+      )}
+      <VisuallyHidden role="status">
+        <span key={announcement.count}>{announcement.text}</span>
+      </VisuallyHidden>
+    </>
+  );
+}
+
+export function ResultPage(props: {
+  view: TaskView;
+  wide?: boolean;
+  strip?: ReactNode;
+  folds?: ReactNode;
+  onCheckOpenChange?: (open: boolean) => void;
+}) {
+  if (isWordsResultReview(props.view)) {
+    return (
+      <WordsResultReview
+        view={props.view}
+        onCheckOpenChange={props.onCheckOpenChange}
+      />
+    );
+  }
+  return <ResultPageInner {...props} />;
+}
+
+function ResultPageInner({
   view,
   wide = false,
   strip,

@@ -655,6 +655,7 @@ function resultText(
   result: TaskResult | null,
   clock?: TaskClock,
   checks: "full" | "summary" = "full",
+  includeVerified = true,
 ) {
   if (!result) return undefined;
   const sections: string[] = [];
@@ -691,7 +692,7 @@ function resultText(
     checks === "summary"
       ? result.verified
       : result.verified.filter((item) => !item.evidence_tombstone);
-  if (verified.length > 0) {
+  if (includeVerified && verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
     const lines = verified.map((item) =>
       checks === "summary"
@@ -753,6 +754,7 @@ function deliveredText(
   result: TaskResult,
   placedNotes?: ReadonlySet<number>,
   clock?: TaskClock,
+  includeVerified = true,
 ) {
   return resultText(
     t,
@@ -767,6 +769,7 @@ function deliveredText(
     },
     clock,
     "summary",
+    includeVerified,
   );
 }
 
@@ -1469,6 +1472,10 @@ export function projectTask(
       completedResult,
       checkpoints,
     );
+    const hidesVerified =
+      !opensOnFile &&
+      review.canDecideResult &&
+      (review.ask?.kind === "verdict" || review.sceneStatus === "delivered");
     return {
       scene,
       isSponsor,
@@ -1493,7 +1500,13 @@ export function projectTask(
         delivered:
           completedResult && !opensOnFile
             ? {
-                markdown: deliveredText(t, completedResult, placedNotes, clock),
+                markdown: deliveredText(
+                  t,
+                  completedResult,
+                  placedNotes,
+                  clock,
+                  !hidesVerified,
+                ),
                 notices: deliveredNotices(t, completedResult, clock),
               }
             : {},
@@ -1872,6 +1885,7 @@ export function projectTested(
           : fallbackAgent,
       whoKind:
         outcome?.by.kind ?? (item.state === "not_run" ? undefined : "agent"),
+      whoId: outcome?.by.id,
       harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
       outcomeEvidence: outcome?.evidence ?? undefined,

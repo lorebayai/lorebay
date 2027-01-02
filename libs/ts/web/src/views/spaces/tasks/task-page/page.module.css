@@ -102,6 +102,51 @@
   max-inline-size: none;
 }
 
+.page[data-page-column="task-review"]:not([data-phone]) {
+  max-inline-size: var(--page-column-task-review-width);
+}
+
+@media (width >= 1600px) {
+  .page[data-page-column="task-review"]:not([data-phone]) {
+    max-inline-size: var(--page-column-task-review-wide-width);
+  }
+}
+
+.page[data-page-column="task-review"]:not([data-phone])
+  > :where(:not([data-slot="popover-content"])),
+.page[data-page-column="task-review"]:not([data-phone]):has(
+    :is([data-files-open], [data-task-files-fold])
+  ) {
+  max-inline-size: var(--page-column-task-review-width);
+}
+
+@media (width >= 1600px) {
+  .page[data-page-column="task-review"]:not([data-phone])
+    > :where(:not([data-slot="popover-content"])),
+  .page[data-page-column="task-review"]:not([data-phone]):has(
+      :is([data-files-open], [data-task-files-fold])
+    ) {
+    max-inline-size: var(--page-column-task-review-wide-width);
+  }
+}
+
+@container page (inline-size >= 1000px) {
+  .page[data-page-column="task-review"] .bodyGrid {
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
+  }
+
+  .page[data-page-column="task-review"] .main > .folds {
+    position: static;
+    grid-column: 1;
+    grid-row: auto;
+    padding-block-start: var(--space-sm);
+    padding-inline-start: 0;
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+    border-inline-start: 0;
+  }
+}
+
 .filesTrigger {
   inline-size: 100%;
   padding-inline: 0;

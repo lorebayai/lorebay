@@ -84,7 +84,7 @@ import { ReviewSheet } from "./review-sheet";
 import { ReadOnlyCheckDrafts } from "./tested-popover";
 import { DetailsDrawer } from "./details-drawer";
 import { FileCard } from "./file-card";
-import { isWaitingResultReview } from "./result-page";
+import { isWaitingResultReview, isWordsResultReview } from "./result-page";
 import { SeeDetailsLine } from "./task-sheet";
 import { isResultPage, showsReviewDock } from "./review-bar";
 import {
@@ -269,6 +269,7 @@ function TaskPage({
   const phoneSheet = phone && view.layout === "sheet";
   const phoneFull = phone && !phoneSheet && !view.onCloseFocus;
   const [declineSheet, setDeclineSheet] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);
   const approvalTooSoon = usePressHold(view.decisionAsk?.id ?? "");
   const phoneQuestionUndoRef = useRef<HTMLButtonElement>(null);
   const phoneQuestionReceiptRef = useRef<HTMLSpanElement>(null);
@@ -543,6 +544,8 @@ function TaskPage({
   const result = scene.kind === "result";
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
+  const wordsReview = isWordsResultReview(view);
+  const hideChromeForCheck = wordsReview && checkOpen;
   const activeAskId = scene.ask?.id;
   const activeKey = scene.ask?.requestKey;
   const urgentFacts = !view.historyRequest
@@ -564,7 +567,7 @@ function TaskPage({
     </>
   );
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
-  const phoneFacts = phone && (
+  const phoneFacts = phone && !wordsReview && (
     <div className={css.phoneFacts}>
       <NoReviewerNotice view={view} />
       <DeliveredActs view={view} />
@@ -1339,17 +1342,19 @@ function TaskPage({
   })();
   const content = (
     <>
-      <PhoneHeaderRow view={view} />
-      {phoneFull ? (
-        <PhoneTaskNotices view={view} onRetryVersion={retryVersion} />
-      ) : (
-        <Header view={view} />
-      )}
+      {!hideChromeForCheck && <PhoneHeaderRow view={view} />}
+      {!hideChromeForCheck &&
+        (phoneFull ? (
+          <PhoneTaskNotices view={view} onRetryVersion={retryVersion} />
+        ) : (
+          <Header view={view} />
+        ))}
       {props.spaceBanner}
       {notMeNotice}
       <ReadOnlyRequestDrafts view={view} />
       <ReadOnlyCheckDrafts view={view} />
       {view.stale &&
+        !wordsReview &&
         !view.verdictDialog &&
         !view.reviewOpen &&
         !(
@@ -1416,6 +1421,8 @@ function TaskPage({
               claimOffer={props.claimOffer}
               offerConnect={props.offerConnect}
               retry={retry}
+              checkOpen={hideChromeForCheck}
+              onCheckOpenChange={setCheckOpen}
               strip={
                 !phone && resultPage ? (
                   <ReviewStrip
@@ -1508,9 +1515,11 @@ function TaskPage({
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
         view.layout === "page"
-          ? result || (resultPage && !phone)
-            ? "task-result"
-            : "task"
+          ? wordsReview
+            ? "task-review"
+            : result || (resultPage && !phone)
+              ? "task-result"
+              : "task"
           : undefined
       }
       data-verdict-focus={Boolean(view.onCloseFocus) || undefined}

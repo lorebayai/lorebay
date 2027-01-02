@@ -16,6 +16,8 @@ import {
   TaskPromptDialog,
 } from "./decision-dialogs";
 import { OfferAnnouncement, OfferDialog, OfferMenuItem } from "./offer-dialog";
+import { AddFileMenuItem } from "./add-file";
+import { isWordsResultReview } from "./result-page";
 import { isResultPage } from "./review-bar";
 import type { TaskView } from "./use-task";
 import { resultChoices } from "./version-switcher";
@@ -50,11 +52,14 @@ export function TitleTools({
     choices.length > 1 &&
     compareDocs.length > 0 &&
     !view.compareOpen;
+  const wordsReview = isWordsResultReview(view);
+  const canAddFile = Boolean(view.adding?.onChoose);
   const showReviewMenu =
-    view.supplementVerdicts ||
-    (view.canDecideResult &&
-      !view.historyRequest &&
-      scene.status !== "accepted");
+    !wordsReview &&
+    (view.supplementVerdicts ||
+      (view.canDecideResult &&
+        !view.historyRequest &&
+        scene.status !== "accepted"));
   const promptAsk =
     !verdictOnly &&
     view.decisionAsk?.kind === "prompt" &&
@@ -69,6 +74,7 @@ export function TitleTools({
       (phoneHeader && view.resultComments) ||
       link ||
       promptAsk ||
+      canAddFile ||
       canCancelTask ||
       canOffer ||
       showReviewMenu ||
@@ -123,9 +129,10 @@ export function TitleTools({
       {(view.phone ||
         link ||
         promptAsk ||
+        canAddFile ||
         canOffer ||
         canCancelTask ||
-        view.supplementVerdicts ||
+        showReviewMenu ||
         choices.length > 1 ||
         canCompareInMenu ||
         (phoneHeader && view.resultComments)) && (
@@ -153,6 +160,9 @@ export function TitleTools({
               >
                 {commentLauncher(t, view.resultComments, " ")}
               </MenuItem>
+            )}
+            {wordsReview && view.adding?.onChoose && (
+              <AddFileMenuItem onChoose={view.adding.onChoose} />
             )}
             {showReviewMenu && (
               <>

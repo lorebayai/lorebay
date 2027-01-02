@@ -17,7 +17,7 @@ import { VerdictName } from "./request-details";
 import { showsReviewDock } from "./review-bar";
 import { TaskLink } from "./frame";
 import { TitleTools } from "./title-tools";
-import { ReturnedAgentGuidance } from "./result-page";
+import { isWordsResultReview, ReturnedAgentGuidance } from "./result-page";
 import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
@@ -222,10 +222,14 @@ export function PhoneTaskNotices({
   const t = useTranslations();
   const { scene, versionPage } = view;
   const unavailable = versionPage?.unavailable;
+  const wordsReview = isWordsResultReview(view);
   const hasStandingVerdict =
-    Boolean(scene.statusBy) && scene.verdictChannel !== undefined;
+    !wordsReview &&
+    Boolean(scene.statusBy) &&
+    scene.verdictChannel !== undefined;
   const showConflict =
     !unavailable &&
+    !wordsReview &&
     (view.verdictConflict?.kind === "already_decided" ||
       (view.verdictConflict?.kind === "version_changed" &&
         !view.verdictDialog &&
@@ -359,6 +363,7 @@ function HeaderTaskStatus({
 function HeaderStatus({ view }: { view: TaskView }) {
   const t = useTranslations();
   const { scene, phone } = view;
+  const wordsReview = isWordsResultReview(view);
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.
   const askQuotesHeadline =
     !view.receipt &&
@@ -378,6 +383,7 @@ function HeaderStatus({ view }: { view: TaskView }) {
     view.canDecideResult &&
     !view.compareOpen;
   const showHeadline =
+    !wordsReview &&
     scene.kind === "delivered" &&
     !view.historyRequest &&
     (!hasResultBody || !askQuotesHeadline || inlineDecision);
@@ -390,9 +396,12 @@ function HeaderStatus({ view }: { view: TaskView }) {
       view.returnReason ??
       (scene.status === "returned" ? view.verdictReason : undefined),
     );
+  const showStatusLine = !wordsReview || view.verdict !== "accepted";
   return (
     <>
-      <HeaderTaskStatus view={view} hideReturnReason={returnShowsReason} />
+      {showStatusLine && (
+        <HeaderTaskStatus view={view} hideReturnReason={returnShowsReason} />
+      )}
       <ReturnContext view={view} />
       <ReturnedAgentGuidance view={view} />
       {showHeadline && scene.headline && (
@@ -406,28 +415,29 @@ function HeaderStatus({ view }: { view: TaskView }) {
           </span>
         </p>
       )}
-      {(view.verdictConflict?.kind === "already_decided" ||
-        (view.verdictConflict?.kind === "version_changed" &&
-          !view.verdictDialog &&
-          !view.reviewOpen &&
-          !(
-            view.decisionAsk?.kind === "verdict" &&
-            (!phone || view.showDecision)
-          ))) && (
-        <OutcomeLine
-          outcome={{
-            kind: "refused",
-            // The standing verdict line above already names the reviewer and the verdict.
-            message:
-              view.verdictConflict.kind === "already_decided" &&
-              scene.statusBy &&
-              scene.verdictChannel !== undefined &&
-              scene.verdictState
-                ? t("web.tasks.taskReview.nothingRecorded")
-                : view.verdictConflict.message,
-          }}
-        />
-      )}
+      {!wordsReview &&
+        (view.verdictConflict?.kind === "already_decided" ||
+          (view.verdictConflict?.kind === "version_changed" &&
+            !view.verdictDialog &&
+            !view.reviewOpen &&
+            !(
+              view.decisionAsk?.kind === "verdict" &&
+              (!phone || view.showDecision)
+            ))) && (
+          <OutcomeLine
+            outcome={{
+              kind: "refused",
+              // The standing verdict line above already names the reviewer and the verdict.
+              message:
+                view.verdictConflict.kind === "already_decided" &&
+                scene.statusBy &&
+                scene.verdictChannel !== undefined &&
+                scene.verdictState
+                  ? t("web.tasks.taskReview.nothingRecorded")
+                  : view.verdictConflict.message,
+            }}
+          />
+        )}
     </>
   );
 }

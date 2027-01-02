@@ -34,22 +34,28 @@ export function AskForReview({
   reviewers,
   onSelect,
   initialOpen = false,
+  variant = "button",
 }: {
   phone: boolean;
   reviewers: readonly string[];
   onSelect: (name: string) => void;
   initialOpen?: boolean;
+  variant?: "button" | "link";
 }) {
   const t = useTranslations();
   return (
     <Menu presentation={phone ? "sheet" : "popover"} defaultOpen={initialOpen}>
       <MenuTrigger
         render={
-          <Button
-            className={phone ? css.phoneReviewTrigger : undefined}
-            size={phone ? "touch" : "lg"}
-            trailingIcon={ChevronDown}
-          />
+          variant === "link" ? (
+            <button type="button" className={css.reviewLinkTrigger} />
+          ) : (
+            <Button
+              className={phone ? css.phoneReviewTrigger : undefined}
+              size={phone ? "touch" : "lg"}
+              trailingIcon={ChevronDown}
+            />
+          )
         }
       >
         {t("web.tasks.taskReview.askForReview")}
