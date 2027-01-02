@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import platform
 import sys
 from pathlib import Path
 
@@ -48,6 +49,8 @@ def _build_parser():
 
 
 def main():
+    if sys.version_info < (3, 11):
+        fail(f"Python 3.11 or later is required (found {platform.python_version()})")
     if sys.argv[1:2] == ["lorebayd"]:
         if os.geteuid() != 0:
             fail("Run it with sudo")
