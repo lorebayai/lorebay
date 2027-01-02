@@ -37,6 +37,7 @@ export const ChangeEditPhone: Story = {
     await expect(
       await page.findByRole("textbox", { name: "New wording" }),
     ).toBeInTheDocument();
+    await expect(await page.findByLabelText("New deadline")).toHaveFocus();
   },
 };
 

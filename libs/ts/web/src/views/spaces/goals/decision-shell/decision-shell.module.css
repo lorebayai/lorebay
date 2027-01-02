@@ -31,9 +31,6 @@
   align-items: center;
   gap: var(--space-2xs);
 }
-.headerTools:empty {
-  display: none;
-}
 .title.title {
   margin: 0;
   padding: 0;

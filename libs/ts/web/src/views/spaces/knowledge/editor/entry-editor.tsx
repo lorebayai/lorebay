@@ -543,7 +543,10 @@ export function EntryEditor({
     (option) => option.key === selectedFolderKey,
   );
   const selectedFolderName =
-    selectedOption?.name ?? draft.folder.split(" / ").at(-1) ?? draft.folder;
+    selectedOption?.name ??
+    draft.folderPath?.at(-1) ??
+    draft.folder.split(/\s*\/\s*/).at(-1) ??
+    draft.folder;
   const fullFolderLabel = selectedOption?.label ?? draft.folder;
   const attachmentInput = useRef<HTMLInputElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);

@@ -109,15 +109,19 @@ export function DecisionShell({
             <DialogTitle className={css.title}>{title}</DialogTitle>
             {byline}
           </div>
-          <div className={css.headerTools}>
-            {headerActions}
-            <IconButton
-              className={css.close}
-              icon={X}
-              label={t("web.goals.decisionShell.close")}
-              onClick={onClose}
-            />
-          </div>
+          {(headerActions || !(answer && phone)) && (
+            <div className={css.headerTools}>
+              {headerActions}
+              {!(answer && phone) && (
+                <IconButton
+                  className={css.close}
+                  icon={X}
+                  label={t("web.goals.decisionShell.close")}
+                  onClick={onClose}
+                />
+              )}
+            </div>
+          )}
         </header>
         <ScrollBody className={css.body}>{children}</ScrollBody>
         <footer className={css.footer}>

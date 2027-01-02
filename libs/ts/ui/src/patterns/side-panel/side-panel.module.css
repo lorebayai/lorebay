@@ -214,6 +214,10 @@
   background: var(--color-surface-raised);
 }
 
+.overlay[data-record]:not([data-phone]) .toolbar {
+  padding-inline-start: 20px;
+}
+
 .backdrop[data-ending-style] {
   pointer-events: none;
 }

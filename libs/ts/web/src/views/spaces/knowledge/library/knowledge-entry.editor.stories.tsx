@@ -628,43 +628,94 @@ function NestedFolderEditorStory({ phone }: { phone: boolean }) {
   };
   const [draft, setDraft] = useState<Draft>(base);
   const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const spaceHref = routePath("space", {
+    namespace: world.org.slug,
+    space: keptSpace.id,
+  });
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="nested-folder-editor"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst]}
+      folders={nestedFolders}
+      creating
+      canSetReviewDate={false}
+      canMarkRule={false}
+      hue="sales"
+      impact={ruleImpact(t, format, 0, 0, "", "")}
+      today={knowledgeDate}
+      onUpdate={setDraft}
+      folderOf={() => "Sales / Partners / Europe"}
+      entryHref={() => undefined}
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="nested-folder-editor"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
   return (
     <FrameWebBase.Provider value={mount}>
-      <EntryEditorPage
-        namespace={world.org.slug}
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
         spaceId={keptSpace.id}
-        spaceSlug={keptSpace.id}
-        webBase={mount}
-        navigation={navigation}
-        phone={phone}
-        formId="nested-folder-editor"
-        spaceName={keptSpace.name}
-        base={base}
-        draft={draft}
-        entries={[keptFirst]}
-        folders={nestedFolders}
-        creating
-        canSetReviewDate={false}
-        canMarkRule={false}
-        impact={ruleImpact(t, format, 0, 0, "", "")}
-        today={knowledgeDate}
-        onUpdate={setDraft}
-        folderOf={() => "Sales / Partners / Europe"}
-        entryHref={() => undefined}
-        actions={
-          <EntryEditorActions
-            phone={phone}
-            formId="nested-folder-editor"
-            spaceName={keptSpace.name}
-            base={base}
-            draft={draft}
-            contributor={false}
-            onClose={() => {}}
-          />
-        }
-        onBack={() => {}}
-        onDialog={() => {}}
-      />
+        breadcrumb={{
+          ancestors: [{ label: keptSpace.name, href: spaceHref }],
+          current: "Knowledge",
+        }}
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={phone}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
     </FrameWebBase.Provider>
   );
 }

@@ -12,7 +12,7 @@ import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useFormats } from "@lorebay/ui/format";
 import { Ellipsis } from "lucide-react";
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
@@ -238,6 +238,21 @@ function ScopedChangeCard({
       : null,
   );
   const decline = useRef<HTMLButtonElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const deadlineRef = useRef<HTMLInputElement>(null);
+  const focusOnModeChange = useRef<"deadline" | "more" | null>(null);
+  useEffect(() => {
+    if (mode === "edit" && focusOnModeChange.current === "deadline") {
+      focusOnModeChange.current = null;
+      deadlineRef.current?.focus({ preventScroll: true });
+    } else if (mode === "read" && focusOnModeChange.current === "more") {
+      focusOnModeChange.current = null;
+      (moreTriggerRef.current?.isConnected
+        ? moreTriggerRef.current
+        : decline.current
+      )?.focus({ preventScroll: true });
+    }
+  }, [mode]);
   const editing = mode === "edit";
   const draft = { due, wording: wording.trim() };
   const altered =
@@ -398,6 +413,7 @@ function ScopedChangeCard({
         <MenuTrigger
           render={
             <IconButton
+              ref={moreTriggerRef}
               icon={Ellipsis}
               size={phone ? "touch" : "md"}
               label={t("web.goals.changeCard.moreActions")}
@@ -409,6 +425,7 @@ function ScopedChangeCard({
             value="edit"
             onSelect={() => {
               resetPreview();
+              focusOnModeChange.current = "deadline";
               setMode("edit");
             }}
           >
@@ -439,6 +456,7 @@ function ScopedChangeCard({
               phone={phone}
               onClick={() => {
                 resetPreview();
+                focusOnModeChange.current = "more";
                 setMode("read");
                 setDue(change.due);
                 setWording(change.wording);
@@ -488,6 +506,7 @@ function ScopedChangeCard({
                 <dt>{t("web.goals.changeCard.deadline")}</dt>
                 <dd>
                   <Input
+                    ref={deadlineRef}
                     type="date"
                     aria-label={t("web.goals.changeCard.newDeadline")}
                     value={due}
