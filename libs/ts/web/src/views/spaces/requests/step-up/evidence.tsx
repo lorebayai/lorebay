@@ -289,6 +289,8 @@ export function SheetDetails({
   phoneLabel,
   backLabel,
   defaultOpen,
+  open,
+  onOpenChange,
   children,
 }: {
   label?: string;
@@ -298,6 +300,8 @@ export function SheetDetails({
   phoneLabel?: string;
   backLabel?: string;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -310,6 +314,8 @@ export function SheetDetails({
       phoneLabel={phoneLabel ?? fallback}
       backLabel={backLabel ?? t("web.requestReview.shared.backToInbox")}
       defaultOpen={defaultOpen}
+      open={open}
+      onOpenChange={onOpenChange}
     >
       {children}
     </SharedSheetDetails>

@@ -28,6 +28,8 @@ export function SheetDetails({
   phoneLabel,
   backLabel,
   defaultOpen,
+  open,
+  onOpenChange,
   children,
 }: {
   label: ReactNode;
@@ -35,13 +37,15 @@ export function SheetDetails({
   phoneLabel?: ReactNode;
   backLabel: string;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
   if (!children) return null;
   if (phone) {
     const sheetTitle = phoneLabel ?? label;
     return (
-      <Dialog presentation="sheet">
+      <Dialog presentation="sheet" open={open} onOpenChange={onOpenChange}>
         <DialogTrigger
           render={
             <Button
@@ -72,7 +76,11 @@ export function SheetDetails({
     );
   }
   return (
-    <Disclosure defaultOpen={defaultOpen}>
+    <Disclosure
+      defaultOpen={open === undefined ? defaultOpen : undefined}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <DisclosureTrigger variant="detail">{label}</DisclosureTrigger>
       <DisclosurePanel>
         <div className={css.details}>{children}</div>

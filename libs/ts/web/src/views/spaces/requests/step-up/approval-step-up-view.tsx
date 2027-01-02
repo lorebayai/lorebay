@@ -11,17 +11,13 @@ import {
   ReadFirstButton,
   readFirstKey,
   TextEnd,
+  useTextRead,
 } from "@lorebay/ui/read-first";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -101,30 +97,10 @@ export function ApprovalStepUpView({
     pending && !model.readOnly && !refreshFailed && card.mode === "declining";
   const heading = useRef<HTMLHeadingElement | null>(null);
   const passwordField = useRef<HTMLDivElement | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const foldedDetailsRef = useRef<HTMLDivElement | null>(null);
   const previousPending = useRef(pending);
-  const [moreBelow, setMoreBelow] = useState(false);
-
-  const syncOverflow = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) {
-      setMoreBelow(false);
-      return;
-    }
-    setMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 2);
-  }, []);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    syncOverflow();
-    const observer = new ResizeObserver(syncOverflow);
-    observer.observe(el);
-    for (const child of el.children) observer.observe(child);
-    return () => {
-      observer.disconnect();
-    };
-  }, [syncOverflow, detailsOpen, isPasswordStep, isDeclining, pending]);
+  const [detailsExpanded, setDetailsExpanded] = useState(Boolean(detailsOpen));
+  const scrollFadeRef = useBlockScrollFade(true);
 
   const { bindCard, pendingFocusRef } = useStepUpCardFocus(
     [{ id: model.requestId, kind: pending ? "open" : "decided" }],
@@ -181,40 +157,52 @@ export function ApprovalStepUpView({
     JSON.stringify(model.values),
     JSON.stringify(model.preview ?? []),
   );
+  const foldedReadKey = readFirstKey(readKey, "folded");
+  const hasOverflow =
+    pending &&
+    !model.serverActed &&
+    !model.readOnly &&
+    !refreshFailed &&
+    overflowRows.length > 0;
+  const mainBodyRead = useTextRead(hasOverflow ? readKey : undefined) === true;
+  const foldedRead =
+    useTextRead(hasOverflow ? foldedReadKey : undefined) === true;
   const baseRows = useRequestFactRows(model.opener, model.hears);
-  const detailRows: { id: string; label: string; value: ReactNode }[] = [];
+  const overflowDetailRows: { id: string; label: string; value: ReactNode }[] =
+    [];
   if (pending && !model.serverActed && overflowRows.length > 0) {
     for (const [index, row] of overflowRows.entries()) {
-      detailRows.push({
+      overflowDetailRows.push({
         id: `fact-${String(index)}`,
         label: row.name,
         value: <bdi>{isolateValues(row.value, "", true)}</bdi>,
       });
     }
   }
+  const otherDetailRows: { id: string; label: string; value: ReactNode }[] = [];
   if (model.meanwhile) {
-    detailRows.push({
+    otherDetailRows.push({
       id: "meanwhile",
       label: t("web.stepUp.meanwhileLabel"),
       value: <bdi>{isolateValues(model.meanwhile)}</bdi>,
     });
   }
   if (model.requestKey) {
-    detailRows.push({
+    otherDetailRows.push({
       id: "request-key",
       label: t("web.stepUp.requestKeyLabel"),
       value: <LtrValue>{model.requestKey}</LtrValue>,
     });
   }
   if (model.age) {
-    detailRows.push({
+    otherDetailRows.push({
       id: "age",
       label: t("web.stepUp.asked"),
       value: <bdi>{model.age}</bdi>,
     });
   }
   if (model.target.title || model.target.objectKey) {
-    detailRows.push({
+    otherDetailRows.push({
       id: "target",
       label: t("web.stepUp.targetLabel"),
       value: (
@@ -226,7 +214,7 @@ export function ApprovalStepUpView({
       ),
     });
   }
-  detailRows.push(...baseRows);
+  otherDetailRows.push(...baseRows);
 
   const declineDetail =
     resolution &&
@@ -357,14 +345,10 @@ export function ApprovalStepUpView({
       }}
     >
       <div ref={bindCard(model.requestId)} className={cardCss.change}>
-        <div
-          className={cardCss.scrollWrap}
-          data-more-below={moreBelow || undefined}
-        >
+        <div className={cardCss.scrollWrap}>
           <div
-            ref={scrollRef}
-            className={cardCss.scrollBody}
-            onScroll={syncOverflow}
+            ref={scrollFadeRef}
+            className={[cardCss.scrollBody, scrollFadeClass].join(" ")}
           >
             {pending && model.readOnly && (
               <Notice tone="warning">
@@ -432,13 +416,22 @@ export function ApprovalStepUpView({
             {!isPasswordStep &&
               !isDeclining &&
               !isOtherOrGone &&
-              detailRows.length > 0 && (
+              (overflowDetailRows.length > 0 || otherDetailRows.length > 0) && (
                 <SheetDetails
                   inPlace
-                  defaultOpen={detailsOpen}
+                  open={detailsExpanded}
+                  onOpenChange={setDetailsExpanded}
                   label={t("web.requests.requestDetail.seeDetails")}
                 >
-                  <FactList variant="sheet" facts={detailRows} />
+                  {overflowDetailRows.length > 0 && (
+                    <div ref={foldedDetailsRef}>
+                      <FactList variant="sheet" facts={overflowDetailRows} />
+                      {hasOverflow && <TextEnd textKey={foldedReadKey} />}
+                    </div>
+                  )}
+                  {otherDetailRows.length > 0 && (
+                    <FactList variant="sheet" facts={otherDetailRows} />
+                  )}
                 </SheetDetails>
               )}
             {!passwordRefusal && (
@@ -466,34 +459,39 @@ export function ApprovalStepUpView({
             )
           )
         ) : model.readOnly || refreshFailed ? null : isDeclining ? (
-          <div className={cardCss.cardFooter}>
-            <ReasonForm
-              form={{
-                label: t("web.goalStepUp.whyDecline"),
-                variant: "optional",
-                options: [],
-                submit: t("web.requestStepUp.dialog.declineSubmit"),
-                cancelLabel: t("web.stepUp.back"),
-              }}
-              phone={phone}
-              actionSize="answer"
-              footer={SheetActions}
-              focused={{ disabled, focusOnOpen: true }}
-              disabled={disabled}
-              error={resolveDeclineError(t, card.declineError)}
-              onClearError={onClearError}
-              send={(reason) => {
-                move("settled");
-                onDecline(reason || undefined);
-              }}
-              cancel={() => {
-                move("decline");
-                onMode("idle");
-              }}
-            />
-          </div>
+          <ReasonForm
+            form={{
+              label: t("web.goalStepUp.whyDecline"),
+              variant: "optional",
+              options: [],
+              submit: t("web.requestStepUp.dialog.declineSubmit"),
+              cancelLabel: t("web.stepUp.back"),
+            }}
+            phone={phone}
+            actionSize="answer"
+            footer={SheetActions}
+            focused={{ disabled, focusOnOpen: true }}
+            disabled={disabled}
+            error={resolveDeclineError(t, card.declineError)}
+            onClearError={onClearError}
+            send={(reason) => {
+              move("settled");
+              onDecline(reason || undefined);
+            }}
+            cancel={() => {
+              move("decline");
+              onMode("idle");
+            }}
+          >
+            {({ fields, actions }) => (
+              <>
+                <div className={cardCss.stepFields}>{fields}</div>
+                <div className={cardCss.cardFooter}>{actions}</div>
+              </>
+            )}
+          </ReasonForm>
         ) : isPasswordStep ? (
-          <div ref={passwordField} className={cardCss.cardFooter}>
+          <div ref={passwordField} className={cardCss.stepFooter}>
             <PasswordStep
               value={card.password}
               onValueChange={onPassword}
@@ -536,6 +534,20 @@ export function ApprovalStepUpView({
                 {model.canApprove && (
                   <ReadFirstButton
                     textKey={readKey}
+                    needsRest={hasOverflow && mainBodyRead && !foldedRead}
+                    onShowRest={
+                      hasOverflow && mainBodyRead && !foldedRead
+                        ? () => {
+                            setDetailsExpanded(true);
+                            requestAnimationFrame(() => {
+                              foldedDetailsRef.current?.scrollIntoView({
+                                block: "start",
+                                behavior: "auto",
+                              });
+                            });
+                          }
+                        : undefined
+                    }
                     type="button"
                     variant="primary"
                     size="answer"
@@ -544,7 +556,13 @@ export function ApprovalStepUpView({
                     focusableWhenDisabled
                     data-continue-action=""
                     onClick={() => {
-                      if (disabled || !isTextRead(readKey)) return;
+                      if (
+                        disabled ||
+                        !isTextRead(readKey) ||
+                        (hasOverflow && !isTextRead(foldedReadKey))
+                      ) {
+                        return;
+                      }
                       move("settled");
                       onApprove();
                     }}

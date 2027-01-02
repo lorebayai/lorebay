@@ -143,22 +143,15 @@
 .scrollWrap {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-inline-size: 0;
   min-block-size: 0;
 }
 
-.scrollWrap[data-more-below] > .scrollBody {
-  mask-image: linear-gradient(
-    var(--color-on-surface) calc(100% - 2.75rem),
-    transparent
-  );
-}
-
 .scrollBody {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--space-md);
   min-inline-size: 0;
@@ -166,6 +159,18 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-block-end: var(--space-xs);
+}
+
+.stepFields {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+}
+
+.stepFooter {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-inline-size: 0;
 }
 
 .cardFooter {
@@ -230,6 +235,12 @@
   }
 
   .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-layout"] {
+    gap: var(--space-sm);
+    padding-block: var(--space-xs) var(--space-2xs);
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
     [data-slot="focused-page-head"] {
     inline-size: 100%;
     padding-inline: var(--space-md);
@@ -240,7 +251,7 @@
     [data-slot="focused-page-card"] {
     display: flex;
     flex-direction: column;
-    max-block-size: calc(100dvh - 88px);
+    max-block-size: calc(100dvh - 120px);
     overflow: hidden;
   }
 
@@ -398,5 +409,18 @@
     flex-direction: column;
     min-block-size: 100%;
     background: var(--color-surface);
+  }
+}
+
+@media (height < 30rem) {
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-card"] {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .approvalPage.approvalPage .scrollBody {
+    overflow-y: visible;
+    mask-image: none;
   }
 }
