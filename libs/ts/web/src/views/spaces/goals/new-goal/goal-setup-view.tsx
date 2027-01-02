@@ -1274,7 +1274,7 @@ export function GoalSetupView({
             <DialogDescription>{context}</DialogDescription>
           )}
         </DialogHeader>
-        <DialogBody className={layout.goalForm}>
+        <DialogBody scrollFade className={layout.goalForm}>
           <form
             id={id}
             className={css.form}
@@ -1531,9 +1531,9 @@ export function GoalSetupView({
           </form>
         </DialogBody>
         {submitError && (
-          <p className={layout.submitError} role="alert">
+          <div className={layout.submitError} role="alert">
             {submitError}
-          </p>
+          </div>
         )}
         <DialogFooter className={layout.footer}>
           {!phone && (

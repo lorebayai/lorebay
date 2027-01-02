@@ -137,6 +137,8 @@
 }
 
 .submitError {
+  display: grid;
+  gap: var(--space-xs);
   flex-shrink: 0;
   margin: 0;
   border-block-start: var(--space-border) solid transparent;

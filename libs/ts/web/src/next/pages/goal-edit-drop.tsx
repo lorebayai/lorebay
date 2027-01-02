@@ -631,8 +631,13 @@ export function GoalEditDialog({
 
   const staleNotice = versionChanged ? (
     <>
-      {t("web.goalPages.page.versionChangedKeepTyped")}{" "}
-      <Button type="button" size="sm" disabled={pending} onClick={loadLatest}>
+      <span>{t("web.goalPages.page.versionChangedKeepTyped")}</span>
+      <Button
+        type="button"
+        size="touch"
+        disabled={pending}
+        onClick={loadLatest}
+      >
         {t("web.goalPages.page.loadLatest")}
       </Button>
     </>
@@ -708,11 +713,18 @@ export function GoalDropDialog({
   const effects = previewState.effects;
   const previewError = previewState.error;
 
-  if (waitingRefresh && goal.revision !== reviewedRevision) {
+  const currentRevisionRef = useRef(reviewedRevision);
+  if (goal.revision !== reviewedRevision) {
     setWaitingRefresh(false);
     setReviewedRevision(goal.revision);
+    if (previewState.key >= 0) {
+      setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
+    }
     setPreviewRequest((n) => n + 1);
   }
+  useEffect(() => {
+    currentRevisionRef.current = reviewedRevision;
+  }, [reviewedRevision]);
 
   useEffect(() => {
     if (waitingRefresh) return;
@@ -735,13 +747,8 @@ export function GoalDropDialog({
         }
         if (answer.code === "goal.version_changed") {
           setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
-          if (goal.revision !== reviewedRevision) {
-            setReviewedRevision(goal.revision);
-            setPreviewRequest((n) => n + 1);
-          } else {
-            setWaitingRefresh(true);
-            onRefresh();
-          }
+          setWaitingRefresh(true);
+          onRefresh();
           return;
         }
         setPreviewState({
@@ -764,7 +771,6 @@ export function GoalDropDialog({
     namespaceId,
     spaceId,
     goal.id,
-    goal.revision,
     reviewedRevision,
     previewRequest,
     waitingRefresh,
@@ -784,7 +790,8 @@ export function GoalDropDialog({
     ) {
       return;
     }
-    const fingerprint = `${String(reviewedRevision)}:${trimmed}`;
+    const submittedRevision = reviewedRevision;
+    const fingerprint = `${String(submittedRevision)}:${trimmed}`;
     const key =
       keyRef.current?.fingerprint === fingerprint
         ? keyRef.current.key
@@ -800,7 +807,7 @@ export function GoalDropDialog({
           space: spaceId,
           goal: goal.id,
           reason: trimmed,
-          revision: reviewedRevision,
+          revision: submittedRevision,
           idempotencyKey: key,
         }),
       );
@@ -813,8 +820,10 @@ export function GoalDropDialog({
       if (answer.code !== "unavailable") keyRef.current = undefined;
       if (answer.code === "goal.version_changed") {
         setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
-        setWaitingRefresh(true);
-        onRefresh();
+        if (currentRevisionRef.current === submittedRevision) {
+          setWaitingRefresh(true);
+          onRefresh();
+        }
         return;
       }
       setSubmitError(

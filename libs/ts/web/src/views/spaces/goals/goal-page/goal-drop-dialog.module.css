@@ -9,9 +9,3 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
 }
-
-.previewError {
-  display: grid;
-  gap: var(--space-xs);
-  justify-items: start;
-}

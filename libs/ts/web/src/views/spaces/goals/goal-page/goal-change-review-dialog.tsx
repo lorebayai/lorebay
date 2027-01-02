@@ -220,6 +220,7 @@ export function GoalChangeReviewDialog({
       open
       presentation={phone ? "sheet" : "dialog"}
       variant="with-consequences"
+      layout="impact"
       width="reading"
       title={t("web.goalPages.page.changeReviewTitle", {
         goal: `\u2068${goalTitle}\u2069`,

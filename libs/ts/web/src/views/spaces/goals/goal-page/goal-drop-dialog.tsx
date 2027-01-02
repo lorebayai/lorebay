@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Button } from "@lorebay/ui/button";
 import { ImpactSummary, type ImpactFigure } from "@lorebay/ui/change-summary";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
@@ -57,6 +56,43 @@ export function GoalDropDialogView({
       onReasonChange(oneLine(next));
     },
   );
+  const title = t("web.goalPages.page.dropTitle", {
+    goal: `\u2068${goalTitle}\u2069`,
+  });
+  if (previewError && !previewLoading) {
+    return (
+      <ConfirmDialog
+        open
+        presentation={phone ? "sheet" : "dialog"}
+        variant="with-consequences"
+        layout="impact"
+        width="reading"
+        title={title}
+        consequences={
+          <div
+            className={css.consequences}
+            aria-label={t("web.goalPages.page.dropPreviewHeading")}
+          >
+            {changedNotice && <Notice role="alert">{changedNotice}</Notice>}
+            <Notice role="alert">{previewError}</Notice>
+          </div>
+        }
+        cancelLabel={t("web.goalPages.page.dropCancel")}
+        confirmLabel={t("web.goalPages.page.dropRetry")}
+        confirmDisabled={!onRetryPreview}
+        keepOnOutsidePress={reason.length > 0}
+        onOpenChange={(open, details) => {
+          if (open) return;
+          if (details.returnValue !== "confirm") {
+            onClose();
+            return;
+          }
+          details.cancel();
+          onRetryPreview?.();
+        }}
+      />
+    );
+  }
   const trimmed = reason.trim();
   const figures: ImpactFigure[] = effects
     ? [
@@ -90,15 +126,6 @@ export function GoalDropDialogView({
         <p className={css.muted}>
           {t("web.goalPages.page.dropPreviewLoading")}
         </p>
-      ) : previewError ? (
-        <div className={css.previewError}>
-          <Notice role="alert">{previewError}</Notice>
-          {onRetryPreview && (
-            <Button type="button" size="sm" onClick={onRetryPreview}>
-              {t("web.goalPages.page.dropRetry")}
-            </Button>
-          )}
-        </div>
       ) : hasNumbers || releasedAgent ? (
         <>
           {hasNumbers && <ImpactSummary figures={figures} />}
@@ -116,11 +143,7 @@ export function GoalDropDialogView({
     </div>
   );
   const confirmUnavailable =
-    pending ||
-    previewLoading ||
-    previewBlocked ||
-    Boolean(previewError) ||
-    effects === undefined;
+    pending || previewLoading || previewBlocked || effects === undefined;
   return (
     <ConfirmDialog
       open
@@ -129,9 +152,7 @@ export function GoalDropDialogView({
       tone="danger"
       layout="impact"
       width="reading"
-      title={t("web.goalPages.page.dropTitle", {
-        goal: `\u2068${goalTitle}\u2069`,
-      })}
+      title={title}
       consequences={consequences}
       reason={
         <Field invalid={Boolean(submitError)}>

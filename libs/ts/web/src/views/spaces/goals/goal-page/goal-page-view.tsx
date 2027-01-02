@@ -36,7 +36,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Ellipsis,
   MessageSquare,
 } from "lucide-react";
@@ -504,7 +503,6 @@ function GoalPage(input: GoalPageViewProps) {
     Boolean(details.history?.length) &&
     !menu?.some(({ id }) => id === "history");
   const pin = props.pin;
-  const copyLink = menu?.find(({ id }) => id === "copy_link");
   const openHistory = () => {
     setOpenFolds((current) => ({ ...current, details: true }));
     onTab("details");
@@ -607,7 +605,6 @@ function GoalPage(input: GoalPageViewProps) {
                 .map((item) => (
                   <PhoneSheetAction
                     key={item.id ?? item.label}
-                    icon={item === copyLink ? Copy : undefined}
                     onClick={item.run}
                   >
                     {item.label}

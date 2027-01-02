@@ -9,6 +9,7 @@ import { everySurface } from "./frame";
 import { copyText } from "../shell/copy-text";
 
 import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Button } from "@lorebay/ui/button";
 import { agent, world } from "@lorebay/ui/story-data";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { ChangeCardView } from "../views/spaces/goals/change-card/change-card-view";
@@ -333,9 +334,17 @@ export function GoalDecisionStory({
           showSettings={state === "edit-settings"}
           context={sample.title}
           submitError={
-            state === "edit-stale"
-              ? "Someone changed this goal while you were editing. Your typed changes are still here."
-              : undefined
+            state === "edit-stale" ? (
+              <>
+                <span>
+                  Someone changed this goal while you were editing. Your typed
+                  changes are still here.
+                </span>
+                <Button type="button" size="touch" onClick={close}>
+                  Load latest
+                </Button>
+              </>
+            ) : undefined
           }
           serverErrors={
             state === "edit-settings"
