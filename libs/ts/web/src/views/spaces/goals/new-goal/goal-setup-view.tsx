@@ -589,6 +589,7 @@ export function GoalSetupView({
     onClearServerError?.("proofErrors");
     onClearServerError?.("deciderErrors");
     onClearServerError?.("checksGroup");
+    onClearServerError?.("targets");
   }
 
   function removeCheck(key: number) {
@@ -611,6 +612,7 @@ export function GoalSetupView({
     onClearServerError?.("proofErrors");
     onClearServerError?.("deciderErrors");
     onClearServerError?.("checksGroup");
+    onClearServerError?.("targets");
   }
 
   function save() {

@@ -308,6 +308,9 @@ export function GoalClient({
           t("web.goalPages.page.doneConditionManual"),
         );
       })
+      .catch(() => {
+        setNotice(t("web.goalPages.page.decisionUnavailable"));
+      })
       .finally(() => {
         copyingDone.current = false;
       });
@@ -337,6 +340,9 @@ export function GoalClient({
         setReopenAcceptedState(goal.state);
         reopenKeyRef.current = undefined;
         refresh();
+      })
+      .catch(() => {
+        setNotice(t("web.goalPages.page.reopenFailed"));
       })
       .finally(() => {
         reopening.current = false;

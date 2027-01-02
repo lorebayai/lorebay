@@ -85,10 +85,10 @@ function renderWordDiff(before: string, after: string): ReactNode {
   const oldParts: ReactNode[] = [];
   const newParts: ReactNode[] = [];
   lines.forEach((line, lineIndex) => {
-    if (lineIndex > 0) {
-      oldParts.push("\n");
-      newParts.push("\n");
-    }
+    const onOld = line.kind !== "added";
+    const onNew = line.kind !== "removed";
+    if (onOld && oldParts.length > 0) oldParts.push("\n");
+    if (onNew && newParts.length > 0) newParts.push("\n");
     if (line.kind === "changed") {
       line.spans.forEach((span, spanIndex) => {
         const key = `${String(lineIndex)}-${String(spanIndex)}`;

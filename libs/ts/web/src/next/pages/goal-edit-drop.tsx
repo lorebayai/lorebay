@@ -70,13 +70,21 @@ function goalToInitialTerms(goal: GoalRead, today: string): InitialGoalTerms {
     wording: plain(check.wording),
     proof: check.evidence_needed ? plain(check.evidence_needed) : "",
     kind: apiKindToForm(check),
-    targetName: check.target?.name,
-    unit: check.target?.unit,
-    direction: check.target?.direction,
-    baseline: check.target ? String(check.target.baseline) : undefined,
-    target: check.target ? String(check.target.target) : undefined,
-    decider: check.decider?.id,
-    deciderLabel: check.decider?.name,
+    ...(check.target
+      ? {
+          targetName: check.target.name,
+          unit: check.target.unit,
+          direction: check.target.direction,
+          baseline: String(check.target.baseline),
+          target: String(check.target.target),
+        }
+      : {}),
+    ...(check.decider
+      ? {
+          decider: check.decider.id,
+          deciderLabel: check.decider.name,
+        }
+      : {}),
   }));
   return {
     title: goal.title,
@@ -200,11 +208,20 @@ function buildGoalDiff(
   if (goal.kind === "finite") {
     if (next.due !== base.due) {
       patch.due = next.due;
+      const sameYear = base.due.slice(0, 4) === next.due.slice(0, 4);
+      const formatDue = (value: string) =>
+        sameYear
+          ? dateFmt.monthDay(value)
+          : dateFmt.dateTime(value, {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            });
       push(
         "due",
         t("web.goalPages.page.fieldDue"),
-        dateFmt.monthDay(base.due),
-        dateFmt.monthDay(next.due),
+        formatDue(base.due),
+        formatDue(next.due),
         "large",
       );
     }
@@ -265,8 +282,8 @@ function buildGoalDiff(
   const submittedFormKeys: number[] = [];
   next.checks.forEach((check, formIndex) => {
     const kind = check.kind ?? "pass-fail";
-    const draftIndex = check.draftIndex ?? formIndex;
-    const formKey = check.formKey ?? formIndex + 1;
+    const draftIndex = formIndex;
+    const formKey = formIndex + 1;
     if (!check.id) {
       checks.push({
         wording: check.wording.trim(),
@@ -472,6 +489,8 @@ export function GoalEditDialog({
     setWaitingLatest(false);
     setSubmitError(undefined);
     setServerErrors({});
+    setDiff(undefined);
+    setStep("edit");
     setFormKey((k) => k + 1);
   }
 
@@ -482,6 +501,7 @@ export function GoalEditDialog({
       checks: readonly SubmittedCheck[];
     },
   ) {
+    setWaitingLatest(false);
     const next = {
       title: action.name,
       outcome: action.outcome,
@@ -551,20 +571,22 @@ export function GoalEditDialog({
         detail: refusalText(t, answer) ?? answer.detail,
         fieldErrors: "fieldErrors" in answer ? answer.fieldErrors : undefined,
       });
-      setServerErrors(
-        remapCheckServerErrors(
-          mapped.serverErrors,
-          diff.submittedDraftIndices,
-          diff.submittedFormKeys,
-        ),
+      const remapped = remapCheckServerErrors(
+        mapped.serverErrors,
+        diff.submittedDraftIndices,
+        diff.submittedFormKeys,
       );
+      setServerErrors(remapped);
       setServerErrorsVersion((v) => v + 1);
       setSubmitError(
         mapped.submitError ??
-          (!Object.values(mapped.serverErrors).some(Boolean)
+          (!Object.values(remapped).some(Boolean)
             ? t("web.goalPages.page.decisionUnavailable")
             : undefined),
       );
+      setStep("edit");
+    } catch {
+      setSubmitError(t("web.goalPages.page.decisionUnavailable"));
       setStep("edit");
     } finally {
       inFlight.current = false;
@@ -637,6 +659,7 @@ export function GoalEditDialog({
       submitError={staleNotice ?? submitError}
       pending={pending}
       onClearServerError={(field) => {
+        setWaitingLatest(false);
         setServerErrors((prev) => ({ ...prev, [field]: undefined }));
       }}
       context={goal.title}
@@ -703,18 +726,37 @@ export function GoalDropDialog({
         goal: goal.id,
         revision,
       }),
-    ).then((answer) => {
-      if (!active) return;
-      if (answer.ok) {
-        setPreviewState({ key: requestKey, effects: answer.value.effects });
-      } else {
+    )
+      .then((answer) => {
+        if (!active) return;
+        if (answer.ok) {
+          setPreviewState({ key: requestKey, effects: answer.value.effects });
+          return;
+        }
+        if (answer.code === "goal.version_changed") {
+          setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
+          if (goal.revision !== reviewedRevision) {
+            setReviewedRevision(goal.revision);
+            setPreviewRequest((n) => n + 1);
+          } else {
+            setWaitingRefresh(true);
+            onRefresh();
+          }
+          return;
+        }
         setPreviewState({
           key: requestKey,
           error:
             refusalText(t, answer) ?? t("web.goalPages.page.dropPreviewFailed"),
         });
-      }
-    });
+      })
+      .catch(() => {
+        if (!active) return;
+        setPreviewState({
+          key: requestKey,
+          error: t("web.goalPages.page.dropPreviewFailed"),
+        });
+      });
     return () => {
       active = false;
     };
@@ -722,9 +764,11 @@ export function GoalDropDialog({
     namespaceId,
     spaceId,
     goal.id,
+    goal.revision,
     reviewedRevision,
     previewRequest,
     waitingRefresh,
+    onRefresh,
     t,
   ]);
 
@@ -776,6 +820,8 @@ export function GoalDropDialog({
       setSubmitError(
         refusalText(t, answer) ?? t("web.goalPages.page.decisionUnavailable"),
       );
+    } catch {
+      setSubmitError(t("web.goalPages.page.decisionUnavailable"));
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -795,10 +841,6 @@ export function GoalDropDialog({
       previewError={previewError}
       previewBlocked={waitingRefresh}
       onRetryPreview={() => {
-        if (waitingRefresh) {
-          onRefresh();
-          return;
-        }
         setPreviewRequest((n) => n + 1);
       }}
       submitError={submitError}
