@@ -222,7 +222,7 @@ jobs:
   build-rust:
     # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 60
     cache-mode: read
     steps:
       - name: Checkout Repo
