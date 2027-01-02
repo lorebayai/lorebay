@@ -171,8 +171,7 @@ async function completeNoJsSignUp(
   if (discovery.surfaces.includes("profile")) {
     const profile = new ProfileSettingsPage(originalPage, web);
     await profile.open();
-    expect(await profile.readEmail()).toBe(email);
-    await expect(originalPage.getByText(name, { exact: true })).toBeVisible();
+    await profile.expectDetails({ name, email });
   }
 
   const usedPage = await (await openContext()).newPage();

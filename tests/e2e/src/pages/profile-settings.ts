@@ -70,14 +70,26 @@ export class ProfileSettingsPage {
   }
 
   async expectDetails(details: {
-    readonly username: string;
+    readonly name?: string;
+    readonly username?: string;
     readonly email: string;
   }): Promise<void> {
+    const region = this.page.getByRole("region", {
+      name: "Profile details",
+      exact: true,
+    });
+    if (details.name !== undefined) {
+      await expect(
+        region.getByText(details.name, { exact: true }),
+      ).toBeVisible();
+    }
     await expect(
-      this.page.getByText(details.email, { exact: true }),
+      region.getByText(details.email, { exact: true }),
     ).toBeVisible();
-    await expect(
-      this.page.getByText(new RegExp(`/${details.username}$`, "u")),
-    ).toBeVisible();
+    if (details.username !== undefined) {
+      await expect(
+        region.getByText(new RegExp(`/${details.username}$`, "u")),
+      ).toBeVisible();
+    }
   }
 }
