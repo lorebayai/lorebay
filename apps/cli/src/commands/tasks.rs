@@ -163,7 +163,7 @@ async fn run_remove_blocker(
     blocker: String,
 ) -> Result<Outcome> {
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
-    let (_, blocker) = task_named(store, Some(&space.argument()), &blocker).await?;
+    let blocker = records::same_space_item(&space, &blocker, RecordKind::Task, "blocker").await?;
     remove_blocker(&space, &task, &blocker).await
 }
 
