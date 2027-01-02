@@ -1,5 +1,6 @@
 use rmcp::model::JsonObject;
 use std::borrow::Cow;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -31,7 +32,11 @@ use lorebay_core::{
     TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
     find_matching_repeat, resolve_agent_space,
 };
-use lorebay_http::{IdempotencyKey, ProblemResponse, RequestId, ResponseDeadline, malformed};
+use lorebay_http::{
+    AgentWriteOutcome, AgentWriteOutcomeKind, IdempotencyKey, ProblemResponse, RequestId,
+    ResponseDeadline, WriteOutcomeObserver, WriteOutcomeTrace, dispatch_write_outcome,
+    is_observed_refusal_code, malformed, record_write_agent, scope_write_outcome,
+};
 use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
 use tracing::{Instrument, field, info_span, warn};
@@ -73,14 +78,25 @@ const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2026_07_28,
 ];
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct McpServer {
     state: LibraryState,
     streams: FileStreams,
     request_card: Arc<str>,
     tools: Arc<ToolRegistry>,
     released: Released,
+    write_outcome_observer: Option<Arc<dyn WriteOutcomeObserver>>,
     metrics: McpMetrics,
+}
+
+impl fmt::Debug for McpServer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("McpServer")
+            .field("request_card", &self.request_card)
+            .field("released", &self.released)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServerHandler for McpServer {
@@ -221,6 +237,15 @@ impl ServerHandler for McpServer {
             }
             _ => ToolError::invalid_body().into_result(),
         };
+        if let Some(caller) = request_caller(&context).filter(|caller| caller.is_agent())
+            && let Some(operation) = catalog::write_operation(tool, None)
+            && self.write_outcome_observer.is_some()
+        {
+            let trace = initial_mcp_trace(caller, tool, &params, false);
+            let mut trace = trace;
+            trace.operation = Some(operation.as_str());
+            self.observe_mcp_result(&trace, &CallToolResponse::Complete(result.clone()));
+        }
         if context
             .protocol_version()
             .is_none_or(|version| version.as_str() < ProtocolVersion::V_2026_07_28.as_str())
@@ -271,7 +296,7 @@ impl McpServer {
             .map(str::to_owned);
         let call_context = (&context, &mut target, read_mode);
         let response = match self
-            .run_with_timeout(tool, &mut caller, request, call_context)
+            .run_observed_tool(&mut caller, tool, request, call_context)
             .await
         {
             Ok(result) => result,
@@ -576,6 +601,7 @@ impl McpServer {
             *caller = self
                 .selected_caller(caller, &request, (agent, session))
                 .await?;
+            record_write_agent(caller_agent_uuid(caller));
         }
         if request.request_state.is_some() || request.input_responses.is_some() {
             return self
@@ -1109,6 +1135,7 @@ fn transport(
     streams: FileStreams,
     tools: Arc<ToolRegistry>,
     released: Released,
+    write_outcome_observer: Option<Arc<dyn WriteOutcomeObserver>>,
     (display_name, body_limit): (&str, usize),
 ) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
     let url = Url::parse(&state.settings().public_url)?;
@@ -1139,6 +1166,7 @@ fn transport(
                 request_card: Arc::clone(&request_card),
                 tools: Arc::clone(&tools),
                 released: released.clone(),
+                write_outcome_observer: write_outcome_observer.clone(),
                 metrics: metrics.clone(),
             })
         },
@@ -1188,6 +1216,148 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
         }
         response
     }
+}
+
+impl McpServer {
+    async fn run_observed_tool(
+        &self,
+        caller: &mut Caller,
+        tool: &RegisteredTool,
+        request: CallToolRequestParams,
+        call_context: (
+            &RequestContext<RoleServer>,
+            &mut Option<catalog::OwnedCallTarget>,
+            ReadMode,
+        ),
+    ) -> Result<CallToolResponse, CallToolResult> {
+        if !(self.write_outcome_observer.is_some() && caller.is_agent()) {
+            return self
+                .run_with_timeout(tool, caller, request, call_context)
+                .await;
+        }
+        let is_retry = request.request_state.is_some() || request.input_responses.is_some();
+        let initial = initial_mcp_trace(caller, tool, &request, is_retry);
+        let (outcome, trace) = scope_write_outcome(
+            initial,
+            self.run_with_timeout(tool, caller, request, call_context),
+        )
+        .await;
+        match outcome {
+            Ok(response) => {
+                self.observe_mcp_result(&trace, &response);
+                Ok(response)
+            }
+            Err(result) => {
+                self.observe_mcp_result(&trace, &CallToolResponse::Complete(result.clone()));
+                Err(result)
+            }
+        }
+    }
+
+    fn observe_mcp_result(&self, trace: &WriteOutcomeTrace, response: &CallToolResponse) {
+        let (Some(observer), Some(tenant_id), Some(agent_sign_in_id), Some(operation)) = (
+            self.write_outcome_observer.as_ref(),
+            trace.tenant_id,
+            trace.agent_sign_in_id,
+            trace.operation,
+        ) else {
+            return;
+        };
+        if trace.bulk {
+            return;
+        }
+        let outcome = match response {
+            CallToolResponse::InputRequired(_) => AgentWriteOutcomeKind::Succeeded,
+            CallToolResponse::Complete(result) => {
+                let structured = result.structured_content.as_ref();
+                if result.is_error == Some(true) {
+                    let Some(code) = structured
+                        .and_then(|body| body.get("code"))
+                        .and_then(Value::as_str)
+                    else {
+                        return;
+                    };
+                    if !is_observed_refusal_code(code) {
+                        return;
+                    }
+                    AgentWriteOutcomeKind::Refused {
+                        code: code.to_owned(),
+                    }
+                } else if structured
+                    .and_then(|body| body.get("outcome"))
+                    .and_then(Value::as_str)
+                    == Some("partly_done")
+                {
+                    return;
+                } else {
+                    AgentWriteOutcomeKind::Succeeded
+                }
+            }
+            _ => return,
+        };
+        dispatch_write_outcome(
+            Some(observer),
+            AgentWriteOutcome::builder()
+                .tenant_id(tenant_id)
+                .agent_sign_in_id(agent_sign_in_id)
+                .agent_id(trace.agent_id)
+                .vendor_code(trace.vendor_code.clone())
+                .operation(operation)
+                .target_id(trace.target_id)
+                .outcome(outcome)
+                .occurred_at(self.state.clock_time())
+                .replayed(trace.replayed)
+                .build(),
+        );
+    }
+}
+
+fn caller_agent_uuid(caller: &Caller) -> Option<Uuid> {
+    caller
+        .agent
+        .as_ref()
+        .and_then(|agent| Uuid::parse_str(&agent.id).ok())
+}
+
+fn initial_mcp_trace(
+    caller: &Caller,
+    tool: &RegisteredTool,
+    request: &CallToolRequestParams,
+    is_retry: bool,
+) -> WriteOutcomeTrace {
+    let arguments = request.arguments.as_ref();
+    let bulk = request.name.as_ref() == "up_to_date_knowledge"
+        && matches!(
+            arguments.and_then(|args| args.get("entries")),
+            Some(Value::Array(entries)) if !entries.is_empty()
+        );
+    WriteOutcomeTrace::builder()
+        .tenant_id(Uuid::parse_str(&caller.tenant_id).ok())
+        .agent_sign_in_id(
+            caller
+                .agent_sign_in_id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok()),
+        )
+        .agent_id(
+            caller
+                .agent
+                .as_ref()
+                .and_then(|agent| Uuid::parse_str(&agent.id).ok()),
+        )
+        .vendor_code(caller.vendor_code.clone())
+        .operation(if is_retry {
+            None
+        } else {
+            catalog::write_operation(tool, arguments).map(|op| op.as_str())
+        })
+        .target_id(if is_retry {
+            None
+        } else {
+            catalog::seed_target_id(tool, arguments)
+        })
+        .bulk(bulk)
+        .build()
 }
 
 #[derive(Clone, Default)]

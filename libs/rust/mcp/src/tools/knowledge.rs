@@ -966,6 +966,9 @@ pub(super) async fn mark_up_to_date(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
+    if matches!(arguments.value("entries"), Some(Value::Array(extras)) if !extras.is_empty()) {
+        lorebay_http::mark_write_bulk();
+    }
     let space = arguments.space_id()?;
     let items = parse_mark_items(arguments)?;
     let quote = arguments.optional_string("quote");

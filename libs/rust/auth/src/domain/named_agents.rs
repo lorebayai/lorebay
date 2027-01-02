@@ -652,6 +652,9 @@ pub async fn join_org(
         .mode(JoinMode::Org)
         .build();
     let (mut answer, org_role, _) = join_with_code(state, caller, (input, inferred), keyed).await?;
+    if let Some(agent) = &answer.agent {
+        lorebay_http::record_write_agent(Uuid::parse_str(&agent.id).ok());
+    }
     if answer.join.as_deref() == Some("joined") {
         super::agent_session_start::attach_org_start(
             state,
@@ -700,6 +703,9 @@ pub(super) async fn join_and_start(
         join_with_code(state, &caller, (input, start.inferred), keyed)
             .await
             .map_err(|error| departure_error(error, start.notice.as_ref()))?;
+    if let Some(agent) = &answer.agent {
+        lorebay_http::record_write_agent(Uuid::parse_str(&agent.id).ok());
+    }
     if let Some(agent) = &answer.agent
         && (codeless || start.established.as_ref().map(|a| &a.id) != Some(&agent.id))
     {
@@ -1026,7 +1032,10 @@ async fn try_join_with_code(
     let space = if input.mode == JoinMode::Org {
         String::new()
     } else {
-        join_space_for_sponsor(state, &transaction, (caller, &space_caller), &input).await?
+        let resolved =
+            join_space_for_sponsor(state, &transaction, (caller, &space_caller), &input).await?;
+        lorebay_http::record_write_target(Uuid::parse_str(&resolved).ok());
+        resolved
     };
     if input
         .target_space
@@ -1621,6 +1630,7 @@ async fn run_create_space(
         (current_caller, agent_caller, agent_id),
     )
     .await?;
+    lorebay_http::record_write_agent(Uuid::parse_str(agent_id).ok());
     if let Some(outcome) = recorded {
         let space_id = outcome
             .result_ids
@@ -1628,6 +1638,7 @@ async fn run_create_space(
             .copied()
             .ok_or(NamedAgentError::NotFound)?;
         write.finish_without_record();
+        lorebay_http::mark_write_replayed();
         let answer = SpaceAnswer::of(&outcome);
         return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer));
     }
@@ -1698,6 +1709,7 @@ async fn run_named_create(
         _ => select_creator(&carried, name)?.cloned(),
     };
     if let Some(agent) = creator.as_ref() {
+        lorebay_http::record_write_agent(Some(agent.id));
         let acting = acting_as(current_caller, agent);
         let found = own_space_named(write.transaction(), &acting, input.name()).await?;
         if let Some(space_id) = found {
@@ -1721,6 +1733,7 @@ async fn run_named_create(
             return create_space_hand_off(write, connection, (&existing, now), state, run).await;
         }
     };
+    lorebay_http::record_write_agent(Some(agent.id));
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
     let mut space =
@@ -1772,7 +1785,9 @@ async fn replay_named_create(
     }
     let agent_id = agent_id.to_string();
     let agent = locked_live_agent(write.transaction(), connection, &agent_id).await?;
+    lorebay_http::record_write_agent(Some(agent.id));
     write.finish_without_record();
+    lorebay_http::mark_write_replayed();
     let fresh_caller = acting_as(current_caller, &agent);
     let answer = SpaceAnswer::of(outcome);
     Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer))
@@ -3180,8 +3195,10 @@ async fn finish_replayed_join(
         return Ok(JoinExecution::Completed(answer, caller.org_role, None));
     }
     if let Some((target, delivery)) = codeless {
-        return replay_codeless_join(&target, recorded)
-            .map(|answer| JoinExecution::Completed(answer, caller.org_role, Some(delivery)));
+        return replay_codeless_join(&target, recorded).map(|answer| {
+            lorebay_http::mark_write_replayed();
+            JoinExecution::Completed(answer, caller.org_role, Some(delivery))
+        });
     }
     let replayed = Box::pin(replay_join(
         write.transaction(),
@@ -3190,6 +3207,9 @@ async fn finish_replayed_join(
         recorded,
     ))
     .await?;
+    if !matches!(replayed, JoinAttempt::Refused(_)) {
+        lorebay_http::mark_write_replayed();
+    }
     Ok(JoinExecution::Completed(replayed, caller.org_role, None))
 }
 
@@ -3939,6 +3959,9 @@ async fn finish_join(
             &intent.input.name.to_lowercase(),
         )
         .await?;
+    if let Some(named) = named.as_ref() {
+        lorebay_http::record_write_agent(Some(named.id));
+    }
     let carried = carried_agents(write.transaction(), tenant, connection.id).await?;
     if intent.input.rename_of.is_some() {
         return Box::pin(rename_join(write, caller, (named, carried), intent)).await;

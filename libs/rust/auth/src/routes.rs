@@ -11,6 +11,7 @@ use crate::{AuthState, SecondStepRoute};
 
 pub use agents::{
     NamedStartResponse, SpaceContextResponse, session_start_response, space_context_response,
+    write_operation_for_route,
 };
 pub use openapi::openapi;
 

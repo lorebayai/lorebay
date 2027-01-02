@@ -7,6 +7,7 @@ use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::DbErr;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::access::{
     AccessError, AgentCaller, AgentVerifyContext, account_has_active_person, departed_sponsor,
@@ -171,18 +172,25 @@ pub(crate) async fn renew_claim_with_renewal_token(
         });
     }
     validate_agent_session_key(Some(session_id))?;
-    if decode_task_id(&input.task_id).is_none() {
+    let Some(task_uuid) = decode_task_id(&input.task_id) else {
         return Err(RenewalError::Validation {
             field: "task_id",
             code: "invalid",
             detail: agent_only("Send a task ID."),
         });
-    }
+    };
+    lorebay_http::record_write_target(Some(task_uuid));
     let selected = state
         .library
         .select_agent(library_caller, input.agent_id.as_deref(), Some(session_id))
         .await
         .map_err(map_library_error)?;
+    lorebay_http::record_write_agent(
+        selected
+            .agent
+            .as_ref()
+            .and_then(|agent| Uuid::parse_str(&agent.id).ok()),
+    );
     selected.agent()?;
     record_agent_call(&state.library, &selected)
         .await

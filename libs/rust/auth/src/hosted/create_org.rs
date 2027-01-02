@@ -142,6 +142,7 @@ pub async fn create_org_in_write(
         person_sign_in_id: None,
         agent: None,
         agent_sign_in_id: None,
+        vendor_code: None,
         agent_session_key: None,
         tenant_id: tenant_id.to_string(),
         tenant_kind: TenantKind::Org,

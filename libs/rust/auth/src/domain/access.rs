@@ -68,6 +68,8 @@ pub struct AgentCaller {
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
     pub agent_sign_in_id: String,
+    #[builder(default = None)]
+    pub vendor_code: Option<String>,
     pub agent: Option<AgentIdentity>,
     /// The Session the call names, when its transport takes one.
     #[builder(default = None)]
@@ -307,6 +309,7 @@ async fn accept_agent_sign_in(
         .tenant_kind(kind)
         .org_role(org_role)
         .agent_sign_in_id(sign_in.id.to_string())
+        .vendor_code(sign_in.vendor_code.clone())
         .agent(None)
         .build())
 }
@@ -580,6 +583,7 @@ pub(crate) async fn signed_in_agent(
         .tenant_kind(kind)
         .org_role(org_role)
         .agent_sign_in_id(sign_in.to_string())
+        .vendor_code(row.vendor_code.clone())
         .agent(Some(AgentIdentity {
             id: agent.to_string(),
             name: String::new(),

@@ -205,7 +205,10 @@ pub(crate) async fn review_date<S: WebApiState>(
     )
     .await?;
     let write_target = match resolved_entry {
-        Some(entry_id) => KnowledgeTarget::from_reference(entry_id.to_string())?,
+        Some(entry_id) => {
+            lorebay_http::record_write_target(Some(entry_id));
+            KnowledgeTarget::from_reference(entry_id.to_string())?
+        }
         None => original_target,
     };
     let ids = review_date_key_ids(key.is_some(), &space, resolved_entry)?;
@@ -314,10 +317,16 @@ pub(crate) async fn up_to_date<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<UpToDateRequest>,
 ) -> Result<Json<UpToDateResponse>, ApiProblem> {
+    if !body.entries.is_empty() {
+        lorebay_http::mark_write_bulk();
+    }
     let (raw_refs, mut items) = build_mark_targets(&path.entry, &body)?;
     let space = read_space(state.library(), &caller, &path.space).await?.id;
     let targets: Vec<KnowledgeTarget> = items.iter().map(|item| item.target.clone()).collect();
     let resolved_ids = resolve_mark_target_ids(state.library(), &caller, &space, &targets).await?;
+    if items.len() == 1 {
+        lorebay_http::record_write_target(resolved_ids.first().copied().flatten());
+    }
     for (item, resolved) in items.iter_mut().zip(resolved_ids.iter().copied()) {
         item.resolved_id = Some(resolved);
     }

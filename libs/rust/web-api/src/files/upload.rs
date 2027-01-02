@@ -313,6 +313,8 @@ async fn report<S: WebApiState>(
         store: &query.store,
         sent,
     };
+    lorebay_http::record_write_operation(WriteOperation::CompleteAgentFile.as_str());
+    lorebay_http::record_write_target(Uuid::parse_str(&file).ok());
     if key.is_some() {
         authorize_report_key(state, &call, &report).await?;
     }

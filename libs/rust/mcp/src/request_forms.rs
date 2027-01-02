@@ -170,6 +170,8 @@ pub(super) async fn retry(
         note: answer.note,
         version: None,
     };
+    lorebay_http::record_write_operation(lorebay_core::WriteOperation::AnswerRequest.as_str());
+    lorebay_http::record_write_target(Some(id));
     let outcome = state
         .run_write(async |write| answer_request_in_form(write, caller, tool, handle, input).await)
         .await?;

@@ -506,6 +506,17 @@ impl SignInResolver {
             return Ok(None);
         };
         if let VerifiedCaller::Agent(agent) = &caller {
+            if let (Ok(tenant_id), Ok(sign_in_id)) = (
+                Uuid::parse_str(&agent.tenant_id),
+                Uuid::parse_str(&agent.agent_sign_in_id),
+            ) {
+                lorebay_http::record_write_actor(
+                    tenant_id,
+                    sign_in_id,
+                    None,
+                    agent.vendor_code.clone(),
+                );
+            }
             tracing::debug!(
                 account_id = %agent.account_id,
                 agent_sign_in_id = %agent.agent_sign_in_id,
@@ -516,6 +527,12 @@ impl SignInResolver {
         if self.surface == WEB_API_SURFACE && library_caller.is_agent() {
             let (agent, session) = agent_headers(headers)?;
             library_caller = self.select_agent(&library_caller, agent, session).await?;
+            lorebay_http::record_write_agent(
+                library_caller
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| Uuid::parse_str(&agent.id).ok()),
+            );
             library_caller.agent()?;
         }
         Ok(Some(library_caller))
