@@ -853,12 +853,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-requests-waiting-on-people-inbox--waiting-on-people-phone",
-    "state": "open",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
     "id": "spaces-requests-waiting-on-you-full-review--confirm-many-checks",
     "state": "open",
     "check": "scroll-slice"
