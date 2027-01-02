@@ -655,7 +655,7 @@ async fn goal_and_request_not_yet_send_check_flag() {
     );
 }
 
-async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
+async fn mount_not_yet_reads(fake: &FakeServer) -> (String, String, String) {
     let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
     let space_id = Uuid::now_v7().to_string();
     let goal_id = Uuid::now_v7().to_string();
@@ -691,6 +691,11 @@ async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
         }),
     )
     .await;
+    (ns_path, space_id, goal_id)
+}
+
+async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
+    let (ns_path, space_id, goal_id) = mount_not_yet_reads(fake).await;
     Mock::given(method("POST"))
         .and(path(format!(
             "{ns_path}/spaces/{space_id}/goals/{goal_id}/not-yet"
@@ -721,38 +726,7 @@ async fn request_not_yet_retry_preserves_check_flag() {
         "not-yet-retry",
     )
     .await;
-    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
-    let space_id = Uuid::now_v7().to_string();
-    let goal_id = Uuid::now_v7().to_string();
-    let req_id = Uuid::now_v7().to_string();
-    fake.mount_json(
-        "GET",
-        &format!("{ns_path}/spaces/team/requests/R-1"),
-        200,
-        json!({
-            "id": req_id,
-            "key": "R-1",
-            "kind": "achievement",
-            "status": "pending",
-            "space": {"id": space_id, "slug": "team"},
-            "decisions": [{"operation": "confirm"}],
-            "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 2}
-        }),
-    )
-    .await;
-    fake.mount_json(
-        "GET",
-        &format!("{ns_path}/spaces/team/goals/{goal_id}"),
-        200,
-        json!({
-            "id": goal_id,
-            "key": "G-1",
-            "space": {"id": space_id, "slug": "team"},
-            "revision": 2,
-            "terms": {"version": 2}
-        }),
-    )
-    .await;
+    let (ns_path, space_id, goal_id) = mount_not_yet_reads(&fake).await;
     let not_yet_path = format!("{ns_path}/spaces/{space_id}/goals/{goal_id}/not-yet");
     Mock::given(method("POST"))
         .and(path(&not_yet_path))
