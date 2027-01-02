@@ -132,8 +132,11 @@
 }
 
 .setsFooter {
-  padding-inline: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.popover .setsFooter {
+  padding-inline: var(--space-sm);
 }
 
 .disclosure {
