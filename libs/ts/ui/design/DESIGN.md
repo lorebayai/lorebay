@@ -1517,8 +1517,11 @@ here.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
-  then names in order, each with its count, no bars. Wait counts over a day
-  follow in words.
+  then names in order, each a closed row with an avatar, the name, its count
+  ("3, 1 holds up work") and a chevron, no bars. A row opens its requests in
+  place on a sunken band; on a phone it opens them as their own step. Request
+  rows keep one line for the question, and the wait stands at the end once over
+  a day. Grouping, order, age and filters sit in Display.
 - **Feed.** One sheet in a centered 640px column, up to 860px from a 1600px
   viewport. Hairlines divide posts. Each post gives a whole sentence and one
   fact, with at most one picture in the sheet. Keep reading lines the same
@@ -1655,8 +1658,8 @@ here.
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
-  and older. Print the words as '`oldest <wait>`', then only the non-empty
-  buckets in that order, such as 'oldest 5 d · today 2 · 1–3 d 3 · 4–7 d 1'.
+  and older. Print the words as 'Oldest: `<wait>`', then only the non-empty
+  buckets in that order, such as 'Oldest: 5 d · today 2 · 1–3 d 3 · 4–7 d 1'.
   Bars draw only non-empty buckets, each with its count; an all-zero chart
   uses the bar series' draft treatment. Compact cards and phones use a thin split
   with label-first counts. The Figure table gives each bucket's full age
@@ -2389,6 +2392,7 @@ components:
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
   queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-single-line: {height: 62px}
   queue-row-featured: {height: 92px}
   queue-row-tile: {size: 32px}
   queue-row-badge: {size: 16px}

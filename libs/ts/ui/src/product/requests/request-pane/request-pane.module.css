@@ -282,9 +282,24 @@
 
 .phonePaneStart {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-2xs);
   min-inline-size: 0;
+}
+
+.phonePaneStart > button {
+  flex: none;
+}
+
+.phonePaneStart > .phonePaneTitle {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline-end: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  overflow-wrap: anywhere;
 }
 
 .phonePanePosition {

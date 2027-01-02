@@ -133,7 +133,9 @@
   --fade-after-edge: 0px;
 
   flex: 1;
-  padding: 14px 20px var(--space-lg);
+  --side-panel-scroll-padding-inline: 20px;
+
+  padding: 14px var(--side-panel-scroll-padding-inline) var(--space-lg);
   scroll-padding-block: var(--space-md) var(--space-lg);
 }
 
@@ -418,6 +420,8 @@
 }
 
 .overlay[data-record][data-phone] .scroll {
+  --side-panel-scroll-padding-inline: var(--space-md);
+
   padding-block: var(--space-sm) var(--space-lg);
 }
 

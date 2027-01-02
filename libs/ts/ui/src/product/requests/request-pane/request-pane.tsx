@@ -139,6 +139,8 @@ export type PhonePaneProps = {
   title: string;
   keyLabel?: string;
   positionLabel?: string;
+  /** Shows the title beside Back instead of naming the screen only. */
+  showTitle?: boolean;
   moreActions?: ReactNode;
   back?: string;
   close: () => void;
@@ -154,6 +156,7 @@ export function PhonePane({
   title,
   keyLabel,
   positionLabel,
+  showTitle = false,
   moreActions,
   back,
   close,
@@ -179,7 +182,9 @@ export function PhonePane({
         finalFocus={finalFocus}
         data-request-phone-pane=""
       >
-        <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
+        {!showTitle && (
+          <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
+        )}
         <div className={styles.phonePaneHead}>
           <div className={styles.phonePaneBar}>
             <div className={styles.phonePaneStart}>
@@ -189,6 +194,11 @@ export function PhonePane({
                 size="touch"
                 onClick={close}
               />
+              {showTitle && (
+                <DialogTitle className={styles.phonePaneTitle}>
+                  <bdi>{title}</bdi>
+                </DialogTitle>
+              )}
               {positionLabel && (
                 <span className={styles.phonePanePosition}>
                   {positionLabel}

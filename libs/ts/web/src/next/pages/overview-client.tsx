@@ -60,6 +60,7 @@ import {
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { overviewWidgetCode, type OverviewSource } from "../../widgets";
 import { addSpaceWidgetToHomeAction } from "../actions/home";
+import type { KindActor } from "@lorebay/ui/kind-mark";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, pageWidgets } from "./overview-layout";
@@ -894,9 +895,21 @@ export function OverviewClient(props: OverviewClientProps) {
               })),
               readerId: viewer.id,
               actors: Object.fromEntries(
-                waiting.map(({ request, waitsOnId }) => {
+                waiting.flatMap(({ request, waitsOnId }) => {
                   const name = request.assignedTo || nobody;
-                  return [waitsOnId ?? name, { name, type: "person" as const }];
+                  const entries: [string, KindActor][] = [
+                    [waitsOnId ?? name, { name, type: "person" }],
+                  ];
+                  if (request.askerId)
+                    entries.push([
+                      request.askerId,
+                      {
+                        name: request.askerLabel ?? request.asker,
+                        type: "agent",
+                        tint: spaceActor(request.asker).tint,
+                      },
+                    ]);
+                  return entries;
                 }),
               ),
               spaces: {

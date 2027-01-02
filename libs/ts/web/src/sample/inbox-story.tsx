@@ -171,6 +171,8 @@ export type Scenario = {
   onRoutedNavigate?: (href: string, returnToRequest?: string) => void;
   /** Withdraws the state's own request, as its asker would while the reader looks. */
   withdraw?: Ref<() => void>;
+  /** The section of Waiting on people that starts open. */
+  expandedPeople?: string;
   linkedFrame?: Pick<
     InboxFrameOptions,
     | "viewer"
@@ -414,6 +416,7 @@ export function InboxStory({
   onRoutedNavigate,
   proposalOutcome,
   withdraw,
+  expandedPeople,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
   const routeScope = intersectSampleRouteScope(
@@ -591,7 +594,7 @@ export function InboxStory({
   const [takenBack, setTakenBack] = useState(
     state === "taken-back" ? preset.receipt : undefined,
   );
-  const [peopleGroup, setPeopleGroup] = useState("Kind");
+  const [peopleGroup, setPeopleGroup] = useState("Person");
   const [peopleFilters, setPeopleFilters] = useState<FilterSelections>({});
   const [peopleMode, setPeopleMode] = useState<PeopleMode | undefined>(
     state === "asked-by-you" || state === "waiting-on-people"
@@ -1289,6 +1292,8 @@ export function InboxStory({
             }
             spaces={currentSpaces}
             actors={actors}
+            readerId={world.me.personal}
+            defaultExpandedGroup={expandedPeople}
             close={() => {
               setPeopleMode(undefined);
             }}
