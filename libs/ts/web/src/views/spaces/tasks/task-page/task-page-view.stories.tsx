@@ -4225,7 +4225,7 @@ function WordsResultStory({
   canRequestReview = false,
   reviewers = [],
   activityCount = 4,
-  commentScenario = "empty",
+  commentScenario = "populated",
   onRecord,
 }: {
   phone?: boolean;
@@ -4875,6 +4875,26 @@ export const ResultReviewWordsCommentsPhone: Story = {
     );
     await expect(
       await page.findByRole("heading", { name: "Comments" }),
+    ).toBeVisible();
+  },
+};
+
+export const ResultReviewWordsCommentsEmptyPhone: Story = {
+  name: "Phone · words result, comments empty",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <WordsResultStory phone commentScenario="empty" />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /^More for /u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: /^Comments/u }),
+    );
+    await expect(
+      await page.findByText(
+        "Space members can start a conversation about this result.",
+      ),
     ).toBeVisible();
   },
 };
