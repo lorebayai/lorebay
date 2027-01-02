@@ -118,7 +118,7 @@ function Example({ setting }: { setting: Setting }): ReactNode {
     );
   }
   if (setting.example === undefined) return null;
-  const amount = /^\d+(ms|s|m|h|d|[KMG]i?B|B)?$/.test(setting.example);
+  const amount = /^\d+(ms|s|m|h|d|[KMG]i?B|B)$/.test(setting.example);
   return (
     <>
       <p className={styles.muted}>
@@ -141,18 +141,12 @@ export default function SettingDetails({
   setting: Setting;
   terms: readonly string[];
 }): ReactNode {
-  const shown = `${setting.label}\n${setting.key}`.toLowerCase();
   const meaning = plainMeaning(setting);
-  const foundInMeaning = terms.some(
-    (term) => !shown.includes(term) && meaning.toLowerCase().includes(term),
-  );
   return (
     <div className={styles.details}>
-      {foundInMeaning && (
-        <p>
-          <Marked text={meaning} terms={terms} />
-        </p>
-      )}
+      <p>
+        <Marked text={meaning} terms={terms} />
+      </p>
       <Allowed range={setting.range} />
       <ProcessNote section={setting.section} />
       <Example setting={setting} />

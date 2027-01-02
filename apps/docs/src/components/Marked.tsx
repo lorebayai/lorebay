@@ -7,10 +7,10 @@ function nextMatch(text: string, terms: readonly string[], from: number) {
     .toSorted((a, b) => a.start - b.start || b.length - a.length)[0];
 }
 
-/** Lets a long key wrap after its dots and underscores. */
+/** Lets a long key, path or type name wrap at `.`, `_`, `/`, `:` and camel-case words. */
 export function breakable(text: string): ReactNode[] {
   return text
-    .split(/(?<=[._])/)
+    .split(/(?<=[._/]|:(?!:)|[a-z](?=[A-Z]))/)
     .flatMap((piece, i) => (i ? [<wbr key={i} />, piece] : [piece]));
 }
 

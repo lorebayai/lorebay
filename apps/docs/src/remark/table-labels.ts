@@ -11,9 +11,14 @@ const text = (node: Nodes): string => {
 };
 
 // Narrow screens stack table rows, so each cell carries its column's name.
+// A component cannot tell that its code sits in a table, so the code is marked.
 export default function tableLabelsPlugin() {
   return (tree: Root) => {
     visit(tree, "table", (table) => {
+      visit(table, "inlineCode", (code) => {
+        const data = (code.data ??= {}) as HastData;
+        data.hProperties = { ...data.hProperties, "data-breakable": true };
+      });
       const [head, ...rows] = table.children;
       const labels = head?.children.map(text) ?? [];
       for (const row of rows) {

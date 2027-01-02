@@ -33,7 +33,7 @@
   border: 0;
   padding: 0;
   background: none;
-  font: var(--type-mono-md);
+  font: var(--type-mono-lg);
   overflow-wrap: anywhere;
 }
 

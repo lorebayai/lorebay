@@ -6,6 +6,10 @@
   padding-inline: var(--space-gutter-phone);
 }
 
+.readingPage[data-table-page] {
+  max-width: calc(50rem + 2 * var(--space-xl));
+}
+
 .readingPage article > :first-child {
   margin-top: 0;
 }

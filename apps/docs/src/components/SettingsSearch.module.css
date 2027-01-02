@@ -9,9 +9,9 @@
 
 .title {
   margin: 0 0 var(--space-lg);
-  font: var(--type-display-lg);
-  letter-spacing: var(--type-display-lg-tracking);
-  font-variation-settings: var(--type-display-lg-variation);
+  font: var(--type-manual-page-title-phone);
+  letter-spacing: var(--type-manual-page-title-phone-tracking);
+  font-variation-settings: var(--type-manual-page-title-phone-variation);
   overflow-wrap: break-word;
 }
 
@@ -38,7 +38,7 @@
 .field .input {
   min-height: max(3.5rem, calc(1lh + var(--space-md)));
   padding-inline: var(--space-2xl) var(--space-3xl);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   font: var(--type-body-lg);
   text-overflow: ellipsis;
 }
@@ -92,6 +92,12 @@
   min-width: 0;
   font: var(--type-headline-sm);
   overflow-wrap: anywhere;
+}
+
+/* The drawing puts lines only between rows. */
+.page [data-slot="accordion-item"]:last-child,
+.groups li:last-child {
+  border-bottom: 0;
 }
 
 .found .label {
@@ -190,19 +196,16 @@
   color: var(--color-on-surface-muted);
 }
 
-.about {
-  margin-top: var(--space-2xl);
-  color: var(--color-on-surface-muted);
-}
-
-.about header {
-  display: none;
-}
-
 @media (min-width: 40rem) {
   .page {
     padding-block: var(--space-2xl) var(--space-3xl);
     padding-inline: var(--space-xl);
+  }
+
+  .title {
+    font: var(--type-manual-page-title);
+    letter-spacing: var(--type-manual-page-title-tracking);
+    font-variation-settings: var(--type-manual-page-title-variation);
   }
 
   .glyph {
@@ -234,5 +237,9 @@
 
   .groups {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .groups li:nth-last-child(-n + 3) {
+    border-bottom: 0;
   }
 }

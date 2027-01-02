@@ -223,13 +223,7 @@ function Results({
   );
 }
 
-export default function SettingsSearch({
-  children,
-  footer,
-}: {
-  children: ReactNode;
-  footer: ReactNode;
-}): ReactNode {
+export default function SettingsSearch(): ReactNode {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string[]>([]);
   const [showAll, setShowAll] = useState(false);
@@ -283,8 +277,6 @@ export default function SettingsSearch({
       ) : (
         <Overview />
       )}
-      <div className={styles.about}>{children}</div>
-      {footer}
     </div>
   );
 }

@@ -4,7 +4,7 @@
 
 Find the message or symptom your server shows, with its cause and its fix. To
 watch a server's health and logs, see
-[Monitoring and operations](health-and-errors.md).
+[Check health and fix errors](health-and-errors.md).
 
 ## Startup refusals
 

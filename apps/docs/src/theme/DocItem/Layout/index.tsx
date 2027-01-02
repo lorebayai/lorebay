@@ -15,7 +15,7 @@ import { PART_INDEX_DOC_IDS } from "../../../manual-data";
 import styles from "./styles.module.css";
 
 export default function DocItemLayout(props: Props): ReactNode {
-  const { metadata } = useDoc();
+  const { metadata, toc } = useDoc();
   const docId = metadata.id;
 
   if (docId === "index") {
@@ -42,26 +42,25 @@ export default function DocItemLayout(props: Props): ReactNode {
   if (docId === "server/set-up/settings") {
     return (
       <article>
-        <SettingsSearch
-          footer={
-            <>
-              <DocItemFooter />
-              <DocItemPaginator />
-            </>
-          }
-        >
-          <DocItemContent>{props.children}</DocItemContent>
-        </SettingsSearch>
+        <SettingsSearch />
       </article>
     );
   }
 
-  if (docId.startsWith("reference/")) {
+  // Without headings the table of contents column is empty and pushes the page aside.
+  const tablePage =
+    docId.startsWith("reference/server-owners/") && toc.length === 0;
+  if (docId.startsWith("reference/") && !tablePage) {
     return <OriginalDocItemLayout {...props} />;
   }
 
   return (
-    <div className={styles.readingPage} data-reading-page="" data-doc={docId}>
+    <div
+      className={styles.readingPage}
+      data-reading-page=""
+      data-table-page={tablePage ? "" : undefined}
+      data-doc={docId}
+    >
       <ContentVisibility metadata={metadata} />
       <DocVersionBanner />
       <article>

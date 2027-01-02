@@ -180,6 +180,8 @@ typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   manual-home-title: {fontFamily: Fraunces, fontSize: 54px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
   manual-home-title-phone: {fontFamily: Fraunces, fontSize: 44px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
+  manual-page-title: {fontFamily: Fraunces, fontSize: 48px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
+  manual-page-title-phone: {fontFamily: Fraunces, fontSize: 36px, fontWeight: 600, lineHeight: 1.08, letterSpacing: "-0.025em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
@@ -203,6 +205,7 @@ typography:
   label-button: {fontFamily: Instrument Sans, fontSize: 13px, fontWeight: 500, lineHeight: 1.3}
   label-button-touch: {fontFamily: Instrument Sans, fontSize: 15px, fontWeight: 500, lineHeight: 1.3}
   label-provider: {fontFamily: Google Sans, fontSize: 14px, fontWeight: 500, lineHeight: 1.4285714285714286}
+  mono-lg: {fontFamily: IBM Plex Mono, fontSize: 15px, fontWeight: 400, lineHeight: 1.5}
   mono-md: {fontFamily: IBM Plex Mono, fontSize: 13px, fontWeight: 400, lineHeight: 1.5}
   mono-sm: {fontFamily: IBM Plex Mono, fontSize: 12px, fontWeight: 500, lineHeight: 1.2}
   mono-xs: {fontFamily: IBM Plex Mono, fontSize: 11px, fontWeight: 500, lineHeight: 1.2}
@@ -559,6 +562,8 @@ button labels only.
 | Level | Use |
 | --- | --- |
 | `display-lg` | Welcome and empty-workspace screens. |
+| `manual-page-title`, `manual-page-title-phone` | The Change settings and Words we use titles in the user manual. |
+| `mono-lg` | A line to copy in the user manual’s settings search. |
 | `home-sentence` | Unused legacy token. |
 | `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |

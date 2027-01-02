@@ -376,6 +376,15 @@ body {
   }
 }
 
+/* Two columns only while each link can keep its words whole. */
+.pagination-nav {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+.pagination-nav__link--next {
+  grid-column: -2 / -1;
+}
+
 .pagination-nav__link {
   background: var(--color-surface-raised);
   border-color: var(--color-outline-subtle);
@@ -409,9 +418,17 @@ body {
 
 [data-doc="start/before-you-begin/words"] .markdown h1 {
   margin-bottom: var(--space-lg);
-  font: var(--type-display-lg);
-  font-variation-settings: var(--type-display-lg-variation);
-  letter-spacing: var(--type-display-lg-tracking);
+  font: var(--type-manual-page-title-phone);
+  font-variation-settings: var(--type-manual-page-title-phone-variation);
+  letter-spacing: var(--type-manual-page-title-phone-tracking);
+}
+
+@media (min-width: 40rem) {
+  [data-doc="start/before-you-begin/words"] .markdown h1 {
+    font: var(--type-manual-page-title);
+    font-variation-settings: var(--type-manual-page-title-variation);
+    letter-spacing: var(--type-manual-page-title-tracking);
+  }
 }
 
 [data-doc="start/before-you-begin/words"] .applies-to {
@@ -529,7 +546,7 @@ body {
     tr {
     padding-block: var(--space-sm);
     border: 0;
-    border-bottom: 1px solid var(--color-outline-subtle);
+    border-bottom: var(--space-border) solid var(--color-outline-subtle);
     background: none;
   }
 
@@ -567,45 +584,34 @@ body {
 }
 
 @media (min-width: 997px) {
+  /* Fixed columns: the Fix text would otherwise be squeezed into a narrow strip. */
   [data-doc="server/keep-running/server-errors"] .markdown table {
     display: table;
+    table-layout: fixed;
     width: 100%;
   }
 
-  [data-doc="server/keep-running/server-errors"] .markdown code {
-    overflow-wrap: anywhere;
+  [data-doc="server/keep-running/server-errors"]
+    .markdown
+    th:nth-child(-n + 2) {
+    width: 33%;
   }
 
-  /* People search for the exact message, so its column keeps words whole. */
-  [data-doc="server/keep-running/server-errors"] .markdown td:first-child code {
+  [data-doc="server/keep-running/server-errors"] .markdown code {
     overflow-wrap: break-word;
   }
 
-  /* Fixed columns: long keys would otherwise push Meaning off the page. */
   [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
     .markdown
     table {
     display: table;
-    table-layout: fixed;
     width: 100%;
   }
 
   [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
     .markdown
     code {
-    overflow-wrap: anywhere;
-  }
-
-  [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
-    .markdown
-    th:first-child {
-    width: 36%;
-  }
-
-  [class*="doc-id-reference/server-owners/"]:not([class*="/configuration"])
-    .markdown
-    th:last-child {
-    width: 34%;
+    overflow-wrap: break-word;
   }
 }
 

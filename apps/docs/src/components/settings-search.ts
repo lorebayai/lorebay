@@ -82,32 +82,33 @@ function containsAll(text: string, terms: readonly string[]): boolean {
   return terms.every((term) => text.includes(term));
 }
 
-function rank(setting: Setting, terms: readonly string[]): number {
-  const index = searchedTexts(setting).findIndex((text) =>
-    containsAll(text, terms),
-  );
-  return index === -1 ? 3 : index;
+// Whole-phrase matches come first, each ordered by label, then key, then meaning.
+function rank(
+  setting: Setting,
+  phrase: string,
+  words: readonly string[],
+): number {
+  const texts = searchedTexts(setting);
+  const whole = texts.findIndex((text) => text.includes(phrase));
+  if (whole !== -1) return whole;
+  const apart = texts.findIndex((text) => containsAll(text, words));
+  return texts.length + (apart === -1 ? texts.length : apart);
 }
 
-function matching(terms: readonly string[]): Setting[] {
-  return settings
-    .filter((setting) => containsAll(searchedTexts(setting).join("\n"), terms))
-    .toSorted(
-      (a, b) =>
-        rank(a, terms) - rank(b, terms) ||
-        (a.popular ?? Infinity) - (b.popular ?? Infinity),
-    );
-}
-
-/** Matches the whole phrase, and each word on its own only when no setting has the phrase. */
+/** Matches settings that have every word of the query. */
 export function searchSettings(query: string): {
   results: Setting[];
   terms: string[];
 } {
   const phrase = query.trim().toLowerCase();
   if (!phrase) return { results: [], terms: [] };
-  const results = matching([phrase]);
-  if (results.length) return { results, terms: [phrase] };
-  const terms = phrase.split(/\s+/);
-  return { results: matching(terms), terms };
+  const words = phrase.split(/\s+/);
+  const results = settings
+    .filter((setting) => containsAll(searchedTexts(setting).join("\n"), words))
+    .toSorted(
+      (a, b) =>
+        rank(a, phrase, words) - rank(b, phrase, words) ||
+        (a.popular ?? Infinity) - (b.popular ?? Infinity),
+    );
+  return { results, terms: [phrase, ...words] };
 }
