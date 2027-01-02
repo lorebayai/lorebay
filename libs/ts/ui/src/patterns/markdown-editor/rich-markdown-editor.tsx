@@ -99,6 +99,21 @@ function buildEntryLinkExtension(
   brokenLabelRef: RefObject<string>,
 ) {
   return Link.extend({
+    parseHTML() {
+      return [
+        {
+          tag: "a[data-entry-href]",
+          priority: 60,
+          getAttrs: (node) => {
+            if (!(node instanceof HTMLElement)) return false;
+            const entryHref = node.getAttribute("data-entry-href");
+            if (!entryHref?.startsWith("entry:")) return false;
+            return { href: entryHref };
+          },
+        },
+        ...(this.parent?.() ?? []),
+      ];
+    },
     renderHTML({ HTMLAttributes }) {
       const href = String(HTMLAttributes.href ?? "");
       const allowed = this.options.isAllowedUri(href, {
@@ -147,30 +162,65 @@ function buildEntryLinkExtension(
           props: {
             decorations: (state) => {
               const decorations: Decoration[] = [];
+              let runHref: string | null = null;
+              let runStart = 0;
+              let runEnd = 0;
+              const flush = () => {
+                if (!runHref) return;
+                const entry = resolveMarkdownEntryLink(
+                  entryLinksRef.current,
+                  runHref.slice("entry:".length),
+                );
+                if (entry) {
+                  decorations.push(
+                    Decoration.inline(runStart, runEnd, {
+                      "data-entry-link": "valid",
+                      title: entry.title,
+                    }),
+                  );
+                } else {
+                  decorations.push(
+                    Decoration.inline(runStart, runEnd, {
+                      "data-entry-link": "broken",
+                    }),
+                    Decoration.widget(
+                      runEnd,
+                      () => {
+                        const label = document.createElement("small");
+                        label.setAttribute("data-broken-label-text", "");
+                        label.textContent = brokenLabelRef.current;
+                        return label;
+                      },
+                      { side: 1 },
+                    ),
+                  );
+                }
+                runHref = null;
+              };
               state.doc.descendants((node, pos) => {
+                if (node.isBlock) {
+                  flush();
+                  return;
+                }
                 if (!node.isText) return;
                 const linkMark = node.marks.find(
                   (mark) => mark.type.name === "link",
                 );
                 const href = String(linkMark?.attrs.href ?? "");
-                if (!href.startsWith("entry:")) return;
-                const entry = resolveMarkdownEntryLink(
-                  entryLinksRef.current,
-                  href.slice("entry:".length),
-                );
-                decorations.push(
-                  Decoration.inline(
-                    pos,
-                    pos + node.nodeSize,
-                    entry
-                      ? { "data-entry-link": "valid", title: entry.title }
-                      : {
-                          "data-entry-link": "broken",
-                          "data-broken-label": brokenLabelRef.current,
-                        },
-                  ),
-                );
+                if (!href.startsWith("entry:")) {
+                  flush();
+                  return;
+                }
+                if (runHref === href && pos === runEnd) {
+                  runEnd = pos + node.nodeSize;
+                } else {
+                  flush();
+                  runHref = href;
+                  runStart = pos;
+                  runEnd = pos + node.nodeSize;
+                }
               });
+              flush();
               return DecorationSet.create(state.doc, decorations);
             },
           },
@@ -338,6 +388,32 @@ export const RichMarkdownEditor = forwardRef<
     [],
   );
 
+  const handleClick = useMemo(
+    () => (view: { editable: boolean }, _pos: number, event: MouseEvent) => {
+      if (view.editable) return false;
+      const target = event.target;
+      const anchor =
+        target instanceof Element ? target.closest("a[data-entry-href]") : null;
+      const raw = anchor?.getAttribute("data-entry-href");
+      if (!raw?.startsWith("entry:")) return false;
+      const entry = resolveMarkdownEntryLink(
+        entryLinksRef.current,
+        raw.slice("entry:".length),
+      );
+      if (!entry) {
+        event.preventDefault();
+        return true;
+      }
+      if (anchor?.getAttribute("href") !== entry.href) {
+        event.preventDefault();
+        window.location.assign(entry.href);
+        return true;
+      }
+      return false;
+    },
+    [],
+  );
+
   const editor = useEditor({
     extensions,
     content: value,
@@ -353,8 +429,10 @@ export const RichMarkdownEditor = forwardRef<
         ...(required ? { "aria-required": "true" } : {}),
         spellcheck: "true",
         "data-markdown-surface": "",
+        "data-prose": "",
       },
       handlePaste,
+      handleClick,
     },
     onUpdate: ({ editor: current, transaction }) => {
       if (!transaction.docChanged || suppressUpdateRef.current) {
@@ -399,11 +477,13 @@ export const RichMarkdownEditor = forwardRef<
           ...(required ? { "aria-required": "true" } : {}),
           spellcheck: "true",
           "data-markdown-surface": "",
+          "data-prose": "",
         },
         handlePaste,
+        handleClick,
       },
     });
-  }, [editor, labelId, describedBy, required, handlePaste]);
+  }, [editor, labelId, describedBy, required, handlePaste, handleClick]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;

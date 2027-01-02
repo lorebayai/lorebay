@@ -4958,6 +4958,7 @@ function KnowledgeWorkspace({
             entryEditor={
               editor ? (
                 <EntryEditorPage
+                  key={`${editor.creating ? "new" : editor.recordId}:${editor.proposal?.changeId ?? ""}`}
                   {...scene}
                   webBase={webBase}
                   phone={phone}

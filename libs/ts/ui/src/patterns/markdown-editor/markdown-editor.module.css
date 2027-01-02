@@ -202,6 +202,11 @@
   unicode-bidi: plaintext;
 }
 
+.rich [data-markdown-surface] li > p {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
+
 .rich [data-markdown-surface] :is(p, li) {
   text-wrap: pretty;
 }
@@ -340,14 +345,13 @@
   text-decoration-color: var(--color-on-surface-subtle);
 }
 
-.rich [data-markdown-surface] [data-entry-link="broken"]::after {
+.rich [data-markdown-surface] [data-broken-label-text] {
   display: inline-block;
   margin-inline-start: 6px;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
   text-decoration: none;
   white-space: nowrap;
-  content: attr(data-broken-label);
 }
 
 .rich [data-markdown-surface] p:global(.is-editor-empty):first-child::before {

@@ -631,65 +631,121 @@ function InlineEditorVariantStory({
       : keptFirst.body,
   };
   const [draft, setDraft] = useState<Draft>(base);
+  const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const spaceHref = routePath("space", {
+    namespace: world.org.slug,
+    space: keptSpace.id,
+  });
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="variant-editor"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst, keptSecond]}
+      folders={[keptRoot.name]}
+      creating={false}
+      canSetReviewDate={false}
+      canMarkRule={ruleUnchanged}
+      impact={ruleImpact(
+        t,
+        format,
+        ruleUnchanged ? 7200 : 0,
+        ruleUnchanged ? 10_000 : 0,
+        base.body,
+        draft.body,
+      )}
+      today={knowledgeDate}
+      onUpdate={setDraft}
+      folderOf={() => keptRoot.name}
+      entryHref={() => undefined}
+      waitingBand={
+        waiting && agent ? (
+          <EditorWaitingBand
+            hue="rules"
+            phone={phone}
+            actor={{
+              name: agent.name,
+              bareName: agent.name,
+              harness: agent.harness,
+            }}
+            label={t("web.library.client.review")}
+            onReview={() => {}}
+          />
+        ) : undefined
+      }
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="variant-editor"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
+  if (phone) {
+    return (
+      <FrameWebBase.Provider value={mount}>{entryEditor}</FrameWebBase.Provider>
+    );
+  }
   return (
     <FrameWebBase.Provider value={mount}>
-      <EntryEditorPage
-        namespace={world.org.slug}
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
         spaceId={keptSpace.id}
-        spaceSlug={keptSpace.id}
-        webBase={mount}
-        navigation={sampleNavigation(arrangeFrame, undefined, true)}
-        phone={phone}
-        formId="variant-editor"
-        spaceName={keptSpace.name}
-        base={base}
-        draft={draft}
-        entries={[keptFirst, keptSecond]}
-        folders={[keptRoot.name]}
-        creating={false}
-        canSetReviewDate={false}
-        canMarkRule={ruleUnchanged}
-        impact={ruleImpact(
-          t,
-          format,
-          ruleUnchanged ? 7200 : 0,
-          ruleUnchanged ? 10_000 : 0,
-          base.body,
-          draft.body,
-        )}
-        today={knowledgeDate}
-        onUpdate={setDraft}
-        folderOf={() => keptRoot.name}
-        entryHref={() => undefined}
-        waitingBand={
-          waiting && agent ? (
-            <EditorWaitingBand
-              hue="rules"
-              phone={phone}
-              actor={{
-                name: agent.name,
-                bareName: agent.name,
-                harness: agent.harness,
-              }}
-              label={t("web.library.client.review")}
-              onReview={() => {}}
-            />
-          ) : undefined
-        }
-        actions={
-          <EntryEditorActions
-            phone={phone}
-            formId="variant-editor"
-            spaceName={keptSpace.name}
-            base={base}
-            draft={draft}
-            contributor={false}
-            onClose={() => {}}
-          />
-        }
-        onBack={() => {}}
-        onDialog={() => {}}
-      />
+        breadcrumb={{
+          ancestors: [{ label: keptSpace.name, href: spaceHref }],
+          current: "Knowledge",
+        }}
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={false}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
     </FrameWebBase.Provider>
   );
 }

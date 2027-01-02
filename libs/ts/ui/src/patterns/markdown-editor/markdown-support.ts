@@ -3,7 +3,7 @@ import { sourceSyntax } from "../markdown-view/review-text";
 
 const tildeFence = /^\s*~~~/m;
 const indentedFence = /^[ \t]+```/m;
-const fenceWithInfo = /^```\s*\S/m;
+const fenceWithInfo = /^```[ \t]*\S/m;
 const fenceLine = /^```/gm;
 const fencedBlock = /^```[\s\S]*?^```[ \t]*$/gm;
 const inlineCode = /`[^`\n]*`/g;
