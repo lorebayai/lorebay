@@ -143,6 +143,7 @@ async fn waiting_line_says_who_decides_change_to_which_goal() {
             proposed.owner.name
         );
         assert!(waiting.text.contains(&line), "{}", waiting.text);
+        super::assert_list_waiting(&f.state, &f.person, "G-1").await;
     })
     .await;
 }

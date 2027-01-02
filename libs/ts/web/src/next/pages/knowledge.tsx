@@ -525,6 +525,7 @@ export default withAreas(
     "ui.markdownEditor",
     "requests",
     "spaces",
+    "web.spaceManage",
   ],
   KnowledgePage,
 );

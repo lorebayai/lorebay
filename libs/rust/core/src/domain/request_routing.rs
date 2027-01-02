@@ -722,7 +722,7 @@ async fn clear_lost_held_edits(
     Ok(())
 }
 
-async fn settle_passing_request(
+pub(super) async fn settle_passing_request(
     write: &mut Write<'_>,
     row: &mut space_person_request::Model,
     (hold, accounts): (Option<space_request_hold::Model>, &HashMap<Uuid, Uuid>),

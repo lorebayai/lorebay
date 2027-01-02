@@ -499,6 +499,19 @@ fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
     lines.extend(withdrawn.map(withdrawn_line));
     lines.extend(departure.passing_requests.into_iter().map(passing_line));
     lines.extend(departure.private_requests.map(private_requests_line));
+    if departure.outside_requests > 0 {
+        let text = message!(
+            messages,
+            "control-approval-outside-requests",
+            count = approval_count(departure.outside_requests)
+        );
+        let name = message!(messages, "control-approval-label-outside-requests").english();
+        lines.push(ReadingLine::counted(
+            name,
+            text.english(),
+            [("outside", departure.outside_requests)],
+        ));
+    }
     if cli_sign_ins > 0 {
         let ended = message!(
             messages,

@@ -943,8 +943,11 @@ function KnowledgeRecordStory({
   const [query, setQuery] = useState(
     state === "search" ? "billing" : state === "search-empty" ? "refund" : "",
   );
+  const [erasePreviewGeneration, setErasePreviewGeneration] = useState(0);
+  const erasePreviewStory = state.startsWith("erase-preview-");
   const [dialog, setDialog] = useState<EntryDialog | undefined>(() => {
-    if (state === "erase-held" || spaceArchived) return "erase";
+    if (state === "erase-held" || erasePreviewStory || spaceArchived)
+      return "erase";
     if (state === "proposal") return "publish";
     if (state === "contributor-restore" || state === "restore-taken")
       return "restore";
@@ -2475,6 +2478,36 @@ function KnowledgeRecordStory({
         recordId={active.id}
         revision={versions[0]?.n ?? 1}
         canErase={canErase}
+        erasePreview={
+          erasePreviewStory
+            ? {
+                scopeKey: active.id,
+                generation: erasePreviewGeneration,
+                loading: state === "erase-preview-loading",
+                changed: erasePreviewGeneration > 0,
+                items: [
+                  erasePreviewGeneration > 0 ? "Versions: 2" : "Versions: 1",
+                  "Proposals: 0",
+                  "Comments and replies: 0",
+                  "Pins: 0",
+                  "The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.",
+                ],
+              }
+            : state === "erase-version" && chosen
+              ? {
+                  scopeKey: active.id,
+                  generation: 0,
+                  loading: false,
+                  items: [
+                    `Version: v${String(chosen.n)}`,
+                    "Proposals: 0",
+                    "Comments and replies: 2",
+                    "Pins: 0",
+                    "This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.",
+                  ],
+                }
+              : undefined
+        }
         emailOffered
         key={dialog}
         dialog={dialog}
@@ -2524,6 +2557,13 @@ function KnowledgeRecordStory({
               message:
                 "This entry changed before the decision could be applied.",
             };
+          if (
+            state === "erase-preview-changed" &&
+            erasePreviewGeneration === 0
+          ) {
+            setErasePreviewGeneration(1);
+            return undefined;
+          }
           commit(path);
           return undefined;
         }}

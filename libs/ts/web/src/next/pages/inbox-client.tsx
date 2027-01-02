@@ -2047,7 +2047,13 @@ export function InboxClient({
       if (response) accepted.respond(receipt);
       if (!response || (decision && (!receipt || receipt.kind === "write"))) {
         const focused = selectedRef.current;
-        if (response && focused && itemId(focused) === row) rerunFocus();
+        if (response && focused && itemId(focused) === row) {
+          // An accepted Undo leaves the choices as they were; clearing the record loses a quick press.
+          if (intent.kind === "decision" && intent.undo) {
+            focusSequence.current++;
+            setFocusAttempt((before) => before + 1);
+          } else rerunFocus();
+        }
         void refresh(latest.current.filters);
       }
       return Boolean(response);

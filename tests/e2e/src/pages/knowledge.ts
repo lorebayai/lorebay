@@ -83,6 +83,21 @@ export class KnowledgePage {
       .click();
   }
 
+  async openErase(entryName: string) {
+    await this.openEntryAction(entryName, "Erase for good");
+    const sheet = this.page.getByRole("alertdialog", {
+      name: "Erase for good?",
+    });
+    return {
+      sheet,
+      typedName: sheet.getByRole("textbox"),
+      erase: sheet.getByRole("button", {
+        name: "Erase for good",
+        exact: true,
+      }),
+    };
+  }
+
   async editEntry(entryName: string): Promise<void> {
     const edit = this.page.getByRole("button", { name: "Edit", exact: true });
     await expect(

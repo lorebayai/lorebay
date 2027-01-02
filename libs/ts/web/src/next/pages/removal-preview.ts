@@ -1,4 +1,5 @@
 import type { PersonRemovalPreview } from "../../api/people";
+import type { RemovalPreviewEvidence } from "./removal-resume";
 import type {
   MemberRecord,
   RemovalImpact,
@@ -131,16 +132,36 @@ function projectedItem(item: RemovalItem) {
   }
 }
 
-/** Order-independent signature of the parsed removal effects. */
-export function removalPreviewSignature(preview: PersonRemovalPreview): string {
+export function removalPreviewEvidence(
+  preview: PersonRemovalPreview,
+): RemovalPreviewEvidence {
+  if (preview.confirmation !== undefined)
+    return { confirmation: preview.confirmation };
+  return { signature: removalPreviewSignature(preview) };
+}
+
+function removalPreviewSignature(preview: PersonRemovalPreview): string {
   const items = [...preview.items]
     .sort((a, b) => compareStrings(itemOrderKey(a), itemOrderKey(b)))
     .map(projectedItem);
-  return JSON.stringify({
-    access: preview.access,
-    items,
-    hostLines: preview.hostLines,
-  });
+  return JSON.stringify(items);
+}
+
+export function matchesRemovalPreview(
+  shown: RemovalPreviewEvidence,
+  fresh: PersonRemovalPreview,
+): boolean {
+  if (shown.confirmation !== undefined || fresh.confirmation !== undefined)
+    return false;
+  const current = removalPreviewSignature(fresh);
+  if (shown.signature === current) return true;
+  // Older tabs stored prose that can include a mutable username.
+  try {
+    const { items } = JSON.parse(shown.signature) as { items: unknown };
+    return JSON.stringify(items) === current;
+  } catch {
+    return false;
+  }
 }
 
 export function removalImpactFromPreview(

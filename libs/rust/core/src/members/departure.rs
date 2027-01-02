@@ -18,14 +18,14 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::open_spaces;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    DepartureRequestName, SponsoredDeparturePreview, departure_request_name, live_database_now,
-    load_findable_ids, preview_org_sponsored_agent_departures, readable_work_spaces,
-    request_access,
+    DepartureRequestName, SponsoredDeparturePreview, departure_request_name,
+    effectively_pending_ids, live_database_now, load_findable_ids, open_outside_waiters,
+    preview_org_sponsored_agent_departures, readable_work_spaces, request_access,
 };
 use crate::entity::{member, space, space_goal, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
+    DepartureSpaces, GoalRepository, MemberRepository, OutsideParty, PersonRepository,
     PersonRequestRepository, SpaceRepository, TenantRepository,
 };
 use crate::{
@@ -113,12 +113,18 @@ async fn person_departure_requests(
     person: Uuid,
     approved: Option<Uuid>,
 ) -> anyhow::Result<Vec<Uuid>> {
-    let mut extra = open_outside_requests(tx, tenant, OutsideAsker::Person(person))
+    let mut extra = open_outside_requests(tx, tenant, OutsideParty::Person(person))
         .await?
         .into_iter()
         .map(|row| row.id)
         .chain(approved)
         .collect::<Vec<_>>();
+    extra.extend(
+        open_outside_waiters(tx, tenant, person)
+            .await?
+            .into_iter()
+            .map(|row| row.id),
+    );
     extra.extend(
         plan_host_join_withdrawals(tx, tenant, person, (&BTreeSet::new(), &BTreeSet::new()))
             .await?
@@ -458,6 +464,7 @@ pub struct PersonDeparturePreview {
     pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
     pub passing_requests: Vec<SpacePassingRequestsPreview>,
     pub private_requests: Option<PrivateRequestsPreview>,
+    pub outside_requests: u64,
     pub passing_goals: Vec<SpacePassingGoalPreview>,
     pub private_goals: Option<PrivateGoalsPreview>,
     pub space_owners: Vec<SpaceOwnersPreview>,
@@ -621,6 +628,7 @@ async fn departure_preview(
         withdrawn_requests,
         passing_requests,
         private_requests,
+        outside_requests: work.outside_requests,
         passing_goals,
         private_goals,
         space_owners,
@@ -634,6 +642,7 @@ async fn departure_preview(
 struct DepartureWork {
     sponsored: SponsoredDeparturePreview,
     listed: Vec<space_person_request::Model>,
+    outside_requests: u64,
     owned_goals: Vec<space_goal::Model>,
     handoffs: BTreeMap<Uuid, SpacePassingCounts>,
 }
@@ -656,6 +665,15 @@ async fn collect_departure_work(
         (approval, now),
     )
     .await?;
+    let mut outside = open_outside_waiters(transaction, tenant, person_id).await?;
+    outside.retain(|row| Some(row.id) != approval && !sponsored.withdrawn.contains(&row.id));
+    let outside_requests = if outside.is_empty() {
+        0
+    } else {
+        effectively_pending_ids(state, transaction, &outside, now)
+            .await?
+            .len() as u64
+    };
     let (memberships, all_spaces) = departure_memberships(transaction, tenant, person).await?;
     let goals = GoalRepository::builder().connection(transaction).build();
     let owned_goals = goals
@@ -671,6 +689,7 @@ async fn collect_departure_work(
     Ok(DepartureWork {
         sponsored,
         listed,
+        outside_requests,
         owned_goals,
         handoffs,
     })
@@ -800,7 +819,7 @@ async fn collect_withdrawn_requests(
     .await?;
     sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
     let outside =
-        pending_outside_requests(transaction, tenant, OutsideAsker::Person(person_id), now).await?;
+        pending_outside_requests(transaction, tenant, OutsideParty::Person(person_id), now).await?;
     listed.extend(
         outside
             .into_iter()
@@ -1550,7 +1569,7 @@ async fn pass_departed_records(
 ) -> Result<BTreeMap<(Uuid, Uuid), u64>, crate::PersonError> {
     let person = require_stored_id(person)?;
     let passed = pass_ineligible_requests(write, tenant, spaces, person, (cause, None)).await?;
-    let asker = OutsideAsker::Person(person);
+    let asker = OutsideParty::Person(person);
     withdraw_outside_requests(write, tenant, asker, (cause, None)).await?;
     Ok(passed)
 }

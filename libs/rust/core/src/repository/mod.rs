@@ -94,7 +94,7 @@ pub(crate) use member::{
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    OpenGoalBlock, OutsideAsker, PersonRequestAfter, PersonRequestListRequest,
+    OpenGoalBlock, OutsideParty, PersonRequestAfter, PersonRequestListRequest,
     PersonRequestRepository, folded_request_text,
 };
 pub(crate) use personal_context::PersonalContextRepository;

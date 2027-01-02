@@ -127,6 +127,7 @@ export function MemberEffects({
   viewerId,
   viewer,
   name,
+  leavingOrganization,
   photo,
   namespaceSlug,
   webBase = "",
@@ -141,6 +142,7 @@ export function MemberEffects({
   viewerId: string;
   viewer?: Pick<ChangeSummaryPerson, "name" | "photo">;
   name: string;
+  leavingOrganization?: string;
   photo?: string | null;
   namespaceSlug?: string;
   webBase?: string;
@@ -257,14 +259,29 @@ export function MemberEffects({
       title={
         usersFile
           ? t("web.people.memberEffects.usersFileTitle", { name: firstName })
-          : t("web.people.memberEffects.removeFrom", { name: isolate(t, name) })
+          : leavingOrganization
+            ? t("web.people.memberEffects.leaveOrganization", {
+                organization: isolate(t, leavingOrganization),
+              })
+            : t("web.people.memberEffects.removeFrom", {
+                name: isolate(t, name),
+              })
       }
       description={
         usersFile
           ? t("web.people.memberEffects.usersFileDetail", { name: firstName })
-          : impact.refusal
+          : (impact.refusal ??
+            (leavingOrganization ? impact.access : undefined))
       }
-      effectsNote={waiting ? undefined : t("web.people.memberEffects.stays")}
+      effectsNote={
+        waiting
+          ? undefined
+          : t(
+              leavingOrganization && impact.access
+                ? "web.people.memberEffects.signInsEnd"
+                : "web.people.memberEffects.stays",
+            )
+      }
       notice={
         showNotice ? (
           <div className={styles.removalAnswer}>
@@ -272,7 +289,7 @@ export function MemberEffects({
               <p key={index}>{peopleText(t, line)}</p>
             ))}
             {previewChanged && (
-              <Notice tone="warning">
+              <Notice tone="warning" role="alert">
                 {t("web.people.memberEffects.changed")}
               </Notice>
             )}
@@ -288,7 +305,9 @@ export function MemberEffects({
       confirmLabel={
         waiting
           ? undefined
-          : t("web.people.memberEffects.removeFirstName", { name: firstName })
+          : leavingOrganization
+            ? t("web.people.memberEffects.leave")
+            : t("web.people.memberEffects.removeFirstName", { name: firstName })
       }
       confirmDisabled={outcome?.kind === "unknown"}
       confirmLoading={pending}

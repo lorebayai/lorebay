@@ -25,6 +25,22 @@ pub(super) fn invalid(field: impl Into<String>, detail: impl Into<Message>) -> G
     }
 }
 
+pub(super) fn at_position(error: GoalError, index: usize) -> GoalError {
+    match error {
+        GoalError::Validation { field, detail } => {
+            let field = if field == "checks" {
+                format!("checks.{index}")
+            } else if let Some(rest) = field.strip_prefix("checks.") {
+                format!("checks.{index}.{rest}")
+            } else {
+                field
+            };
+            GoalError::Validation { field, detail }
+        }
+        other => other,
+    }
+}
+
 pub(super) fn validate(
     input: &mut NewGoal,
     today: NaiveDate,
@@ -52,7 +68,8 @@ pub(super) fn validate(
     }
     validate_cadence(input.cadence.as_deref())?;
     for (index, check) in input.checks.iter_mut().enumerate() {
-        validate_check(check, index + 1, limits, None)?;
+        validate_check(check, index + 1, limits, None)
+            .map_err(|error| at_position(error, index))?;
     }
     validate_budget(&mut input.budget, limits, None)?;
     for gate in &mut input.gates {

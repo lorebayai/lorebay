@@ -77,8 +77,8 @@ impl HostRequestKind for ReminderHostKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a lorebay_core::RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
-        Box::pin(async move { Ok(ask.sponsor) })
+    ) -> BoxFuture<'a, anyhow::Result<Option<Uuid>>> {
+        Box::pin(async move { Ok(Some(ask.sponsor)) })
     }
 }
 

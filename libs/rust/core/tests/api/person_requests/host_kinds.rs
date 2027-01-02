@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use futures_util::future::BoxFuture;
@@ -48,6 +48,8 @@ struct HostKind {
     /// Changes people and keeps details, as an invitation does.
     people: bool,
     pause: Option<Arc<Gate>>,
+    pub(super) route_pause: Option<Arc<Gate>>,
+    pub(super) routes_to: Arc<Mutex<Option<Option<Uuid>>>>,
     lifts: bool,
     fresh: bool,
 }
@@ -59,6 +61,8 @@ impl HostKind {
             counts: Arc::default(),
             people: false,
             pause: None,
+            route_pause: None,
+            routes_to: Arc::default(),
             lifts: false,
             fresh: false,
         }
@@ -209,8 +213,16 @@ impl HostRequestKind for HostKind {
         &'a self,
         _tx: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, anyhow::Result<uuid::Uuid>> {
-        Box::pin(async move { Ok(ask.sponsor) })
+    ) -> BoxFuture<'a, anyhow::Result<Option<uuid::Uuid>>> {
+        Box::pin(async move {
+            if let Some(pause) = &self.route_pause {
+                pause.hold().await?;
+            }
+            Ok(match *self.routes_to.lock().unwrap() {
+                Some(target) => target,
+                None => Some(ask.sponsor),
+            })
+        })
     }
 }
 
@@ -236,6 +248,31 @@ pub(super) fn registered_people(
         ..HostKind::new(RequestForm::Approval)
     };
     registered_kind(fixture, kind, Gates::default())
+}
+
+pub(super) fn registered_routed(
+    fixture: &Fixture,
+    route_pause: Option<Arc<Gate>>,
+    routes_to: Arc<Mutex<Option<Option<Uuid>>>>,
+) -> LibraryState {
+    let kind = HostKind {
+        route_pause,
+        routes_to,
+        ..HostKind::new(RequestForm::Approval)
+    };
+    registered_kind(fixture, kind, Gates::default()).0
+}
+
+pub(super) fn routed_kinds(
+    route_pause: Option<Arc<Gate>>,
+    routes_to: Arc<Mutex<Option<Option<Uuid>>>>,
+) -> RequestKinds {
+    let kind = HostKind {
+        route_pause,
+        routes_to,
+        ..HostKind::new(RequestForm::Approval)
+    };
+    RequestKinds::from(vec![Arc::new(kind) as Arc<dyn HostRequestKind>])
 }
 
 fn registered_kind(fixture: &Fixture, kind: HostKind, gates: Gates) -> (LibraryState, Arc<Counts>) {

@@ -547,7 +547,9 @@ test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-o
     await expect(
       session.page.getByText(/Name the verification check explicitly/),
     ).toBeVisible();
-    await session.page.getByRole("button", { name: "Approve" }).click();
+    await session.page
+      .getByRole("button", { name: "Approve", exact: true })
+      .click();
     await expect(session.page.getByText("Goal change approved")).toBeVisible();
     const decided = await waiting.wait();
     expect(decided.exitCode).toBe(0);
@@ -596,7 +598,9 @@ test("core/spaces/goals: Approve a proposed goal directly on its step-up link", 
   await expect(
     session.page.getByText("Ship the autumn partner guide"),
   ).toBeVisible();
-  await session.page.getByRole("button", { name: "Approve" }).click();
+  await session.page
+    .getByRole("button", { name: "Approve", exact: true })
+    .click();
   await expect(session.page.getByText("Goal approved")).toBeVisible();
   await expect(
     session.page.getByText("on the web", { exact: false }),

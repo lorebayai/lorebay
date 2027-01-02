@@ -361,8 +361,8 @@ impl HostRequestKind for TestTokenHoldKind {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         ask: &'a RouteAsk,
-    ) -> BoxFuture<'a, Result<Uuid>> {
-        ready(Ok(ask.sponsor)).boxed()
+    ) -> BoxFuture<'a, Result<Option<Uuid>>> {
+        ready(Ok(Some(ask.sponsor))).boxed()
     }
 
     fn check<'a>(

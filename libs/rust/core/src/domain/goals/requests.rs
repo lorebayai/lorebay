@@ -323,12 +323,18 @@ pub(super) async fn block_reason_at(
     ))
 }
 
-pub(super) async fn waiting(
+pub(super) async fn open_rows(
     tx: &DatabaseTransaction,
     tenant: &str,
     goals: &[space_goal::Model],
     now: DateTime<Utc>,
-) -> Result<HashMap<Uuid, Vec<GoalWaiting>>, GoalError> {
+) -> Result<
+    (
+        HashMap<Uuid, Vec<space_person_request::Model>>,
+        super::words::Names,
+    ),
+    GoalError,
+> {
     let ids = goals.iter().map(|row| row.id).collect::<Vec<_>>();
     let reopened = super::reopened_gates(tx, super::GateScope::Goals(&ids), now).await?;
     let rows = PersonRequestRepository::builder()
@@ -341,6 +347,26 @@ pub(super) async fn waiting(
         .filter_map(|row| row.waits_on.map(|id| id.to_string()))
         .collect::<Vec<_>>();
     let names = people_with_former(tx, tenant, &ids).await?;
+    let mut by_goal = HashMap::<Uuid, Vec<space_person_request::Model>>::new();
+    for row in rows {
+        let goal = row.goal_id.ok_or(GoalError::NotFound)?;
+        by_goal.entry(goal).or_default().push(row);
+    }
+    Ok((by_goal, names))
+}
+
+pub(super) async fn waiting(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, Vec<GoalWaiting>>, GoalError> {
+    let (by_goal, names) = open_rows(tx, tenant, goals, now).await?;
+    let rows = by_goal
+        .into_values()
+        .flatten()
+        .filter(|row| matches!(row.kind.as_str(), "blocked_goal" | "ownership"))
+        .collect();
     waiting_from_rows(rows, &names)
 }
 
