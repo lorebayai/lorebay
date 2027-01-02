@@ -230,7 +230,11 @@ export function LayoutList({
   const controlsDisabled = disabled || saving;
   const onEntries = entries.filter((e) => e.on);
   const parkedRows = parked.filter(
-    ({ entry }) => !onEntries.some(({ id }) => id === entry.id),
+    ({ entry }) =>
+      !onEntries.some(
+        ({ id, kind, lockedOn }) =>
+          id === entry.id || (lockedOn && kind === entry.kind),
+      ),
   );
   const rows = [...onEntries];
   for (const { entry, index } of parkedRows)
