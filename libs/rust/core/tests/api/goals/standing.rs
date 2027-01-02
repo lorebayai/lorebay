@@ -9,7 +9,8 @@ use lorebay_core::{
     NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget, SpendInput,
     TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget, ack_goal,
     add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
-    finish_task, get_goal_history, get_goal_outline, list_goals, make_goal_standing, revise_plan,
+    finish_task, get_goal, get_goal_history, get_goal_outline, list_goals, make_goal_standing,
+    revise_plan,
     set_goal, withdraw_person_request,
 };
 use lorebay_http::ApiTime;
@@ -1484,6 +1485,60 @@ async fn standing_health_history_keeps_waiter_name_when_block_withdrawn_after_du
             goal.health.history[0].reason.contains("Vendor login"),
             "{}",
             goal.health.history[0].reason
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_conversion_keeps_finite_era_update_check_counts() {
+    databases(async |f| {
+        let (state, clock) = super::updates::setup(f, "daily").await;
+        finding(&state, &f.person, pass()).await;
+        let first = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        assert_eq!(first.period, 1);
+        clock.advance(3 * DAY);
+        tick(&state).await;
+        clock.advance(10);
+        let finite_second = send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        assert_eq!(finite_second.period, 2);
+
+        clock.advance(10);
+        convert(&state, &f.person).await.unwrap();
+        let cached = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap();
+        assert_eq!(cached.latest_update.as_ref().unwrap().checks_passed, 1);
+        assert_eq!(cached.latest_update.as_ref().unwrap().checks_total, 3);
+        let history = get_goal_history(&state, &f.person, at("G-1"), GoalHistoryInput::default())
+            .await
+            .unwrap();
+        let mut events: Vec<_> = history
+            .items
+            .iter()
+            .flat_map(|chapter| chapter.events.iter())
+            .filter(|event| event.kind == "update")
+            .collect();
+        events.sort_by_key(|event| event.at.0);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].checks_passed, Some(1));
+        assert_eq!(events[1].checks_passed, Some(1));
+        assert_eq!(events[1].checks_total, Some(3));
+
+        clock.advance(10);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let standing_read = get_goal(&state, &f.person, SPACE, "G-1", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            standing_read.latest_update.as_ref().unwrap().checks_passed,
+            0
         );
     })
     .await;

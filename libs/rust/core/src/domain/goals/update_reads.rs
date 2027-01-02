@@ -349,23 +349,22 @@ async fn report_time_counts(
     tx: &DatabaseTransaction,
     row: &space_goal::Model,
     update: &space_goal_update::Model,
-    periods: &[space_goal_period::Model],
+    (periods, standing_first): (&[space_goal_period::Model], Option<i64>),
     cache: Option<&super::cache::GoalCache>,
 ) -> Result<(usize, usize), GoalError> {
-    let from = (row.kind == "standing")
-        .then(|| {
-            periods
-                .iter()
-                .find(|p| p.id == update.period_id)
-                .or_else(|| {
-                    periods
-                        .iter()
-                        .filter(|p| p.goal_id == row.id && p.starts_at <= update.created_at)
-                        .max_by_key(|p| p.starts_at)
-                })
-                .map(|p| p.starts_at)
-        })
-        .flatten();
+    let from = standing_first.and_then(|first| {
+        periods
+            .iter()
+            .find(|p| p.id == update.period_id)
+            .or_else(|| {
+                periods
+                    .iter()
+                    .filter(|p| p.goal_id == row.id && p.starts_at <= update.created_at)
+                    .max_by_key(|p| p.starts_at)
+            })
+            .filter(|p| p.number >= first)
+            .map(|p| p.starts_at)
+    });
     Ok(match cache {
         Some(cache) => super::check_state::counts_at(
             (row, update.created_at, from),
@@ -432,7 +431,9 @@ pub(super) async fn latest(
     };
     let empty_periods = Vec::new();
     let periods = reads.periods.get(&row.id).unwrap_or(&empty_periods);
-    let (checks_passed, checks_total) = report_time_counts(tx, row, update, periods, cache).await?;
+    let standing_first = reads.standing_first.get(&row.id).copied();
+    let (checks_passed, checks_total) =
+        report_time_counts(tx, row, update, (periods, standing_first), cache).await?;
     let results = linked_results(tx, update.id).await?;
     let words = update_words((checks_passed, checks_total), &agent, update);
     Ok(Some(GoalUpdate {

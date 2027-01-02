@@ -426,7 +426,11 @@ impl Records {
                 continue;
             };
             let late = period.ended_at.is_some_and(|end| row.created_at > end);
-            let from = (goal.kind == "standing").then_some(period.starts_at);
+            let from = self
+                .standing
+                .as_ref()
+                .is_some_and(|s| period.number >= s.first_number)
+                .then_some(period.starts_at);
             let (checks_passed, checks_total) = super::super::check_state::counts_at(
                 (goal, row.created_at, from),
                 &self.terms,
