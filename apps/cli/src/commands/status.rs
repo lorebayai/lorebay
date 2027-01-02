@@ -16,7 +16,7 @@ use crate::device::{current_device_name, read_named};
 use crate::error::{Failure, Result};
 use crate::http::{Discovery, Http, invalid_response, login_address, required_text};
 use crate::links::authority;
-use crate::output::Outcome;
+use crate::output::{self, Outcome};
 
 use super::api_path;
 
@@ -110,7 +110,11 @@ async fn agent_namespace(session: &Session) -> Result<(String, Value, Option<Str
     {
         Ok(namespace) => {
             let name = required_text(&namespace, "name")?.to_owned();
-            Ok((name, namespace_record(&namespace)?, None))
+            Ok((
+                name,
+                namespace_record(&namespace)?,
+                output::extract_notice(&namespace),
+            ))
         }
         Err(Failure::Server { body, .. })
             if matches!(
