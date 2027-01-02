@@ -786,11 +786,24 @@ export function FileInput({
                     {label}
                   </p>
                   <div className={styles.actions} data-actions="">
+                    {error && onRetry && labels.retry && !state.disabled && (
+                      <Button
+                        variant="primary"
+                        aria-label={
+                          image
+                            ? labels.retryAriaLabel?.(image.name)
+                            : undefined
+                        }
+                        onClick={onRetry}
+                      >
+                        {labels.retry}
+                      </Button>
+                    )}
                     <FileInputTrigger
                       ref={primaryAction}
                       render={
                         <Button
-                          leadingIcon={ready ? undefined : Upload}
+                          leadingIcon={ready || uploading ? undefined : Upload}
                           disabled={state.disabled || uploading}
                           focusableWhenDisabled={uploading}
                         />
@@ -805,19 +818,6 @@ export function FileInput({
                           ? labels.replace
                           : labels.upload}
                     </FileInputTrigger>
-                    {error && onRetry && labels.retry && !state.disabled && (
-                      <Button
-                        variant="secondary"
-                        aria-label={
-                          image
-                            ? labels.retryAriaLabel?.(image.name)
-                            : undefined
-                        }
-                        onClick={onRetry}
-                      >
-                        {labels.retry}
-                      </Button>
-                    )}
                     {ready && image && src && !state.disabled
                       ? renderAdjust?.({ image, src })
                       : null}

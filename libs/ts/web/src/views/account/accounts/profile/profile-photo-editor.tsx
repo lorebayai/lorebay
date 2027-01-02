@@ -127,7 +127,7 @@ export function ProfilePhotoEditor({
   const saving = save?.state === "saving";
   const isUploading = saving && lastSubmitted?.kind !== "remove";
   const message =
-    save?.state === "error"
+    !selectionChanged && save?.state === "error"
       ? save.code === "network"
         ? t("web.account.profile.photo.noConnection")
         : save.code === "too_large"
@@ -249,6 +249,10 @@ export function ProfilePhotoEditor({
               onRetry={
                 canRetry
                   ? () => {
+                      if (lastSubmitted?.kind === "remove") {
+                        onSave(null);
+                        return;
+                      }
                       const file =
                         lastSubmitted?.kind === "upload"
                           ? lastSubmitted.file
@@ -260,7 +264,7 @@ export function ProfilePhotoEditor({
                     }
                   : undefined
               }
-              error={selectionChanged ? undefined : message}
+              error={message}
               onValueChange={(next) => {
                 setSelected(next);
                 setLastSubmitted(undefined);

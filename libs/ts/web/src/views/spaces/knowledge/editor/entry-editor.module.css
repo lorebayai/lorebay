@@ -29,6 +29,10 @@
         --editor-gutter
       );
   }
+
+  .editor > header {
+    --knowledge-pane-gutter: var(--editor-gutter);
+  }
 }
 
 .editorIdentity {

@@ -7,10 +7,12 @@ import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { UPLOAD_PART_BYTES } from "../../../../api/files";
 import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import {
   knowledgeDate,
   spaceKnowledgeRoot,
 } from "../../../../sample/knowledge";
+import { routePath } from "../../../../routes";
 import { germanUploadMessages } from "../../../../sample/task-uploads";
 import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import {
@@ -33,6 +35,7 @@ import {
   type KnowledgeDraftTarget,
 } from "../editor/entry-draft";
 import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
+import { KnowledgeView } from "./knowledge-view";
 import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
@@ -649,61 +652,112 @@ function EditorAttachmentUploadStory({
   const [currentUpload, setCurrentUpload] = useState<
     InlineUploadState | undefined
   >(upload);
+  const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const spaceHref = routePath("space", {
+    namespace: world.org.slug,
+    space: keptSpace.id,
+  });
+  const banner = movedPartial ? (
+    <Notice tone="warning" role="status">
+      Lorebay moved the entry, then couldn’t save your other changes.
+    </Notice>
+  ) : undefined;
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="attachment-upload"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst, keptSecond]}
+      folders={[keptRoot.name]}
+      creating={false}
+      canSetReviewDate={false}
+      canMarkRule={false}
+      canAttach
+      impact={ruleImpact(t, format, 0, 0, "", "")}
+      today={knowledgeDate}
+      spaceBanner={phone ? banner : undefined}
+      attachmentUpload={currentUpload}
+      onAttachmentChange={() => {
+        setCurrentUpload(undefined);
+      }}
+      onRetryAttachment={() => {
+        setCurrentUpload((prev) =>
+          prev ? { ...prev, phase: "sending" } : undefined,
+        );
+      }}
+      onUpdate={setDraft}
+      folderOf={() => keptRoot.name}
+      entryHref={() => undefined}
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="attachment-upload"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          busy={currentUpload?.phase === "sending"}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
   return (
     <FrameWebBase.Provider value={mount}>
-      <EntryEditorPage
-        namespace={world.org.slug}
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
         spaceId={keptSpace.id}
-        spaceSlug={keptSpace.id}
-        webBase={mount}
-        navigation={sampleNavigation(arrangeFrame, undefined, true)}
-        phone={phone}
-        formId="attachment-upload"
-        spaceName={keptSpace.name}
-        base={base}
-        draft={draft}
-        entries={[keptFirst, keptSecond]}
-        folders={[keptRoot.name]}
-        creating={false}
-        canSetReviewDate={false}
-        canMarkRule={false}
-        canAttach
-        impact={ruleImpact(t, format, 0, 0, "", "")}
-        today={knowledgeDate}
-        spaceBanner={
-          movedPartial ? (
-            <Notice tone="warning" role="status">
-              Lorebay moved the entry, then couldn’t save your other changes.
-            </Notice>
-          ) : undefined
-        }
-        attachmentUpload={currentUpload}
-        onAttachmentChange={() => {
-          setCurrentUpload(undefined);
+        breadcrumb={{
+          ancestors: [{ label: keptSpace.name, href: spaceHref }],
+          current: "Knowledge",
         }}
-        onRetryAttachment={() => {
-          setCurrentUpload((prev) =>
-            prev ? { ...prev, phase: "sending" } : undefined,
-          );
-        }}
-        onUpdate={setDraft}
-        folderOf={() => keptRoot.name}
-        entryHref={() => undefined}
-        actions={
-          <EntryEditorActions
-            phone={phone}
-            formId="attachment-upload"
-            spaceName={keptSpace.name}
-            base={base}
-            draft={draft}
-            contributor={false}
-            busy={currentUpload?.phase === "sending"}
-            onClose={() => {}}
-          />
-        }
-        onBack={() => {}}
-        onDialog={() => {}}
-      />
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={phone}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          spaceBanner={!phone ? banner : undefined}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
     </FrameWebBase.Provider>
   );
 }

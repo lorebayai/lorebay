@@ -152,7 +152,7 @@
 .hint {
   margin: 0;
   color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  font: var(--type-body-md);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -169,7 +169,7 @@
   gap: 6px;
   margin: 0;
   color: var(--color-danger);
-  font: var(--type-body-xs);
+  font: var(--type-body-md);
   line-height: 1.4;
   text-align: start;
   overflow-wrap: anywhere;
@@ -310,7 +310,6 @@
   padding-block: var(--space-sm);
   padding-inline: calc(var(--space-md) + var(--space-2xs)) var(--space-sm);
   background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sheet);
   animation: enter
     var(--file-input-logo-motion-duration, var(--file-input-row-motion-size))
     var(--easing-out);
