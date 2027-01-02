@@ -1,8 +1,9 @@
 .popover[data-presentation="popover"] {
-  --content-width: var(--layout-list-width);
+  --popover-width: var(--layout-list-width);
 
   display: flex;
   flex-direction: column;
+  gap: 0;
   max-block-size: min(70dvh, 34rem);
   padding: 0;
   overflow: hidden;

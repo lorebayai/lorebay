@@ -75,8 +75,8 @@ Story: Home, editing the layout.
 
 ## Phone, editing the layout
 
-On a phone, Edit layout opens the same list in a phone sheet with Done at the
-foot. On cards drag and reorder by grip or arrow keys; off cards sit below
+On a phone, Edit layout opens the same list in a phone sheet with Done beside
+the title. On cards drag and reorder by grip or arrow keys; off cards sit below
 with switches only, collapsing surplus choices behind a counted disclosure.
 Ready-made sets previews changes before applying. Changes save immediately.
 
