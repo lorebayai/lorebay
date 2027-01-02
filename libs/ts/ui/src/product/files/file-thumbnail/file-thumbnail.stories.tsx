@@ -864,3 +864,31 @@ export const CoverExcerptEnlarged: Story = {
     </main>
   ),
 };
+
+export const DraftAndUnavailableCovers: Story = {
+  render: () => (
+    <main className={styles.coverRow}>
+      <FileThumbnail
+        preview={{
+          kind: "cover",
+          file: { kind: "document", draft: true },
+        }}
+        aria-label="Draft document cover"
+      />
+      <FileThumbnail
+        preview={{
+          kind: "cover",
+          file: { kind: "document", preview: "none" },
+        }}
+        aria-label="Unavailable document cover"
+      />
+      <FileThumbnail
+        preview={{
+          kind: "cover",
+          file: { kind: "pdf", preview: "scanning" },
+        }}
+        aria-label="Scanning PDF cover"
+      />
+    </main>
+  ),
+};

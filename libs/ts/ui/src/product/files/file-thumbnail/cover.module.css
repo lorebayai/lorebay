@@ -122,7 +122,7 @@
 .cover[data-draft] .page {
   background: light-dark(
     color-mix(in oklab, var(--paper) 58%, var(--tray)),
-    color-mix(in oklab, var(--paper) 82%, var(--tray))
+    var(--color-paper-sunken)
   );
   border: 2px dashed var(--color-on-surface-muted);
 }
@@ -352,7 +352,7 @@
   block-size: 66%;
   background: light-dark(
     color-mix(in oklab, var(--tray) 35%, var(--paper)),
-    color-mix(in oklab, var(--tray) 18%, var(--paper))
+    var(--color-paper-sunken)
   );
   border-color: var(--color-outline-strong);
   border-radius: 3px;

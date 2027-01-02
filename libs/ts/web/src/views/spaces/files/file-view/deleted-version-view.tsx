@@ -15,41 +15,61 @@ export function DeletedVersionView({
   fileTitle,
   filename,
   version,
+  title,
   line,
   phone,
   headingLevel = 1,
   onBack,
+  backHref,
   action,
 }: {
   fileTitle?: string;
   filename?: string;
   version: string | number;
+  title?: string;
   line: ReactNode;
   phone: boolean;
   headingLevel?: 1 | 2;
   onBack?: () => void;
+  backHref?: string;
   action?: ReactNode;
 }) {
   const t = useTranslations();
   const label = fileTitle || t("web.files.fileView.goneFallbackTitle");
+  const hasHeader = Boolean(onBack || backHref);
   return (
     <div className={css.goneWrap} data-phone={phone || undefined}>
-      {onBack && (
+      {hasHeader && (
         <header
           className={css.goneHeader}
           data-phone-header={phone ? "" : undefined}
         >
           {phone ? (
             <>
-              <IconButton
-                icon={ArrowLeft}
-                label={t("web.files.fileView.goBack")}
-                onClick={onBack}
-              />
+              {backHref && !onBack ? (
+                <a
+                  className={css.goneBack}
+                  href={backHref}
+                  aria-label={t("web.files.fileView.goBack")}
+                >
+                  <Icon icon={ArrowLeft} />
+                </a>
+              ) : (
+                <IconButton
+                  icon={ArrowLeft}
+                  label={t("web.files.fileView.goBack")}
+                  onClick={onBack}
+                />
+              )}
               <h1 className={css.goneTitle} dir="auto">
                 {label}
               </h1>
             </>
+          ) : backHref && !onBack ? (
+            <a className={css.goneBack} href={backHref}>
+              <Icon icon={ArrowLeft} />
+              <span>{label}</span>
+            </a>
           ) : (
             <button type="button" className={css.goneBack} onClick={onBack}>
               <Icon icon={ArrowLeft} />
@@ -60,8 +80,8 @@ export function DeletedVersionView({
       )}
       <div className={css.goneBody} data-phone={phone || undefined}>
         <GonePage
-          headingLevel={phone && onBack ? 2 : headingLevel}
-          title={t("web.files.fileView.goneVersionTitle", { version })}
+          headingLevel={phone && hasHeader ? 2 : headingLevel}
+          title={title ?? t("web.files.fileView.goneVersionTitle", { version })}
           line={line}
           action={action}
           detailsLabel={t("web.files.fileView.deleteSeeDetails")}

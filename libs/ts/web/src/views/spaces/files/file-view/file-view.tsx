@@ -1943,6 +1943,10 @@ function FileRecordView({
             className: css.versionOpen,
             "aria-current": selected || undefined,
           };
+          const restore = inCompare
+            ? undefined
+            : restoreControls(version.number);
+          const del = inCompare ? undefined : deleteControls(version);
           return (
             <div
               key={version.number}
@@ -1964,14 +1968,12 @@ function FileRecordView({
                   {content}
                 </button>
               )}
-              {!inCompare &&
-                (restoreControls(version.number) ||
-                  canDeleteVersion(version)) && (
-                  <span className={css.versionActions}>
-                    {restoreControls(version.number)}
-                    {deleteControls(version)}
-                  </span>
-                )}
+              {(restore || del) && (
+                <span className={css.versionActions}>
+                  {restore}
+                  {del}
+                </span>
+              )}
             </div>
           );
         })}
