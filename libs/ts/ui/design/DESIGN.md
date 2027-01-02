@@ -1949,9 +1949,10 @@ here.
   field; switches and menus change in the row at once. On phones (56px high),
   the value sits under the label with an arrow and the whole row opens.
 - **SidePanel.** 400px wide, always over the page, for things without their
-  own page (such as a person in Members), over a scrim. Waiting on people
-  floats `md` in from the screen's edges with `xl` corners and `shadow-float`,
-  and leaves the page undimmed. On phones, it opens as a screen.
+  own page (such as a person in Members), over a scrim. The Waiting on people
+  and Asked by you panel floats `md` in from the screen's edges with `xl`
+  corners and `shadow-float`, and leaves the page undimmed. On phones, it opens
+  as a screen.
 - **Menus.** Row actions use a 248px raised menu with 12px corners, an
   `outline-subtle` border, `shadow-float`, and bare separators. View
   options use a 220px menu with group labels and trailing checks. Checkbox
