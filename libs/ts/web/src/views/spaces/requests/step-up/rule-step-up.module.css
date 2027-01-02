@@ -315,6 +315,8 @@
 
   .approvalPage.approvalPage[data-appearance="sheet"]
     [data-slot="focused-page-card"] {
+    flex: 1 1 auto;
+    min-block-size: 0;
     max-block-size: calc(100dvh - 52px - env(safe-area-inset-top));
     overflow: hidden;
   }
@@ -325,6 +327,13 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    > div:last-of-type {
+    flex: 1 1 auto;
     min-block-size: 0;
   }
 
