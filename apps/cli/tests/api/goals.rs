@@ -7,6 +7,7 @@ use uuid::Uuid;
 use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
+use crate::agent_shell::{fake_agent_shell, run_shell};
 use crate::helpers::{
     FakeServer, Server, WAIT, api, assert_json_error, assert_success, body, knowledge_context,
     list_items, space_path,
@@ -719,7 +720,7 @@ async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
 async fn request_not_yet_retry_preserves_check_flag() {
     let fake = FakeServer::start().await;
     let agent_id = Uuid::now_v7().to_string();
-    let env = crate::agent_shell::fake_agent_shell(
+    let env = fake_agent_shell(
         &fake,
         Some("tok"),
         (Some(&agent_id), Some("team")),
@@ -770,8 +771,8 @@ async fn request_not_yet_retry_preserves_check_flag() {
         "Check C-1 first",
         "--json",
     ];
-    let first = crate::agent_shell::run_shell(&fake.home, &env, &args).await;
+    let first = run_shell(&fake.home, &env, &args).await;
     assert_eq!(first.status.code(), Some(8), "{first:?}");
-    let second = crate::agent_shell::run_shell(&fake.home, &env, &args).await;
+    let second = run_shell(&fake.home, &env, &args).await;
     assert_success(&second);
 }
