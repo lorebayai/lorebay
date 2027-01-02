@@ -25,6 +25,10 @@ import {
   firstSpace,
   joinTargets,
   joinTools,
+  singleIdleAgent,
+  singleLongAgent,
+  singleNewAgent,
+  singleWorkingAgent,
 } from "../../../sample/people";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
 import { routePath } from "../../../routes";
@@ -708,7 +712,7 @@ export const JoinWithoutBulkPhone: Story = {
       await page.findByRole("menuitem", { name: "Add an agent" }),
     );
     await expect(
-      await page.findByRole("button", { name: "Copy prompt" }),
+      await page.findByRole("button", { name: /^Copy$/u }),
     ).toBeVisible();
   },
 };
@@ -724,4 +728,126 @@ export const HeldFixtureCanUndo: Story = {
       await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     ).toBeVisible();
   },
+};
+
+export const AgentsNoneYet: Story = {
+  ...story("none-yet"),
+  name: "None yet (tool picker)",
+  args: { mode: "none-yet", phone: false },
+};
+
+export const AgentsNoneYetPhone: Story = {
+  ...story("none-yet", true),
+  name: "None yet (tool picker) on a phone",
+  args: { mode: "none-yet", phone: true },
+};
+
+export const AgentsOne: Story = {
+  ...story("default"),
+  name: "One agent, working",
+  args: {
+    mode: "default",
+    phone: false,
+    linked: {
+      records: [singleWorkingAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOnePhone: Story = {
+  ...story("default", true),
+  name: "One agent, working on a phone",
+  args: {
+    mode: "default",
+    phone: true,
+    linked: {
+      records: [singleWorkingAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOneNew: Story = {
+  ...story("default"),
+  name: "One agent, just joined",
+  args: {
+    mode: "default",
+    phone: false,
+    linked: {
+      records: [singleNewAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOneNewPhone: Story = {
+  ...story("default", true),
+  name: "One agent, just joined on a phone",
+  args: {
+    mode: "default",
+    phone: true,
+    linked: {
+      records: [singleNewAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOneIdle: Story = {
+  ...story("default"),
+  name: "One agent, idle with finished",
+  args: {
+    mode: "default",
+    phone: false,
+    linked: {
+      records: [singleIdleAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOneLongNames: Story = {
+  ...story("default"),
+  name: "One agent, long names",
+  args: {
+    mode: "default",
+    phone: false,
+    linked: {
+      records: [singleLongAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+};
+
+export const AgentsOne200TextPhone: Story = {
+  ...story("default", true),
+  name: "One agent, 200% text on a phone",
+  args: {
+    mode: "default",
+    phone: true,
+    linked: {
+      records: [singleWorkingAgent],
+      writable: true,
+      onNavigate: () => undefined,
+      onOpenAgent: () => undefined,
+    },
+  },
+  render: (args) => (
+    <EnlargedText>
+      <FreshAgentStory {...args} />
+    </EnlargedText>
+  ),
 };

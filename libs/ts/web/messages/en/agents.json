@@ -227,6 +227,23 @@
     "doingNow": "Doing now",
     "details": "Details",
     "spacesSignInsDetails": "Spaces, sign-ins, details",
-    "backToHome": "Back to Home"
+    "backToHome": "Back to Home",
+    "whichAiTitle": "Which AI do you use?",
+    "whichAiLine": "It joins <v>{namespace}</v> as your agent.",
+    "orCreateSpaceYourself": "Or create a space yourself",
+    "justJoined": "Just joined",
+    "askPrompt": "Ask: “{prompt}”",
+    "starterQuestion": "What should I work on next?",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyPrompt": "Copy prompt",
+    "copyPromptFailed": "Couldn’t load the prompt. Try again.",
+    "openTask": "Open task",
+    "finished": "Finished",
+    "thenTry": "Then try",
+    "thenTryItem1": "Write down what we decided",
+    "thenTryItem2": "Show this week’s results",
+    "nothingDoingNow": "Nothing doing right now.",
+    "yesterday": "Yesterday"
   }
 }

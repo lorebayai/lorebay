@@ -43,7 +43,11 @@ export async function GET(request: Request): Promise<Response> {
     if (!query.success) return emptyResponse(400);
 
     const discovery = await readDiscovery();
-    if (!isReleased("agent_view", new Set(discovery.surfaces))) {
+    const surfaces = new Set(discovery.surfaces);
+    if (
+      !isReleased("agent_view", surfaces) &&
+      !isReleased("my_agents", surfaces)
+    ) {
       return emptyResponse(404);
     }
     const record = await call(getNamespace, {
@@ -55,7 +59,13 @@ export async function GET(request: Request): Promise<Response> {
       (await requestLocale(request.headers)) ?? "en",
     );
     const visible = visibleModeEntries(mode);
-    if (visible && !visible.includes("agent")) return emptyResponse(404);
+    if (
+      visible &&
+      !visible.includes("agent") &&
+      !visible.includes("my_agents")
+    ) {
+      return emptyResponse(404);
+    }
 
     try {
       const prompt = await call(getAgentPrompt, {

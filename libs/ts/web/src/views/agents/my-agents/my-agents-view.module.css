@@ -512,3 +512,450 @@
     --toast-bottom-offset: var(--my-agents-dock-offset);
   }
 }
+
+.toolPickerSheet {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-lg);
+  inline-size: 100%;
+  max-inline-size: var(--my-agents-focus-width);
+  margin-inline: auto;
+  padding: var(--space-2xl);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+  min-inline-size: 0;
+}
+
+.toolPickerSheet[data-phone] {
+  max-inline-size: none;
+  padding: var(--space-xs) var(--space-xs) var(--space-md);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.toolPickerHead {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.toolPickerTitle {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--my-agents-hero-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  overflow-wrap: break-word;
+}
+
+.toolPickerSheet[data-phone] .toolPickerTitle {
+  font: var(--my-agents-hero-phone-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.toolPickerLine {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.toolGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.toolGrid[data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.toolGridButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  min-block-size: var(--my-agents-tool-card-height);
+  padding: var(--space-xs) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-button-hover) var(--easing-button-hover),
+    background-color var(--duration-button-hover) var(--easing-button-hover),
+    scale var(--duration-button-press) var(--easing-out);
+}
+
+.toolGridButton[data-other] {
+  grid-column: 1 / -1;
+  padding-inline-start: calc(var(--space-md) + 22px + var(--space-sm));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toolGridButton:hover:not(:disabled) {
+    border-color: var(--color-outline-strong);
+    background: var(--color-surface-hover);
+  }
+}
+
+.toolGridButton:active:not(:disabled) {
+  scale: var(--scale-button-press);
+}
+
+.toolGridButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.toolGridButton:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.toolGrid[data-phone] .toolGridButton {
+  min-block-size: var(--my-agents-tool-row-height);
+  padding-inline: var(--space-2xs);
+  border: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 0;
+  background: transparent;
+}
+
+.toolGrid[data-phone] .toolGridButton[data-other] {
+  border-block-end: 0;
+  padding-inline-start: calc(var(--space-2xs) + 22px + var(--space-sm));
+}
+
+.toolGridLogo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+}
+
+.toolGridLogo > svg {
+  inline-size: 22px;
+  block-size: 22px;
+}
+
+.toolGridLabel {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.toolPickerFooter {
+  display: flex;
+  justify-content: center;
+}
+
+.heroWrap {
+  display: grid;
+  gap: var(--space-lg);
+  inline-size: 100%;
+  max-inline-size: var(--my-agents-focus-width);
+  margin-inline: auto;
+  min-inline-size: 0;
+}
+
+.heroWrap[data-phone] {
+  max-inline-size: none;
+  gap: var(--space-md);
+}
+
+.heroCard {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-xl);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+  min-inline-size: 0;
+}
+
+.heroCard[data-phone] {
+  padding: var(--space-md);
+  gap: var(--space-sm);
+}
+
+.heroHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.heroIdentity,
+.heroIdentityStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+}
+
+.heroIdentity {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.heroIdentity:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-xs);
+}
+
+.heroAgentName {
+  font: var(--type-member-name);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.heroStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  flex: none;
+}
+
+.heroStatus > i {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-subtle);
+}
+
+.heroStatus > i[data-dot="working"] {
+  background: var(--color-success);
+}
+
+.heroStatus > i[data-dot="waiting"] {
+  background: var(--color-warning);
+}
+
+.heroStatus > i[data-dot="failed"] {
+  background: var(--color-danger);
+}
+
+.heroBody {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.heroEyebrow {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  font-weight: 600;
+}
+
+.heroTitle {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--my-agents-hero-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+.heroCard[data-phone] .heroTitle {
+  font: var(--my-agents-hero-phone-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.heroSpace,
+.heroIdleLine {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  padding-block-start: var(--space-sm);
+}
+
+.heroActionButton.heroActionButton {
+  inline-size: min(100%, var(--my-agents-action-width));
+}
+
+.heroCopyPrimary.heroCopyPrimary {
+  inline-size: min(100%, var(--my-agents-action-width));
+}
+
+.heroCard[data-phone] .heroActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.heroCard[data-phone] .heroActionButton.heroActionButton {
+  inline-size: 100%;
+}
+
+.heroCard[data-phone] .heroCopyPrimary.heroCopyPrimary {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+}
+
+.heroError {
+  margin: 0;
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.finishedSection,
+.thenTrySection {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.sectionLabel {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+}
+
+.finishedList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs) var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heroWrap[data-phone] .finishedList {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.finishedItem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.heroWrap[data-phone] .finishedItem {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.finishedLink {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.2em;
+  overflow-wrap: break-word;
+}
+
+.finishedTitle {
+  color: var(--color-on-surface);
+  overflow-wrap: break-word;
+}
+
+.finishedDate {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  flex: none;
+}
+
+.thenTryList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.thenTryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  min-inline-size: 0;
+}
+
+.thenTryRow:last-child {
+  border-block-end: 0;
+}
+
+.thenTryText {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.thenTryCopy {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-primary);
+  font: var(--type-label-md);
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .thenTryCopy:hover:not(:disabled) {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+
+.thenTryCopy:disabled {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.thenTryCopy:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+  border-radius: var(--radius-xs);
+}
+
+.phoneAddBar {
+  padding-block-start: var(--space-md);
+}
+
+.phoneAddButton.phoneAddButton {
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolGridButton {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .toolGridButton {
+  transition: none;
+}

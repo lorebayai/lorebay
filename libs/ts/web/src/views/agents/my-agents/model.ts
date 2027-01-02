@@ -30,6 +30,17 @@ type AgentTask = {
   key: string;
   href?: string;
   spaceId: string;
+  spaceName?: string;
+};
+
+export type AgentFinishedTaskItem = {
+  id: string;
+  key: string;
+  title: string;
+  spaceId: string;
+  spaceName: string;
+  href?: string;
+  endedAt: string;
 };
 
 export type AgentStatusTask = {
@@ -67,6 +78,8 @@ export interface AgentRecord extends AgentIdentity {
   };
   lastSeen?: string;
   task?: AgentTask;
+  finishedTasks?: readonly AgentFinishedTaskItem[];
+  awaitingFirstSpace?: boolean;
   status: AgentStatus;
   line: string;
   outcome?: string;

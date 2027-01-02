@@ -2,6 +2,43 @@
 
 The Join prompt screen's text wireframes, one state per heading. [Agents screens](../overview.md) explains the marks they use.
 
+## Connect an agent page
+
+Every entry point to adding an agent opens the full-page connect flow inside
+the app shell (`/agents?connect=<spaceId>&tool=<code>`, or `?connect=1` before
+the first space; never `space=<id>`, which filters the roster). A centered
+640px raised sheet (flat full-width on a phone) sits beneath `"‹ My agents"`.
+
+The title is a sentence with inline underlined pickers for tool and space
+(`"Connect Codex to Crew launch"`, or `"Connect Codex to your first space"`
+with `"Codex sets it up."` when no space exists yet). Three numbered steps
+follow (`Steps`): only the current step is large, finished steps are quiet,
+and later steps are muted.
+
+- **Message tools (Claude Code, Codex, Antigravity):** Step 1 `"Copy the
+  message"` holds primary `"Copy"` and `"Read the message"`. Copying collapses
+  Step 1 to quiet `"Message copied"` with teal `"Copy again"` and advances
+  Step 2 to `"Paste it in {tool}"` with polite live `"Waiting for {tool}"`.
+  Polling detects both connection and agent join (including org-only joins
+  before the first space) and advances automatically. For Codex, connecting
+  shows `"Codex is connected"`, explains why to paste in a new chat, and lists
+  three steps to paste again. Claude Code and Antigravity keep their own
+  return-to-tool instructions.
+- **Claude:** Step 1 `"Open Claude’s connectors"` (with desktop hint on a
+  phone) holds `"Open Claude"`. Step 2 shows `Name` and `Address` rows with
+  teal `"Copy"`. Step 3 shows `"In a new chat, press +, turn on Lorebay, then
+  paste the message"` with teal `"Copy the message"`. `"My company manages
+  Claude"` toggles the admin-link flow when `admin_links` is released.
+- **Done:** Agent mark with corner tool logo beside `"{agent} is in {space}"`
+  (or `"{organization}"` before the first space), `"Ask {agent}"`,
+  `"“What should I work on next?”"` with primary `"Copy"`, optional plugin
+  offer (stating it runs a program on your computer, omitting `"in every chat"`
+  for Codex, and noting hook trust in `"What it does"`), and full-width
+  `"Done"` opening the joined agent's page.
+
+"Other ways to connect" holds Antigravity instructions, `"Do it by hand"`, and
+`"Use another server"`.
+
 ## Copy the join prompt
 
 Add an agent opens as a centered 560px overlay dialog on a computer (with

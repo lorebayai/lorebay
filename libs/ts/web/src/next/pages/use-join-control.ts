@@ -176,6 +176,7 @@ export function useJoinControl({
   memberSpaces: memberships,
   initialJoin,
   initialView = "prompt",
+  initialTool,
   webBase,
   flowOpen,
   check,
@@ -185,6 +186,7 @@ export function useJoinControl({
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
   initialView?: "prompt" | "connect";
+  initialTool?: JoinPromptTool;
   webBase: string;
   flowOpen: boolean;
   check: ConnectCheck;
@@ -240,7 +242,9 @@ export function useJoinControl({
       return {
         id: 1,
         spaceId: startSpaceId,
-        tool: presetOf(seed?.data, initialJoin?.lastTool ?? null, initialView),
+        tool:
+          initialTool ??
+          presetOf(seed?.data, initialJoin?.lastTool ?? null, initialView),
         keep: false,
         why: "load",
       };
@@ -559,14 +563,15 @@ export function useJoinControl({
   useEffect(() => {
     panelSpaceNameRef.current = panelSpace?.name;
   }, [panelSpace?.name]);
+  const accountMode = Boolean(initialJoin?.account);
   const joinKey =
-    flowOpen && !initialJoin?.account && ownServer && panelSpaceId
-      ? `${String(openSeq)}:${namespace.id}:${panelSpaceId}`
+    flowOpen && ownServer && (accountMode || panelSpaceId !== undefined)
+      ? `${String(openSeq)}:${namespace.id}:${accountMode ? "account" : (panelSpaceId ?? "")}`
       : undefined;
   const activeJoined =
     joinKey && joinedState?.key === joinKey ? joinedState.agent : undefined;
   useEffect(() => {
-    if (!joinKey || !panelSpaceId || activeJoined) return;
+    if (!joinKey || (!accountMode && !panelSpaceId) || activeJoined) return;
     let stopped = false;
     const ms = Math.max(2000, check.checkIntervalSeconds * 1000);
     const spaceId = panelSpaceId;
@@ -574,26 +579,30 @@ export function useJoinControl({
       try {
         const items = await readUnfilteredAgents(webBase, namespace.id);
         if (stopped) return;
+        const live = items.filter((item) => item.disconnected === null);
         if (baselineRef.current?.key !== joinKey) {
           baselineRef.current = {
             key: joinKey,
             set: new Set(
-              items
-                .filter((item) => item.disconnected === null)
-                .flatMap((item) =>
-                  item.spaces.map((space) => `${item.id}:${space.id}`),
-                ),
+              accountMode
+                ? live.map((item) => item.id)
+                : live.flatMap((item) =>
+                    item.spaces.map((space) => `${item.id}:${space.id}`),
+                  ),
             ),
           };
           return;
         }
         const baseline = baselineRef.current.set;
-        const match = items.find(
-          (item) =>
-            item.disconnected === null &&
-            item.spaces.some((space) => space.id === spaceId) &&
-            !baseline.has(`${item.id}:${spaceId}`),
-        );
+        const match = accountMode
+          ? live.find((item) => !baseline.has(item.id))
+          : spaceId
+            ? live.find(
+                (item) =>
+                  item.spaces.some((space) => space.id === spaceId) &&
+                  !baseline.has(`${item.id}:${spaceId}`),
+              )
+            : undefined;
         if (!match) return;
         const pluginEntry = match.sign_ins.reduce<
           { request: string; tool: PluginTool } | undefined
@@ -602,14 +611,18 @@ export function useJoinControl({
           const tool = strictPluginTool(signIn);
           return tool ? { request: signIn.plugin_request, tool } : undefined;
         }, undefined);
+        const matchedSpace = accountMode
+          ? match.spaces[0]
+          : match.spaces.find((space) => space.id === spaceId);
         const spaceName =
-          match.spaces.find((space) => space.id === spaceId)?.name ??
-          panelSpaceNameRef.current ??
-          "";
+          matchedSpace?.name ??
+          (accountMode ? "" : (panelSpaceNameRef.current ?? ""));
         setJoinedState({
           key: joinKey,
           agent: {
+            agentId: match.id,
             agentName: match.name,
+            spaceId: matchedSpace?.id,
             spaceName,
             harness: harnessFor(match),
             tone: toneFor(match.id),
@@ -636,6 +649,7 @@ export function useJoinControl({
     };
   }, [
     joinKey,
+    accountMode,
     panelSpaceId,
     activeJoined,
     check.checkIntervalSeconds,

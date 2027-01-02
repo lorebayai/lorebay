@@ -6,7 +6,6 @@ import {
   useNamedOrderMotion,
 } from "../../../shell/list-motion";
 import { namespaceName } from "../../../shell/namespace-name";
-import { OverlayPresence } from "../../../shell/overlay-presence";
 import { AgentFace, AgentRow, AgentStatus } from "@lorebay/ui/at-work-now";
 import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
 import {
@@ -98,12 +97,18 @@ import {
   DisconnectDialog,
   type DisconnectSelection,
 } from "../disconnect/disconnect-dialog";
+import { ConnectAgentPage } from "../join-prompt/connect-agent-page";
 import {
-  JoinFlow,
   PluginHint,
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
+import {
+  AgentToolPickerCard,
+  SingleAgentHero,
+  isNewSingleAgent,
+  type ConnectToolChoice,
+} from "./my-agents-focus";
 import {
   OutcomeLine as WriteLine,
   type WriteOutcome,
@@ -236,6 +241,12 @@ export interface MyAgentsViewProps {
   myAgentsSetupLine?: ReactNode;
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
   readRetryPrompt?: (agent: string, task: string) => Promise<string>;
+  readFollowUpPrompt?: (agent: string, task: string) => Promise<string>;
+  connectTools?: readonly ConnectToolChoice[];
+  showToolGrid?: boolean;
+  onChooseConnectTool?: (toolId: string) => void;
+  onDoneConnect?: (agentId?: string) => void;
+  initialNowMs?: number;
   setupCardLine?: ReactNode;
 }
 
@@ -826,6 +837,12 @@ export function MyAgentsView({
   myAgentsSetupLine,
   agentRefusalEnd,
   readRetryPrompt,
+  readFollowUpPrompt,
+  connectTools,
+  showToolGrid,
+  onChooseConnectTool,
+  onDoneConnect,
+  initialNowMs,
   setupCardLine,
 }: MyAgentsViewProps) {
   const t = useTranslations();
@@ -849,6 +866,7 @@ export function MyAgentsView({
   const [failedSheetOpen, setFailedSheetOpen] = useState(false);
   const [controlsShown, setControlsShown] = useState(false);
   const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
+  const [fallbackNowMs] = useState(() => Date.now());
   const [toaster] = useState(() => createToaster({ duration: 5000 }));
   const searchInput = useRef<HTMLInputElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -1031,6 +1049,20 @@ export function MyAgentsView({
     (Boolean(historyOpen) ||
       Boolean(displayChoice.facts.disconnected) ||
       total === 0);
+  const isSingleAgent =
+    !noAgents &&
+    !showRosterControls &&
+    !narrowed &&
+    visible.length === 1 &&
+    !showDisconnected;
+  const singleRecord = isSingleAgent ? visible[0] : undefined;
+  const singleIsNew = singleRecord ? isNewSingleAgent(singleRecord) : false;
+  const useToolGrid =
+    noAgents &&
+    !empty?.openSpaces &&
+    !filled(myAgentsSetupLine) &&
+    Boolean(connectTools?.length) &&
+    Boolean(showToolGrid);
   const size = phone ? "touch" : "lg";
   const openJoin = (restore?: () => HTMLElement | null | undefined) => {
     restoreJoinFocus.current = restore;
@@ -1312,6 +1344,18 @@ export function MyAgentsView({
         }
       : undefined;
 
+  if (joinFlowProps) {
+    return (
+      <ConnectAgentPage
+        {...joinFlowProps}
+        onDone={(agentId) => {
+          if (onDoneConnect) onDoneConnect(agentId);
+          else close();
+        }}
+      />
+    );
+  }
+
   const hasDisplayChoices = Boolean(
     displayProps.sorts || displayProps.facts?.length,
   );
@@ -1367,8 +1411,10 @@ export function MyAgentsView({
           {!phone && !noAgents && join && (
             <Button
               ref={addAgentTrigger}
-              leadingIcon={Plus}
-              variant={hasAttentionCard ? "secondary" : "primary"}
+              leadingIcon={singleIsNew ? undefined : Plus}
+              variant={
+                hasAttentionCard || singleIsNew ? "secondary" : "primary"
+              }
               size="md"
               disabled={offline}
               onClick={() => {
@@ -1495,33 +1541,83 @@ export function MyAgentsView({
           </Notice>
         ))}
         {noAgents ? (
-          <AgentSetup
-            namespace={namespace}
-            phone={phone}
-            empty={
-              empty && {
-                connect: empty.connect,
-                openSpaces: empty.openSpaces,
-                createSpaceHref: allowedRouteHref(
-                  webBase,
-                  navigation,
-                  empty.createSpaceHref,
-                  "namespace",
-                ),
-                onCreateSpace: empty.onCreateSpace,
+          useToolGrid && !viewerOnly && connectTools ? (
+            <AgentToolPickerCard
+              namespace={namespace}
+              tools={connectTools}
+              phone={phone}
+              offline={offline}
+              onSelectTool={(toolId) => {
+                restoreJoinFocus.current = () => addAgentTrigger.current;
+                if (onChooseConnectTool) onChooseConnectTool(toolId);
+                else onSelection({ kind: "join" });
+              }}
+              createSpace={
+                !offline && empty?.onCreateSpace && !empty.openSpaces ? (
+                  <Button
+                    className={styles.createSpace}
+                    variant="ghost"
+                    size={phone ? "touch" : "md"}
+                    onClick={empty.onCreateSpace}
+                  >
+                    {t("web.agents.myAgents.orCreateSpaceYourself")}
+                  </Button>
+                ) : empty?.createSpaceHref && !offline ? (
+                  <Link
+                    className={styles.createSpace}
+                    href={
+                      allowedRouteHref(
+                        webBase,
+                        navigation,
+                        empty.createSpaceHref,
+                        "namespace",
+                      ) ?? empty.createSpaceHref
+                    }
+                    onClick={(event) => {
+                      const href = allowedRouteHref(
+                        webBase,
+                        navigation,
+                        empty.createSpaceHref,
+                        "namespace",
+                      );
+                      if (href) followRouteLink(event, href, frame.onNavigate);
+                    }}
+                  >
+                    {t("web.agents.myAgents.orCreateSpaceYourself")}
+                  </Link>
+                ) : undefined
               }
-            }
-            join={join}
-            offline={offline}
-            hasSpaces={spaces.length > 0}
-            viewerOnly={viewerOnly}
-            onJoin={() => {
-              openJoin(() => addAgentTrigger.current);
-            }}
-            onNavigate={frame.onNavigate}
-            setupLine={myAgentsSetupLine}
-            setupCardLine={setupCardLine}
-          />
+              setupLine={setupCardLine}
+            />
+          ) : (
+            <AgentSetup
+              namespace={namespace}
+              phone={phone}
+              empty={
+                empty && {
+                  connect: empty.connect,
+                  openSpaces: empty.openSpaces,
+                  createSpaceHref: allowedRouteHref(
+                    webBase,
+                    navigation,
+                    empty.createSpaceHref,
+                    "namespace",
+                  ),
+                  onCreateSpace: empty.onCreateSpace,
+                }
+              }
+              join={join}
+              offline={offline}
+              hasSpaces={spaces.length > 0}
+              viewerOnly={viewerOnly}
+              onJoin={() => {
+                openJoin(() => addAgentTrigger.current);
+              }}
+              onNavigate={frame.onNavigate}
+              setupLine={myAgentsSetupLine}
+              setupCardLine={setupCardLine}
+            />
+          )
         ) : (
           <>
             {!phone && desktopAttentionShown.length > 0 && (
@@ -1678,43 +1774,71 @@ export function MyAgentsView({
                 )}
               </div>
             )}
-            <NamedOrderMotion
-              list={orderList}
-              intent={orderIntent}
-              order={rosterOrder}
-              query={search}
-              filters={filters}
-              rowSelector="[data-roster-row]"
-            >
-              <div
-                ref={orderList}
-                className={phone ? styles.flatList : styles.rosterCard}
+            {singleRecord ? (
+              <SingleAgentHero
+                record={singleRecord}
+                phone={phone}
+                offline={offline}
+                webBase={webBase}
+                navigation={navigation}
+                canOpenAgent={canOpenAgent}
+                nowMs={initialNowMs ?? fallbackNowMs}
+                onOpenAgent={() => {
+                  onSelection({ kind: "agent", id: singleRecord.id });
+                }}
+                onAddAgent={
+                  join
+                    ? () => {
+                        openJoin(() => addAgentTrigger.current);
+                      }
+                    : undefined
+                }
+                showAddAgent={Boolean(join)}
+                addAgentRef={addAgentTrigger}
+                readFollowUpPrompt={readFollowUpPrompt}
+                agentRefusalEnd={agentRefusalEnd?.[singleRecord.id]}
+              />
+            ) : (
+              <NamedOrderMotion
+                list={orderList}
+                intent={orderIntent}
+                order={rosterOrder}
+                query={search}
+                filters={filters}
+                rowSelector="[data-roster-row]"
               >
-                {!visible.length ? (
-                  <div className={styles.rosterNote}>
-                    {page && page.continuation.kind !== "end" ? (
-                      <p role="status">{t("web.agents.myAgents.noneSoFar")}</p>
-                    ) : narrowed ? (
-                      <NoListMatches
-                        message={t("web.agents.myAgents.noMatch")}
-                        onClear={() => {
-                          onSearch("");
-                          onFilters({});
-                        }}
-                      />
-                    ) : (
-                      <p role="status">
-                        {t("web.agents.myAgents.noCurrentAgents")}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <ul className={styles.list} role="list">
-                    {renderRows(visible)}
-                  </ul>
-                )}
-              </div>
-            </NamedOrderMotion>
+                <div
+                  ref={orderList}
+                  className={phone ? styles.flatList : styles.rosterCard}
+                >
+                  {!visible.length ? (
+                    <div className={styles.rosterNote}>
+                      {page && page.continuation.kind !== "end" ? (
+                        <p role="status">
+                          {t("web.agents.myAgents.noneSoFar")}
+                        </p>
+                      ) : narrowed ? (
+                        <NoListMatches
+                          message={t("web.agents.myAgents.noMatch")}
+                          onClear={() => {
+                            onSearch("");
+                            onFilters({});
+                          }}
+                        />
+                      ) : (
+                        <p role="status">
+                          {t("web.agents.myAgents.noCurrentAgents")}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <ul className={styles.list} role="list">
+                      {renderRows(visible)}
+                    </ul>
+                  )}
+                </div>
+              </NamedOrderMotion>
+            )}
           </>
         )}
         {showDisconnected && (
@@ -1784,18 +1908,16 @@ export function MyAgentsView({
         )}
       </div>
       {(filled(myAgentsBand) ||
-        agentSpend ||
-        connectedTools ||
-        returnedWidget) && (
+        (!noAgents && (agentSpend || connectedTools || returnedWidget))) && (
         <div className={styles.widgetBand}>
           {myAgentsBand}
-          {agentSpend && (
+          {!noAgents && agentSpend && (
             <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
           )}
-          {connectedTools && (
+          {!noAgents && connectedTools && (
             <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
           )}
-          {returnedWidget && (
+          {!noAgents && returnedWidget && (
             <ReturnedAndFailed
               {...returnedWidget}
               size={phone ? "phone" : "M"}
@@ -1889,11 +2011,6 @@ export function MyAgentsView({
           </PhoneSheetContent>
         </PhoneSheet>
       )}
-      <OverlayPresence selection={joinFlowProps}>
-        {(flow, lifecycle) => (
-          <JoinFlow {...flow} overlay lifecycle={lifecycle} />
-        )}
-      </OverlayPresence>
       <DisconnectDialog
         selection={disconnect}
         phone={phone}

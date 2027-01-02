@@ -18,6 +18,7 @@ import type { Translate } from "@lorebay/ui/messages";
 
 import type { ReturnedAndFailedAgentRecord } from "@lorebay/ui/returned-and-failed";
 import { agentPromptResponse, type AgentListPage } from "../../api/agents";
+import { joinPromptTool, type JoinPromptTool } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
@@ -54,6 +55,7 @@ import {
 import { fetchAgentPrompt } from "./agent-prompt-read";
 import { ConnectAi } from "./connect-ai-client";
 import type { Connect } from "./connect-ai-data";
+import { joinToolCatalog, joinToolLabel } from "./join-tools";
 import { useDecisionOutcomes } from "./request-held";
 import {
   clientHold,
@@ -107,6 +109,7 @@ export type MyAgentsClientProps = {
   preservedNamespace?: string;
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
+  initialTool?: JoinPromptTool;
   connect?: Connect;
   /** Opens the connect steps on arrival, for the space `initialJoin` holds. */
   openConnect?: boolean;
@@ -157,6 +160,7 @@ function MyAgentsClientInNamespace({
   preservedNamespace,
   memberSpaces,
   initialJoin,
+  initialTool,
   connect,
   openConnect = false,
   openSpaces = false,
@@ -402,6 +406,7 @@ function MyAgentsClientInNamespace({
     namespace: { id: namespace.id, slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
+    initialTool,
     initialView:
       openConnect && initialJoin?.connectedTool === null ? "connect" : "prompt",
     webBase,
@@ -409,13 +414,41 @@ function MyAgentsClientInNamespace({
     check: connectCheck,
     onReceipt: showLiveReceipt,
   });
+  const updateConnectUrl = (
+    open: boolean,
+    spaceId?: string,
+    tool?: JoinPromptTool,
+  ) => {
+    const baseHref =
+      basedRouteHref(webBase, "my_agents") ?? routePath("my_agents");
+    const url = new URL(baseHref, window.location.origin);
+    if (preservedNamespace)
+      url.searchParams.set("namespace", preservedNamespace);
+    if (open) {
+      url.searchParams.set(
+        "connect",
+        !initialJoin?.account && spaceId ? spaceId : "1",
+      );
+      if (tool) url.searchParams.set("tool", tool);
+    }
+    startTransition(() => {
+      router.replace(url.href, { scroll: false });
+    });
+  };
   const join = joinControl && {
     ...joinControl,
     onConnect: () => {
       openJoin("connect", joinControl.target.id);
+      updateConnectUrl(true, joinControl.target.id, initialTool);
       setSelection({ kind: "join" });
     },
   };
+  const connectTools = joinToolCatalog.map(({ code }) => ({
+    id: code,
+    label: joinToolLabel(code, t),
+  }));
+  const showToolGrid =
+    Boolean(join) && (!connect || connect.state.kind === "card");
 
   const openAgentPage = (id: string) => {
     const href = basedRouteHref(webBase, "agent", { name: id });
@@ -521,9 +554,13 @@ function MyAgentsClientInNamespace({
       return;
     }
     if (next?.kind === "join") {
-      openJoin("prompt");
+      openJoin("connect");
+      updateConnectUrl(true, joinControl?.target.id, initialTool);
       setSelection({ kind: "join" });
       return;
+    }
+    if (next === null && selection?.kind === "join") {
+      updateConnectUrl(false);
     }
     setSelection(next);
   };
@@ -981,6 +1018,38 @@ function MyAgentsClientInNamespace({
         if (response.status === 401) router.refresh();
         if (!response.ok) throw new Error("Couldn’t load the retry prompt.");
         return agentPromptResponse.parse(await response.json()).prompt;
+      }}
+      readFollowUpPrompt={async (agent, task) => {
+        const response = await fetchAgentPrompt(
+          webBase,
+          namespace.id,
+          agent,
+          "follow_up",
+          { task },
+        );
+        if (response.status === 401) router.refresh();
+        if (!response.ok)
+          throw new Error("Couldn’t load the follow-up prompt.");
+        return agentPromptResponse.parse(await response.json()).prompt;
+      }}
+      connectTools={connectTools}
+      showToolGrid={showToolGrid}
+      initialNowMs={roster.nowMs}
+      onChooseConnectTool={(toolId) => {
+        const parsed = joinPromptTool.safeParse(toolId);
+        const tool = parsed.success ? parsed.data : undefined;
+        openJoin("connect", joinControl?.target.id, tool);
+        updateConnectUrl(true, joinControl?.target.id, tool);
+        setSelection({ kind: "join" });
+      }}
+      onDoneConnect={(agentId) => {
+        if (agentId && canOpenAgent) {
+          openAgentPage(agentId);
+          return;
+        }
+        updateConnectUrl(false);
+        setSelection(null);
+        void reloadAll();
       }}
     />
   );

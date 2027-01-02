@@ -1333,6 +1333,16 @@ export function PeopleAgentsStory({
           ? () => Promise.resolve(retryAgentPrompt)
           : undefined
       }
+      connectTools={tools.map(({ id, label }) => ({ id, label }))}
+      showToolGrid={mode === "none-yet" || (mode === "no-agents" && !connect)}
+      onChooseConnectTool={(id) => {
+        setToolId(id);
+        setJoinView("connect");
+        setSelection({ kind: "join" });
+      }}
+      onDoneConnect={() => {
+        setSelection(null);
+      }}
     />
   );
   const framed = me.linksToMe(

@@ -230,8 +230,6 @@
     "./agent-row": "./src/product/agents/agent-row/index.ts",
     "./connected-tool-row": "./src/product/agents/connected-tool-row/index.ts",
     "./connection-note": "./src/product/agents/connection-note/index.ts",
-    "./tool-picker": "./src/product/agents/tool-picker/index.ts",
-    "./setup-picture": "./src/product/agents/setup-picture/index.ts",
     "./scan-notice": "./src/product/knowledge/scan-notice/index.ts",
     "./pebble-strip": "./src/product/knowledge/pebble-strip/index.ts",
     "./review-drag": "./src/product/tasks/review-drag/review-drag.ts",
