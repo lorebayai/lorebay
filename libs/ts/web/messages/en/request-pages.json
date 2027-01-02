@@ -20,6 +20,7 @@
     "waitingCount": "{countNumber, plural, other {{count} waiting}}",
     "blockingCount": "{countNumber, plural, other {{count} blocking}}",
     "noMatches": "No requests match these filters.",
+    "askerBlocking": "<bdi>{name}</bdi>, holds up work",
     "emptySpaceTitle": "No requests waiting",
     "emptyAskedTitle": "Nothing you asked is waiting",
     "emptySpaceLine": "Requests agents send to people in this space show up here.",

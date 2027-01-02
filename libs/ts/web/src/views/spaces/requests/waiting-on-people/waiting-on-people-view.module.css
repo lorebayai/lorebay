@@ -23,6 +23,15 @@
 .people[data-phone] {
   padding: var(--space-md);
   overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.people[data-phone] .personTrigger[data-closed] > svg {
+  transform: rotate(-90deg);
+}
+
+:global([dir="rtl"]) .people[data-phone] .personTrigger[data-closed] > svg {
+  transform: rotate(90deg);
 }
 
 .peopleSummary,
@@ -60,8 +69,27 @@
 }
 
 .peopleRows {
-  margin-block-start: var(--space-xs);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.requestRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.requestRow + .requestRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+a.requestRow:hover,
+a.requestRow:focus-visible {
+  background: var(--color-surface-hover);
 }
 .peopleTitle {
   margin: 0;

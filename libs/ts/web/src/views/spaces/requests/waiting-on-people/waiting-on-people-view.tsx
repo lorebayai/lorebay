@@ -10,6 +10,7 @@ import {
   AccordionTrigger,
 } from "@lorebay/ui/accordion";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { DisplayMenu } from "@lorebay/ui/display-menu";
 import { personInitials } from "@lorebay/ui/person-initials";
 import { useFormats } from "@lorebay/ui/format";
@@ -20,8 +21,10 @@ import { KindMark, type KindActor } from "@lorebay/ui/kind-mark";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { PhonePane } from "@lorebay/ui/request-pane";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
 import { useContext, useState, type ReactNode } from "react";
+import { z } from "zod";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -63,6 +66,28 @@ export function countPeopleRequestVerbs(requests: readonly Request[]) {
 }
 
 const grouping = ["Kind", "Person", "Goal"] as const;
+const displayChoices = z.object({
+  group: z.enum(grouping),
+  newestFirst: z.boolean(),
+  showAge: z.boolean(),
+  filters: z.record(z.string(), z.array(z.string())),
+});
+type DisplayChoices = Omit<z.infer<typeof displayChoices>, "filters"> & {
+  filters: FilterSelections;
+};
+
+function readDisplay(key: string | undefined): DisplayChoices {
+  if (key)
+    try {
+      const result = displayChoices.safeParse(
+        JSON.parse(window.localStorage.getItem(key) ?? "null"),
+      );
+      if (result.success) return result.data;
+    } catch {
+      // Storage can be unavailable when the browser blocks it.
+    }
+  return { group: "Person", newestFirst: false, showAge: false, filters: {} };
+}
 
 const named = (value: string) => ({ value, label: value });
 
@@ -163,19 +188,32 @@ export function PeoplePanel({
     ({ request: { target } }) =>
       (!isSpace || target.spaceId === spaceId) && readable(target.spaceId),
   );
-  const [localGroup, setLocalGroup] = useState<string>("Person");
-  const [newestFirst, setNewestFirst] = useState(false);
-  const [showAge, setShowAge] = useState(false);
-  const [localFilters, setLocalFilters] = useState<FilterSelections>({});
+  const displayKey =
+    readerId && spaceId
+      ? `lorebay.display.waiting-on-people.${spaceId}.${readerId}`
+      : undefined;
+  const [choices, setChoices] = useState(() => readDisplay(displayKey));
+  const { newestFirst, showAge } = choices;
+  const scroll = useBlockScrollFade(phone);
+  function updateDisplay(patch: Partial<DisplayChoices>) {
+    const next = { ...choices, ...patch };
+    setChoices(next);
+    if (displayKey)
+      try {
+        window.localStorage.setItem(displayKey, JSON.stringify(next));
+      } catch {
+        // Keep the current panel usable if storage refuses the write.
+      }
+  }
   const hasGoals = !isSpace || source.some(({ goal }) => goal !== undefined);
   const groupings = grouping.filter((group) => hasGoals || group !== "Goal");
   const format = useFormats();
   const groupBy =
-    groupings.find((group) => group === (view?.group ?? localGroup)) ??
+    groupings.find((group) => group === (view?.group ?? choices.group)) ??
     "Person";
-  const filters = view?.filters ?? localFilters;
-  const setGroupBy = view?.onGroup ?? setLocalGroup;
-  const setFilters = view?.onFilters ?? setLocalFilters;
+  const filters = view?.filters ?? choices.filters;
+  const setFilters =
+    view?.onFilters ?? ((filters) => updateDisplay({ filters }));
   const byId =
     readerId !== undefined || source.some(({ request }) => request.askerId);
   const fields = [
@@ -277,7 +315,11 @@ export function PeoplePanel({
           : t("web.requestPages.waitingOnPeople.heading", { kind: kindKey });
     const key =
       groupBy === "Person"
-        ? (row.personId ?? row.request.id)
+        ? row.personId
+          ? `person:${row.personId}`
+          : isSpace && !row.request.assignedTo
+            ? "unassigned"
+            : `request:${row.request.id}`
         : groupBy === "Goal"
           ? (row.goal ?? "No goal")
           : kindKey;
@@ -328,7 +370,13 @@ export function PeoplePanel({
           id,
           label: t("web.requestPages.waitingOnPeople.groupBy", { group: id }),
         })),
-        onChange: setGroupBy,
+        onChange: (value) => {
+          const group = grouping.find((group) => group === value);
+          if (group) {
+            if (view) view.onGroup(group);
+            else updateDisplay({ group });
+          }
+        },
       }}
       sorts={{
         value: newestFirst ? "newest" : "oldest",
@@ -343,7 +391,7 @@ export function PeoplePanel({
           },
         ],
         onChange: (value) => {
-          setNewestFirst(value === "newest");
+          updateDisplay({ newestFirst: value === "newest" });
         },
       }}
       facts={[
@@ -354,7 +402,7 @@ export function PeoplePanel({
         },
       ]}
       onFactChange={(_, shown) => {
-        setShowAge(shown);
+        updateDisplay({ showAge: shown });
       }}
       filters={filterFields.map(({ id, label, options }) => ({
         id,
@@ -371,9 +419,11 @@ export function PeoplePanel({
       }))}
     />
   );
+  const Groups = groupBy === "Person" ? Accordion : "div";
   const content: ReactNode = (
     <div
-      className={css.people}
+      className={phone ? `${css.people} ${scrollFadeClass}` : css.people}
+      ref={scroll}
       data-phone={phone || undefined}
       role={phone ? "region" : undefined}
       aria-label={phone ? title : undefined}
@@ -423,7 +473,7 @@ export function PeoplePanel({
             }
           />
         ))}
-      <Accordion key={groupBy}>
+      <Groups key={groupBy}>
         {sections.map(({ key, name, items }) => {
           const blocked = items.filter(
             ({ request }) => request.blocking,
@@ -484,6 +534,65 @@ export function PeoplePanel({
               {spread && <p className={css.summary}>{spread}</p>}
               {entries.map(({ row, acts, destination, words }) => {
                 const { request, person, personId } = row;
+                const key = `${request.target.spaceId}:${request.id}`;
+                function open(event: React.MouseEvent<HTMLElement>) {
+                  if (!destination || !isPlainLinkClick(event)) return;
+                  followRouteLink(event, destination, navigation.onNavigate);
+                  close();
+                }
+                if (isSpace && groupBy === "Person") {
+                  const asker = request.askerLabel ?? request.asker;
+                  const Row = destination ? "a" : "div";
+                  return (
+                    <Row
+                      key={key}
+                      href={destination}
+                      onClick={destination ? open : undefined}
+                      className={css.requestRow}
+                    >
+                      {request.person ? (
+                        <Avatar size="md" aria-hidden="true">
+                          <AvatarFallback>
+                            {personInitials(asker, 2)}
+                          </AvatarFallback>
+                        </Avatar>
+                      ) : (
+                        <AgentMark
+                          name={asker}
+                          bareName={request.asker}
+                          harness={request.askerHarness}
+                          badge="corner"
+                          size="md"
+                          hideName
+                          nested
+                        />
+                      )}
+                      <div className={css.readOnlyCopy}>
+                        <strong dir="auto">
+                          {isolateValues(request.fullTitle || request.question)}
+                        </strong>
+                        <span>
+                          {request.blocking ? (
+                            t.rich(
+                              "web.requestPages.waitingOnPeople.askerBlocking",
+                              {
+                                name: asker,
+                                bdi: (chunks) => <bdi>{chunks}</bdi>,
+                              },
+                            )
+                          ) : (
+                            <bdi>{asker}</bdi>
+                          )}
+                        </span>
+                      </div>
+                      {request.minutes >= 24 * 60 && (
+                        <bdi className={css.summary}>
+                          {format.age(request.minutes, "words")}
+                        </bdi>
+                      )}
+                    </Row>
+                  );
+                }
                 const reader = isReader(row);
                 const actor = actors[personId ?? person] ?? { name: person };
                 const detail = t.rich(
@@ -495,7 +604,6 @@ export function PeoplePanel({
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   },
                 );
-                const key = `${request.target.spaceId}:${request.id}`;
                 if (!destination)
                   return (
                     <div className={css.readOnlyRow} key={key}>
@@ -535,15 +643,7 @@ export function PeoplePanel({
                     }
                     pressed={false}
                     choose={() => {}}
-                    onClick={(event) => {
-                      if (!isPlainLinkClick(event)) return;
-                      followRouteLink(
-                        event,
-                        destination,
-                        navigation.onNavigate,
-                      );
-                      close();
-                    }}
+                    onClick={open}
                   />
                 );
               })}
@@ -577,7 +677,7 @@ export function PeoplePanel({
             </section>
           );
         })}
-      </Accordion>
+      </Groups>
     </div>
   );
   return phone && canGoBack ? (
