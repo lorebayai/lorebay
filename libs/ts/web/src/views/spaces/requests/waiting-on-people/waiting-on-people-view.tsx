@@ -23,9 +23,9 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { leaveBackStep, useBackStep } from "../../../../shell/back-step";
 import {
   allowedRouteHref,
-  followRouteLink,
   isPlainLinkClick,
   routeIsVisible,
   type RouteNavigation,
@@ -187,11 +187,12 @@ export function PeoplePanel({
       opened.current = selected;
       list.current?.focus();
     } else if (opened.current !== undefined) {
-      list.current
-        ?.querySelector<HTMLElement>(
+      // A person whose requests are all answered has no row left to focus.
+      (
+        list.current?.querySelector<HTMLElement>(
           `[data-group="${CSS.escape(opened.current)}"]`,
-        )
-        ?.focus();
+        ) ?? list.current
+      )?.focus();
       opened.current = undefined;
     }
   }, [selected]);
@@ -336,6 +337,16 @@ export function PeoplePanel({
       name: t("web.requestPages.waitingOnPeople.yours"),
       items: yours,
     });
+  if (selected !== undefined && !sections.some(({ key }) => key === selected))
+    setSelected(undefined);
+  useBackStep(
+    phone && groupBy === "Person" && selected !== undefined,
+    true,
+    () => {
+      setSelected(undefined);
+      return false;
+    },
+  );
   if (
     !routeIsVisible(navigation, parent) ||
     (isSpace &&
@@ -431,9 +442,15 @@ export function PeoplePanel({
             pressed={false}
             choose={() => {}}
             onClick={(event) => {
-              if (!destination || !isPlainLinkClick(event)) return;
-              followRouteLink(event, destination, navigation.onNavigate);
-              close();
+              const { onNavigate } = navigation;
+              if (!destination || !onNavigate || !isPlainLinkClick(event))
+                return;
+              event.preventDefault();
+              // Going back from a person's step would cancel an earlier navigation.
+              void leaveBackStep().then(() => {
+                onNavigate(destination);
+                close();
+              });
             }}
           />
         );
