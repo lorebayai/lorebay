@@ -687,6 +687,9 @@ pub struct LibrarySettings {
     /// The origin the renderer sidecar reads files from.
     #[builder(default = None)]
     pub render_source_url: Option<Url>,
+    /// User manual address for the agent introduction; `None` omits the line.
+    #[builder(default = None)]
+    pub docs_url: Option<Url>,
     #[builder(default = crate::Settings::default())]
     pub core: crate::Settings,
     #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &lorebay_http::MESSAGES, &crate::MESSAGES])))]

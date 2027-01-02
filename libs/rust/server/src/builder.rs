@@ -72,6 +72,7 @@ use crate::account_mail::ServerAccountMail;
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::capacity::ServerLimits;
+use crate::config::parse_docs_url;
 use crate::confirm_link::ServerConfirmLinkReader;
 use crate::consumers::{NotificationHandlerVersion, notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
@@ -1921,6 +1922,13 @@ impl ServerBuilder {
             .context("missing PreviewRenderer")?
             .kinds();
         settings.render_source_url = self.config.previews.render_source_url.clone();
+        settings.docs_url = self
+            .config
+            .docs_url_enabled()
+            .map(|value| {
+                parse_docs_url(value).context("docs_url must be an HTTP or HTTPS URL with a host")
+            })
+            .transpose()?;
         settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.widget_kinds = WidgetKinds::from(self.widget_kinds.clone());
         settings
