@@ -95,15 +95,6 @@ export const widget = (
   key: WidgetKey,
   size: PageWidget["size"],
 ): PageWidget => ({ id: key, kind: key, size });
-export const gallery = Object.entries(widgets).map(
-  ([kind, [title, group, description]]) => ({
-    kind,
-    title,
-    group,
-    description,
-  }),
-);
-
 export const templates = [
   {
     id: "balanced",

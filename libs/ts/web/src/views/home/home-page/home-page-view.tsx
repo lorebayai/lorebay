@@ -68,7 +68,6 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { requestAddress, widgetTint } from "@lorebay/ui/widget-content";
-import { WidgetGallerySuggestion } from "@lorebay/ui/widget-gallery";
 import {
   ArrowUpRight,
   ChevronRight,
@@ -98,7 +97,6 @@ import {
 
 import {
   catalog,
-  gallery,
   templates,
   widget,
   widgetIcons,
@@ -1453,8 +1451,8 @@ function HomePageContent({
             })()
           ),
       );
-  const galleryOptions = gallery(t).filter(
-    ({ kind }) => widgetKind(kind) && widgetAllowed(kind),
+  const cardOptions = Object.entries(widgetCatalog).filter(
+    ([kind]) => widgetKind(kind) && widgetAllowed(kind),
   );
 
   function updateItem(id: string, update: (item: LayoutItem) => LayoutItem) {
@@ -2500,9 +2498,9 @@ function HomePageContent({
         };
       });
     const onKinds = new Set(draftItems.map(({ kind }) => kind));
-    const offEntries: LayoutListEntry[] = galleryOptions
-      .filter(({ kind }) => !onKinds.has(kind))
-      .map(({ kind, title }) => ({
+    const offEntries: LayoutListEntry[] = cardOptions
+      .filter(([kind]) => !onKinds.has(kind))
+      .map(([kind, { title }]) => ({
         id: `off:${kind}`,
         kind,
         label: title,
@@ -2905,28 +2903,22 @@ function HomePageContent({
               isReleased("suggestions", navigation.released) &&
               widgetAllowed("knowledge") &&
               layout.items.length < homeWidgetLimit && (
-                <WidgetGallerySuggestion
-                  variant="line"
-                  phone={phone}
-                  title={widgetCatalog.knowledge.title}
-                  labels={{
-                    question: (title) =>
-                      t("web.home.view.addWidgetQuestion", { title }),
-                  }}
-                  onAdd={() => {
-                    if (
-                      writeLayout((current) => ({
-                        ...current,
-                        items: [
-                          ...current.items,
-                          widget("knowledge", "S", "suggested-knowledge"),
-                        ],
-                      }))
-                    )
-                      onDismissNotice?.("widget");
-                  }}
-                  onDismiss={() => onDismissNotice?.("widget")}
-                />
+                <div className={css.introNote}>
+                  <span>
+                    {t("web.home.view.addWidgetQuestion", {
+                      title: widgetCatalog.knowledge.title,
+                    })}
+                  </span>
+                  <Button variant="ghost" onClick={() => {}}>
+                    {t("web.home.view.addWidget")}
+                  </Button>
+                  <IconButton
+                    className={css.touchIcon}
+                    icon={X}
+                    label={t("web.home.view.dismissWidget")}
+                    onClick={() => onDismissNotice?.("widget")}
+                  />
+                </div>
               )}
             {noSpace ? (
               filled(emptyCard) ? (

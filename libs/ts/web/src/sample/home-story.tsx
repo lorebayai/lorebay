@@ -330,11 +330,7 @@ function HomeScenario({
   const [draft, setDraft] = useState<HomeLayout>(layout);
   const [editing, setEditing] = useState(initialEdit.includes(state));
   const [panel, setPanel] = useState<HomePanel>(
-    state === "templates"
-      ? "templates"
-      : state === "gallery" || state === "limit"
-        ? "gallery"
-        : null,
+    state === "templates" ? "templates" : null,
   );
   const [mode, setMode] = useState(accountMode(state));
   const [failed, setFailed] = useState(state === "page-failed");

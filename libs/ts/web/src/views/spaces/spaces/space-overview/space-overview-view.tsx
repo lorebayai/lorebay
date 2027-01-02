@@ -333,18 +333,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     props.layout.editor || (lead && canWrite)
       ? props.layout
       : { items: props.layout.items },
-    (kind) => {
-      const widget = widgets[kind];
-      return widget ? (
-        <OverviewWidgetFrame
-          widget={widget}
-          frame={{ size: "S", headingLevel: 2 }}
-          phone={props.phone}
-          navigation={navigation}
-          preview
-        />
-      ) : null;
-    },
     isReleased("layout_versions", navigation.released),
   );
   const next = useRef<HTMLDivElement>(null);
@@ -725,8 +713,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           <OverviewOptionTarget id={item.id} register={mountOptionTarget} />
         ),
       }));
-      const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
-        .flatMap((group) => group.widgets)
+      const offEntries: LayoutListEntry[] = (catalog?.widgets ?? [])
         .filter((item) => !onIds.has(item.id))
         .map((item) => ({
           id: `off:${item.id}`,

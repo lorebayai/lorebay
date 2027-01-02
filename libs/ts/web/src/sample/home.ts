@@ -47,7 +47,6 @@ export const states = {
   follow: "Follow along",
   edit: "Editing",
   templates: "Templates",
-  gallery: "Gallery",
   resize: "Resize and filter",
   limit: "50 widgets",
   "edit-changed": "Editing · Changed on another device",
@@ -307,7 +306,6 @@ export const initialEdit = [
   "edit-changed",
   "edit-refused",
   "templates",
-  "gallery",
   "resize",
   "limit",
 ];

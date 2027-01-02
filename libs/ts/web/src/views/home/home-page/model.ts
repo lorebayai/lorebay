@@ -44,7 +44,7 @@ export type HomeLayout = {
   revision?: number;
   trackTemplate?: "first" | "setup";
 };
-export type HomePanel = "gallery" | "templates" | null;
+export type HomePanel = "templates" | null;
 export const homeWidgetLimit = 50;
 
 export type HomeActionScope = Readonly<{
@@ -79,7 +79,7 @@ export type HomeLayoutChange =
 export type HomeEdit = {
   layout: HomeLayout;
   panel: HomePanel;
-  /** Every widget the save would write, drawn or not, for the gallery's limit. */
+  /** Every widget the save would write, drawn or not, for the layout limit. */
   itemCount?: number;
   /** Return true to accept these exact items before the controlled layout renders. */
   onItemsChange: HomeDraftChange<LayoutItem[]>;

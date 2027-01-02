@@ -228,18 +228,6 @@ export const TemplatesPhone: Story = {
   ...story("templates", true),
   name: "Templates on a phone",
 };
-export const Gallery: Story = {
-  ...story("gallery"),
-  name: "Gallery",
-  args: {
-    state: "gallery",
-    homeUpkeep: <SlotPlaceholder name="homeUpkeep" layout="block" />,
-  },
-};
-export const GalleryPhone: Story = {
-  ...story("gallery", true),
-  name: "Gallery on a phone",
-};
 export const Resize: Story = { ...story("resize"), name: "Resize and filter" };
 export const ResizePhone: Story = {
   ...story("resize", true),
