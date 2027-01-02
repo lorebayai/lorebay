@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::Write;
 use std::process::Output;
 
@@ -10,9 +9,11 @@ use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
-    CliHome, FakeServer, Server, WAIT, api, assert_cancelled, assert_foreign_knowledge_id,
-    assert_json_error, assert_success, body, create, create_entry, knowledge_key, list_items,
-    output_args, piped_yes, show_entry, terminal, without_health_fields,
+    FakeServer, PersonAttachKind, Server, WAIT, api, assert_cancelled, assert_foreign_knowledge_id,
+    assert_json_error, assert_person_upload_resumes, assert_secret_refused, assert_success, body,
+    create, create_entry, knowledge_context, knowledge_key, large_bytes, list_items,
+    mount_upload_step, output_args, piped_yes, refresh_fake_limit, show_entry, terminal,
+    without_health_fields, write_secret_file, write_test_file,
 };
 
 #[tokio::test]
@@ -224,8 +225,9 @@ async fn knowledge_attach_sends_file_to_shown_version() {
     let fake = FakeServer::start().await;
     let entry_id = Uuid::now_v7();
     let route = mount_entry_with_files(&fake, entry_id, json!([])).await;
+    let attach = format!("{route}/{entry_id}/attach");
     Mock::given(method("POST"))
-        .and(path(format!("{route}/{entry_id}/attach")))
+        .and(path(&attach))
         .and(body_partial_json(
             json!({"name": "evidence.txt", "content": "aGVsbG8=", "version": 2}),
         ))
@@ -233,37 +235,188 @@ async fn knowledge_attach_sends_file_to_shown_version() {
         .expect(1)
         .mount(&fake.server)
         .await;
-    let file = fake.home.directory.path().join("evidence.txt");
-    fs::write(&file, b"hello").unwrap();
-    let file = file.to_str().unwrap();
+    let small = write_test_file(fake.home.directory.path(), "evidence.txt", b"hello");
+    let args = ["knowledge", "attach", "Guide", &small, "--space", "team"];
+    assert_success(&fake.run(&args).await);
 
-    let output = fake
-        .run(&["knowledge", "attach", "Guide", file, "--space", "team"])
-        .await;
-
-    assert_success(&output);
+    refresh_fake_limit(&fake, "inline_upload", json!("16B")).await;
+    mount_entry_with_files(&fake, entry_id, json!([])).await;
+    let deck = write_test_file(fake.home.directory.path(), "deck.bin", &[b'x'; 32]);
+    let up = assert_multipart_proposal(&fake, &attach, &deck).await;
+    assert_attach_refusals(&fake, &attach, &deck, &up).await;
 }
 
-#[tokio::test]
-async fn knowledge_attach_rejects_oversized_file_without_reading_to_eof() {
-    let home = CliHome::new();
-    let output = home
+async fn assert_multipart_proposal(fake: &FakeServer, attach: &str, deck: &str) -> String {
+    let ns = api(&format!("/namespaces/{}", fake.namespace_id));
+    let up = format!("/api{ns}/spaces/team/files/{}/upload", Uuid::now_v7());
+    let sid = Uuid::now_v7().to_string();
+    let url = format!("{}{up}?store={sid}", fake.url);
+    let store = json!({"id": sid, "declared_size": 32, "received": 0, "upload": url});
+    let prop = json!({"file": {"id": Uuid::now_v7(), "name": "deck.bin"}, "requests": [{"id": Uuid::now_v7(), "key": "R-1", "kind": "knowledge_edit", "status": "pending", "url": format!("{}/r/prop", fake.url)}]});
+    Mock::given(method("POST"))
+        .and(path(attach))
+        .and(body_partial_json(
+            json!({"name": "deck.bin", "size": 32, "version": 2}),
+        ))
+        .respond_with(ResponseTemplate::new(201).set_body_json(store))
+        .up_to_n_times(1)
+        .mount(&fake.server)
+        .await;
+    mount_upload_step(
+        fake,
+        (&up, &sid),
+        ("offset", "0"),
+        (200, json!({"received": 32})),
+        false,
+    )
+    .await;
+    mount_upload_step(
+        fake,
+        (&up, &sid),
+        ("sent", "32"),
+        (201, prop.clone()),
+        false,
+    )
+    .await;
+    let args = [
+        "knowledge",
+        "attach",
+        "Guide",
+        deck,
+        "--space",
+        "team",
+        "--json",
+    ];
+    let out = fake.run(&args).await;
+    assert_success(&out);
+    assert_eq!(body(&out), prop);
+    let reqs = fake.server.received_requests().await.unwrap_or_default();
+    let start_body = reqs
+        .iter()
+        .find(|r| r.url.path() == attach)
+        .and_then(|r| serde_json::from_slice::<Value>(&r.body).ok());
+    assert!(
+        start_body
+            .as_ref()
+            .is_some_and(|b| b.get("content").is_none())
+    );
+    up
+}
+
+async fn assert_attach_refusals(fake: &FakeServer, attach: &str, deck: &str, up: &str) {
+    let too_big = json!({"code": "file.too_large", "status": 413, "exit_code": 2, "detail": "Too big for server."});
+    Mock::given(method("POST"))
+        .and(path(attach))
+        .respond_with(ResponseTemplate::new(413).set_body_json(too_big))
+        .up_to_n_times(1)
+        .mount(&fake.server)
+        .await;
+    let human = fake
+        .run(&["knowledge", "attach", "Guide", deck, "--space", "team"])
+        .await;
+    assert_eq!(human.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&human.stderr).contains("Too big for server."));
+
+    let sid = Uuid::now_v7().to_string();
+    let store = json!({"id": sid, "declared_size": 32, "received": 0, "upload": format!("{}{up}?store={sid}", fake.url)});
+    Mock::given(method("POST"))
+        .and(path(attach))
+        .respond_with(ResponseTemplate::new(201).set_body_json(store))
+        .mount(&fake.server)
+        .await;
+    let bad_part = json!({"code": "file.larger_than_declared", "status": 422, "exit_code": 2, "detail": "Part exceeded."});
+    mount_upload_step(fake, (up, &sid), ("offset", "0"), (422, bad_part), false).await;
+    let err = fake
         .run(&[
             "knowledge",
             "attach",
             "Guide",
-            "/dev/zero",
+            deck,
             "--space",
             "team",
             "--json",
         ])
         .await;
-    let err = assert_json_error(&output, 2, "cli.usage");
+    assert_json_error(&err, 2, "file.larger_than_declared");
+    let reqs = fake.server.received_requests().await.unwrap_or_default();
+    assert!(!reqs.is_empty());
+    assert!(!reqs.iter().any(|r| {
+        r.url.path() == up
+            && r.url
+                .query()
+                .is_some_and(|q| q.contains("sent=") && q.contains(&sid))
+    }));
+}
+
+#[tokio::test]
+async fn knowledge_attach_resumes_with_same_key_and_original_version() {
+    assert_person_upload_resumes(PersonAttachKind::KnowledgeAttach).await;
+}
+
+#[tokio::test]
+async fn knowledge_attach_with_secret_file_leaves_version_unchanged() {
+    let (server, space) = knowledge_context().await;
+    let before = create_entry(&server, &space, "guide.md", "Summary", "Content").await;
+    let secret = write_secret_file(server.cli_home.directory.path());
+    let key = knowledge_key(1);
+    assert_secret_refused(
+        &server,
+        &space,
+        &[
+            "knowledge",
+            "attach",
+            &key,
+            &secret,
+            "--space",
+            &space,
+            "--json",
+        ],
+    )
+    .await;
+    let after = show_entry(&server, &space, &key).await;
+    assert_eq!(
+        (&after["version"], &after["files"]),
+        (&before["version"], &before["files"])
+    );
+}
+
+#[tokio::test]
+async fn knowledge_attach_uploads_large_file_as_person() {
+    let (server, space) = knowledge_context().await;
+    create_entry(&server, &space, "guide.md", "Summary", "Content").await;
+    let deck = write_test_file(
+        server.cli_home.directory.path(),
+        "deck.bin",
+        &large_bytes(9 * 1024 * 1024),
+    );
+    let key = knowledge_key(1);
+    let attached = server
+        .run(&[
+            "knowledge",
+            "attach",
+            &key,
+            &deck,
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&attached);
+    let attached_json = body(&attached);
+    assert!(attached_json.get("upload").is_none(), "{attached_json}");
+    assert_eq!(
+        (&attached_json["version"], &attached_json["file"]["name"]),
+        (&json!(2), &json!("deck.bin"))
+    );
+
+    let shown = server
+        .run(&["knowledge", "show", &key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
-        err["detail"]
-            .as_str()
-            .is_some_and(|detail| detail.contains("1 MiB")),
-        "{err}"
+        text.contains("Version: 2\n") && text.contains("deck.bin ("),
+        "{text}"
     );
 }
 

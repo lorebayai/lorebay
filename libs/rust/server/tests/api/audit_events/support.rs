@@ -794,16 +794,18 @@ pub async fn delete_file_version_in_host(world: &AuditedWorld, space_slug: &str,
         world.internal,
         ("DELETE", &path),
         &world.alice,
-        json!({"reason":"No longer needed", "confirm":false}),
+        json!({"reason": "", "confirm": false}),
         422,
     )
     .await;
-    let confirmation = preview["confirmation"].as_str().unwrap();
+    let confirmation = preview["confirmation"]
+        .as_str()
+        .expect("delete preview confirmation");
     json_call(
         world.internal,
         ("DELETE", &path),
         &world.alice,
-        json!({"reason":"No longer needed", "confirm":true, "confirmation":confirmation}),
+        json!({"reason":"No longer needed", "confirm":true, "confirmation": confirmation}),
         200,
     )
     .await;

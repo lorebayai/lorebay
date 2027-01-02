@@ -2191,7 +2191,7 @@ pub async fn preview_delete(
                 },
                 lorebay_core::FileVersionDeletion {
                     version,
-                    reason: "No longer needed".into(),
+                    reason: String::new(),
                     confirm: RemovalConfirmation::Preview,
                 },
             )

@@ -26,6 +26,10 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../../primitives/popover";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../primitives/scroll-area";
 import { Switch, SwitchThumb } from "../../primitives/switch";
 import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
@@ -71,7 +75,7 @@ export interface LayoutListProps {
   saveDisabled?: boolean;
   error?: ReactNode;
   entries: readonly LayoutListEntry[];
-  onToggle: (id: string, on: boolean) => void;
+  onToggle: (id: string, on: boolean, index?: number) => void;
   onReorder: (onIds: readonly string[]) => void;
   beforeSets?: ReactNode;
   sets?: readonly LayoutListSet[];
@@ -205,9 +209,13 @@ export function LayoutList({
   const [view, setView] = useState<"list" | "sets">("list");
   const [previewSetId, setPreviewSetId] = useState<string | null>(null);
   const [previewingReset, setPreviewingReset] = useState(false);
+  const [parked, setParked] = useState<
+    readonly { entry: LayoutListEntry; index: number }[]
+  >([]);
   const [showAllOff, setShowAllOff] = useState(false);
   const localTriggerRef = useRef<HTMLButtonElement | null>(null);
   const buttonRef = triggerRef ?? localTriggerRef;
+  const sheetScroll = useBlockScrollFade();
 
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
@@ -217,6 +225,7 @@ export function LayoutList({
       setPreviewSetId(null);
       setPreviewingReset(false);
       setShowAllOff(false);
+      setParked([]);
     }
     if (isControlled) controlledOnOpenChange?.(next);
     else setInternalOpen(next);
@@ -225,7 +234,19 @@ export function LayoutList({
   const heading = title ?? t("ui.widgetPatterns.widgetGrid.edit");
   const controlsDisabled = disabled || saving;
   const onEntries = entries.filter((e) => e.on);
-  const offEntries = entries.filter((e) => !e.on);
+  const parkedRows = parked.filter(
+    ({ entry }) =>
+      !onEntries.some(
+        ({ id, kind, lockedOn }) =>
+          id === entry.id || (lockedOn && kind === entry.kind),
+      ),
+  );
+  const rows = [...onEntries];
+  for (const { entry, index } of parkedRows)
+    rows.splice(index, 0, { ...entry, on: false });
+  const offEntries = entries.filter(
+    (e) => !e.on && !parkedRows.some(({ entry }) => entry.kind === e.kind),
+  );
   const visibleOffEntries =
     phone && !showAllOff && offEntries.length > 2
       ? offEntries.slice(0, 2)
@@ -235,26 +256,47 @@ export function LayoutList({
   const previewSet = sets?.find((s) => s.id === previewSetId);
   const confirming = Boolean(previewSet || previewingReset);
 
-  const sortableEntries: SortableListEntry[] = onEntries.map((entry) => ({
+  const sortableEntries: SortableListEntry[] = rows.map((entry, index) => ({
     id: entry.id,
     zone: "on",
     label: entry.label,
+    sortable: entry.on && !entry.lockedOn,
     trailing: (
       <span className={css.rowActions}>
         {!entry.options && (
           <ScopePicker
             entry={entry}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || !entry.on}
             phone={phone}
           />
         )}
-        {entry.options}
+        {entry.options && <span inert={!entry.on}>{entry.options}</span>}
         <Switch
-          checked
-          disabled={controlsDisabled || entry.lockedOn}
+          checked={entry.on}
+          disabled={
+            controlsDisabled ||
+            entry.lockedOn ||
+            (!entry.on && Boolean(limitReached))
+          }
           aria-label={entry.label}
           onCheckedChange={(checked) => {
-            if (!checked && !entry.lockedOn) onToggle(entry.id, false);
+            if (entry.lockedOn) return;
+            if (!checked) {
+              setParked((current) =>
+                [...current, { entry, index }].sort(
+                  (a, b) => a.index - b.index,
+                ),
+              );
+            } else {
+              setParked((current) =>
+                current.filter((row) => row.entry.id !== entry.id),
+              );
+            }
+            onToggle(
+              entry.id,
+              checked,
+              rows.slice(0, index).filter((row) => row.on).length,
+            );
           }}
         >
           <SwitchThumb />
@@ -292,6 +334,7 @@ export function LayoutList({
                 size={phone ? "touch" : "sm"}
                 disabled={controlsDisabled}
                 onClick={() => {
+                  setParked([]);
                   onReset?.();
                   setPreviewingReset(false);
                   setView("list");
@@ -330,6 +373,7 @@ export function LayoutList({
                 size={phone ? "touch" : "sm"}
                 disabled={controlsDisabled}
                 onClick={() => {
+                  setParked([]);
                   onApplySet?.(previewSet.id);
                   setPreviewSetId(null);
                   setView("list");
@@ -358,6 +402,7 @@ export function LayoutList({
                         onClick={() => {
                           if (set.changes > 0) setPreviewSetId(set.id);
                           else {
+                            setParked([]);
                             onApplySet(set.id);
                             setView("list");
                           }
@@ -405,7 +450,7 @@ export function LayoutList({
       </div>
     ) : (
       <>
-        {onEntries.length > 0 && (
+        {rows.length > 0 && (
           <div className={css.section}>
             <SortableList
               label={heading}
@@ -414,7 +459,11 @@ export function LayoutList({
               disabled={controlsDisabled}
               hideZoneHeading
               onReorder={(next) => {
-                onReorder(next.map((item) => item.id));
+                onReorder(
+                  next
+                    .filter((item) => rows.find(({ id }) => id === item.id)?.on)
+                    .map((item) => item.id),
+                );
               }}
             />
           </div>
@@ -442,39 +491,44 @@ export function LayoutList({
               <Button
                 variant="ghost"
                 size="sm"
-                className={css.moreOff}
-                trailingIcon={ChevronRight}
+                className={css.disclosure}
                 onClick={() => {
                   setShowAllOff(true);
                 }}
               >
-                {t("ui.widgetPatterns.widgetGrid.moreCards", {
-                  count: hiddenOffCount,
-                })}
+                <span className={css.disclosureContent}>
+                  {t("ui.widgetPatterns.widgetGrid.moreCards", {
+                    count: hiddenOffCount,
+                  })}
+                  <Icon icon={ChevronRight} size="sm" />
+                </span>
               </Button>
             )}
             {limitReached && <p className={css.setMeta}>{limitReached}</p>}
           </div>
         )}
         {beforeSets && <div className={css.section}>{beforeSets}</div>}
-        {hasSets && (
-          <div className={css.section}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className={css.setsRow}
-              trailingIcon={ChevronRight}
-              disabled={controlsDisabled}
-              onClick={() => {
-                setView("sets");
-              }}
-            >
-              {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
-            </Button>
-          </div>
-        )}
       </>
     );
+
+  const setsLink = view === "list" && hasSets && (
+    <div className={css.setsFooter}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className={css.disclosure}
+        disabled={controlsDisabled}
+        onClick={() => {
+          setView("sets");
+        }}
+      >
+        <span className={css.disclosureContent}>
+          {t("ui.widgetPatterns.widgetGrid.readyMadeSets")}
+          <Icon icon={ChevronRight} size="sm" />
+        </span>
+      </Button>
+    </div>
+  );
 
   const footer = confirming ? null : mode === "manual" ? (
     <>
@@ -555,7 +609,13 @@ export function LayoutList({
               </div>
             )}
             {error && <div className={css.error}>{error}</div>}
-            <div className={css.sheetScroll}>{body}</div>
+            <div
+              className={[css.sheetScroll, scrollFadeClass].join(" ")}
+              ref={sheetScroll}
+            >
+              {body}
+            </div>
+            {setsLink}
             {footer}
           </div>
         </PhoneSheetContent>
@@ -632,6 +692,7 @@ export function LayoutList({
         >
           {body}
         </div>
+        {setsLink}
         {footer}
       </PopoverContent>
     </Popover>

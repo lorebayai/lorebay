@@ -35,24 +35,8 @@ impl From<AgentFileError> for ApiProblem {
                 AgentFileError::TrimReasonRequired.message(),
             ),
             AgentFileError::TrimUnsupported => lorebay_http::feature_unsupported("trim").into(),
-            AgentFileError::DeleteConfirm(preview) => {
-                let (items, confirmation) = delete_preview_items(&preview);
-                let mut problem = lorebay_http::validation_failed(Vec::new());
-                problem.detail = error_message();
-                problem.preview = Some(items);
-                problem.confirmation = Some(confirmation);
-                problem.into()
-            }
-            AgentFileError::PreviewChanged(preview) => {
-                let (items, confirmation) = delete_preview_items(&preview);
-                let mut problem = Problem::builder()
-                    .code(REQUEST_PREVIEW_CHANGED)
-                    .detail(AgentFileError::PreviewChanged(preview).message())
-                    .build();
-                problem.preview = Some(items);
-                problem.confirmation = Some(confirmation);
-                problem.into()
-            }
+            AgentFileError::DeleteConfirm(preview) => delete_confirm_problem(*preview),
+            AgentFileError::PreviewChanged(preview) => preview_changed_problem(*preview),
             AgentFileError::InvalidReason(over) => Self::invalid(
                 "reason",
                 if over.is_some() {
@@ -282,8 +266,9 @@ fn keys_unavailable(detail: Message, retry_after: Duration) -> ApiProblem {
 }
 
 fn delete_preview_items(
-    preview: &lorebay_core::FileVersionDeletePreview,
+    preview: lorebay_core::FileVersionDeletePreview,
 ) -> (Vec<PreviewItem>, String) {
+    let confirmation = preview.confirmation;
     let record = BTreeMap::from([
         ("number".into(), serde_json::json!(preview.number)),
         ("size".into(), serde_json::json!(preview.size)),
@@ -292,13 +277,38 @@ fn delete_preview_items(
         ("results".into(), serde_json::json!(preview.results)),
         ("pins".into(), serde_json::json!(preview.pins)),
     ]);
-    (
-        vec![
-            PreviewItem::Record(record),
-            PreviewItem::Line(error_message()),
-        ],
-        preview.confirmation.clone(),
-    )
+    let items = vec![
+        PreviewItem::Record(record),
+        PreviewItem::Line(error_message()),
+    ];
+    (items, confirmation)
+}
+
+fn delete_confirm_problem(preview: lorebay_core::FileVersionDeletePreview) -> ApiProblem {
+    let (items, confirmation) = delete_preview_items(preview);
+    let mut problem = lorebay_http::validation_failed(vec![
+        lorebay_problem::InvalidField::builder()
+            .field("confirm")
+            .code("required")
+            .detail(error_message())
+            .build(),
+    ]);
+    problem.detail = error_message();
+    problem.preview = Some(items);
+    problem.confirmation = Some(confirmation);
+    problem.into()
+}
+
+fn preview_changed_problem(preview: lorebay_core::FileVersionDeletePreview) -> ApiProblem {
+    let detail = AgentFileError::PreviewChanged(Box::new(preview.clone())).message();
+    let (items, confirmation) = delete_preview_items(preview);
+    let mut problem = Problem::builder()
+        .code(REQUEST_PREVIEW_CHANGED)
+        .detail(detail)
+        .build();
+    problem.preview = Some(items);
+    problem.confirmation = Some(confirmation);
+    problem.into()
 }
 
 fn error_message() -> Message {

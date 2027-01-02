@@ -18,14 +18,17 @@ import { projectTask } from "../next/pages/task-projection";
 import { projectReading } from "../next/pages/task-reading";
 import { englishTranslator } from "./translator";
 import { formats } from "@lorebay/ui/format";
+import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
+const crewSpaceName = world.spaces.find((space) => space.id === "crew")?.name;
 const agentFact = (agent: string) => ({
   id: "agent",
   label: "Agent",
   value: agent,
   who: agent,
+  harness: world.agents.find((entry) => entry.name === agent)?.harness,
 });
 
 const doneScene: Scene = {
@@ -47,6 +50,7 @@ const workingScene: Scene = {
   spaceId: "crew",
   key: "T-62",
   space: "crew",
+  spaceName: crewSpaceName,
   title: "Rollout notes for support",
   facts: [agentFact("Harbor")],
 };
@@ -95,6 +99,7 @@ const canceledScene: Scene = {
   key: "T-64",
   title: "Partner one-pager",
   space: "crew",
+  spaceName: crewSpaceName,
   viewer: "Elena Ortiz",
   agent: "Quill",
   sponsor: "Priya Nair",
@@ -130,6 +135,7 @@ const viewerReviewScene: Scene = {
   key: "T-71",
   title: "Help center navigation and support schedule",
   space: "crew",
+  spaceName: crewSpaceName,
   viewer: "Dana Brooks",
   agent: "Harbor",
   sponsor: "Elena Ortiz",
@@ -173,6 +179,7 @@ const compareV2Scene: Scene = {
   key: "T-73",
   title: "Onboarding guide and portal redirect",
   space: "crew",
+  spaceName: crewSpaceName,
   viewer: "Elena Ortiz",
   agent: "Harbor",
   sponsor: "Elena Ortiz",
@@ -241,6 +248,7 @@ const reworkCurrentScene: Scene = {
   key: "T-74",
   title: "Verify portal staging redirect",
   space: "crew",
+  spaceName: crewSpaceName,
   viewer: "Elena Ortiz",
   agent: "Harbor",
   sponsor: "Elena Ortiz",
@@ -296,6 +304,7 @@ const verdictWaitingBase: Omit<
   tone: "wait",
   why: "Waiting on you · 20 m ago · ready for review",
   space: "crew",
+  spaceName: crewSpaceName,
   viewer: "Elena Ortiz",
   agent: "Harbor",
   sponsor: "Miles Carter",

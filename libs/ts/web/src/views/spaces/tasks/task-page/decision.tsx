@@ -413,7 +413,12 @@ export function Foot({ view }: { view: TaskView }) {
       {shownAsk && (
         <div className={css.footAsk} key={shownAsk.id}>
           <div className={css.question}>
-            <Mark name={shownAsk.who} bareName={shownAsk.bareName} size="md" />
+            <Mark
+              name={shownAsk.who}
+              bareName={shownAsk.bareName}
+              harness={shownAsk.harness}
+              size="md"
+            />
             <div>
               <h2 tabIndex={-1} data-waiting-title="">
                 {shownAsk.kind === "answer" ? (
@@ -463,7 +468,6 @@ export function Foot({ view }: { view: TaskView }) {
                         name={shownAsk.who}
                         bareName={shownAsk.bareName}
                         label={shownAsk.name}
-                        harness={shownAsk.harness}
                       />
                     ),
                   })}

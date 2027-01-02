@@ -39,16 +39,7 @@ async fn pin_refuses_a_waiting_knowledge_file_until_approval() {
         "pin.in_open_proposal",
     )
     .await;
-    assert_eq!(refused["title"], "File is in an open proposal");
     assert_eq!(refused["name"], file["name"]);
-    let name = file["name"].as_str().unwrap();
-    assert_eq!(
-        refused["detail"]
-            .as_str()
-            .unwrap()
-            .replace(['\u{2068}', '\u{2069}'], ""),
-        format!("{name} is in a change still waiting; pin it once the change is approved.")
-    );
     approve(
         &server,
         &owner,

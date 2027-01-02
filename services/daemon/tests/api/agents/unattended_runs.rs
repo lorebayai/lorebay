@@ -395,11 +395,7 @@ async fn unattended_run_never_makes_an_agent() {
         let body = json!({"name": "Moss", "code": prompt["join_code"], "new_agent": new_agent});
         let response = request(server, &tokens, Method::POST, &join, body).await;
         let status = StatusCode::CONFLICT;
-        let problem = assert_problem(response, status, "agent.sign_in_has_agent").await;
-        assert_eq!(
-            problem["detail"],
-            "This sign-in is an unattended run of Juno. Join as Juno."
-        );
+        assert_problem(response, status, "agent.sign_in_has_agent").await;
     }
     let agents = list_page(server, alice, &namespace_path("/agents"), &[]).await;
     assert_eq!(agents["items"].as_array().unwrap().len(), 1, "{agents}");

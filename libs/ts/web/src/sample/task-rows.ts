@@ -104,11 +104,17 @@ const stories: Fact = {
   }),
   figure: "on",
 };
+const agentHarness = (name: string) =>
+  world.agents.find((agent) => agent.name === name)?.harness;
+const spaceName = (id: string) =>
+  world.spaces.find((space) => space.id === id)?.name;
+
 const harbor: Fact = {
   id: "agent",
   label: "Agent",
   value: "Harbor",
   who: "Harbor",
+  harness: agentHarness("Harbor"),
 };
 
 export const review: Ask = {
@@ -117,6 +123,7 @@ export const review: Ask = {
   id: "review",
   kind: "verdict",
   who: "Harbor",
+  harness: agentHarness("Harbor"),
   verb: "asks",
   age: "1 day",
   title: question,
@@ -136,6 +143,7 @@ const sendDate: Ask = {
   answererId: "elena",
   kind: "answer",
   who: "Harbor",
+  harness: agentHarness("Harbor"),
   verb: "asks",
   age: "14 h",
   title: launchRequest.q,
@@ -172,6 +180,7 @@ const result: Scene = {
   key: "T-19",
   title: "Crew FAQ and emails",
   space: "crew",
+  spaceName: spaceName("crew"),
   viewer: "Elena Ortiz",
   agent: "Harbor",
   sponsor: "Miles Carter",
@@ -244,6 +253,7 @@ export const scenes = {
     key: "T-22",
     title: "Launch email schedule",
     space: "crew",
+    spaceName: spaceName("crew"),
     viewer: "Elena Ortiz",
     agent: "Harbor",
     sponsor: "Miles Carter",
@@ -262,6 +272,7 @@ export const scenes = {
     key: "T-48",
     title: "Book story review calls",
     space: "research",
+    spaceName: spaceName("research"),
     viewer: "Elena Ortiz",
     agent: "Harbor",
     sponsor: "Miles Carter",
@@ -277,6 +288,7 @@ export const scenes = {
       id: "story-order",
       kind: "answer",
       who: "Harbor",
+      harness: agentHarness("Harbor"),
       verb: "asks",
       age: "3 h",
       title: "Which customers go first?",
@@ -302,6 +314,7 @@ export const scenes = {
     key: "T-47",
     title: "Interview follow‑up emails",
     space: "research",
+    spaceName: spaceName("research"),
     viewer: "Elena Ortiz",
     agent: "Harbor",
     sponsor: "Miles Carter",
@@ -319,6 +332,7 @@ export const scenes = {
     key: "T-29",
     title: "Crew launch preview",
     space: "crew",
+    spaceName: spaceName("crew"),
     viewer: "Miles Carter",
     agent: "Harbor",
     sponsor: "Miles Carter",
@@ -363,6 +377,7 @@ export const scenes = {
     key: "T-51",
     title: "Launch week summary",
     space: "crew",
+    spaceName: spaceName("crew"),
     viewer: "Elena Ortiz",
     agent: "Lark",
     sponsor: "Elena Ortiz",
@@ -372,7 +387,16 @@ export const scenes = {
     status: "delivered",
     word: "Done",
     why: "To you",
-    facts: [goal, { id: "agent", label: "Agent", value: "Lark", who: "Lark" }],
+    facts: [
+      goal,
+      {
+        id: "agent",
+        label: "Agent",
+        value: "Lark",
+        who: "Lark",
+        harness: agentHarness("Lark"),
+      },
+    ],
     comments: 0,
   },
   planned: {
@@ -382,6 +406,7 @@ export const scenes = {
     key: "T-45",
     title: "Supplier list",
     space: "ops",
+    spaceName: spaceName("ops"),
     viewer: "Elena Ortiz",
     agent: "Scout",
     sponsor: "Alex Novak",
@@ -391,7 +416,13 @@ export const scenes = {
     why: "Starts Monday",
     facts: [
       { id: "starts", label: "Starts", value: "Monday", figure: "day" },
-      { id: "agent", label: "Agent", value: "Scout", who: "Scout" },
+      {
+        id: "agent",
+        label: "Agent",
+        value: "Scout",
+        who: "Scout",
+        harness: agentHarness("Scout"),
+      },
     ],
     comments: 0,
   },

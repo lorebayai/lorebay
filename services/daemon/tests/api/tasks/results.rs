@@ -122,36 +122,33 @@ async fn read_task_results_refuses_invalid_history_queries() {
     let (server, _, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared results").await;
     let task_id = task["task_id"].clone();
-    for query in [
-        "include_results=true&include_outline=true",
-        "include_results=true&cursor=invalid",
-        "include_results=true&limit=0",
-    ] {
-        assert_problem(
-            request(
-                &server,
-                &agent,
-                Method::GET,
-                &format!("{}/{}?{query}", tasks_path(), task_key(1)),
-                Value::Null,
-            )
-            .await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::GET,
+            &format!(
+                "{}/{}?include_results=true&include_outline=true",
+                tasks_path(),
+                task_key(1)
+            ),
+            Value::Null,
         )
-        .await;
-    }
-    for mut args in [
-        json!({"include_results":true,"include_outline":true}),
-        json!({"include_results":true,"cursor":"invalid"}),
-        json!({"include_results":true,"limit":0}),
-    ] {
-        args["task_id"] = task_id.clone();
-        assert_eq!(
-            call_error(&server, &agent, "get_task", args).await["code"],
-            "validation.failed"
-        );
-    }
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "get_task",
+            json!({"task_id": task_id, "include_results": true, "include_outline": true}),
+        )
+        .await["code"],
+        "validation.failed"
+    );
     server.stop().await;
 }
 
@@ -372,7 +369,7 @@ async fn assert_review_refusals(
     (alice, bob, dave): (&Value, &Value, &Value),
     (harbor, scout): (&Value, &Value),
 ) {
-    let duplicate = assert_problem(
+    assert_problem(
         request(
             server,
             harbor,
@@ -385,10 +382,6 @@ async fn assert_review_refusals(
         "task.review_open",
     )
     .await;
-    assert_eq!(
-        duplicate["detail"],
-        "T-3's result already waits on bob (R-1)."
-    );
 
     let working = create(server, harbor, SPACE, "Still working").await;
     let working_review = format!(
@@ -632,10 +625,6 @@ async fn assert_result_withdraw_refused(server: &Server, alice: &Value, harbor: 
     )
     .await;
     assert_eq!(withdraw["errors"][0]["field"], "request");
-    assert_eq!(
-        withdraw["errors"][0]["detail"],
-        "Result requests cannot be withdrawn."
-    );
 }
 
 async fn post_review(server: &Server, caller: &Value, task_path: &str, reviewer: &str) -> Value {

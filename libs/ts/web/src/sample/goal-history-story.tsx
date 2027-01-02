@@ -91,9 +91,11 @@ function GoalHistoryScenario({
   }
 
   const ready =
-    active && !sample.chapters.some(({ id }) => id === active)
-      ? "unknown"
-      : addressState(state);
+    state === "failed" && !recovered
+      ? "error"
+      : active && !sample.chapters.some(({ id }) => id === active)
+        ? "unknown"
+        : addressState(state);
   const activeSpace = sharedFrame.spaces.find(
     ({ id }) => id === sample.spaceId,
   );
@@ -178,7 +180,14 @@ function GoalHistoryScenario({
               };
             }),
         }
-      : { state: ready }),
+      : ready === "error"
+        ? {
+            state: ready,
+            onRetry: () => {
+              setRecovered(true);
+            },
+          }
+        : { state: ready }),
 
     phone,
     selection: active,
@@ -200,7 +209,8 @@ function GoalHistoryScenario({
       go(spacesAddress);
     },
   };
-  const available = ready === "ready" || ready === "loading";
+  const available =
+    ready === "ready" || ready === "loading" || ready === "error";
 
   if (destination)
     return (

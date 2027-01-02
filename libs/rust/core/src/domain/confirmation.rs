@@ -16,7 +16,7 @@ use crate::members::{AgentCounts, MemberFacts, PersonDeparturePreview};
 pub(crate) enum ConfirmationOperation {
     ArchiveSpace,
     ChangeSpaceRoleCap,
-    DeleteFileVersion,
+    DeleteFile,
     DropGoal,
     EraseKnowledge,
     LeaveSpace,
@@ -145,46 +145,31 @@ impl EraseKnowledgeFacts {
     }
 }
 
-/// Citations shown before deleting a file version.
+/// Affected checks, results, and pins shown before deleting a file version.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FileVersionDeleteFacts {
+pub(crate) struct DeleteFileFacts {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) checks: BTreeSet<(String, String)>,
+    pub(crate) checks: BTreeSet<Uuid>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) results: BTreeSet<(String, i64)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) pins: BTreeSet<Uuid>,
 }
 
-impl FileVersionDeleteFacts {
+impl DeleteFileFacts {
     pub(crate) fn capture(preview: &FileVersionDeletePreview) -> anyhow::Result<Self> {
-        let mut checks = BTreeSet::new();
-        for item in &preview.checks {
-            let goal = item["goal"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("missing check goal key in delete preview"))?;
-            let check = item["check"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("missing check key in delete preview"))?;
-            checks.insert((goal.to_owned(), check.to_owned()));
-        }
+        let checks = parse_uuid_field(&preview.checks, "id")?;
+        let pins = parse_uuid_field(&preview.pins, "id")?;
         let mut results = BTreeSet::new();
         for item in &preview.results {
-            let task = item["task"]
+            let task_id = item["task_id"]
                 .as_str()
-                .ok_or_else(|| anyhow::anyhow!("missing result task key in delete preview"))?;
+                .ok_or_else(|| anyhow::anyhow!("Preview result missing task_id"))?;
             let version = item["version"]
                 .as_i64()
-                .ok_or_else(|| anyhow::anyhow!("missing result version in delete preview"))?;
-            results.insert((task.to_owned(), version));
-        }
-        let mut pins = BTreeSet::new();
-        for item in &preview.pins {
-            let id = item["id"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("missing pin id in delete preview"))?;
-            pins.insert(require_stored_id(id)?);
+                .ok_or_else(|| anyhow::anyhow!("Preview result missing version"))?;
+            results.insert((task_id.to_owned(), version));
         }
         Ok(Self {
             checks,
@@ -528,14 +513,26 @@ impl SpaceRoleCapFacts {
     }
 }
 
+fn parse_uuid_field(items: &[serde_json::Value], key: &str) -> anyhow::Result<BTreeSet<Uuid>> {
+    items
+        .iter()
+        .map(|item| {
+            let raw = item[key]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Preview item missing {key}"))?;
+            require_stored_id(raw).map_err(anyhow::Error::from)
+        })
+        .collect()
+}
+
 /// Operation-specific preview facts carried by a confirmation value.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ConfirmationFacts {
     Archive(ArchiveFacts),
+    DeleteFile(DeleteFileFacts),
     DropGoal(DropGoalFacts),
     EraseKnowledge(EraseKnowledgeFacts),
-    FileVersionDelete(FileVersionDeleteFacts),
     Member(MemberFacts),
     PersonRemoval(PersonRemovalFacts),
     SpaceRoleCap(SpaceRoleCapFacts),
@@ -545,11 +542,9 @@ impl ConfirmationFacts {
     fn covers(&self, current: &Self) -> bool {
         match (self, current) {
             (Self::Archive(shown), Self::Archive(actual)) => shown.covers(actual),
+            (Self::DeleteFile(shown), Self::DeleteFile(actual)) => shown.covers(actual),
             (Self::DropGoal(shown), Self::DropGoal(actual)) => shown.covers(actual),
             (Self::EraseKnowledge(shown), Self::EraseKnowledge(actual)) => shown.covers(actual),
-            (Self::FileVersionDelete(shown), Self::FileVersionDelete(actual)) => {
-                shown.covers(actual)
-            }
             (Self::Member(shown), Self::Member(actual)) => shown.covers(actual),
             (Self::PersonRemoval(shown), Self::PersonRemoval(actual)) => shown.covers(actual),
             (Self::SpaceRoleCap(shown), Self::SpaceRoleCap(actual)) => shown.covers(actual),

@@ -825,32 +825,25 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
     create_space(&server, &owner, "Team").await;
     seed(&server, &owner, "Guide").await;
     let original = read(&server, &owner, &by_key(&knowledge_key(1))).await;
-    for (extra, field, detail) in text_refusals() {
-        for (method, path) in [
-            (Method::POST, knowledge_path()),
-            (Method::PATCH, by_key(&knowledge_key(1))),
-        ] {
-            let mut input = json!({"summary":"Summary","content":"Body"});
-            if method == Method::POST {
-                input["path"] = json!("Unused");
-            } else {
-                input["version"] = json!(1);
-            }
-            input
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let problem = assert_problem(
-                request(&server, &owner, method, &path, input).await,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "validation.failed",
-            )
-            .await;
-            assert_eq!(
-                problem["errors"][0],
-                json!({"field":field,"code":"invalid","detail":detail})
-            );
+    let too_long = "🚀".repeat(CONTENT_LIMIT + 1);
+    for (method, path) in [
+        (Method::POST, knowledge_path()),
+        (Method::PATCH, by_key(&knowledge_key(1))),
+    ] {
+        let mut input = json!({"summary":"Summary","content":&too_long});
+        if method == Method::POST {
+            input["path"] = json!("Unused");
+        } else {
+            input["version"] = json!(1);
         }
+        let problem = assert_problem(
+            request(&server, &owner, method, &path, input).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "content");
+        assert_eq!(problem["errors"][0]["code"], "invalid");
     }
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,

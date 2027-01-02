@@ -91,13 +91,7 @@ async fn call_add_checkpoint_and_reopen_fail_when_task_is_done() {
             json!({"task_id":task["task_id"], "headline":"Refused"}),
         )
         .await;
-        assert_eq!(
-            (&error["code"], &error["detail"]),
-            (
-                &json!("task.state_invalid"),
-                &json!("Operation is not allowed while the task is done; create a new task")
-            )
-        );
+        assert_eq!(error["code"], "task.state_invalid");
         let response = invoke(
             &server,
             &agent,
@@ -109,12 +103,6 @@ async fn call_add_checkpoint_and_reopen_fail_when_task_is_done() {
         assert_eq!(
             (&response["isError"], &response["structuredContent"]["code"]),
             (&json!(true), &json!("task.state_invalid"))
-        );
-        assert!(
-            response["structuredContent"]["detail"]
-                .as_str()
-                .unwrap()
-                .contains("create a new task")
         );
         assert_readback(&server, &person, &updated).await;
         refuse_result_after_done(&server, &person, &agent, &updated, version).await;

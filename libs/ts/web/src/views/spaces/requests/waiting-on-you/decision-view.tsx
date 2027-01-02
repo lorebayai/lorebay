@@ -697,6 +697,8 @@ export function DecisionActions({
   declineDraft,
   keepDecline,
   textKey,
+  needsRest,
+  onShowRest,
   restLabel,
   dialog,
   dialogShell,
@@ -720,6 +722,8 @@ export function DecisionActions({
   declineDraft?: ReasonDraft;
   keepDecline?: boolean;
   textKey?: string;
+  needsRest?: boolean;
+  onShowRest?: (opener: HTMLElement | null) => void;
   restLabel?: string;
   children?: SplitDecisionLayout;
 }) {
@@ -738,6 +742,7 @@ export function DecisionActions({
     if (!tooSoon(details[2])) send(...details);
   };
   const buttons = useRef<HTMLElement>(null);
+  const primaryButtonRef = useRef<HTMLButtonElement>(null);
   const opened = useRef(initialForm ?? -1);
   const size = presentation
     ? "page-action"
@@ -1024,7 +1029,16 @@ export function DecisionActions({
       {handoff}
       {showPrimary && (
         <ReadFirstButton
+          ref={primaryButtonRef}
           textKey={textKey}
+          needsRest={needsRest}
+          onShowRest={
+            onShowRest
+              ? () => {
+                  onShowRest(primaryButtonRef.current);
+                }
+              : undefined
+          }
           restLabel={restLabel}
           showRestCue={presentation === "card" || Boolean(restLabel)}
           variant="primary"

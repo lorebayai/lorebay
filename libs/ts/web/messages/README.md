@@ -71,4 +71,4 @@ Where two rows match one path, the `owners` order in
 | `taskFiles` | `views/spaces/tasks/task-page/add-file.*` |
 | `taskOffer` | `views/spaces/tasks/task-page/offer-*` and by name `task-offer*` |
 | `tasks` | by name `task*`, `use-task*` |
-| `widgetPatterns` | `@lorebay/ui`: `patterns/widget-{grid,gallery}/` |
+| `widgetPatterns` | `@lorebay/ui`: `patterns/widget-grid/` |
