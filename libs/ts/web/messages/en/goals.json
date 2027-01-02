@@ -60,7 +60,7 @@
     "healthState": "{state, select, on_track {On track} at_risk {At risk} off_track {Off track} blocked_goal {Blocked} update_missing {Update missing} other {Proposed}}",
     "healthStillState": "{state, select, on_track {Still on track} at_risk {Still at risk} off_track {Still off track} blocked_goal {Still blocked} update_missing {Still update missing} other {Still proposed}}",
     "checkState": "{state, select, passed {Passed} failed {Failed} claimed_pass {Claimed pass} other {Not checked}}",
-    "checksSummary": "{passed, number} of {total, number} passed",
+    "checksSummary": "{passed, number} of {total, plural, one {# check} other {# checks}} passed",
     "hidePreview": "Hide preview",
     "seeGoal": "See the goal",
     "previewFailed": "Couldn’t load the preview.",

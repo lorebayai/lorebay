@@ -100,15 +100,6 @@
   text-align: center;
 }
 
-.dialog:not([data-phone]) .previewToggle {
-  margin-inline-start: calc(-1 * (var(--button-padding) + var(--space-border)));
-}
-
-.dialog[data-phone] .previewToggle,
-.focused .previewToggle {
-  padding-inline: 0;
-}
-
 .dialog:not([data-phone]) .fileAction {
   margin-inline: calc(-1 * (var(--button-padding) + var(--space-border)));
 }

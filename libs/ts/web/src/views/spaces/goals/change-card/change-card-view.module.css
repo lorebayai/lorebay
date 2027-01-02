@@ -121,6 +121,16 @@
   padding-inline: 0;
 }
 
+.change
+  .previewToggle.previewToggle.previewToggle[data-variant="ghost"]:is(
+    :hover,
+    :disabled,
+    [data-disabled],
+    [aria-disabled="true"]
+  ) {
+  background: transparent;
+}
+
 .previewToggleContent {
   display: inline-flex;
   align-items: center;
