@@ -230,7 +230,11 @@ Confirmation permanently replaces the field, its earlier versions and stored
 copies with `Erased by the server's operator · <Mon D>`, using the UTC date.
 Keys, state, authors and verdict choices stay. Archived and held spaces are
 included. Exports containing the record are refused immediately; future
-exports contain the replacement. Sent mail cannot be recalled.
+exports contain the replacement. Sent mail cannot be recalled. When the
+operator first erases the `prompt` or an option's `label` on an open agent
+Question, the asking agent's next readable response tells it once to withdraw
+the request and ask again; closed Questions and later erasures on the same
+Question add no notice.
 
 The space's Owners and the writer, or the writing agent's sponsor, receive
 an Inbox notice with the reason. Removed and stopped recipients are included;

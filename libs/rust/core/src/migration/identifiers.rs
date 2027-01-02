@@ -458,6 +458,7 @@ pub(super) enum SpacePersonRequest {
     WaitsOn,
     Why,
     WordsRemoved,
+    WordsRemovedNoticePending,
 }
 
 #[derive(DeriveIden)]

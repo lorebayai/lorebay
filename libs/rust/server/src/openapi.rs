@@ -15,7 +15,7 @@ use utoipa::openapi::security::SecurityRequirement;
 use utoipa::openapi::{InfoBuilder, OpenApi, Ref, RefOr, Schema, Server};
 use utoipa::{OpenApi as DeriveOpenApi, PartialSchema};
 
-use crate::delivery::is_skipped_delivery_path;
+use crate::delivery::{is_skipped_delivery_path, is_skipped_notice_path};
 use crate::{HostRoute, Listener, ServerError};
 
 #[derive(Clone, TypedBuilder)]
@@ -237,13 +237,21 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
         .map(|(name, _)| name.clone())
         .collect();
     for (path, item) in &mut document.paths.paths {
+        let skip_delivery = is_skipped_delivery_path(path);
+        let skip_notice = is_skipped_notice_path(path) || path.ends_with("/session-start");
         if host_route(routes, path).is_some()
             || path == "/v1/me/appearance"
             || path == "/v1/me/notification-settings"
-            || is_skipped_delivery_path(path)
+            || (skip_delivery && skip_notice)
         {
             continue;
         }
+        let scope = if !skip_delivery {
+            AugmentationScope::DeliveryAndNotice
+        } else {
+            AugmentationScope::NoticeOnly
+        };
+        let fields = delivery_augmentation_schema(scope);
         for (method, operation) in [
             ("delete", item.delete.as_mut()),
             ("get", item.get.as_mut()),
@@ -264,12 +272,16 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
             {
                 continue;
             }
-            attach_operation_delivery(operation, &object_schemas);
+            attach_operation_delivery(operation, &object_schemas, &fields);
         }
     }
 }
 
-fn attach_operation_delivery(operation: &mut Operation, object_schemas: &BTreeSet<String>) {
+fn attach_operation_delivery(
+    operation: &mut Operation,
+    object_schemas: &BTreeSet<String>,
+    fields: &RefOr<Schema>,
+) {
     for (status, response) in &mut operation.responses.responses {
         if !status.starts_with('2')
             || status == "204"
@@ -294,7 +306,7 @@ fn attach_operation_delivery(operation: &mut Operation, object_schemas: &BTreeSe
         media.schema = Some(RefOr::T(Schema::AllOf(
             AllOfBuilder::new()
                 .item(original)
-                .item(delivery_fields_schema())
+                .item(fields.clone())
                 .build(),
         )));
     }
@@ -317,13 +329,24 @@ fn is_object_schema(schema: &RefOr<Schema>, object_schemas: &BTreeSet<String>) -
     }
 }
 
-fn delivery_fields_schema() -> RefOr<Schema> {
-    ObjectBuilder::new()
-        .property("session_start", Ref::from_schema_name("NamedStartResponse"))
-        .property(
-            "space_context",
-            Ref::from_schema_name("SpaceContextResponse"),
-        )
+#[derive(Clone, Copy)]
+enum AugmentationScope {
+    DeliveryAndNotice,
+    NoticeOnly,
+}
+
+fn delivery_augmentation_schema(scope: AugmentationScope) -> RefOr<Schema> {
+    let mut builder = ObjectBuilder::new();
+    if matches!(scope, AugmentationScope::DeliveryAndNotice) {
+        builder = builder
+            .property("session_start", Ref::from_schema_name("NamedStartResponse"))
+            .property(
+                "space_context",
+                Ref::from_schema_name("SpaceContextResponse"),
+            );
+    }
+    builder
+        .property("notice", ObjectBuilder::new().schema_type(Type::String))
         .into()
 }
 

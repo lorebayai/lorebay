@@ -1224,6 +1224,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         ))
         .col(boolean(SpacePersonRequest::Blocking).default(false))
         .col(boolean(SpacePersonRequest::WordsRemoved).default(false))
+        .col(boolean(SpacePersonRequest::WordsRemovedNoticePending).default(false))
         .col(timestamp_with_time_zone_null(
             SpacePersonRequest::IfNoAnswerAt,
         ))
@@ -1716,9 +1717,24 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ] {
         manager.create_index(definition).await?;
     }
+    words_removed_notice_indexes(manager).await?;
     goal_request_indexes(manager).await?;
     held_edit_indexes(manager).await?;
     arrival_indexes(manager).await
+}
+
+async fn words_removed_notice_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager
+        .create_index(
+            Index::create()
+                .name("space_person_request_tenant_id_requester_agent_id_idx")
+                .table(SpacePersonRequest::Table)
+                .col(SpacePersonRequest::TenantId)
+                .col(SpacePersonRequest::RequesterAgentId)
+                .and_where(Expr::col(SpacePersonRequest::WordsRemovedNoticePending).eq(true))
+                .to_owned(),
+        )
+        .await
 }
 
 async fn held_edit_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

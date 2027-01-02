@@ -859,6 +859,7 @@ fn new_result_request(
         target_version: task.result_version,
         blocking: false,
         words_removed: false,
+        words_removed_notice_pending: false,
         prompt: task.result_headline.clone(),
         why: None,
         meanwhile: None,

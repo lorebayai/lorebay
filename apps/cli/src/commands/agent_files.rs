@@ -464,6 +464,7 @@ async fn search(
         outcome.next = Some(next_page(&format!("{command} {quoted}"), cursor));
     }
     outcome.delivery = output::extract_delivery(&body);
+    outcome.notice = output::extract_notice(&body);
     Ok(outcome)
 }
 

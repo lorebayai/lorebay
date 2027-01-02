@@ -1591,6 +1591,7 @@ pub(super) fn new_request_model(
         target_version: revision,
         blocking: false,
         words_removed: false,
+        words_removed_notice_pending: false,
         prompt: None,
         why: None,
         meanwhile: None,

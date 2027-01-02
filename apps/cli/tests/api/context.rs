@@ -583,3 +583,143 @@ async fn assert_delivery_record(
             .contains("You are working in Open.")
     );
 }
+
+#[tokio::test]
+async fn agent_cli_renders_notice_once_on_empty_list_and_waiting_receipt() {
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let gated = "gated";
+    let notice = "R-1's words were removed by the server's operator. Withdraw R-1 and ask again.";
+    let rev1 = Uuid::now_v7().to_string();
+    mount_notice_routes(&fake, &ns_path, gated, notice).await;
+
+    let agent_home = fake.home.directory.path().join("a1");
+    fake.seed_credentials(&agent_home);
+    assert_empty_list_notice(&fake, &agent_home, gated, notice).await;
+    assert_waiting_receipt_notice(&fake, &agent_home, (gated, &rev1), notice).await;
+}
+
+async fn mount_notice_routes(fake: &FakeServer, ns_path: &str, gated: &str, notice: &str) {
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/{gated}"),
+        200,
+        space_record(
+            &Uuid::now_v7().to_string(),
+            gated,
+            "Gated",
+            &fake.namespace_id,
+        ),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/{gated}/knowledge"),
+        200,
+        json!({
+            "items": [],
+            "next_cursor": null,
+            "session_start": {"text": "You are working in Gated."},
+            "notice": notice,
+        }),
+    )
+    .await;
+    let req_id = Uuid::now_v7().to_string();
+    fake.mount_json(
+        "POST",
+        &format!("{ns_path}/spaces/{gated}/personal-context/proposals"),
+        202,
+        json!({
+            "outcome": "waiting",
+            "waiting_on": "Team lead",
+            "destination": format!("{}/requests/{req_id}", fake.url),
+            "request_id": req_id,
+            "notice": notice,
+        }),
+    )
+    .await;
+}
+
+async fn assert_empty_list_notice(fake: &FakeServer, agent_home: &Path, gated: &str, notice: &str) {
+    let list_human = run_in_home(
+        &fake.home,
+        agent_home,
+        &["knowledge", "list", "--space", gated],
+        None,
+    )
+    .await;
+    assert_success(&list_human);
+    let list_text = String::from_utf8_lossy(&list_human.stdout);
+    assert_eq!(list_text.matches(notice).count(), 1, "{list_text}");
+    assert!(
+        list_text.contains("You are working in Gated."),
+        "{list_text}"
+    );
+
+    let list_json = run_in_home(
+        &fake.home,
+        agent_home,
+        &["knowledge", "list", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert_success(&list_json);
+    let list_lines = stdout_json_lines(&list_json);
+    assert_eq!(list_lines.len(), 2, "{list_lines:?}");
+    assert_eq!(list_lines[0], json!({"notice": notice}));
+    assert_eq!(
+        list_lines[1]["session_start"]["text"],
+        "You are working in Gated."
+    );
+}
+
+async fn assert_waiting_receipt_notice(
+    fake: &FakeServer,
+    agent_home: &Path,
+    (gated, rev1): (&str, &str),
+    notice: &str,
+) {
+    let waiting_human = run_in_home(
+        &fake.home,
+        agent_home,
+        &[
+            "context",
+            "propose",
+            "--space",
+            gated,
+            "--revision",
+            rev1,
+            "--text",
+            "Idea",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(waiting_human.status.code(), Some(5));
+    let waiting_text = String::from_utf8_lossy(&waiting_human.stdout);
+    assert_eq!(waiting_text.matches(notice).count(), 1, "{waiting_text}");
+    assert!(
+        waiting_text.contains("Waiting on: Team lead"),
+        "{waiting_text}"
+    );
+
+    let waiting_json = run_in_home(
+        &fake.home,
+        agent_home,
+        &[
+            "context",
+            "propose",
+            "--space",
+            gated,
+            "--revision",
+            rev1,
+            "--text",
+            "Idea",
+            "--json",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(waiting_json.status.code(), Some(5));
+    assert_eq!(body(&waiting_json)["notice"], notice);
+}

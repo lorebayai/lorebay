@@ -166,6 +166,55 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
 }
 
 #[tokio::test]
+async fn status_prints_notice_for_agent_namespace_in_human_and_json_modes() {
+    let fake = FakeServer::start().await;
+    let agent_id = Uuid::now_v7().to_string();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let notice = "R-1's words were removed by the server's operator. Withdraw R-1 and ask again.";
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/session-start"),
+        200,
+        json!({
+            "agent": {"id": agent_id, "name": "Harbor"},
+            "sponsor": {"id": fake.person_id, "name": fake.username},
+            "namespace": {"id": fake.namespace_id, "slug": "team", "name": "Team"},
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &ns_path,
+        200,
+        json!({
+            "id": fake.namespace_id,
+            "slug": "team",
+            "name": "Team",
+            "kind": "org",
+            "person_id": fake.person_id,
+            "notice": notice,
+        }),
+    )
+    .await;
+    let env = pointer_for_token(
+        &fake.home,
+        &format!("{}/mcp/team/{}", fake.url, fake.namespace_id),
+        "status-notice",
+        &agent_id,
+        "agent-tok",
+    );
+
+    let human = run_shell(&fake.home, &env, &["status"]).await;
+    assert_success(&human);
+    let human_out = stdout(&human);
+    assert_eq!(human_out.matches(notice).count(), 1, "{human_out}");
+
+    let json_out = run_shell(&fake.home, &env, &["status", "--json"]).await;
+    assert_success(&json_out);
+    assert_eq!(body(&json_out)["notice"], notice);
+}
+
+#[tokio::test]
 async fn profile_change_keeps_personal_sign_in_when_username_changes() {
     let fake = FakeServer::start().await;
     let personal = fake.username.clone();

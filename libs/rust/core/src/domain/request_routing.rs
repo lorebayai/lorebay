@@ -1706,6 +1706,7 @@ mod tests {
             target_version: 1,
             blocking: false,
             words_removed: false,
+            words_removed_notice_pending: false,
             if_no_answer_at: None,
             options: None,
             values: None,

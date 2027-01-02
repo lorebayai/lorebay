@@ -72,6 +72,7 @@ const AGENT_HASH: &str = "agent-refresh-hash-must-not-export";
 const SESSION_HASH: &str = "session-refresh-hash-must-not-export";
 
 mod message;
+mod question_notices;
 mod record;
 
 #[tokio::test]

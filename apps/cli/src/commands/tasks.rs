@@ -904,6 +904,7 @@ async fn result_versions(space: &Space, task: &str, page: Page) -> Result<Outcom
             .build(),
     );
     outcome.delivery = output::extract_delivery(&body);
+    outcome.notice = output::extract_notice(&body);
     if let Some(cursor) = body["results"]["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())

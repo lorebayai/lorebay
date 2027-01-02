@@ -48,18 +48,18 @@ const OLD_GOAL: [&str; 8] = [
     "Privatestoppedreason",
 ];
 
-struct Test {
-    fixture: Fixture,
-    cfg: ServerConfig,
-    auth: AuthState,
-    public: SocketAddr,
-    internal: SocketAddr,
-    alice: String,
+pub(super) struct Test {
+    pub(super) fixture: Fixture,
+    pub(super) cfg: ServerConfig,
+    pub(super) auth: AuthState,
+    pub(super) public: SocketAddr,
+    pub(super) internal: SocketAddr,
+    pub(super) alice: String,
     serving: JoinHandle<Result<()>>,
 }
 
 impl Test {
-    async fn new(users: &[&str], stub: Option<&MailStub>) -> Result<Self> {
+    pub(super) async fn new(users: &[&str], stub: Option<&MailStub>) -> Result<Self> {
         ensure_example_built()?;
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);
@@ -87,7 +87,7 @@ impl Test {
         })
     }
 
-    async fn api(&self, call: (&str, &str), body: Value, status: u16) -> Value {
+    pub(super) async fn api(&self, call: (&str, &str), body: Value, status: u16) -> Value {
         json_call(self.internal, call, &self.alice, body, status).await
     }
 
@@ -108,7 +108,12 @@ impl Test {
         Ok(())
     }
 
-    async fn cli(&self, target: &str, field: &str, confirm: Option<&str>) -> Result<String> {
+    pub(super) async fn cli(
+        &self,
+        target: &str,
+        field: &str,
+        confirm: Option<&str>,
+    ) -> Result<String> {
         let mut args = vec![
             "record", "erase", target, "--field", field, "--by", "ops", "--reason", REASON,
         ];
@@ -133,7 +138,7 @@ impl Test {
         Ok(String::from_utf8(output.stdout)?)
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         self.serving.abort();
         let _ = self.serving.await;
         self.fixture.close().await;

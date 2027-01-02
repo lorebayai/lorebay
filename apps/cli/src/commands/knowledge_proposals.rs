@@ -124,7 +124,9 @@ fn build_outcome(listing: &Listing, body: Value) -> Result<Outcome> {
         .as_str()
         .filter(|cursor| !cursor.is_empty())
         .map(|cursor| next_page(&listing.command, cursor));
+    let notice = output::extract_notice(&body);
     let mut outcome = Outcome::list(json_items, ProposalReviewRender { body, groups });
+    outcome.notice = notice;
     outcome.next = next;
     Ok(outcome)
 }
