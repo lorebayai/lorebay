@@ -233,14 +233,19 @@ export function BackLink({
   onNavigate,
   task,
   iconOnly = false,
+  label,
+  compactPhoneLabel = false,
 }: {
   href?: string;
   onNavigate?: (href: string) => void;
   /** A task's own pane goes back to the task, not to the Inbox. */
   task?: { label: string; onBack: () => void };
   iconOnly?: boolean;
+  label?: string;
+  compactPhoneLabel?: boolean;
 }) {
   const t = useTranslations();
+  const shownLabel = label ?? t("web.requestReview.shared.backToInbox");
   const look = {
     variant: "ghost",
     size: "page-action",
@@ -258,7 +263,7 @@ export function BackLink({
     return (
       <IconButton
         icon={ArrowLeft}
-        label={t("web.requestReview.shared.backToInbox")}
+        label={shownLabel}
         size="sm"
         onClick={() => {
           if (onNavigate) onNavigate(href);
@@ -269,12 +274,17 @@ export function BackLink({
   return (
     <Button
       {...look}
+      aria-label={compactPhoneLabel ? shownLabel : undefined}
       render={<a href={href} />}
       onClick={(event) => {
         followRouteLink(event, href, onNavigate);
       }}
     >
-      {t("web.requestReview.shared.backToInbox")}
+      {compactPhoneLabel ? (
+        <span className={css.backLabel}>{shownLabel}</span>
+      ) : (
+        shownLabel
+      )}
     </Button>
   );
 }
@@ -677,7 +687,7 @@ function DecisionScreen({
                   {t("web.stepUpView.stepUpView.claim", {
                     name: `\u2068${request.asker.name}\u2069`,
                   })}
-                </figcaption>
+                </figcaption>{" "}
                 <blockquote>
                   <q dir="auto">{isolateValues(request.claim)}</q>
                 </blockquote>

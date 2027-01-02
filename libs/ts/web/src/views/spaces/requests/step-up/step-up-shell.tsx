@@ -34,6 +34,7 @@ export function StepUpShell({
   headingId,
   subtitle,
   kind = "rule",
+  provenanceWording,
   hideAskerPrefix = false,
   isReversal = false,
   online,
@@ -51,6 +52,7 @@ export function StepUpShell({
   headingId?: string;
   subtitle?: ReactNode;
   kind?: "rule" | "goal" | "goal-decision" | "approval";
+  provenanceWording?: "asksForApproval" | "asks" | "hasBeenTold";
   hideAskerPrefix?: boolean;
   isReversal?: boolean;
   online: boolean;
@@ -162,22 +164,31 @@ export function StepUpShell({
     }
   }
 
+  const framed = kind === "rule" || kind === "approval";
   return (
     <Frame
       title={title}
       headingId={headingId}
       subtitle={subtitle}
-      inFrame={kind === "rule"}
-      className={kind === "rule" ? ruleCss.rulePage : undefined}
+      inFrame={framed}
+      className={
+        framed
+          ? kind === "approval"
+            ? [ruleCss.rulePage, ruleCss.approvalPage].filter(Boolean).join(" ")
+            : ruleCss.rulePage
+          : undefined
+      }
       back={
         <BackLink
           href={model.inboxHref}
           onNavigate={navigation.onNavigate}
           iconOnly={kind === "rule"}
+          label={kind === "approval" ? t("web.stepUp.inboxBack") : undefined}
+          compactPhoneLabel={kind === "approval"}
         />
       }
       topActions={
-        kind === "rule" ? (
+        framed ? (
           <RuleActionsMenu
             targetHref={model.target.href}
             inboxHref={model.inboxHref}
@@ -193,9 +204,14 @@ export function StepUpShell({
             requestKey: model.requestKey ?? undefined,
             target: model.target,
           }}
-          compactRule={kind === "rule"}
+          compactRule={framed}
+          compactWording={
+            provenanceWording ??
+            (kind === "approval" ? "asks" : "asksForApproval")
+          }
+          showInlineMenu={kind === "rule"}
           hideAskerPrefix={hideAskerPrefix}
-          inboxHref={kind === "rule" ? model.inboxHref : undefined}
+          inboxHref={framed ? model.inboxHref : undefined}
           showTargetKey={kind === "goal" || kind === "goal-decision"}
           navigation={navigation}
         />
@@ -231,7 +247,7 @@ export function StepUpShell({
           </Notice>
         </div>
       )}
-      {model.status === "withdrawn" && (
+      {model.status === "withdrawn" && kind !== "approval" && (
         <Notice tone="stale" title={t("web.stepUp.withdrawnTitle")}>
           {model.reason ?? t("web.stepUp.withdrawnDetail")}
         </Notice>

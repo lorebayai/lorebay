@@ -401,10 +401,20 @@ async function readRuleStepUpImpl(
       changes: [],
       action: words?.action ?? "",
       gate: words?.gate ?? "",
+      ...(words?.gate_wording ? { gateWording: words.gate_wording } : {}),
       values: words?.values ?? [],
       ...(preview?.length ? { preview } : {}),
       meanwhile: words?.meanwhile ?? null,
       ...(words?.server_acted ? { serverActed: true } : {}),
+      ...(isReleased("recovery", released)
+        ? {
+            recoveryHref: webAddress(host.bases, routePath("forgot_password"))
+              .href,
+          }
+        : {}),
+      resolvedByViewer: Boolean(
+        viewerPersonId && request.resolution?.by?.id === viewerPersonId,
+      ),
       canApprove,
       canDecline,
       readOnly,
@@ -446,7 +456,7 @@ async function readRuleStepUpImpl(
         ...(space ? { space: space.name } : {}),
       },
       inboxHref: isReleased("inbox", released)
-        ? inboxAddress(resolved.namespaceSlug, request.id).href
+        ? inboxAddress(resolved.namespaceId).href
         : undefined,
       resolution: request.resolution,
       decidedAt: request.decided_at,

@@ -39,7 +39,7 @@
   min-block-size: var(--space-target-touch);
 }
 
-.rulePage.rulePage [data-slot="dialog-footer"] button,
+.rulePage.rulePage [data-slot="dialog-footer"] :is(button, a),
 .rulePage.rulePage .confirmForm button[type="submit"],
 .rulePage.rulePage .confirmForm button[type="button"] {
   font: var(--type-label-button-touch);
@@ -104,15 +104,86 @@
   margin: 0;
 }
 
+.receiptRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3xs) var(--space-md);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+}
+
+.receiptTime {
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+  [data-slot="focused-page-card"] {
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+}
+
+.answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+  [data-slot="focused-page-card"]
+  h1 {
+  text-wrap: balance;
+}
+
+.answeredMeta {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.answeredActions {
+  display: flex;
+  justify-content: center;
+  margin-block-start: var(--space-xs);
+}
+
+.answeredActions > :is(button, a) {
+  inline-size: min(100%, 16.25rem);
+}
+
+.loadingStack {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.loadingFigure {
+  inline-size: min(65%, 14rem);
+  block-size: 3.5rem;
+}
+
+@container (width <= 640px) {
+  .answeredActions > :is(button, a) {
+    inline-size: 100%;
+  }
+}
+
 @container (width > 640px) {
-  .rulePage.rulePage[data-appearance="sheet"]
+  .rulePage.rulePage[data-appearance="sheet"]:not(.approvalPage)
     [data-slot="focused-page-layout"] {
     grid-template-rows: 1fr;
     gap: 0;
   }
 
-  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-head"] {
+  .rulePage.rulePage[data-appearance="sheet"]:not(.approvalPage)
+    [data-slot="focused-page-head"] {
     display: none;
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-head"] {
+    border-block-end: 0;
   }
 
   .rulePage.rulePage[data-appearance="sheet"]
@@ -123,7 +194,7 @@
 
   .rulePage.rulePage[data-appearance="sheet"]
     [data-slot="dialog-footer"]:not([data-stacked]):not([data-measuring])
-    > button {
+    > :is(button, a) {
     flex: 1 1 0;
   }
 }

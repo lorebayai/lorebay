@@ -1,13 +1,18 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn } from "storybook/test";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { readToEnd } from "../../../../sample/story-read-first";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
   approvalStepUpReceipt,
+  sampleAnsweredElsewhereApprovalStepUp,
   sampleApprovalStepUp,
   sampleControlApprovalStepUp,
+  sampleLongApprovalStepUp,
+  sampleNoAmountApprovalStepUp,
   sampleSpacelessControlApprovalStepUp,
+  sampleWithdrawnApprovalStepUp,
 } from "../../../../sample/approval-step-up";
 import { ApprovalStepUpView } from "./approval-step-up-view";
 import { initialCardState } from "./rule-step-up-model";
@@ -33,24 +38,36 @@ const meta = {
   render: function Story(args) {
     const [card, setCard] = useState(args.card);
     return (
-      <ApprovalStepUpView
-        {...args}
-        card={card}
-        onMode={(mode) => {
-          setCard({ ...initialCardState, mode });
-        }}
-        onPassword={(password) => {
-          setCard((current) => ({ ...current, password }));
-        }}
-        onApprove={() => {
-          setCard((current) => ({
-            ...current,
-            mode: "confirming",
-            needsPassword: true,
-          }));
-          args.onApprove();
-        }}
-      />
+      <SampleAppFrame
+        {...sharedFrame}
+        area="inbox"
+        spaceId={args.model.spaceId}
+        origin={{ phone: args.phone }}
+        onNavigate={() => {}}
+        onSignOut={() => {}}
+        onCreateSpace={() => {}}
+        singleKeyShortcuts
+        scrollPhoneWorkspace
+      >
+        <ApprovalStepUpView
+          {...args}
+          card={card}
+          onMode={(mode) => {
+            setCard({ ...initialCardState, mode });
+          }}
+          onPassword={(password) => {
+            setCard((current) => ({ ...current, password }));
+          }}
+          onApprove={() => {
+            setCard((current) => ({
+              ...current,
+              mode: "confirming",
+              needsPassword: true,
+            }));
+            args.onApprove();
+          }}
+        />
+      </SampleAppFrame>
     );
   },
 } satisfies Meta<typeof ApprovalStepUpView>;
@@ -82,6 +99,17 @@ export const GateApprovalPhone: Story = {
   play: GateApproval.play,
 };
 
+export const DetailsOpen: Story = {
+  name: "Gate approval details open",
+  args: { detailsOpen: true },
+};
+
+export const DetailsOpenPhone: Story = {
+  name: "Gate approval details open on a phone",
+  args: { detailsOpen: true, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const PasswordStep: Story = {
   name: "Password step",
   args: { card: passwordCard },
@@ -106,6 +134,21 @@ export const WrongPassword: Story = {
   },
 };
 
+export const WrongPasswordPhone: Story = {
+  name: "Wrong password on a phone",
+  args: {
+    phone: true,
+    card: {
+      ...passwordCard,
+      refusal: {
+        code: "step_up.password_mismatch",
+        detail: "That password doesn't match. Nothing was recorded.",
+      },
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Declining: Story = {
   name: "Declining",
   args: { card: { ...initialCardState, mode: "declining" } },
@@ -113,12 +156,48 @@ export const Declining: Story = {
 
 export const ApprovedReceipt: Story = {
   name: "Approved receipt",
+  args: {
+    model: approvalStepUpReceipt(false),
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+  },
+};
+
+export const ApprovedReceiptPhone: Story = {
+  name: "Approved receipt on a phone",
+  args: {
+    model: approvalStepUpReceipt(false),
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ApprovedNoNext: Story = {
+  name: "Approved receipt without next request",
   args: { model: approvalStepUpReceipt(false) },
 };
 
 export const DeclinedReceipt: Story = {
   name: "Declined receipt",
-  args: { model: approvalStepUpReceipt(true) },
+  args: {
+    model: approvalStepUpReceipt(true),
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+  },
+};
+
+export const AnsweredElsewhere: Story = {
+  name: "Already answered elsewhere",
+  args: {
+    model: sampleAnsweredElsewhereApprovalStepUp,
+    nextRequestHref: "/rowanfield/inbox?request=R-34",
+  },
+};
+
+export const Withdrawn: Story = {
+  name: "Withdrawn",
+  args: {
+    model: sampleWithdrawnApprovalStepUp,
+  },
 };
 
 export const ReadOnly: Story = {
@@ -131,6 +210,28 @@ export const ReadOnly: Story = {
       readOnly: true,
     },
   },
+};
+
+export const Loading: Story = {
+  name: "Loading",
+  args: { loading: true },
+};
+
+export const Failed: Story = {
+  name: "Refresh failed",
+  args: { refreshFailed: true },
+};
+
+export const NoAmount: Story = {
+  name: "Approval without an amount",
+  args: { model: sampleNoAmountApprovalStepUp },
+  play: GateApproval.play,
+};
+
+export const LongManyFacts: Story = {
+  name: "Long names and many facts",
+  args: { model: sampleLongApprovalStepUp },
+  play: GateApproval.play,
 };
 
 export const ControlApproval: Story = {

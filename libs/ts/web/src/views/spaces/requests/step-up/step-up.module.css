@@ -29,6 +29,17 @@
   margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
 }
 
+@container (width <= 640px) {
+  .backLabel {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .who {
   display: flex;
   flex-wrap: wrap;
@@ -156,6 +167,7 @@
 
 .claim figcaption {
   display: inline;
+  margin-inline-end: var(--space-3xs);
   color: var(--color-on-surface-muted);
   font: inherit;
 }
@@ -346,7 +358,7 @@
     flex-direction: column;
   }
 
-  .sheetActions:not([data-measuring]) > button {
+  .sheetActions:not([data-measuring]) > :is(button, a) {
     inline-size: 100%;
   }
 }

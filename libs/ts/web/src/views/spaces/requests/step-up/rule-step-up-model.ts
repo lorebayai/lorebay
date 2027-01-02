@@ -189,10 +189,15 @@ export type ApprovalStepUpModel = StepUpShared & {
   changes: [];
   action: string;
   gate: string;
+  gateWording?: string;
   values: readonly { name: string; value: string }[];
   preview?: readonly string[];
   meanwhile: string | null;
   serverActed?: boolean;
+  recoveryHref?: string;
+  googleHref?: string;
+  frequencyNote?: string;
+  resolvedByViewer?: boolean;
   canApprove: boolean;
   canDecline: boolean;
   readOnly: boolean;

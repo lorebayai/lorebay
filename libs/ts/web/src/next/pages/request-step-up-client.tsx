@@ -67,6 +67,8 @@ import {
   type RuleStepUpResumeEntry,
   type RuleStepUpScope,
 } from "./step-up-resume";
+import { basedRouteHref } from "../../shell/route-navigation";
+import { nextWaitingRequest } from "../actions/request";
 import { usePhone } from "./use-phone";
 
 function scopeOf(model: RequestStepUpModel): RuleStepUpScope {
@@ -98,6 +100,10 @@ export function RequestStepUpClient({
   const [ready, setReady] = useState(!normalHref);
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [nextRequestHref, setNextRequestHref] = useState<{
+    forRequest: string;
+    href: string;
+  }>();
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
@@ -1149,6 +1155,37 @@ export function RequestStepUpClient({
     };
   }, []);
 
+  const approvalNextFrom =
+    model.kind === "approval" && model.status !== "pending" && model.inboxHref
+      ? model.requestId
+      : undefined;
+  const approvalNamespace = model.namespaceId;
+  useEffect(() => {
+    if (!approvalNextFrom) return;
+    let active = true;
+    void nextWaitingRequest(approvalNamespace, approvalNextFrom).then(
+      (next) => {
+        if (!active || !next) return;
+        const inbox = basedRouteHref(webBase, "inbox");
+        if (!inbox) return;
+        const params = new URLSearchParams({
+          namespace: approvalNamespace,
+          request: next.id,
+        });
+        setNextRequestHref({
+          forRequest: approvalNextFrom,
+          href: `${inbox}?${params.toString()}`,
+        });
+      },
+      () => {
+        if (active) setNextRequestHref(undefined);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [approvalNamespace, approvalNextFrom, webBase]);
+
   if (notFound) {
     return <AddressStateView state="unknown" outside="decision" />;
   }
@@ -1186,6 +1223,11 @@ export function RequestStepUpClient({
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
           decisionStatus={decisions.outcome(model.requestId)}
+          nextRequestHref={
+            nextRequestHref?.forRequest === model.requestId
+              ? nextRequestHref.href
+              : undefined
+          }
           navigation={navigation}
           card={{
             ...(cards[model.requestId] ?? initialCardState),

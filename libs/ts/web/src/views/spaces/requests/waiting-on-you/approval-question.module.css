@@ -1,0 +1,30 @@
+.body {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.leadAmount {
+  --amount-figure-size: 4rem;
+  --amount-figure-typography: 600 min(15.5cqi, var(--amount-figure-size)) / 1
+    var(--font-fraunces);
+
+  margin-block: var(--space-xs);
+}
+
+.gateQuote {
+  margin-block: 0;
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.consequence {
+  margin-block: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}

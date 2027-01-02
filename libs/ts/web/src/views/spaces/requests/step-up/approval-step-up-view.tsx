@@ -1,32 +1,37 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { AgentQuote } from "@lorebay/ui/agent-quote";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
-import { isolateValues } from "@lorebay/ui/ltr-value";
+import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
-import { personInitials } from "@lorebay/ui/person-initials";
 import {
   isTextRead,
   ReadFirstButton,
   readFirstKey,
   TextEnd,
 } from "@lorebay/ui/read-first";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { PasswordStep } from "@lorebay/ui/step-up-gate";
-import type { RouteNavigation } from "../../../../shell/route-navigation";
-import { initials } from "../../../people/members/model";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useEffect, useRef, type ReactNode } from "react";
+import {
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
 import { ApprovalBlock } from "../approval-block";
-import { channelWords } from "../goal-outcome";
+import {
+  ApprovalQuestionBody,
+  splitLeadAmount,
+} from "../waiting-on-you/approval-question";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
 import type {
   ApprovalStepUpModel,
   RuleStepUpCardState,
   RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
-import { SheetDetails } from "./evidence";
-import { Receipt } from "./step-up-view";
+import { SheetDetails, TargetLink } from "./evidence";
 import {
   resolveDeclineError,
   SheetActions,
@@ -35,7 +40,6 @@ import {
   useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
-import css from "./step-up.module.css";
 import cardCss from "./rule-step-up.module.css";
 
 export function ApprovalStepUpView({
@@ -45,6 +49,9 @@ export function ApprovalStepUpView({
   refreshFailed,
   signInNotice,
   decisionStatus,
+  nextRequestHref,
+  detailsOpen,
+  loading = false,
   navigation,
   card,
   onApprove,
@@ -61,6 +68,9 @@ export function ApprovalStepUpView({
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
   decisionStatus?: WriteOutcome;
+  nextRequestHref?: string;
+  detailsOpen?: boolean;
+  loading?: boolean;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   onApprove: () => void;
@@ -73,13 +83,53 @@ export function ApprovalStepUpView({
 }) {
   const t = useTranslations();
   const pending = model.status === "pending";
+  const isPasswordStep =
+    pending &&
+    !model.readOnly &&
+    !refreshFailed &&
+    card.mode === "confirming" &&
+    card.needsPassword;
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  const passwordField = useRef<HTMLDivElement | null>(null);
+  const previousPending = useRef(pending);
   const { bindCard, pendingFocusRef } = useStepUpCardFocus(
     [{ id: model.requestId, kind: pending ? "open" : "decided" }],
     { [model.requestId]: card },
   );
+  const passwordRefusal =
+    isPasswordStep &&
+    (card.refusal?.code === "sign_in.locked" ||
+      card.refusal?.code === "step_up.password_mismatch")
+      ? card.refusal
+      : undefined;
+  const passwordError =
+    passwordRefusal?.code === "step_up.password_mismatch"
+      ? t("web.stepUp.wrongPasswordSingle")
+      : passwordRefusal?.code === "sign_in.locked"
+        ? passwordRefusal.retryAtLabel
+          ? t("web.stepUp.lockedRetryAt", {
+              time: passwordRefusal.retryAtLabel,
+            })
+          : resolveDeclineError(t, passwordRefusal)
+        : undefined;
+
+  useEffect(() => {
+    if (previousPending.current && !pending) heading.current?.focus();
+    previousPending.current = pending;
+  }, [pending]);
+
+  useEffect(() => {
+    if (passwordRefusal) passwordField.current?.querySelector("input")?.focus();
+  }, [passwordRefusal]);
+
   const disabled = !online || card.pending;
-  const detailRows = useRequestFactRows(model.opener, model.hears);
   const resolution = model.resolution;
+  const { moneyCount } = splitLeadAmount(model.values);
+  const hasMoney = moneyCount > 0;
+  const isOwnReceipt = Boolean(
+    !pending && resolution && model.resolvedByViewer,
+  );
+  const isOtherOrGone = !pending && !isOwnReceipt;
   const move = (target: "confirm" | "decline" | "continue" | "settled") => {
     pendingFocusRef.current = { changeId: model.requestId, target };
   };
@@ -89,24 +139,49 @@ export function ApprovalStepUpView({
     model.requestId,
     String(model.approveVersion ?? 0),
     model.approvePreview ?? "",
-    model.gate,
+    model.gateWording ?? model.gate,
     model.action,
     JSON.stringify(model.values),
     JSON.stringify(model.preview ?? []),
   );
-  const quoteAgent =
-    model.asker.kind === "agent"
-      ? {
-          name: model.asker.name,
-          letter: model.asker.bareName
-            ? personInitials(model.asker.bareName, 1)
-            : undefined,
-          tone: model.asker.tone,
-        }
-      : {
-          name: model.asker.name,
-          letter: model.asker.initials,
-        };
+  const baseRows = useRequestFactRows(model.opener, model.hears);
+  const detailRows: { id: string; label: string; value: ReactNode }[] = [];
+  if (model.meanwhile) {
+    detailRows.push({
+      id: "meanwhile",
+      label: t("web.stepUp.meanwhileLabel"),
+      value: <bdi>{isolateValues(model.meanwhile)}</bdi>,
+    });
+  }
+  if (model.requestKey) {
+    detailRows.push({
+      id: "request-key",
+      label: t("web.stepUp.requestKeyLabel"),
+      value: <LtrValue>{model.requestKey}</LtrValue>,
+    });
+  }
+  if (model.age) {
+    detailRows.push({
+      id: "age",
+      label: t("web.stepUp.asked"),
+      value: <bdi>{model.age}</bdi>,
+    });
+  }
+  if (model.target.title || model.target.objectKey) {
+    detailRows.push({
+      id: "target",
+      label: t("web.stepUp.targetLabel"),
+      value: (
+        <TargetLink
+          target={model.target}
+          showKey={Boolean(model.target.objectKey)}
+          navigation={navigation}
+        />
+      ),
+    });
+  }
+  detailRows.push(...baseRows);
+
   const declineDetail =
     resolution &&
     resolution.decision === "decline_request" &&
@@ -114,139 +189,232 @@ export function ApprovalStepUpView({
       ? resolution.outcome
       : undefined;
 
-  const title =
-    model.serverActed && model.action.trim()
-      ? model.action
-      : t("web.stepUp.approvalGateTitle");
+  const title = loading
+    ? t("web.stepUp.loading")
+    : !pending
+      ? resolution?.decision === "approve_request"
+        ? isOwnReceipt
+          ? t(
+              hasMoney
+                ? "web.stepUp.approvedPaymentTitle"
+                : "web.stepUp.approvedTitle",
+            )
+          : resolution.by?.name
+            ? t(
+                hasMoney
+                  ? "web.stepUp.answeredElsewhereApprovedPayment"
+                  : "web.stepUp.answeredElsewhereApproved",
+                { name: resolution.by.name },
+              )
+            : t("web.requestStepUp.dialog.decidedApproved")
+        : resolution?.decision === "decline_request"
+          ? isOwnReceipt
+            ? t(
+                hasMoney
+                  ? "web.stepUp.declinedPaymentTitle"
+                  : "web.stepUp.declinedTitle",
+              )
+            : resolution.by?.name
+              ? t(
+                  hasMoney
+                    ? "web.stepUp.answeredElsewhereDeclinedPayment"
+                    : "web.stepUp.answeredElsewhereDeclined",
+                  { name: resolution.by.name },
+                )
+              : t("web.requestStepUp.dialog.decidedRejected")
+          : model.status === "withdrawn"
+            ? t("web.stepUp.withdrawnTitle")
+            : t("web.stepUp.decidedStale")
+      : model.action.trim() || t("web.stepUp.approvalGateTitle");
+
+  const nextHref = nextRequestHref ?? model.inboxHref;
+  const nextLabel = nextRequestHref
+    ? t("web.stepUp.nextRequest")
+    : t("web.stepUp.backToInbox");
+  const nextButton = nextHref ? (
+    <Button
+      variant="primary"
+      size="answer"
+      render={<a href={nextHref} />}
+      onClick={(event) => {
+        followRouteLink(event, nextHref, navigation.onNavigate);
+      }}
+    >
+      {nextLabel}
+    </Button>
+  ) : null;
+
+  const receiptOutcome =
+    resolution?.decision === "decline_request"
+      ? (declineDetail ?? t("web.stepUp.youDeclinedIt"))
+      : t("web.stepUp.youApprovedIt");
+
+  if (loading) {
+    return (
+      <StepUpShell
+        model={model}
+        kind="approval"
+        title={title}
+        online={online}
+        allDecided={false}
+        navigation={navigation}
+        frame={{
+          heading,
+          who: null,
+          className: [cardCss.rulePage, cardCss.approvalPage]
+            .filter(Boolean)
+            .join(" "),
+        }}
+      >
+        <div aria-busy className={cardCss.loadingStack}>
+          <VisuallyHidden role="status">
+            {t("web.stepUp.loading")}
+          </VisuallyHidden>
+          <Skeleton className={cardCss.loadingFigure} />
+          <Skeleton shape="block" />
+          <Skeleton shape="block" />
+        </div>
+      </StepUpShell>
+    );
+  }
 
   return (
     <StepUpShell
       model={model}
       kind="approval"
       title={title}
+      provenanceWording={isOwnReceipt ? "hasBeenTold" : "asks"}
       online={online}
       allDecided={!pending}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
-    >
-      {(model.status !== "withdrawn" || card.refusal) && (
-        <div ref={bindCard(model.requestId)} className={cardCss.change}>
-          {pending && model.readOnly && (
-            <Notice tone="warning">{t("web.goalStepUp.readOnlyNotice")}</Notice>
-          )}
-          {model.status !== "withdrawn" && (
-            <>
-              <ApprovalBlock values={model.values} preview={model.preview} />
-              {model.gate && (
-                <p className={css.policy} dir="auto">
-                  {isolateValues(model.gate)}
-                </p>
-              )}
-              {!model.serverActed && model.action.trim() && (
-                <AgentQuote
-                  agent={quoteAgent}
-                  text={model.action}
-                  label={t("web.stepUp.approvalClaim")}
-                  variant="inline"
-                  defaultExpanded
-                />
-              )}
-              {model.meanwhile && (
-                <p className={css.next} dir="auto">
-                  {t.rich("web.requests.requestDetail.meanwhile", {
-                    quote: (chunks) => <bdi>{chunks}</bdi>,
-                    v: () => <bdi>{isolateValues(model.meanwhile ?? "")}</bdi>,
-                  })}
-                </p>
-              )}
-              {pending && !model.readOnly && (
-                <>
-                  {!model.serverActed && (
-                    <p className={css.next} dir="auto">
-                      {t.rich("web.requests.requestDetail.afterApprove", {
-                        asker: model.asker.name,
-                        brand: t("brand"),
-                        who: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
-                    </p>
-                  )}
-                  <TextEnd textKey={readKey} />
-                </>
-              )}
-            </>
-          )}
-          {detailRows.length > 0 && (
-            <SheetDetails phone={phone} backLabel={t("web.stepUp.back")}>
-              <FactList variant="sheet" facts={detailRows} />
-            </SheetDetails>
-          )}
-          <StepUpRefusal refusal={card.refusal} onReload={onReload} />
-          <OutcomeLine
-            outcome={
-              resolution && decisionStatus?.kind === "accepted"
-                ? undefined
-                : decisionStatus
+      frame={{
+        heading,
+        ...(isOtherOrGone
+          ? {
+              who: null,
+              className: [
+                cardCss.rulePage,
+                cardCss.approvalPage,
+                cardCss.answeredElsewhere,
+              ]
+                .filter(Boolean)
+                .join(" "),
             }
-          />
-          {!pending ? (
-            resolution ? (
-              <Receipt
-                live
-                tone={
-                  resolution.decision === "approve_request" ? "success" : "info"
-                }
-                receipt={{
-                  title: t(
-                    resolution.decision === "approve_request"
-                      ? "web.requestStepUp.dialog.decidedApproved"
-                      : "web.requestStepUp.dialog.decidedRejected",
-                  ),
-                  actor: resolution.by
-                    ? {
-                        name: resolution.by.name,
-                        initials: initials(resolution.by.name),
-                      }
-                    : undefined,
-                  channel: channelWords(t, resolution),
-                  time: model.time,
-                  dateTime: model.decidedAt ?? undefined,
-                  detail: declineDetail,
-                }}
+          : {}),
+      }}
+    >
+      <div ref={bindCard(model.requestId)} className={cardCss.change}>
+        {pending && model.readOnly && (
+          <Notice tone="warning">{t("web.goalStepUp.readOnlyNotice")}</Notice>
+        )}
+        {pending && (
+          <>
+            {model.serverActed ? (
+              !isPasswordStep && (
+                <ApprovalBlock values={model.values} preview={model.preview} />
+              )
+            ) : (
+              <ApprovalQuestionBody
+                values={model.values}
+                preview={model.preview}
+                gateWording={model.gateWording}
+                askerName={model.asker.name}
+                showConsequence={!model.readOnly}
+                compact={isPasswordStep}
               />
-            ) : model.status === "withdrawn" ? null : (
-              <Notice tone="stale" title={t("web.stepUp.decidedStale")}>
-                {model.reason || undefined}
-              </Notice>
+            )}
+            {!model.readOnly && !isPasswordStep && (
+              <TextEnd textKey={readKey} />
+            )}
+          </>
+        )}
+        {isOwnReceipt && (
+          <div className={cardCss.receiptRow} role="status">
+            <span dir="auto">{receiptOutcome}</span>
+            {model.time && (
+              <span className={cardCss.receiptTime}>
+                <bdi>{model.time}</bdi>
+              </span>
+            )}
+          </div>
+        )}
+        {isOtherOrGone && (
+          <>
+            {model.time && (
+              <p className={cardCss.answeredMeta} role="status">
+                <bdi>{model.time}</bdi>
+              </p>
+            )}
+            {!resolution && (model.reason || model.status === "withdrawn") && (
+              <p className={cardCss.answeredMeta} dir="auto">
+                {model.reason ?? t("web.stepUp.withdrawnDetail")}
+              </p>
+            )}
+            {resolution && declineDetail && (
+              <p className={cardCss.answeredMeta} dir="auto">
+                {declineDetail}
+              </p>
+            )}
+          </>
+        )}
+        {!isPasswordStep && !isOtherOrGone && detailRows.length > 0 && (
+          <SheetDetails
+            inPlace
+            defaultOpen={detailsOpen}
+            label={t("web.requests.requestDetail.seeDetails")}
+          >
+            <FactList variant="sheet" facts={detailRows} />
+          </SheetDetails>
+        )}
+        {!passwordRefusal && (
+          <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+        )}
+        <OutcomeLine
+          outcome={
+            resolution && decisionStatus?.kind === "accepted"
+              ? undefined
+              : decisionStatus
+          }
+        />
+        {!pending ? (
+          isOtherOrGone ? (
+            nextButton && (
+              <div className={cardCss.answeredActions}>{nextButton}</div>
             )
-          ) : model.readOnly || refreshFailed ? null : card.mode ===
-            "declining" ? (
-            <ReasonForm
-              form={{
-                label: t("web.goalStepUp.whyDecline"),
-                variant: "optional",
-                options: [],
-                submit: t("web.requestStepUp.dialog.declineSubmit"),
-                cancelLabel: t("web.stepUp.back"),
-              }}
-              phone={phone}
-              actionSize="page-action"
-              footer={SheetActions}
-              focused={{ disabled, focusOnOpen: true }}
-              disabled={disabled}
-              error={resolveDeclineError(t, card.declineError)}
-              onClearError={onClearError}
-              send={(reason) => {
-                move("settled");
-                onDecline(reason || undefined);
-              }}
-              cancel={() => {
-                move("decline");
-                onMode("idle");
-              }}
-            />
-          ) : card.mode === "confirming" && card.needsPassword ? (
+          ) : (
+            nextButton && <SheetActions>{nextButton}</SheetActions>
+          )
+        ) : model.readOnly || refreshFailed ? null : card.mode ===
+          "declining" ? (
+          <ReasonForm
+            form={{
+              label: t("web.goalStepUp.whyDecline"),
+              variant: "optional",
+              options: [],
+              submit: t("web.requestStepUp.dialog.declineSubmit"),
+              cancelLabel: t("web.stepUp.back"),
+            }}
+            phone={phone}
+            actionSize="answer"
+            footer={SheetActions}
+            focused={{ disabled, focusOnOpen: true }}
+            disabled={disabled}
+            error={resolveDeclineError(t, card.declineError)}
+            onClearError={onClearError}
+            send={(reason) => {
+              move("settled");
+              onDecline(reason || undefined);
+            }}
+            cancel={() => {
+              move("decline");
+              onMode("idle");
+            }}
+          />
+        ) : isPasswordStep ? (
+          <div ref={passwordField}>
             <PasswordStep
               value={card.password}
               onValueChange={onPassword}
@@ -260,50 +428,54 @@ export function ApprovalStepUpView({
               }}
               confirmLabel={t("web.requestStepUp.dialog.approve")}
               loadingLabel={t("web.stepUp.approving")}
+              recoveryHref={model.recoveryHref}
+              googleHref={model.googleHref}
+              frequencyNote={model.frequencyNote}
+              error={passwordError}
               disabled={!online}
               loading={card.pending}
             />
-          ) : (
-            (model.canApprove || model.canDecline) && (
-              <SheetActions>
-                {model.canDecline && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="page-action"
-                    disabled={disabled}
-                    data-decline-action=""
-                    onClick={() => {
-                      onMode("declining");
-                    }}
-                  >
-                    {t("web.requestStepUp.dialog.decline")}
-                  </Button>
-                )}
-                {model.canApprove && (
-                  <ReadFirstButton
-                    textKey={readKey}
-                    type="button"
-                    variant="primary"
-                    size="page-action"
-                    disabled={disabled}
-                    loading={card.pending}
-                    focusableWhenDisabled
-                    data-continue-action=""
-                    onClick={() => {
-                      if (disabled || !isTextRead(readKey)) return;
-                      move("settled");
-                      onApprove();
-                    }}
-                  >
-                    {t("web.requestStepUp.dialog.approve")}
-                  </ReadFirstButton>
-                )}
-              </SheetActions>
-            )
-          )}
-        </div>
-      )}
+          </div>
+        ) : (
+          (model.canApprove || model.canDecline) && (
+            <SheetActions>
+              {model.canDecline && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="answer"
+                  disabled={disabled}
+                  data-decline-action=""
+                  onClick={() => {
+                    onMode("declining");
+                  }}
+                >
+                  {t("web.requestStepUp.dialog.decline")}
+                </Button>
+              )}
+              {model.canApprove && (
+                <ReadFirstButton
+                  textKey={readKey}
+                  type="button"
+                  variant="primary"
+                  size="answer"
+                  disabled={disabled}
+                  loading={card.pending}
+                  focusableWhenDisabled
+                  data-continue-action=""
+                  onClick={() => {
+                    if (disabled || !isTextRead(readKey)) return;
+                    move("settled");
+                    onApprove();
+                  }}
+                >
+                  {t("web.requestStepUp.dialog.approve")}
+                </ReadFirstButton>
+              )}
+            </SheetActions>
+          )
+        )}
+      </div>
     </StepUpShell>
   );
 }

@@ -142,6 +142,8 @@ export function Provenance({
   showRequestKey = true,
   showTargetKey = true,
   compactRule = false,
+  compactWording = "asksForApproval",
+  showInlineMenu = true,
   hideAskerPrefix = false,
   inboxHref,
   navigation,
@@ -152,8 +154,11 @@ export function Provenance({
   >;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
-  /** Draws the compact Rule approval asker header, moving key, link and age into Details. */
+  /** Draws the compact asker header, moving key, link and age into Details. */
   compactRule?: boolean;
+  compactWording?: "asksForApproval" | "asks" | "hasBeenTold";
+  /** Renders the overflow menu inside the card header when true. */
+  showInlineMenu?: boolean;
   /** Omits "{asker} asks" for reversing changes where the server note replaces the proposer. */
   hideAskerPrefix?: boolean;
   inboxHref?: string;
@@ -198,9 +203,16 @@ export function Provenance({
         )}
         <div className={css.whoCompactText}>
           <p className={css.contextCompact}>
-            {t.rich("web.requestReview.shared.asksForApproval", {
-              who: () => <strong dir="auto">{asker.name}</strong>,
-            })}
+            {t.rich(
+              compactWording === "hasBeenTold"
+                ? "web.requestReview.shared.hasBeenTold"
+                : compactWording === "asks"
+                  ? "web.requestReview.shared.asks"
+                  : "web.requestReview.shared.asksForApproval",
+              {
+                who: () => <strong dir="auto">{asker.name}</strong>,
+              },
+            )}
           </p>
           {target.space && (
             <span className={css.spaceLine}>
@@ -208,12 +220,14 @@ export function Provenance({
             </span>
           )}
         </div>
-        <RuleActionsMenu
-          className={css.whoCompactMore}
-          targetHref={target.href}
-          inboxHref={inboxHref}
-          navigation={navigation}
-        />
+        {showInlineMenu && (
+          <RuleActionsMenu
+            className={css.whoCompactMore}
+            targetHref={target.href}
+            inboxHref={inboxHref}
+            navigation={navigation}
+          />
+        )}
       </div>
     );
   }
@@ -264,14 +278,19 @@ export function Provenance({
 export function SheetDetails({
   label,
   phone = false,
+  inPlace = false,
   phoneLabel,
   backLabel,
+  defaultOpen,
   children,
 }: {
   label?: string;
   phone?: boolean;
+  /** Keeps the disclosure inline at every width instead of opening a second phone sheet. */
+  inPlace?: boolean;
   phoneLabel?: string;
   backLabel?: string;
+  defaultOpen?: boolean;
   children?: ReactNode;
 }) {
   const t = useTranslations();
@@ -279,10 +298,11 @@ export function SheetDetails({
   const fallback = label ?? t("web.requestReview.shared.details");
   return (
     <SharedSheetDetails
-      phone={phone}
+      phone={inPlace ? false : phone}
       label={fallback}
       phoneLabel={phoneLabel ?? fallback}
       backLabel={backLabel ?? t("web.requestReview.shared.backToInbox")}
+      defaultOpen={defaultOpen}
     >
       {children}
     </SharedSheetDetails>
