@@ -470,45 +470,54 @@ pub async fn read_started_agent_file(
                 if parent.knowledge_id.is_some() {
                     return read_started_knowledge_file(state, handle, caller, (parent, row)).await;
                 }
-                let task_id = row.task_id.ok_or(AgentFileError::NotFound)?;
-                let task = TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_id(&task_id.to_string())
-                    .await?
-                    .ok_or(AgentFileError::NotFound)?;
-                if row.completed_at.is_some() {
-                    return Ok(StartedAgentFile::Completed(
-                        replayed(
-                            handle.transaction(),
-                            state.settings(),
-                            caller,
-                            (parent, &row),
-                            (encode_task_id(task.random_id), task.title),
-                        )
-                        .await?,
-                    ));
-                }
-                if row.refused_at.is_some() {
-                    return Err(ended_store_error(&row, caller, &state.settings().catalogs));
-                }
-                if !caller.is_agent() {
-                    check_file_report((state, handle), &task, caller).await?;
-                    preflight_store_hold(handle, &row).await?;
-                }
-                part_open(&row, received(&row)?)?;
-                let store = store_answer(
-                    handle,
-                    caller,
-                    (&parent, &row),
-                    state,
-                    (encode_task_id(task.random_id), task.title),
-                )
-                .await?;
-                Ok(StartedAgentFile::Open(store))
+                read_started_task_file(state, handle, caller, (parent, row)).await
             },
         )
         .await
+}
+
+async fn read_started_task_file(
+    state: &LibraryState,
+    handle: &OperationHandle<'_>,
+    caller: &Caller,
+    (parent, row): (file::Model, version::Model),
+) -> Result<StartedAgentFile, AgentFileError> {
+    let task_id = row.task_id.ok_or(AgentFileError::NotFound)?;
+    let task = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&task_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    if row.completed_at.is_some() {
+        return Ok(StartedAgentFile::Completed(
+            replayed(
+                handle.transaction(),
+                state.settings(),
+                caller,
+                (parent, &row),
+                (encode_task_id(task.random_id), task.title),
+            )
+            .await?,
+        ));
+    }
+    if row.refused_at.is_some() {
+        return Err(ended_store_error(&row, caller, &state.settings().catalogs));
+    }
+    if !caller.is_agent() {
+        check_file_report((state, handle), &task, caller).await?;
+        preflight_store_hold(handle, &row).await?;
+    }
+    part_open(&row, received(&row)?)?;
+    let store = store_answer(
+        handle,
+        caller,
+        (&parent, &row),
+        state,
+        (encode_task_id(task.random_id), task.title),
+    )
+    .await?;
+    Ok(StartedAgentFile::Open(store))
 }
 
 fn is_scrubbed_removed_goal_file(parent: &file::Model, row: &version::Model) -> bool {
