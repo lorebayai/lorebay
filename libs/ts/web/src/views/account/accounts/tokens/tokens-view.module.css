@@ -90,6 +90,7 @@
 
 .referenceLink.referenceLink {
   display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
   inline-size: auto;
   min-block-size: auto;

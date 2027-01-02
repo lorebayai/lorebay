@@ -258,6 +258,8 @@ export function SettingsTokensClient({
 
   const pendingKey = useRef<string | null>(null);
   const activeResumeKey = useRef<string | null>(null);
+  const createInFlight = useRef(false);
+  const receiptOpen = useRef(false);
   const desktopNewButton = useRef<HTMLButtonElement | null>(null);
   const webBaseRef = useRef("");
   const currentNamespaceIdRef = useRef("");
@@ -325,6 +327,7 @@ export function SettingsTokensClient({
           value: created.secret,
           summary: formatTokenSummary(t, draft, namespaces, "receipt"),
         };
+        receiptOpen.current = true;
         setDialog({ kind: "receipt", secret });
       } else {
         setDialog(undefined);
@@ -344,53 +347,93 @@ export function SettingsTokensClient({
 
   const sendCreate = useCallback(
     async (draft: TokenDraft, explicitKey?: string) => {
+      if (createInFlight.current || receiptOpen.current) {
+        return;
+      }
+      createInFlight.current = true;
       const idempotencyKey =
         explicitKey ?? pendingKey.current ?? newIdempotencyKey();
       pendingKey.current = idempotencyKey;
       setFeedback(undefined);
       setDialog({ kind: "create", draft, busy: true });
 
-      const result = await networkResult(() =>
-        createTokenAction({
-          viewerId,
-          idempotencyKey,
-          returnPath,
-          namespaceId: draft.namespaceId,
-          spaceId: draft.spaceId || null,
-          name: draft.name,
-          can: draft.can,
-          expires: draft.expires,
-        }),
-      );
+      try {
+        const result = await networkResult(() =>
+          createTokenAction({
+            viewerId,
+            idempotencyKey,
+            returnPath,
+            namespaceId: draft.namespaceId,
+            spaceId: draft.spaceId || null,
+            name: draft.name,
+            can: draft.can,
+            expires: draft.expires,
+          }),
+        );
 
-      if (result.ok) {
-        handleCreated(draft, result.value);
-        return;
-      }
-
-      if (result.code === "session.fresh_sign_in_required") {
-        if (data.proof.canVerifyPassword) {
-          const resumeKey = holdResume(draft, idempotencyKey);
-          setGoogleHref(
-            data.proof.googleProvider && resumeKey && webBaseRef.current
-              ? freshSignInUrl(webBaseRef.current, {
-                  resumeKey,
-                  purpose: "token",
-                })
-              : undefined,
-          );
-          setDialog({ kind: "proof", draft });
+        if (result.ok) {
+          handleCreated(draft, result.value);
           return;
         }
-        const resumeKey = holdResume(draft, idempotencyKey);
-        if (resumeKey && webBaseRef.current) {
-          window.location.assign(
-            freshSignInUrl(webBaseRef.current, {
-              resumeKey,
-              purpose: "token",
-            }),
-          );
+
+        if (result.code === "session.fresh_sign_in_required") {
+          if (data.proof.canVerifyPassword) {
+            const resumeKey = holdResume(draft, idempotencyKey);
+            setGoogleHref(
+              data.proof.googleProvider && resumeKey && webBaseRef.current
+                ? freshSignInUrl(webBaseRef.current, {
+                    resumeKey,
+                    purpose: "token",
+                  })
+                : undefined,
+            );
+            setDialog({ kind: "proof", draft });
+            return;
+          }
+          const resumeKey = holdResume(draft, idempotencyKey);
+          if (resumeKey && webBaseRef.current) {
+            window.location.assign(
+              freshSignInUrl(webBaseRef.current, {
+                resumeKey,
+                purpose: "token",
+              }),
+            );
+            return;
+          }
+          setDialog({
+            kind: "create",
+            draft,
+            error: actionErrorText(
+              t,
+              result,
+              "web.account.tokens.feedback.createFailed",
+            ),
+          });
           return;
+        }
+
+        if (result.code === "token.viewer_read_only") {
+          pendingKey.current = null;
+          const key = draft.spaceId
+            ? `${draft.namespaceId}:${draft.spaceId}`
+            : draft.namespaceId;
+          const reason =
+            result.detail ?? t("web.account.tokens.form.readOnlyFallback");
+          setReadOnlyOverrides((prev) => {
+            const next = new Map(prev);
+            next.set(key, reason);
+            return next;
+          });
+          setDialog({
+            kind: "create",
+            draft: { ...draft, can: "read" },
+            error: reason,
+          });
+          return;
+        }
+
+        if (result.code !== "unavailable") {
+          pendingKey.current = null;
         }
         setDialog({
           kind: "create",
@@ -401,41 +444,9 @@ export function SettingsTokensClient({
             "web.account.tokens.feedback.createFailed",
           ),
         });
-        return;
+      } finally {
+        createInFlight.current = false;
       }
-
-      if (result.code === "token.viewer_read_only") {
-        pendingKey.current = null;
-        const key = draft.spaceId
-          ? `${draft.namespaceId}:${draft.spaceId}`
-          : draft.namespaceId;
-        const reason =
-          result.detail ?? t("web.account.tokens.form.readOnlyFallback");
-        setReadOnlyOverrides((prev) => {
-          const next = new Map(prev);
-          next.set(key, reason);
-          return next;
-        });
-        setDialog({
-          kind: "create",
-          draft: { ...draft, can: "read" },
-          error: reason,
-        });
-        return;
-      }
-
-      if (result.code !== "unavailable") {
-        pendingKey.current = null;
-      }
-      setDialog({
-        kind: "create",
-        draft,
-        error: actionErrorText(
-          t,
-          result,
-          "web.account.tokens.feedback.createFailed",
-        ),
-      });
     },
     [
       data.proof.canVerifyPassword,
@@ -450,96 +461,104 @@ export function SettingsTokensClient({
 
   const sendVerifyPassword = useCallback(
     async (draft: TokenDraft, password: string) => {
+      if (createInFlight.current || receiptOpen.current) {
+        return;
+      }
+      createInFlight.current = true;
       const idempotencyKey = pendingKey.current ?? newIdempotencyKey();
       pendingKey.current = idempotencyKey;
       setDialog({ kind: "proof", draft, busy: true });
 
-      const resumeKey =
-        activeResumeKey.current ?? holdResume(draft, idempotencyKey);
-      const result = await networkResult(() =>
-        verifyAndCreateTokenAction({
-          viewerId,
-          idempotencyKey,
-          returnPath,
-          namespaceId: draft.namespaceId,
-          spaceId: draft.spaceId || null,
-          name: draft.name,
-          can: draft.can,
-          expires: draft.expires,
-          password,
-          ...(resumeKey ? { resumeKey } : {}),
-        }),
-      );
+      try {
+        const resumeKey =
+          activeResumeKey.current ?? holdResume(draft, idempotencyKey);
+        const result = await networkResult(() =>
+          verifyAndCreateTokenAction({
+            viewerId,
+            idempotencyKey,
+            returnPath,
+            namespaceId: draft.namespaceId,
+            spaceId: draft.spaceId || null,
+            name: draft.name,
+            can: draft.can,
+            expires: draft.expires,
+            password,
+            ...(resumeKey ? { resumeKey } : {}),
+          }),
+        );
 
-      if (result.ok) {
-        handleCreated(draft, result.value);
-        return;
-      }
-
-      if (result.code === "session.second_step_required") {
-        if (resumeKey && webBaseRef.current) {
-          const base = webBaseRef.current.replace(/\/+$/u, "");
-          const nextUrl = new URL(base + returnPath);
-          nextUrl.searchParams.set("resume", resumeKey);
-          const secondStep = new URL(base + routePath("second_step"));
-          secondStep.searchParams.set(
-            "next",
-            `${nextUrl.pathname}${nextUrl.search}`,
-          );
-          window.location.assign(secondStep.href);
+        if (result.ok) {
+          handleCreated(draft, result.value);
           return;
         }
-      }
 
-      if (result.code === "token.viewer_read_only") {
-        pendingKey.current = null;
-        const key = draft.spaceId
-          ? `${draft.namespaceId}:${draft.spaceId}`
-          : draft.namespaceId;
-        const reason =
-          result.detail ?? t("web.account.tokens.form.readOnlyFallback");
-        setReadOnlyOverrides((prev) => {
-          const next = new Map(prev);
-          next.set(key, reason);
-          return next;
-        });
-        setDialog({
-          kind: "create",
-          draft: { ...draft, can: "read" },
-          error: reason,
-        });
-        return;
-      }
-
-      if (
-        ("stage" in result && result.stage === "create") ||
-        result.code === "token.name_taken" ||
-        result.code === "token.expiry_too_long"
-      ) {
-        if (result.code !== "unavailable") {
-          pendingKey.current = null;
+        if (result.code === "session.second_step_required") {
+          if (webBaseRef.current) {
+            const base = webBaseRef.current.replace(/\/+$/u, "");
+            const nextUrl = new URL(base + returnPath);
+            if (resumeKey) nextUrl.searchParams.set("resume", resumeKey);
+            const secondStep = new URL(base + routePath("second_step"));
+            secondStep.searchParams.set(
+              "next",
+              `${nextUrl.pathname}${nextUrl.search}`,
+            );
+            window.location.assign(secondStep.href);
+            return;
+          }
         }
+
+        if (result.code === "token.viewer_read_only") {
+          pendingKey.current = null;
+          const key = draft.spaceId
+            ? `${draft.namespaceId}:${draft.spaceId}`
+            : draft.namespaceId;
+          const reason =
+            result.detail ?? t("web.account.tokens.form.readOnlyFallback");
+          setReadOnlyOverrides((prev) => {
+            const next = new Map(prev);
+            next.set(key, reason);
+            return next;
+          });
+          setDialog({
+            kind: "create",
+            draft: { ...draft, can: "read" },
+            error: reason,
+          });
+          return;
+        }
+
+        if (
+          ("stage" in result && result.stage === "create") ||
+          result.code === "token.name_taken" ||
+          result.code === "token.expiry_too_long"
+        ) {
+          if (result.code !== "unavailable") {
+            pendingKey.current = null;
+          }
+          setDialog({
+            kind: "create",
+            draft,
+            error: actionErrorText(
+              t,
+              result,
+              "web.account.tokens.feedback.createFailed",
+            ),
+          });
+          return;
+        }
+
         setDialog({
-          kind: "create",
+          kind: "proof",
           draft,
           error: actionErrorText(
             t,
             result,
-            "web.account.tokens.feedback.createFailed",
+            "web.account.tokens.feedback.signInFailed",
           ),
         });
-        return;
+      } finally {
+        createInFlight.current = false;
       }
-
-      setDialog({
-        kind: "proof",
-        draft,
-        error: actionErrorText(
-          t,
-          result,
-          "web.account.tokens.feedback.signInFailed",
-        ),
-      });
     },
     [handleCreated, holdResume, returnPath, t, viewerId],
   );
@@ -620,6 +639,9 @@ export function SettingsTokensClient({
   }, [sendCreate, viewerId]);
 
   const openCreate = useCallback(() => {
+    if (createInFlight.current || receiptOpen.current) {
+      return;
+    }
     clearResume();
     pendingKey.current = newIdempotencyKey();
     setFeedback(undefined);
@@ -630,6 +652,7 @@ export function SettingsTokensClient({
   }, [clearResume, data.namespaces]);
 
   const closeDialog = useCallback(() => {
+    if (createInFlight.current) return;
     clearResume();
     pendingKey.current = null;
     setDialog(undefined);
@@ -701,6 +724,7 @@ export function SettingsTokensClient({
             }}
             onClose={closeDialog}
             onBackToForm={(draft) => {
+              if (createInFlight.current) return;
               clearResume();
               setDialog({ kind: "create", draft });
             }}
@@ -714,6 +738,7 @@ export function SettingsTokensClient({
               void sendEnd(id, kind);
             }}
             onDismissSecret={() => {
+              receiptOpen.current = false;
               setDialog(undefined);
             }}
           />

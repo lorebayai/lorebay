@@ -316,11 +316,12 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         key={presentation}
         presentation={presentation}
         open={open}
-        closeOnOutsidePress={false}
+        dismissible={false}
+        onDismissAttempt={(details) => {
+          if (details.reason === "escape-key") requestTokenClose(true);
+        }}
         onOpenChange={(next, details) => {
-          if (next || details.reason !== "escape-key") return;
-          details.cancel();
-          requestTokenClose(true);
+          if (!next) details.cancel();
         }}
       >
         <DialogBackdrop className={styles.backdrop} />

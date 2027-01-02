@@ -1,5 +1,6 @@
 import "server-only";
 
+import { host } from "@host";
 import { getTranslations } from "next-intl/server";
 
 import {
@@ -12,6 +13,7 @@ import { isReleased } from "../capabilities";
 import { emailSignInOnly } from "../next/auth/account-entry";
 import { routePath } from "../routes";
 import { namespaceName } from "../shell/namespace-name";
+import { webAddress } from "./address";
 import { call, WebApiError } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { readAllSpaces, readFrameTimeZone, readProfile } from "./frame";
@@ -110,7 +112,7 @@ async function readProofCapabilities(): Promise<TokensProofCapabilities> {
   const recoveryHref =
     discovery.capabilities.account.includes("recovery") &&
     isReleased("recovery", released)
-      ? routePath("forgot_password")
+      ? webAddress(host.bases, routePath("forgot_password")).href
       : undefined;
   const hasGoogleOidc =
     isReleased("social_sign_in", released) &&

@@ -15,7 +15,7 @@ import {
 } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
-import { requestAddress } from "../../server/address";
+import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
@@ -228,6 +228,12 @@ export async function createTokenAction(
   };
 }
 
+function tokenResumeNext(returnPath: string, resumeKey?: string): string {
+  const url = webAddress(host.bases, returnPath);
+  if (resumeKey) url.searchParams.set("resume", resumeKey);
+  return `${url.pathname}${url.search}`;
+}
+
 export async function verifyAndCreateTokenAction(
   raw: z.input<typeof verifyAndCreateTokenInput>,
 ): Promise<CreateTokenActionResult> {
@@ -309,9 +315,7 @@ export async function verifyAndCreateTokenAction(
       }
 
       if (answer.kind === "next_page" && answer.page === "second_step") {
-        const resumeNext = resumeKey
-          ? `${returnPath}?resume=${encodeURIComponent(resumeKey)}`
-          : returnPath;
+        const resumeNext = tokenResumeNext(returnPath, resumeKey);
         if (answer.changes) {
           const pendingSession = await host.session.read(
             liveCookies(answer.changes.cookies),
@@ -369,12 +373,29 @@ export async function verifyAndCreateTokenAction(
       store.set(clearFreshChallenge());
       proofState.verified = true;
 
-      // Pass the newly minted access token explicitly because React cache() memoized the old session.
-      const created = await call(
-        createToken,
-        { namespace: namespaceId, name, space: spaceId, can, expires },
-        { token: newSession.accessToken, idempotencyKey },
-      );
+      let created;
+      try {
+        // Pass the newly minted access token explicitly because React cache() memoized the old session.
+        created = await call(
+          createToken,
+          { namespace: namespaceId, name, space: spaceId, can, expires },
+          { token: newSession.accessToken, idempotencyKey },
+        );
+      } catch (error) {
+        if (
+          error instanceof WebApiError &&
+          error.code === "session.second_step_required"
+        ) {
+          store.set(
+            freshReturnCookie({
+              viewerId: viewer.userId,
+              next: tokenResumeNext(returnPath, resumeKey),
+            }),
+          );
+          return { stage: "proof", code: "session.second_step_required" };
+        }
+        throw error;
+      }
       return { created: toCreatedPayload(created) };
     },
     { messageKey: "web.account.tokens.feedback.createFailed" },

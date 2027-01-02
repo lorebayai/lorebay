@@ -125,10 +125,17 @@ export function TokenForm({
       phone={phone}
       hideClose
       hideDefaultDone
-      onClose={onClose}
+      onClose={() => {
+        if (!dialog.busy) onClose();
+      }}
       actions={
         <>
-          <Button size="answer" variant="ghost" onClick={onClose}>
+          <Button
+            size="answer"
+            variant="ghost"
+            disabled={dialog.busy}
+            onClick={onClose}
+          >
             {t("web.account.tokens.form.cancel")}
           </Button>
           <Button
@@ -361,7 +368,9 @@ export function TokenProofDialog({
       phone={phone}
       hideClose
       hideDefaultDone
-      onClose={onClose}
+      onClose={() => {
+        if (!dialog.busy) onClose();
+      }}
     >
       <PasswordStep
         value={password}
@@ -369,7 +378,9 @@ export function TokenProofDialog({
         onSubmit={() => {
           onSubmit(dialog.draft, password);
         }}
-        onBack={onBack}
+        onBack={() => {
+          if (!dialog.busy) onBack();
+        }}
         confirmLabel={t("web.account.tokens.form.createToken")}
         blockedLabel={t("web.account.tokens.form.createToken")}
         loadingLabel={t("web.account.tokens.proof.creating")}
