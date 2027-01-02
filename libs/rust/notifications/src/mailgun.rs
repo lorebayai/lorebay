@@ -329,7 +329,7 @@ mod tests {
     use super::MAILGUN_API_URL;
 
     #[test]
-    fn settings_data_mailgun_api_url_matches_code_default() {
+    fn settings_data_api_url_matches_code_default() {
         let default = data_default("notifier.mailgun_api_url");
         assert_eq!(default, format!("`{MAILGUN_API_URL}`"));
     }
