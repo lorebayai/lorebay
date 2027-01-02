@@ -709,3 +709,95 @@ async fn mount_not_yet_check_fixtures(fake: &FakeServer) {
         .mount(&fake.server)
         .await;
 }
+
+#[tokio::test]
+async fn request_not_yet_retry_preserves_check_flag() {
+    let fake = FakeServer::start().await;
+    let agent_id = Uuid::now_v7().to_string();
+    let env = crate::agent_shell::fake_agent_shell(
+        &fake,
+        Some("tok"),
+        (Some(&agent_id), Some("team")),
+        "not-yet-retry",
+    )
+    .await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let space_id = Uuid::now_v7().to_string();
+    let goal_id = Uuid::now_v7().to_string();
+    let req_id = Uuid::now_v7().to_string();
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/requests/R-1"),
+        200,
+        json!({
+            "id": req_id,
+            "key": "R-1",
+            "kind": "achievement",
+            "status": "pending",
+            "space": {"id": space_id, "slug": "team"},
+            "decisions": [{"operation": "confirm"}],
+            "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 2}
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/goals/{goal_id}"),
+        200,
+        json!({
+            "id": goal_id,
+            "key": "G-1",
+            "space": {"id": space_id, "slug": "team"},
+            "revision": 2,
+            "terms": {"version": 2}
+        }),
+    )
+    .await;
+    let not_yet_path = format!("{ns_path}/spaces/{space_id}/goals/{goal_id}/not-yet");
+    Mock::given(method("POST"))
+        .and(path(&not_yet_path))
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+            "code": "server.timeout",
+            "status": 503,
+            "exit_code": 8,
+            "detail": "Timed out."
+        })))
+        .up_to_n_times(1)
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(&not_yet_path))
+        .and(body_partial_json(json!({
+            "reason": "Fix C-1",
+            "check": "C-1",
+            "quote": "Check C-1 first",
+            "revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "outcome": "done",
+            "id": goal_id,
+            "key": "G-1"
+        })))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+
+    let args = [
+        "request",
+        "not-yet",
+        "R-1",
+        "--space",
+        "team",
+        "--reason",
+        "Fix C-1",
+        "--check",
+        "C-1",
+        "--quote",
+        "Check C-1 first",
+        "--json",
+    ];
+    let first = crate::agent_shell::run_shell(&fake.home, &env, &args).await;
+    assert_eq!(first.status.code(), Some(8), "{first:?}");
+    let second = crate::agent_shell::run_shell(&fake.home, &env, &args).await;
+    assert_success(&second);
+}

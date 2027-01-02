@@ -1388,7 +1388,7 @@ pub(super) async fn not_yet(
 pub(super) async fn not_yet_saved(
     session: &Session,
     target: WriteTarget,
-    (reason, quote): (&str, Option<&str>),
+    (reason, check, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Outcome> {
     let http = Http::for_session(session)?;
     let space = Space {
@@ -1396,7 +1396,7 @@ pub(super) async fn not_yet_saved(
         slug: String::new(),
         id: None,
     };
-    send_not_yet(&http, &space, (target, None), (reason, None, quote)).await
+    send_not_yet(&http, &space, (target, None), (reason, check, quote)).await
 }
 
 async fn send_not_yet(

@@ -490,7 +490,7 @@ async fn answer_not_yet(
         WriteKey::saved_target(&place.session().store, &place.session().sign_in).await?
         && target.path.is_some()
     {
-        return goals::not_yet_saved(place.session(), target, (reason, quote)).await;
+        return goals::not_yet_saved(place.session(), target, (reason, check, quote)).await;
     }
     let (space, goal, id) =
         asked_goal_from((place, &key, current), ("achievement", "confirm")).await?;
