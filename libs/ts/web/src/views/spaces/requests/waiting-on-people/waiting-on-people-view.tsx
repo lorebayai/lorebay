@@ -277,7 +277,7 @@ export function PeoplePanel({
           : t("web.requestPages.waitingOnPeople.heading", { kind: kindKey });
     const key =
       groupBy === "Person"
-        ? (row.personId ?? row.person)
+        ? (row.personId ?? row.request.id)
         : groupBy === "Goal"
           ? (row.goal ?? "No goal")
           : kindKey;
