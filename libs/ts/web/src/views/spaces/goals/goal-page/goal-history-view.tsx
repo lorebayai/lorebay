@@ -3,11 +3,11 @@
 import { useTranslations } from "#translator";
 import { SpaceNotice, type SpaceNoticeData } from "../../spaces/space-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
-import { CopyButton } from "@lorebay/ui/copy-button";
-import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
 import { Button } from "@lorebay/ui/button";
+import { EmptyState } from "@lorebay/ui/empty-state";
 import {
   GoalHistoryList,
   type GoalHistoryChapter,
@@ -50,12 +50,16 @@ export type GoalHistoryViewProps = SceneNavigation & {
   onBack?: () => void;
 } & (
     | { state: "loading" | "unknown" | "no-access" }
+    | { state: "error"; onRetry: () => void }
     | ({
         state: "ready";
+        onLoadMore?: () => void;
+        loadingMore?: boolean;
+        loadMoreError?: string;
         record: { id: string; spaceId: string; key: string };
         title: string;
         goalHref: string;
-        status: { label: string; tone: StateChipTone };
+        status: { label: string; tone: StateChipTone | "quiet" };
       } & Pick<GoalHistoryListProps, "count" | "recent" | "earlier">)
   );
 
@@ -75,29 +79,14 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     return <AddressStateView state="no-access" phone={props.phone} />;
   const back = sceneRouteHref(base, props, "space") ? props.onBack : undefined;
   if (props.state === "loading")
+    return <GoalHistoryLoading phone={props.phone} />;
+  if (props.state === "error")
     return (
-      <div
-        className={css.page}
-        data-loading=""
-        data-phone-header-pending={props.phone ? "" : undefined}
-        aria-busy="true"
-        role="status"
-        aria-label={t("web.goalPages.history.loadingLabel")}
-      >
-        <VisuallyHidden render={<h1 />}>
-          {t("web.goalPages.history.heading")}
-        </VisuallyHidden>
-        <Skeleton className={css.titlePlaceholder} />
-        <div className={css.loadingChapters}>
-          <Skeleton className={css.chapterTitle} />
-          {[1, 2, 3].map((index) => (
-            <div className={css.chapterPlaceholder} key={index}>
-              <Separator className={css.chapterRule} aria-hidden="true" />
-              <Skeleton className={css.chapterLine} />
-            </div>
-          ))}
-        </div>
-      </div>
+      <AddressStateView
+        state="error"
+        phone={props.phone}
+        onRetry={props.onRetry}
+      />
     );
   if (props.state !== "ready") {
     return (
@@ -138,10 +127,8 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     ...group,
     chapters: group.chapters.map(project),
   }));
-  const all = [...recent, ...earlier.flatMap(({ chapters }) => chapters)];
-  const everyLink = all.every(
-    (chapter) => chapter.href && chapter.events.every(({ href }) => href),
-  );
+  const hasChapters =
+    recent.length > 0 || earlier.some(({ chapters }) => chapters.length > 0);
   const copyFallback = (chapter: GoalHistoryChapter) =>
     manual && manual.scope === scope && manual.href === chapter.href ? (
       <ManualCopy
@@ -152,118 +139,53 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         value={manual.value}
       />
     ) : undefined;
-  const chapterRow = (chapter: GoalHistoryChapter) => (
-    <article className={css.plainChapter} key={chapter.id}>
-      <Button
-        variant="ghost"
-        aria-expanded={chapter.id === props.selection}
-        onClick={() => {
-          props.onSelect(
-            chapter.id === props.selection ? undefined : chapter.id,
-          );
-        }}
-      >
-        <q>{chapter.title}</q>
-      </Button>
-      <p>
-        {chapter.hasFailure && (
-          <strong className={css.failedLabel}>
-            {t("web.goalPages.history.failed")} ·{" "}
-          </strong>
-        )}
-        {chapter.dates} · {chapter.summary}
-      </p>
-      {chapter.id === props.selection && (
-        <>
-          <h3>{t("web.goalPages.history.keyEvents")}</h3>
-          {chapter.href && (
-            <CopyButton
-              text={chapter.href}
-              label={t("web.goalPages.history.copyLink")}
-              failureAnnouncement=""
-              onResult={(result) => {
-                if (result === "failed")
-                  setManualAttempt((attempt) => attempt + 1);
-                setManual(
-                  result === "failed"
-                    ? { scope, href: chapter.href, value: chapter.href }
-                    : undefined,
-                );
-              }}
-            />
-          )}
-        </>
-      )}
-      {copyFallback(chapter)}
-      {chapter.id === props.selection && (
-        <ul>
-          {chapter.events.map((event) => (
-            <li key={event.id}>
-              {event.time} ·{" "}
-              {event.href ? (
-                <Link
-                  href={event.href}
-                  onClick={(click) => {
-                    followRouteLink(click, event.href, navigation.onNavigate);
-                  }}
-                >
-                  {event.text}
-                </Link>
-              ) : (
-                event.text
-              )}
-              {event.terms && <> · {event.terms}</>}
-              {event.quote && (
-                <>
-                  {" "}
-                  · <q>{event.quote}</q>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </article>
-  );
   const goalHref = allowedRouteHref(base, navigation, props.goalHref, "goal", {
     spaceId,
     params: { key: goalKey },
   });
+  const backToGoal = goalHref && (
+    <Button
+      className={hasChapters ? css.back : undefined}
+      variant={hasChapters ? "ghost" : "primary"}
+      size={hasChapters ? (props.phone ? "touch" : "page-action") : "lg"}
+      leadingIcon={hasChapters ? ArrowLeft : undefined}
+      render={<a href={goalHref} />}
+      onClick={(event) => {
+        followRouteLink(event, goalHref, navigation.onNavigate);
+      }}
+    >
+      {t("web.goalPages.history.backToGoal")}
+    </Button>
+  );
   return (
     <div className={css.page} data-phone-header={props.phone ? "" : undefined}>
-      {goalHref && (
-        <Button
-          className={css.back}
-          variant="ghost"
-          size="page-action"
-          leadingIcon={ArrowLeft}
-          render={<a href={goalHref} />}
-        >
-          {props.title}
-        </Button>
-      )}
-      <PageHeader
-        title={props.title}
-        description={
-          <Dot
-            tone={
-              props.status.tone === "off" || props.status.tone === "risk"
-                ? "attention"
-                : props.status.tone === "on"
-                  ? "good"
-                  : undefined
+      {hasChapters && (
+        <>
+          {backToGoal}
+          <PageHeader
+            title={props.title}
+            description={
+              <Dot
+                tone={
+                  props.status.tone === "off" || props.status.tone === "risk"
+                    ? "attention"
+                    : props.status.tone === "on"
+                      ? "good"
+                      : undefined
+                }
+                word={props.status.label}
+              />
             }
-            word={props.status.label}
           />
-        }
-      />
+        </>
+      )}
       {props.spaceBanner}
       {props.notice && (
         <div className={css.notice}>
           <SpaceNotice notice={props.notice} />
         </div>
       )}
-      {everyLink ? (
+      {hasChapters ? (
         <GoalHistoryList
           count={props.count}
           recent={recent}
@@ -289,28 +211,64 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           initialChapterRef={props.initialChapterRef}
         />
       ) : (
-        <section aria-label={t("web.goalPages.history.regionLabel")}>
-          <h2>
-            {t("web.goalPages.history.countHeading", { count: props.count })}
-          </h2>
-          {recent.map(chapterRow)}
-          {earlier.map((group) => (
-            <details
-              key={group.month}
-              open={
-                group.chapters.some(({ id }) => id === props.selection) ||
-                undefined
-              }
-            >
-              <summary>{group.label}</summary>
-              {group.chapters.map(chapterRow)}
-            </details>
-          ))}
-        </section>
+        <EmptyState
+          className={css.empty}
+          reason="seal"
+          headingLevel={1}
+          title={t("web.goalPages.history.emptyTitle")}
+          description={t("web.goalPages.history.emptyLine")}
+          action={backToGoal}
+        />
+      )}
+      {props.loadMoreError && (
+        <Notice role="alert" tone="warning">
+          {props.loadMoreError}
+        </Notice>
+      )}
+      {props.onLoadMore && (
+        <Button
+          className={css.loadMore}
+          variant="secondary"
+          size="touch"
+          onClick={props.onLoadMore}
+          aria-disabled={props.loadingMore}
+        >
+          {props.loadingMore
+            ? t("web.goalPages.history.loadingLabel")
+            : t("web.goalPages.history.loadEarlier")}
+        </Button>
       )}
       <span role="status">
         {manual?.scope === scope ? undefined : props.receipt}
       </span>
+    </div>
+  );
+}
+
+export function GoalHistoryLoading({ phone }: { phone?: boolean }) {
+  const t = useTranslations();
+  return (
+    <div
+      className={css.page}
+      data-loading=""
+      data-phone-header-pending={phone ? "" : undefined}
+      aria-busy="true"
+      role="status"
+      aria-label={t("web.goalPages.history.loadingLabel")}
+    >
+      <VisuallyHidden render={<h1 />}>
+        {t("web.goalPages.history.heading")}
+      </VisuallyHidden>
+      <Skeleton className={css.titlePlaceholder} />
+      <div className={css.loadingChapters}>
+        <Skeleton className={css.chapterTitle} />
+        {[1, 2, 3].map((index) => (
+          <div className={css.chapterPlaceholder} key={index}>
+            <Separator className={css.chapterRule} aria-hidden="true" />
+            <Skeleton className={css.chapterLine} />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -209,6 +209,7 @@ alone changes nothing:
 | `agents.advanced.start_tasks_considered` | `200` | `10` to `1000` | Candidate tasks inspected when building a session-start list. |
 | `agents.advanced.waiting_considered` | `100` | `10` to `1000` | Waiting requests inspected when building an agent's list. |
 | `agents.advanced.checkpoint_preview` | `20000` | `2000` to `100000` | Checkpoint characters included when an agent reads a task with its outline. |
+| `agents.advanced.finished_tasks_shown` | `3` | `1` to `100` | Recent finished tasks returned per agent row. |
 | `agents.advanced.feed.cards` | `25` | `1` to `100` | Feed cards returned per `list_feed` MCP call. |
 | `agents.advanced.feed.changes` | `5` | `1` to `50` | Newest changes kept per card before merging in `list_feed`. |
 | `agents.advanced.feed.text` | `200` | `50` to `2000` | Characters kept per change text before ellipsis truncation in `list_feed`. |

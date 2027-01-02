@@ -93,6 +93,8 @@ export interface Target {
   ): Promise<{ session: WebSessionHarness; auth: WebAuthHarness }>;
   /** Renames an org `makeOrg` gave with `own` to `slug` and gives it back; sign-ins made before keep working. */
   renameOrg(org: Org, slug: string): Promise<Org>;
+  /** Permits `email` to sign up when discovery publishes `sign_up === "allowlist"`. */
+  allowSignUpAddress?(email: string): Promise<void>;
   /** A code the authenticator set up with `secret` shows now, where the server offers two-step sign-in. */
   secondStepCode?(secret: string): string;
   /** Stops what `makeOrg` started in this worker; the suite calls it once as the worker ends. */

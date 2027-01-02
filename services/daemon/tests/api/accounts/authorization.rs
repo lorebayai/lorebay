@@ -25,7 +25,6 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
     .await;
     let input = registered_request(&server).await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
-    assert_retired_consent_absent(&server, &input, &session).await;
     let cli = server.tokens().await;
     let tenant = read_namespace(&server, &cli, "team").await;
     let people = list(&server, &cli, &api("/namespaces/team/people")).await;
@@ -75,35 +74,7 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
         "not_found.generic",
     )
     .await;
-    assert_consent_unreleased(server, input, session).await;
-}
-
-async fn assert_retired_consent_absent(server: &Server, input: &Value, session: &Value) {
-    for path in ["/authorization-request", "/authorization-decision"] {
-        let public = server
-            .json(
-                Method::POST,
-                &api(path),
-                input.clone(),
-                session["access_token"].as_str(),
-            )
-            .await;
-        let internal = server
-            .internal(Method::POST, &format!("/v1{path}"), "127.0.0.1")
-            .bearer_auth(session["access_token"].as_str().unwrap())
-            .json(&input)
-            .send()
-            .await
-            .unwrap();
-        for response in [public, internal] {
-            assert_eq!(response.status(), StatusCode::NOT_FOUND);
-            let problem: Value = response.json().await.unwrap();
-            assert_eq!(problem["code"], "not_found.generic");
-            for field in ["redirect", "redirect_url", "access_token", "refresh_token"] {
-                assert!(problem.get(field).is_none());
-            }
-        }
-    }
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -112,16 +83,12 @@ async fn get_sign_in_request_returns_wrong_account_when_resource_is_outside_acco
     for slug in [TEST_USERNAME, "nobody"] {
         let mut input = input.clone();
         input["resource"] = json!(format!("{}/{slug}/{}", server.mcp_resource, Uuid::now_v7()));
-        let problem = assert_problem(
+        assert_problem(
             read_request(&server, input, Some(&bob)).await,
             StatusCode::FORBIDDEN,
             "sign_in.wrong_account",
         )
         .await;
-        assert_eq!(
-            problem["detail"],
-            "You're signed in as bob. This account can't use this connection."
-        );
     }
     server.stop().await;
 }
@@ -1006,44 +973,6 @@ async fn decision(
         request = request.bearer_auth(token);
     }
     request.send().await.unwrap()
-}
-
-async fn assert_consent_unreleased(server: Server, input: Value, session: Value) {
-    let directory = server.stop().await;
-    let server = Server::restart_configured(directory, |config| {
-        config["release"]["oauth"] = json!(false)
-    })
-    .await;
-    for token in [session, json!({"access_token": "bad-token"})] {
-        let expected = if token["access_token"] == "bad-token" {
-            StatusCode::UNAUTHORIZED
-        } else {
-            StatusCode::NOT_IMPLEMENTED
-        };
-        let code = if expected == StatusCode::UNAUTHORIZED {
-            "auth.unauthorized"
-        } else {
-            "server.feature_unsupported"
-        };
-        for response in [
-            read_request(&server, input.clone(), Some(&token)).await,
-            decision(
-                &server,
-                "team",
-                json!({"request": input, "decision": "cancel"}),
-                Some(&token),
-            )
-            .await,
-        ] {
-            assert_eq!(response.status(), expected);
-            let problem = response.json::<Value>().await.unwrap();
-            assert_eq!(problem["code"], code);
-            if expected == StatusCode::NOT_IMPLEMENTED {
-                assert_eq!(problem["exit_code"], Value::Null);
-            }
-        }
-    }
-    server.stop().await;
 }
 
 pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {

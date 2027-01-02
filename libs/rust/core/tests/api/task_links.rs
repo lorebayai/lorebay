@@ -572,6 +572,7 @@ async fn delete_link_version(fixture: &Fixture, key: &str, version: i64) {
                     version,
                     reason: "Outdated".into(),
                     confirm: true,
+                    confirmation: None,
                 },
             )
             .await

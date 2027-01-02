@@ -203,6 +203,7 @@ const spaceIdentitySchema = z.object({
 });
 
 export const erasedVersionSchema = z.object({
+  id: z.string().optional(),
   number: z.number().int().positive(),
   tombstone: z.string(),
   tombstone_code: z.string().optional(),
@@ -493,6 +494,69 @@ export const withdrawLinkReport = endpoint({
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report",
   input: fileTarget,
   answer: linkReportAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const fileVersionDeletePreviewSchema = z.object({
+  number: z.number().int().positive(),
+  size: z.number().int().nonnegative(),
+  created_at: z.string(),
+  checks: z
+    .array(
+      z.object({
+        id: z.string(),
+        goal: z.string(),
+        check: z.string(),
+        goal_title: z.string().optional(),
+        check_wording: z.string().optional(),
+      }),
+    )
+    .readonly(),
+  results: z
+    .array(
+      z.object({
+        task_id: z.string(),
+        task: z.string(),
+        task_title: z.string().optional(),
+        version: z.number().int().positive(),
+      }),
+    )
+    .readonly(),
+  pins: z
+    .array(
+      z.object({
+        id: z.string(),
+        place: z.number().int().positive(),
+        by_id: z.string().optional(),
+        by_name: z.string().optional(),
+        by_former: z.boolean().optional(),
+      }),
+    )
+    .readonly(),
+});
+
+export type FileVersionDeletePreview = z.output<
+  typeof fileVersionDeletePreviewSchema
+>;
+
+/** Permanently deletes one completed version of a task file. */
+export const deleteFileVersion = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+  input: fileTarget.extend({
+    version: fileVersionSelector,
+    reason: z.string(),
+    confirm: z.boolean().optional(),
+    confirmation: z.string().optional(),
+  }),
+  answer: z.union([
+    liveFileDetailSchema.extend({ outcome: z.literal("done") }),
+    erasedVersionSchema.extend({
+      outcome: z.literal("done"),
+      id: z.string().optional(),
+    }),
+  ]),
   surface: "web_api",
   caller: "web_session",
 });

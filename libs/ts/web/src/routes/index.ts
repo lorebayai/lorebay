@@ -498,7 +498,7 @@ const sharedRoutes = {
   goal_history: {
     path: "/[namespace]/[space]/goals/[key]/history",
     surface: "goal_page",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals"],

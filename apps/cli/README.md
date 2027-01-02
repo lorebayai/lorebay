@@ -85,7 +85,7 @@ Agent IDs survive renames; `agent show` keeps history. `agent ok` opens browser.
 Org spaces default to Open. `member add` uses the joining role unless you supply `--role`; `space change --adders contributors` lets Contributors add people.
 `space change --agent-ok` and `--agent-role` apply to future agent joins. `space rotate-join-code` leaves members connected.
 Downloads save in `--to`; `--replace` overwrites. `goal check --file` attaches evidence and `file remove` removes a check file. `file restore F-1 --version 1` lets a space lead copy a version of a Done task's file. `file compare F-1 v1 v2` shows line changes in text versions. `file report F-1` says a link doesn't open for you and `file withdraw-report F-1` takes it back.
-`file upload` stores task files (resuming on rerun); `file link` adds `--copy`.
+`file link` adds `--copy`; uploads & attachments use server limits and resume.
 Knowledge opens old paths with the current path in `moved_notice`; History shows path/title changes. `--name` sets the title; `move --to` sets the path.
 Move and restore read the current revision. Edit, remove and Rule use `--version`. `--rule false` unmarks. Contributors propose and leads write. Rule approvals step up. `context` takes `--revision` and accepts text through `--body-file -`.
 ## Configuration

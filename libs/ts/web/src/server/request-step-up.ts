@@ -358,7 +358,8 @@ async function readRuleStepUpImpl(
     const canDecline =
       !closed && Boolean(declineDecision) && declineVersion !== undefined;
     const readOnly = !closed && !canApprove && !canDecline;
-    const asker = askerOf(await getTranslations(), request, viewerPersonId);
+    const t = await getTranslations();
+    const asker = askerOf(t, request, viewerPersonId);
     const fmt = formats(locale, timeZone);
     const targetKind = request.target?.kind;
     const targetKey = request.target?.key ?? undefined;
@@ -401,10 +402,21 @@ async function readRuleStepUpImpl(
       changes: [],
       action: words?.action ?? "",
       gate: words?.gate ?? "",
+      ...(words?.gate_wording ? { gateWording: words.gate_wording } : {}),
       values: words?.values ?? [],
       ...(preview?.length ? { preview } : {}),
       meanwhile: words?.meanwhile ?? null,
       ...(words?.server_acted ? { serverActed: true } : {}),
+      ...(isReleased("recovery", released)
+        ? {
+            recoveryHref: webAddress(host.bases, routePath("forgot_password"))
+              .href,
+          }
+        : {}),
+      frequencyNote: t("web.stepUp.askedOnceAnHour"),
+      resolvedByViewer: Boolean(
+        viewerPersonId && request.resolution?.by?.id === viewerPersonId,
+      ),
       canApprove,
       canDecline,
       readOnly,
@@ -446,7 +458,10 @@ async function readRuleStepUpImpl(
         ...(space ? { space: space.name } : {}),
       },
       inboxHref: isReleased("inbox", released)
-        ? inboxAddress(resolved.namespaceSlug, request.id).href
+        ? inboxAddress(resolved.namespaceId).href
+        : undefined,
+      openInInboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceId, request.id).href
         : undefined,
       resolution: request.resolution,
       decidedAt: request.decided_at,

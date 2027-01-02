@@ -185,7 +185,11 @@ async function readAppFrame(
           return { outside: true };
         throw error;
       }
-      if (!ruleStepUp || ruleStepUp.kind !== "rule") return { outside: true };
+      if (
+        !ruleStepUp ||
+        (ruleStepUp.kind !== "rule" && ruleStepUp.kind !== "approval")
+      )
+        return { outside: true };
       const current = await readNamespaceResolution();
       if (
         current.kind === "current" &&

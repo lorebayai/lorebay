@@ -30,13 +30,14 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         tenant: Uuid,
         file: Uuid,
         number: i64,
-    ) -> Result<Vec<(i64, i64, Uuid)>, DbErr> {
+    ) -> Result<Vec<(i64, i64, Uuid, String)>, DbErr> {
         use crate::entity::space_task as task;
         Entity::find()
             .select_only()
             .column(task::Column::Number)
             .column(task_result::Column::Version)
             .column(task::Column::RandomId)
+            .column(task::Column::Title)
             .join(JoinType::InnerJoin, Relation::SpaceTaskResult.def())
             .join(JoinType::InnerJoin, task_result::Relation::SpaceTask.def())
             .filter(Column::TenantId.eq(tenant))

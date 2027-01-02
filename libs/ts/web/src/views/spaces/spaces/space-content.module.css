@@ -26,14 +26,6 @@
   gap: var(--space-xs);
 }
 
-.gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: var(--space-sm);
-  padding: var(--space-md);
-}
-
-.galleryCard,
 .question {
   display: grid;
   gap: var(--space-xs);
@@ -90,10 +82,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs);
-}
-
-.previewSheet {
-  --skeleton-block-height: 9rem;
 }
 
 .waitingFigure ul {
