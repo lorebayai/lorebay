@@ -16,10 +16,18 @@ import {
 } from "../../primitives/segmented-control";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { partClassName } from "../../styles/part-class-name";
-import { MarkdownView, type MarkdownEntryLink } from "../markdown-view";
+import type { MarkdownEntryLink } from "../markdown-view";
 import { EntryPicker, type MarkdownEditorEntry } from "./entry-picker";
 import { formatBold, formatLines, insertEntryLink } from "./format-markdown";
+import { canEditFormatted } from "./markdown-support";
+import {
+  RichMarkdownEditor,
+  type RichFormattingState,
+  type RichMarkdownEditorHandle,
+} from "./rich-markdown-editor";
 import styles from "./markdown-editor.module.css";
+
+export type MarkdownEditorMode = "formatted" | "markdown";
 
 export type MarkdownEditorProps = Omit<
   PartProps<"div">,
@@ -28,11 +36,15 @@ export type MarkdownEditorProps = Omit<
   value: string;
   onValueChange: (value: string) => void;
   entries?: readonly MarkdownEditorEntry[];
-  /** Resolved `entry:` references for Preview, keyed by lowercase path, key, ID or last segment. */
+  /** Resolved `entry:` references, keyed by lowercase path, key, ID or last segment. */
   entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
-  defaultMode?: "write" | "preview";
+  defaultMode?: MarkdownEditorMode;
   /** Supplies the mode when an enclosing editor renders its own switch. */
-  mode?: "write" | "preview";
+  mode?: MarkdownEditorMode;
+  /** Called when the writer or an unsupported paste changes the mode. */
+  onModeChange?: (mode: MarkdownEditorMode) => void;
+  /** Cleans pasted plain text in formatted mode before inserting or switching to Markdown. */
+  onPasteText?: (text: string) => { value: string; removed: number };
   showTools?: boolean;
   placeholder?: string;
   readOnly?: boolean;
@@ -41,13 +53,22 @@ export type MarkdownEditorProps = Omit<
   variant?: "framed" | "inline";
 };
 
+const emptyActive: RichFormattingState = {
+  heading: false,
+  bold: false,
+  list: false,
+  link: false,
+};
+
 export function MarkdownEditor({
   value,
   onValueChange,
   entries = [],
   entryLinks: suppliedEntryLinks,
-  defaultMode = "write",
+  defaultMode = "formatted",
   mode: controlledMode,
+  onModeChange,
+  onPasteText,
   showTools = true,
   placeholder,
   readOnly = false,
@@ -59,20 +80,31 @@ export function MarkdownEditor({
 }: MarkdownEditorProps) {
   const t = useTranslations();
   const fieldId = useId();
+  const labelId = useId();
   const hintId = useId();
+  const noticeId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const richRef = useRef<RichMarkdownEditorHandle>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
   const pickerSelection = useRef<[number, number] | null>(null);
-  const [localMode, setMode] = useState(defaultMode);
-  const [previewHeight, setPreviewHeight] = useState<number>();
+  const [localMode, setLocalMode] = useState<MarkdownEditorMode>(() =>
+    canEditFormatted(value) ? defaultMode : "markdown",
+  );
   const [hasMoreTools, setHasMoreTools] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const mode = controlledMode ?? localMode;
-  const preview = mode === "preview";
+  const [active, setActive] = useState<RichFormattingState>(emptyActive);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const unsupported = !canEditFormatted(value);
+  const mode: MarkdownEditorMode = controlledMode ?? localMode;
+  const isMarkdown = mode === "markdown";
+  const showActive = !isMarkdown && editorFocused;
+  const showNotice = isMarkdown && unsupported;
   const BodyField = variant === "inline" ? Textarea : "textarea";
   const showModes = controlledMode === undefined;
-  const showFormatting = showTools && (variant !== "inline" || !preview);
-  const inactive = preview || readOnly;
+  const showFormatting = showTools;
+  const showBar = showModes || showFormatting;
+  const describedBy = showNotice ? `${hintId} ${noticeId}` : hintId;
+  const brokenLabel = t("ui.markdownEditor.markdownEditor.linkBroken");
   const validEntries = useMemo(
     () => entries.filter(({ slug }) => /^[\p{L}\p{N}_-]+$/u.test(slug)),
     [entries],
@@ -89,9 +121,16 @@ export function MarkdownEditor({
     [suppliedEntryLinks, validEntries],
   );
 
+  function changeMode(next: MarkdownEditorMode) {
+    if (next === "formatted" && unsupported) return;
+    if (next === "markdown") setActive(emptyActive);
+    if (controlledMode === undefined) setLocalMode(next);
+    onModeChange?.(next);
+  }
+
   useLayoutEffect(() => {
     pickerSelection.current = null;
-  }, [value, inactive]);
+  }, [value, readOnly, isMarkdown]);
 
   useLayoutEffect(() => {
     const tools = toolsRef.current;
@@ -117,149 +156,207 @@ export function MarkdownEditor({
   const body = (
     <>
       <label
+        id={labelId}
         className={styles.label}
-        htmlFor={fieldId}
+        htmlFor={isMarkdown ? fieldId : undefined}
         data-required={required || undefined}
+        onClick={() => {
+          if (!isMarkdown) richRef.current?.focus();
+        }}
       >
         {t("ui.markdownEditor.markdownEditor.body")}
       </label>
       <p id={hintId} className={styles.hint}>
         {t("ui.markdownEditor.markdownEditor.hint")}
       </p>
-      <div className={styles.editor}>
-        <div
-          className={styles.bar}
-          data-formatting-only={!showModes || undefined}
-        >
-          {showModes && (
-            <SegmentedControl
-              aria-label={t("ui.markdownEditor.markdownEditor.mode")}
-              className={styles.mode}
-              value={mode}
-              onValueChange={(next) => {
-                if (next === "preview") {
-                  setPreviewHeight(textRef.current?.offsetHeight);
-                }
-                if (next === "write" || next === "preview") setMode(next);
-              }}
-            >
-              <SegmentedControlItem className={styles.modeItem} value="write">
-                {t("ui.markdownEditor.markdownEditor.write")}
-              </SegmentedControlItem>
-              <SegmentedControlItem className={styles.modeItem} value="preview">
-                {t("ui.markdownEditor.markdownEditor.preview")}
-              </SegmentedControlItem>
-            </SegmentedControl>
-          )}
-          {showFormatting && (
-            <div
-              ref={toolsRef}
-              className={styles.tools}
-              data-overflow={hasMoreTools || undefined}
-              role="group"
-              aria-label={t("ui.markdownEditor.markdownEditor.formatting")}
-            >
-              <Button
-                className={styles.tool}
-                type="button"
-                size="sm"
-                variant="ghost"
-                leadingIcon={Heading}
-                title={t("ui.markdownEditor.markdownEditor.heading")}
-                disabled={inactive}
-                focusableWhenDisabled
-                onClick={() => {
-                  formatLines(textRef.current, "## ", /^#{1,6}\s+/);
-                }}
-              >
-                {t("ui.markdownEditor.markdownEditor.heading")}
-              </Button>
-              <Button
-                className={styles.tool}
-                type="button"
-                size="sm"
-                variant="ghost"
-                leadingIcon={Bold}
-                title={t("ui.markdownEditor.markdownEditor.boldTitle")}
-                disabled={inactive}
-                focusableWhenDisabled
-                onClick={() => {
-                  formatBold(
-                    textRef.current,
-                    t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
-                  );
-                }}
-              >
-                {t("ui.markdownEditor.markdownEditor.bold")}
-              </Button>
-              <Button
-                className={styles.tool}
-                type="button"
-                size="sm"
-                variant="ghost"
-                leadingIcon={List}
-                title={t("ui.markdownEditor.markdownEditor.list")}
-                disabled={inactive}
-                focusableWhenDisabled
-                onClick={() => {
-                  formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
-                }}
-              >
-                {t("ui.markdownEditor.markdownEditor.list")}
-              </Button>
-              <EntryPicker
-                entries={validEntries}
-                disabled={inactive}
-                trigger={
-                  <Button
-                    className={styles.tool}
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    leadingIcon={Link}
-                    title={t("ui.markdownEditor.markdownEditor.linkEntry")}
-                    disabled={inactive}
-                    focusableWhenDisabled
-                  >
-                    {t("ui.markdownEditor.markdownEditor.linkEntry")}
-                  </Button>
-                }
-                onOpen={() => {
-                  const field = textRef.current;
-                  if (field) {
-                    pickerSelection.current = [
-                      field.selectionStart,
-                      field.selectionEnd,
-                    ];
+      <div
+        className={styles.editor}
+        data-no-bar={!showBar || undefined}
+        onFocus={() => {
+          setEditorFocused(true);
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setEditorFocused(false);
+          }
+        }}
+      >
+        {showBar && (
+          <div
+            className={styles.bar}
+            data-formatting-only={!showModes || undefined}
+          >
+            {showModes && (
+              <SegmentedControl
+                aria-label={t("ui.markdownEditor.markdownEditor.mode")}
+                className={styles.mode}
+                value={mode}
+                onValueChange={(next) => {
+                  if (next === "formatted" || next === "markdown") {
+                    changeMode(next);
                   }
                 }}
-                onChoose={(entry) => {
-                  const selection = pickerSelection.current;
-                  pickerSelection.current = null;
-                  if (inactive) return;
-                  if (!selection) {
-                    textRef.current?.focus({ preventScroll: true });
-                    return;
+              >
+                <SegmentedControlItem
+                  className={styles.modeItem}
+                  value="formatted"
+                  disabled={isMarkdown && unsupported}
+                >
+                  {t("ui.markdownEditor.markdownEditor.formatted")}
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  className={styles.modeItem}
+                  value="markdown"
+                >
+                  {t("ui.markdownEditor.markdownEditor.markdown")}
+                </SegmentedControlItem>
+              </SegmentedControl>
+            )}
+            {showFormatting && (
+              <div
+                ref={toolsRef}
+                className={styles.tools}
+                data-overflow={hasMoreTools || undefined}
+                role="group"
+                aria-label={t("ui.markdownEditor.markdownEditor.formatting")}
+              >
+                <Button
+                  className={styles.tool}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leadingIcon={Heading}
+                  title={t("ui.markdownEditor.markdownEditor.heading")}
+                  aria-pressed={showActive ? active.heading : undefined}
+                  data-active={(showActive && active.heading) || undefined}
+                  disabled={readOnly}
+                  focusableWhenDisabled
+                  onClick={() => {
+                    if (isMarkdown) {
+                      formatLines(textRef.current, "## ", /^#{1,6}\s+/);
+                    } else {
+                      richRef.current?.toggleHeading();
+                    }
+                  }}
+                >
+                  {t("ui.markdownEditor.markdownEditor.heading")}
+                </Button>
+                <Button
+                  className={styles.tool}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leadingIcon={Bold}
+                  title={t("ui.markdownEditor.markdownEditor.boldTitle")}
+                  aria-pressed={showActive ? active.bold : undefined}
+                  data-active={(showActive && active.bold) || undefined}
+                  disabled={readOnly}
+                  focusableWhenDisabled
+                  onClick={() => {
+                    if (isMarkdown) {
+                      formatBold(
+                        textRef.current,
+                        t("ui.markdownEditor.markdownEditor.boldPlaceholder"),
+                      );
+                    } else {
+                      richRef.current?.toggleBold();
+                    }
+                  }}
+                >
+                  {t("ui.markdownEditor.markdownEditor.bold")}
+                </Button>
+                <Button
+                  className={styles.tool}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leadingIcon={List}
+                  title={t("ui.markdownEditor.markdownEditor.list")}
+                  aria-pressed={showActive ? active.list : undefined}
+                  data-active={(showActive && active.list) || undefined}
+                  disabled={readOnly}
+                  focusableWhenDisabled
+                  onClick={() => {
+                    if (isMarkdown) {
+                      formatLines(
+                        textRef.current,
+                        "- ",
+                        /^\s*([-*]|\d+[.)])\s+/,
+                      );
+                    } else {
+                      richRef.current?.toggleList();
+                    }
+                  }}
+                >
+                  {t("ui.markdownEditor.markdownEditor.list")}
+                </Button>
+                <EntryPicker
+                  entries={validEntries}
+                  disabled={readOnly}
+                  trigger={
+                    <Button
+                      className={styles.tool}
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      leadingIcon={Link}
+                      title={t("ui.markdownEditor.markdownEditor.linkEntry")}
+                      data-active={(showActive && active.link) || undefined}
+                      disabled={readOnly}
+                      focusableWhenDisabled
+                    >
+                      {t("ui.markdownEditor.markdownEditor.linkEntry")}
+                    </Button>
                   }
-                  insertEntryLink(textRef.current, selection, entry);
-                  setAnnouncement(
-                    t("ui.markdownEditor.markdownEditor.linked", {
-                      name: `\u2068${entry.name}\u2069`,
-                    }),
-                  );
-                }}
-              />
-            </div>
-          )}
-        </div>
-        <div hidden={preview}>
+                  onOpen={() => {
+                    if (isMarkdown) {
+                      const field = textRef.current;
+                      if (field) {
+                        pickerSelection.current = [
+                          field.selectionStart,
+                          field.selectionEnd,
+                        ];
+                      }
+                    } else {
+                      richRef.current?.captureSelection();
+                    }
+                  }}
+                  onChoose={(entry) => {
+                    if (readOnly) return;
+                    if (isMarkdown) {
+                      const selection = pickerSelection.current;
+                      pickerSelection.current = null;
+                      if (!selection) {
+                        textRef.current?.focus({ preventScroll: true });
+                        return;
+                      }
+                      insertEntryLink(textRef.current, selection, entry);
+                    } else {
+                      richRef.current?.insertEntryLink(entry);
+                    }
+                    setAnnouncement(
+                      t("ui.markdownEditor.markdownEditor.linked", {
+                        name: `\u2068${entry.name}\u2069`,
+                      }),
+                    );
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+        {showNotice && (
+          <p id={noticeId} className={styles.notice} role="status">
+            {t("ui.markdownEditor.markdownEditor.unsupportedNotice")}
+          </p>
+        )}
+        {isMarkdown ? (
           <BodyField
             ref={textRef}
             dir="auto"
             className={styles.text}
             id={fieldId}
-            aria-describedby={hintId}
-            // A native `required` would block the send silently while Preview hides the field.
+            aria-describedby={describedBy}
             aria-required={required}
             placeholder={placeholder}
             readOnly={readOnly}
@@ -283,22 +380,23 @@ export function MarkdownEditor({
               }
             }}
           />
-        </div>
-        {preview && (
-          <div className={styles.preview} style={{ minHeight: previewHeight }}>
-            {value.trim() ? (
-              <MarkdownView
-                markdown={value}
-                variant="compact"
-                topDepth="first"
-                entries={entryLinks}
-              />
-            ) : (
-              <p className={styles.empty}>
-                {t("ui.markdownEditor.markdownEditor.emptyPreview")}
-              </p>
-            )}
-          </div>
+        ) : (
+          <RichMarkdownEditor
+            ref={richRef}
+            className={styles.rich}
+            value={value}
+            onValueChange={onValueChange}
+            onModeChange={changeMode}
+            onPasteText={onPasteText}
+            onActiveChange={setActive}
+            entryLinks={entryLinks}
+            brokenLabel={brokenLabel}
+            placeholder={placeholder}
+            readOnly={readOnly}
+            required={required}
+            labelId={labelId}
+            describedBy={describedBy}
+          />
         )}
       </div>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
@@ -311,7 +409,7 @@ export function MarkdownEditor({
       {
         className: partClassName(styles.root, className),
         "data-variant": variant,
-        "data-preview": preview || undefined,
+        "data-mode": mode,
         children: body,
       },
       props,

@@ -2,6 +2,9 @@ import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 import { at } from "../address";
 
+const hasMarkdownSyntax = (text: string) =>
+  /(?:^|\n)(?:#{1,6}\s|[-*]\s|\d+[.)]\s|>\s|```|\|)|[*_`[\]]|~~/.test(text);
+
 /** A space's Knowledge pages: landing, folders, entries, revisions, history and editor. */
 export class KnowledgePage {
   constructor(
@@ -113,12 +116,39 @@ export class KnowledgePage {
     submitLabel: "Publish" | "Send for approval",
   ): Promise<void> {
     await this.editEntry(entryName);
+    if (hasMarkdownSyntax(body)) await this.switchToMarkdown();
     const field = this.write();
     await field.fill(body);
     await this.submit(submitLabel);
   }
 
-  /** Returns the open editor's Markdown field. */
+  /** Switches the open editor to raw Markdown mode through its options menu. */
+  async switchToMarkdown(): Promise<void> {
+    await this.page
+      .getByRole("button", { name: "Editor options", exact: true })
+      .click();
+    const markdown = this.page.getByRole("button", {
+      name: "Markdown",
+      exact: true,
+    });
+    if ((await markdown.getAttribute("aria-pressed")) !== "true") {
+      await markdown.click();
+    } else {
+      await this.page.keyboard.press("Escape");
+    }
+  }
+
+  /** Asserts the editor body text in either formatted or Markdown mode. */
+  async expectBodyText(body: Locator, text: string): Promise<void> {
+    const tag = await body.evaluate((el) => el.tagName.toLowerCase());
+    if (tag === "textarea" || tag === "input") {
+      await expect(body).toHaveValue(text);
+    } else {
+      await expect(body).toHaveText(text);
+    }
+  }
+
+  /** Returns the open editor's Body field. */
   write(): Locator {
     return this.page.getByRole("textbox", { name: "Body" });
   }
@@ -152,6 +182,7 @@ export class KnowledgePage {
     await this.page
       .getByRole("textbox", { name: "In one sentence" })
       .fill(title);
+    if (hasMarkdownSyntax(body)) await this.switchToMarkdown();
     const field = this.write();
     await field.fill(body);
     return field;

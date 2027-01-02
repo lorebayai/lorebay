@@ -33,12 +33,17 @@ export function ruleImpact(
   const difference = Array.from(after).length - Array.from(before).length;
   const next = Math.max(0, used + difference);
   const share = (size: number) => (max > 0 ? (size / max) * 100 : 0);
+  const beforeText = formatPercent(share(used));
+  const afterText = formatPercent(share(next));
   return {
     next: share(next),
-    text: t("web.library.editor.ruleImpactText", {
-      before: formatPercent(share(used)),
-      after: formatPercent(share(next)),
-    }),
+    text:
+      beforeText === afterText
+        ? t("web.library.editor.ruleImpactUnchanged", { percent: afterText })
+        : t("web.library.editor.ruleImpactText", {
+            before: beforeText,
+            after: afterText,
+          }),
     restriction:
       max > 0 && next > max && difference > 0
         ? t("web.library.editor.ruleImpactRestriction", {

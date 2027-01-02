@@ -15,10 +15,12 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-export const Write = { render: () => <EntryEditorStory /> } satisfies Story;
+export const Formatted = {
+  render: () => <EntryEditorStory />,
+} satisfies Story;
 
-export const Preview = {
-  render: () => <EntryEditorStory mode="preview" />,
+export const Markdown = {
+  render: () => <EntryEditorStory mode="markdown" />,
 } satisfies Story;
 
 export const Empty = {
@@ -27,10 +29,24 @@ export const Empty = {
   ),
 } satisfies Story;
 
-export const EmptyPreview = {
+export const EmptyMarkdown = {
   render: () => (
-    <EntryEditorStory initial="" title="New entry in Refunds" mode="preview" />
+    <EntryEditorStory initial="" title="New entry in Refunds" mode="markdown" />
   ),
+} satisfies Story;
+
+const tableDraft = `## Refund bands
+
+| Reason | Share back |
+| --- | --- |
+| Small flaw | 20% |
+| Missing part | 30% |
+| Wrong size or color | 50% |
+
+Anything over the cap in [Refund caps](entry:refund-caps) needs a lead.`;
+
+export const UnsupportedMarkdown = {
+  render: () => <EntryEditorStory initial={tableDraft} />,
 } satisfies Story;
 
 export const AsALead = {

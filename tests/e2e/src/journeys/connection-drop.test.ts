@@ -104,7 +104,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
         confirm.getByRole("button", { name: "Check again" }),
       ).toBeVisible();
       await confirm.getByRole("button", { name: "Cancel" }).click();
-      await expect(body).toHaveValue(written);
+      await knowledge.expectBodyText(body, written);
 
       await createEntry(session, space, "away.md", "Away", "Added meanwhile.");
       relay.restore();
@@ -113,7 +113,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       await expect(
         writer.getByText("After Away.md", { exact: true }),
       ).toBeVisible();
-      await expect(body).toHaveValue(written);
+      await knowledge.expectBodyText(body, written);
       await knowledge.submit("Publish");
       // The confirmation's diff shows the text too; only the entry's own page has its menu.
       await expect(knowledge.entryMoreButton("Drop notes")).toBeVisible();

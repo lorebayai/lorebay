@@ -428,7 +428,15 @@ function sameKeptDraft(a: KeptEntryDraft, b: KeptEntryDraft): boolean {
   );
 }
 
+let nextEditorSession = 0;
+
+function nextSessionId() {
+  nextEditorSession += 1;
+  return nextEditorSession;
+}
+
 type EditorSession = {
+  sessionId: number;
   creating: boolean;
   namesFolder?: boolean;
   recordId: string;
@@ -461,6 +469,7 @@ function proposalSession(change: ReviewChange): EditorSession | undefined {
   const { read, inForce } = change.editable;
   const creating = change.kind === "new";
   return {
+    sessionId: 0,
     creating,
     recordId: creating ? change.id : change.entryId,
     version: change.writtenFor ?? 1,
@@ -1573,6 +1582,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setAttachmentUpload(undefined);
     setEditor({
+      sessionId: nextSessionId(),
       creating: true,
       namesFolder,
       recordId: "new",
@@ -1608,6 +1618,7 @@ function KnowledgeWorkspace({
     setAttachmentUpload(undefined);
     // Keep stored.baseVersion and its original server base so submission sends only user edits.
     setEditor({
+      sessionId: nextSessionId(),
       creating: false,
       recordId: entry.entry.id,
       recordKey: entry.key,
@@ -1682,7 +1693,11 @@ function KnowledgeWorkspace({
     setReceipt(undefined);
     setAttachmentUpload(undefined);
     const stepUp = byAddress ? session.proposal?.stepUpHref : undefined;
-    setEditor({ ...session, cancelHref: signInHref(stepUp) });
+    setEditor({
+      ...session,
+      sessionId: nextSessionId(),
+      cancelHref: signInHref(stepUp),
+    });
     return true;
   }
 
@@ -3505,6 +3520,7 @@ function KnowledgeWorkspace({
       rule: false,
     };
     const nextSession: EditorSession = {
+      sessionId: nextSessionId(),
       creating: true,
       recordId: "new",
       version: 1,
@@ -4958,6 +4974,7 @@ function KnowledgeWorkspace({
             entryEditor={
               editor ? (
                 <EntryEditorPage
+                  key={editor.sessionId}
                   {...scene}
                   webBase={webBase}
                   phone={phone}

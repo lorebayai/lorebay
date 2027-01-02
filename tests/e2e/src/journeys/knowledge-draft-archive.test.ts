@@ -83,12 +83,12 @@ test("core/spaces/knowledge: Typed text stays in the editor when its space is ar
     editor.once("dialog", (dialog) => void dialog.accept());
     await editor.reload();
     await editor.getByRole("button", { name: "Go on", exact: true }).click();
-    await expect(body).toHaveValue(draft);
+    await knowledge.expectBodyText(body, draft);
   }
   await settings.open(org.slug, space.slug);
   await settings.archive();
   if (hasLive) await knowledge.expectArchivedEditBlocked(spaceName);
-  await expect(body).toHaveValue(draft);
+  await knowledge.expectBodyText(body, draft);
   await settings.restore();
   await knowledge.expectPublishEnabled();
   await knowledge.submit("Publish");

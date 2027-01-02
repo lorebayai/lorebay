@@ -12,7 +12,6 @@ import {
   knowledgeDate,
   spaceKnowledgeRoot,
 } from "../../../../sample/knowledge";
-import { routePath } from "../../../../routes";
 import { germanUploadMessages } from "../../../../sample/task-uploads";
 import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import {
@@ -34,7 +33,11 @@ import {
   type Draft,
   type KnowledgeDraftTarget,
 } from "../editor/entry-draft";
-import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
+import {
+  EditorWaitingBand,
+  EntryEditorActions,
+  EntryEditorPage,
+} from "../editor/entry-workflow";
 import { KnowledgeView } from "./knowledge-view";
 import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -605,6 +608,162 @@ export const NonLatinCombiningMarks: Story = {
   },
 };
 
+function InlineEditorVariantStory({
+  phone,
+  ruleUnchanged = false,
+  unsupported = false,
+  waiting = false,
+}: {
+  phone: boolean;
+  ruleUnchanged?: boolean;
+  unsupported?: boolean;
+  waiting?: boolean;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const agent = world.agents[0];
+  const base: Draft = {
+    ...seedDraft(keptFirst, keptRoot.name),
+    rule: ruleUnchanged ? true : keptFirst.rule,
+    body: unsupported
+      ? "## Refund bands\n\n| Reason | Share back |\n| --- | --- |\n| Small flaw | 20% |"
+      : keptFirst.body,
+  };
+  const [draft, setDraft] = useState<Draft>(base);
+  const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="variant-editor"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst, keptSecond]}
+      folders={[keptRoot.name]}
+      creating={false}
+      canSetReviewDate={false}
+      canMarkRule={ruleUnchanged}
+      impact={ruleImpact(
+        t,
+        format,
+        ruleUnchanged ? 7200 : 0,
+        ruleUnchanged ? 10_000 : 0,
+        base.body,
+        draft.body,
+      )}
+      today={knowledgeDate}
+      onUpdate={setDraft}
+      folderOf={() => keptRoot.name}
+      entryHref={() => undefined}
+      waitingBand={
+        waiting && agent ? (
+          <EditorWaitingBand
+            hue="rules"
+            phone={phone}
+            actor={{
+              name: agent.name,
+              bareName: agent.name,
+              harness: agent.harness,
+            }}
+            label={t("web.library.client.review")}
+            onReview={() => {}}
+          />
+        ) : undefined
+      }
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="variant-editor"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
+  if (phone) {
+    return (
+      <FrameWebBase.Provider value={mount}>{entryEditor}</FrameWebBase.Provider>
+    );
+  }
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
+        spaceId={keptSpace.id}
+        hideDesktopHeader
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={false}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const RuleUnchangedPhone: Story = {
+  name: "Rule unchanged on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <InlineEditorVariantStory phone ruleUnchanged />,
+};
+
+export const UnsupportedMarkdownEditor: Story = {
+  name: "Editor · unsupported Markdown",
+  render: () => <InlineEditorVariantStory phone={false} unsupported />,
+};
+
+export const WaitingChange: Story = {
+  name: "Editor · waiting change",
+  render: () => <InlineEditorVariantStory phone={false} waiting />,
+};
+
+export const WaitingChangePhone: Story = {
+  name: "Editor · waiting change on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <InlineEditorVariantStory phone waiting />,
+};
+
 function EditorAttachmentUploadStory({
   phone,
   upload,
@@ -653,10 +812,6 @@ function EditorAttachmentUploadStory({
     InlineUploadState | undefined
   >(upload);
   const navigation = sampleNavigation(arrangeFrame, undefined, true);
-  const spaceHref = routePath("space", {
-    namespace: world.org.slug,
-    space: keptSpace.id,
-  });
   const banner = movedPartial ? (
     <Notice tone="warning" role="status">
       Lorebay moved the entry, then couldn’t save your other changes.
@@ -718,10 +873,7 @@ function EditorAttachmentUploadStory({
         area="spaces"
         section="knowledge"
         spaceId={keptSpace.id}
-        breadcrumb={{
-          ancestors: [{ label: keptSpace.name, href: spaceHref }],
-          current: "Knowledge",
-        }}
+        hideDesktopHeader
         spacePageLayout
         scrollPhoneWorkspace
         phonePage="full"

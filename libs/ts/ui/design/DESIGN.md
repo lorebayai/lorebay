@@ -2288,16 +2288,18 @@ here.
 - **Markdown editor.** The editor shares the reading frame and cover, with
   the editable title in the cover. While writing a new entry, the list has no
   selected entry and the hidden heading says "New entry". The required
-  "In one sentence" field and the expanding Markdown body align with the writing
-  column. The title
-  has a `target-touch` hit area on touch screens. The title, sentence, and
-  body show the caret on focus. Buttons and formatting tools show the
-  keyboard focus ring.
-  The cover's options hold Preview, Kind, and available file and review
-  date actions. On a phone, formatting tools and the folder for an existing
-  entry are in the options too. "Publish" or "Send for approval" sits in the
-  cover on a computer and directly on the writing surface at the foot on a
-  phone.
+  "In one sentence" field and the expanding body align with the writing column.
+  Body prose renders formatted headings, bold text, lists, and entry links
+  matching the reading view, with no raw Markdown marks by default; entries
+  using syntax the formatted editor cannot display open in Markdown mode with
+  a one-line notice. The title has a `target-touch` hit area on touch screens.
+  The title, sentence, and body show the caret on focus. Buttons and formatting
+  tools show the keyboard focus ring; framed editors show the focus ring on
+  focus, while inline editors show only the caret.
+  The cover's options hold Markdown, Kind, and available file and review date
+  actions. On a phone, formatting tools and the folder for an existing entry
+  are in the options too. "Publish" or "Send for approval" sits in the cover
+  on a computer and directly on the writing surface at the foot on a phone.
 - **ManualCopy.** When the clipboard refuses a value the page doesn't show,
   put the value under the action that failed, in CopyField's prompt block,
   at most eight lines tall and scrolling past that. On a sunken host, mix 6%

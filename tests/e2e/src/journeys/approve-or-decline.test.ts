@@ -179,6 +179,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       await session.page
         .getByRole("menuitem", { name: "Edit first", exact: true })
         .click();
+      await knowledge.switchToMarkdown();
       await knowledge.write().fill(edited);
       await session.page
         .getByRole("button", { name: "Review my edits", exact: true })
