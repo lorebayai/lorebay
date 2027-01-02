@@ -4,10 +4,10 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FileUploadRow } from "@lorebay/ui/file-upload";
 import type { Translate } from "@lorebay/ui/messages";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { UPLOAD_PART_BYTES } from "../../../../api/files";
 import { refusalText } from "../../../../shell/action-result";
-import { fileNameKind } from "./files-model";
+import { fileNameKind, previewsAsImage } from "./files-model";
 import css from "./add-file.module.css";
 
 export interface TaskUploadRowData {
@@ -104,7 +104,47 @@ export function justAddedLabel(t: Translate) {
   return t("web.taskFiles.justAdded");
 }
 
-function uploadError(t: Translate, row: TaskUploadRowData, tooBig: boolean) {
+export type UploadPhase =
+  | "chosen"
+  | "queued"
+  | "sending"
+  | "refused"
+  | "failed"
+  | "sent";
+
+export interface InlineUploadState {
+  phase: UploadPhase;
+  received: number;
+  status?: number;
+  code?: string;
+  detail?: string;
+  messageKey?: Parameters<Translate>[0];
+}
+
+export function isTooBigUpload(row: { status?: number; code?: string }) {
+  return (
+    row.status === 413 ||
+    row.code === "file.too_large" ||
+    row.code === "validation.payload_too_large" ||
+    row.code === "http_413"
+  );
+}
+
+export function emptyFilesLabel(t: Translate) {
+  return t("web.taskFiles.empty");
+}
+
+export function uploadError(
+  t: Translate,
+  row: {
+    phase: UploadPhase;
+    status?: number;
+    code?: string;
+    detail?: string;
+    messageKey?: Parameters<Translate>[0];
+  },
+  tooBig = isTooBigUpload(row),
+) {
   if (row.phase === "failed") {
     if (row.code === "network") return t("web.taskFiles.noConnection");
     if (row.code === "report.unknown") return t("web.taskFiles.reportUnknown");
@@ -117,6 +157,91 @@ function uploadError(t: Translate, row: TaskUploadRowData, tooBig: boolean) {
   return (
     refusalText(t, row) ??
     t("web.taskFiles.refusedFallback", { brand: t("brand") })
+  );
+}
+
+function useFilePreviewUrl(file: File | undefined) {
+  const [preview, setPreview] = useState<{ file: File; url: string }>();
+  useEffect(() => {
+    if (!file || !previewsAsImage(file.name)) return;
+    const url = URL.createObjectURL(file);
+    const candidate = new Image();
+    candidate.src = url;
+    let active = true;
+    void candidate.decode().then(
+      () => {
+        if (active) setPreview({ file, url });
+      },
+      () => {
+        if (active) URL.revokeObjectURL(url);
+      },
+    );
+    return () => {
+      active = false;
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+  return file && preview?.file === file ? preview.url : undefined;
+}
+
+export function InlineUploadRow({
+  file,
+  state,
+  phone,
+  onRetry,
+  onDismiss,
+}: {
+  file: File;
+  state?: InlineUploadState;
+  phone: boolean;
+  onRetry?: () => void;
+  onDismiss?: (row: HTMLLIElement) => void;
+}) {
+  const t = useTranslations();
+  const previewUrl = useFilePreviewUrl(file);
+  const current: InlineUploadState = state ?? {
+    phase: "chosen",
+    received: 0,
+  };
+  const name = isolate(file.name);
+  const tooBig = isTooBigUpload(current);
+  const statusLabel =
+    current.phase === "queued"
+      ? t("web.taskFiles.waiting")
+      : current.phase === "sending"
+        ? t("web.taskFiles.sending")
+        : current.phase === "sent"
+          ? justAddedLabel(t)
+          : undefined;
+  return (
+    <FileUploadRow
+      name={file.name}
+      previewSrc={previewUrl}
+      size={file.size}
+      kind={fileNameKind(file.name)}
+      phase={current.phase}
+      received={current.received}
+      indeterminate={file.size <= UPLOAD_PART_BYTES}
+      progressLabel={t("web.taskFiles.sendingProgress", { name })}
+      statusLabel={statusLabel}
+      message={uploadError(t, current, tooBig)}
+      retryLabel={t("web.taskFiles.sendAgain")}
+      retryAriaLabel={t("web.taskFiles.sendAgainFile", { name })}
+      removeLabel={t("web.taskFiles.remove")}
+      removeAriaLabel={t("web.taskFiles.removeFile", { name })}
+      refreshLabel={t("web.taskFiles.refresh")}
+      refreshAriaLabel={t("web.taskFiles.refreshFile", { name })}
+      moreLabel={t("web.taskFiles.moreActions", { name })}
+      phone={phone}
+      onRetry={
+        onRetry &&
+        current.phase === "failed" &&
+        current.code !== "missing_file"
+          ? onRetry
+          : undefined
+      }
+      onDismiss={onDismiss}
+    />
   );
 }
 
@@ -134,11 +259,7 @@ export function UploadRowItems({
     const name = isolate(row.name);
     const renamed =
       row.assignedName !== undefined && row.assignedName !== row.name;
-    const tooBig =
-      row.status === 413 ||
-      row.code === "file.too_large" ||
-      row.code === "validation.payload_too_large" ||
-      row.code === "http_413";
+    const tooBig = isTooBigUpload(row);
     const statusLabel =
       row.phase === "queued"
         ? t("web.taskFiles.waiting")

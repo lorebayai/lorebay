@@ -29,6 +29,7 @@ import grid from "./file-upload-grid.module.css";
 
 export interface FileDropProps {
   disabled?: boolean;
+  fill?: boolean;
   className?: string;
   onDrop: (files: File[]) => void;
   children: ReactNode;
@@ -36,28 +37,40 @@ export interface FileDropProps {
 
 export function FileDrop({
   disabled = false,
+  fill = false,
   className,
   onDrop,
   children,
 }: FileDropProps) {
-  if (disabled) return <div className={className}>{children}</div>;
+  if (disabled) {
+    return (
+      <div className={className} data-fill={fill || undefined}>
+        {children}
+      </div>
+    );
+  }
   return (
     <UiFileInput
       multiple
       value={[]}
       announcement={() => null}
       className={css.dropRoot}
+      data-fill={fill || undefined}
       onValueChange={(files, details) => {
         details.cancel();
         if (files.length) onDrop(files);
       }}
     >
       {() => (
-        <UiFileInputDropzone className={cx(css.dropzone, className)}>
+        <UiFileInputDropzone
+          className={cx(css.dropzone, className)}
+          data-fill={fill || undefined}
+        >
           {({ dragging }) => (
             <div
               className={css.dropInner}
               data-dragging={dragging || undefined}
+              data-fill={fill || undefined}
             >
               {children}
             </div>
@@ -88,7 +101,7 @@ export interface FileUploadRowProps {
   size: number;
   kind?: FileKind;
   previewSrc?: string;
-  phase: "queued" | "sending" | "refused" | "failed" | "sent";
+  phase: "chosen" | "queued" | "sending" | "refused" | "failed" | "sent";
   received: number;
   indeterminate?: boolean;
   progressLabel: string;

@@ -28,6 +28,22 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const Chosen: Story = {
+  name: "Chosen",
+  args: {
+    ...fileUploadExamples.chosen,
+  },
+};
+
+export const ChosenPhone: Story = {
+  name: "Chosen on a phone",
+  args: {
+    ...fileUploadExamples.chosen,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const SendingSinglePart: Story = {
   name: "Sending (one part)",
   tags: ["rtl"],
