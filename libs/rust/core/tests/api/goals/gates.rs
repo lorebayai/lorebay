@@ -841,3 +841,37 @@ async fn expired_held_not_me_projects_stale_timestamp_when_gate_changed() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn task_scoped_check_linked_approval_omits_unlisted_gate_words() {
+    databases(async |f| {
+        setup(f).await;
+        super::pursuit::pursue(&f.state, &f.agent, "G-1")
+            .await
+            .unwrap();
+        let check_id = goal(f).await.terms.checks[0].id;
+        let work =
+            super::tasks::start(&f.state, &f.agent, SPACE, "Verify release", Some("G-1")).await;
+        let asked = ask(
+            f,
+            json!({
+                "task_id": work.task_id.expose(),
+                "check": check_id.to_string(),
+                "action": "Restart release worker"
+            }),
+        )
+        .await
+        .unwrap();
+        let details = &asked.request.details;
+        assert_eq!(details.check_id, Some(check_id));
+        let Some(RequestWords::Approval(words)) = &details.words else {
+            panic!("expected Approval words");
+        };
+        assert_eq!(words.gate, None);
+        assert_eq!(words.gate_wording, None);
+        let projected = read(f, details.key.as_deref().unwrap()).await;
+        assert_eq!(projected.details.check_id, Some(check_id));
+        assert!(serde_json::to_value(projected.details.words).unwrap()["gate"].is_null());
+    })
+    .await;
+}

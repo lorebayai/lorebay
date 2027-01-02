@@ -435,6 +435,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | AskSponsor
         | BindAgentSession
         | CancelTask
+        | RemoveTaskBlocker
         | ChangeAccountStop
         | ChangeKnowledgeEntry
         | AttachKnowledge
@@ -646,6 +647,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | AskQuestion
         | AskSponsor
         | CancelTask
+        | RemoveTaskBlocker
         | ChangeAccountStop
         | ChangeKnowledgeEntry
         | AttachKnowledge

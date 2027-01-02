@@ -95,6 +95,25 @@ const goalCheck = z.object({
   findings: z.array(goalFinding),
 });
 
+const standingWindow = {
+  number: z.number().int().positive(),
+  starts_at: time,
+  due_at: time,
+  zone: z.string(),
+};
+const goalStanding = z.object({
+  period: z.string(),
+  current: z.object(standingWindow).nullable(),
+  periods: z.array(
+    z.object({
+      ...standingWindow,
+      result: z.enum(["held", "failed", "update_missing"]),
+      spend: z.string(),
+    }),
+  ),
+  burn_rate: z.string().nullable(),
+});
+
 export const goalRead = z.object({
   id: z.string(),
   key: z.string(),
@@ -169,18 +188,7 @@ export const goalRead = z.object({
       read_only: z.array(z.string()),
     })
     .nullable(),
-  standing: z
-    .object({
-      periods: z.array(
-        z.object({
-          starts_at: time,
-          due_at: time,
-          result: z.enum(["held", "failed", "update_missing"]),
-          spend: z.string(),
-        }),
-      ),
-    })
-    .nullish(),
+  standing: goalStanding.nullish(),
   work: z.object({
     counts: z.object({
       planned: z.number().int().nonnegative(),
@@ -445,6 +453,7 @@ export const goalSummarySchema = z.object({
     ])
     .nullable(),
   finished: z.object({ at: time }).nullable(),
+  standing: goalStanding.nullish(),
 });
 export type GoalSummary = z.output<typeof goalSummarySchema>;
 
@@ -474,7 +483,8 @@ export const setGoalInput = z.strictObject({
   title: z.string(),
   outcome: z.string(),
   constraints: z.string().optional(),
-  due: z.string(),
+  due: z.string().optional(),
+  period: z.enum(["day", "week", "two_weeks", "month"]).optional(),
   cadence: z.enum(["daily", "weekly", "two_weeks", "monthly"]).optional(),
   checks: z
     .array(
@@ -516,6 +526,18 @@ const goalScope = z.strictObject({
   namespace: z.string().min(1),
   space: z.string().min(1),
 });
+
+export const makeGoalStanding = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+  input: goalScope.extend({
+    goal: z.string(),
+    period: setGoalInput.shape.period.unwrap(),
+  }),
+  answer: setGoal.answer,
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 const findingDone = z.object({ outcome: z.literal("done") });
 
 export const recordFinding = {

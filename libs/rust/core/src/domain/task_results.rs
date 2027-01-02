@@ -771,7 +771,9 @@ fn attach_verified_tombstones(
         if let Some(key) = item.evidence_file_key.as_deref()
             && let Some(tombstone) = tombstones.get(key)
         {
-            item.evidence_tombstone = Some((*tombstone).clone());
+            let mut copy = (*tombstone).clone();
+            copy.newer = None;
+            item.evidence_tombstone = Some(copy);
         }
     }
     items

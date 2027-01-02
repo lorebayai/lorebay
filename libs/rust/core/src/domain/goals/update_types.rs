@@ -122,6 +122,10 @@ pub struct GoalUpdate {
     pub next_update_due: Option<ApiTime>,
     /// Whether an update has since been missed.
     pub missing: bool,
+    /// Independent-pass checks at the time of this update.
+    pub checks_passed: usize,
+    /// Total checks in force at the time of this update.
+    pub checks_total: usize,
     /// A readable report line, including checked evidence when done.
     pub words: String,
 }

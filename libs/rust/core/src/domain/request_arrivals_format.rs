@@ -512,6 +512,39 @@ pub(super) fn format_cancellation(
     )
 }
 
+pub(super) fn format_blocker_removed(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let blocker = lookups.tasks.get(&row.source_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task's canceled blocker was removed · open in Lorebay: {address}")
+    } else {
+        let actor = row
+            .actor_person_id
+            .and_then(|id| lookups.names.get(&id.to_string()))
+            .map_or("Someone", String::as_str);
+        let blocker_key = format_key(KeyKind::Task, blocker.number);
+        format!("{actor} took {blocker_key} out of what {key} waits for.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("blocker_removed")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
 pub(super) fn format_upstream_canceled(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
@@ -903,10 +936,10 @@ pub(super) fn format_goal_notice(
     let words = if lookups.audience == RequestAudience::SharedChannel {
         let what = match kind {
             "goal_returned" => "A goal returned to Proposed",
-            "goal_achieved" => "A goal was achieved",
+            "goal_achieved" => "A goal was reached",
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
-            "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_not_yet" => "A goal isn't reached yet",
             "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
@@ -1041,7 +1074,7 @@ fn achieved_words(goal_key: &str, task_key: Option<&str>, actor: &str) -> String
         || "Stop working on it".to_owned(),
         |task| format!("Finish or cancel {task}"),
     );
-    format!("{actor} confirmed {goal_key} achieved. {next}; nothing new is filed under {goal_key}.")
+    format!("{actor} confirmed {goal_key} reached. {next}; nothing new is filed under {goal_key}.")
 }
 
 fn not_yet_words(goal_key: &str, reason: &str, actor: &str) -> String {
@@ -1056,7 +1089,7 @@ fn ready_words(goal_key: &str, count: usize, owner: &str, link: &str) -> String 
     } else {
         format!("All {count} checks of {goal_key} pass independently.")
     };
-    format!("{lead} {owner} confirms it's achieved, or answers Not yet, at {link}.")
+    format!("{lead} {owner} confirms it's reached, or answers Not yet, at {link}.")
 }
 
 fn dropped_words(
@@ -1670,6 +1703,7 @@ mod tests {
             not_yet_reason: None,
             not_yet_at: None,
             not_yet_by: None,
+            not_yet_check_id: None,
             health: None,
             health_rules: None,
             health_due_at: None,

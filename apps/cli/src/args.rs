@@ -565,7 +565,7 @@ pub(crate) enum GoalCommand {
     Change(Box<GoalChange>),
     /// Record a pass, a failure or a reading on a goal's check.
     Check(GoalCheck),
-    /// Confirm that your goal is achieved, after reading what it rests on.
+    /// Confirm that your goal is reached, after reading what it rests on.
     Confirm {
         #[command(flatten)]
         target: GoalReference,
@@ -649,12 +649,14 @@ pub(crate) enum GoalCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Say your goal isn't achieved yet; a new finding asks you again.
+    /// Say your goal isn't reached yet; a new finding asks you again.
     NotYet {
         #[command(flatten)]
         target: GoalReference,
         #[arg(long, help = "What is still missing")]
         reason: String,
+        #[arg(long, help = "Check key or ID this Not yet answer concerns")]
+        check: Option<String>,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
         #[arg(long, help = GOAL_REVISION_HELP)]
@@ -700,7 +702,7 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Why the agent stops")]
         reason: String,
     },
-    /// Reopen a dropped or achieved goal.
+    /// Reopen a dropped or reached goal.
     Reopen(GoalReference),
     /// Record one pursuit round on a goal.
     Round(GoalRound),
@@ -1921,7 +1923,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, help = "Take back without a prompt")]
         yes: bool,
     },
-    /// Say the goal an Achievement request asks about isn't achieved yet.
+    /// Say the goal an Achievement request asks about isn't reached yet.
     NotYet {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
@@ -1932,6 +1934,8 @@ pub(crate) enum PersonRequestCommand {
         person_request: String,
         #[arg(long, help = "What is still missing")]
         reason: String,
+        #[arg(long, help = "Check key or ID this Not yet answer concerns")]
+        check: Option<String>,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
         #[arg(long, help = GOAL_REVISION_HELP)]
@@ -2569,6 +2573,15 @@ pub(crate) enum TaskCommand {
         task: String,
         #[command(flatten)]
         options: OutlineOptions,
+    },
+    /// Take one canceled blocker out of what a task waits on.
+    RemoveBlocker {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(help = "Canceled blocker task key, ID, text reference, address or short link")]
+        blocker: String,
     },
     /// Return a finished task's result version for another attempt.
     Return {

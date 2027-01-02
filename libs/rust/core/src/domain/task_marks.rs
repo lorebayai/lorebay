@@ -219,7 +219,12 @@ fn task_slots(task: &mut Task) -> impl Iterator<Item = MarkSlot<'_>> {
         .blocked_by
         .iter_mut()
         .chain(&mut task.blocks)
-        .chain(&mut task.subtasks);
+        .chain(&mut task.subtasks)
+        .chain(
+            task.blockers_removed
+                .iter_mut()
+                .map(|removed| &mut removed.task),
+        );
     [agent, planner, changer, consumer]
         .into_iter()
         .flatten()

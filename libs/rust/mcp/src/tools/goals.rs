@@ -454,6 +454,7 @@ pub(super) async fn not_yet(
         from_step_up_page: false,
         request: args.optional_string("request"),
         revision: None,
+        check: args.optional_string("check_id").map(id_only),
         reason: args.string("reason")?,
         quote: args.optional_string("quote"),
     };

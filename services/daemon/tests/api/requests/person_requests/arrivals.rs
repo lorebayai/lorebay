@@ -718,6 +718,58 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
     server.stop().await;
 }
 
+#[tokio::test]
+async fn shared_channel_goal_waiting_conceals_check_id() {
+    let (server, owner, creator) = fixture().await;
+    let shared_agent = connect_shared_agent(&server, &owner).await;
+    let goals_path = namespace_space_path("team/goals");
+    let goal: Value = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &goals_path,
+            json!({
+                "title": "Shared check wait",
+                "outcome": "Ready",
+                "checks": [{"wording": "The route works"}],
+                "due": "2099-12-31"
+            }),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    let task = call(
+        &server,
+        &creator,
+        "start_task",
+        json!({"space_id": server.space_id(), "title": "Route planning", "goal_id": goal["id"]}),
+    )
+    .await;
+    let asked = call(
+        &server,
+        &creator,
+        "ask_question",
+        json!({"task_id": task["task_id"], "question": "Which lane?", "check_id": check_id}),
+    )
+    .await;
+    let owner_goal = list_page(&server, &owner, &format!("{goals_path}/G-1"), &[]).await;
+    assert_eq!(owner_goal["waiting"][0]["request"]["id"], asked["id"]);
+    assert_eq!(owner_goal["waiting"][0]["check_id"], check_id);
+
+    for hidden in [
+        list_page(&server, &shared_agent, &format!("{goals_path}/G-1"), &[]).await["waiting"]
+            .clone(),
+        list_page(&server, &shared_agent, &goals_path, &[]).await["items"][0]["waiting"].clone(),
+    ] {
+        assert!(hidden[0]["say"].is_string(), "{hidden}");
+        assert!(hidden[0].get("check_id").is_none(), "{hidden}");
+    }
+    server.stop().await;
+}
+
 async fn seed_outline_suggestions_mcp(
     server: &Server,
     owner: &Value,

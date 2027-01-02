@@ -163,6 +163,9 @@ pub(crate) struct GoalNotYetRequest {
     /// The goal revision the caller read; a goal changed since is refused.
     #[builder(default = None)]
     revision: Option<i64>,
+    /// The check this Not yet concerns, by key or ID.
+    #[builder(default = None)]
+    check: Option<String>,
     /// A nonempty, one-line reason of at most 2,000 characters by default; a server may set another.
     reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
@@ -657,6 +660,7 @@ pub(crate) async fn not_yet<S: WebApiState>(
         from_step_up_page: is_step_up_channel(&headers),
         request: request.request,
         revision: request.revision,
+        check: request.check,
         reason: request.reason,
         quote: request.quote,
     });

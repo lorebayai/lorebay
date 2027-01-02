@@ -105,9 +105,11 @@ Emailed links for sign-up, recovery and email changes open a Confirm
 page. Confirm finishes sign-up, opens Set a new password for recovery,
 or confirms an address for an email change. Set a new password asks for it
 twice. After either email change confirmation, a plain link opens Profile (or Sign
-in when signed out). An expired or used link leaves the address out. Send a
-new link opens Sign up or Forgot password; an expired email change link opens
-Profile (through Sign in when signed out).
+in when signed out). An expired or used link leaves the address out. For a
+sign-up link, Send a new link opens Sign up where the account store runs
+sign-up and Sign in where the server runs it; for recovery it opens Forgot
+password, and an expired email change link opens Profile (through Sign in when
+signed out).
 
 Where the account store can inspect a recovery link without using it, both
 the Confirm page and Set a new password name the account ("For <email>.")

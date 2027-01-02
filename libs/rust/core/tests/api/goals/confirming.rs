@@ -79,6 +79,7 @@ async fn not_yet(t: &Team, caller: &Caller) -> Result<Goal, GoalError> {
         reason: NOT_YET.into(),
         quote: None,
         revision: None,
+        check: None,
     };
     t.state
         .run_write(async |write| not_yet_goal(write, caller, at("G-1"), input.clone()).await)
@@ -132,7 +133,7 @@ async fn last_pass_opens_achievement_for_goal_owner() {
         assert!(goal(f, &t).await.waiting.is_empty());
         record(&t, &t.dana, "C-2", pass()).await;
         let read_by_owner = goal(f, &t).await;
-        let owners = "All 2 checks pass · confirm it's achieved";
+        let owners = "All 2 checks pass · confirm it's reached";
         assert_eq!(label(&read_by_owner), owners);
         assert_eq!(read_by_owner.health.reason, owners);
         assert_eq!(read_by_owner.waiting[0].expect_full().kind, "achievement");
@@ -260,7 +261,7 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
         assert!(achieved.pursuer.is_none() && achieved.waiting.is_empty());
         let words = achieved.finished.unwrap().words;
         assert!(
-            words.starts_with("Achieved Dec 1 · confirmed by "),
+            words.starts_with("Reached Dec 1 · confirmed by "),
             "{words}"
         );
         assert_canceled(f, &t, &planned.key).await;
@@ -268,7 +269,7 @@ async fn confirm_goal_achieves_goal_and_ends_its_work() {
         assert_refused(
             try_record(&t, &t.dana, "C-1", pass()).await,
             "goal.state_invalid",
-            "G-1 is achieved, so its checks take no findings.",
+            "G-1 is reached, so its checks take no findings.",
         );
     })
     .await;
@@ -291,7 +292,7 @@ async fn assert_canceled(f: &Fixture, t: &Team, task: &str) {
     assert_eq!(task.task.state, TaskState::Canceled);
     assert_eq!(
         task.task.state_reason.as_deref(),
-        Some("not needed: G-1 was achieved")
+        Some("not needed: G-1 was reached")
     );
 }
 
@@ -305,7 +306,7 @@ async fn assert_told_achieved(t: &Team) {
             && item
                 .words
                 .as_deref()
-                .is_some_and(|words| words.contains("confirmed G-1 achieved."))),
+                .is_some_and(|words| words.contains("confirmed G-1 reached."))),
         "{items:?}"
     );
 }
@@ -349,6 +350,7 @@ async fn not_yet_goal_waits_for_new_finding() {
             revision: Some(stale),
             reason: NOT_YET.into(),
             quote: None,
+            check: None,
         };
         let res = t
             .state
@@ -386,6 +388,7 @@ async fn not_yet_goal_refuses_stale_revision_after_lost_pass() {
             revision: Some(stale),
             reason: NOT_YET.into(),
             quote: None,
+            check: None,
         };
         let res = t
             .state
@@ -802,6 +805,7 @@ async fn assert_viewer_and_disconnected_agent_refusals(f: &Fixture, r: &RelayTea
         reason: NOT_YET.into(),
         quote: Some("No".into()),
         revision: None,
+        check: None,
     };
     let res = r
         .state
@@ -890,6 +894,7 @@ async fn pursuing_agent_relays_not_yet() {
             reason: NOT_YET.into(),
             quote: Some("Wait for the EU rollout.".into()),
             revision: None,
+            check: None,
         };
         r.state
             .run_write(async |w| not_yet_goal(w, &r.quill, at("G-1"), answer.clone()).await)
@@ -1021,6 +1026,7 @@ fn not_yet_answer(request: Option<String>, quote: Option<&str>) -> GoalNotYetAns
         reason: NOT_YET.into(),
         quote: quote.map(str::to_owned),
         revision: None,
+        check: None,
     }
 }
 
@@ -1103,6 +1109,7 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
             reason: NOT_YET.into(),
             quote: Some("Wait.".into()),
             revision: None,
+            check: None,
         };
         let ny_call = |caller| WriteCall {
             caller,

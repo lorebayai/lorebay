@@ -246,7 +246,7 @@ pub(super) fn revise_plan(limits: &TaskSettings, texts: &TextSettings) -> (ToolN
 pub(super) fn confirm_goal(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ConfirmGoal,
-        "Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it.",
+        "Confirm an active finite goal reached on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it.",
         json!({
             "goal_id":{"type":"string"},
             "request":{"type":"string","description":"The Achievement request ID or key."},
@@ -266,6 +266,7 @@ pub(super) fn not_yet_goal(texts: &TextSettings) -> (ToolName, Tool) {
         json!({
             "goal_id":{"type":"string"},
             "request":{"type":"string","description":"The Achievement request ID or key."},
+            "check_id":{"type":"string","description":"Optional check ID on this goal that Not yet concerns."},
             "reason":{"type":"string","minLength":1,"maxLength":texts.reason},
             "quote":{"type":"string", "maxLength":texts.note}
         }),

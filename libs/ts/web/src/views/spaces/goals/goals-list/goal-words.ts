@@ -35,6 +35,7 @@ const periodCodes = new Map([
   ["day", "day"],
   ["week", "week"],
   ["two weeks", "two_weeks"],
+  ["two_weeks", "two_weeks"],
   ["month", "month"],
 ]);
 

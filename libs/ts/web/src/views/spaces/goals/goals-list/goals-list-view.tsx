@@ -104,6 +104,7 @@ export interface GoalsListViewProps extends SceneNavigation {
     ComponentProps<typeof GoalSetupView>,
     | "ownerId"
     | "today"
+    | "periodToday"
     | "members"
     | "initialKind"
     | "repeats"
