@@ -606,7 +606,7 @@ export function LayoutList({
             )}
             {error && <div className={css.error}>{error}</div>}
             <div
-              className={`${css.sheetScroll} ${scrollFadeClass}`}
+              className={[css.sheetScroll, scrollFadeClass].join(" ")}
               ref={sheetScroll}
             >
               {body}
