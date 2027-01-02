@@ -380,6 +380,7 @@
     "add": "Add Personal context",
     "proposeToKnowledge": "Propose to Knowledge",
     "delete": "Delete",
+    "moreActions": "More actions",
     "proposedText": "Proposed text",
     "disclosure": "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in <agents>My agents</agents>. Each tool’s own data terms apply.",
     "disclosureApprove": "If you approve: Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in <agents>My agents</agents>. Each tool’s own data terms apply.",

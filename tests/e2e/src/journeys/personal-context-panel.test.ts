@@ -400,4 +400,19 @@ async function expectNoButtons(
       context.panel().getByRole("button", { name, exact: true }),
     ).toHaveCount(0);
   }
+  const more = context
+    .panel()
+    .getByRole("button", { name: "More actions", exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    const menu = context.panel().page().getByRole("menu");
+    await expect(menu).toBeVisible();
+    for (const name of names) {
+      await expect(
+        menu.getByRole("menuitem", { name, exact: true }),
+      ).toHaveCount(0);
+    }
+    await context.panel().page().keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+  }
 }

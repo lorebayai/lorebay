@@ -31,8 +31,9 @@ Stories in Storybook
 ## Saved text
 
 The writer and time lead, with the approver when a person approved an
-agent's words. The text shows in full, with its own actions under it. A
-save that removed a secret says so above the text.
+agent's words. The text shows in full, with `Propose to Knowledge` and `Edit`
+as two equal footer actions (stacked main-first on a phone) and `Delete` inside
+the header `⋯` menu. A save that removed a secret says so above the text.
 
 Stories in Storybook
 
@@ -74,8 +75,9 @@ Stories in Storybook
 The saved and proposed texts both show in full, each under its own label.
 A changed line has a tint and a bar at its start in both. Words taken out are
 struck through in the current text, and words added are underlined in the
-proposed one. Approve is the main action. On a phone Approve and Decline follow
-the proposed text instead of staying at the foot of the screen. Approve replaces
+proposed one. `Approve` and `Decline` sit as two equal footer actions (stacked
+main-first inline after the proposed text on a phone), while `Edit`, `Propose
+to Knowledge` and `Delete` sit in the header `⋯` menu. Approve replaces
 the saved text.
 
 Stories in Storybook
@@ -131,8 +133,9 @@ Stories in Storybook
 
 ## Read-only space
 
-People who could write keep Delete beside saved text, and Decline beside a
-suggestion even when no text is saved.
+People who could write see `Delete` alone in the footer beside saved text, and
+`Decline` alone in the footer beside a suggestion (with `Delete` in `⋯` when
+saved text exists).
 
 Stories in Storybook
 

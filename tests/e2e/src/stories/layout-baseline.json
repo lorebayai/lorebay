@@ -685,18 +685,6 @@
   },
   {
     "book": "web",
-    "id": "spaces-goals-change-card--change-fresh",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-goals-change-card--change-revised",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
     "id": "spaces-goals-goal-page--edit-goal-phone",
     "state": "expanded:edit short name",
     "check": "scroll-slice"
@@ -733,87 +721,9 @@
   },
   {
     "book": "web",
-    "id": "spaces-knowledge-editor--changed-body-summary",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-kind",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-long",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-long-phone",
-    "state": "expanded:2 unchanged lines #2",
-    "check": "scroll-slice"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-moved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-since-opened",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-editor--changed-title-summary",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
     "id": "spaces-knowledge-folder-page--paging-long-titles",
     "state": "open",
     "check": "corner-squeezed"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--approved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--clears-on-close",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--deleting",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--saved",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--secret-removed",
-    "state": "open",
-    "check": "footer-buttons"
-  },
-  {
-    "book": "web",
-    "id": "spaces-knowledge-personal-context--suggestion",
-    "state": "open",
-    "check": "footer-buttons"
   },
   {
     "book": "web",
