@@ -68,12 +68,14 @@ import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { RecordPinState } from "../../server/record-pin-read";
 import type { KnowledgeHealthSummary } from "../../server/knowledge-health";
 import { knowledgeAddress } from "../../views/spaces/knowledge/health/health-model";
+import type { InlineUploadState } from "../../views/spaces/tasks/task-page/add-file";
 import type {
   KnowledgeReviewData,
   readWayToChange,
 } from "../../server/knowledge-review";
 import {
   isBrowserOffline,
+  isDroppedConnection,
   newIdempotencyKey,
   draftSignedOutKey,
   refusalText,
@@ -1238,6 +1240,7 @@ function KnowledgeWorkspace({
     | undefined
   >(undefined);
   const [unansweredMarker, setUnansweredMarker] = useState<string>();
+  const [attachmentUpload, setAttachmentUpload] = useState<InlineUploadState>();
   const restoreAttemptRef = useRef<
     { entryId: string; from: number; version: number; key: string } | undefined
   >(undefined);
@@ -1568,6 +1571,7 @@ function KnowledgeWorkspace({
     const stored = readKeptDraft(keptOwner, newDraftKey, "draft") as
       KeptEntryDraft | undefined;
     setDialog(undefined);
+    setAttachmentUpload(undefined);
     setEditor({
       creating: true,
       namesFolder,
@@ -1601,6 +1605,7 @@ function KnowledgeWorkspace({
     const base =
       stored && serverBase ? toDraftFromServerBase(serverBase) : liveBase;
     setDialog(undefined);
+    setAttachmentUpload(undefined);
     // Keep stored.baseVersion and its original server base so submission sends only user edits.
     setEditor({
       creating: false,
@@ -1675,6 +1680,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setPublishOutcome(undefined);
     setReceipt(undefined);
+    setAttachmentUpload(undefined);
     const stepUp = byAddress ? session.proposal?.stepUpHref : undefined;
     setEditor({ ...session, cancelHref: signInHref(stepUp) });
     return true;
@@ -1974,7 +1980,7 @@ function KnowledgeWorkspace({
   }
 
   function closeEditor(dirty: boolean) {
-    if (!editor || sendingPublish) return;
+    if (!editor || publishingRef.current || sendingPublish) return;
     if (editor.cancelHref) {
       leaveWithConfirm(editor.cancelHref);
       return;
@@ -1985,6 +1991,7 @@ function KnowledgeWorkspace({
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
+      setAttachmentUpload(undefined);
       setEditor(undefined);
     });
   }
@@ -2142,10 +2149,23 @@ function KnowledgeWorkspace({
     return { kind: "unknown", message };
   }
 
+  function isFileRefusal(answer: { status?: number; code?: string }) {
+    return (
+      answer.status === 413 ||
+      Boolean(answer.code?.startsWith("file.")) ||
+      answer.code === "validation.payload_too_large"
+    );
+  }
+
   /** The answer for a file that failed after its entry was moved. */
   function fileLeftBehind(
     landed: LandedEntry,
-    detail?: string,
+    meta?: {
+      detail?: string;
+      status?: number;
+      code?: string;
+      retryable?: boolean;
+    },
   ): {
     ok: true;
     value: Extract<KnowledgeActionAnswer, { kind: "moved-partial" }>;
@@ -2155,8 +2175,11 @@ function KnowledgeWorkspace({
       value: {
         kind: "moved-partial",
         ...landed,
-        error: detail,
-        errorKey: detail
+        error: meta?.detail,
+        ...(meta?.status !== undefined && { status: meta.status }),
+        ...(meta?.code !== undefined && { code: meta.code }),
+        ...(meta?.retryable !== undefined && { retryable: meta.retryable }),
+        errorKey: meta?.detail
           ? undefined
           : "web.knowledge.refusal.movedPartialChanges",
       },
@@ -2178,41 +2201,115 @@ function KnowledgeWorkspace({
     if (!file || !attempt) return { ok: false as const, code: "rejected" };
     let received =
       attempt.uploaded?.store === store.storeId ? attempt.uploaded.received : 0;
+    setDialog(undefined);
+    setPublishOutcome(undefined);
+    setPublishProposalKey(undefined);
+    setAttachmentUpload({ phase: "sending", received });
     while (received < file.size) {
       const sent = await postUploadPart(webBase, reader, store, file, received);
       if (!sent.ok) {
         if (!sent.retryable) attemptRef.current = undefined;
         const messageKey = sent.status === 401 ? draftSignedOutKey : undefined;
-        if (landed) return fileLeftBehind(landed, sent.detail);
+        setAttachmentUpload({
+          phase: sent.retryable ? "failed" : "refused",
+          received,
+          status: sent.status,
+          code: sent.code,
+          detail: sent.detail,
+          messageKey,
+        });
+        if (landed) {
+          return fileLeftBehind(landed, {
+            detail: sent.detail,
+            status: sent.status,
+            code: sent.code,
+            retryable: sent.retryable,
+          });
+        }
         return {
           ok: false as const,
           code: "upload_failed",
+          status: sent.status,
           detail: sent.detail,
           messageKey,
         };
       }
       received = sent.received;
       attempt.uploaded = { store: store.storeId, received };
+      setAttachmentUpload({ phase: "sending", received });
     }
-    const reported = await reportEntryFileAction({
-      reader,
-      namespace: scene.namespaceId,
-      space: scene.spaceId,
-      ...(submitted.creating
-        ? {}
-        : {
-            entry: submitted.recordId,
-            version: landed?.version ?? submitted.version,
-          }),
-      file: store.fileId,
-      store: store.storeId,
-      sent: received,
-      idempotencyKey: idempotencyKeyFor(marker, `report:${store.storeId}`),
-    });
+    let reported: Awaited<ReturnType<typeof reportEntryFileAction>>;
+    try {
+      reported = await reportEntryFileAction({
+        reader,
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        ...(submitted.creating
+          ? {}
+          : {
+              entry: submitted.recordId,
+              version: landed?.version ?? submitted.version,
+            }),
+        file: store.fileId,
+        store: store.storeId,
+        sent: received,
+        idempotencyKey: idempotencyKeyFor(marker, `report:${store.storeId}`),
+      });
+    } catch (error) {
+      setAttachmentUpload({
+        phase: "failed",
+        received,
+        code:
+          isBrowserOffline() || isDroppedConnection(error)
+            ? "network"
+            : "report.unknown",
+      });
+      return {
+        ok: false as const,
+        code: "upload_failed",
+      };
+    }
     // An unanswered report is repeated with the same keys, so it stays unknown.
     if (landed && !reported.ok && reported.code !== "unavailable") {
-      return fileLeftBehind(landed, reported.detail);
+      setAttachmentUpload({
+        phase: "refused",
+        received,
+        status: reported.status,
+        code: reported.code,
+        detail: reported.detail,
+      });
+      return fileLeftBehind(landed, {
+        detail: reported.detail,
+        status: reported.status,
+        code: reported.code,
+        retryable: false,
+      });
     }
+    if (!reported.ok) {
+      if (reported.code === "unavailable") {
+        setAttachmentUpload({
+          phase: "failed",
+          received,
+          status: reported.status,
+          code: "report.unknown",
+        });
+      } else {
+        setAttachmentUpload({
+          phase: "refused",
+          received,
+          status: reported.status,
+          code: reported.code,
+          detail: reported.detail,
+        });
+      }
+      return {
+        ok: false as const,
+        code: "upload_failed",
+        status: reported.status,
+        detail: reported.detail,
+      };
+    }
+    setAttachmentUpload({ phase: "sent", received });
     return reported;
   }
 
@@ -2860,6 +2957,528 @@ function KnowledgeWorkspace({
     return undefined;
   }
 
+  async function runPublish(
+    submitted: EditorSession,
+  ): Promise<GoalDecisionResult | undefined> {
+    if (submitted.pendingConflict || blocked) return undefined;
+    if (submitted.proposal) {
+      return revisedRead
+        ? undefined
+        : approveEdited(submitted, submitted.proposal);
+    }
+
+    setPublishProposalKey(undefined);
+    const isSameSession = (
+      current: EditorSession | undefined,
+      expected: EditorSession,
+    ) =>
+      Boolean(
+        current &&
+        current.creating === expected.creating &&
+        current.recordId === expected.recordId &&
+        current.version === expected.version,
+      );
+    const isUnchangedDraft = (
+      current: EditorSession | undefined,
+      expected: EditorSession,
+    ) =>
+      Boolean(
+        current &&
+        isSameSession(current, expected) &&
+        !hasDraftChanges(current.draft, expected.draft),
+      );
+
+    const changed = draftChanges(submitted.draft, submitted.base);
+    const folderChanged = !submitted.creating && changed.folder;
+
+    const isKeptCreate = Boolean(
+      submitted.creating && submitted.replacedRemoved,
+    );
+    let builtPath = "";
+    let writePath = "";
+    const takenPaths = new Set(
+      isKeptCreate
+        ? allEntries.map((item) =>
+            [...(item.canonicalPath ?? []), item.slug ?? item.id]
+              .join("/")
+              .toLowerCase(),
+          )
+        : [],
+    );
+    if (submitted.replacedRemoved?.path) {
+      takenPaths.add(submitted.replacedRemoved.path.toLowerCase());
+    }
+    if (submitted.creating) {
+      const built = buildEntryPath(t, submitted.draft);
+      if (!built.ok) {
+        return { kind: "refused", message: built.error };
+      }
+      builtPath = built.path;
+    }
+
+    const marker = publishMarker(submitted, builtPath, isKeptCreate);
+    if (attemptRef.current?.marker !== marker) {
+      attemptRef.current = { marker, keys: new Map() };
+    }
+    const attempt = attemptRef.current;
+    if (submitted.creating) {
+      if (isKeptCreate) {
+        writePath =
+          attempt.keptPath ?? nextFreeEntryPath(builtPath, takenPaths);
+        attempt.keptPath = writePath;
+      } else {
+        writePath = builtPath;
+      }
+    }
+    const idempotencyKey = idempotencyKeyFor(
+      marker,
+      isKeptCreate ? `path:${writePath}` : "key",
+    );
+
+    let moveTo = "";
+    if (folderChanged) {
+      const folder = resolveFolderSegments(t, submitted.draft);
+      if (!folder.ok) return { kind: "refused", message: folder.error };
+      const leaf =
+        (submitted.base.path ?? submitted.recordId).split("/").at(-1) ??
+        submitted.recordId;
+      moveTo = folder.segments.length
+        ? `${folder.segments.join("/")}/${leaf}`
+        : leaf;
+    }
+
+    const filesChanged = changed.removedFiles || changed.newFile;
+    if (
+      !submitted.creating &&
+      !changed.name &&
+      !changed.summary &&
+      !changed.body &&
+      !folderChanged &&
+      !filesChanged
+    ) {
+      return {
+        kind: "refused",
+        message: t("web.library.client.noChanges"),
+      };
+    }
+
+    const fieldEdits = {
+      ...(changed.name ? { name: submitted.draft.name.trim() } : {}),
+      ...(changed.summary ? { summary: submitted.draft.summary.trim() } : {}),
+      ...(changed.body ? { content: submitted.draft.body } : {}),
+      ...(filesChanged
+        ? {
+            files: [
+              ...(submitted.draft.attachments ?? []).flatMap(
+                ({ id }) => id ?? [],
+              ),
+              ...(submitted.draft.attachmentFile
+                ? [
+                    {
+                      name: submitted.draft.attachmentFile.name,
+                      size: submitted.draft.attachmentFile.size,
+                    },
+                  ]
+                : []),
+            ],
+          }
+        : {}),
+    };
+    if (contributor && folderChanged && filesChanged) {
+      return {
+        kind: "refused",
+        message: t("web.library.client.moveAndFilesApart"),
+      };
+    }
+
+    const newEntry = {
+      reader,
+      namespace: scene.namespaceId,
+      space: scene.spaceId,
+      name: submitted.draft.name.trim(),
+      summary: submitted.draft.summary.trim(),
+      content: submitted.draft.body,
+      ...(submitted.draft.attachmentFile
+        ? {
+            files: [
+              {
+                name: submitted.draft.attachmentFile.name,
+                size: submitted.draft.attachmentFile.size,
+              },
+            ],
+          }
+        : {}),
+    };
+    let result: Awaited<ReturnType<typeof editEntryAction>>;
+    try {
+      result = submitted.creating
+        ? await writeEntryAction({
+            ...newEntry,
+            path: writePath,
+            idempotencyKey,
+          })
+        : folderChanged
+          ? await moveEntryAction({
+              reader,
+              namespace: scene.namespaceId,
+              space: scene.spaceId,
+              entry: submitted.recordId,
+              targetKey: submitted.recordKey,
+              targetPath: submitted.base.path,
+              version: submitted.version,
+              to: moveTo,
+              contributor,
+              ...fieldEdits,
+              idempotencyKey,
+              editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
+            })
+          : await editEntryAction({
+              reader,
+              namespace: scene.namespaceId,
+              space: scene.spaceId,
+              entry: submitted.recordId,
+              version: submitted.version,
+              ...fieldEdits,
+              idempotencyKey,
+            });
+    } catch (error) {
+      setUnansweredMarker(marker);
+      if (
+        submitted.draft.attachmentFile &&
+        (isBrowserOffline() || isDroppedConnection(error))
+      ) {
+        setDialog(undefined);
+        setPublishOutcome(undefined);
+        setPublishProposalKey(undefined);
+        setAttachmentUpload({
+          phase: "failed",
+          received: attempt.uploaded?.received ?? 0,
+          code: "network",
+        });
+        return undefined;
+      }
+      throw error;
+    }
+
+    if (
+      isKeptCreate &&
+      !result.ok &&
+      result.code === "knowledge.path_taken" &&
+      !result.requestKey &&
+      !hasAncestorConflict(writePath, takenPaths)
+    ) {
+      const refusedPaths = new Set(takenPaths);
+      for (
+        let tries = 1;
+        tries < maxRecoveryPathAttempts &&
+        !result.ok &&
+        result.code === "knowledge.path_taken" &&
+        !result.requestKey;
+        tries += 1
+      ) {
+        if (!isSameSession(latestEditorRef.current, submitted)) {
+          return undefined;
+        }
+        refusedPaths.add(writePath.toLowerCase());
+        const nextPath = nextFreeEntryPath(builtPath, refusedPaths);
+        if (nextPath.toLowerCase() === writePath.toLowerCase()) break;
+        writePath = nextPath;
+        attempt.keptPath = writePath;
+        try {
+          result = await writeEntryAction({
+            ...newEntry,
+            path: writePath,
+            idempotencyKey: idempotencyKeyFor(marker, `path:${writePath}`),
+          });
+        } catch (error) {
+          setUnansweredMarker(marker);
+          throw error;
+        }
+      }
+    }
+
+    if (!result.ok && submitted.draft.attachmentFile && isFileRefusal(result)) {
+      attemptRef.current = undefined;
+      setDialog(undefined);
+      setPublishOutcome(undefined);
+      setPublishProposalKey(undefined);
+      setAttachmentUpload({
+        phase: "refused",
+        received: 0,
+        status: result.status,
+        code: result.code,
+        detail: result.detail,
+      });
+      return undefined;
+    }
+
+    let settled: Awaited<ReturnType<typeof settleUpload>>;
+    try {
+      settled = await settleUpload(result, submitted, marker);
+    } catch (error) {
+      setUnansweredMarker(marker);
+      throw error;
+    }
+
+    setReceipt((shown) => (shown?.refusal ? undefined : shown));
+
+    if (!settled.ok) {
+      setUnansweredMarker(settled.code === "unavailable" ? marker : undefined);
+      if (!isSameSession(latestEditorRef.current, submitted)) {
+        return undefined;
+      }
+      // The attempt stays (unless non-retryable) and the modal closes so the row shows its reason.
+      if (settled.code === "upload_failed") {
+        setDialog(undefined);
+        setPublishOutcome(undefined);
+        setPublishProposalKey(undefined);
+        return undefined;
+      }
+      if (
+        settled.code === "knowledge.path_taken" &&
+        "requestKey" in settled &&
+        settled.requestKey
+      ) {
+        setPublishProposalKey(settled.requestKey);
+      }
+      return finishWriteFailure(
+        settled,
+        t("web.library.client.saveFailed", { brand: t("brand") }),
+      );
+    }
+
+    const readAttempt = () => attemptRef.current;
+    const previousAttempt = readAttempt();
+    attemptRef.current = undefined;
+    setUnansweredMarker(undefined);
+
+    if (settled.value.kind === "moved-partial") {
+      const current = latestEditorRef.current;
+      if (!current || !isSameSession(current, submitted)) {
+        router.refresh();
+        return undefined;
+      }
+      const {
+        path,
+        version,
+        error,
+        errorKey,
+        conflict,
+        status,
+        code,
+        retryable,
+      } = settled.value;
+      const errorText = refusalText(t, {
+        detail: error,
+        messageKey: errorKey,
+      });
+      const base = {
+        ...current.base,
+        path,
+        folder: submitted.draft.folder,
+        folderPath: submitted.draft.folderPath,
+      };
+      const nextSession = receiveConflict(
+        { ...current, version, base },
+        conflict,
+        submitted.draft,
+      );
+      if (
+        submitted.draft.attachmentFile &&
+        (code || status !== undefined || error)
+      ) {
+        const received =
+          previousAttempt?.uploaded?.received ??
+          attempt.uploaded?.received ??
+          0;
+        if (retryable && previousAttempt) {
+          const nextMarker = publishMarker(nextSession, "", false);
+          const nextKeys = new Map<string, string>();
+          const editKey = previousAttempt.keys.get("edit");
+          if (editKey) nextKeys.set("key", editKey);
+          for (const [k, v] of previousAttempt.keys) {
+            if (k.startsWith("report:")) nextKeys.set(k, v);
+          }
+          attemptRef.current = {
+            marker: nextMarker,
+            keys: nextKeys,
+            uploaded: previousAttempt.uploaded,
+          };
+        }
+        setAttachmentUpload({
+          phase: retryable ? "failed" : "refused",
+          received,
+          status,
+          code,
+          detail: error,
+        });
+      } else {
+        setAttachmentUpload((previous) =>
+          previous?.phase === "sending"
+            ? { phase: "chosen", received: 0 }
+            : previous,
+        );
+      }
+      setEditor((active) =>
+        isSameSession(active, submitted) && active ? nextSession : active,
+      );
+      syncDraftFor(nextSession);
+      setDialog(undefined);
+      setReceipt(
+        errorText
+          ? {
+              tone: "warning",
+              title: errorText,
+              refusal: true,
+            }
+          : undefined,
+      );
+      router.refresh();
+      return undefined;
+    }
+
+    if (settled.value.kind === "removed") {
+      const current = latestEditorRef.current;
+      if (!isSameSession(current, submitted)) return undefined;
+      setDialog(undefined);
+      setAttachmentUpload((previous) =>
+        previous?.phase === "sending"
+          ? { phase: "chosen", received: 0 }
+          : previous,
+      );
+      const removed = {
+        who: settled.value.who,
+        date: settled.value.date,
+      };
+      setEditor((active) =>
+        isSameSession(active, submitted) && active
+          ? {
+              ...active,
+              pendingConflict: undefined,
+              pendingRemoved: removed,
+            }
+          : active,
+      );
+      router.refresh();
+      return undefined;
+    }
+
+    if (settled.value.kind === "conflict") {
+      const current = latestEditorRef.current;
+      if (!current || !isSameSession(current, submitted)) return undefined;
+      setDialog(undefined);
+      setAttachmentUpload((previous) =>
+        previous?.phase === "sending"
+          ? { phase: "chosen", received: 0 }
+          : previous,
+      );
+      const nextSession = receiveConflict(
+        current,
+        settled.value,
+        submitted.draft,
+      );
+      setEditor((active) =>
+        isSameSession(active, submitted) && active ? nextSession : active,
+      );
+      if (settled.value.merged !== undefined) {
+        syncDraftFor(nextSession);
+      }
+      return undefined;
+    }
+
+    if (settled.value.kind === "proposed") {
+      const closesEditor = isUnchangedDraft(latestEditorRef.current, submitted);
+      if (closesEditor) {
+        clearDraftFor(submitted.creating, submitted.recordId);
+        await leaveBackStep();
+        releaseLeaveGuard();
+        skipUnloadRef.current = true;
+        setEditor(undefined);
+        setDialog(undefined);
+        setAttachmentUpload(undefined);
+      } else {
+        setAttachmentUpload((previous) =>
+          previous?.phase === "sending"
+            ? { phase: "chosen", received: 0 }
+            : previous,
+        );
+      }
+      const backHref = submitted.creating
+        ? folderHref
+        : entryRouteHref(submitted.base.path);
+      applyProposedReceipt(settled.value, {
+        backHref,
+        creating: submitted.creating,
+        destination: closesEditor
+          ? submitted.creating
+            ? {
+                href: entryRouteHref(settled.value.entry?.path ?? writePath),
+                entryId: settled.value.entry?.id,
+              }
+            : submitted.base.path
+              ? { href: backHref, entryId: submitted.recordId }
+              : undefined
+          : undefined,
+      });
+      return undefined;
+    }
+
+    const current = latestEditorRef.current;
+    if (!isUnchangedDraft(current, submitted)) {
+      if (current && isSameSession(current, submitted)) {
+        const saved = settled.value;
+        const nextSession: EditorSession = {
+          ...current,
+          creating: false,
+          recordId: saved.id,
+          version: saved.version,
+          draft: ontoSavedFiles(
+            current.draft,
+            submitted.draft,
+            saved.attachments,
+          ),
+          base: {
+            ...submitted.draft,
+            path: saved.path,
+            attachments: saved.attachments,
+            attachmentFile: undefined,
+          },
+          pendingConflict: undefined,
+          pendingRemoved: undefined,
+        };
+        setEditor((active) =>
+          isSameSession(active, submitted) && active ? nextSession : active,
+        );
+        if (submitted.creating && saved.id !== "new") {
+          clearDraftFor(true, "new");
+        }
+        syncDraftFor(nextSession);
+        setAttachmentUpload(undefined);
+        setReceipt({
+          tone: saved.removed.length > 0 ? "warning" : "success",
+          title:
+            saved.removed.length > 0
+              ? saved.removed.join(" ")
+              : t("web.library.client.savedEarlier"),
+        });
+      } else {
+        keepPendingReceipt(undefined);
+      }
+      router.refresh();
+      return undefined;
+    }
+
+    clearDraftFor(submitted.creating, submitted.recordId);
+    await leaveBackStep();
+    releaseLeaveGuard();
+    skipUnloadRef.current = true;
+    setEditor(undefined);
+    setDialog(undefined);
+    setAttachmentUpload(undefined);
+    navigateToEntryTarget(settled.value);
+    return undefined;
+  }
+
   async function submitPublish(run: () => Promise<GoalDecisionResult>) {
     if (publishingRef.current) return;
     publishingRef.current = true;
@@ -3093,6 +3712,7 @@ function KnowledgeWorkspace({
             setPendingLeave(undefined);
             setEditor(undefined);
             setDialog(undefined);
+            setAttachmentUpload(undefined);
             attemptRef.current = undefined;
             setUnansweredMarker(undefined);
             releaseLeaveGuard();
@@ -3403,450 +4023,7 @@ function KnowledgeWorkspace({
           }
 
           if (!editor || editor.pendingConflict || blocked) return undefined;
-
-          if (editor.proposal) {
-            return revisedRead
-              ? undefined
-              : approveEdited(editor, editor.proposal);
-          }
-
-          setPublishProposalKey(undefined);
-          const submitted = editor;
-          const isSameSession = (
-            current: EditorSession | undefined,
-            expected: EditorSession,
-          ) =>
-            Boolean(
-              current &&
-              current.creating === expected.creating &&
-              current.recordId === expected.recordId &&
-              current.version === expected.version,
-            );
-          const isUnchangedDraft = (
-            current: EditorSession | undefined,
-            expected: EditorSession,
-          ) =>
-            Boolean(
-              current &&
-              isSameSession(current, expected) &&
-              !hasDraftChanges(current.draft, expected.draft),
-            );
-
-          const changed = draftChanges(submitted.draft, submitted.base);
-          const folderChanged = !submitted.creating && changed.folder;
-
-          const isKeptCreate = Boolean(
-            submitted.creating && submitted.replacedRemoved,
-          );
-          let builtPath = "";
-          let writePath = "";
-          const takenPaths = new Set(
-            isKeptCreate
-              ? allEntries.map((item) =>
-                  [...(item.canonicalPath ?? []), item.slug ?? item.id]
-                    .join("/")
-                    .toLowerCase(),
-                )
-              : [],
-          );
-          if (submitted.replacedRemoved?.path) {
-            takenPaths.add(submitted.replacedRemoved.path.toLowerCase());
-          }
-          if (submitted.creating) {
-            const built = buildEntryPath(t, submitted.draft);
-            if (!built.ok) {
-              return { kind: "refused", message: built.error };
-            }
-            builtPath = built.path;
-          }
-
-          const marker = publishMarker(submitted, builtPath, isKeptCreate);
-          if (attemptRef.current?.marker !== marker) {
-            attemptRef.current = { marker, keys: new Map() };
-          }
-          const attempt = attemptRef.current;
-          if (submitted.creating) {
-            if (isKeptCreate) {
-              writePath =
-                attempt.keptPath ?? nextFreeEntryPath(builtPath, takenPaths);
-              attempt.keptPath = writePath;
-            } else {
-              writePath = builtPath;
-            }
-          }
-          const idempotencyKey = idempotencyKeyFor(
-            marker,
-            isKeptCreate ? `path:${writePath}` : "key",
-          );
-
-          let moveTo = "";
-          if (folderChanged) {
-            const folder = resolveFolderSegments(t, submitted.draft);
-            if (!folder.ok) return { kind: "refused", message: folder.error };
-            const leaf =
-              (submitted.base.path ?? submitted.recordId).split("/").at(-1) ??
-              submitted.recordId;
-            moveTo = folder.segments.length
-              ? `${folder.segments.join("/")}/${leaf}`
-              : leaf;
-          }
-
-          const filesChanged = changed.removedFiles || changed.newFile;
-          if (
-            !submitted.creating &&
-            !changed.name &&
-            !changed.summary &&
-            !changed.body &&
-            !folderChanged &&
-            !filesChanged
-          ) {
-            return {
-              kind: "refused",
-              message: t("web.library.client.noChanges"),
-            };
-          }
-
-          const fieldEdits = {
-            ...(changed.name ? { name: submitted.draft.name.trim() } : {}),
-            ...(changed.summary
-              ? { summary: submitted.draft.summary.trim() }
-              : {}),
-            ...(changed.body ? { content: submitted.draft.body } : {}),
-            ...(filesChanged
-              ? {
-                  files: [
-                    ...(submitted.draft.attachments ?? []).flatMap(
-                      ({ id }) => id ?? [],
-                    ),
-                    ...(submitted.draft.attachmentFile
-                      ? [
-                          {
-                            name: submitted.draft.attachmentFile.name,
-                            size: submitted.draft.attachmentFile.size,
-                          },
-                        ]
-                      : []),
-                  ],
-                }
-              : {}),
-          };
-          if (contributor && folderChanged && filesChanged) {
-            return {
-              kind: "refused",
-              message: t("web.library.client.moveAndFilesApart"),
-            };
-          }
-
-          const newEntry = {
-            reader,
-            namespace: scene.namespaceId,
-            space: scene.spaceId,
-            name: submitted.draft.name.trim(),
-            summary: submitted.draft.summary.trim(),
-            content: submitted.draft.body,
-            ...(submitted.draft.attachmentFile
-              ? {
-                  files: [
-                    {
-                      name: submitted.draft.attachmentFile.name,
-                      size: submitted.draft.attachmentFile.size,
-                    },
-                  ],
-                }
-              : {}),
-          };
-          let result: Awaited<ReturnType<typeof editEntryAction>>;
-          try {
-            result = submitted.creating
-              ? await writeEntryAction({
-                  ...newEntry,
-                  path: writePath,
-                  idempotencyKey,
-                })
-              : folderChanged
-                ? await moveEntryAction({
-                    reader,
-                    namespace: scene.namespaceId,
-                    space: scene.spaceId,
-                    entry: submitted.recordId,
-                    targetKey: submitted.recordKey,
-                    targetPath: submitted.base.path,
-                    version: submitted.version,
-                    to: moveTo,
-                    contributor,
-                    ...fieldEdits,
-                    idempotencyKey,
-                    editIdempotencyKey: idempotencyKeyFor(marker, "edit"),
-                  })
-                : await editEntryAction({
-                    reader,
-                    namespace: scene.namespaceId,
-                    space: scene.spaceId,
-                    entry: submitted.recordId,
-                    version: submitted.version,
-                    ...fieldEdits,
-                    idempotencyKey,
-                  });
-          } catch (error) {
-            setUnansweredMarker(marker);
-            throw error;
-          }
-
-          if (
-            isKeptCreate &&
-            !result.ok &&
-            result.code === "knowledge.path_taken" &&
-            !result.requestKey &&
-            !hasAncestorConflict(writePath, takenPaths)
-          ) {
-            const refusedPaths = new Set(takenPaths);
-            for (
-              let tries = 1;
-              tries < maxRecoveryPathAttempts &&
-              !result.ok &&
-              result.code === "knowledge.path_taken" &&
-              !result.requestKey;
-              tries += 1
-            ) {
-              if (!isSameSession(latestEditorRef.current, submitted)) {
-                return undefined;
-              }
-              refusedPaths.add(writePath.toLowerCase());
-              const nextPath = nextFreeEntryPath(builtPath, refusedPaths);
-              if (nextPath.toLowerCase() === writePath.toLowerCase()) break;
-              writePath = nextPath;
-              attempt.keptPath = writePath;
-              try {
-                result = await writeEntryAction({
-                  ...newEntry,
-                  path: writePath,
-                  idempotencyKey: idempotencyKeyFor(
-                    marker,
-                    `path:${writePath}`,
-                  ),
-                });
-              } catch (error) {
-                setUnansweredMarker(marker);
-                throw error;
-              }
-            }
-          }
-
-          let settled: Awaited<ReturnType<typeof settleUpload>>;
-          try {
-            settled = await settleUpload(result, submitted, marker);
-          } catch (error) {
-            setUnansweredMarker(marker);
-            throw error;
-          }
-
-          setReceipt((shown) => (shown?.refusal ? undefined : shown));
-
-          if (!settled.ok) {
-            setUnansweredMarker(
-              settled.code === "unavailable" ? marker : undefined,
-            );
-            if (!isSameSession(latestEditorRef.current, submitted)) {
-              return undefined;
-            }
-            // The attempt stays, so publishing again sends the rest of the file.
-            if (settled.code === "upload_failed") {
-              return {
-                kind: "refused",
-                message:
-                  refusalText(t, settled) ??
-                  t("web.library.client.uploadFailed", { brand: t("brand") }),
-              };
-            }
-            if (
-              settled.code === "knowledge.path_taken" &&
-              "requestKey" in settled &&
-              settled.requestKey
-            ) {
-              setPublishProposalKey(settled.requestKey);
-            }
-            return finishWriteFailure(
-              settled,
-              t("web.library.client.saveFailed", { brand: t("brand") }),
-            );
-          }
-
-          attemptRef.current = undefined;
-          setUnansweredMarker(undefined);
-
-          if (settled.value.kind === "moved-partial") {
-            const current = latestEditorRef.current;
-            if (!current || !isSameSession(current, submitted)) {
-              router.refresh();
-              return undefined;
-            }
-            const { path, version, error, errorKey, conflict } = settled.value;
-            const errorText = refusalText(t, {
-              detail: error,
-              messageKey: errorKey,
-            });
-            const base = {
-              ...current.base,
-              path,
-              folder: submitted.draft.folder,
-              folderPath: submitted.draft.folderPath,
-            };
-            const nextSession = receiveConflict(
-              { ...current, version, base },
-              conflict,
-              submitted.draft,
-            );
-            setEditor((active) =>
-              isSameSession(active, submitted) && active ? nextSession : active,
-            );
-            syncDraftFor(nextSession);
-            setDialog(undefined);
-            setReceipt(
-              errorText
-                ? {
-                    tone: "warning",
-                    title: errorText,
-                    refusal: true,
-                  }
-                : undefined,
-            );
-            router.refresh();
-            return undefined;
-          }
-
-          if (settled.value.kind === "removed") {
-            const current = latestEditorRef.current;
-            if (!isSameSession(current, submitted)) return undefined;
-            setDialog(undefined);
-            const removed = {
-              who: settled.value.who,
-              date: settled.value.date,
-            };
-            setEditor((active) =>
-              isSameSession(active, submitted) && active
-                ? {
-                    ...active,
-                    pendingConflict: undefined,
-                    pendingRemoved: removed,
-                  }
-                : active,
-            );
-            router.refresh();
-            return undefined;
-          }
-
-          if (settled.value.kind === "conflict") {
-            const current = latestEditorRef.current;
-            if (!current || !isSameSession(current, submitted))
-              return undefined;
-            setDialog(undefined);
-            const nextSession = receiveConflict(
-              current,
-              settled.value,
-              submitted.draft,
-            );
-            setEditor((active) =>
-              isSameSession(active, submitted) && active ? nextSession : active,
-            );
-            if (settled.value.merged !== undefined) {
-              syncDraftFor(nextSession);
-            }
-            return undefined;
-          }
-
-          if (settled.value.kind === "proposed") {
-            const closesEditor = isUnchangedDraft(
-              latestEditorRef.current,
-              submitted,
-            );
-            if (closesEditor) {
-              if (!submitted.proposal) {
-                clearDraftFor(submitted.creating, submitted.recordId);
-              }
-              await leaveBackStep();
-              releaseLeaveGuard();
-              skipUnloadRef.current = true;
-              setEditor(undefined);
-              setDialog(undefined);
-            }
-            const backHref = submitted.creating
-              ? folderHref
-              : entryRouteHref(submitted.base.path);
-            applyProposedReceipt(settled.value, {
-              backHref,
-              creating: submitted.creating,
-              destination: closesEditor
-                ? submitted.creating
-                  ? {
-                      href: entryRouteHref(
-                        settled.value.entry?.path ?? writePath,
-                      ),
-                      entryId: settled.value.entry?.id,
-                    }
-                  : submitted.base.path
-                    ? { href: backHref, entryId: submitted.recordId }
-                    : undefined
-                : undefined,
-            });
-            return undefined;
-          }
-
-          const current = latestEditorRef.current;
-          if (!isUnchangedDraft(current, submitted)) {
-            if (current && isSameSession(current, submitted)) {
-              const saved = settled.value;
-              const nextSession: EditorSession = {
-                ...current,
-                creating: false,
-                recordId: saved.id,
-                version: saved.version,
-                draft: ontoSavedFiles(
-                  current.draft,
-                  submitted.draft,
-                  saved.attachments,
-                ),
-                base: {
-                  ...submitted.draft,
-                  path: saved.path,
-                  attachments: saved.attachments,
-                  attachmentFile: undefined,
-                },
-                pendingConflict: undefined,
-                pendingRemoved: undefined,
-              };
-              setEditor((active) =>
-                isSameSession(active, submitted) && active
-                  ? nextSession
-                  : active,
-              );
-              if (submitted.creating && saved.id !== "new") {
-                clearDraftFor(true, "new");
-              }
-              syncDraftFor(nextSession);
-              setReceipt({
-                tone: saved.removed.length > 0 ? "warning" : "success",
-                title:
-                  saved.removed.length > 0
-                    ? saved.removed.join(" ")
-                    : t("web.library.client.savedEarlier"),
-              });
-            } else {
-              keepPendingReceipt(undefined);
-            }
-            router.refresh();
-            return undefined;
-          }
-
-          if (!submitted.proposal) {
-            clearDraftFor(submitted.creating, submitted.recordId);
-          }
-          await leaveBackStep();
-          releaseLeaveGuard();
-          skipUnloadRef.current = true;
-          setEditor(undefined);
-          setDialog(undefined);
-          navigateToEntryTarget(settled.value);
-          return undefined;
+          return runPublish(editor);
         }}
       />
     ) : undefined;
@@ -4559,6 +4736,7 @@ function KnowledgeWorkspace({
     }
     void leaveBackStep().then(() => {
       releaseLeaveGuard();
+      setAttachmentUpload(undefined);
       setEditor(undefined);
     });
   }
@@ -4785,6 +4963,72 @@ function KnowledgeWorkspace({
                   phone={phone}
                   formId={formId}
                   draftSaved={draftSaved}
+                  attachmentUpload={attachmentUpload}
+                  onAttachmentChange={() => {
+                    attemptRef.current = undefined;
+                    setAttachmentUpload(undefined);
+                  }}
+                  onRetryAttachment={() => {
+                    const current = latestEditorRef.current;
+                    if (
+                      !current ||
+                      publishingRef.current ||
+                      current.pendingConflict ||
+                      blocked
+                    ) {
+                      return;
+                    }
+                    publishingRef.current = true;
+                    const received =
+                      attemptRef.current?.uploaded?.received ?? 0;
+                    setAttachmentUpload({ phase: "sending", received });
+                    void runPublish(current)
+                      .then((outcome) => {
+                        if (!outcome) {
+                          setAttachmentUpload((previous) =>
+                            previous?.phase === "sending"
+                              ? { phase: "chosen", received: 0 }
+                              : previous,
+                          );
+                          return;
+                        }
+                        if (outcome.kind === "unknown") {
+                          setAttachmentUpload({
+                            phase: "failed",
+                            received:
+                              attemptRef.current?.uploaded?.received ??
+                              received,
+                            code: "report.unknown",
+                          });
+                        } else if (outcome.kind === "refused") {
+                          setAttachmentUpload({
+                            phase: "chosen",
+                            received: 0,
+                          });
+                          setReceipt({
+                            tone: "warning",
+                            title: outcome.message,
+                            refusal: true,
+                          });
+                        }
+                      })
+                      .catch(() => {
+                        setAttachmentUpload((previous) =>
+                          previous
+                            ? {
+                                ...previous,
+                                phase: "failed",
+                                code: isBrowserOffline()
+                                  ? "network"
+                                  : "report.unknown",
+                              }
+                            : undefined,
+                        );
+                      })
+                      .finally(() => {
+                        publishingRef.current = false;
+                      });
+                  }}
                   hasSavedDraft={
                     isPersistedDraftKind &&
                     (editor.creating
@@ -4995,6 +5239,7 @@ function KnowledgeWorkspace({
                       allowUnchanged={editor.proposal?.edited}
                       conflict={Boolean(conflict || revisedRead)}
                       removed={Boolean(removedEntry)}
+                      busy={attachmentUpload?.phase === "sending"}
                       onClose={closeEditor}
                     />
                   }

@@ -53,8 +53,8 @@ use super::task_history::checkpoint_preview;
 use super::task_holds::sponsor_can_write;
 use super::task_leases::{check_live_claim, task_claim, task_episodes, waiting_silent_flag};
 use super::task_links::{
-    add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief, insert_links,
-    resolve_blockers,
+    RemovedBlocker, add_task_links, blocked_flags, check_link_counts, checked_links, clean_brief,
+    insert_links, resolve_blockers, stored_removed_blocker_person_ids,
 };
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_offers::latest_offer;
@@ -370,6 +370,9 @@ pub struct Task {
     /// The tasks this one blocks, under the same rules; at most 100 unless the server sets another number, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
+    /// Canceled blockers removed from this task; loaded for single-task reads only.
+    #[builder(default = Vec::new())]
+    pub blockers_removed: Vec<RemovedBlocker>,
     /// The tasks planned under this one that its reader can read, open ones first; loaded for single-task reads.
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2844,11 +2847,11 @@ async fn read_full_task(
     let goals = goal_references(&goal_rows);
     let (holding, open_result, latest_offer) =
         load_full_task_requests(tx, caller, &task, db_now).await?;
-    let refs = FullTaskRequestRefs::builder()
-        .holding(holding.as_slice())
-        .open_result(open_result.as_ref())
-        .latest_offer(latest_offer.as_ref())
-        .build();
+    let refs = FullTaskRequestRefs {
+        holding: holding.as_slice(),
+        latest_offer: latest_offer.as_ref(),
+        open_result: open_result.as_ref(),
+    };
     let (names, former) = full_task_names(caller, handle, &task, refs).await?;
     let person_former = former.contains(&task.person_id.to_string());
     let (space, files, silent_flag, result, episodes) = load_full_task_extras(
@@ -2860,7 +2863,11 @@ async fn read_full_task(
     )
     .await?;
     let suggestions = super::suggestions::suggestions_for_task(state, tx, &task).await?;
-    let (task_id, planner_id) = (task.id, task.planner_person_id);
+    let (task_id, planner_id, raw_blockers_removed) = (
+        task.id,
+        task.planner_person_id,
+        task.blockers_removed.clone(),
+    );
     let filing = (task.space_id, task_id, task.goal_id);
     let (mut task, claim) = named_task(
         task,
@@ -2872,29 +2879,87 @@ async fn read_full_task(
     task.person_former = person_former;
     task.result = result;
     task.flags.extend(silent_flag);
-    add_task_links(
+    add_task_links_and_review(
         (state, caller),
-        tx,
-        (task_id, &mut task),
+        handle,
+        (filing, planner_id, raw_blockers_removed.as_ref(), &mut task),
+        (open_result, &names, &former),
         (db_now, timers.claim_lease),
     )
     .await?;
-    boxed(|| add_plan_flag((tx, caller), &mut task, filing)).await?;
-    let review = (open_result, planner_id, (&names, &former));
-    boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
-        .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.suggestions = suggestions.into_iter().map(RequestRead::Full).collect();
-    read.offer = build_task_offer(latest_offer, (&names, &former))?.map(RequestRead::Full);
-    read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
-    complete_read(
+    finish_full_task_read(
         (state, caller, marks),
-        (handle, task_id, db_now),
+        (handle, task_id, (now, db_now)),
         &mut read,
+        (suggestions, latest_offer, goal_rows.first(), claim),
         (holding, (&names, &former)),
     )
     .await?;
     Ok(read)
+}
+
+type ReadPeople<'a> = (&'a HashMap<String, String>, &'a HashSet<String>);
+
+type FullTaskLinkTarget<'a> = (
+    (Uuid, Uuid, Option<Uuid>),
+    Option<Uuid>,
+    Option<&'a serde_json::Value>,
+    &'a mut Task,
+);
+
+async fn finish_full_task_read(
+    (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
+    (handle, task_id, (now, db_now)): (
+        OperationHandle<'_>,
+        Uuid,
+        (i64, chrono::DateTime<chrono::Utc>),
+    ),
+    read: &mut TaskRead,
+    (suggestions, latest_offer, goal, claim): (
+        Vec<super::Suggestion>,
+        Option<space_person_request::Model>,
+        Option<&space_goal::Model>,
+        Option<EffectiveClaim>,
+    ),
+    (holding, (names, former)): (Vec<space_person_request::Model>, ReadPeople<'_>),
+) -> Result<(), TaskError> {
+    read.suggestions = suggestions.into_iter().map(RequestRead::Full).collect();
+    read.offer = build_task_offer(latest_offer, (names, former))?.map(RequestRead::Full);
+    read.offering = task_offering(caller, read, goal, (claim, now));
+    complete_read(
+        (state, caller, marks),
+        (handle, task_id, db_now),
+        read,
+        (holding, (names, former)),
+    )
+    .await
+}
+
+async fn add_task_links_and_review(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    (filing, planner_id, raw_blockers_removed, task): FullTaskLinkTarget<'_>,
+    (open_result, names, former): (
+        Option<space_person_request::Model>,
+        &HashMap<String, String>,
+        &HashSet<String>,
+    ),
+    timing: (chrono::DateTime<chrono::Utc>, Duration),
+) -> Result<(), TaskError> {
+    let tx = handle.transaction();
+    let task_id = filing.1;
+    add_task_links(
+        (state, caller),
+        tx,
+        (task_id, raw_blockers_removed, task),
+        (names, former),
+        timing,
+    )
+    .await?;
+    boxed(|| add_plan_flag((tx, caller), task, filing)).await?;
+    let review = (open_result, planner_id, (names, former));
+    boxed(|| populate_full_task_review(((state, caller), task_id), handle, task, review)).await
 }
 
 type FullTaskExtras = (
@@ -3320,7 +3385,10 @@ async fn full_task_names(
                 .latest_offer
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
-        );
+        )
+        .chain(stored_removed_blocker_person_ids(
+            task.blockers_removed.as_ref(),
+        )?);
     let (names, former) = names_for_with_former(caller, handle, from_ref(task), extra).await?;
     Ok((names, former))
 }

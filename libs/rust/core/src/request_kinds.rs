@@ -167,7 +167,8 @@ pub struct KindDetails {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KindFreshSignIn {
-    /// Message ID of the step's whole question in the Host's catalog.
+    /// Message ID of the step's question in the Host's catalog, paired with `<step>-action` and
+    /// `<step>-confirmed` using `$device` and optional `$target`.
     pub step: &'static str,
     pub target: String,
 }

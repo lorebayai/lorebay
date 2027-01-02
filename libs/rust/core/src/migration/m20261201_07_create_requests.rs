@@ -28,7 +28,7 @@ const RELAY_OPERATIONS: [&str; 17] = [
     "not_yet_goal",
 ];
 
-const ARRIVAL_KINDS: [&str; 25] = [
+const ARRIVAL_KINDS: [&str; 26] = [
     "handoff",
     "answer",
     "cancellation",
@@ -47,6 +47,7 @@ const ARRIVAL_KINDS: [&str; 25] = [
     "goal_ready",
     "pursuit_released",
     "upstream_canceled",
+    "blocker_removed",
     "check_flipped",
     "plan_result",
     "not_in_plan",

@@ -13,7 +13,10 @@ import { partClassName } from "../../../styles/part-class-name";
 import { AgentMark, type AgentMarkProps } from "../agent-mark";
 import styles from "./agent-quote.module.css";
 
-type QuoteAgent = Pick<AgentMarkProps, "name" | "letter" | "tone">;
+type QuoteAgent = Pick<
+  AgentMarkProps,
+  "name" | "letter" | "tone" | "harness" | "badge"
+>;
 
 type QuoteFrameProps = Omit<PartProps<"figure">, "children">;
 
@@ -57,7 +60,15 @@ function DisplayQuote({
             </blockquote>
             {(agent || attribution != null) && (
               <figcaption>
-                {agent && <AgentMark {...agent} variant="inline" />}
+                {agent && (
+                  <AgentMark
+                    {...agent}
+                    badge={
+                      agent.harness ? (agent.badge ?? "corner") : agent.badge
+                    }
+                    variant="inline"
+                  />
+                )}
                 {attribution}
               </figcaption>
             )}
@@ -150,7 +161,13 @@ function CompactQuote({
   const preview = hasWords
     ? quotePreview(text, variant === "reason" ? 90 : 80)
     : undefined;
-  const mark = <AgentMark {...agent} variant="inline" />;
+  const mark = (
+    <AgentMark
+      {...agent}
+      badge={agent.harness ? (agent.badge ?? "corner") : agent.badge}
+      variant="inline"
+    />
+  );
 
   return renderElement(
     "figure",

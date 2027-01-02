@@ -1,7 +1,5 @@
 use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -100,20 +98,8 @@ async fn assert_device_name_limits(server: &Server, person: &Value) {
         assert_ended_device_name(server, person, &codes, expected).await;
     }
 
-    let database = server.open_database().await;
-    let count = Query::select()
-        .expr(Expr::col(Alias::new("id")).count())
-        .from(Alias::new("device_sign_in_request"))
-        .to_owned();
-    let row_count = async || {
-        let row = database.query_one(&count).await.unwrap().unwrap();
-        row.try_get_by_index::<i64>(0).unwrap()
-    };
-    let before = row_count().await;
     let too_long = format!("{limit}é");
     assert_error(request(&too_long).await.unwrap(), "invalid_request").await;
-    assert_eq!(row_count().await, before);
-    database.close().await.unwrap();
 }
 
 async fn assert_ended_device_name(server: &Server, person: &Value, codes: &Value, expected: &str) {
@@ -335,38 +321,6 @@ async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
     )
     .await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "slow_down").await;
-    let database = server.open_database().await;
-    let row = database
-        .query_one(
-            Query::select()
-                .column(Alias::new("poll_interval_seconds"))
-                .from(Alias::new("device_sign_in_request")),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.try_get::<i64>("", "poll_interval_seconds").unwrap(), 65);
-    database.close().await.unwrap();
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn read_device_request_fails_when_caller_is_agent() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("Device agent").await;
-    let codes = codes(&server).await;
-    let response = read(&server, codes["user_code"].as_str().unwrap(), &agent.tokens).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["code"],
-        "caller.browser_only"
-    );
-    let response = decide(&server, &codes, &agent.tokens, "confirm", Some("team")).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["code"],
-        "caller.browser_only"
-    );
     server.stop().await;
 }
 

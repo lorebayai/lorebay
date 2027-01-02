@@ -51,7 +51,11 @@ async function readFileRoute(
       file: filePath,
       v,
     });
-  let { file } = await readFileVersion(read, selection.v);
+  const initial = await readFileVersion(read, selection.v, {
+    keepErased: !selection.compare,
+  });
+  let { file } = initial;
+  const { newest } = initial;
   if (
     "tombstone" in file &&
     selection.compare &&
@@ -61,7 +65,7 @@ async function readFileRoute(
     ({ file } = await readFileVersion(read, to));
     if ("tombstone" in file) ({ file } = await readFileVersion(read, from));
   }
-  const live = "id" in file ? file : undefined;
+  const live = !("tombstone" in file) && "space" in file ? file : undefined;
   if (live && live.space.id !== page.space.id) notFound();
   const pin =
     live && isReleased("pins", page.navigation.released)
@@ -77,7 +81,7 @@ async function readFileRoute(
     kind: "file" as const,
     ...page,
     filePath,
-    fileId: live?.id,
+    fileId: live?.id ?? newest?.id,
     selection,
     pin,
     timeZone,

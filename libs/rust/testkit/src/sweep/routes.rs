@@ -617,6 +617,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
     ),
     (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/blockers/{blocker}",
+    ),
+    (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
     ),
@@ -780,6 +784,7 @@ impl Target {
             .replace("{namespace}", &self.namespace.slug)
             .replace("{space}", text(&self.space, "slug")?)
             .replace("{task}", text(&self.task, "key")?)
+            .replace("{blocker}", "T-999")
             .replace("{item}", "V-1")
             .replace("{figure}", "done-lately")
             .replace("{goal}", text(&self.goal, "key")?)

@@ -106,3 +106,6 @@ request-relayed-acknowledgment = [qaa] Acknowledged
 request-form-words-removed = [qaa] Question removed · { $asker } needs to ask again
 core-request-allow-agent-join = [qaa] Allow { $agent } to join
 core-validation-failed-host-message-unregistered = [qaa] Message code isn't in any registered catalog, or its values don't match.
+request-words-removed =
+    .title = [qaa] Question removed
+request-agent-words-removed = [qaa] Nothing was recorded. { $request }'s words were removed, so { $asker } needs to ask again.

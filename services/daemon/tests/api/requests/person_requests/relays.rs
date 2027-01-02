@@ -78,11 +78,11 @@ async fn historical_knowledge_arrivals_keep_proposal_id_after_revision() {
 
 const ANSWER_WORDS: &str = "Take the coast road.";
 
-async fn sponsor_id(server: &Server, agent: &Value) -> Value {
+pub(super) async fn sponsor_id(server: &Server, agent: &Value) -> Value {
     call(server, agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"].clone()
 }
 
-async fn ask(server: &Server, agent: &Value, to: &Value, task: Option<&Value>) -> Value {
+pub(super) async fn ask(server: &Server, agent: &Value, to: &Value, task: Option<&Value>) -> Value {
     let mut arguments = json!({"space_id":server.space_id(),"to":to,"question":"Which road?",
         "options":[{"label":"Coast"},{"label":"Hills"}],"session_id":"sess-h"});
     if let Some(task) = task {
@@ -92,7 +92,12 @@ async fn ask(server: &Server, agent: &Value, to: &Value, task: Option<&Value>) -
     call(server, agent, "ask_question", arguments).await
 }
 
-async fn relay_answer(server: &Server, agent: &Value, person: &Value, question: &Value) -> Value {
+pub(super) async fn relay_answer(
+    server: &Server,
+    agent: &Value,
+    person: &Value,
+    question: &Value,
+) -> Value {
     let id = question["id"].as_str().unwrap();
     call(
         server,
@@ -165,7 +170,12 @@ async fn not_me_request_refuses_hold_and_undo_outside_browser() {
     assert_eq!(read(&server, &sam, id).await["state"], "resolved");
 }
 
-async fn post_web(server: &Server, token: &Value, path: &str, body: &Value) -> reqwest::Response {
+pub(super) async fn post_web(
+    server: &Server,
+    token: &Value,
+    path: &str,
+    body: &Value,
+) -> reqwest::Response {
     server
         .internal(Method::POST, path, "127.0.0.1")
         .bearer_auth(token["access_token"].as_str().unwrap())
@@ -175,7 +185,7 @@ async fn post_web(server: &Server, token: &Value, path: &str, body: &Value) -> r
         .unwrap()
 }
 
-async fn read_web(server: &Server, token: &Value, key: &str) -> Value {
+pub(super) async fn read_web(server: &Server, token: &Value, key: &str) -> Value {
     let response = server
         .internal(Method::GET, &by_key(key), "127.0.0.1")
         .bearer_auth(token["access_token"].as_str().unwrap())

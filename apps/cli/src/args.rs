@@ -2570,6 +2570,15 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         options: OutlineOptions,
     },
+    /// Take one canceled blocker out of what a task waits on.
+    RemoveBlocker {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(help = "Canceled blocker task key, ID, text reference, address or short link")]
+        blocker: String,
+    },
     /// Return a finished task's result version for another attempt.
     Return {
         #[arg(long, help = "Space containing the task")]

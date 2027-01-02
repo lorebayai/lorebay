@@ -2,6 +2,11 @@
   --sheet-pad: var(--space-lg);
 }
 
+.approvalPage.approvalPage[data-appearance="sheet"] {
+  --focused-page-width: var(--question-sheet-slim-max-width);
+  --sheet-pad: var(--question-sheet-padding);
+}
+
 .rulePage.rulePage[data-appearance="sheet"]
   [data-slot="focused-page-description"],
 .rulePage.rulePage[data-appearance="sheet"]
@@ -15,6 +20,13 @@
   font: var(--type-task-phone-question);
   font-variation-settings: var(--type-task-phone-question-variation);
   letter-spacing: var(--type-task-phone-question-tracking);
+}
+
+.approvalPage h1 {
+  font: var(--question-sheet-title-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-display-lg-tracking);
+  text-wrap: pretty;
 }
 
 .rulePage.rulePage [data-slot="collapsible-trigger"][data-variant="detail"] {
@@ -39,7 +51,7 @@
   min-block-size: var(--space-target-touch);
 }
 
-.rulePage.rulePage [data-slot="dialog-footer"] button,
+.rulePage.rulePage [data-slot="dialog-footer"] :is(button, a),
 .rulePage.rulePage .confirmForm button[type="submit"],
 .rulePage.rulePage .confirmForm button[type="button"] {
   font: var(--type-label-button-touch);
@@ -54,6 +66,7 @@
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
+  min-block-size: 0;
   gap: var(--space-md);
 }
 
@@ -104,15 +117,146 @@
   margin: 0;
 }
 
+.receiptRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3xs) var(--space-md);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+}
+
+.receiptTime {
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.programmaticFocus:focus {
+  outline: none;
+}
+
+.body {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.stepFields {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+}
+
+.stepFooter {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.cardFooter {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  margin-block-start: auto;
+}
+
+.answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+  [data-slot="focused-page-card"] {
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+}
+
+.answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+  [data-slot="focused-page-card"]
+  h1 {
+  margin-inline: auto;
+  font: var(--gone-page-title-typography);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.answeredMeta {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.answeredActions {
+  display: flex;
+  justify-content: center;
+  margin-block-start: var(--space-xs);
+}
+
+.answeredActions > :is(button, a) {
+  inline-size: min(100%, 16.25rem);
+}
+
+.loadingStack {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.loadingFigure {
+  inline-size: min(65%, 14rem);
+  block-size: 3.5rem;
+}
+
 @container (width > 640px) {
-  .rulePage.rulePage[data-appearance="sheet"]
+  .rulePage.rulePage[data-appearance="sheet"]:not(.approvalPage)
     [data-slot="focused-page-layout"] {
     grid-template-rows: 1fr;
     gap: 0;
   }
 
-  .rulePage.rulePage[data-appearance="sheet"] [data-slot="focused-page-head"] {
+  .rulePage.rulePage[data-appearance="sheet"]:not(.approvalPage)
+    [data-slot="focused-page-head"] {
     display: none;
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-layout"] {
+    gap: var(--space-sm);
+    padding-block: var(--space-xs) var(--space-2xs);
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-head"] {
+    inline-size: 100%;
+    padding-inline: var(--space-md);
+    border-block-end: 0;
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-card"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .approvalPage.approvalPage[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    > div:last-of-type {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .approvalPageAmount h1 {
+    font: var(--type-headline-lg);
+    font-variation-settings: var(--type-headline-lg-variation);
+    letter-spacing: var(--type-headline-lg-tracking);
+  }
+
+  .approvalPage .change {
+    flex: 1 0 auto;
   }
 
   .rulePage.rulePage[data-appearance="sheet"]
@@ -123,7 +267,7 @@
 
   .rulePage.rulePage[data-appearance="sheet"]
     [data-slot="dialog-footer"]:not([data-stacked]):not([data-measuring])
-    > button {
+    > :is(button, a) {
     flex: 1 1 0;
   }
 }
@@ -177,6 +321,12 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .approvalPage h1 {
+    font: var(--question-sheet-phone-title-typography);
+    letter-spacing: var(--type-headline-md-tracking);
   }
 
   .change:last-child,
@@ -194,6 +344,30 @@
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"] {
+    justify-content: center;
+    background: transparent;
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    > div:last-of-type,
+  .answeredElsewhere .change:last-child,
+  .answeredElsewhere .body {
+    flex: 0 0 auto;
+  }
+
+  .answeredElsewhere.answeredElsewhere[data-appearance="sheet"]
+    [data-slot="focused-page-card"]
+    h1 {
+    font: var(--gone-page-phone-title-typography);
+  }
+
+  .answeredActions > :is(button, a) {
+    inline-size: 100%;
   }
 }
 

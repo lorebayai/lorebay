@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -555,11 +555,19 @@ pub(super) struct StandingClock {
     pub first_number: i64,
     pub current: space_goal_period::Model,
     pub rows: Vec<space_goal_period::Model>,
+    pub terms: Vec<space_goal_terms::Model>,
 }
 
 impl StandingClock {
     pub fn number(&self, period: &space_goal_period::Model) -> i64 {
         period.number - self.first_number + 1
+    }
+
+    pub fn terms_at(&self, at: DateTime<FixedOffset>) -> Option<&space_goal_terms::Model> {
+        self.terms
+            .iter()
+            .filter(|t| t.made_at <= at)
+            .max_by_key(|t| t.version)
     }
 }
 
@@ -581,13 +589,16 @@ pub(super) async fn standing_clocks(
         .build()
         .for_goals(goals)
         .await?;
-    let mut clocks = HashMap::new();
-    for terms in terms {
-        if clocks.contains_key(&terms.goal_id) {
+    let mut clocks: HashMap<Uuid, StandingClock> = HashMap::new();
+    for term in terms {
+        if let Some(clock) = clocks.get_mut(&term.goal_id) {
+            clock.terms.push(term);
             continue;
         }
-        if let Some(clock) = standing_clock(&terms, &periods, now)? {
-            clocks.insert(terms.goal_id, clock);
+        if let Some(mut clock) = standing_clock(&term, &periods, now)? {
+            let goal_id = term.goal_id;
+            clock.terms.push(term);
+            clocks.insert(goal_id, clock);
         }
     }
     Ok(clocks)
@@ -693,6 +704,7 @@ pub(super) fn standing_clock(
         first_number: first.number,
         current,
         rows,
+        terms: Vec::new(),
     }))
 }
 

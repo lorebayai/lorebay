@@ -3762,7 +3762,14 @@ impl RequestProjection<'_> {
             .get(&hold.id)
             .and_then(|pick| pick.expired_at())
             .is_some();
-        if row.host_kind.is_none() && hold.state == "held" && due {
+        if hold.kind == "pick"
+            && row.kind == "question"
+            && row.words_removed
+            && hold.state == "held"
+            && due
+        {
+            "taken_back".into()
+        } else if row.host_kind.is_none() && hold.state == "held" && due {
             "settled".into()
         } else {
             hold.state.clone()
@@ -5265,7 +5272,10 @@ pub(super) async fn computed_requests(
                 if row.status == "pending" && row.kind == "approval" && row.gate.is_some() {
                     reopened_deadlines.push((row.id, deadline));
                 }
-            } else if row.host_kind.is_none() && row.status == "pending" {
+            } else if row.host_kind.is_none()
+                && row.status == "pending"
+                && !(row.kind == "question" && row.words_removed)
+            {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
                 row.decided_at = Some(deadline.fixed_offset());

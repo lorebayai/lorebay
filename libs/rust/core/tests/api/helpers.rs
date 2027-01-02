@@ -1479,6 +1479,7 @@ pub async fn delete(
                     version,
                     reason: "No longer needed".into(),
                     confirm: true,
+                    confirmation: None,
                 },
             )
             .await
@@ -2068,6 +2069,7 @@ pub async fn delete_file_version(
             version: 1,
             reason: "No longer needed".into(),
             confirm: true,
+            confirmation: None,
         },
     )
     .await
@@ -2090,8 +2092,9 @@ pub async fn preview_delete(
                 },
                 lorebay_core::FileVersionDeletion {
                     version,
-                    reason: "No longer needed".into(),
+                    reason: String::new(),
                     confirm: false,
+                    confirmation: None,
                 },
             )
             .await

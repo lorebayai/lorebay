@@ -309,13 +309,16 @@ export function historySample(state: string) {
         })
       : crewAddress + "/goals/G-1",
     spaceId: done ? "research" : "crew",
-    chapters: done
-      ? finished
-      : long
-        ? extended
-        : state === "one-chapter"
-          ? launch.slice(-1)
-          : launch,
+    chapters:
+      state === "empty"
+        ? []
+        : done
+          ? finished
+          : long
+            ? extended
+            : state === "one-chapter"
+              ? launch.slice(-1)
+              : launch,
   } as const;
 }
 

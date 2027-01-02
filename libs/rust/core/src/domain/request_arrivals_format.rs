@@ -516,6 +516,39 @@ pub(super) fn format_cancellation(
     )
 }
 
+pub(super) fn format_blocker_removed(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let blocker = lookups.tasks.get(&row.source_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task's canceled blocker was removed · open in Lorebay: {address}")
+    } else {
+        let actor = row
+            .actor_person_id
+            .and_then(|id| lookups.names.get(&id.to_string()))
+            .map_or("Someone", String::as_str);
+        let blocker_key = format_key(KeyKind::Task, blocker.number);
+        format!("{actor} took {blocker_key} out of what {key} waits for.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("blocker_removed")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
 pub(super) fn format_upstream_canceled(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,

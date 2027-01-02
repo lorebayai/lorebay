@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use lorebay_core::{
     Caller, KNOWLEDGE_SEARCH_SURFACE, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    LibraryState, PageOptions, Settings, search_knowledge,
+    KnowledgeListItem, LibraryState, Page, PageOptions, Settings, list_knowledge, search_knowledge,
 };
 
 use super::super::declined_duplicates::RefuseReadTarget;
@@ -21,6 +21,12 @@ async fn search_knowledge_ranks_name_and_summary_matches_above_body_matches() {
 async fn search_knowledge_leaves_out_entries_the_caller_may_not_read() {
     with_postgres(assert_unreadable_left_out).await;
     with_sqlite(async |fixture, _| assert_unreadable_left_out(fixture).await).await;
+}
+
+#[tokio::test]
+async fn list_knowledge_keeps_folder_when_first_entry_is_refused() {
+    with_postgres(assert_mixed_folder_kept).await;
+    with_sqlite(async |fixture, _| assert_mixed_folder_kept(fixture).await).await;
 }
 
 #[tokio::test]
@@ -211,6 +217,41 @@ async fn assert_unreadable_left_out(fixture: &Fixture) {
     let state = released(fixture, Some(hidden.id), None);
     let found = pages(&state, &fixture.person, "refund", None).await;
     assert_eq!(found, [("b/open".to_owned(), Some("Refund".to_owned()))]);
+
+    let root = folder_page(&state, &fixture.person, None, None).await;
+    assert_eq!(item_paths(&root), ["b/"]);
+    assert_eq!(root.next_cursor, None);
+
+    let hidden_folder = folder_page(&state, &fixture.person, Some("a"), None).await;
+    assert!(hidden_folder.items.is_empty());
+    assert_eq!(hidden_folder.next_cursor, None);
+
+    let open_folder = folder_page(&state, &fixture.person, Some("b"), None).await;
+    assert_eq!(item_paths(&open_folder), ["b/open"]);
+    assert_eq!(open_folder.next_cursor, None);
+}
+
+async fn assert_mixed_folder_kept(fixture: &Fixture) {
+    fixture.space().await;
+    let refused = seed(fixture, "deploy/first", "Secret", "Body").await;
+    seed(fixture, "deploy/deep/open", "Open", "Body").await;
+    seed(fixture, "z.md", "Last", "Body").await;
+    let state = released(fixture, Some(refused.id), None);
+
+    let first = folder_page(&state, &fixture.agent, None, None).await;
+    assert_eq!(item_paths(&first), ["deploy/"]);
+    assert!(first.next_cursor.is_some());
+    let second = folder_page(&state, &fixture.agent, None, first.next_cursor).await;
+    assert_eq!(item_paths(&second), ["z.md"]);
+    assert_eq!(second.next_cursor, None);
+
+    let deploy = folder_page(&state, &fixture.agent, Some("deploy"), None).await;
+    assert_eq!(item_paths(&deploy), ["deploy/deep/"]);
+    assert_eq!(deploy.next_cursor, None);
+
+    let deep = folder_page(&state, &fixture.agent, Some("deploy/deep"), None).await;
+    assert_eq!(item_paths(&deep), ["deploy/deep/open"]);
+    assert_eq!(deep.next_cursor, None);
 }
 
 async fn seed(fixture: &Fixture, name: &str, summary: &str, content: &str) -> KnowledgeEntry {
@@ -270,4 +311,24 @@ async fn pages(
             return found;
         }
     }
+}
+
+async fn folder_page(
+    state: &LibraryState,
+    caller: &Caller,
+    prefix: Option<&str>,
+    cursor: Option<String>,
+) -> Page<KnowledgeListItem> {
+    let filters = KnowledgeFilters::new(prefix.map(str::to_owned), None).unwrap();
+    let options = PageOptions::builder()
+        .page_size(1_u64)
+        .cursor(cursor)
+        .build();
+    list_knowledge(state, caller, SPACE, options, filters)
+        .await
+        .unwrap()
+}
+
+fn item_paths(page: &Page<KnowledgeListItem>) -> Vec<&str> {
+    page.items.iter().map(|item| item.path.as_str()).collect()
 }

@@ -695,6 +695,7 @@ pub(super) enum SpaceTenantSlug {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTask {
     AgentId,
+    BlockersRemoved,
     Brief,
     CancelCode,
     CancelOf,

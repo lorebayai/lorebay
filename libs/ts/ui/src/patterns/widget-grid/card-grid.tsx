@@ -17,7 +17,6 @@ export function CardGrid({
   phone = false,
   className,
 }: CardGridProps) {
-  if (count <= 0) return null;
   return (
     <div
       className={cx(css.root, className)}
@@ -32,9 +31,15 @@ export function CardGrid({
 export function CardGridItem({
   children,
   className,
+  hidden,
 }: {
   children: ReactNode;
   className?: string;
+  hidden?: boolean;
 }) {
-  return <div className={cx(css.item, className)}>{children}</div>;
+  return (
+    <div hidden={hidden} className={cx(css.item, className)}>
+      {children}
+    </div>
+  );
 }

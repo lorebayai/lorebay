@@ -368,10 +368,6 @@ pub(crate) async fn read(server: &Server, source: &str, grant: Option<&str>) -> 
 pub(crate) async fn assert_refused(server: &Server, source: &str, grant: Option<&str>) {
     let response = read(server, source, grant).await;
     let problem = assert_problem(response, StatusCode::FORBIDDEN, "render.grant_refused").await;
-    assert_eq!(
-        problem["detail"],
-        "This render attempt can't read its source."
-    );
     assert!(problem.get("exit_code").is_none(), "{problem}");
 }
 

@@ -1102,12 +1102,17 @@ here.
 - **FileInput.** Put a round photo preview beside the upload action and
   file rule. On a phone, center the larger preview above full-width actions.
   The photo row accepts a drop and highlights the circle. A logo field takes
-  drops in a dashed zone and becomes a thumbnail row with the name, size and
-  Remove after selection. Keep the native chooser available on both layouts.
-  Accept PNG, JPEG and WebP up to the caller's limit, 5 MB (5,000,000 bytes)
-  by default. Put specific errors below the action,
-  and show upload progress in the photo ring or along the bottom of the logo
-  row. An uploaded photo offers Replace, Adjust when supplied, and Remove.
+  drops in a dashed zone and becomes the unified upload row (40px thumbnail,
+  wrapping 16px name, 14px status or red error, optional `Send again` action,
+  and 36px `Remove` cross, or 44px `⋯` sheet on phone) after selection. Keep
+  the native chooser available on both layouts. Accept PNG, JPEG and WebP up
+  to the caller's limit, 5 MB (5,000,000 bytes) by default. Keep the chosen
+  preview visible on upload errors, hide `Remove` while sending, and show
+  upload progress as a ring around the photo (spinning arc when indeterminate)
+  or a 3px bar along the bottom of the logo row using `Sending` and the shared
+  failure wording (`No connection`, `Couldn’t be sent`, `Too big`,
+  `Send again`). Reduced motion stops both animations. An uploaded photo offers
+  Replace, Adjust when supplied, and Remove.
 - **ImageCropper.** Pan the image under a fixed round photo mask or a square
   logo mask with the tile's rounded corners. Dim the image beyond the mask.
   Place a zoom slider between minus and plus, and keep the crop accessible to
@@ -1561,8 +1566,10 @@ here.
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a
   Display button opening a bottom sheet.
-- **Goal history list.** Centered 640px column (widened to 960px from 1000px)
-  with a back link to the goal. One-line closed chapter rows show a check mark
+- **Goal history list.** Centered column with a back link to the goal, up to
+  640px below 1000px of page width, 960px from 1000px, and 1120px from 1240px.
+  Empty history centers the seal, heading, description and return link in the
+  available workspace. One-line closed chapter rows show a check mark
   (or red X and "Failed" when the chapter had an unreplaced failure), headline
   and date; author, summary, cover thumbnail and key events sit inside the
   expanded body. Older chapters fold into named months.
@@ -2536,13 +2543,6 @@ components:
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  widget-gallery: {rounded: 14px, padding: 14px}
-  widget-gallery-offset: {size: 92px, height: 110px}
-  widget-gallery-gap: {size: 18px}
-  widget-gallery-heading: {typography: "600 0.9375rem/1.4 var(--font-instrument-sans)"}
-  widget-gallery-selected: {width: 1.5px}
-  widget-gallery-preview: {height: 128px, size: "0.62"}
-  widget-gallery-small-icon: {size: 14px}
   setup-picture: {width: 600px}
   setup-picture-compact: {padding: 22px}
   setup-picture-window: {width: 260px, height: 170px, rounded: 8px}

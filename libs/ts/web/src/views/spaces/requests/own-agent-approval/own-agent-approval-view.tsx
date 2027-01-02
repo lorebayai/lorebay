@@ -7,12 +7,17 @@ import { isTextRead, ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
-import { isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
+import { DotValues, isolateValues, LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+} from "@lorebay/ui/phone-sheet";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { RequestPane } from "@lorebay/ui/request-pane";
 import { Textarea } from "@lorebay/ui/textarea";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -58,7 +63,13 @@ export type OwnAgentApprovalViewProps = {
   onDecline?: (reason?: string) => void;
 };
 
-export function OwnAgentByline({ approval }: { approval: OwnAgentApproval }) {
+export function OwnAgentByline({
+  approval,
+  showMeta = true,
+}: {
+  approval: OwnAgentApproval;
+  showMeta?: boolean;
+}) {
   const t = useTranslations();
   const { asker } = approval;
   return (
@@ -75,12 +86,14 @@ export function OwnAgentByline({ approval }: { approval: OwnAgentApproval }) {
           bdi: (chunks) => <bdi>{chunks}</bdi>,
         })}
       </span>
-      <span>
-        {t.rich("web.requests.ownAgent.meta", {
-          age: () => <bdi>{approval.age}</bdi>,
-          key: () => <LtrValue>{approval.requestKey}</LtrValue>,
-        })}
-      </span>
+      {showMeta && (
+        <span>
+          {t.rich("web.requests.ownAgent.meta", {
+            age: () => <bdi>{approval.age}</bdi>,
+            key: () => <LtrValue>{approval.requestKey}</LtrValue>,
+          })}
+        </span>
+      )}
     </p>
   );
 }
@@ -236,13 +249,16 @@ export function OwnAgentApprovalView({
 }: OwnAgentApprovalViewProps) {
   const t = useTranslations();
   const [declining, setDeclining] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const decided = useRef(false);
   const tooSoon = usePressHold(approval.id);
   const pane = useRef<HTMLElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
+  const detailsTriggerRef = useRef<HTMLButtonElement>(null);
   const settled = ownAgentApprovalSettled(approval);
   const closed = settled || Boolean(resolution);
   const stepUp = presentation === "step-up";
+  const foldPhoneMeta = presentation === "inbox" && phone && !closed;
   const heading = useCallback(
     () =>
       headingRef?.current ??
@@ -373,15 +389,63 @@ export function OwnAgentApprovalView({
       }
     >
       {back}
-      <RequestChip kind="Approval" />
+      {!foldPhoneMeta && <RequestChip kind="Approval" />}
       <div className={css.block}>
-        {contextLabel && <p className={css.context}>{contextLabel}</p>}
+        {!foldPhoneMeta && contextLabel && (
+          <p className={css.context}>{contextLabel}</p>
+        )}
         <h2 className={css.title} tabIndex={-1} data-pane-heading dir="auto">
           {isolateValues(approval.title)}
         </h2>
-        <OwnAgentByline approval={approval} />
+        <OwnAgentByline approval={approval} showMeta={!foldPhoneMeta} />
         <Facts approval={approval} />
         {details}
+        {foldPhoneMeta && (
+          <>
+            <div className={css.phoneDetailsRow}>
+              <Button
+                ref={detailsTriggerRef}
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={css.detailsPhoneButton}
+                trailingIcon={ChevronDown}
+                onClick={() => {
+                  setDetailsOpen(true);
+                }}
+              >
+                {t("web.requests.requestDetail.seeDetails")}
+              </Button>
+            </div>
+            <PhoneSheet open={detailsOpen} onOpenChange={setDetailsOpen}>
+              <PhoneSheetContent
+                variant="question"
+                title={t("web.requests.requestDetail.seeDetails")}
+                finalFocus={() => detailsTriggerRef.current}
+                detail={
+                  <div className={css.detailsSheet} data-drawer-no-drag="">
+                    <RequestChip kind="Approval" />
+                    {contextLabel && (
+                      <p className={css.context}>{contextLabel}</p>
+                    )}
+                    <p className={css.muted}>
+                      <DotValues
+                        values={[
+                          approval.age,
+                          <LtrValue key="key">{approval.requestKey}</LtrValue>,
+                        ]}
+                      />
+                    </p>
+                  </div>
+                }
+              >
+                <PhoneSheetAction variant="secondary">
+                  {t("web.requests.reasonForm.back")}
+                </PhoneSheetAction>
+              </PhoneSheetContent>
+            </PhoneSheet>
+          </>
+        )}
         <TextEnd textKey={readKey} />
       </div>
       {blocked}

@@ -30,7 +30,9 @@ pub(super) mod messages {
              ref-hold = Agent waits for host verification.\n\
              ref-approve = Approve\n\
              ref-decline = Decline\n\
-             ref-step-fresh-vendor = Confirm approving { $target } from { $device }? Code { $code }\n",
+             ref-step-fresh-vendor = { $device } wants to approve { $target }\n\
+             ref-step-fresh-vendor-action = Approve\n\
+             ref-step-fresh-vendor-confirmed = { $device } can approve { $target } now\n",
         ),
         File::new(
             "qaa",
@@ -39,7 +41,9 @@ pub(super) mod messages {
              review-required = «Review in progress.»\n\
              ref-join-prompt = [qaa] Call join_org with namespace { $namespace }.\n\
              ref-hold = «Agent waits for host verification.»\n\
-             ref-step-fresh-vendor = «Confirm approving { $target } from { $device }? Code { $code }»\n",
+             ref-step-fresh-vendor = «{ $device } wants to approve { $target }»\n\
+             ref-step-fresh-vendor-action = «Approve»\n\
+             ref-step-fresh-vendor-confirmed = «{ $device } can approve { $target } now»\n",
         ),
     ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);

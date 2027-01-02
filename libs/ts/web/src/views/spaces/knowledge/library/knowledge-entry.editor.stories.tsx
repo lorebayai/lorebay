@@ -1,14 +1,20 @@
 import { useFormats } from "@lorebay/ui/format";
-import { useTranslations } from "#translator";
-import { world } from "@lorebay/ui/story-data";
+import { IntlProvider, useMessages, useTranslations } from "#translator";
+import { longUploadStem, world } from "@lorebay/ui/story-data";
 import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
+import { UPLOAD_PART_BYTES } from "../../../../api/files";
 import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import {
   knowledgeDate,
   spaceKnowledgeRoot,
 } from "../../../../sample/knowledge";
+import { routePath } from "../../../../routes";
+import { germanUploadMessages } from "../../../../sample/task-uploads";
+import type { InlineUploadState } from "../../tasks/task-page/add-file";
 import {
   admittedSampleDestination,
   sampleRouteAddress,
@@ -29,6 +35,7 @@ import {
   type KnowledgeDraftTarget,
 } from "../editor/entry-draft";
 import { EntryEditorActions, EntryEditorPage } from "../editor/entry-workflow";
+import { KnowledgeView } from "./knowledge-view";
 import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
@@ -596,4 +603,285 @@ export const NonLatinCombiningMarks: Story = {
       decodeURIComponent(entryLink.getAttribute("href") ?? ""),
     ).toMatch(/\/pricing\/हिन्दी-नियम$/u);
   },
+};
+
+function EditorAttachmentUploadStory({
+  phone,
+  upload,
+  fileName,
+  fileSize,
+  movedPartial = false,
+}: {
+  phone: boolean;
+  upload: InlineUploadState;
+  fileName: string;
+  fileSize: number;
+  movedPartial?: boolean;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const base = seedDraft(keptFirst, keptRoot.name);
+  const sampleFile = Object.defineProperty(
+    new File(["sample"], fileName),
+    "size",
+    {
+      value: fileSize,
+    },
+  );
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...base,
+    body: "Updated launch guidance that stays in the editor if the file cannot be sent.",
+    attachments: [
+      {
+        id: "saved-1",
+        name: "launch-rules-summary.pdf",
+        href: "#launch-rules-summary",
+        by: world.me.name,
+        date: "Nov 25",
+      },
+      {
+        id: "saved-2",
+        name: "launch-checklist-final.xlsx",
+        href: "#launch-checklist-final",
+        by: world.people[1]?.name ?? world.me.name,
+        date: "Nov 24",
+      },
+    ],
+    attachmentFile: sampleFile,
+  }));
+  const [currentUpload, setCurrentUpload] = useState<
+    InlineUploadState | undefined
+  >(upload);
+  const navigation = sampleNavigation(arrangeFrame, undefined, true);
+  const spaceHref = routePath("space", {
+    namespace: world.org.slug,
+    space: keptSpace.id,
+  });
+  const banner = movedPartial ? (
+    <Notice tone="warning" role="status">
+      Lorebay moved the entry, then couldn’t save your other changes.
+    </Notice>
+  ) : undefined;
+  const entryEditor = (
+    <EntryEditorPage
+      namespace={world.org.slug}
+      spaceId={keptSpace.id}
+      spaceSlug={keptSpace.id}
+      webBase={mount}
+      navigation={navigation}
+      phone={phone}
+      formId="attachment-upload"
+      spaceName={keptSpace.name}
+      base={base}
+      draft={draft}
+      entries={[keptFirst, keptSecond]}
+      folders={[keptRoot.name]}
+      creating={false}
+      canSetReviewDate={false}
+      canMarkRule={false}
+      canAttach
+      impact={ruleImpact(t, format, 0, 0, "", "")}
+      today={knowledgeDate}
+      spaceBanner={phone ? banner : undefined}
+      attachmentUpload={currentUpload}
+      onAttachmentChange={() => {
+        setCurrentUpload(undefined);
+      }}
+      onRetryAttachment={() => {
+        setCurrentUpload((prev) =>
+          prev ? { ...prev, phase: "sending" } : undefined,
+        );
+      }}
+      onUpdate={setDraft}
+      folderOf={() => keptRoot.name}
+      entryHref={() => undefined}
+      actions={
+        <EntryEditorActions
+          phone={phone}
+          formId="attachment-upload"
+          spaceName={keptSpace.name}
+          base={base}
+          draft={draft}
+          contributor={false}
+          busy={currentUpload?.phase === "sending"}
+          onClose={() => {}}
+        />
+      }
+      onBack={() => {}}
+      onDialog={() => {}}
+    />
+  );
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <SampleAppFrame
+        {...arrangeFrame}
+        area="spaces"
+        section="knowledge"
+        spaceId={keptSpace.id}
+        breadcrumb={{
+          ancestors: [{ label: keptSpace.name, href: spaceHref }],
+          current: "Knowledge",
+        }}
+        spacePageLayout
+        scrollPhoneWorkspace
+        phonePage="full"
+        singleKeyShortcuts={false}
+        onSingleKeyShortcutsChange={() => {}}
+        onNavigate={() => {}}
+        onCreateSpace={() => {}}
+        onSignOut={() => {}}
+      >
+        <KnowledgeView
+          namespace={world.org.slug}
+          spaceId={keptSpace.id}
+          spaceSlug={keptSpace.id}
+          webBase={mount}
+          navigation={navigation}
+          root={keptRoot}
+          location={{
+            path: keptFirst.canonicalPath ?? [],
+            entryId: keptFirst.id,
+          }}
+          query=""
+          phone={phone}
+          canReview={false}
+          canEdit
+          canFix
+          spacePageLayout
+          spaceName={keptSpace.name}
+          spaceBanner={!phone ? banner : undefined}
+          entryEditor={entryEditor}
+          onLocation={() => {}}
+          onQuery={() => {}}
+          onAction={() => {}}
+          onReview={() => {}}
+          onFix={() => {}}
+        />
+      </SampleAppFrame>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const EditorAttachmentChosen: Story = {
+  name: "Attachment chosen",
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone={false}
+      fileName="signed-catering-quote.pdf"
+      fileSize={2_400_000}
+      upload={{ phase: "chosen", received: 0 }}
+    />
+  ),
+};
+
+export const EditorAttachmentSending: Story = {
+  name: "Attachment sending",
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone={false}
+      fileName="signed-catering-quote.pdf"
+      fileSize={UPLOAD_PART_BYTES * 3}
+      upload={{ phase: "sending", received: UPLOAD_PART_BYTES * 2 }}
+    />
+  ),
+};
+
+export const EditorAttachmentNetwork: Story = {
+  name: "Attachment connection failure",
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone={false}
+      fileName="signed-catering-quote.pdf"
+      fileSize={UPLOAD_PART_BYTES * 3}
+      upload={{
+        phase: "failed",
+        received: UPLOAD_PART_BYTES,
+        code: "network",
+      }}
+    />
+  ),
+};
+
+export const EditorAttachmentNetworkPhone: Story = {
+  name: "Attachment connection failure on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone
+      fileName="signed-catering-quote.pdf"
+      fileSize={UPLOAD_PART_BYTES * 3}
+      upload={{
+        phase: "failed",
+        received: UPLOAD_PART_BYTES,
+        code: "network",
+      }}
+    />
+  ),
+};
+
+export const EditorAttachmentTooBig: Story = {
+  name: "Attachment too big",
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone={false}
+      fileName="launch-film.mov"
+      fileSize={120_000_000}
+      upload={{ phase: "refused", received: 0, status: 413 }}
+    />
+  ),
+};
+
+export const EditorAttachmentMovedPartial: Story = {
+  name: "Attachment moved partial",
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone={false}
+      movedPartial
+      fileName="signed-catering-quote.pdf"
+      fileSize={UPLOAD_PART_BYTES * 3}
+      upload={{
+        phase: "failed",
+        received: UPLOAD_PART_BYTES,
+        code: "network",
+      }}
+    />
+  ),
+};
+
+export const EditorAttachmentLongPhone: Story = {
+  name: "Attachment long name on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  decorators: [
+    function GermanUploadText(StoryView) {
+      const messages = useMessages() as {
+        web: { taskFiles: Record<string, string> };
+      };
+      return (
+        <IntlProvider
+          locale="de"
+          messages={{
+            ...messages,
+            web: {
+              ...messages.web,
+              taskFiles: { ...messages.web.taskFiles, ...germanUploadMessages },
+            },
+          }}
+        >
+          <StoryView />
+        </IntlProvider>
+      );
+    },
+  ],
+  render: () => (
+    <EditorAttachmentUploadStory
+      phone
+      fileName={`${longUploadStem}.pdf`}
+      fileSize={UPLOAD_PART_BYTES * 3}
+      upload={{
+        phase: "failed",
+        received: UPLOAD_PART_BYTES,
+        code: "network",
+      }}
+    />
+  ),
 };

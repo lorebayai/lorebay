@@ -32,6 +32,12 @@ function actorName(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? bdi(value) : undefined;
 }
 
+function reasonText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0
+    ? bdi(value.trim())
+    : undefined;
+}
+
 /** Formats a gone file or version line in the reader's language and time zone. */
 export function fileTombstoneText(
   t: Translate,
@@ -55,7 +61,35 @@ export function fileTombstoneText(
     return t("ui.files.fileGone.erased");
   }
   const by = actorName(values?.by);
+  const reason = reasonText(values?.reason);
   if (code === "file_gone.deleted") {
+    if (version !== undefined && by && at && reason) {
+      return t("ui.files.fileGone.deletedVersionByReason", {
+        version,
+        by,
+        at,
+        reason,
+      });
+    }
+    if (by && at && reason) {
+      return t("ui.files.fileGone.deletedByReason", { by, at, reason });
+    }
+    if (version !== undefined && at && reason) {
+      return t("ui.files.fileGone.deletedVersionAtReason", {
+        version,
+        at,
+        reason,
+      });
+    }
+    if (at && reason) {
+      return t("ui.files.fileGone.deletedAtReason", { at, reason });
+    }
+    if (version !== undefined && reason) {
+      return t("ui.files.fileGone.deletedVersionReason", { version, reason });
+    }
+    if (reason) {
+      return t("ui.files.fileGone.deletedReason", { reason });
+    }
     if (version !== undefined && by && at) {
       return t("ui.files.fileGone.deletedVersionBy", { version, by, at });
     }

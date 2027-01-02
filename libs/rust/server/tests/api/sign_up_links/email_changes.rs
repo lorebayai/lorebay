@@ -15,6 +15,11 @@ impl SignUpServer {
             .json(&json!({"code":code}))
     }
 
+    fn email_change_state(&self, code: &str) -> RequestBuilder {
+        self.request(Method::POST, "/v1/me/email-changes/state")
+            .json(&json!({"code":code}))
+    }
+
     async fn profile(&self, session: &Value) -> Value {
         answer(
             self.request(Method::GET, "/v1/me/profile")
@@ -69,6 +74,8 @@ async fn email_change_completes_from_the_new_address_link() {
     .await;
     assert_eq!(changed["email_change"]["links_sent"], json!([NEW_EMAIL]));
     let confirmation = server.email_change_code(1).await;
+    let state = answer_no_store(server.email_change_state(&confirmation), StatusCode::OK).await;
+    assert_eq!(state, json!({"new_address": NEW_EMAIL}));
     assert_eq!(server.profile(&session).await["email"], EMAIL);
     answer(
         server.change_email(&session, NEW_EMAIL, key),
@@ -77,6 +84,7 @@ async fn email_change_completes_from_the_new_address_link() {
     .await;
     assert_eq!(server.mail.messages().len(), 1);
     answer_no_store(server.confirm_email(&confirmation), StatusCode::OK).await;
+    missing(server.email_change_state(&confirmation)).await;
     assert_eq!(server.profile(&session).await["email"], NEW_EMAIL);
     assert!(server.profile(&session).await["email_change"].is_null());
     server

@@ -108,7 +108,6 @@
     "./widget-content": "./src/product/widgets/widget-content/index.tsx",
     "./request-address": "./src/product/widgets/widget-content/request-address.ts",
     "./widget-frame": "./src/patterns/widget-frame/index.ts",
-    "./widget-gallery": "./src/patterns/widget-gallery/index.ts",
     "./widget-grid": "./src/patterns/widget-grid/index.ts",
     "./stat-figure": "./src/patterns/stat-figure/index.ts",
     "./bar-series": "./src/patterns/bar-series/index.ts",
