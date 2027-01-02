@@ -849,6 +849,13 @@ function GoalPage(input: GoalPageViewProps) {
         const anchor = event.target.closest("a");
         if (anchor?.target || anchor?.hasAttribute("download")) return;
         const href = link(anchor?.getAttribute("href") ?? undefined);
+        // The check-file redirect needs document navigation to bypass the Files drawer.
+        if (
+          allowedRouteHref(webBase, navigation, href, "goal_check_file", {
+            spaceId,
+          })
+        )
+          return;
         if (href) followRouteLink(event, href, onNavigate);
       }}
     >
