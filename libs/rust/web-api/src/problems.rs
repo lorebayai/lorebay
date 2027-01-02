@@ -918,7 +918,8 @@ impl From<PersonRequestError> for ApiProblem {
             | PersonRequestError::ConfirmRequired { .. }
             | PersonRequestError::LeavePreviewChanged { .. }
             | PersonRequestError::PreviewChanged { .. }
-            | PersonRequestError::ProposalChanged { .. }) => error
+            | PersonRequestError::ProposalChanged { .. }
+            | PersonRequestError::WordsRemoved(_)) => error
                 .problem()
                 .map(Into::into)
                 .unwrap_or_else(|| Self::internal(&error)),
