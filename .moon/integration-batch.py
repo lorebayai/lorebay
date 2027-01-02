@@ -1,6 +1,7 @@
 """Run a CI test part's integration tasks as one `cargo test` per group of packages sharing features.
 
 usage: python3 -B .moon/integration-batch.py <integration|integration-postgres> <part|all> [--affected] [--check|--no-run|--prebuilt]
+       python3 -B .moon/integration-batch.py build [--affected]
        python3 -B .moon/integration-batch.py pack [--integration] [--postgres] [--renderer]
                                                  (or PACK_INTEGRATION/PACK_POSTGRES/PACK_RENDERER=true)
 """
@@ -21,6 +22,7 @@ ARCHIVE_PATH = ROOT / "target/rust-tests.tar.zst"
 TASKS = ("integration", "integration-postgres")
 TEST_ARGS = ["test", "--test", "api", "--locked"]
 ENV_KEYS = {"CARGO_TERM_COLOR", "LOREBAY_TEST_DATABASE", "RUST_TEST_THREADS"}
+BUILD_ENV_KEYS = {"CARGO_TERM_COLOR"}
 TREE_LINE = re.compile(r"^(\S+) v\S+ \(.*\) \[(.*)\]$")
 
 
@@ -178,20 +180,24 @@ def own_features(names, features):
 def groups(selected):
     batch, alone = list(selected), []
     while len(batch) > 1:
-        together = own_features(tuple(s["name"] for s in batch), frozenset().union(*(s["features"] for s in batch)))
+        names = tuple(dict.fromkeys(s["name"] for s in batch))
+        together = own_features(names, frozenset().union(*(s["features"] for s in batch)))
         # A test's `cfg(feature)` reads its own package's features, so a package whose features change in the batch runs alone.
         apart = [s for s in batch if own_features((s["name"],), s["features"])[s["name"]] != together[s["name"]]]
         if not apart:
             break
+        apart_ids = {id(s) for s in apart}
         alone += [[s] for s in apart]
-        batch = [s for s in batch if s not in apart]
+        batch = [s for s in batch if id(s) not in apart_ids]
     return [batch, *alone] if batch else alone
 
 
-def environment(group):
+def environment(group, keys=None):
     env = {}
     for s in group:
         for key, value in s["task"]["env"].items():
+            if keys is not None and key not in keys:
+                continue
             if env.setdefault(key, value) != value:
                 sys.exit(f"{s['task']['target']}: {key}={value} conflicts with {key}={env[key]} in its batch")
     return env
@@ -235,13 +241,16 @@ def list_tests(command, env, cwd, folders, excluded, prebuilt=False):
     return [name for name in names if name.split("::", 1)[0] not in excluded]
 
 
-def cargo_command(group):
-    command = ["cargo", *TEST_ARGS, "--no-fail-fast"]
-    command += [arg for s in group for arg in ("--package", s["name"])]
+def cargo_package_flags(group):
+    flags = [arg for name in dict.fromkeys(s["name"] for s in group) for arg in ("--package", name)]
     features = sorted(frozenset().union(*(s["features"] for s in group)))
     if features:
-        command += ["--features", ",".join(features)]
-    return command
+        flags += ["--features", ",".join(features)]
+    return flags
+
+
+def cargo_command(group):
+    return ["cargo", *TEST_ARGS, "--no-fail-fast", *cargo_package_flags(group)]
 
 
 def run_group(task, part, group, folders, excluded):
@@ -259,8 +268,8 @@ def run_group(task, part, group, folders, excluded):
     return subprocess.run(command, cwd=ROOT, env=env).returncode == 0
 
 
-def parse_cargo_artifacts(stdout, project_by_manifest=None):
-    executables, tests_by_project = [], {}
+def parse_cargo_artifacts(stdout, project_by_manifest=None, manifest_filter=None):
+    executables, tests_by_project, non_test_executables = [], {}, []
     for line in stdout.splitlines():
         if not line.startswith("{"):
             continue
@@ -270,67 +279,84 @@ def parse_cargo_artifacts(stdout, project_by_manifest=None):
         exe_path = Path(message["executable"]).resolve()
         if not exe_path.is_file():
             sys.exit(f"missing compiled executable {exe_path}")
+        manifest = Path(message["manifest_path"]).resolve()
+        target = message.get("target") or {}
+        if manifest_filter is not None and (manifest != manifest_filter or target.get("kind") == ["test"]):
+            continue
         rel = exe_path.relative_to(ROOT).as_posix()
         if rel not in executables:
             executables.append(rel)
-        if project_by_manifest is None:
-            continue
-        target = message.get("target") or {}
-        manifest = Path(message["manifest_path"]).resolve()
-        if target.get("kind") == ["test"] and target.get("name") == "api" and manifest in project_by_manifest:
-            item = project_by_manifest[manifest]
-            tests_by_project[item["project"]] = {
-                "package": item["name"],
-                "executable": rel,
-                "cwd": item["project"],
-            }
-    return executables, tests_by_project
+        if project_by_manifest is not None and target.get("kind") == ["test"] and target.get("name") == "api":
+            if manifest in project_by_manifest:
+                item = project_by_manifest[manifest]
+                tests_by_project[item["project"]] = {
+                    "package": item["name"],
+                    "executable": rel,
+                    "cwd": item["project"],
+                }
+                continue
+        if rel not in non_test_executables:
+            non_test_executables.append(rel)
+    return executables, tests_by_project, non_test_executables
 
 
-def build_group(task, part, group):
+def build_group(label, group):
     command = [*cargo_command(group), "--no-run", "--message-format=json-render-diagnostics"]
-    env = {**os.environ, **environment(group)}
-    print(f"{task} ({part}): {' '.join(command)}", flush=True)
+    env = {**os.environ, **environment(group, BUILD_ENV_KEYS)}
+    print(f"{label}: {' '.join(command)}", flush=True)
     result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
     if result.returncode:
-        return False, [], {}
+        return False, [], {}, []
     project_by_manifest = {(ROOT / s["project"] / "Cargo.toml").resolve(): s for s in group}
-    executables, tests_by_project = parse_cargo_artifacts(result.stdout, project_by_manifest)
+    executables, tests_by_project, non_test_executables = parse_cargo_artifacts(result.stdout, project_by_manifest)
     for item in group:
         if item["project"] not in tests_by_project:
-            sys.exit(f"{task} ({part}): missing api test executable for {item['name']}")
-    return True, executables, tests_by_project
+            sys.exit(f"{label}: missing api test executable for {item['name']}")
+    return True, executables, tests_by_project, non_test_executables
 
 
-def run_cargo_deps(task, cargo_deps, produced_executables):
+def run_cargo_deps(task, cargo_deps, produced_executables, built_deps, group_by_dep):
     by_target = all_tasks_by_target()
-    passed = True
+    passed, dep_files = True, []
     for dep in dict.fromkeys(cargo_deps):
+        if dep in built_deps:
+            dep_files.extend(built_deps[dep])
+            continue
         dep_task = by_target[dep]
         raw_outputs = dep_task.get("outputs") or []
         if not raw_outputs:
             if dep_task.get("deps"):
                 sys.exit(f"{dep}: direct cargo dependency cannot have deps")
-            args = dep_task.get("args") or []
+            args = list(dep_task.get("args") or [])
             if any(arg == "--" or arg == "--message-format" or arg.startswith("--message-format=") for arg in args):
                 sys.exit(f"{dep}: unsupported cargo args in {args!r}")
-            cwd = ROOT if (dep_task.get("options") or {}).get("runFromWorkspaceRoot") else ROOT / dep.split(":", 1)[0]
+            dep_project = dep.split(":", 1)[0]
+            cwd = ROOT if (dep_task.get("options") or {}).get("runFromWorkspaceRoot") else ROOT / dep_project
             env = {**os.environ, **(dep_task.get("env") or {})}
+            group = group_by_dep.get(dep)
+            manifest_filter = None
+            if group and not any(a in ("-p", "--package", "--features") or a.startswith(("--package=", "--features=")) for a in args):
+                args += cargo_package_flags(group)
+                manifest_filter = (ROOT / dep_project / "Cargo.toml").resolve()
             command = ["cargo", *args, "--message-format=json-render-diagnostics"]
             print(f"{task}: {' '.join(command)}", flush=True)
             result = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
             if result.returncode:
                 passed = False
                 continue
-            dep_exes, _ = parse_cargo_artifacts(result.stdout)
+            dep_exes, _, _ = parse_cargo_artifacts(result.stdout, manifest_filter=manifest_filter)
             if not dep_exes:
                 sys.exit(f"{dep}: cargo produced no executables")
             produced_executables.update(dep_exes)
+            built_deps[dep] = dep_exes
+            dep_files.extend(dep_exes)
             continue
         dep_outputs = sorted((dep_task.get("outputFiles") or {}).keys())
         if not dep_outputs or len(dep_outputs) != len(raw_outputs):
             sys.exit(f"{dep}: cargo dependency must declare file outputs")
         if all(path in produced_executables for path in dep_outputs):
+            built_deps[dep] = dep_outputs
+            dep_files.extend(dep_outputs)
             continue
         print(f"{task}: moon run {dep}", flush=True)
         if subprocess.run(["moon", "run", dep], cwd=ROOT, env=moon_env()).returncode:
@@ -340,56 +366,101 @@ def run_cargo_deps(task, cargo_deps, produced_executables):
             if not (ROOT / path).is_file():
                 sys.exit(f"{dep}: expected output {path} was not created")
             produced_executables.add(path)
-    return passed
+        built_deps[dep] = dep_outputs
+        dep_files.extend(dep_outputs)
+    return passed, dep_files
+
+
+def build_manifests(task_names, part, parts, affected):
+    names = list(parts) if part == "all" else [part]
+    selected, task_part_items, manifest_parts = [], {}, {t: {} for t in task_names}
+    for task in task_names:
+        for name in names:
+            all_tasks = part_tasks(task, parts, name, False)
+            if not all_tasks:
+                if part == "all":
+                    continue
+                sys.exit(f"{task} ({name}): no such task")
+            tasks = part_tasks(task, parts, name, True) if affected else all_tasks
+            if not tasks:
+                print(f"{task} ({name}): no affected projects", flush=True)
+                manifest_parts[task][name] = {"groups": []}
+                continue
+            parsed = [parse(t) for t in tasks]
+            task_part_items[(task, name)] = parsed
+            for item in parsed:
+                selected.append((task, name, item))
+
+    build_groups = groups([item for _, _, item in selected])
+    passed, built, produced_executables = True, {}, []
+    group_results, group_idx_by_item = [], {}
+    for g_idx, group in enumerate(build_groups):
+        key = (tuple(sorted({s["name"] for s in group})), frozenset().union(*(s["features"] for s in group)))
+        if key not in built:
+            label = f"{task_names[0]} ({part})" if len(task_names) == 1 else "build"
+            ok, executables, tests_by_project, non_test_executables = build_group(label, group)
+            passed &= ok
+            built[key] = (tests_by_project, non_test_executables)
+            for exe in executables:
+                if exe not in produced_executables:
+                    produced_executables.append(exe)
+        group_results.append(built[key])
+        for item in group:
+            group_idx_by_item[id(item)] = g_idx
+
+    if not passed:
+        return False
+
+    task_files = {t: [] for t in task_names}
+    cargo_deps_by_task = {t: [] for t in task_names}
+    group_by_dep = {}
+    for (task, name), parsed in task_part_items.items():
+        part_groups, by_group = [], {}
+        for item in parsed:
+            g_idx = group_idx_by_item[id(item)]
+            by_group.setdefault(g_idx, []).append(item)
+        for g_idx, sub_items in by_group.items():
+            tests_by_project, non_test_executables = group_results[g_idx]
+            cargo_deps, non_cargo_deps = split_dependencies(sub_items)
+            cargo_deps_by_task[task].extend(cargo_deps)
+            for dep in cargo_deps:
+                if dep not in group_by_dep or len(build_groups[g_idx]) > len(group_by_dep[dep]):
+                    group_by_dep[dep] = build_groups[g_idx]
+            tests = [tests_by_project[s["project"]] for s in sub_items]
+            part_groups.append({
+                "env": environment(sub_items),
+                "deps": non_cargo_deps,
+                "tests": tests,
+            })
+            for path in [*(t["executable"] for t in tests), *non_test_executables]:
+                if path not in task_files[task]:
+                    task_files[task].append(path)
+        manifest_parts[task][name] = {"groups": part_groups}
+
+    produced_set = set(produced_executables)
+    built_deps = {}
+    for task in task_names:
+        ok, dep_files = run_cargo_deps(task, cargo_deps_by_task[task], produced_set, built_deps, group_by_dep)
+        passed &= ok
+        for path in dep_files:
+            if path not in task_files[task]:
+                task_files[task].append(path)
+    if not passed:
+        return False
+
+    MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
+    for task in task_names:
+        manifest = {"root": str(ROOT), "parts": manifest_parts[task], "files": task_files[task]}
+        (MANIFEST_DIR / f"{task}.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return True
 
 
 def run_no_run(task, part, parts, affected):
-    names = list(parts) if part == "all" else [part]
-    passed, built = True, {}
-    produced_executables, all_cargo_deps, manifest_parts = [], [], {}
-    for name in names:
-        all_tasks = part_tasks(task, parts, name, False)
-        if not all_tasks:
-            if part == "all":
-                continue
-            sys.exit(f"{task} ({name}): no such task")
-        tasks = part_tasks(task, parts, name, True) if affected else all_tasks
-        if not tasks:
-            print(f"{task} ({name}): no affected projects", flush=True)
-        part_groups = []
-        for group in groups([parse(t) for t in tasks]):
-            key = (tuple(s["name"] for s in group), frozenset().union(*(s["features"] for s in group)))
-            if key not in built:
-                ok, executables, tests_by_project = build_group(task, name, group)
-                passed &= ok
-                built[key] = tests_by_project
-                for exe in executables:
-                    if exe not in produced_executables:
-                        produced_executables.append(exe)
-            else:
-                tests_by_project = built[key]
-            cargo_deps, non_cargo_deps = split_dependencies(group)
-            all_cargo_deps.extend(cargo_deps)
-            if tests_by_project:
-                part_groups.append({
-                    "env": environment(group),
-                    "deps": non_cargo_deps,
-                    "tests": [tests_by_project[s["project"]] for s in group],
-                })
-        manifest_parts[name] = {"groups": part_groups}
-    produced_set = set(produced_executables)
-    if passed:
-        passed &= run_cargo_deps(task, all_cargo_deps, produced_set)
-    if not passed:
-        return False
-    files = list(produced_executables)
-    for path in sorted(produced_set):
-        if path not in files:
-            files.append(path)
-    MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
-    manifest = {"root": str(ROOT), "parts": manifest_parts, "files": files}
-    (MANIFEST_DIR / f"{task}.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    return True
+    return build_manifests((task,), part, parts, affected)
+
+
+def run_build(parts, affected):
+    return build_manifests(TASKS, "all", parts, affected)
 
 
 def run_prebuilt(task, part, parts):
@@ -490,6 +561,13 @@ def parse_args():
 def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "pack":
         pack_artifacts(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "build":
+        flags = set(sys.argv[2:])
+        if flags - {"--affected"}:
+            sys.exit(__doc__)
+        parts = load_parts()
+        check_integration_tasks(parts)
+        sys.exit(0 if run_build(parts, "--affected" in flags) else 1)
     task, part, flags = parse_args()
     parts = load_parts()
     if part != "all" and part not in parts:

@@ -230,6 +230,13 @@ tasks:
     args: ["--check"]
     options:
       runInCI: true
+  integration-build:
+    toolchains: ["system"]
+    command: "python3 -B .moon/integration-batch.py build"
+    options:
+      cache: false
+      # Buffered output hides which build step is running until the task ends.
+      outputStyle: "stream"
   integration-batch:
     toolchains: ["system"]
     command: "python3 -B .moon/integration-batch.py integration"

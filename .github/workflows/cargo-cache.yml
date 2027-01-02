@@ -52,10 +52,7 @@ jobs:
         run: bash ci/generate-entities.sh --build-only
       - name: Build Integration Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run root:integration-batch -- all --no-run
-      - name: Build Postgres Targets
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run root:integration-postgres-batch -- all --no-run
+        run: moon run root:integration-build
       # A CLI-only run builds the plain daemon binary instead of the daemon test build.
       - name: Build Daemon Binary
         if: steps.cargo-cache.outputs.cache-hit != 'true'

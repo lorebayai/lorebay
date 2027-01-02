@@ -244,12 +244,9 @@ jobs:
       - name: Setup Rust
         if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
         uses: $/.github/actions/setup-rust
-      - name: Build Integration Tests
-        if: steps.integration.outputs.affected == 'true'
-        run: moon run root:integration-batch -- all --affected --no-run
-      - name: Build Postgres Tests
-        if: steps.postgres.outputs.affected == 'true'
-        run: moon run root:integration-postgres-batch -- all --affected --no-run
+      - name: Build Test Binaries
+        if: steps.integration.outputs.affected == 'true' || steps.postgres.outputs.affected == 'true'
+        run: moon run root:integration-build -- --affected
       - name: Build Renderer Notices
         if: steps.renderer.outputs.affected == 'true'
         env:
