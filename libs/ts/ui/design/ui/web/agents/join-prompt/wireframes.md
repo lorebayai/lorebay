@@ -91,11 +91,11 @@ Claude Code, Codex and Antigravity get the setup message folded behind
 waiting state.
 
 Copying the message turns on the waiting line, "Waiting for Claude Code…".
-When the tool connects, the line reads "Claude Code is connected. Go back
-and tell it you're signed in." For Codex it reads "Codex is connected. Start
-a new chat in Codex and paste the message again." For Antigravity it reads
-"Antigravity is connected. Go back to agy, press Esc and tell it you're
-signed in." The button becomes Copy message. A wait that runs out reads
+When the tool connects, the heading reads "Claude Code is connected" and the
+line below reads "Go back and tell it you’re signed in." For Codex it reads
+"Codex sees Lorebay only in a new chat. Paste the message there once more."
+For Antigravity the heading reads "Antigravity is connected" and the line
+below reads "Go back to agy, press Esc and tell it you’re signed in." The button becomes Copy message. A wait that runs out reads
 "Codex hasn’t connected yet." with Check connection. When the clipboard
 refuses, the message expands and is selected above "Press Ctrl+C to copy"
 (or "Press ⌘C to copy" on macOS).

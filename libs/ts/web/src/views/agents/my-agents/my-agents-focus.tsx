@@ -321,13 +321,13 @@ export function SingleAgentHero({
                 harness={record.harness}
                 tone={record.tone}
                 badge="corner"
-                size="md"
+                size="lg"
                 hideName
               />
               <span className={styles.heroNameWrap}>
                 <span className={styles.heroAgentName}>{record.name}</span>
                 <ChevronRight
-                  size={16}
+                  size={18}
                   className={styles.heroChevron}
                   aria-hidden="true"
                 />
@@ -341,7 +341,7 @@ export function SingleAgentHero({
                 harness={record.harness}
                 tone={record.tone}
                 badge="corner"
-                size="md"
+                size="lg"
                 hideName
               />
               <span className={styles.heroAgentName}>{record.name}</span>

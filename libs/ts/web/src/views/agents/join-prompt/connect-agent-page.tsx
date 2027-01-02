@@ -269,6 +269,7 @@ function ConnectTitle({
       <h1 className={styles.title}>
         {t.rich("web.connectAi.page.connectToolToFirstSpace", {
           tool: () => toolPicker,
+          br: () => <br />,
         })}
       </h1>
     );
@@ -310,6 +311,7 @@ function ConnectTitle({
       {t.rich("web.connectAi.page.connectToolToSpace", {
         tool: () => toolPicker,
         space: () => spacePicker,
+        br: () => <br />,
       })}
     </h1>
   );
@@ -1261,6 +1263,7 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
   const header = phone ? (
     <header className={styles.phoneHeader}>
       <IconButton
+        className={styles.phoneBackButton}
         icon={ArrowLeft}
         size="touch"
         label={backLabel}
@@ -1385,6 +1388,13 @@ export function ConnectAgentPage(props: ConnectAgentPageProps) {
           </p>
         ) : isLinkedPrompt ? (
           <div className={styles.donePromptBlock}>
+            {tool?.kind === "message" && (
+              <p className={styles.titleLead}>
+                {t("web.connectAi.page.pasteIntoNewChat", {
+                  tool: tool.label,
+                })}
+              </p>
+            )}
             {target.prompt && (
               <>
                 <JoinPromptPreview previewRef={messagePreviewRef}>

@@ -101,7 +101,7 @@ active task, no failure, and no finished tasks, it shows `"Just joined"` (or
 `"Idle · no space yet"` when it has no space yet),
 `"Ask: “What should I work on next?”"` with primary `"Copy"` (`"Add an agent"`
 demotes to secondary), and `"Then try"` with two rows, each with `"Copy"`.
-When idle with finished tasks, it says `"Nothing doing right now."` and shows
+When idle with finished tasks, it says `"No active task."` and shows
 only `"Finished"`. Waiting and failed attention cards stay visible above.
 
 Stories in Storybook

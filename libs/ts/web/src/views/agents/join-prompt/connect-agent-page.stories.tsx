@@ -109,7 +109,10 @@ function ConnectHarness({
   if (phone) {
     return (
       <div
-        style={{ minBlockSize: "100dvh", background: "var(--color-surface)" }}
+        style={{
+          minBlockSize: "100dvh",
+          background: "var(--color-surface-raised)",
+        }}
       >
         {page}
       </div>

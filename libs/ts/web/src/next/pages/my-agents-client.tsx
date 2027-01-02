@@ -2,7 +2,7 @@
 
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   startTransition,
   useCallback,
@@ -183,6 +183,10 @@ function MyAgentsClientInNamespace({
   }
   const phone = usePhone();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const connectParam = searchParams.get("connect") ?? "";
+  const toolParam = searchParams.get("tool") ?? "";
+  const addressKey = `${connectParam}\0${toolParam}`;
 
   const [queryState, setQueryState] = useState<{
     shown: AgentsQuery;
@@ -416,45 +420,53 @@ function MyAgentsClientInNamespace({
     check: connectCheck,
     onReceipt: showLiveReceipt,
   });
-  const [syncedConnect, setSyncedConnect] = useState({
-    openConnect,
-    spaceId: initialJoin?.spaceId,
-    initialTool,
-    account: Boolean(initialJoin?.account),
-  });
+  const [connectAddress, setConnectAddress] = useState<{
+    seen: string;
+    local: string | null;
+  }>({ seen: addressKey, local: null });
   const updateConnectUrl = useCallback(
-    (open: boolean, spaceId?: string, tool?: JoinPromptTool) => {
+    (
+      open: boolean,
+      spaceId?: string,
+      tool?: JoinPromptTool,
+      mode: "replace" | "push" = "replace",
+    ) => {
       const baseHref =
         basedRouteHref(webBase, "my_agents") ?? routePath("my_agents");
       const url = new URL(baseHref, window.location.origin);
       if (preservedNamespace)
         url.searchParams.set("namespace", preservedNamespace);
+      let nextConnect = "";
+      let nextTool = "";
       if (open) {
-        url.searchParams.set(
-          "connect",
-          !initialJoin?.account && spaceId ? spaceId : "1",
-        );
-        if (tool) url.searchParams.set("tool", tool);
+        const useAccount = joinFlow
+          ? !joinFlow.inSpace
+          : Boolean(initialJoin?.account);
+        nextConnect = !useAccount && spaceId ? spaceId : "1";
+        url.searchParams.set("connect", nextConnect);
+        if (tool) {
+          nextTool = tool;
+          url.searchParams.set("tool", tool);
+        }
       }
-      window.history.replaceState(null, "", url.href);
-      setSyncedConnect({
-        openConnect: open,
-        spaceId: open
-          ? !initialJoin?.account && spaceId
-            ? spaceId
-            : initialJoin?.spaceId
-          : undefined,
-        initialTool: open ? tool : undefined,
-        account: open ? Boolean(initialJoin?.account) : false,
-      });
+      if (mode === "push") {
+        window.history.pushState(null, "", url.href);
+      } else {
+        window.history.replaceState(null, "", url.href);
+      }
+      const nextKey = `${nextConnect}\0${nextTool}`;
+      setConnectAddress((current) => ({
+        seen: current.seen,
+        local: nextKey === current.seen ? null : nextKey,
+      }));
     },
-    [initialJoin?.account, initialJoin?.spaceId, preservedNamespace, webBase],
+    [initialJoin?.account, joinFlow, preservedNamespace, webBase],
   );
   const join = joinControl && {
     ...joinControl,
     onConnect: () => {
       openJoin("connect", joinControl.target.id);
-      updateConnectUrl(true, joinControl.target.id);
+      updateConnectUrl(true, joinControl.target.id, undefined, "push");
       setSelection({ kind: "join" });
     },
   };
@@ -466,35 +478,27 @@ function MyAgentsClientInNamespace({
     Boolean(join || (initialJoin?.account && frameOffline)) &&
     (!connect || connect.state.kind === "card");
 
-  if (
-    openConnect !== syncedConnect.openConnect ||
-    (openConnect &&
-      (initialJoin?.spaceId !== syncedConnect.spaceId ||
-        initialTool !== syncedConnect.initialTool))
-  ) {
-    const firstSpaceCreated =
-      selection?.kind === "join" &&
-      openConnect &&
-      syncedConnect.openConnect &&
-      syncedConnect.account &&
-      !initialJoin?.account;
-    setSyncedConnect({
-      openConnect,
-      spaceId: initialJoin?.spaceId,
-      initialTool,
-      account: Boolean(initialJoin?.account),
-    });
-    if (firstSpaceCreated) {
-      // Keep the active first-space join flow and Done screen across live refresh.
-    } else if (openConnect && initialJoin) {
-      openJoin(
-        initialJoin.connectedTool === null ? "connect" : "prompt",
-        initialJoin.spaceId,
-        initialTool,
-      );
-      setSelection({ kind: "join" });
-    } else if (!openConnect && syncedConnect.openConnect) {
-      setSelection((current) => (current?.kind === "join" ? null : current));
+  if (addressKey !== connectAddress.seen) {
+    if (connectAddress.local === addressKey) {
+      setConnectAddress({ seen: addressKey, local: null });
+    } else {
+      setConnectAddress({ seen: addressKey, local: null });
+      if (!connectParam) {
+        setSelection((current) => (current?.kind === "join" ? null : current));
+      } else {
+        const targetSpaceId =
+          connectParam === "1"
+            ? (initialJoin?.spaceId ?? joinControl?.target.id)
+            : memberSpaces.find(({ id }) => id === connectParam)?.id;
+        if (targetSpaceId) {
+          const parsedTool = joinPromptTool.safeParse(toolParam);
+          const nextTool = parsedTool.success ? parsedTool.data : undefined;
+          const nextView =
+            initialJoin?.connectedTool === null ? "connect" : "prompt";
+          openJoin(nextView, targetSpaceId, nextTool);
+          setSelection({ kind: "join" });
+        }
+      }
     }
   }
 
@@ -579,7 +583,7 @@ function MyAgentsClientInNamespace({
           ? {
               bringBack: () => {
                 openJoin(join.connected ? "prompt" : "connect");
-                updateConnectUrl(true, join.target.id);
+                updateConnectUrl(true, join.target.id, undefined, "push");
                 setSelection({ kind: "join" });
               },
             }
@@ -620,7 +624,7 @@ function MyAgentsClientInNamespace({
     }
     if (next?.kind === "join") {
       openJoin("connect");
-      updateConnectUrl(true, joinControl?.target.id);
+      updateConnectUrl(true, joinControl?.target.id, undefined, "push");
       setSelection({ kind: "join" });
       return;
     }
@@ -1120,7 +1124,7 @@ function MyAgentsClientInNamespace({
         const parsed = joinPromptTool.safeParse(toolId);
         const tool = parsed.success ? parsed.data : undefined;
         openJoin("connect", joinControl.target.id, tool);
-        updateConnectUrl(true, joinControl.target.id, tool);
+        updateConnectUrl(true, joinControl.target.id, tool, "push");
         setSelection({ kind: "join" });
       }}
       onDoneConnect={(agentId) => {

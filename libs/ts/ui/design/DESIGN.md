@@ -2702,22 +2702,24 @@ components:
   my-agents-picker: {width: 720px}
   my-agents-picker-title: {typography: "600 2.5rem/1.08 var(--font-fraunces)"}
   my-agents-hero-title: {typography: "600 3.25rem/1.08 var(--font-fraunces)"}
-  my-agents-hero-phone-title: {typography: "600 1.75rem/1.15 var(--font-fraunces)"}
-  my-agents-tool-card: {height: 60px}
-  my-agents-tool-row: {height: 56px}
+  my-agents-hero-phone-title: {typography: "600 2rem/1.15 var(--font-fraunces)"}
+  my-agents-tool-card: {height: 72px}
+  my-agents-tool-row: {height: 60px}
   my-agents-tool-logo: {size: 28px}
   my-agents-dot: {size: 7px}
   my-agents-action: {width: 200px}
+  my-agents-button: {height: 44px}
   connect-agent: {width: 640px}
   connect-agent-wide: {width: 880px}
   connect-agent-action: {width: 200px}
+  connect-agent-button: {height: 46px}
   connect-agent-phone-title: {size: 2.125rem}
   connect-agent-dot: {size: 8px}
   connect-agent-gap-hair: {size: 1px}
   connect-agent-gap-tight: {size: 2px}
   connect-agent-claude-label: {width: 72px}
-  connect-agent-done-title: {typography: "600 2rem/1.15 var(--font-fraunces)"}
-  connect-agent-done-question: {typography: "600 1.5rem/1.25 var(--font-fraunces)"}
+  connect-agent-done-title: {typography: "600 2.125rem/1.15 var(--font-fraunces)"}
+  connect-agent-done-question: {typography: "600 1.625rem/1.25 var(--font-fraunces)"}
   connect-agent-done-phone-question: {typography: "600 1.875rem/1.15 var(--font-fraunces)"}
   connected-tools-draft: {size: 1.5px}
   connected-tools-undo: {size: 10s}
