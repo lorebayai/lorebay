@@ -586,10 +586,12 @@ export function projectGoalHistory(
   if (!history) return undefined;
   const local = formats(locale, timeZone);
   const items = history.items.flatMap((chapter) =>
-    [...chapter.events].reverse().map((event) => ({
-      id: event.id,
+    [...chapter.events].reverse().map((event, index) => ({
+      id: `${String(chapter.number)}:${event.kind}:${event.id}:${String(index)}`,
       title: event.words,
-      detail: `${event.by} · ${local.monthDay(event.at)} ${local.time(event.at)}`,
+      detail: [event.by, `${local.monthDay(event.at)} ${local.time(event.at)}`]
+        .filter(Boolean)
+        .join(" · "),
     })),
   );
   return items.length > 0 ? items : undefined;

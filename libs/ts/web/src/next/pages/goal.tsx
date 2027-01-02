@@ -28,17 +28,20 @@ export const generateMetadata = pageTitleMetadata("goal");
 export type GoalParams = { namespace: string; space: string; key: string };
 
 async function readGoalRoute({ namespace, space, key }: GoalParams) {
-  const [page, goal, history, timeZone, viewer, locale] = await Promise.all([
+  const [page, goal, timeZone, viewer, locale] = await Promise.all([
     readSpacePage({ namespace, space }),
     call(getGoalPage, { namespace, space, goal: key }),
-    call(getGoalHistory, { namespace, space, goal: key, limit: 25 }).catch(
-      () => undefined,
-    ),
     readFrameTimeZone(),
     getViewer(),
     getLocale(),
   ]);
   if (goal.space.id !== page.space.id) notFound();
+  const rawHistory = await call(getGoalHistory, {
+    namespace: page.namespace.id,
+    space: page.space.id,
+    goal: goal.id,
+  }).catch(() => undefined);
+  const history = rawHistory?.id === goal.id ? rawHistory : undefined;
   const canEdit =
     !page.closed &&
     page.space.role !== "viewer" &&

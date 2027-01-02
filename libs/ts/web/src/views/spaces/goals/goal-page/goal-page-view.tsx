@@ -522,10 +522,34 @@ function GoalPage(input: GoalPageViewProps) {
       data-goal-actions=""
     />
   );
+  const orderedMenu = (menu ?? []).flatMap((item) => {
+    if (item.id === "copy_link" && hasHistory) {
+      return [
+        {
+          id: "history" as const,
+          label: t("web.goalPages.page.historyMenu"),
+          run: openHistory,
+        },
+        item,
+      ];
+    }
+    return [item];
+  });
+  const menuItems =
+    hasHistory && !menu?.some(({ id }) => id === "copy_link")
+      ? [
+          ...orderedMenu.filter(({ id }) => id !== "drop"),
+          {
+            id: "history" as const,
+            label: t("web.goalPages.page.historyMenu"),
+            run: openHistory,
+          },
+          ...orderedMenu.filter(({ id }) => id === "drop"),
+        ]
+      : orderedMenu;
   const tools = (onComments ||
-    Boolean(menu?.length) ||
+    Boolean(menuItems.length) ||
     Boolean(pin) ||
-    hasHistory ||
     phone) && (
     <div className={css.tools}>
       {!phone && onComments && (
@@ -563,26 +587,15 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </PhoneSheetAction>
               )}
-              {copyLink && (
-                <PhoneSheetAction icon={Copy} onClick={copyLink.run}>
-                  {copyLink.label}
+              {menuItems.map((item) => (
+                <PhoneSheetAction
+                  key={item.id ?? item.label}
+                  icon={item === copyLink ? Copy : undefined}
+                  onClick={item.run}
+                >
+                  {item.label}
                 </PhoneSheetAction>
-              )}
-              {menu?.map((item) =>
-                item === copyLink ? null : (
-                  <PhoneSheetAction
-                    key={item.id ?? item.label}
-                    onClick={item.run}
-                  >
-                    {item.label}
-                  </PhoneSheetAction>
-                ),
-              )}
-              {hasHistory && (
-                <PhoneSheetAction onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </PhoneSheetAction>
-              )}
+              ))}
               <PhoneSheetAction onClick={openDetailsSheet}>
                 {t("web.goalPages.page.seeDetails")}
               </PhoneSheetAction>
@@ -590,7 +603,7 @@ function GoalPage(input: GoalPageViewProps) {
           }
         />
       ) : (
-        (Boolean(menu?.length) || hasHistory || phone) && (
+        (Boolean(menuItems.length) || phone) && (
           <Menu presentation={phone ? "sheet" : "popover"}>
             <MenuTrigger render={moreTrigger} />
             <MenuContent>
@@ -603,16 +616,11 @@ function GoalPage(input: GoalPageViewProps) {
                     : t("web.goalPages.page.openComments")}
                 </MenuItem>
               )}
-              {menu?.map(({ id, label, run }) => (
+              {menuItems.map(({ id, label, run }) => (
                 <MenuItem key={id ?? label} onClick={run}>
                   {label}
                 </MenuItem>
               ))}
-              {hasHistory && (
-                <MenuItem onClick={openHistory}>
-                  {t("web.goalPages.page.historyMenu")}
-                </MenuItem>
-              )}
               {phone && (
                 <MenuItem onClick={openDetailsSheet}>
                   {t("web.goalPages.page.seeDetails")}

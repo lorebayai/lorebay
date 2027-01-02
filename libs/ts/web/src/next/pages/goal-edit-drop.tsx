@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useEffect, useRef, useState } from "react";
 import type { GoalCheckChangeInput, GoalRead } from "../../api/goals";
@@ -25,7 +26,12 @@ import {
   type ChangeGoalActionInput,
 } from "../actions/goal";
 import { plain } from "./goal-projection";
-import { cadenceToApi, mapGoalSetupRefusal } from "./goals-data";
+import {
+  cadenceToApi,
+  mapGoalSetupRefusal,
+  remapCheckServerErrors,
+} from "./goals-data";
+import { networkResult } from "./network-result";
 
 const apiToCadence: Record<string, string> = {
   daily: "Daily",
@@ -33,6 +39,19 @@ const apiToCadence: Record<string, string> = {
   two_weeks: "Every two weeks",
   monthly: "Monthly",
 };
+
+const cadenceLabelKeys = {
+  Daily: "web.goalPages.page.cadenceDaily",
+  Weekly: "web.goalPages.page.cadenceWeekly",
+  "Every two weeks": "web.goalPages.page.cadenceTwoWeeks",
+  Monthly: "web.goalPages.page.cadenceMonthly",
+} as const;
+
+const kindLabelKeys = {
+  "pass-fail": "web.goalPages.page.kindPassFail",
+  target: "web.goalPages.page.kindTarget",
+  judgment: "web.goalPages.page.kindJudgment",
+} as const;
 
 const apiKindToForm = (check: GoalRead["checks"][number]) =>
   check.target ? "target" : check.decider ? "judgment" : "pass-fail";
@@ -77,27 +96,78 @@ function sameTarget(a: InitialGoalCheck, b: InitialGoalCheck) {
   );
 }
 
+function formatTarget(t: Translate, check: InitialGoalCheck) {
+  if (
+    !check.unit ||
+    !check.direction ||
+    check.baseline === undefined ||
+    check.target === undefined
+  ) {
+    return "";
+  }
+  return t("web.goalPages.page.targetSummary", {
+    direction: t(
+      check.direction === "at_least"
+        ? "web.goalPages.page.directionAtLeast"
+        : "web.goalPages.page.directionAtMost",
+    ),
+    target: check.target,
+    baseline: check.baseline,
+    unit: check.unit,
+  });
+}
+
+function formatCadence(t: Translate, value: string) {
+  if (Object.hasOwn(cadenceLabelKeys, value)) {
+    return t(cadenceLabelKeys[value as keyof typeof cadenceLabelKeys]);
+  }
+  return value;
+}
+
+type SubmittedCheck = InitialGoalCheck & {
+  formKey?: number;
+  draftIndex?: number;
+};
+
 function buildGoalDiff(
   t: Translate,
+  locale: string,
   goal: GoalRead,
   base: InitialGoalTerms,
-  next: InitialGoalTerms,
+  next: Omit<InitialGoalTerms, "checks"> & {
+    checks: readonly SubmittedCheck[];
+  },
+  memberName: (id?: string, fallback?: string) => string,
 ): {
   patch: Omit<
     ChangeGoalActionInput,
     "namespace" | "space" | "goal" | "version" | "idempotencyKey"
   >;
   rows: GoalChangeRow[];
-  submittedFormIndices: number[];
+  submittedDraftIndices: number[];
+  submittedFormKeys: number[];
 } {
   const none = t("web.goalPages.page.fieldNone");
+  const dateFmt = formats(locale, "UTC");
   const patch: Omit<
     ChangeGoalActionInput,
     "namespace" | "space" | "goal" | "version" | "idempotencyKey"
   > = {};
   const rows: GoalChangeRow[] = [];
-  const push = (id: string, label: string, before: string, after: string) => {
-    rows.push({ id, label, before: before || none, after: after || none });
+  const push = (
+    id: string,
+    label: string,
+    before: string,
+    after: string,
+    emphasis?: GoalChangeRow["emphasis"],
+  ) => {
+    rows.push({
+      id,
+      label,
+      before: before || none,
+      after: after || none,
+      emphasis,
+    });
   };
   if (next.title.trim() !== base.title.trim()) {
     patch.title = next.title.trim();
@@ -110,6 +180,7 @@ function buildGoalDiff(
       t("web.goalPages.page.fieldOutcome"),
       base.outcome,
       next.outcome,
+      "words",
     );
   }
   if (next.constraints.trim() !== base.constraints.trim()) {
@@ -119,12 +190,19 @@ function buildGoalDiff(
       t("web.goalPages.page.fieldConstraints"),
       base.constraints,
       next.constraints,
+      base.constraints && next.constraints ? "words" : undefined,
     );
   }
   if (goal.kind === "finite") {
     if (next.due !== base.due) {
       patch.due = next.due;
-      push("due", t("web.goalPages.page.fieldDue"), base.due, next.due);
+      push(
+        "due",
+        t("web.goalPages.page.fieldDue"),
+        dateFmt.monthDay(base.due),
+        dateFmt.monthDay(next.due),
+        "large",
+      );
     }
     if (next.cadence !== base.cadence) {
       const apiCadence = cadenceToApi[next.cadence];
@@ -133,8 +211,9 @@ function buildGoalDiff(
         push(
           "cadence",
           t("web.goalPages.page.fieldCadence"),
-          base.cadence,
-          next.cadence,
+          formatCadence(t, base.cadence),
+          formatCadence(t, next.cadence),
+          "large",
         );
       }
     }
@@ -152,7 +231,13 @@ function buildGoalDiff(
       next.budget !== null && next.budgetUnit?.trim()
         ? { amount: next.budget, unit: next.budgetUnit.trim() }
         : null;
-    push("budget", t("web.goalPages.page.fieldBudget"), baseBudget, nextBudget);
+    push(
+      "budget",
+      t("web.goalPages.page.fieldBudget"),
+      baseBudget,
+      nextBudget,
+      "large",
+    );
   }
   const baseById = new Map(
     base.checks.flatMap((c) => (c.id ? [[c.id, c] as const] : [])),
@@ -171,9 +256,12 @@ function buildGoalDiff(
     }
   }
   const checks: GoalCheckChangeInput[] = [];
-  const submittedFormIndices: number[] = [];
+  const submittedDraftIndices: number[] = [];
+  const submittedFormKeys: number[] = [];
   next.checks.forEach((check, formIndex) => {
     const kind = check.kind ?? "pass-fail";
+    const draftIndex = check.draftIndex ?? formIndex;
+    const formKey = check.formKey ?? formIndex + 1;
     if (!check.id) {
       checks.push({
         wording: check.wording.trim(),
@@ -198,13 +286,46 @@ function buildGoalDiff(
           ? { decider: check.decider }
           : {}),
       });
-      submittedFormIndices.push(formIndex);
+      submittedDraftIndices.push(draftIndex);
+      submittedFormKeys.push(formKey);
       push(
         `add:${String(formIndex)}`,
         t("web.goalPages.page.fieldNewCheck"),
-        t("web.goalPages.page.fieldAdded"),
+        none,
         check.wording,
       );
+      if (check.proof.trim()) {
+        push(
+          `add-proof:${String(formIndex)}`,
+          t("web.goalPages.page.fieldCheckProof"),
+          none,
+          check.proof.trim(),
+        );
+      }
+      if (kind !== "pass-fail") {
+        push(
+          `add-kind:${String(formIndex)}`,
+          t("web.goalPages.page.fieldCheckKind"),
+          none,
+          t(kindLabelKeys[kind]),
+        );
+      }
+      if (kind === "target") {
+        push(
+          `add-target:${String(formIndex)}`,
+          t("web.goalPages.page.fieldCheckTarget"),
+          none,
+          formatTarget(t, check),
+        );
+      }
+      if (kind === "judgment" && check.decider) {
+        push(
+          `add-decider:${String(formIndex)}`,
+          t("web.goalPages.page.fieldCheckDecider"),
+          none,
+          memberName(check.decider, check.deciderLabel),
+        );
+      }
       return;
     }
     const prev = baseById.get(check.id);
@@ -215,14 +336,34 @@ function buildGoalDiff(
     if (check.wording.trim() !== prev.wording.trim()) {
       diff.wording = check.wording.trim();
       changed = true;
+      push(
+        `edit-wording:${check.id}`,
+        t("web.goalPages.page.fieldCheck"),
+        prev.wording,
+        check.wording,
+        "words",
+      );
     }
     if (check.proof.trim() !== prev.proof.trim()) {
       diff.evidence_needed = check.proof.trim() || null;
       changed = true;
+      push(
+        `edit-proof:${check.id}`,
+        t("web.goalPages.page.fieldCheckProof"),
+        prev.proof,
+        check.proof,
+      );
     }
     if (kind !== prevKind) {
       diff.kind = formKindToApi(kind);
       changed = true;
+      push(
+        `edit-kind:${check.id}`,
+        t("web.goalPages.page.fieldCheckKind"),
+        t(kindLabelKeys[prevKind]),
+        t(kindLabelKeys[kind]),
+        "large",
+      );
     }
     if (kind === "target" && (kind !== prevKind || !sameTarget(prev, check))) {
       diff.target = {
@@ -233,6 +374,12 @@ function buildGoalDiff(
         target: Number(check.target),
       };
       changed = true;
+      push(
+        `edit-target:${check.id}`,
+        t("web.goalPages.page.fieldCheckTarget"),
+        prevKind === "target" ? formatTarget(t, prev) : none,
+        formatTarget(t, check),
+      );
     }
     if (
       kind === "judgment" &&
@@ -241,20 +388,23 @@ function buildGoalDiff(
     ) {
       diff.decider = check.decider;
       changed = true;
+      push(
+        `edit-decider:${check.id}`,
+        t("web.goalPages.page.fieldCheckDecider"),
+        prevKind === "judgment"
+          ? memberName(prev.decider, prev.deciderLabel)
+          : none,
+        memberName(check.decider, check.deciderLabel),
+      );
     }
     if (changed) {
       checks.push(diff);
-      submittedFormIndices.push(formIndex);
-      push(
-        `edit:${check.id}`,
-        t("web.goalPages.page.fieldCheck"),
-        prev.wording,
-        check.wording,
-      );
+      submittedDraftIndices.push(draftIndex);
+      submittedFormKeys.push(formKey);
     }
   });
   if (checks.length > 0) patch.checks = checks;
-  return { patch, rows, submittedFormIndices };
+  return { patch, rows, submittedDraftIndices, submittedFormKeys };
 }
 
 export interface GoalEditDialogProps {
@@ -264,6 +414,7 @@ export interface GoalEditDialogProps {
   released: ReadonlySet<string>;
   members: readonly { id: string; name: string }[];
   today: string;
+  locale: string;
   phone: boolean;
   onClose: () => void;
   onRefresh: () => void;
@@ -276,6 +427,7 @@ export function GoalEditDialog({
   released,
   members,
   today,
+  locale,
   phone,
   onClose,
   onRefresh,
@@ -294,7 +446,7 @@ export function GoalEditDialog({
   const [serverErrorsVersion, setServerErrorsVersion] = useState(0);
   const [submitError, setSubmitError] = useState<string>();
   const [versionChanged, setVersionChanged] = useState(false);
-  const [loadingLatest, setLoadingLatest] = useState(false);
+  const [waitingLatest, setWaitingLatest] = useState(false);
   const [pending, setPending] = useState(false);
   const [diff, setDiff] = useState<ReturnType<typeof buildGoalDiff>>();
   const inFlight = useRef(false);
@@ -302,27 +454,29 @@ export function GoalEditDialog({
     undefined,
   );
 
+  const memberName = (id?: string, fallback?: string) =>
+    members.find((m) => m.id === id)?.name ?? fallback ?? id ?? "";
+
+  if (waitingLatest && goal.terms.version !== baseVersion) {
+    const latest = goalToInitialTerms(goal, today);
+    setBaseVersion(goal.terms.version);
+    setBaseTerms(latest);
+    setDraftTerms(latest);
+    setVersionChanged(false);
+    setWaitingLatest(false);
+    setSubmitError(undefined);
+    setServerErrors({});
+    setFormKey((k) => k + 1);
+  }
+
   function handleFormSubmit(
     action: GoalSetupDraft,
     fields: {
       due: string | null;
-      checks: readonly {
-        id?: string;
-        key?: string;
-        wording: string;
-        proof: string;
-        kind: "pass-fail" | "target" | "judgment";
-        targetName?: string;
-        unit?: string;
-        direction?: "at_most" | "at_least";
-        baseline?: string;
-        target?: string;
-        decider?: string;
-        deciderLabel?: string;
-      }[];
+      checks: readonly SubmittedCheck[];
     },
   ) {
-    const next: InitialGoalTerms = {
+    const next = {
       title: action.name,
       outcome: action.outcome,
       due: fields.due ?? baseTerms.due,
@@ -333,7 +487,14 @@ export function GoalEditDialog({
       budgetUnit: action.budgetUnit ?? "",
     };
     setDraftTerms(next);
-    const computed = buildGoalDiff(t, goal, baseTerms, next);
+    const computed = buildGoalDiff(
+      t,
+      locale,
+      goal,
+      baseTerms,
+      next,
+      memberName,
+    );
     if (computed.rows.length === 0) {
       onClose();
       return;
@@ -356,14 +517,16 @@ export function GoalEditDialog({
     setPending(true);
     setSubmitError(undefined);
     try {
-      const answer = await changeGoalAction({
-        namespace: namespaceId,
-        space: spaceId,
-        goal: goal.id,
-        version: baseVersion,
-        ...diff.patch,
-        idempotencyKey: key,
-      });
+      const answer = await networkResult(() =>
+        changeGoalAction({
+          namespace: namespaceId,
+          space: spaceId,
+          goal: goal.id,
+          version: baseVersion,
+          ...diff.patch,
+          idempotencyKey: key,
+        }),
+      );
       if (answer.ok) {
         keyRef.current = undefined;
         onClose();
@@ -380,23 +543,22 @@ export function GoalEditDialog({
       const mapped = mapGoalSetupRefusal({
         code: answer.code,
         detail: refusalText(t, answer) ?? answer.detail,
-        fieldErrors: answer.fieldErrors,
+        fieldErrors: "fieldErrors" in answer ? answer.fieldErrors : undefined,
       });
-      const remappedChecks: Partial<Record<number, string>> = {};
-      for (const [idxStr, msg] of Object.entries(
-        mapped.serverErrors.checkErrors ?? {},
-      )) {
-        const formIdx = diff.submittedFormIndices[Number(idxStr)];
-        if (formIdx !== undefined && msg) remappedChecks[formIdx] = msg;
-      }
-      setServerErrors({
-        ...mapped.serverErrors,
-        checkErrors: Object.keys(remappedChecks).length
-          ? remappedChecks
-          : undefined,
-      });
+      setServerErrors(
+        remapCheckServerErrors(
+          mapped.serverErrors,
+          diff.submittedDraftIndices,
+          diff.submittedFormKeys,
+        ),
+      );
       setServerErrorsVersion((v) => v + 1);
-      setSubmitError(mapped.submitError);
+      setSubmitError(
+        mapped.submitError ??
+          (!Object.values(mapped.serverErrors).some(Boolean)
+            ? t("web.goalPages.page.decisionUnavailable")
+            : undefined),
+      );
       setStep("edit");
     } finally {
       inFlight.current = false;
@@ -405,20 +567,20 @@ export function GoalEditDialog({
   }
 
   function loadLatest() {
-    setLoadingLatest(true);
+    if (goal.terms.version !== baseVersion) {
+      const latest = goalToInitialTerms(goal, today);
+      setBaseVersion(goal.terms.version);
+      setBaseTerms(latest);
+      setDraftTerms(latest);
+      setVersionChanged(false);
+      setWaitingLatest(false);
+      setSubmitError(undefined);
+      setServerErrors({});
+      setFormKey((k) => k + 1);
+      return;
+    }
+    setWaitingLatest(true);
     onRefresh();
-  }
-
-  if (loadingLatest && goal.terms.version !== baseVersion) {
-    const latest = goalToInitialTerms(goal, today);
-    setBaseVersion(goal.terms.version);
-    setBaseTerms(latest);
-    setDraftTerms(latest);
-    setVersionChanged(false);
-    setLoadingLatest(false);
-    setSubmitError(undefined);
-    setServerErrors({});
-    setFormKey((k) => k + 1);
   }
 
   if (step === "review" && diff) {
@@ -442,13 +604,7 @@ export function GoalEditDialog({
   const staleNotice = versionChanged ? (
     <>
       {t("web.goalPages.page.versionChangedKeepTyped")}{" "}
-      <Button
-        type="button"
-        size="sm"
-        disabled={loadingLatest}
-        loading={loadingLatest}
-        onClick={loadLatest}
-      >
+      <Button type="button" size="sm" disabled={pending} onClick={loadLatest}>
         {t("web.goalPages.page.loadLatest")}
       </Button>
     </>
@@ -477,7 +633,7 @@ export function GoalEditDialog({
       onClearServerError={(field) => {
         setServerErrors((prev) => ({ ...prev, [field]: undefined }));
       }}
-      context={`${goal.key} ${goal.title}`}
+      context={goal.title}
       phone={phone}
       onClose={onClose}
       onAction={handleFormSubmit}
@@ -518,10 +674,6 @@ export function GoalDropDialog({
   const keyRef = useRef<{ fingerprint: string; key: string } | undefined>(
     undefined,
   );
-
-  const [previewRevision, setPreviewRevision] = useState<number | undefined>(
-    goal.revision,
-  );
   const [previewRequest, setPreviewRequest] = useState(0);
   const previewLoading = previewState.key !== previewRequest;
   const preview = previewState.preview;
@@ -530,19 +682,22 @@ export function GoalDropDialog({
   if (waitingRefresh && goal.revision !== reviewedRevision) {
     setWaitingRefresh(false);
     setReviewedRevision(goal.revision);
-    setPreviewRevision(goal.revision);
     setPreviewRequest((n) => n + 1);
   }
 
   useEffect(() => {
+    if (waitingRefresh) return;
     let active = true;
     const requestKey = previewRequest;
-    void previewDropGoalAction({
-      namespace: namespaceId,
-      space: spaceId,
-      goal: goal.id,
-      ...(previewRevision !== undefined ? { revision: previewRevision } : {}),
-    }).then((answer) => {
+    const revision = reviewedRevision;
+    void networkResult(() =>
+      previewDropGoalAction({
+        namespace: namespaceId,
+        space: spaceId,
+        goal: goal.id,
+        revision,
+      }),
+    ).then((answer) => {
       if (!active) return;
       if (answer.ok) {
         setPreviewState({ key: requestKey, preview: answer.value });
@@ -557,11 +712,28 @@ export function GoalDropDialog({
     return () => {
       active = false;
     };
-  }, [namespaceId, spaceId, goal.id, previewRevision, previewRequest, t]);
+  }, [
+    namespaceId,
+    spaceId,
+    goal.id,
+    reviewedRevision,
+    previewRequest,
+    waitingRefresh,
+    t,
+  ]);
 
   async function handleConfirm() {
     const trimmed = reason.trim();
-    if (!trimmed || inFlight.current) return;
+    if (
+      !trimmed ||
+      inFlight.current ||
+      waitingRefresh ||
+      previewLoading ||
+      previewError ||
+      !preview
+    ) {
+      return;
+    }
     const fingerprint = `${String(reviewedRevision)}:${trimmed}`;
     const key =
       keyRef.current?.fingerprint === fingerprint
@@ -572,14 +744,16 @@ export function GoalDropDialog({
     setPending(true);
     setSubmitError(undefined);
     try {
-      const answer = await dropGoalAction({
-        namespace: namespaceId,
-        space: spaceId,
-        goal: goal.id,
-        reason: trimmed,
-        revision: reviewedRevision,
-        idempotencyKey: key,
-      });
+      const answer = await networkResult(() =>
+        dropGoalAction({
+          namespace: namespaceId,
+          space: spaceId,
+          goal: goal.id,
+          reason: trimmed,
+          revision: reviewedRevision,
+          idempotencyKey: key,
+        }),
+      );
       if (answer.ok) {
         keyRef.current = undefined;
         onClose();
@@ -591,8 +765,6 @@ export function GoalDropDialog({
         setChangedNotice(t("web.goalPages.page.dropVersionChanged"));
         setWaitingRefresh(true);
         onRefresh();
-        setPreviewRevision(undefined);
-        setPreviewRequest((n) => n + 1);
         return;
       }
       setSubmitError(
@@ -613,8 +785,16 @@ export function GoalDropDialog({
         setSubmitError(undefined);
       }}
       preview={preview}
-      previewLoading={previewLoading}
+      previewLoading={previewLoading || waitingRefresh}
       previewError={previewError}
+      previewBlocked={waitingRefresh}
+      onRetryPreview={() => {
+        if (waitingRefresh) {
+          onRefresh();
+          return;
+        }
+        setPreviewRequest((n) => n + 1);
+      }}
       submitError={submitError}
       changedNotice={changedNotice}
       pending={pending}

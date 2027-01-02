@@ -83,6 +83,9 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
   switch (state) {
     case "drop-dialog":
     case "drop-preview-full":
+    case "drop-preview-empty":
+    case "drop-preview-error":
+    case "drop-version-changed":
       return { kind: "drop" };
     case "stop-dialog":
       return { kind: "stop" };
@@ -90,6 +93,8 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
       return { kind: "offer" };
     case "edit-dialog":
     case "edit-review":
+    case "edit-settings":
+    case "edit-stale":
       return { kind: "edit" };
     default:
       return undefined;
@@ -107,13 +112,17 @@ function DropDialogStory({
   goalTitle,
   preview,
   initialReason = "",
+  previewError,
+  changedNotice,
   phone,
   onClose,
   onConfirm,
 }: {
   goalTitle: string;
-  preview: string[];
+  preview?: string[];
   initialReason?: string;
+  previewError?: string;
+  changedNotice?: string;
   phone: boolean;
   onClose: () => void;
   onConfirm: (reason: string) => void;
@@ -125,6 +134,9 @@ function DropDialogStory({
       reason={reason}
       onReasonChange={setReason}
       preview={preview}
+      previewError={previewError}
+      changedNotice={changedNotice}
+      onRetryPreview={previewError ? onClose : undefined}
       phone={phone}
       onClose={onClose}
       onConfirm={() => {
@@ -247,14 +259,28 @@ export function GoalDecisionStory({
             {
               id: "due",
               label: "Due date",
-              before: sample.due.date,
-              after: "2026-12-17",
+              before: "Dec 10",
+              after: "Dec 17",
+              emphasis: "large",
             },
             {
-              id: "check",
+              id: "check-wording",
               label: "Check",
               before: sample.checks[0]?.title ?? "",
               after: `${sample.checks[0]?.title ?? ""} (confirmed by ${sample.owner})`,
+              emphasis: "words",
+            },
+            {
+              id: "check-decider",
+              label: "Who decides",
+              before: sample.owner,
+              after: world.people[1]?.name ?? sample.owner,
+            },
+            {
+              id: "check-add",
+              label: "New check",
+              before: "None",
+              after: sample.checks[1]?.title ?? "",
             },
           ]}
           phone={phone}
@@ -291,6 +317,19 @@ export function GoalDecisionStory({
           allowGates={false}
           allowOffer={false}
           fixedSchedule={Boolean(sample.period)}
+          showSettings={state === "edit-settings"}
+          context={sample.title}
+          submitError={
+            state === "edit-stale"
+              ? "Someone changed this goal while you were editing. Your typed changes are still here."
+              : undefined
+          }
+          serverErrors={
+            state === "edit-settings"
+              ? { checkErrors: { 0: "Enter the check wording." } }
+              : undefined
+          }
+          serverErrorsVersion={state === "edit-settings" ? 1 : 0}
           initial={initial}
           onClose={close}
           onAction={(record, fields) => {
@@ -492,20 +531,35 @@ export function GoalDecisionStory({
     );
   if (dialog.kind === "drop") {
     const full = state === "drop-preview-full";
-    const preview = [
-      ...(sample.hasAgent ? [`Takes ${sample.agent} off ${sample.title}`] : []),
-      full ? "Cancels 3 planned tasks" : "Cancels planned work",
-      full
-        ? "Tells 2 working tasks' agents"
-        : "Tells the agents on working tasks",
-      ...(full ? ["Withdraws 2 open requests"] : []),
-      ...(finalSpend ? [finalSpend] : []),
-    ];
+    const empty = state === "drop-preview-empty";
+    const errored = state === "drop-preview-error";
+    const stale = state === "drop-version-changed";
+    const preview = errored
+      ? undefined
+      : empty
+        ? []
+        : [
+            ...(sample.hasAgent
+              ? [`Takes ${sample.agent} off ${sample.title}`]
+              : []),
+            full || stale ? "Cancels 3 planned tasks" : "Cancels planned work",
+            full || stale
+              ? "Tells 2 working tasks' agents"
+              : "Tells the agents on working tasks",
+            ...(full || stale ? ["Withdraws 2 open requests"] : []),
+            ...(finalSpend !== undefined ? [finalSpend] : []),
+          ];
     return (
       <DropDialogStory
         goalTitle={sample.title}
         preview={preview}
-        initialReason={full ? sample.outcome : ""}
+        previewError={errored ? "Couldn’t check what changes." : undefined}
+        changedNotice={
+          stale
+            ? "This goal changed since you opened this dialog. Check the updated impact below before dropping."
+            : undefined
+        }
+        initialReason={full || stale ? sample.outcome : ""}
         phone={phone}
         onClose={onClose}
         onConfirm={(reason) => {

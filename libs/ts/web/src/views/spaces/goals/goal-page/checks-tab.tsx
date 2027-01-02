@@ -422,6 +422,9 @@ function CheckRow({
             setsState && version === check.target?.version,
         )
       : undefined;
+  const readingText = currentReading
+    ? measure(t, formats, currentReading.value, currentReading.unit)
+    : undefined;
   const fallbackStateWord =
     check.state === "failed"
       ? t("web.goals.checksTab.failedBare")
@@ -430,25 +433,27 @@ function CheckRow({
         : check.state === "passed"
           ? t("web.goals.checksTab.passedBare")
           : t("web.goals.checksTab.notCheckedYet");
+  const isClaimed = check.state === "claimed" || check.state === "says";
   const inlineSummary =
     inlineMode && check.state === "unchecked" && check.defaultSummary
       ? check.mayDecide
         ? t("web.goals.checksTab.waitingOnYou")
         : ""
       : inlineMode && check.state === "failed"
-        ? t("web.goals.checksTab.failedBare")
-        : inlineMode && currentReading
-          ? measure(t, formats, currentReading.value, currentReading.unit)
-          : inlineMode && !showTargetReadings && check.target
-            ? fallbackStateWord
-            : inlineMode &&
-                (check.state === "claimed" || check.state === "says") &&
-                check.badge?.name &&
-                !summary.startsWith(check.badge.name)
+        ? readingText
+          ? `${readingText} · ${t("web.goals.checksTab.failedBare")}`
+          : t("web.goals.checksTab.failedBare")
+        : inlineMode && isClaimed
+          ? readingText
+            ? `${readingText} · ${t("web.goals.checksTab.claimedBare")}`
+            : check.badge?.name && !summary.startsWith(check.badge.name)
               ? `${check.badge.name} ${summary}`
-              : !showTargetReadings && check.target
-                ? fallbackStateWord
-                : summary;
+              : summary
+          : inlineMode && readingText
+            ? readingText
+            : !showTargetReadings && check.target
+              ? fallbackStateWord
+              : summary;
   const failedLead =
     inlineMode && check.state === "failed" && (author || check.observedOn)
       ? author && finding.startsWith(`${author}:`)
@@ -656,15 +661,20 @@ export function ChecksTab({
                 setsState && version === check.target?.version,
             )
           : undefined;
+      const readingText = currentReading
+        ? measure(t, formats, currentReading.value, currentReading.unit)
+        : undefined;
       const shortMeta = isFailed
-        ? t("web.goals.checksTab.failedBare")
+        ? readingText
+          ? `${readingText} · ${t("web.goals.checksTab.failedBare")}`
+          : t("web.goals.checksTab.failedBare")
         : isWaiting
           ? t("web.goals.checksTab.waitingOnYou")
           : check.state === "claimed" || check.state === "says"
-            ? t("web.goals.checksTab.claimedBare")
-            : currentReading
-              ? measure(t, formats, currentReading.value, currentReading.unit)
-              : undefined;
+            ? readingText
+              ? `${readingText} · ${t("web.goals.checksTab.claimedBare")}`
+              : t("web.goals.checksTab.claimedBare")
+            : readingText;
       return (
         <li key={check.id}>
           <button

@@ -1,10 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { useId } from "react";
+import css from "./goal-drop-dialog.module.css";
 
 const maxReasonLength = 2_000;
 
@@ -15,6 +18,8 @@ export interface GoalDropDialogViewProps {
   preview?: readonly string[];
   previewLoading?: boolean;
   previewError?: string;
+  previewBlocked?: boolean;
+  onRetryPreview?: () => void;
   submitError?: string;
   changedNotice?: string;
   pending?: boolean;
@@ -30,6 +35,8 @@ export function GoalDropDialogView({
   preview,
   previewLoading = false,
   previewError,
+  previewBlocked = false,
+  onRetryPreview,
   submitError,
   changedNotice,
   pending = false,
@@ -50,29 +57,42 @@ export function GoalDropDialogView({
   );
   const trimmed = reason.trim();
   const consequences = (
-    <div aria-label={t("web.goalPages.page.dropPreviewHeading")}>
+    <div
+      className={css.consequences}
+      aria-label={t("web.goalPages.page.dropPreviewHeading")}
+    >
       {previewLoading ? (
-        <p>{t("web.goalPages.page.dropPreviewLoading")}</p>
+        <p className={css.muted}>
+          {t("web.goalPages.page.dropPreviewLoading")}
+        </p>
       ) : previewError ? (
-        <Notice role="alert">{previewError}</Notice>
+        <div className={css.previewError}>
+          <Notice role="alert">{previewError}</Notice>
+          {onRetryPreview && (
+            <Button type="button" size="sm" onClick={onRetryPreview}>
+              {t("web.goalPages.page.dropRetry")}
+            </Button>
+          )}
+        </div>
       ) : preview && preview.length > 0 ? (
-        <ul>
+        <ul className={css.list}>
           {preview.map((line, index) => (
-            <li key={index}>{line}</li>
+            <li key={index} className={css.item}>
+              {line}
+            </li>
           ))}
         </ul>
       ) : (
-        <p>{t("web.goalPages.page.dropPreviewEmpty")}</p>
+        <p className={css.muted}>{t("web.goalPages.page.dropPreviewEmpty")}</p>
       )}
     </div>
   );
-  const notice =
-    changedNotice || submitError ? (
-      <Notice role="alert">
-        {changedNotice ?? submitError}
-        {changedNotice && submitError ? ` ${submitError}` : ""}
-      </Notice>
-    ) : undefined;
+  const confirmUnavailable =
+    pending ||
+    previewLoading ||
+    previewBlocked ||
+    Boolean(previewError) ||
+    preview === undefined;
   return (
     <ConfirmDialog
       open
@@ -84,10 +104,10 @@ export function GoalDropDialogView({
       description={<bdi>{goalTitle}</bdi>}
       consequences={consequences}
       reason={
-        <div>
-          <label htmlFor={inputId}>
+        <Field invalid={Boolean(submitError)}>
+          <FieldLabel htmlFor={inputId}>
             {t("web.goalPages.page.dropReasonLabel")}
-          </label>
+          </FieldLabel>
           <Input
             id={inputId}
             {...composition}
@@ -102,20 +122,24 @@ export function GoalDropDialogView({
             }}
           />
           {submitError && (
-            <p id={errorId} role="alert">
+            <FieldError id={errorId} role="alert">
               {submitError}
-            </p>
+            </FieldError>
           )}
-        </div>
+        </Field>
       }
       reasonFilled={Boolean(trimmed)}
       blockedLabel={t("web.goalPages.page.dropBlockedLabel")}
       cancelLabel={t("web.goalPages.page.dropCancel")}
       confirmLabel={t("web.goalPages.page.dropSubmit")}
       confirmLoading={pending}
-      confirmDisabled={pending || previewLoading}
+      confirmDisabled={confirmUnavailable}
       keepOnOutsidePress={reason.length > 0}
-      notice={notice}
+      notice={
+        changedNotice ? (
+          <Notice role="alert">{changedNotice}</Notice>
+        ) : undefined
+      }
       onOpenChange={(open, details) => {
         if (open) return;
         if (pending) {

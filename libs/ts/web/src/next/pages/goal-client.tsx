@@ -29,6 +29,7 @@ import { getGoalDoneConditionAction, reopenGoalAction } from "../actions/goal";
 import { useGoalDecision } from "./goal-decision";
 import { GoalDropDialog, GoalEditDialog } from "./goal-edit-drop";
 import { GoalFinding } from "./goal-finding";
+import { networkResult } from "./network-result";
 import {
   defaultGoalTab,
   goalCanConfirm,
@@ -88,7 +89,9 @@ export function GoalClient({
   const [tab, setTab] = useState<GoalTab>(() => defaultGoalTab(goal));
   const [openCheck, setOpenCheck] = useState<string | undefined>();
   const [manual, setManual] = useState<{ label: string; value: string }>();
+  const [reopenAcceptedState, setReopenAcceptedState] = useState<string>();
   const reopening = useRef(false);
+  const reopenKeyRef = useRef<string | undefined>(undefined);
   const copyingDone = useRef(false);
   const {
     openDialog,
@@ -115,6 +118,7 @@ export function GoalClient({
   if (prevState !== goal.state) {
     setPrevState(goal.state);
     setTab(defaultGoalTab(goal));
+    if (goal.state === "active") setReopenAcceptedState(undefined);
   }
   const checks = projectGoalChecks(t, goal, clock.locale, clock.timeZone, {
     namespace: scene.namespace,
@@ -283,11 +287,13 @@ export function GoalClient({
   const handleCopyDoneCondition = () => {
     if (copyingDone.current) return;
     copyingDone.current = true;
-    void getGoalDoneConditionAction({
-      namespace: namespaceId,
-      space: scene.spaceId,
-      goal: goal.id,
-    })
+    void networkResult(() =>
+      getGoalDoneConditionAction({
+        namespace: namespaceId,
+        space: scene.spaceId,
+        goal: goal.id,
+      }),
+    )
       .then((answer) => {
         if (!answer.ok) {
           setNotice(
@@ -307,21 +313,29 @@ export function GoalClient({
       });
   };
   const handleReopen = () => {
-    if (reopening.current) return;
+    if (reopening.current || reopenAcceptedState === goal.state) return;
     reopening.current = true;
-    void reopenGoalAction({
-      namespace: namespaceId,
-      space: scene.spaceId,
-      goal: goal.id,
-      idempotencyKey: newIdempotencyKey(),
-    })
+    const key = reopenKeyRef.current ?? newIdempotencyKey();
+    reopenKeyRef.current = key;
+    void networkResult(() =>
+      reopenGoalAction({
+        namespace: namespaceId,
+        space: scene.spaceId,
+        goal: goal.id,
+        idempotencyKey: key,
+      }),
+    )
       .then((answer) => {
         if (!answer.ok) {
+          if (answer.code !== "unavailable") reopenKeyRef.current = undefined;
           setNotice(
             refusalText(t, answer) ?? t("web.goalPages.page.reopenFailed"),
           );
+          if (answer.code === "goal.state_invalid") refresh();
           return;
         }
+        setReopenAcceptedState(goal.state);
+        reopenKeyRef.current = undefined;
         refresh();
       })
       .finally(() => {
@@ -542,6 +556,7 @@ export function GoalClient({
           released={scene.navigation.released}
           members={members}
           today={todayValue}
+          locale={clock.locale}
           phone={phone}
           onClose={closeDialog}
           onRefresh={refresh}

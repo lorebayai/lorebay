@@ -10,6 +10,7 @@ export interface GoalChangeRow {
   label: string;
   before: string;
   after: string;
+  emphasis?: "large" | "words";
 }
 
 export interface GoalChangeReviewDialogProps {
@@ -37,12 +38,21 @@ export function GoalChangeReviewDialog({
       {rows.map((row) => (
         <div key={row.id} className={css.row}>
           <dt className={css.label}>{row.label}</dt>
-          <dd className={css.value}>
-            {t("web.goalPages.page.fieldArrow", {
-              before: row.before,
-              after: row.after,
-            })}
-          </dd>
+          {row.emphasis === "words" ? (
+            <dd className={css.diff}>
+              <del className={css.removed}>{row.before}</del>
+              <ins className={css.added}>{row.after}</ins>
+            </dd>
+          ) : (
+            <dd
+              className={row.emphasis === "large" ? css.valueLarge : css.value}
+            >
+              {t("web.goalPages.page.fieldArrow", {
+                before: row.before,
+                after: row.after,
+              })}
+            </dd>
+          )}
         </div>
       ))}
     </dl>

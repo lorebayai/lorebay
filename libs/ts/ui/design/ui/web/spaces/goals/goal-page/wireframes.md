@@ -194,6 +194,12 @@ Stories in Storybook
 - Drop a goal on a phone
 - Drop a goal with open requests
 - Drop a goal with open requests on a phone
+- Drop a goal with no active work
+- Drop a goal with no active work on a phone
+- Drop a goal preview failed
+- Drop a goal preview failed on a phone
+- Drop a goal changed since opened
+- Drop a goal changed since opened on a phone
 
 ## Offer a goal to a new owner
 
@@ -219,4 +225,8 @@ Stories in Storybook
 - Edit goal on a phone
 - Review goal changes
 - Review goal changes on a phone
+- Edit goal with more settings and check error
+- Edit goal with more settings and check error on a phone
+- Edit goal stale version notice
+- Edit goal stale version notice on a phone
 - A proposed goal · Edit on a phone

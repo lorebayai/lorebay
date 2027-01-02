@@ -321,6 +321,8 @@ export type GoalSetupServerErrors = {
   due?: string;
   check?: string;
   checkErrors?: Partial<Record<number, string>>;
+  proofErrors?: Partial<Record<number, string>>;
+  deciderErrors?: Partial<Record<number, string>>;
   checksGroup?: string;
   constraints?: string;
   cadence?: string;
@@ -348,7 +350,9 @@ function hasSettingsError(errors?: GoalSetupServerErrors) {
   return Boolean(
     errors &&
     (settingsErrorKeys.some((key) => errors[key]) ||
-      Object.values(errors.targets ?? {}).some(Boolean)),
+      Object.values(errors.targets ?? {}).some(Boolean) ||
+      Object.values(errors.proofErrors ?? {}).some(Boolean) ||
+      Object.values(errors.deciderErrors ?? {}).some(Boolean)),
   );
 }
 
@@ -412,6 +416,8 @@ export function GoalSetupView({
       checks: readonly {
         id?: string;
         key?: string;
+        formKey?: number;
+        draftIndex?: number;
         wording: string;
         proof: string;
         kind: CheckKind;
@@ -546,7 +552,10 @@ export function GoalSetupView({
   }, [serverErrorsVersion]);
 
   function shownError<
-    K extends Exclude<keyof Errors, "targets" | "checkErrors">,
+    K extends Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
   >(field: K) {
     return errors[field] ?? serverErrors?.[field];
   }
@@ -570,11 +579,15 @@ export function GoalSetupView({
       ...previous,
       check: field === "wording" ? undefined : previous.check,
       checkErrors: undefined,
+      proofErrors: undefined,
+      deciderErrors: undefined,
       checksGroup: undefined,
       targets: { ...previous.targets, [key]: undefined },
     }));
     onClearServerError?.("check");
     onClearServerError?.("checkErrors");
+    onClearServerError?.("proofErrors");
+    onClearServerError?.("deciderErrors");
     onClearServerError?.("checksGroup");
   }
 
@@ -588,11 +601,15 @@ export function GoalSetupView({
       ...previous,
       check: undefined,
       checkErrors: undefined,
+      proofErrors: undefined,
+      deciderErrors: undefined,
       checksGroup: undefined,
       targets: { ...previous.targets, [key]: undefined },
     }));
     onClearServerError?.("check");
     onClearServerError?.("checkErrors");
+    onClearServerError?.("proofErrors");
+    onClearServerError?.("deciderErrors");
     onClearServerError?.("checksGroup");
   }
 
@@ -710,6 +727,8 @@ export function GoalSetupView({
         checks: entries.map((check) => ({
           id: check.id,
           key: check.checkKey,
+          formKey: check.key,
+          draftIndex: draft.findIndex((item) => item.key === check.key),
           wording: check.wording.trim(),
           proof: check.proof.trim(),
           kind: check.kind,
@@ -762,7 +781,12 @@ export function GoalSetupView({
     if (name.trim() && !shownError("name")) setEditingName(false);
   }
 
-  function error(field: Exclude<keyof Errors, "targets" | "checkErrors">) {
+  function error(
+    field: Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
+  ) {
     const message = shownError(field);
     return message ? (
       <p className={css.error} id={`${id}-${field}-error`} role="alert">
@@ -771,7 +795,12 @@ export function GoalSetupView({
     ) : undefined;
   }
 
-  function errorProps(field: Exclude<keyof Errors, "targets" | "checkErrors">) {
+  function errorProps(
+    field: Exclude<
+      keyof Errors,
+      "targets" | "checkErrors" | "proofErrors" | "deciderErrors"
+    >,
+  ) {
     const message = shownError(field);
     return {
       "aria-invalid": Boolean(message) || undefined,
@@ -844,6 +873,12 @@ export function GoalSetupView({
           });
           const targetError =
             errors.targets?.[check.key] ?? serverErrors?.targets?.[check.key];
+          const proofError =
+            errors.proofErrors?.[check.key] ??
+            serverErrors?.proofErrors?.[check.key];
+          const deciderError =
+            errors.deciderErrors?.[check.key] ??
+            serverErrors?.deciderErrors?.[check.key];
           return (
             <fieldset className={css.fields} key={check.key}>
               <legend className={css.label}>
@@ -873,7 +908,22 @@ export function GoalSetupView({
                     updateCheck(check.key, "proof", value);
                   }}
                   placeholder={t("web.goals.setup.proofPlaceholder")}
+                  aria-invalid={Boolean(proofError) || undefined}
+                  aria-describedby={
+                    proofError
+                      ? `${id}-proof-error-${String(check.key)}`
+                      : undefined
+                  }
                 />
+                {proofError && (
+                  <p
+                    className={css.error}
+                    id={`${id}-proof-error-${String(check.key)}`}
+                    role="alert"
+                  >
+                    {proofError}
+                  </p>
+                )}
               </div>
               {checkKinds && (
                 <>
@@ -907,6 +957,12 @@ export function GoalSetupView({
                         phone={phone}
                         label={t("web.goals.setup.whoDecides")}
                         value={check.decider}
+                        invalid={Boolean(deciderError)}
+                        describedBy={
+                          deciderError
+                            ? `${id}-decider-error-${String(check.key)}`
+                            : undefined
+                        }
                         set={(value) => {
                           updateCheck(check.key, "decider", value);
                         }}
@@ -925,6 +981,15 @@ export function GoalSetupView({
                             : memberOptions
                         }
                       />
+                      {deciderError && (
+                        <p
+                          className={css.error}
+                          id={`${id}-decider-error-${String(check.key)}`}
+                          role="alert"
+                        >
+                          {deciderError}
+                        </p>
+                      )}
                     </div>
                   )}
                   {check.kind === "target" && (

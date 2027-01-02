@@ -28,3 +28,32 @@
   font: var(--type-body-md);
   overflow-wrap: anywhere;
 }
+
+.valueLarge {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  overflow-wrap: anywhere;
+}
+
+.diff {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.removed {
+  color: var(--color-on-surface-muted);
+  text-decoration: line-through;
+}
+
+.added {
+  padding: 0 var(--space-2xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-success-subtle);
+  color: var(--color-on-surface);
+  text-decoration: none;
+}
