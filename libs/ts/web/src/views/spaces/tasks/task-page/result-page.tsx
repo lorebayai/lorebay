@@ -776,7 +776,8 @@ function WordsResultReview({
       {view.resultComments && (
         <CommentsPanel
           record={view.resultComments}
-          layout="file"
+          layout="result"
+          overlay
           phone={view.phone}
           open={commentsOpen}
           onClose={() => {
