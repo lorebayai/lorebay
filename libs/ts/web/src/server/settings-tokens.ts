@@ -192,10 +192,9 @@ export async function readTokensPage(): Promise<TokensPageData> {
           : Promise.resolve([]),
       ]);
       const permissions = detail?.permissions ?? [];
-      // The server enforces viewer caps during token creation even when permissions still include write_content.
+      // Space-level viewer roles only restrict space-scoped tokens; org-wide Viewer caps surface on create via 403 token.viewer_read_only.
       const readOnly =
-        (detail !== null && !permissions.includes("write_content")) ||
-        (spaces.length > 0 && spaces.every((space) => space.role === "viewer"));
+        detail !== null && !permissions.includes("write_content");
       const mappedSpaces: TokensPageSpace[] = spaces.map((space) => ({
         id: space.id,
         name: space.name,

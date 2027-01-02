@@ -310,44 +310,11 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         </Button>
       </>
     );
-    if (tokenSheet) {
-      return (
-        <PhoneSheet
-          open={open}
-          dismissible={false}
-          onDismissAttempt={(details) => {
-            if (details.reason === "escape-key") requestTokenClose(true);
-          }}
-        >
-          <PhoneSheetContent
-            title={t("ui.account.secretOnceField.tokenTitle")}
-            context={
-              <span id={descriptionId}>
-                {t("ui.account.secretOnceField.copyNow")}
-              </span>
-            }
-            aria-describedby={descriptionId}
-            initialFocus={() => firstCopy.current}
-            finalFocus={focus}
-          >
-            <div className={styles.tokenSheetBody}>
-              {value}
-              {summary}
-              {copiedNote}
-            </div>
-            {question}
-            <ClipboardCompletion value={finishClipboardCopy}>
-              <DialogFooter className={styles.footer} data-sheet="">
-                {actions}
-              </DialogFooter>
-            </ClipboardCompletion>
-          </PhoneSheetContent>
-        </PhoneSheet>
-      );
-    }
+    const presentation = tokenSheet ? "sheet" : "dialog";
     return (
       <Dialog
-        presentation="dialog"
+        key={presentation}
+        presentation={presentation}
         open={open}
         closeOnOutsidePress={false}
         onOpenChange={(next, details) => {
@@ -379,7 +346,12 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
           </DialogBody>
           {question}
           <ClipboardCompletion value={finishClipboardCopy}>
-            <DialogFooter className={styles.footer}>{actions}</DialogFooter>
+            <DialogFooter
+              className={styles.footer}
+              data-sheet={tokenSheet ? "" : undefined}
+            >
+              {actions}
+            </DialogFooter>
           </ClipboardCompletion>
         </DialogContent>
       </Dialog>

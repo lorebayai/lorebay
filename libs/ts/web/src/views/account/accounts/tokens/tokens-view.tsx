@@ -19,7 +19,7 @@ import {
 import { SettingsTray } from "@lorebay/ui/tray";
 import type { Translate } from "@lorebay/ui/messages";
 import { MoreHorizontal } from "lucide-react";
-import { Activity, useRef, useState } from "react";
+import { Activity, useRef, useState, type RefObject } from "react";
 import { PageListState } from "../../../../shell/state-view";
 import {
   AccountPage,
@@ -54,6 +54,7 @@ export type TokensViewProps = AccountPageProps & {
   feedback?: string;
   reference: { actorExample: string };
   hideHeaderAction?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onOpenCreate: () => void;
   onOpenDetail: (id: string) => void;
   onOpenEnd: (id: string, kind: TokenRecord["kind"]) => void;
@@ -159,6 +160,7 @@ function TokensBody({
   feedback,
   reference,
   hideHeaderAction,
+  returnFocusRef,
   onOpenCreate,
   onOpenDetail,
   onOpenEnd,
@@ -204,7 +206,7 @@ function TokensBody({
           <p className={styles.phoneSubtitle}>
             {t("web.account.tokens.subtitle")}
           </p>
-          {!offline && !hideHeaderAction && (
+          {!offline && !hideHeaderAction && namespaces.length > 0 && (
             <Button
               ref={newButton}
               size="page-action"
@@ -226,7 +228,7 @@ function TokensBody({
           title={t("web.account.tokens.emptyTitle")}
           line={t("web.account.tokens.emptyLine")}
           action={
-            offline
+            offline || namespaces.length === 0
               ? undefined
               : {
                   label: t("web.account.tokens.newToken"),
@@ -236,7 +238,7 @@ function TokensBody({
         />
       ) : (
         <div className={styles.groups}>
-          <SettingsTray>
+          <SettingsTray cardClassName={styles.trayCard}>
             {tokens.length === 0 ? (
               <p className={styles.empty}>
                 {t("web.account.tokens.noTokensYet")}
@@ -310,7 +312,7 @@ function TokensBody({
               <h2 className={styles.sectionHeading}>
                 {t("web.account.tokens.terminals")}
               </h2>
-              <SettingsTray>
+              <SettingsTray cardClassName={styles.trayCard}>
                 <ul className={styles.list} role="list">
                   {terminals.map((item) => {
                     const phoneSummary = t("web.account.tokens.phoneSummary", {
@@ -329,7 +331,6 @@ function TokensBody({
                           !offline ? (
                             <Button
                               variant="secondary"
-                              size="sm"
                               className={styles.signOutButton}
                               aria-label={t("web.account.tokens.signOutLabel", {
                                 name: item.name,
@@ -447,18 +448,23 @@ function TokensBody({
             endTarget.kind === "token"
               ? "web.account.tokens.revokeDescription"
               : "web.account.tokens.signOutDescription",
-            { reach: () => <bdi>{tokenReach(endTarget)}</bdi> },
+            {
+              reach: () => (
+                <bdi>
+                  {tokenReach(
+                    endTarget,
+                    t("web.account.tokens.unavailableSpace"),
+                  )}
+                </bdi>
+              ),
+            },
           )}
           confirmLabel={t(
             endTarget.kind === "token"
               ? "web.account.tokens.revokeConfirm"
               : "web.account.tokens.signOutConfirm",
           )}
-          cancelLabel={t(
-            endTarget.kind === "token"
-              ? "web.account.tokens.keepToken"
-              : "web.account.tokens.keepSignedIn",
-          )}
+          cancelLabel={t("web.account.tokens.form.cancel")}
           onConfirm={() => {
             onEnd(endTarget.id, endTarget.kind);
           }}
@@ -471,7 +477,7 @@ function TokensBody({
         variant="token"
         presentation={compact ? "sheet" : "dialog"}
         secret={visibleDialog?.kind === "receipt" ? visibleDialog.secret : null}
-        returnFocus={newButton}
+        returnFocus={returnFocusRef ?? newButton}
         onDismiss={onDismissSecret}
       />
     </div>

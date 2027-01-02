@@ -22,12 +22,14 @@ import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
   clearFreshChallenge,
   freshChallengeCookie,
+  freshReturnCookie,
   takeFreshChallenge,
 } from "../../server/fresh-challenge";
 import { readProfile } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import type { SessionCookies } from "../../server/session-cookie";
+import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { emailSignInOnly } from "../auth/account-entry";
 import {
@@ -72,6 +74,7 @@ const createTokenInput = z.object({
 
 const verifyAndCreateTokenInput = createTokenInput.extend({
   password: z.string().min(1),
+  resumeKey: z.uuidv7().optional(),
 });
 
 const revokeTokenInput = z.object({
@@ -98,6 +101,7 @@ export type CreatedTokenPayload = {
 
 export type CreateTokenActionResult = ActionResult<CreatedTokenPayload> & {
   retryAt?: string;
+  stage?: "proof" | "create";
 };
 
 async function requireTokenAccess(
@@ -107,12 +111,7 @@ async function requireTokenAccess(
 ) {
   const viewer = await requireViewer(await inPageNamespace(returnPath));
   if (viewer.userId !== viewerId) {
-    throw new WebApiError(
-      409,
-      "viewer.changed",
-      "problem",
-      "Your signed-in account changed. Reload the page to continue.",
-    );
+    throw new WebApiError(409, "viewer.changed", "problem");
   }
   const [access, released] = await Promise.all([
     gate("settings_tokens"),
@@ -204,6 +203,13 @@ export async function createTokenAction(
   );
 
   if (!result.ok) {
+    if (result.code === "viewer.changed") {
+      return {
+        ok: false,
+        code: result.code,
+        messageKey: "web.account.tokens.feedback.viewerChanged",
+      };
+    }
     const fieldDetail = result.fieldErrors?.[0]?.detail;
     return {
       ok: false,
@@ -243,15 +249,19 @@ export async function verifyAndCreateTokenAction(
     can,
     expires,
     password,
+    resumeKey,
   } = parsed.data;
-  let retryAt: string | undefined;
+  const proofState = { verified: false };
 
   const result = await answerAction(
     async (): Promise<
       | { created: CreatedTokenPayload }
       | {
-          code: "sign_in.failed" | "session.second_step_required";
+          stage: "proof";
+          code: string;
+          messageKey?: WebMessageKey;
           detail?: string;
+          retryAt?: string;
         }
     > => {
       const viewer = await requireTokenAccess(viewerId, returnPath, true);
@@ -261,14 +271,14 @@ export async function verifyAndCreateTokenAction(
         discovery.capabilities.flow_modes.session_token !== "run" ||
         discovery.capabilities.bot_check !== null
       ) {
-        return { code: "sign_in.failed" };
+        return { stage: "proof", code: "sign_in.failed" };
       }
       const profile = await readProfile();
       const login = emailSignInOnly(discovery)
         ? profile.email
         : (profile.email ?? (profile.username || null));
       if (!login) {
-        return { code: "sign_in.failed" };
+        return { stage: "proof", code: "sign_in.failed" };
       }
 
       const store = await cookies();
@@ -286,16 +296,22 @@ export async function verifyAndCreateTokenAction(
       );
 
       if (answer.kind === "refused") {
-        retryAt = answer.retryAt;
-        throw new WebApiError(
-          answer.code === "sign_in.locked" ? 429 : 422,
-          answer.code,
-          "problem",
-          answer.sentence,
-        );
+        for (const cookie of answer.changes?.cookies ?? []) {
+          store.set(cookie);
+        }
+        return {
+          stage: "proof",
+          code: answer.code,
+          messageKey: answer.messageKey,
+          detail: answer.messageKey ? undefined : answer.sentence,
+          retryAt: answer.retryAt,
+        };
       }
 
       if (answer.kind === "next_page" && answer.page === "second_step") {
+        const resumeNext = resumeKey
+          ? `${returnPath}?resume=${encodeURIComponent(resumeKey)}`
+          : returnPath;
         if (answer.changes) {
           const pendingSession = await host.session.read(
             liveCookies(answer.changes.cookies),
@@ -307,7 +323,7 @@ export async function verifyAndCreateTokenAction(
             await host.auth
               .signOut(liveCookies(answer.changes.cookies))
               .catch(() => undefined);
-            return { code: "sign_in.failed" };
+            return { stage: "proof", code: "sign_in.failed" };
           }
           const replaced = await endReplacedSession(snapshot);
           for (const cookie of mergeCookieChanges(
@@ -319,11 +335,14 @@ export async function verifyAndCreateTokenAction(
           }
           store.set(clearFreshChallenge());
         }
-        return { code: "session.second_step_required" };
+        store.set(
+          freshReturnCookie({ viewerId: viewer.userId, next: resumeNext }),
+        );
+        return { stage: "proof", code: "session.second_step_required" };
       }
 
       if (answer.kind !== "signed_in") {
-        return { code: "sign_in.failed" };
+        return { stage: "proof", code: "sign_in.failed" };
       }
 
       const newSession = await host.session.read(
@@ -336,7 +355,7 @@ export async function verifyAndCreateTokenAction(
         await host.auth
           .signOut(liveCookies(answer.changes.cookies))
           .catch(() => undefined);
-        return { code: "sign_in.failed" };
+        return { stage: "proof", code: "sign_in.failed" };
       }
 
       const replaced = await endReplacedSession(snapshot);
@@ -348,6 +367,7 @@ export async function verifyAndCreateTokenAction(
         store.set(cookie);
       }
       store.set(clearFreshChallenge());
+      proofState.verified = true;
 
       // Pass the newly minted access token explicitly because React cache() memoized the old session.
       const created = await call(
@@ -361,13 +381,21 @@ export async function verifyAndCreateTokenAction(
   );
 
   if (!result.ok) {
+    if (result.code === "viewer.changed") {
+      return {
+        ok: false,
+        code: result.code,
+        stage: "create",
+        messageKey: "web.account.tokens.feedback.viewerChanged",
+      };
+    }
     const fieldDetail = result.fieldErrors?.[0]?.detail;
     return {
       ok: false,
       code: result.code,
+      stage: proofState.verified ? "create" : "proof",
       detail: fieldDetail ?? result.detail,
       messageKey: fieldDetail ? undefined : result.messageKey,
-      ...(retryAt !== undefined ? { retryAt } : {}),
     };
   }
   if ("created" in result.value) {
@@ -375,8 +403,13 @@ export async function verifyAndCreateTokenAction(
   }
   return {
     ok: false,
+    stage: result.value.stage,
     code: result.value.code,
     detail: result.value.detail,
+    messageKey: result.value.messageKey,
+    ...(result.value.retryAt !== undefined
+      ? { retryAt: result.value.retryAt }
+      : {}),
   };
 }
 
@@ -416,6 +449,13 @@ export async function revokeTokenAction(
     { messageKey: "web.account.tokens.feedback.revokeFailed" },
   );
   if (!result.ok) {
+    if (result.code === "viewer.changed") {
+      return {
+        ok: false,
+        code: result.code,
+        messageKey: "web.account.tokens.feedback.viewerChanged",
+      };
+    }
     return {
       ok: false,
       code: result.code,
@@ -457,6 +497,13 @@ export async function signOutCliAction(
     { messageKey: "web.account.tokens.feedback.signOutFailed" },
   );
   if (!result.ok) {
+    if (result.code === "viewer.changed") {
+      return {
+        ok: false,
+        code: result.code,
+        messageKey: "web.account.tokens.feedback.viewerChanged",
+      };
+    }
     return {
       ok: false,
       code: result.code,

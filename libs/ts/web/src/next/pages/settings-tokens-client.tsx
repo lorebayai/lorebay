@@ -258,6 +258,7 @@ export function SettingsTokensClient({
 
   const pendingKey = useRef<string | null>(null);
   const activeResumeKey = useRef<string | null>(null);
+  const desktopNewButton = useRef<HTMLButtonElement | null>(null);
   const webBaseRef = useRef("");
   const currentNamespaceIdRef = useRef("");
   const resumedOnce = useRef(false);
@@ -327,13 +328,14 @@ export function SettingsTokensClient({
         setDialog({ kind: "receipt", secret });
       } else {
         setDialog(undefined);
-        if (created.outcome === "waiting") {
-          setFeedback(
-            t("web.account.tokens.feedback.createdWaiting", {
-              name: created.token.name,
-            }),
-          );
-        }
+        setFeedback(
+          t(
+            created.outcome === "waiting"
+              ? "web.account.tokens.feedback.createdWaitingNoSecret"
+              : "web.account.tokens.feedback.createdNoSecret",
+            { name: created.token.name },
+          ),
+        );
       }
       refresh();
     },
@@ -403,6 +405,7 @@ export function SettingsTokensClient({
       }
 
       if (result.code === "token.viewer_read_only") {
+        pendingKey.current = null;
         const key = draft.spaceId
           ? `${draft.namespaceId}:${draft.spaceId}`
           : draft.namespaceId;
@@ -451,6 +454,8 @@ export function SettingsTokensClient({
       pendingKey.current = idempotencyKey;
       setDialog({ kind: "proof", draft, busy: true });
 
+      const resumeKey =
+        activeResumeKey.current ?? holdResume(draft, idempotencyKey);
       const result = await networkResult(() =>
         verifyAndCreateTokenAction({
           viewerId,
@@ -462,6 +467,7 @@ export function SettingsTokensClient({
           can: draft.can,
           expires: draft.expires,
           password,
+          ...(resumeKey ? { resumeKey } : {}),
         }),
       );
 
@@ -471,21 +477,22 @@ export function SettingsTokensClient({
       }
 
       if (result.code === "session.second_step_required") {
-        const resumeKey = holdResume(draft, idempotencyKey);
         if (resumeKey && webBaseRef.current) {
-          const next = new URL(returnPath, webBaseRef.current);
-          next.searchParams.set("resume", resumeKey);
-          const secondStep = new URL(
-            routePath("second_step"),
-            webBaseRef.current,
+          const base = webBaseRef.current.replace(/\/+$/u, "");
+          const nextUrl = new URL(base + returnPath);
+          nextUrl.searchParams.set("resume", resumeKey);
+          const secondStep = new URL(base + routePath("second_step"));
+          secondStep.searchParams.set(
+            "next",
+            `${nextUrl.pathname}${nextUrl.search}`,
           );
-          secondStep.searchParams.set("next", `${next.pathname}${next.search}`);
           window.location.assign(secondStep.href);
           return;
         }
       }
 
       if (result.code === "token.viewer_read_only") {
+        pendingKey.current = null;
         const key = draft.spaceId
           ? `${draft.namespaceId}:${draft.spaceId}`
           : draft.namespaceId;
@@ -505,10 +512,13 @@ export function SettingsTokensClient({
       }
 
       if (
+        ("stage" in result && result.stage === "create") ||
         result.code === "token.name_taken" ||
         result.code === "token.expiry_too_long"
       ) {
-        pendingKey.current = null;
+        if (result.code !== "unavailable") {
+          pendingKey.current = null;
+        }
         setDialog({
           kind: "create",
           draft,
@@ -625,6 +635,8 @@ export function SettingsTokensClient({
     setDialog(undefined);
   }, [clearResume]);
 
+  const canCreate = namespaces.length > 0;
+
   return (
     <PersonalSection
       title={title}
@@ -637,8 +649,13 @@ export function SettingsTokensClient({
         )
       }
       headerAction={({ compact }) =>
-        compact || whollyEmpty ? undefined : (
-          <Button variant="primary" size="page-action" onClick={openCreate}>
+        compact || whollyEmpty || !canCreate ? undefined : (
+          <Button
+            ref={desktopNewButton}
+            variant="primary"
+            size="page-action"
+            onClick={openCreate}
+          >
             {t("web.account.tokens.newToken")}
           </Button>
         )
@@ -662,6 +679,7 @@ export function SettingsTokensClient({
               googleHref,
             }}
             feedback={feedback}
+            returnFocusRef={compact ? undefined : desktopNewButton}
             reference={{
               actorExample: t("web.account.tokens.reference.actorExample", {
                 person: frame.viewer.name,

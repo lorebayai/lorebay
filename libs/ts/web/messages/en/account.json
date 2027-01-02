@@ -570,8 +570,7 @@
     "signOutDescription": "This terminal acts in <reach></reach>. It will need to sign in again.",
     "revokeConfirm": "Revoke token",
     "signOutConfirm": "Sign out terminal",
-    "keepToken": "Keep token",
-    "keepSignedIn": "Keep signed in",
+    "unavailableSpace": "Unavailable space",
     "summary": {
       "allSpaces": "all your spaces",
       "oneSpace": "{space}",
@@ -610,7 +609,9 @@
       "signInFailed": "Your password wasn’t accepted. Try again.",
       "revoked": "Revoked {name}.",
       "signedOut": "Signed out {name}.",
-      "createdWaiting": "Created {name}. It is waiting for approval."
+      "createdNoSecret": "Created {name}, but its secret could not be shown again after retrying. Revoke it and create a new token to get a secret.",
+      "createdWaitingNoSecret": "Created {name}, which is waiting for approval. Its secret could not be shown again after retrying; revoke it and create a new token to get a secret.",
+      "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     }
   },
   "profile": {

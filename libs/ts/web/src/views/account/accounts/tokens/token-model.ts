@@ -119,16 +119,18 @@ export function tokenDraftPolicy(
   const readOnly = Boolean(namespace?.readOnly || space?.readOnly);
   const readOnlyReason =
     space?.readOnlyReason ?? namespace?.readOnlyReason ?? undefined;
-  const allowed = Boolean(
-    namespace &&
-    (!draft.spaceId || space) &&
-    (!readOnly || draft.can === "read"),
-  );
-  return { namespace, space, readOnly, readOnlyReason, allowed };
+  const effectiveCan: TokenGrant = readOnly ? "read" : draft.can;
+  const allowed = Boolean(namespace && (!draft.spaceId || space));
+  return { namespace, space, readOnly, readOnlyReason, effectiveCan, allowed };
 }
 
-export function tokenReach(item: TokenRecord): string {
-  return item.kind === "token" && item.space
-    ? `${item.namespace} · ${item.space}`
-    : item.namespace;
+export function tokenReach(
+  item: TokenRecord,
+  unavailableSpace?: string,
+): string {
+  if (item.kind === "token" && item.spaceId !== null) {
+    const spaceLabel = item.space ?? unavailableSpace;
+    return spaceLabel ? `${item.namespace} · ${spaceLabel}` : item.namespace;
+  }
+  return item.namespace;
 }

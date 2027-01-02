@@ -3003,10 +3003,10 @@ components:
   copy-button-agent-preview: {height: 52px}
   copy-button-alert: {size: 14px}
   form-dialog: {width: 620px}
-  access-record-row: {height: 64px}
+  access-record-row: {height: 64px, width: 5.5rem}
   secret-once-field: {width: 480px, size: 14px}
   backup-receipt-code: {typography: "500 1.125rem/1.333 var(--font-ibm-plex-mono)"}
-  secret-once-field-value: {width: 180px}
+  secret-once-field-value: {width: 180px, size: 1.375rem}
   secret-once-field-reason: {width: 160px}
   secret-once-field-story: {width: 1162px, height: 440px}
   secret-once-field-phone: {size: 15px}

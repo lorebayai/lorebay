@@ -49,6 +49,10 @@
   white-space: nowrap;
 }
 
+.trayCard.trayCard {
+  padding: 0;
+}
+
 .empty,
 .feedback {
   margin: 0;
@@ -141,7 +145,8 @@
   display: grid;
   gap: var(--space-sm);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
+  font: var(--type-body-md);
+  line-height: 1.5;
 }
 
 .referenceBody p {
@@ -150,6 +155,36 @@
 
 .referenceBody strong {
   color: var(--color-on-surface);
+}
+
+.referenceList {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-lg);
+  row-gap: var(--space-xs);
+  margin: 0;
+  font: var(--type-body-md);
+}
+
+.referenceList dt {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.referenceList dd {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+
+@container (width <= 540px) {
+  .referenceList {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-3xs);
+  }
+
+  .referenceList dd + dt {
+    margin-block-start: var(--space-xs);
+  }
 }
 
 .form {
@@ -262,8 +297,19 @@
   overflow-wrap: anywhere;
 }
 
-.dialogCard {
+.nameField {
+  --field-required-marker: "";
+}
+
+.dialogCard[data-layout="form"] {
   --dialog-width: var(--confirm-dialog-width);
+}
+
+@media (pointer: coarse) {
+  .referenceLink.referenceLink,
+  .scopeTrigger.scopeTrigger {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .dialogCard [data-slot="dialog-title"] {

@@ -95,7 +95,7 @@ export function TokenForm({
   const formId = useId();
   const [draft, setDraft] = useState(dialog.draft);
   const [nameTouched, setNameTouched] = useState(false);
-  const { namespace, space, readOnly, readOnlyReason, allowed } =
+  const { namespace, space, readOnly, readOnlyReason, effectiveCan, allowed } =
     tokenDraftPolicy(draft, namespaces);
   const trimmedName = draft.name.trim();
   const nameValid = isValidTokenName(trimmedName);
@@ -156,7 +156,7 @@ export function TokenForm({
             return;
           }
           if (!allowed) return;
-          onSubmit({ ...draft, name: trimmedName });
+          onSubmit({ ...draft, name: trimmedName, can: effectiveCan });
         }}
       >
         {dialog.error && (
@@ -164,7 +164,7 @@ export function TokenForm({
             {dialog.error}
           </Notice>
         )}
-        <Field invalid={showNameError}>
+        <Field className={styles.nameField} invalid={showNameError}>
           <FieldLabel>{t("web.account.tokens.facts.name")}</FieldLabel>
           <Input
             dir="auto"
@@ -196,7 +196,7 @@ export function TokenForm({
               <RadioGroup
                 aria-label={t("web.account.tokens.facts.can")}
                 variant="rows"
-                value={readOnly ? "read" : draft.can}
+                value={effectiveCan}
                 onValueChange={(next) => {
                   if (next === "read" || (next === "read-write" && !readOnly)) {
                     update({ can: next });
@@ -397,7 +397,10 @@ export function TokenDetailDialog({
 }) {
   const t = useTranslations();
   const facts = [
-    { label: t("web.account.tokens.facts.actsIn"), value: tokenReach(token) },
+    {
+      label: t("web.account.tokens.facts.actsIn"),
+      value: tokenReach(token, t("web.account.tokens.unavailableSpace")),
+    },
     {
       label: t("web.account.tokens.facts.can"),
       value: t(
@@ -465,20 +468,12 @@ export function TokenReferenceBody({ actorExample }: { actorExample: string }) {
   return (
     <div className={styles.referenceBody}>
       <p>{t("web.account.tokens.reference.intro")}</p>
-      <FactList
-        variant="credential"
-        valueStyle="plain"
-        facts={[
-          {
-            label: t("web.account.tokens.access.read"),
-            value: t("web.account.tokens.reference.read"),
-          },
-          {
-            label: t("web.account.tokens.access.write"),
-            value: t("web.account.tokens.reference.write"),
-          },
-        ]}
-      />
+      <dl className={styles.referenceList}>
+        <dt>{t("web.account.tokens.access.read")}</dt>
+        <dd>{t("web.account.tokens.reference.read")}</dd>
+        <dt>{t("web.account.tokens.access.write")}</dt>
+        <dd>{t("web.account.tokens.reference.write")}</dd>
+      </dl>
       <p>{t("web.account.tokens.reference.limit")}</p>
       <p>
         {t.rich("web.account.tokens.reference.example", {
