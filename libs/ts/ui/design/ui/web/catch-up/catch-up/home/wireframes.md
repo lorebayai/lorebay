@@ -53,8 +53,8 @@ goal clause ("All goals are on track." or the off-track goal). Waiting on you
 always leads while something waits, and its switch stays locked on. When
 nothing waits, Waiting on you leaves and Done lately takes the end when it has
 data. All cards share one equal size with no tray around them in a 1080 px
-column (two columns on desktop, three from 1600 px, three across when exactly
-three cards show, odd counts leave the last place empty).
+column (two columns on desktop, three from 1600 px when the card count fits,
+with the last place left empty when there is an incomplete row).
 
 Story: Home, the Lead goals template.
 
@@ -63,7 +63,8 @@ Story: Home, the Lead goals template.
 Edit layout opens one popover list (or a phone sheet) from the grid-icon
 button at the end of the page head, keeping the dashboard visible behind it.
 On cards sit first inside a drag-and-keyboard sortable list: grip, name,
-optional space-scope arrow, and switch. Off cards follow below with no grip.
+optional space-scope arrow, and switch. Cards already off sit below. A card switched off keeps its row and filters
+while the list is open. It has no grip.
 Saved second copies appear with their space name so they can be switched off;
 no new duplicate can be added. Pins and the `homeUpkeep` place sit above Ready-made
 sets, which previews the card count that changes before applying a template
@@ -74,8 +75,8 @@ Story: Home, editing the layout.
 
 ## Phone, editing the layout
 
-On a phone, Edit layout opens the same list in a phone sheet with Done at the
-foot. On cards drag and reorder by grip or arrow keys; off cards sit below
+On a phone, Edit layout opens the same list in a phone sheet with Done beside
+the title. On cards drag and reorder by grip or arrow keys; off cards sit below
 with switches only, collapsing surplus choices behind a counted disclosure.
 Ready-made sets previews changes before applying. Changes save immediately.
 

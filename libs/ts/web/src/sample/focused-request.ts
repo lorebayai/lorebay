@@ -150,6 +150,7 @@ export const focusedGateApproval: Request = {
   approval: {
     ...requiredFixture(focusedTaskApproval.approval, "payment approval"),
     gate: `G-3 · Ask before: '${octoberPrintGate}'`,
+    gateWording: octoberPrintGate,
   },
 };
 

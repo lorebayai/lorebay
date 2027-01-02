@@ -41,13 +41,18 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--space-sm) 0 var(--space-3xs);
+  padding-block: 0;
+  padding-inline: var(--space-3xs) var(--space-sm);
   border: 1px solid transparent;
   border-radius: var(--radius-lg);
   transition:
     box-shadow var(--duration-popover) var(--easing-out),
     border-color var(--duration-popover) var(--easing-in-out),
     background-color var(--duration-popover) var(--easing-in-out);
+}
+
+.gripSpace {
+  flex: 0 0 var(--space-xl);
 }
 
 .grip {
@@ -79,6 +84,10 @@
 }
 
 @media (pointer: coarse) {
+  .gripSpace {
+    flex-basis: var(--space-target-touch);
+  }
+
   .grip {
     width: var(--space-target-touch);
     height: var(--space-target-touch);

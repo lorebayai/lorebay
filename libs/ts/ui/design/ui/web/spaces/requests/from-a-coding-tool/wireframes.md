@@ -4,18 +4,54 @@ The From a coding tool screen's text wireframes, one state per heading. [Request
 
 ## A gate approval on the step-up page
 
-The decision view stands alone in the focused page frame when
-a coding tool sends the person to Lorebay or they open the request's link.
-Approving here records "on the step-up page, opened from Claude Code".
-Tide (Claude Code) asks for Miles Carter. The decision names R-33,
-Crew launch, the Ask before rule, and $1,240 to Tidewater Print
-for October. The quoted claim stays distinct from the payment details.
-Approving lets Tide send the October print order.
+Signed-in readers see the approval step-up page inside the app frame, with
+`< Inbox` (arrow-only on a phone) and the overflow menu in the top bar. The
+compact header shows the agent square with its corner tool mark, who asks, and
+the space name without request keys or age. The question is the heading, the
+single currency amount stands large without a box, remaining facts use
+left-aligned hairline rows, the rule wording shows as `"You said: …"` without a
+key, and the non-acting consequence line stays visible while actionable.
+`"See details"` unfolds in place at every width to hold Meanwhile, request key,
+age, target link, opener, and notified rows.
+
+When a password is required, it replaces supporting details below the header,
+title, lead amount, and rule line, keeping the `"Forgot it?"` link, optional
+`"Use Google instead"` link, optional frequency note, and single-line wrong
+password error directly beneath the field. Buttons keep one height across
+every step. Settled states show the outcome heading (`"You approved this
+payment"`, `"You declined this payment"`, `"{name} approved this payment"`, or
+`"{name} took this request back"`), a hairline outcome row with time (or centered date line when
+answered elsewhere), and a single `"Next request"` or `"Back to Inbox"` button.
 
 Stories in Storybook
 
 - Gate approval
 - Gate approval on a phone
+- Gate approval details open
+- Gate approval details open on a phone
+- Password step
+- Password step on a phone
+- Wrong password
+- Wrong password on a phone
+- Declining
+- Declining on a phone
+- Approved receipt
+- Approved receipt on a phone
+- Approved receipt without next request
+- Declined receipt
+- Declined receipt on a phone
+- Already answered elsewhere
+- Already answered elsewhere on a phone
+- Withdrawn
+- Read only
+- Loading
+- Refresh failed
+- Approval without an amount
+- Long names and many facts
+- Long names and many facts on a phone
+- Control approval
+- Control approval on a phone
+- Spaceless control approval
 
 ## Your agent's request declined
 

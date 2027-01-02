@@ -93,11 +93,6 @@ export const storyDoneLatelyHome = {
   seeAll: { href: `/${world.org.name.toLowerCase()}/home/outcomes` },
 } satisfies DoneLatelyProps;
 
-export const storyDoneLatelyGallery = {
-  ...storyDoneLatelyHome,
-  size: "S",
-} satisfies DoneLatelyProps;
-
 export const storyDoneLatelyHidden = {
   ...storyDoneLatelyHome,
   goals: [{ ...goal, achievedOn: "2026-11-15" }],

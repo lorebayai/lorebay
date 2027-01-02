@@ -35,7 +35,7 @@ const owners = [
     ),
     "dataExport",
   ],
-  [/^patterns\/widget-(grid|gallery)\//, "widgetPatterns"],
+  [/^patterns\/widget-grid\//, "widgetPatterns"],
   [/^patterns\/(period-grid|map-graph)\//, "goalCharts"],
   [
     /^patterns\/(timeline-chart|line-chart|age-histogram|bar-series)\//,

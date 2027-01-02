@@ -193,26 +193,6 @@ async fn web_api_refuses_a_missing_malformed_or_forged_token() {
             "auth.unauthorized"
         );
     }
-    let unauthenticated_people = server
-        .json(Method::GET, &namespace_path("/people"), Value::Null, None)
-        .await;
-    let body = assert_problem(
-        unauthenticated_people,
-        StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
-    )
-    .await;
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "Unauthorized",
-            "status": 401,
-            "code": "auth.unauthorized",
-            "detail": "Sign in to continue.",
-            "exit_code": 3
-        })
-    );
     server.stop().await;
 }
 

@@ -3,6 +3,11 @@
   min-inline-size: 0;
 }
 
+.root[data-count="0"],
+.grid > [hidden] {
+  display: none;
+}
+
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

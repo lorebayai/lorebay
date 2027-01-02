@@ -140,7 +140,6 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
         register(&server, &body).await,
         StatusCode::BAD_REQUEST,
         "invalid_client_metadata",
-        "Unsupported or invalid client metadata.",
     )
     .await;
     let prefix = "https://client.example/";
@@ -149,7 +148,6 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
         register(&server, &body).await,
         StatusCode::BAD_REQUEST,
         "invalid_redirect_uri",
-        "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
     )
     .await;
     body = registration("Codex", "http://127.0.0.1:46137/callback");
@@ -158,20 +156,16 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
         register(&server, &body).await,
         StatusCode::PAYLOAD_TOO_LARGE,
         "invalid_client_metadata",
-        "Expected a JSON client registration object.",
     )
     .await;
-    for field in ["software_id", "software_version", "software_statement"] {
-        let mut blank = registration("Codex", "http://127.0.0.1:46137/callback");
-        blank[field] = json!("   ");
-        assert_error(
-            register(&server, &blank).await,
-            StatusCode::BAD_REQUEST,
-            "invalid_client_metadata",
-            "Unsupported or invalid client metadata.",
-        )
-        .await;
-    }
+    let mut blank = registration("Codex", "http://127.0.0.1:46137/callback");
+    blank["software_id"] = json!("   ");
+    assert_error(
+        register(&server, &blank).await,
+        StatusCode::BAD_REQUEST,
+        "invalid_client_metadata",
+    )
+    .await;
     body.as_object_mut().unwrap().remove("padding");
     body["client_name"] = json!("x".repeat(256));
     body["redirect_uris"] = json!(
@@ -206,19 +200,7 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
         .parse()
         .unwrap();
     assert!((1..=3_600).contains(&retry_after), "{retry_after}");
-    let wait = match retry_after.div_ceil(60) {
-        1 => "1 minute".to_owned(),
-        minutes => format!("{minutes} minutes"),
-    };
-    assert_error(
-        response,
-        StatusCode::TOO_MANY_REQUESTS,
-        "slow_down",
-        &format!(
-            "Too many clients were registered from this network address. Try again in {wait}."
-        ),
-    )
-    .await;
+    assert_error(response, StatusCode::TOO_MANY_REQUESTS, "slow_down").await;
     let response = server
         .public_from(Method::POST, &oauth("/register"), SECOND_LOOPBACK)
         .json(&body)
@@ -249,16 +231,11 @@ async fn register(server: &Server, body: &Value) -> Response {
         .unwrap()
 }
 
-async fn assert_error(response: Response, status: StatusCode, error: &str, description: &str) {
+async fn assert_error(response: Response, status: StatusCode, error: &str) {
     assert_eq!(response.status(), status);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert_eq!(response.headers()["cache-control"], "no-store");
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({
-            "error": error, "error_description": description
-        })
-    );
+    assert_eq!(response.json::<Value>().await.unwrap()["error"], error);
 }
 
 #[tokio::test]

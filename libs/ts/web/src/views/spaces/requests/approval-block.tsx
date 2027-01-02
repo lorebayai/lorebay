@@ -14,6 +14,7 @@ export function ApprovalBlock({
   payee,
   period,
   preview,
+  variant = "box",
   className,
 }: {
   values?: readonly ApprovalBlockValue[];
@@ -21,6 +22,7 @@ export function ApprovalBlock({
   payee?: string;
   period?: string;
   preview?: readonly string[];
+  variant?: "box" | "plain";
   className?: string;
 }) {
   const hasValues = Boolean(values?.length);
@@ -28,7 +30,13 @@ export function ApprovalBlock({
   const hasTerms = !hasValues && Boolean(amount || subline);
   const hasPreview = Boolean(preview?.length);
   if (!hasValues && !hasTerms && !hasPreview) return null;
-  const classes = [css.block, className].filter(Boolean).join(" ");
+  const classes = [
+    css.block,
+    variant === "plain" ? css.plain : undefined,
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className={classes} data-approval-block="">
       {hasValues ? (

@@ -266,7 +266,7 @@ fn audit_actor_field(actor: &Value) -> String {
             person_field(&actor["sponsor"])
         ),
         Some("token") => format!(
-            "{} via token {}",
+            "{} by token {}",
             person_field(&actor["person"]),
             named_field(&actor["token"])
         ),
