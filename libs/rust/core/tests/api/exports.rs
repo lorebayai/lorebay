@@ -532,6 +532,7 @@ async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Call
         from_step_up_page: false,
         request: None,
         revision: None,
+        check: None,
         reason: "Waiting on final sign-off".into(),
         quote: None,
     };

@@ -1142,6 +1142,7 @@ pub(super) enum SpaceGoal {
     NextCheckNumber,
     NotYetAt,
     NotYetBy,
+    NotYetCheckId,
     NotYetReason,
     Number,
     OwnerPersonId,

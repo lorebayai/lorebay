@@ -552,9 +552,17 @@ async fn run_decision(command: GoalCommand, store: &Store, mode: OutputMode) -> 
         GoalCommand::NotYet {
             target,
             reason,
+            check,
             quote,
             revision,
-        } => not_yet_named(store, &target, (&reason, quote.as_deref(), revision)).await,
+        } => {
+            not_yet_named(
+                store,
+                &target,
+                (&reason, check.as_deref(), quote.as_deref(), revision),
+            )
+            .await
+        }
         GoalCommand::Drop {
             target,
             reason,
@@ -585,7 +593,7 @@ async fn drop_named(
 async fn not_yet_named(
     store: &Store,
     target: &GoalReference,
-    choice: (&str, Option<&str>, Option<i64>),
+    choice: (&str, Option<&str>, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     not_yet((&space, &goal), None, choice).await
@@ -1290,7 +1298,7 @@ enum Previewed {
     Waiting(Value),
 }
 
-/// Previews what confirming a goal achieved does, asks, then confirms it.
+/// Previews what confirming a goal reached does, asks, then confirms it.
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
@@ -1494,11 +1502,11 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
     Ok(())
 }
 
-/// Answers that a goal isn't achieved yet.
+/// Answers that a goal isn't reached yet.
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (reason, quote, revision): (&str, Option<&str>, Option<i64>),
+    (reason, check, quote, revision): (&str, Option<&str>, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::for_session(&space.session)?;
@@ -1506,14 +1514,14 @@ pub(super) async fn not_yet(
         Some(target) => (space.clone(), target),
         None => observe_goal_revision(&http, space, (goal, "not-yet"), (revision, request)).await?,
     };
-    send_not_yet(&http, &space, (target, request), (reason, quote)).await
+    send_not_yet(&http, &space, (target, request), (reason, check, quote)).await
 }
 
 /// Resends a saved Not yet write using its bound path and request ID.
 pub(super) async fn not_yet_saved(
     session: &Session,
     target: WriteTarget,
-    (reason, quote): (&str, Option<&str>),
+    (reason, check, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Outcome> {
     let http = Http::for_session(session)?;
     let space = Space {
@@ -1521,14 +1529,14 @@ pub(super) async fn not_yet_saved(
         slug: String::new(),
         id: None,
     };
-    send_not_yet(&http, &space, (target, None), (reason, quote)).await
+    send_not_yet(&http, &space, (target, None), (reason, check, quote)).await
 }
 
 async fn send_not_yet(
     http: &Http,
     space: &Space,
     (target, request): (WriteTarget, Option<&str>),
-    (reason, quote): (&str, Option<&str>),
+    (reason, check, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
@@ -1543,6 +1551,9 @@ async fn send_not_yet(
             json!({"request": request, "reason": reason}),
             target.version,
         );
+        if let Some(check) = check {
+            input["check"] = json!(check);
+        }
         if let Some(quote) = quote {
             input["quote"] = json!(quote);
         }

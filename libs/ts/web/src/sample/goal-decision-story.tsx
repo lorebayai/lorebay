@@ -20,6 +20,7 @@ import {
 import { ConfirmAchievedView } from "../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import { ReasonDecision } from "../views/spaces/goals/confirm-achieved/reason-decision";
 import {
+  MakeRepeat,
   OfferOwnership,
   StopGoalWork,
 } from "../views/spaces/goals/goal-page/goal-actions";
@@ -87,6 +88,8 @@ export function startDialog(state: string): GoalSampleDialog | undefined {
       return { kind: "stop" };
     case "offer-dialog":
       return { kind: "offer" };
+    case "repeat-dialog":
+      return { kind: "make-repeat" };
     case "edit-dialog":
       return { kind: "edit" };
     default:
@@ -528,6 +531,18 @@ export function GoalDecisionStory({
         </p>
         {finalSpend && <p>{finalSpend}</p>}
       </ReasonDecision>
+    );
+  if (dialog.kind === "make-repeat")
+    return (
+      <MakeRepeat
+        context={sample.title}
+        today={today}
+        budget="$40"
+        confirmationWaits
+        phone={phone}
+        onClose={onClose}
+        onConfirm={onClose}
+      />
     );
   if (dialog.kind === "offer")
     return (

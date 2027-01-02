@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type { GoalSummary } from "../../api/goals";
 import type { WebApiFieldError } from "../../server/caller";
 import {
@@ -161,10 +162,36 @@ export function fromGoalListAddress(address: GoalListAddress): GoalsQuery {
   };
 }
 
+const periodOutcome = {
+  held: "held",
+  failed: "failed",
+  update_missing: "missing",
+} as const;
+
+function standingFields(standing: GoalSummary["standing"], locale: string) {
+  if (!standing) return {};
+  const { current } = standing;
+  return {
+    period: standing.period,
+    // The server sends the newest first; the row draws the oldest first.
+    periods: standing.periods
+      .map(({ number, result }) => ({
+        id: String(number),
+        label: String(number),
+        outcome: periodOutcome[result],
+      }))
+      .reverse(),
+    periodEnds: current
+      ? formats(locale, current.zone).isoDay(current.due_at)
+      : undefined,
+  };
+}
+
 export function projectGoalSummary(
   summary: GoalSummary,
   scope: SceneNavigation,
   webBase: string,
+  locale: string,
 ): GoalListGoal {
   const finished =
     summary.state === "achieved"
@@ -189,6 +216,7 @@ export function projectGoalSummary(
     reason: summary.health.reason,
     checks: [],
     kind: summary.kind,
+    ...standingFields(summary.standing, locale),
     checksSummary: summary.checks_passed,
     awaitingConfirmation: Boolean(
       summary.confirmation && "label" in summary.confirmation,
@@ -245,6 +273,7 @@ const fieldKey: Readonly<
   outcome: "outcome",
   constraints: "constraints",
   due: "due",
+  period: "period",
   cadence: "cadence",
   budget: "budget",
   "budget.amount": "budget",

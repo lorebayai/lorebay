@@ -25,9 +25,12 @@
 }
 
 .goalForm {
-  --select-width: 100%;
-
   container: goal-form / inline-size;
+}
+
+/* The menu inherits from the form, where 100% would make it as wide as the window. */
+.goalForm button[data-slot="select-trigger"] {
+  --select-width: 100%;
 }
 
 .question,
@@ -78,19 +81,28 @@
   inline-size: 100%;
 }
 
-.formDates {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: var(--space-md);
+/* On phones the select keeps its sheet beside the trigger, which a gapped column counts as a row. */
+.periodPicker {
+  display: grid;
+}
+
+.periodPicker button[data-slot="select-trigger"] {
+  min-block-size: var(--button-touch-height);
+  font: var(--type-body-lg);
 }
 
 .repeats {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
+  min-block-size: var(--space-control-md);
   font: var(--type-body-md);
+}
+
+@media (pointer: coarse) {
+  .repeats {
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 .checkFields {
@@ -110,6 +122,12 @@
   display: block;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.periodEnd {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .optional {

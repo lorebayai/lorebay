@@ -52,6 +52,7 @@ export interface GoalsClientProps {
   goals: readonly GoalListGoal[];
   members: readonly { id: string; name: string }[];
   today: string;
+  periodToday: string;
   query: GoalsQuery;
   canSet: boolean;
   openNew: boolean;
@@ -72,7 +73,7 @@ function buildPayload(
     idempotencyKey,
     title: draft.name,
     outcome: draft.outcome,
-    due: draft.due ?? "",
+    ...(draft.period ? { period: draft.period } : { due: draft.due ?? "" }),
     ...(draft.constraints ? { constraints: draft.constraints } : {}),
     ...(cadence ? { cadence } : {}),
     checks: draft.checks.map((c) => ({
@@ -99,6 +100,7 @@ export function GoalsClient({
   goals,
   members,
   today,
+  periodToday,
   query,
   canSet,
   openNew,
@@ -211,8 +213,8 @@ export function GoalsClient({
           ? {
               ownerId: readerId,
               today,
+              periodToday,
               members,
-              allowRepeating: false,
               allowCheckKinds: false,
               showBudgetUnit: true,
               pending,

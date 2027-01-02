@@ -562,6 +562,8 @@ pub(crate) struct PersonRequestListItemResponse {
     agent_open_count: Option<i64>,
     #[schema(required = true)]
     task: Option<RequestTaskResponse>,
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    check_id: Option<Uuid>,
     id: String,
     #[schema(required = true)]
     key: Option<String>,
@@ -1278,6 +1280,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             task: item
                 .task
                 .map(|task| RequestTaskResponse::for_source(task, item.source_task_title)),
+            check_id: item.check_id,
             id: item.id,
             key: item.key,
             short_link: item.short_link,

@@ -1,4 +1,4 @@
-//! The owner's two decisions on a finite goal: confirm it achieved, or answer Not yet.
+//! The owner's two decisions on a finite goal: confirm it reached, or answer Not yet.
 
 use crate::domain::person_request_withdraw::withdrawn_error_in;
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,7 +57,7 @@ use crate::{
 const CONFIRMED: &str = "confirm_goal";
 const DEFERRED: &str = "not_yet_goal";
 
-/// What confirming a goal achieved takes.
+/// What confirming a goal reached takes.
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalConfirm {
@@ -87,6 +87,10 @@ pub struct GoalNotYetAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub revision: Option<i64>,
+    /// The check this Not yet concerns, by key or ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub check: Option<String>,
     /// A nonempty, one-line reason.
     pub reason: String,
     /// The owner's own words, when an agent relays a Not yet answer.
@@ -117,7 +121,7 @@ struct PreviewCheck {
 #[derive(Clone, Copy, Debug)]
 enum Answer<'a> {
     Confirm(Option<i64>),
-    NotYet(&'a str),
+    NotYet(&'a str, Option<Uuid>),
 }
 
 impl Answer<'_> {
@@ -127,16 +131,18 @@ impl Answer<'_> {
                 row.resolution_decision.as_deref() == Some(CONFIRMED)
                     && revision.is_some_and(|revision| revision >= row.target_version)
             }
-            Self::NotYet(reason) => {
+            Self::NotYet(reason, check_id) => {
                 row.resolution_decision.as_deref() == Some(DEFERRED)
                     && row.resolution_text.as_deref() == Some(reason)
+                    && confirmation::AchievementValues::read(row)
+                        .is_ok_and(|values| values.not_yet_check_id == check_id)
             }
         };
         same && row.decided_by == stored_id(caller.person_id())
     }
 }
 
-/// Confirms a finite goal achieved, or previews what confirming does.
+/// Confirms a finite goal reached, or previews what confirming does.
 pub async fn confirm_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -176,7 +182,7 @@ pub async fn confirm_goal(
     Box::pin(finish_confirmation(write, caller, context, (input, open))).await
 }
 
-/// Answers that a goal isn't achieved yet, for a one-line reason; a new finding asks again.
+/// Answers that a goal isn't reached yet, for a one-line reason; a new finding asks again.
 pub async fn not_yet_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -195,7 +201,13 @@ pub async fn not_yet_goal(
     if input.request.is_none() {
         require_goal_revision(&row, input.revision)?;
     }
-    let answer = Answer::NotYet(&input.reason);
+    let check_id = match input.check.as_deref() {
+        Some(reference) => Some(
+            super::change::resolve_check_id(write.transaction(), &row, reference, "check").await?,
+        ),
+        None => None,
+    };
+    let answer = Answer::NotYet(&input.reason, check_id);
     let ctx = resolve_goal_request(
         write,
         caller,
@@ -225,7 +237,7 @@ pub async fn not_yet_goal(
             write,
             caller,
             ctx,
-            (input.reason, input.from_step_up_page),
+            (input.reason, check_id, input.from_step_up_page),
             relay.as_ref(),
         )
         .await?
@@ -237,11 +249,14 @@ async fn record_not_yet(
     write: &mut Write<'_>,
     caller: &Caller,
     ctx: ConfirmContext<'_>,
-    (reason, from_step_up_page): (String, bool),
+    (reason, check_id, from_step_up_page): (String, Option<Uuid>, bool),
     relay: Option<&RelayContext>,
 ) -> Result<space_goal::Model, GoalError> {
     let request_id = ctx.request.as_ref().map(|request| request.id);
-    let columns = if let Some(request) = ctx.request {
+    let columns = if let Some(mut request) = ctx.request {
+        let mut stored = confirmation::AchievementValues::read(&request)?;
+        stored.not_yet_check_id = check_id;
+        request.values = Some(json!(stored));
         resolve(
             write,
             caller,
@@ -254,6 +269,7 @@ async fn record_not_yet(
     } else {
         let columns = ConfirmationColumns {
             state: Some("not_yet".into()),
+            not_yet_check_id: check_id,
             ..Default::default()
         };
         let (mut facts, mut active) = columns.apply(ctx.goal);
@@ -685,7 +701,13 @@ async fn commit_confirmation(
     }
     record_claimed_passes(write, caller, ctx.goal, checks).await?;
     let updated = end_goal(write, caller, ctx.goal, (Ending::Achieved, open)).await?;
-    if let Some(request) = ctx.request {
+    if let Some(mut request) = ctx.request {
+        if let Ok(mut stored) = confirmation::AchievementValues::read(&request)
+            && stored.not_yet_check_id.is_some()
+        {
+            stored.not_yet_check_id = None;
+            request.values = Some(json!(stored));
+        }
         resolve(
             write,
             caller,

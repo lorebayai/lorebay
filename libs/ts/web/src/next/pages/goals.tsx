@@ -1,9 +1,11 @@
 import { host } from "@host";
+import { formats } from "@lorebay/ui/format";
 import { getLocale } from "next-intl/server";
 import { listGoalsPage } from "../../api/goals";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { walkMembers } from "../../server/people-data";
 import { authorizedRole } from "./space-members-data";
@@ -31,7 +33,7 @@ type Params = { namespace: string; space: string };
 async function readGoalsRoute(scope: Params, search: Search) {
   const query = goalsQuery(search);
   const page = await readSpacePage(scope);
-  const [goalsPage, members, discovery, locale] = await Promise.all([
+  const [goalsPage, members, discovery, locale, timeZone] = await Promise.all([
     walkGoalsPage((cursor) =>
       call(listGoalsPage, {
         namespace: page.namespace.id,
@@ -46,6 +48,7 @@ async function readGoalsRoute(scope: Params, search: Search) {
       : Promise.resolve([]),
     host.slots.spaceBanner ? readDiscovery() : undefined,
     getLocale(),
+    readFrameTimeZone(),
   ]);
   return {
     kind: "open" as const,
@@ -58,7 +61,9 @@ async function readGoalsRoute(scope: Params, search: Search) {
       .map((m) => ({ id: m.person.id, name: m.person.name })),
     discovery,
     locale,
+    // The server checks a due date against the UTC day, but starts a period on the owner's day.
     today: new Date().toISOString().slice(0, 10),
+    periodToday: formats(locale, timeZone).isoDay(new Date()),
   };
 }
 
@@ -91,6 +96,7 @@ async function GoalsPage({
     discovery,
     locale,
     today,
+    periodToday,
   } = result.value;
   redirectToCurrentSpace(address, "goals", await params, space);
   const scene = {
@@ -116,10 +122,11 @@ async function GoalsPage({
         reader={space.caller_person}
         readerId={namespace.person_id ?? ""}
         goals={items.map((item) =>
-          projectGoalSummary(item, scene, host.bases.web),
+          projectGoalSummary(item, scene, host.bases.web, locale),
         )}
         members={members}
         today={today}
+        periodToday={periodToday}
         query={query}
         canSet={canSet}
         openNew={query.new === "1" && canSet}
