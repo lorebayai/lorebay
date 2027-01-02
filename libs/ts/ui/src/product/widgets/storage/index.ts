@@ -7,4 +7,10 @@ export {
   type StorageUsage,
   type StorageWeek,
 } from "./storage";
-export { HomeStorage } from "./home-content";
+export { HomeStorage, storageParts } from "./home-content";
+export {
+  TrimOlderVersionsDialog,
+  type StorageTrimControls,
+  type StorageTrimPreview,
+  type StorageTrimStatus,
+} from "./trim";

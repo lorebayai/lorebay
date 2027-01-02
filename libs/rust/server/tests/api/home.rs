@@ -142,6 +142,35 @@ async fn get_home_layout_returns_browser_only_when_caller_uses_cli_token() -> Re
     server.finish().await
 }
 
+#[tokio::test]
+async fn trim_status_is_private_to_the_space() -> Result<()> {
+    let (server, tenants) = served().await?;
+    let org = tenants.org_a.as_ref().unwrap();
+    let spaces = format!("/v1/namespaces/{}/spaces", org.id);
+    let created = send(
+        &server,
+        Method::POST,
+        &spaces,
+        &tenants.alice,
+        json!({"name":"Archives"}),
+    )
+    .await?;
+    let space = body(created, StatusCode::CREATED).await?;
+    let id = space["id"].as_str().unwrap();
+    let path = format!("{spaces}/{id}/files/versions/trim");
+
+    let owner = send(&server, Method::GET, &path, &tenants.alice, json!({})).await?;
+    assert_eq!(
+        body(owner, StatusCode::OK).await?,
+        json!({"space_id":id,"run":null})
+    );
+    let outsider = send(&server, Method::GET, &path, &tenants.carol, json!({})).await?;
+    assert_eq!(outsider.status(), StatusCode::NOT_FOUND);
+    let signed_out = server.request(Method::GET, &path, None).send().await?;
+    assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
+    server.finish().await
+}
+
 async fn served() -> Result<(RunningServer, TwoTenants)> {
     let server = start(TestConfig::from_environment(NamespaceMode::OrgAndPersonal)).await?;
     let tenants = two_tenants(&server).await?;

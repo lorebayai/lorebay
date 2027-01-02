@@ -38,6 +38,7 @@ import {
   HomeStorage,
   shownStorage,
   type StorageProps,
+  type StorageTrimControls,
 } from "@lorebay/ui/storage";
 import { HomeThisWeek } from "@lorebay/ui/this-week";
 import {
@@ -189,7 +190,16 @@ export type HomeSecondaryData = {
   inaccessible: CantOpenProps["links"];
   storage?: Pick<StorageProps, "usage" | "breakdowns"> & {
     goalBreakdowns?: StorageProps["breakdowns"];
+    spaces?: readonly HomeSpaceStorage[];
   };
+};
+
+export type HomeSpaceStorage = {
+  id: string;
+  name: string;
+  usage: NonNullable<StorageProps["usage"]>;
+  parts: NonNullable<Parameters<typeof HomeStorage>[0]["parts"]>;
+  trim?: StorageTrimControls;
 };
 
 function Asked({
@@ -983,6 +993,7 @@ function CantOpen({
 function Storage({ size, phone, preview, scope, data, order }: BodyProps) {
   const { usage, breakdowns = [], goalBreakdowns = [] } = data.storage ?? {};
   const [space] = scope ?? [];
+  const live = data.storage?.spaces?.find(({ id }) => id === space);
   const breakdown =
     space && scope?.length === 1
       ? (order === "goal" ? goalBreakdowns : breakdowns).find(
@@ -992,6 +1003,7 @@ function Storage({ size, phone, preview, scope, data, order }: BodyProps) {
   return (
     <HomeStorage
       {...shownStorage(usage, breakdown)}
+      {...live}
       size={size}
       phone={phone}
       preview={preview}

@@ -18,12 +18,22 @@ impl From<AgentFileError> for ApiProblem {
             AgentFileError::Caller(error) => error.into(),
             AgentFileError::Tenant(error) => error.into(),
             AgentFileError::TrimConfirm(preview) => {
-                let mut problem = lorebay_http::validation_failed(Vec::new());
-                problem.detail = AgentFileError::TrimConfirm(preview.clone()).message();
+                let detail = AgentFileError::TrimConfirm(preview.clone()).message();
+                let mut problem = lorebay_http::validation_failed(vec![
+                    lorebay_problem::InvalidField::builder()
+                        .field("confirm")
+                        .code("required")
+                        .detail(detail.clone())
+                        .build(),
+                ]);
+                problem.detail = detail;
                 problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
                     ("plan".into(), serde_json::json!(preview.plan)),
+                    ("space_id".into(), serde_json::json!(preview.space_id)),
                     ("versions".into(), serde_json::json!(preview.versions)),
                     ("bytes".into(), serde_json::json!(preview.bytes)),
+                    ("newest".into(), serde_json::json!(preview.newest)),
+                    ("protected".into(), serde_json::json!(preview.protected)),
                     ("more".into(), serde_json::json!(preview.more)),
                     ("expires_at".into(), serde_json::json!(preview.expires_at)),
                 ]))]);

@@ -125,6 +125,11 @@ async fn unreleased_surface_answers_not_released() {
             "/api/v1/namespaces/team/spaces/team/files/versions?superseded=true",
             "trim",
         ),
+        (
+            "GET",
+            "/api/v1/namespaces/team/spaces/team/files/versions/trim",
+            "trim",
+        ),
         ("GET", "/api/v1/namespaces/team/audit-events", "audit_log"),
         ("GET", "/api/v1/namespaces/team/feed/mutes", "mutes"),
     ] {

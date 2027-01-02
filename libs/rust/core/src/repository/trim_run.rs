@@ -1,5 +1,5 @@
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, ExprTrait, Order};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -35,6 +35,21 @@ impl<C: ConnectionTrait> TrimRunRepository<'_, C> {
     pub async fn by_plan(&self, plan: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::PlanId.eq(plan))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn latest_for_space(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .order_by(Expr::col(Column::State).eq("running"), Order::Desc)
+            .order_by_desc(Column::StartedAt)
+            .order_by_desc(Column::Id)
             .one(self.connection)
             .await
     }

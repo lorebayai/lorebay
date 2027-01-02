@@ -18,6 +18,7 @@ export interface WebSettings {
     readonly recheckMs: number;
     readonly sessionCheckMs: number;
     readonly previewRenewMs: number;
+    readonly trimPollMs: number;
     readonly clockMs: number;
   };
   readonly forms: {
@@ -58,6 +59,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     recheckMs: 10_000,
     sessionCheckMs: 30_000,
     previewRenewMs: 30_000,
+    trimPollMs: 2_000,
     clockMs: 60_000,
   }),
   forms: Object.freeze({

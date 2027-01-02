@@ -17,7 +17,7 @@ use super::{
     LayoutWidget, OVERVIEW_PAGE, SpaceLayout, SpaceLayoutError, invalid, require_lead,
     require_space_layouts,
 };
-use crate::domain::home::offers;
+use crate::domain::home::{WidgetLocation, offers};
 use crate::domain::id::primary_key;
 use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_caller_namespace, check_space,
@@ -392,7 +392,11 @@ fn offered(widget: &LayoutWidget, most_values: usize) -> Result<(), SpaceLayoutE
         ));
     }
     let host = WidgetKinds::default();
-    let shape = (widget.kind.as_str(), widget.size.as_str(), true);
+    let shape = (
+        widget.kind.as_str(),
+        widget.size.as_str(),
+        WidgetLocation::Overview,
+    );
     offers(&host, shape, (&widget.filters, most_values)).map_err(|field| {
         invalid(
             field,

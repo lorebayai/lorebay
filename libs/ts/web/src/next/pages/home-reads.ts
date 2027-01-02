@@ -18,6 +18,7 @@ export type HomeReads = {
   contributors: Record<string, HomeContributor>;
   changes: HomeChange[];
   widgets: HomeSecondaryData;
+  storage?: HomeAnswers["storage"];
 };
 
 /** Every source this server serves. */
@@ -60,6 +61,7 @@ export function joinHome(
     agents,
     results,
     done,
+    storage,
   }: Omit<Partial<HomeAnswers>, "results"> & {
     results?: readonly ResultCard[];
   },
@@ -75,6 +77,7 @@ export function joinHome(
     })),
     contributors: agents?.contributors ?? {},
     changes: seen ?? [],
+    storage,
     widgets: {
       ...empty,
       galleryRequests: queue,

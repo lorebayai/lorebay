@@ -6,11 +6,14 @@ import { z } from "zod";
 import {
   deleteFileVersion,
   fileStorageLimit,
+  fileTrimPlanSchema,
   fileVersionDeletePreviewSchema,
   getFileStorage,
+  getFileTrimStatus,
   removeCheckFile,
   reportFileLink,
   restoreFileVersion,
+  trimFileVersions,
   withdrawLinkReport,
   type FileVersionDeletePreview,
 } from "../../api/files";
@@ -184,6 +187,89 @@ async function authorizeFileAction(namespaceId: string, viewer: string) {
   const namespace = await call(getNamespace, { namespace: namespaceId });
   if (namespace.person_id !== viewer)
     throw new WebApiError(403, "access.denied", "problem");
+}
+
+const trimTarget = z.object({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  viewer: z.string().min(1),
+});
+const trimPreviewInput = trimTarget.extend({ idempotencyKey: z.uuidv7() });
+const trimStartInput = trimPreviewInput.extend({
+  plan: z.uuid(),
+  reason: z.string().trim().min(1),
+});
+
+async function authorizeTrimAction(namespaceId: string, viewer: string) {
+  await requireViewer(await requestAddress());
+  if (!isReleased("trim", await readReleasedSurfaces()))
+    throw new WebApiError(404, "not_found.generic", "problem");
+  const namespace = await call(getNamespace, { namespace: namespaceId });
+  if (namespace.person_id !== viewer)
+    throw new WebApiError(403, "access.denied", "problem");
+}
+
+const trimUnanswered = {
+  messageKey: "web.files.fileView.deleteUnanswered",
+} as const;
+
+export async function previewFileTrimAction(
+  input: z.input<typeof trimPreviewInput>,
+) {
+  const checked = trimPreviewInput.safeParse(input);
+  if (!checked.success)
+    return { ok: false as const, code: "validation.failed", detail: undefined };
+  const { viewer, idempotencyKey, ...target } = checked.data;
+  return answerAction(async () => {
+    await authorizeTrimAction(target.namespace, viewer);
+    try {
+      await call(
+        trimFileVersions,
+        { ...target, confirm: false, reason: "" },
+        { idempotencyKey },
+      );
+    } catch (error) {
+      if (isConfirmPreviewError(error)) {
+        const preview = fileTrimPlanSchema.safeParse(error.preview?.[0]);
+        if (preview.success && preview.data.space_id === target.space)
+          return preview.data;
+      }
+      throw error;
+    }
+    throw new WebApiError(502, "unexpected_answer", "problem");
+  }, trimUnanswered);
+}
+
+export async function startFileTrimAction(
+  input: z.input<typeof trimStartInput>,
+) {
+  const checked = trimStartInput.safeParse(input);
+  if (!checked.success)
+    return { ok: false as const, code: "validation.failed", detail: undefined };
+  const { viewer, idempotencyKey, ...target } = checked.data;
+  return answerAction(async () => {
+    await authorizeTrimAction(target.namespace, viewer);
+    return call(
+      trimFileVersions,
+      { ...target, confirm: true },
+      { idempotencyKey },
+    );
+  }, trimUnanswered);
+}
+
+export async function readFileTrimStatusAction(
+  input: z.input<typeof trimTarget>,
+) {
+  const checked = trimTarget.safeParse(input);
+  if (!checked.success)
+    return { ok: false as const, code: "validation.failed", detail: undefined };
+  const { viewer, ...target } = checked.data;
+  return answerAction(async () => {
+    await authorizeTrimAction(target.namespace, viewer);
+    const { run } = await call(getFileTrimStatus, target);
+    const storage = await call(getFileStorage, target);
+    return { run, storage };
+  }, trimUnanswered);
 }
 
 export async function previewDeleteFileVersionAction(

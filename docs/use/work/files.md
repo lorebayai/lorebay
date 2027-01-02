@@ -53,6 +53,19 @@ Use **Search files** on the **Files** page to find task files and links by
 name, task, or text (see
 [How search works](../../reference/agent-builders/search.md#files)).
 
+### Free space used by older versions
+
+On Home, use **Edit layout** to add **Storage** for your space. If your
+server offers trimming, space Owners and Admins can choose **Trim older
+versions**. Only Owners can trim in archived spaces. A read-only hold
+keeps the action available to both roles.
+
+Review the number of older versions to delete and the storage they free.
+Enter a reason and confirm. The latest version of each file stays, along
+with older versions protected by a check, result, or pin. Storage shows the
+progress and what was deleted. If the trim stops partway, choose **Run
+again** to review a new count.
+
 ## If it doesn't work
 
 - **No Add a file button:** Viewers can only read a space, and a Failed or

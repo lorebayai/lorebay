@@ -369,7 +369,6 @@ function checkRouteMessages() {
       "libs/ts/ui/src/product/widgets/agent-spend/home-content.tsx:HomeAgentSpend",
       "libs/ts/ui/src/product/widgets/asked-by-you/home-content.tsx:HomeAskedByYou",
       "libs/ts/ui/src/product/widgets/goals/home-content.tsx:HomeGoals",
-      "libs/ts/ui/src/product/widgets/storage/home-content.tsx:HomeStorage",
       "libs/ts/ui/src/product/widgets/get-started/home-content.tsx:HomeGetStarted",
       "libs/ts/web/src/views/agents/join-prompt/join-view.tsx:WaitingStatus",
     ],

@@ -4,8 +4,8 @@ use chrono::{DateTime, FixedOffset};
 use futures_util::TryStreamExt;
 use lorebay_storage::{Scope, ScopeKind, non_removal_tombstones, scope_has_tombstone};
 use sea_orm::sea_query::{
-    Alias, Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType, Query,
-    SelectStatement,
+    Alias, CaseStatement, Expr, ExprTrait, Func, IntoCondition, JoinType, LockBehavior, LockType,
+    Query, SelectStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -1199,6 +1199,32 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .into_tuple()
             .all(self.connection)
             .await
+    }
+
+    pub async fn trim_stay_counts(&self, tenant: Uuid, space: Uuid) -> Result<(i64, i64), DbErr> {
+        let count = |condition| Func::count(CaseStatement::new().case(condition, 1));
+        let file_rel = Entity::belongs_to(file::Entity)
+            .from((Column::TenantId, Column::SpaceId, Column::FileId))
+            .to((
+                file::Column::TenantId,
+                file::Column::SpaceId,
+                file::Column::Id,
+            ))
+            .into();
+        Entity::find()
+            .select_only()
+            .expr_as(count(Expr::not_exists(newer_version_query())), "newest")
+            .expr_as(count(Expr::exists(newer_version_query())), "protected")
+            .join(JoinType::InnerJoin, file_rel)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(listed_file_condition())
+            .filter(trim_live_condition())
+            .filter(trim_candidate_condition().not())
+            .into_tuple()
+            .one(self.connection)
+            .await
+            .map(Option::unwrap_or_default)
     }
 
     pub async fn trim_live_ids(&self, space: Uuid, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {

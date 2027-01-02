@@ -4,8 +4,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use lorebay_core::{
-    AgentFileError, CallTarget, Caller, FileTrimStart, LibraryState, TrimRun, WriteCall,
-    WriteOperation, Written, plan_file_trim, start_file_trim, write_once,
+    AgentFileError, CallTarget, Caller, FileTrimStart, LibraryState, TrimRun, TrimStatus,
+    WriteCall, WriteOperation, Written, plan_file_trim, read_file_trim, start_file_trim,
+    write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -23,6 +24,27 @@ use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 
 const ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/files/versions";
+
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/files/versions/trim", operation_id = "read_file_trim",
+    params(("namespace" = String, Path), ("space" = String, Path)),
+    responses((status = 200, body = TrimStatus),
+        (status = 401, description = "auth.unauthorized; session.ended", body = ProblemDocument,
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; token.control", body = ProblemDocument),
+        (status = 404, description = "not_found.generic", body = ProblemDocument),
+        (status = 409, description = "space.archived", body = ProblemDocument),
+        (status = 500, description = "server.internal", body = ProblemDocument),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument),
+        (status = 503, description = "server.timeout", body = ProblemDocument)))]
+pub(crate) async fn status<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TrimPath>,
+) -> Result<Json<TrimStatus>, ApiProblem> {
+    Ok(Json(
+        read_file_trim(state.library(), &caller, &path.space).await?,
+    ))
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

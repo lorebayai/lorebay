@@ -64,10 +64,16 @@ const OVERVIEW_KINDS: &[(&str, &[&str])] = &[
     ("pinned", &["kind"]),
 ];
 
-/// Whether the gallery offers this kind, size and filters; a kind from a space's page takes that page's filters.
+pub(in crate::domain) enum WidgetLocation {
+    Home,
+    HomeFromSpace,
+    Overview,
+}
+
+/// Whether the gallery offers this kind, size and filters.
 pub(in crate::domain) fn offers(
     host: &WidgetKinds,
-    (kind, size, from_space): (&str, &str, bool),
+    (kind, size, location): (&str, &str, WidgetLocation),
     (filters, most_values): (&HomeFilters, usize),
 ) -> Result<(), &'static str> {
     let find = |table: &'static [(&str, &[&str])]| {
@@ -82,10 +88,10 @@ pub(in crate::domain) fn offers(
             .find(|entry| entry.kind == kind)
             .map(|entry| (entry.sizes, entry.filters))
     };
-    let found = if from_space {
-        find(OVERVIEW_KINDS)
-    } else {
-        find(HOME_KINDS).or_else(hosted)
+    let found = match location {
+        WidgetLocation::Home => find(HOME_KINDS).or_else(hosted),
+        WidgetLocation::HomeFromSpace if kind == "storage" => Some((SIZES, &[][..])),
+        WidgetLocation::HomeFromSpace | WidgetLocation::Overview => find(OVERVIEW_KINDS),
     };
     let (sizes, codes) = found.ok_or("kind")?;
     if !SIZES.contains(&size) || !sizes.contains(&size) {

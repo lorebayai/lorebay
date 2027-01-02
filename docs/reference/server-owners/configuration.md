@@ -791,6 +791,7 @@ List sizes and parallel preview and space reads are capped at `100`.
 | `WEB__LIVE__RECHECK` | `10s` | `1s` to `5m` | Deadline for rechecking access on a live outline. |
 | `WEB__LIVE__SESSION_CHECK` | `30s` | `1s` to `5m` | How often an open web page checks whether its sign-in still works. |
 | `WEB__LIVE__PREVIEW_RENEW` | `30s` | `1s` to `5m` | How often an active file viewer renews its preview grants. |
+| `WEB__LIVE__TRIM_POLL` | `2s` | `1s` to `5m` | How often Storage refreshes a running trim and the space’s storage usage. |
 | `WEB__LIVE__CLOCK` | `60s` | `1s` to `1h` | Interval between clock ticks on the live task view. |
 | `WEB__FORMS__SEARCH_DELAY` | `180ms` | `1ms` to `10s` | Delay before committing a search query on My agents, the Knowledge page, and the Files page. |
 | `WEB__FORMS__TOAST` | `10s` | `1s` to `10m` | Duration for the planned 10-second toast messages, including Undo toasts and ordinary long messages. Separate inline decision windows and default 5-second toasts stay unchanged. |

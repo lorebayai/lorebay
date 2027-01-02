@@ -20,6 +20,8 @@ pub struct Model {
     pub state: String,
     pub count: i64,
     pub bytes: i64,
+    pub newest: i64,
+    pub protected: i64,
     pub more: bool,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,

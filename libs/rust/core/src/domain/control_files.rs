@@ -17,6 +17,7 @@ use super::file_deletion::{
 use super::file_trim::TrimCandidates;
 use super::key::{KeyKind, format_key};
 use super::request_routing::lock_control_caller;
+use super::stored::require_stored_id;
 use crate::repository::{
     AgentFileRepository, MemberRepository, PersonRequestRepository, PinLockRepository,
     SpaceRepository, TrimRunRepository, lock_comments,
@@ -363,7 +364,8 @@ async fn resolve_trim(
         return Err(AgentFileError::InvalidFilter("superseded").into());
     }
     args.reason = trim_reason(write, args.reason)?;
-    let counted = count_candidates(write, space).await?;
+    let counted =
+        count_candidates(write, require_stored_id(&ask.approver.tenant_id)?, space).await?;
     let values = vec![
         ApprovalValue {
             name: "Versions".into(),

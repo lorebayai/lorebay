@@ -5,6 +5,57 @@ import { endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 
+export const fileTrimPlanSchema = z.object({
+  plan: z.uuid(),
+  space_id: z.uuid(),
+  versions: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  newest: z.number().int().nonnegative(),
+  protected: z.number().int().nonnegative(),
+  more: z.boolean(),
+  expires_at: z.string(),
+});
+
+export type FileTrimPlan = z.output<typeof fileTrimPlanSchema>;
+
+const fileTrimRunSchema = z.object({
+  id: z.uuid(),
+  space_id: z.uuid(),
+  plan: fileTrimPlanSchema,
+  state: z.enum(["running", "done", "stopped"]),
+  stop_code: z.string().nullable(),
+  versions_deleted: z.number().int().nonnegative(),
+  bytes_deleted: z.number().int().nonnegative(),
+  versions_kept: z.number().int().nonnegative(),
+  started_at: z.string(),
+  ended_at: z.string().nullable(),
+});
+
+export type FileTrimRun = z.output<typeof fileTrimRunSchema>;
+
+export const trimFileVersions = endpoint({
+  method: "DELETE",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/versions",
+  query: { superseded: "true" },
+  input: scope.extend({
+    confirm: z.boolean(),
+    reason: z.string(),
+    plan: z.uuid().optional(),
+  }),
+  answer: fileTrimRunSchema.extend({ outcome: z.literal("done") }),
+  surface: "trim",
+  caller: "web_session",
+});
+
+export const getFileTrimStatus = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/versions/trim",
+  input: scope,
+  answer: z.object({ space_id: z.uuid(), run: fileTrimRunSchema.nullable() }),
+  surface: "trim",
+  caller: "web_session",
+});
+
 export const fileVersionSelector = z
   .string()
   .refine(
