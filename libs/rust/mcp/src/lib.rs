@@ -28,8 +28,8 @@ use uuid::Uuid;
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, LibraryState, SessionDelivery, TaskPluginOfferHint,
-    TaskPluginOfferRequest, ToolArrivalNews, deliver_arrivals_after_tool, deliver_session,
-    find_matching_repeat, resolve_agent_space,
+    TaskPluginOfferRequest, ToolArrivalNews, claim_words_removed_notices,
+    deliver_arrivals_after_tool, deliver_session, find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::{IdempotencyKey, ProblemResponse, RequestId, ResponseDeadline, malformed};
 use lorebay_problem::InvalidField;
@@ -344,7 +344,13 @@ impl McpServer {
             let name = tool.definition.name.as_ref();
             result = self.with_arrivals(caller, (name, context), result).await?;
         }
-        if tool.definition.name.as_ref() == "get_session_start"
+        let tool_name = tool.definition.name.as_ref();
+        if tool_name == "get_session_start" && result.is_error != Some(true) {
+            render_structured_notice_text(&mut result);
+        } else {
+            result = self.with_words_removed_notice(caller, result).await;
+        }
+        if tool_name == "get_session_start"
             && result.is_error != Some(true)
             && context
                 .protocol_version()
@@ -355,6 +361,22 @@ impl McpServer {
                 .insert(0, ContentBlock::text(introduction(&self.state)));
         }
         Ok(result)
+    }
+
+    async fn with_words_removed_notice(
+        &self,
+        caller: &Caller,
+        mut result: CallToolResult,
+    ) -> CallToolResult {
+        if !caller.is_agent() || caller.agent.is_none() || is_ineligible_mcp_error(&result) {
+            return result;
+        }
+        match claim_words_removed_notices(&self.state, caller).await {
+            Ok(Some(claimed)) => compose_mcp_notice(&mut result, claimed),
+            Ok(None) => {}
+            Err(error) => warn!(%error, "Could not claim Question words-removed notices"),
+        }
+        result
     }
 
     async fn run_with_timeout(
@@ -608,18 +630,7 @@ impl McpServer {
             }
             say_ids(result, &name, session.as_deref(), caller);
         }
-        let result = match selected {
-            Ok((result, raised)) => match notice {
-                Some(notice) => Ok((with_departure_notice(result, notice), raised)),
-                None => Ok((result, raised)),
-            },
-            Err(mut error) => match notice.or_else(|| error.take_notice()) {
-                Some(notice) if error.repeats_notice(&notice) => Err(error),
-                Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
-                Some(notice) => Ok((with_departure_notice(error.into_result(), notice), None)),
-                None => Err(error),
-            },
-        }?;
+        let result = finish_run_notice(selected, notice, &name)?;
         request_forms::offer(&self.state, caller, &name, result, shows).await
     }
 
@@ -941,10 +952,115 @@ fn mark_pool_timeout(context: &RequestContext<RoleServer>, notice: Option<&str>)
     }
 }
 
+fn finish_run_notice(
+    selected: Result<(CallToolResult, Option<Uuid>), ToolError>,
+    notice: Option<String>,
+    name: &str,
+) -> Result<(CallToolResult, Option<Uuid>), ToolError> {
+    match selected {
+        Ok((result, raised)) => match notice {
+            Some(notice) if name != "get_session_start" => {
+                Ok((with_departure_notice(result, notice), raised))
+            }
+            _ => Ok((result, raised)),
+        },
+        Err(mut error) => match notice.or_else(|| error.take_notice()) {
+            Some(notice) if error.repeats_notice(&notice) => Err(error),
+            Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
+            Some(notice) => Ok((with_departure_notice(error.into_result(), notice), None)),
+            None => Err(error),
+        },
+    }
+}
+
 fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallToolResult {
     attach_field(&mut result, "notice", serde_json::json!(notice));
     result.content.insert(0, ContentBlock::text(notice));
     result
+}
+
+fn is_ineligible_mcp_error(result: &CallToolResult) -> bool {
+    if result.is_error != Some(true) {
+        return false;
+    }
+    let code = result
+        .structured_content
+        .as_ref()
+        .and_then(|value| value.get("code"))
+        .and_then(Value::as_str);
+    matches!(
+        code,
+        None | Some(
+            "server.timeout"
+                | "server.internal"
+                | "server.feature_unsupported"
+                | "request.timeout"
+                | "auth.unauthorized"
+                | "agent_sign_in.ended"
+                | "cli_sign_in.ended"
+                | "session.ended"
+                | "caller.account_deleted"
+                | "caller.account_stopped"
+                | "caller.token_expired"
+                | "caller.token_revoked"
+                | "caller.token_stopped"
+        )
+    )
+}
+
+fn render_structured_notice_text(result: &mut CallToolResult) {
+    let Some(notice) = result
+        .structured_content
+        .as_ref()
+        .and_then(|value| value.get("notice"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    if !has_readable_text_block(result, &notice) {
+        result.content.push(ContentBlock::text(notice));
+    }
+}
+
+fn compose_mcp_notice(result: &mut CallToolResult, claimed: String) {
+    if claimed.is_empty() {
+        return;
+    }
+    let existing = result
+        .structured_content
+        .as_ref()
+        .and_then(|value| value.get("notice"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let already_readable = existing
+        .as_deref()
+        .is_some_and(|text| has_readable_text_block(result, text));
+    let composed = match existing.as_deref() {
+        Some(prev) if prev == claimed || prev.contains(&claimed) => prev.to_owned(),
+        Some(prev) => format!("{prev} {claimed}"),
+        None => claimed.clone(),
+    };
+    attach_field(result, "notice", json!(composed));
+    if already_readable {
+        if !has_readable_text_block(result, &claimed) {
+            result.content.push(ContentBlock::text(claimed));
+        }
+    } else if !has_readable_text_block(result, &composed) {
+        result.content.push(ContentBlock::text(composed));
+    }
+}
+
+fn has_readable_text_block(result: &CallToolResult, target: &str) -> bool {
+    result.content.iter().any(|block| {
+        matches!(
+            block,
+            ContentBlock::Text(text)
+                if text.text == target && serde_json::from_str::<Value>(&text.text).is_err()
+        )
+    })
 }
 
 fn arrival_text_line(arrival: &ArrivalItem, agent_name: &str) -> String {

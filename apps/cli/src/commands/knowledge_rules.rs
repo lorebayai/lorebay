@@ -26,9 +26,8 @@ pub(super) async fn list(store: &Store, supplied: Option<&str>, page: Page) -> R
     let line = usage["line"].as_str().ok_or_else(invalid_response)?;
     let notice = body["notice"].as_str().ok_or_else(invalid_response)?;
     let shown = body["items"].as_array().ok_or_else(invalid_response)?.len();
-    let mut outcome = page_outcome(&listing, &body)?
-        .with_human_header(notice.to_owned())
-        .with_human_header(line.to_owned());
+    let mut outcome = page_outcome(&listing, &body)?.with_human_header(line.to_owned());
+    outcome.notice = None;
     if outcome.next.is_some() {
         outcome = outcome.with_human_footer(shown_of_total(None, shown, total));
     }

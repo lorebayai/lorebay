@@ -105,17 +105,29 @@ async fn mutes(store: &Store, page: &Page, mode: OutputMode) -> Result<Outcome> 
                 cursor,
             )
         });
+    let notice = output::extract_notice(&body);
     if items.is_empty() {
         let mut outcome = Outcome::list(Vec::new(), Lines(vec!["Nothing is muted.".to_owned()]));
         outcome.next = next;
+        outcome.notice = notice;
         return Ok(outcome);
     }
     if matches!(mode, OutputMode::Json) {
         let mut outcome = Outcome::list(items.clone(), Lines(Vec::new()));
         outcome.next = next;
+        outcome.notice = notice;
         return Ok(outcome);
     }
-    let labels = resolve_mute_labels(&session, items).await?;
+    render_mutes_table(&session, items, next, notice).await
+}
+
+async fn render_mutes_table(
+    session: &Session,
+    items: &[Value],
+    next: Option<String>,
+    notice: Option<String>,
+) -> Result<Outcome> {
+    let labels = resolve_mute_labels(session, items).await?;
     let rows: Vec<_> = items
         .iter()
         .map(|item| {
@@ -126,13 +138,14 @@ async fn mutes(store: &Store, page: &Page, mode: OutputMode) -> Result<Outcome> 
         })
         .collect();
     let mut outcome = Outcome::list(
-        items.clone(),
+        items.to_vec(),
         Table::builder()
             .columns(vec!["Target", "Kind", "ID"])
             .rows(rows)
             .build(),
     );
     outcome.next = next;
+    outcome.notice = notice;
     Ok(outcome)
 }
 
@@ -453,15 +466,16 @@ fn render_page(
         &body["namespace"]
     };
     let name = display_value(&place["name"]);
+    let notice = output::extract_notice(body);
     if items.is_empty() {
-        return Ok(Outcome::list(
-            Vec::new(),
-            Lines(vec![empty(options, &name, label)]),
-        ));
+        let mut outcome = Outcome::list(Vec::new(), Lines(vec![empty(options, &name, label)]));
+        outcome.notice = notice;
+        return Ok(outcome);
     }
     let since = label.map_or_else(String::new, |label| format!(" since {label}"));
     let mut outcome = Outcome::list(items.clone(), Lines(card_lines(items, space)))
         .with_human_header(format!("What changed in {name}{since}, newest first"));
+    outcome.notice = notice;
     if !body["next_before"].is_null() {
         outcome.next = Some(next_command(
             options,

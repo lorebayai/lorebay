@@ -4,8 +4,9 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
     ConsumedDeparture, DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions,
     Person, SessionDelivery, SessionNamespace, SessionStart, Space, TOLD_ARRIVALS_LIMIT, and_list,
-    deliver_session, person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
-    read_agent_waiting, resolve_space, session_language_instruction, session_namespace,
+    claim_words_removed_notices, deliver_session, person_by_id, read_agent_session_start_spaces,
+    read_agent_session_start_tasks, read_agent_waiting, resolve_space,
+    session_language_instruction, session_namespace,
 };
 use lorebay_messages::{Locale, message};
 use lorebay_types::{Reference, is_id_shaped};
@@ -190,8 +191,9 @@ async fn start_session(
         )
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
-        if let Some(notice) = notice {
-            answer["notice"] = json!(notice.sentence);
+        let removed = claim_words_removed_notices(&state.library, &selected_caller).await?;
+        if let Some(composed) = compose_notices(notice.map(|n| n.sentence), removed) {
+            answer["notice"] = json!(composed);
         }
         return Ok(answer);
     }
@@ -208,6 +210,17 @@ async fn start_session(
     }
     let agents = carried.into_iter().map(|row| identity(&row)).collect();
     selection_start_response(state, caller, agents).await
+}
+
+fn compose_notices(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (
+        first.filter(|s| !s.is_empty()),
+        second.filter(|s| !s.is_empty()),
+    ) {
+        (Some(a), Some(b)) if a == b || a.contains(&b) => Some(a),
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Verifies a saved or chosen agent and space against the live sign-in without mutating state.

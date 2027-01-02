@@ -136,6 +136,7 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
             .build(),
     );
     outcome.delivery = output::extract_delivery(body);
+    outcome.notice = output::extract_notice(body);
     outcome.next = next;
     if items
         .first()

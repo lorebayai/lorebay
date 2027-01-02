@@ -99,11 +99,7 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     if let Some(notice) = &notice {
         body["notice"] = json!(notice);
     }
-    let outcome = Outcome::sentence(body, line).with_human_header(server.line);
-    Ok(match notice {
-        Some(notice) => outcome.with_human_footer(notice),
-        None => outcome,
-    })
+    Ok(Outcome::sentence(body, line).with_human_header(server.line))
 }
 
 async fn agent_namespace(session: &Session) -> Result<(String, Value, Option<String>)> {

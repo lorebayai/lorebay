@@ -50,7 +50,7 @@ pub(super) async fn erase(
             Some(&json!({"confirm":true,"name":name})),
         )
         .await?;
-    Ok(Outcome::completion_with_body(body, completion).with_human_notice())
+    Ok(Outcome::completion_with_body(body, completion))
 }
 
 async fn resolve_erase_name(

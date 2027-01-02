@@ -770,9 +770,7 @@ async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> R
     let store = &named.store;
     let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     let call = (Method::POST, place.path(&[&key, "withdraw"])?);
-    request(place.session(), call, Some(&json!({})), None)
-        .await
-        .map(Outcome::with_human_notice)
+    request(place.session(), call, Some(&json!({})), None).await
 }
 
 async fn change(
@@ -881,6 +879,7 @@ async fn revisions(
     let human = Revisions::builder().blocks(blocks).build();
     let mut outcome = Outcome::list(items.clone(), human);
     outcome.delivery = output::extract_delivery(&body);
+    outcome.notice = output::extract_notice(&body);
     outcome.next = body["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())
@@ -1085,6 +1084,7 @@ async fn relayed(
     let mut outcome = Outcome::list(items, output::PlainText(lines.join("\n")));
     outcome.next = next;
     outcome.delivery = output::extract_delivery(&body);
+    outcome.notice = output::extract_notice(&body);
     Ok(outcome)
 }
 

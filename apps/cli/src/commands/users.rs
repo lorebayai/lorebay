@@ -279,8 +279,8 @@ fn printed_link(body: Value) -> Result<Outcome> {
         ));
         lines.push(required_text(link, "url")?.to_owned());
     }
-    for field in ["next", "notice"] {
-        lines.extend(body[field].as_str().map(str::to_owned));
+    if let Some(next) = body["next"].as_str() {
+        lines.push(next.to_owned());
     }
     Ok(lines
         .into_iter()

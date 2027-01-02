@@ -118,7 +118,7 @@ pub struct ArrivalsList {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub news: Option<SpaceNews>,
-    /// The agent's last-space departure reason, where the endpoint asks for it.
+    /// The agent's last-space departure reason and any once-only Question removal notice, where the endpoint asks for it.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,

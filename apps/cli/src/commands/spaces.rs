@@ -453,7 +453,7 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
         .await
         .map_err(name_free_slug)?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
-    Ok(space_output(body).with_human_notice())
+    Ok(space_output(body))
 }
 
 // A taken slug's refusal names its suggestion itself; a missing one's doesn't.

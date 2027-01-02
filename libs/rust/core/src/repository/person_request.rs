@@ -1250,6 +1250,40 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         self.lock_ids_with(ids, LockType::NoKeyUpdate).await
     }
 
+    pub async fn pending_words_removed_notice_ids(
+        &self,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::RequesterAgentId.eq(agent_id))
+            .filter(Column::WordsRemovedNoticePending.eq(true))
+            .order_by_asc(Column::Id)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn clear_words_removed_notice_pending(
+        &self,
+        tenant_id: Uuid,
+        ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::WordsRemovedNoticePending, Expr::value(false))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn try_lock_reminder(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let query = Entity::find_by_id(id);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {

@@ -89,6 +89,8 @@ pub(crate) struct Outcome {
     #[builder(default = None)]
     pub delivery: Option<(&'static str, Value)>,
     #[builder(default = None)]
+    pub notice: Option<String>,
+    #[builder(default = None)]
     pub ending: Option<AfterOutput>,
 }
 
@@ -128,6 +130,7 @@ impl Outcome {
             next: None,
             grouped_next: Vec::new(),
             delivery: None,
+            notice: None,
             ending: None,
         }
     }
@@ -174,18 +177,6 @@ impl Outcome {
         self
     }
 
-    pub fn with_human_notice(self) -> Self {
-        let Some(notice) = self
-            .body
-            .get("notice")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-        else {
-            return self;
-        };
-        self.with_human_header(notice)
-    }
-
     /// A record whose human form is its own lines.
     pub fn text(body: Value, text: String) -> Self {
         Self::new(body, PlainText(text))
@@ -203,36 +194,35 @@ impl Outcome {
             .separator("\n\n")
             .build();
         let mut outcome = Self::list(vec![self.body, then.body], human);
+        outcome.notice = match (self.notice, then.notice) {
+            (Some(first), Some(second)) => Some(compose_notice_text(Some(&first), &second)),
+            (first, second) => first.or(second),
+        };
         outcome.ending = self.ending.or(then.ending);
         outcome
     }
 
     pub fn with_notice(mut self, notice: &str) -> Self {
-        let record = match &mut self.body {
-            Value::Array(items) => items.last_mut(),
-            body => Some(body),
-        };
-        if let Some(Value::Object(record)) = record {
-            let text = match record.get(NOTICE).and_then(Value::as_str) {
-                Some(earlier) => format!("{earlier} {notice}"),
-                None => notice.to_owned(),
-            };
-            record.insert(NOTICE.to_owned(), json!(text));
+        if notice.is_empty() {
+            return self;
         }
-        let sentence: Arc<dyn Render> = Arc::new(Sentence::builder().text(notice).build());
-        let human = Stack::builder()
-            .parts(vec![self.human, sentence])
-            .separator("\n")
-            .build();
-        Self {
-            body: self.body,
-            shape: self.shape,
-            human: shared(human),
-            next: self.next,
-            grouped_next: self.grouped_next,
-            delivery: self.delivery,
-            ending: None,
+        match self.shape {
+            JsonShape::List => {
+                self.notice = Some(compose_notice_text(self.notice.as_deref(), notice));
+            }
+            _ => {
+                if let Some(record) = self.body.as_object_mut() {
+                    let existing = record.get(NOTICE).and_then(Value::as_str);
+                    record.insert(
+                        NOTICE.to_owned(),
+                        json!(compose_notice_text(existing, notice)),
+                    );
+                } else {
+                    self.notice = Some(compose_notice_text(self.notice.as_deref(), notice));
+                }
+            }
         }
+        self
     }
 
     pub fn sentence(body: Value, text: impl Into<String>) -> Self {
@@ -283,6 +273,7 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
     if let Some(code) = write_receipt(&mut stdout, mode, &outcome)? {
         if matches!(mode, OutputMode::Human) {
             write_delivery_text(&mut stdout, &outcome)?;
+            write_notice_text(&mut stdout, &outcome)?;
         }
         return Ok(code);
     }
@@ -290,6 +281,7 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
         OutputMode::Human => {
             writeln!(stdout, "{}", outcome.human.human())?;
             write_delivery_text(&mut stdout, &outcome)?;
+            write_notice_text(&mut stdout, &outcome)?;
             write_removed_hints(&outcome.body)?;
             if let Some(next) = outcome.next {
                 hint(&format!("Next page: {next}"))?;
@@ -304,6 +296,9 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
                     for item in items {
                         writeln!(stdout, "{item}")?;
                     }
+                }
+                if let Some(notice) = outcome.notice {
+                    writeln!(stdout, "{}", json!({ (NOTICE): notice }))?;
                 }
                 if let Some((key, value)) = outcome.delivery {
                     writeln!(stdout, "{}", json!({ key: value }))?;
@@ -365,6 +360,13 @@ fn find_delivery(body: &Value) -> Option<(&'static str, &Value)> {
 
 pub(crate) fn extract_delivery(body: &Value) -> Option<(&'static str, Value)> {
     find_delivery(body).map(|(key, value)| (key, value.clone()))
+}
+
+pub(crate) fn extract_notice(body: &Value) -> Option<String> {
+    body.get(NOTICE)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 pub(crate) fn format_removed_item(item: &Value) -> Option<String> {
@@ -633,6 +635,45 @@ fn write_delivery_text(stdout: &mut impl Write, outcome: &Outcome) -> Result<()>
         .and_then(Value::as_str)
     {
         writeln!(stdout, "\n{}", multiline(text))?;
+    }
+    Ok(())
+}
+
+fn compose_notice_text(existing: Option<&str>, added: &str) -> String {
+    match existing.filter(|text| !text.is_empty()) {
+        Some(earlier) if earlier == added || earlier.contains(added) => earlier.to_owned(),
+        Some(earlier) => format!("{earlier} {added}"),
+        None => added.to_owned(),
+    }
+}
+
+fn push_unique_notice<'a>(notices: &mut Vec<&'a str>, text: &'a str) {
+    if !text.is_empty() && !notices.contains(&text) {
+        notices.push(text);
+    }
+}
+
+fn collect_outcome_notices(outcome: &Outcome) -> Vec<&str> {
+    let mut notices = Vec::new();
+    if let Some(notice) = outcome.notice.as_deref() {
+        push_unique_notice(&mut notices, notice);
+    }
+    if let Some(notice) = outcome.body.get(NOTICE).and_then(Value::as_str) {
+        push_unique_notice(&mut notices, notice);
+    }
+    if let Some(items) = outcome.body.as_array() {
+        for item in items {
+            if let Some(notice) = item.get(NOTICE).and_then(Value::as_str) {
+                push_unique_notice(&mut notices, notice);
+            }
+        }
+    }
+    notices
+}
+
+fn write_notice_text(stdout: &mut impl Write, outcome: &Outcome) -> Result<()> {
+    for notice in collect_outcome_notices(outcome) {
+        writeln!(stdout, "{}", multiline(notice))?;
     }
     Ok(())
 }

@@ -152,6 +152,8 @@ mod request_approve_host;
 mod request_ask;
 mod request_reads;
 pub use request_reads::*;
+mod request_words_removed_notice;
+pub use request_words_removed_notice::*;
 mod request_decide;
 pub(crate) use request_decide::live_database_now;
 mod request_hand_off;

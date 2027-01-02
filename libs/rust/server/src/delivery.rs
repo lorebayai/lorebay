@@ -1,10 +1,11 @@
 use std::error::Error as StdError;
 use std::sync::PoisonError;
 
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG};
 use axum::http::request::Parts;
+use axum::http::response::Parts as ResponseParts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -14,7 +15,7 @@ use lorebay_core::{
     AgentMembershipError, CallTarget, Caller, CallerError, DeliveryAgentSource, DeliveryCaller,
     DeliveryError, DeliveryMode, DeliveryRequest, KnowledgeError, PersonRequestError,
     SessionDelivery, SpaceAccessError, SpaceError, TargetKind, TaskAccessError, TaskError,
-    TenantError, deliver_session,
+    TenantError, claim_words_removed_notices, deliver_session,
 };
 use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, internal_problem, record_server_error,
@@ -23,7 +24,7 @@ use lorebay_http::{
 use lorebay_messages::message;
 use lorebay_problem::Problem;
 use lorebay_web_api::WebApiState;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use url::form_urlencoded;
 
 use crate::agent_tools::agent_only;
@@ -45,7 +46,7 @@ pub(crate) async fn attach_delivery(
     else {
         return next.run(request).await;
     };
-    if is_skipped_delivery_path(&template) {
+    if is_skipped_notice_path(&template) {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
@@ -63,22 +64,36 @@ pub(crate) async fn attach_delivery(
     maybe_attach_delivery(&state, caller, meta, response).await
 }
 
-/// Returns whether a matched route template handles or skips delivery itself.
+/// Returns whether a matched route template skips session and context delivery itself.
 pub(crate) fn is_skipped_delivery_path(path: &str) -> bool {
     path.ends_with("/session-start")
         || path.ends_with("/spaces/{space}/join")
         || path == "/v1/namespaces/{namespace}/join"
         || path.ends_with("/feed")
-        || path.ends_with("/sign-ins/current/renewal-token")
+        || is_skipped_notice_path(path)
+}
+
+/// Returns whether a matched route template never attaches HTTP delivery notices.
+pub(crate) fn is_skipped_notice_path(path: &str) -> bool {
+    path.ends_with("/sign-ins/current/renewal-token")
         || path.ends_with("/sign-ins/current/claim-renewals")
         || path.ends_with("/me/cli-steps")
         || path.ends_with("/me/cli-steps/{id}")
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum DeliveryRoute {
+    Arrivals,
+    CheckSessionStart,
+    NoticeOnly,
+    Ordinary,
+    SessionStart,
+}
+
 struct DeliveryMeta {
     explicit_agent: Option<String>,
-    is_arrivals: bool,
     names_agent: bool,
+    route: DeliveryRoute,
     session_id: Option<String>,
     target: OwnedCallTarget,
 }
@@ -92,12 +107,26 @@ enum OwnedCallTarget {
 impl DeliveryMeta {
     fn from_request(template: &str, params: &[(String, String)], parts: &Parts) -> Self {
         let is_arrivals = template.ends_with("/agents/{agent}/arrivals");
-        let explicit_agent = if is_arrivals {
-            param(params, "agent")
+        let is_session_start = template.ends_with("/session-start");
+        let route = if is_arrivals {
+            DeliveryRoute::Arrivals
+        } else if is_session_start {
+            if query_param(parts.uri.query(), "check").as_deref() == Some("true") {
+                DeliveryRoute::CheckSessionStart
+            } else {
+                DeliveryRoute::SessionStart
+            }
+        } else if is_skipped_delivery_path(template) {
+            DeliveryRoute::NoticeOnly
+        } else {
+            DeliveryRoute::Ordinary
+        };
+        let explicit_agent = if is_arrivals || is_session_start {
+            param(params, "agent").or_else(|| query_param(parts.uri.query(), "agent_id"))
         } else {
             None
         };
-        let session_id = if is_arrivals {
+        let session_id = if is_arrivals || is_session_start {
             query_param(parts.uri.query(), "session_id")
         } else {
             None
@@ -113,11 +142,31 @@ impl DeliveryMeta {
         };
         Self {
             explicit_agent,
-            is_arrivals,
             names_agent: parts.headers.contains_key(AGENT_HEADER),
+            route,
             session_id,
             target,
         }
+    }
+
+    fn is_arrivals(&self) -> bool {
+        self.route == DeliveryRoute::Arrivals
+    }
+
+    fn is_session_start(&self) -> bool {
+        matches!(
+            self.route,
+            DeliveryRoute::CheckSessionStart | DeliveryRoute::SessionStart
+        )
+    }
+
+    fn skips_session_delivery(&self) -> bool {
+        matches!(
+            self.route,
+            DeliveryRoute::CheckSessionStart
+                | DeliveryRoute::NoticeOnly
+                | DeliveryRoute::SessionStart
+        )
     }
 }
 
@@ -199,10 +248,13 @@ async fn maybe_attach_delivery(
     meta: DeliveryMeta,
     response: Response,
 ) -> Response {
+    if response.extensions().get::<Box<Problem>>().is_some() {
+        return attach_refusal_notice(state, &caller, &meta, response).await;
+    }
     let Some(exact_len) = is_eligible_response(&response) else {
         return response;
     };
-    let (mut parts, body) = response.into_parts();
+    let (parts, body) = response.into_parts();
     let limit = usize::try_from(exact_len).unwrap_or(usize::MAX);
     let bytes = match to_bytes(body, limit).await {
         Ok(bytes) => bytes,
@@ -217,29 +269,169 @@ async fn maybe_attach_delivery(
     let Ok(Value::Object(mut object)) = serde_json::from_slice::<Value>(&bytes) else {
         return Response::from_parts(parts, Body::from(bytes));
     };
-    if should_skip_object(&object) {
+    let (resolved_caller, mut changed) =
+        if meta.skips_session_delivery() || should_skip_object(&object) {
+            (None, false)
+        } else {
+            match run_session_delivery(state, caller.clone(), &meta, &mut object).await {
+                Ok(outcome) => outcome,
+                Err(response) => return response,
+            }
+        };
+    if !meta.is_session_start()
+        && let Some(notice_caller) =
+            resolve_notice_caller(state, resolved_caller.unwrap_or(caller), &meta).await
+        && attach_object_notice(state, &notice_caller, &mut object).await
+    {
+        changed = true;
+    }
+    finalize_delivery_response(parts, bytes, object, changed)
+}
+
+async fn run_session_delivery(
+    state: &AppState,
+    caller: Caller,
+    meta: &DeliveryMeta,
+    object: &mut Map<String, Value>,
+) -> Result<(Option<Caller>, bool), Response> {
+    let (caller, request) = match select_delivery_request(state, caller, meta).await {
+        Ok(Some(pair)) => pair,
+        Ok(None) => return Ok((None, false)),
+        Err(response) => return Err(response),
+    };
+    let delivered =
+        match deliver_session(state.library(), &caller, meta.target.as_ref(), request).await {
+            Ok(Some(delivered)) => delivered,
+            Ok(None) => return Ok((Some(caller), false)),
+            Err(error) => return Err(problem_response(map_delivery_error(error), None)),
+        };
+    insert_delivery_fields(object, delivered)
+        .map_err(|problem| problem_response(*problem, None))?;
+    Ok((Some(caller), true))
+}
+
+fn finalize_delivery_response(
+    mut parts: ResponseParts,
+    bytes: Bytes,
+    object: Map<String, Value>,
+    changed: bool,
+) -> Response {
+    if !changed {
         if object.contains_key("session_start") {
             set_delivery_headers(&mut parts.headers, bytes.len());
         }
         return Response::from_parts(parts, Body::from(bytes));
     }
-    let (caller, request) = match select_delivery_request(state, caller, &meta).await {
-        Ok(Some(pair)) => pair,
-        Ok(None) => return Response::from_parts(parts, Body::from(bytes)),
-        Err(response) => return response,
+    match serde_json::to_vec(&object) {
+        Ok(encoded) => {
+            set_delivery_headers(&mut parts.headers, encoded.len());
+            Response::from_parts(parts, Body::from(encoded))
+        }
+        Err(error) => problem_response(
+            map_internal_error(&error, "session delivery response serialization"),
+            None,
+        ),
+    }
+}
+
+async fn attach_refusal_notice(
+    state: &AppState,
+    caller: &Caller,
+    meta: &DeliveryMeta,
+    mut response: Response,
+) -> Response {
+    if meta.route == DeliveryRoute::CheckSessionStart {
+        return response;
+    }
+    let Some(problem) = response.extensions().get::<Box<Problem>>() else {
+        return response;
     };
-    let delivered =
-        match deliver_session(state.library(), &caller, meta.target.as_ref(), request).await {
-            Ok(Some(delivered)) => delivered,
-            Ok(None) => return Response::from_parts(parts, Body::from(bytes)),
-            Err(error) => return problem_response(map_delivery_error(error), None),
-        };
-    let encoded = match merge_delivery(&mut object, delivered) {
-        Ok(encoded) => encoded,
-        Err(problem) => return problem_response(*problem, None),
+    if !is_eligible_refusal_problem(problem) {
+        return response;
+    }
+    let Some(notice_caller) = resolve_notice_caller(state, caller.clone(), meta).await else {
+        return response;
     };
-    set_delivery_headers(&mut parts.headers, encoded.len());
-    Response::from_parts(parts, Body::from(encoded))
+    let claimed = match claim_words_removed_notices(state.library(), &notice_caller).await {
+        Ok(Some(claimed)) if !claimed.is_empty() => claimed,
+        Ok(_) => return response,
+        Err(error) => {
+            record_server_error("HTTP refusal notice claim", error);
+            return response;
+        }
+    };
+    let composed = match response.extensions_mut().remove::<ProblemNotice>() {
+        Some(ProblemNotice(existing)) => {
+            let existing = existing.english();
+            if existing.is_empty() || existing == claimed || existing.contains(&claimed) {
+                if existing.is_empty() {
+                    claimed
+                } else {
+                    existing
+                }
+            } else {
+                format!("{existing} {claimed}")
+            }
+        }
+        None => claimed,
+    };
+    response
+        .extensions_mut()
+        .insert(ProblemNotice(agent_only(composed)));
+    response
+}
+
+fn is_eligible_refusal_problem(problem: &Problem) -> bool {
+    problem.code.status < 500
+        && problem.code.status != StatusCode::UNAUTHORIZED.as_u16()
+        && !matches!(problem.code.code, "request.timeout" | "server.timeout")
+}
+
+async fn resolve_notice_caller(
+    state: &AppState,
+    mut caller: Caller,
+    meta: &DeliveryMeta,
+) -> Option<Caller> {
+    if meta.is_arrivals() || caller.agent.is_none() {
+        caller = state
+            .library()
+            .select_agent(
+                &caller,
+                meta.explicit_agent.as_deref(),
+                meta.session_id.as_deref(),
+            )
+            .await
+            .ok()?;
+    }
+    caller.agent.as_ref()?;
+    Some(caller)
+}
+
+async fn attach_object_notice(
+    state: &AppState,
+    caller: &Caller,
+    object: &mut Map<String, Value>,
+) -> bool {
+    let claimed = match claim_words_removed_notices(state.library(), caller).await {
+        Ok(Some(claimed)) if !claimed.is_empty() => claimed,
+        Ok(_) => return false,
+        Err(error) => {
+            record_server_error("HTTP response notice claim", error);
+            return false;
+        }
+    };
+    let composed = match object.get("notice").and_then(Value::as_str) {
+        Some(existing) if !existing.is_empty() => {
+            if existing == claimed || existing.contains(&claimed) {
+                existing.to_owned()
+            } else {
+                format!("{existing} {claimed}")
+            }
+        }
+        _ => claimed,
+    };
+    object.insert("notice".to_owned(), json!(composed));
+    true
 }
 
 async fn select_delivery_request(
@@ -247,7 +439,7 @@ async fn select_delivery_request(
     mut caller: Caller,
     meta: &DeliveryMeta,
 ) -> Result<Option<(Caller, DeliveryRequest)>, Response> {
-    if meta.is_arrivals || caller.agent.is_none() {
+    if meta.is_arrivals() || caller.agent.is_none() {
         caller = state
             .library()
             .select_agent(
@@ -264,7 +456,7 @@ async fn select_delivery_request(
     let request = DeliveryRequest::builder()
         .mode(DeliveryMode::Ordinary)
         // A shared sign-in with no bound Session cannot reselect the agent the call named.
-        .selection(if meta.is_arrivals || meta.names_agent {
+        .selection(if meta.is_arrivals() || meta.names_agent {
             DeliveryAgentSource::Explicit(agent_id)
         } else {
             DeliveryAgentSource::Implicit
@@ -284,10 +476,10 @@ fn set_delivery_headers(headers: &mut HeaderMap, content_length: usize) {
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
 }
 
-fn merge_delivery(
+fn insert_delivery_fields(
     object: &mut Map<String, Value>,
     delivery: SessionDelivery,
-) -> Result<Vec<u8>, Box<Problem>> {
+) -> Result<(), Box<Problem>> {
     let (field, value) = match delivery {
         SessionDelivery::Context(context) => {
             let dto =
@@ -311,12 +503,7 @@ fn merge_delivery(
         }
     };
     object.insert(field.to_owned(), value);
-    serde_json::to_vec(object).map_err(|error| {
-        Box::new(map_internal_error(
-            &error,
-            "session delivery response serialization",
-        ))
-    })
+    Ok(())
 }
 
 fn selection_error_response(error: anyhow::Error) -> Response {

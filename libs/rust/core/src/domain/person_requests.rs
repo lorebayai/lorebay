@@ -1704,6 +1704,7 @@ pub(super) fn new_parent(
         target_version: 1,
         blocking: false,
         words_removed: false,
+        words_removed_notice_pending: false,
         prompt: None,
         why: None,
         meanwhile: None,

@@ -53,11 +53,14 @@ async fn list(session: &Session, page: &Page) -> Result<Outcome> {
     let items = body["items"].as_array().ok_or_else(invalid_response)?;
     let total = body["total"].as_u64().ok_or_else(invalid_response)?;
     let namespace = display_value(&body["namespace"]["name"]);
+    let notice = output::extract_notice(&body);
     if total == 0 {
-        return Ok(Outcome::list(
+        let mut outcome = Outcome::list(
             items.clone(),
             Lines(vec![format!("Nothing in your Inbox in {namespace} yet.")]),
-        ));
+        );
+        outcome.notice = notice;
+        return Ok(outcome);
     }
     let mut outcome = Outcome::list(
         items.clone(),
@@ -66,6 +69,7 @@ async fn list(session: &Session, page: &Page) -> Result<Outcome> {
     .with_human_header(format!(
         "Your Inbox in {namespace}, newest first. Requests are in lorebay request list."
     ));
+    outcome.notice = notice;
     if !body["next_cursor"].is_null() {
         let last = items
             .last()

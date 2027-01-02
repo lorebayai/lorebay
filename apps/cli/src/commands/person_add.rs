@@ -57,8 +57,7 @@ fn printed(body: Value) -> Result<Outcome> {
 /// The lines under the message: the setup link to pass on, or why a repeat has none.
 fn setup_link_lines(body: &Value) -> Result<Vec<String>> {
     let Some(link) = body.get("setup_link") else {
-        let notice = body.get("notice").and_then(Value::as_str);
-        return Ok(notice.map(str::to_owned).into_iter().collect());
+        return Ok(Vec::new());
     };
     let name = required_text(&body["person"], "name")?;
     Ok(vec![

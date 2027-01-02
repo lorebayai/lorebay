@@ -187,6 +187,7 @@ async fn list(store: &Store, supplied: Option<&str>, input: &str, page: Page) ->
         .clone();
     let shown = items.len();
     let mut outcome = Outcome::list(items.clone(), Thread(items));
+    outcome.notice = output::extract_notice(&body);
     outcome.next = body["next_cursor"]
         .as_str()
         .filter(|cursor| !cursor.is_empty())

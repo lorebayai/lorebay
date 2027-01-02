@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -20,11 +21,13 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
+use super::person_request_list::effective_requests;
 use super::record_field_catalogue::{
     FieldRows, FieldTable, RowKey, SelectedField, apply_rows, logical_field_rows, select_field,
 };
 use super::record_field_copies::{derived_copies, rewrite_names};
 use super::record_field_goal_copies::{apply_goal_family_copies, collect_goal_extra_rows};
+use super::request_decide::live_database_now;
 use super::stored::{stored_time, wire_time};
 use crate::entity::{
     space_checkpoint as checkpoint, space_goal, space_person_request as request, space_task,
@@ -115,6 +118,7 @@ pub async fn erase_record_field(
         erased_at_millis: erased_at,
         act,
     };
+    maybe_arm_question_removal_notice(tx, record, &outermost, field).await?;
     apply_field_erasure(tx, &part).await?;
     let mut people: Vec<Uuid> = if let Some(space_id) = record.space_id {
         MemberRepository::builder()
@@ -363,6 +367,43 @@ fn is_question_words_field(field: &str) -> bool {
         (parts.next(), parts.next(), parts.next(), parts.next()),
         (Some("options"), Some(_), Some("label"), None)
     )
+}
+
+async fn maybe_arm_question_removal_notice(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    outermost: &OutermostRow,
+    field: &str,
+) -> Result<()> {
+    let OutermostRow::Request(req) = outermost else {
+        return Ok(());
+    };
+    if record.kind != "request"
+        || req.kind != "question"
+        || req.words_removed
+        || req.requester_agent_id.is_none()
+        || !is_question_words_field(field)
+    {
+        return Ok(());
+    }
+    let now = live_database_now(tx).await?;
+    let is_open = effective_requests(tx, from_ref(req), now)
+        .await?
+        .first()
+        .is_some_and(|effective| effective.status == "pending");
+    if !is_open {
+        return Ok(());
+    }
+    request::Entity::update_many()
+        .col_expr(
+            request::Column::WordsRemovedNoticePending,
+            Expr::value(true),
+        )
+        .filter(request::Column::TenantId.eq(req.tenant_id))
+        .filter(request::Column::Id.eq(req.id))
+        .exec(tx)
+        .await?;
+    Ok(())
 }
 
 async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -> Result<()> {

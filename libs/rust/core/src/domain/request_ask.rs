@@ -2141,6 +2141,7 @@ fn new_request(
         target_version: task.map_or(1, |task| task.result_revision.max(1)),
         blocking: false,
         words_removed: false,
+        words_removed_notice_pending: false,
         prompt: None,
         why: None,
         meanwhile: None,
