@@ -6,14 +6,16 @@ use chrono::DateTime;
 use lorebay_core::{
     Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
     GoalError, GoalHealthValue, GoalHistoryInput, GoalOutline, GoalOutlineContent,
-    GoalOutlineInput, GoalOutlineObject, GoalQuery, GoalStandingInput, LibraryState, NewFinding,
-    NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget, SpendInput,
-    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget, ack_goal,
-    add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
-    finish_task, get_goal_history, get_goal_outline, list_goals, make_goal_standing, revise_plan,
-    set_goal, withdraw_person_request,
+    GoalOutlineInput, GoalOutlineObject, GoalOutlineTextInput, GoalQuery, GoalStandingInput,
+    LibraryState, NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument,
+    PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TaskSettings, TaskTarget, ack_goal, add_finding, add_spend_report, answer_goal, block_goal,
+    change_goal, claim_task, confirm_goal, finish_task, get_goal_history, get_goal_outline,
+    list_goals, make_goal_standing, read_goal_outline_text, revise_plan, set_goal,
+    withdraw_person_request,
 };
 use lorebay_http::ApiTime;
+use serde_json::json;
 use uuid::Uuid;
 
 use super::findings::{fail, pass};
@@ -94,21 +96,16 @@ async fn standing_periods_hold_fail_and_record_unpursued_periods_without_missing
         tick(&state).await;
         let first = read(&state, &f.person, "G-1").await.standing.unwrap();
         assert_eq!(first.periods[0].result, "held");
+        assert_eq!((first.held_count, first.settled_count), (1, 1));
         finding(&state, &f.person, fail()).await;
         send(&state, &f.agent, report(GoalHealthValue::OffTrack))
             .await
             .unwrap();
         clock.advance(DAY);
         tick(&state).await;
-        assert_eq!(
-            read(&state, &f.person, "G-1")
-                .await
-                .standing
-                .unwrap()
-                .periods[0]
-                .result,
-            "failed"
-        );
+        let second = read(&state, &f.person, "G-1").await.standing.unwrap();
+        assert_eq!(second.periods[0].result, "failed");
+        assert_eq!((second.held_count, second.settled_count), (1, 2));
         release(&state, &f.agent, "G-1", "Hand back this period")
             .await
             .unwrap();
@@ -118,6 +115,7 @@ async fn standing_periods_hold_fail_and_record_unpursued_periods_without_missing
         let periods = goal.standing.unwrap();
         assert_eq!(periods.periods[0].result, "update_missing");
         assert_eq!(periods.held, "Held 1 of 3");
+        assert_eq!((periods.held_count, periods.settled_count), (1, 3));
         assert_ne!(goal.health.health, Some(GoalHealthValue::UpdateMissing));
         let refused = state
             .run_write(async |w| {
@@ -125,8 +123,47 @@ async fn standing_periods_hold_fail_and_record_unpursued_periods_without_missing
             })
             .await;
         assert!(matches!(refused, Err(GoalError::StateInvalid(_))));
+        assert_over_eight_periods(&state, &f.person, &clock).await;
     })
     .await;
+}
+
+async fn assert_over_eight_periods(state: &LibraryState, person: &Caller, clock: &StepClock) {
+    for _ in 0..6 {
+        clock.advance(DAY);
+        tick(state).await;
+    }
+    let goal = read(state, person, "G-1").await;
+    let standing = goal.standing.unwrap();
+    assert_eq!(standing.periods.len(), 8);
+    assert_eq!(standing.held, "Held 1 of 9");
+    assert_eq!((standing.held_count, standing.settled_count), (1, 9));
+    let history = get_goal_history(state, person, at("G-1"), GoalHistoryInput::default())
+        .await
+        .unwrap();
+    let results: Vec<_> = history
+        .items
+        .iter()
+        .map(|item| (item.heading.number, item.heading.period_result.as_deref()))
+        .collect();
+    assert_eq!(results[0], (10, None));
+    assert_eq!(results[1], (9, Some("skipped")));
+    assert_eq!(results[7], (3, Some("skipped")));
+    assert_eq!(results[8], (2, Some("failed")));
+    assert_eq!(results[9], (1, Some("held")));
+    let text = read_goal_outline_text(state, person, at("G-1"), GoalOutlineTextInput::default())
+        .await
+        .unwrap();
+    assert_eq!(text.chapters[0].period_result.as_deref(), Some("held"));
+    assert_eq!(text.chapters[2].period_result.as_deref(), Some("skipped"));
+    assert_eq!(text.chapters[9].period_result, None);
+    assert!(
+        text.chapters[0]
+            .spend_amounts
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+    );
+    assert_eq!(text.chapters[0].over_budget, None);
 }
 
 #[tokio::test]
@@ -145,10 +182,25 @@ async fn standing_period_in_grace_ignores_next_periods_pass() {
         let history = get_goal_history(&state, &f.person, at("G-1"), GoalHistoryInput::default())
             .await
             .unwrap();
+        assert_eq!(history.items[0].heading.period_result, None);
         let ended = &history.items[1];
+        assert_eq!(ended.heading.period_result.as_deref(), Some("failed"));
         assert_eq!(ended.heading.ended_at, Some(ended.heading.due_at));
         assert!(ended.events.iter().any(|e| e.kind == "update"));
         assert!(ended.events.iter().any(|e| e.kind == "period_ended"));
+        let outline = get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            outline.chapters[0].heading.period_result.as_deref(),
+            Some("failed")
+        );
+        assert_eq!(outline.chapters[1].heading.period_result, None);
     })
     .await;
 }
@@ -193,12 +245,14 @@ async fn standing_closed_chapter_checks_ignore_earlier_period_findings() {
             .find(|c| c.heading.number == 1)
             .unwrap();
         assert_eq!(first.checks[0].state, "passed");
+        assert_eq!(first.heading.period_result.as_deref(), Some("held"));
         let second = outline
             .chapters
             .iter()
             .find(|c| c.heading.number == 2)
             .unwrap();
         assert_eq!(second.heading.state, "closed");
+        assert_eq!(second.heading.period_result, None);
         assert_eq!(second.checks[0].state, "not_checked");
         assert!(second.checks[0].findings.is_empty());
     })
@@ -240,16 +294,7 @@ async fn make_goal_standing_resets_checks_without_rewording_and_stales_achieveme
         assert_eq!(update.period, 1);
         clock.advance(FIRST_DUE);
         tick(&state).await;
-        let history = get_goal_history(&state, &f.person, at("G-1"), GoalHistoryInput::default())
-            .await
-            .unwrap();
-        let finite = history
-            .items
-            .iter()
-            .find(|c| c.heading.number == 1)
-            .unwrap();
-        assert_eq!(finite.heading.spend[0].amount, 12.0);
-        assert!(finite.events.iter().all(|e| e.kind != "period_ended"));
+        assert_converted_chapter_results(&state, &f.person).await;
         assert!(matches!(
             convert(&state, &f.person).await,
             Err(GoalError::StateInvalid(_))
@@ -258,14 +303,58 @@ async fn make_goal_standing_resets_checks_without_rewording_and_stales_achieveme
     .await;
 }
 
+async fn assert_converted_chapter_results(state: &LibraryState, person: &Caller) {
+    let history = get_goal_history(state, person, at("G-1"), GoalHistoryInput::default())
+        .await
+        .unwrap();
+    let finite = history
+        .items
+        .iter()
+        .find(|c| c.heading.number == 1)
+        .unwrap();
+    assert_eq!(finite.heading.spend[0].amount, 12.0);
+    assert_eq!(finite.heading.period_result, None);
+    assert_eq!(finite.heading.over_budget, None);
+    assert!(finite.events.iter().all(|e| e.kind != "period_ended"));
+    let standing_ch = history
+        .items
+        .iter()
+        .find(|c| c.heading.number == 2)
+        .unwrap();
+    assert_eq!(standing_ch.heading.period_result.as_deref(), Some("held"));
+    let text = read_goal_outline_text(state, person, at("G-1"), GoalOutlineTextInput::default())
+        .await
+        .unwrap();
+    assert_eq!(text.chapters[0].period_result, None);
+    assert!(text.chapters[0].spend_amounts.is_none());
+    assert_eq!(text.chapters[0].over_budget, None);
+    assert_eq!(text.chapters[1].period_result.as_deref(), Some("held"));
+    assert!(
+        text.chapters[1]
+            .spend_amounts
+            .as_ref()
+            .is_some_and(Vec::is_empty)
+    );
+}
+
 async fn spend(state: &LibraryState, caller: &Caller, period: i64, figure: Figure) {
+    spend_unit(state, caller, period, "usd", figure).await;
+}
+
+async fn spend_unit(
+    state: &LibraryState,
+    caller: &Caller,
+    period: i64,
+    unit: &str,
+    figure: Figure,
+) {
     let (amount, period_amount, unsplit) = match figure {
         Figure::Split(n) => (n, Some(n), None),
         Figure::Unsplit(n) => (n, None, Some(n)),
     };
     let input = SpendInput::builder()
         .amount(Some(amount))
-        .unit(Some("usd".to_owned()))
+        .unit(Some(unit.to_owned()))
         .basis(Some("estimated".to_owned()))
         .as_of(Some("2026-12-01T12:00:00Z".to_owned()))
         .period(Some(period))
@@ -285,18 +374,17 @@ async fn standing_spend_is_scoped_and_late_reports_change_only_their_period() {
         pursue(&state, &f.agent, "G-1").await.unwrap();
         clock.advance(DAY / 2);
         spend(&state, &f.agent, 1, Figure::Split(20.0)).await;
+        let p1_standing = read(&state, &f.person, "G-1").await.standing.unwrap();
         assert_eq!(
-            read(&state, &f.person, "G-1")
-                .await
-                .standing
-                .unwrap()
-                .burn_rate
-                .as_deref(),
+            p1_standing.burn_rate.as_deref(),
             Some("spend 60% of this day's pace")
         );
+        assert_eq!(p1_standing.burn_rate_percent, Some(60));
         clock.advance(FIRST_DUE - DAY / 2);
         tick(&state).await;
-        assert!(read(&state, &f.person, "G-1").await.spend.total.is_none());
+        let p2_start = read(&state, &f.person, "G-1").await;
+        assert!(p2_start.spend.total.is_none());
+        assert_eq!(p2_start.standing.unwrap().burn_rate_percent, None);
         spend(&state, &f.agent, 2, Figure::Split(120.0)).await;
         clock.advance(1);
         spend(&state, &f.agent, 1, Figure::Split(40.0)).await;
@@ -309,20 +397,112 @@ async fn standing_spend_is_scoped_and_late_reports_change_only_their_period() {
         assert!(goal.spend.total.is_none());
         assert_ne!(goal.health.health, Some(GoalHealthValue::OffTrack));
         let periods = goal.standing.unwrap().periods;
-        assert_eq!(periods.iter().find(|p| p.number == 1).unwrap().spend, "$40");
+        let first = periods.iter().find(|p| p.number == 1).unwrap();
+        assert_eq!(first.spend, "$40");
+        assert_eq!(first.spend_amounts[0].amount, 40.0);
+        assert_eq!(first.over_budget, Some(false));
         spend(&state, &f.agent, 3, Figure::Unsplit(15.0)).await;
         clock.advance(DAY);
         tick(&state).await;
-        let periods = read(&state, &f.person, "G-1")
-            .await
-            .standing
-            .unwrap()
-            .periods;
-        let second = periods.iter().find(|p| p.number == 2).unwrap();
-        assert!(second.spend.contains("$120"));
-        assert!(second.spend.contains("between day 2 and day 3"));
+        assert_historical_and_unit_spend(&state, f, &clock).await;
     })
     .await;
+}
+
+async fn assert_historical_and_unit_spend(state: &LibraryState, f: &Fixture, clock: &StepClock) {
+    let other = f.agent_named(&f.person, "Reviewer").await;
+    super::tasks::start(state, &other, SPACE, "Check launch", Some("G-1")).await;
+    spend_unit(state, &f.agent, 4, "USD", Figure::Split(66.666667)).await;
+    spend_unit(state, &other, 4, "usd", Figure::Split(33.333333)).await;
+    clock.advance(DAY);
+    tick(state).await;
+    let version = read(state, &f.person, "G-1").await.terms.version;
+    state
+        .run_write(async |w| {
+            change_goal(
+                w,
+                &f.person,
+                SPACE,
+                "G-1",
+                GoalChanges {
+                    version,
+                    budget: Some(Some(NewGoalBudget {
+                        amount: 30.0,
+                        unit: "usd".into(),
+                        words: None,
+                    })),
+                    ..GoalChanges::default()
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    spend(state, &f.agent, 5, Figure::Split(0.0)).await;
+    clock.advance(DAY);
+    tick(state).await;
+    spend_unit(state, &f.agent, 6, "tokens", Figure::Split(50.0)).await;
+    clock.advance(2 * DAY);
+    tick(state).await;
+    assert_spend_periods_and_chapters(state, &f.person).await;
+}
+
+async fn assert_spend_periods_and_chapters(state: &LibraryState, person: &Caller) {
+    let standing = read(state, person, "G-1").await.standing.unwrap();
+    let by_num: BTreeMap<_, _> = standing.periods.iter().map(|p| (p.number, p)).collect();
+    assert_eq!(by_num[&1].over_budget, Some(false));
+    assert!(by_num[&2].spend.contains("$120"));
+    assert!(by_num[&2].spend.contains("between day 2 and day 3"));
+    assert_eq!(by_num[&2].over_budget, Some(true));
+    assert!(by_num[&3].spend_amounts.is_empty());
+    assert_eq!(by_num[&3].over_budget, None);
+    assert_eq!(by_num[&4].spend_amounts.len(), 1);
+    assert_eq!(by_num[&4].spend_amounts[0].amount, 100.0);
+    assert_eq!(by_num[&4].over_budget, Some(false));
+    assert_eq!(by_num[&5].spend_amounts.len(), 1);
+    assert_eq!(
+        (
+            by_num[&5].spend_amounts[0].amount,
+            by_num[&5].spend_amounts[0].unit.as_str()
+        ),
+        (0.0, "usd")
+    );
+    assert_eq!(by_num[&5].over_budget, Some(false));
+    assert_eq!(by_num[&6].spend_amounts[0].unit, "tokens");
+    assert_eq!(by_num[&6].over_budget, None);
+    let outline = get_goal_outline(
+        state,
+        person,
+        at("G-1"),
+        GoalOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let ch1 = outline
+        .chapters
+        .iter()
+        .find(|c| c.heading.number == 1)
+        .unwrap();
+    assert_eq!(ch1.heading.over_budget, Some(false));
+    let ch4 = outline
+        .chapters
+        .iter()
+        .find(|c| c.heading.number == 4)
+        .unwrap();
+    assert_eq!(ch4.heading.over_budget, Some(false));
+    assert_eq!(ch4.heading.spend[0].amount, 100.0);
+    let listed = list_goals(state, person, SPACE, GoalQuery::default(), page())
+        .await
+        .unwrap();
+    let summary_periods = &listed.items[0].standing.as_ref().unwrap().periods;
+    assert_eq!(
+        summary_periods
+            .iter()
+            .find(|p| p.number == 1)
+            .unwrap()
+            .over_budget,
+        Some(false)
+    );
 }
 
 #[tokio::test]
@@ -334,11 +514,14 @@ async fn standing_outline_resets_since_after_spend_reports() {
         tick(&state).await;
         for (index, (period, figure)) in [(2, Figure::Unsplit(25.0)), (1, Figure::Split(10.0))].into_iter().enumerate() {
             let before = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
+            let text_whole = read_goal_outline_text(&state, &f.person, at("G-1"), GoalOutlineTextInput::default()).await.unwrap();
+            let text_ch1 = read_goal_outline_text(&state, &f.person, at("G-1"), GoalOutlineTextInput::builder().chapter(Some(PageArgument::Json(json!(1)))).build()).await.unwrap();
             spend(&state, &f.agent, period, figure).await;
             wait_for_events(&f.database, index + 1, |e| e.kind == "spend_report.added").await.unwrap();
             let delta = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder()
                 .since(Some(PageArgument::Text(before.revision))).build()).await;
             assert!(matches!(&delta, Err(GoalError::Validation { field, .. }) if field == "since"), "{delta:?}");
+            assert_text_revision_invalidated(&state, &f.person, &text_whole.revision, &text_ch1.revision).await;
             let full = get_goal_outline(&state, &f.person, at("G-1"), GoalOutlineInput::builder().build()).await.unwrap();
             if index == 0 {
                 assert!([1, 2].into_iter().all(|chapter| full.objects.iter().any(|o| o.chapter == chapter && matches!(&o.content,
@@ -346,9 +529,40 @@ async fn standing_outline_resets_since_after_spend_reports() {
             } else {
                 let closed = full.chapters.iter().find(|c| c.heading.number == 1).unwrap();
                 assert_eq!(closed.heading.spend[0].amount, 10.0);
+                assert_eq!(closed.heading.over_budget, Some(false));
             }
         }
     }).await;
+}
+
+async fn assert_text_revision_invalidated(
+    state: &LibraryState,
+    person: &Caller,
+    whole_rev: &str,
+    ch1_rev: &str,
+) {
+    let whole_err = read_goal_outline_text(
+        state,
+        person,
+        at("G-1"),
+        GoalOutlineTextInput::builder()
+            .part(Some(PageArgument::Json(json!(1))))
+            .revision(Some(PageArgument::Text(whole_rev.to_owned())))
+            .build(),
+    )
+    .await;
+    assert!(matches!(whole_err, Err(GoalError::Validation { field, .. }) if field == "revision"));
+    let ch1_err = read_goal_outline_text(
+        state,
+        person,
+        at("G-1"),
+        GoalOutlineTextInput::builder()
+            .chapter(Some(PageArgument::Json(json!(1))))
+            .revision(Some(PageArgument::Text(ch1_rev.to_owned())))
+            .build(),
+    )
+    .await;
+    assert!(matches!(ch1_err, Err(GoalError::Validation { field, .. }) if field == "revision"));
 }
 
 fn object_kind_key(content: &GoalOutlineContent) -> String {
@@ -522,6 +736,17 @@ async fn standing_outline_since_keeps_tick_settled_period_end_and_resets_with_sp
         let full = read_outline(&state, &f.person, None).await;
         let delta = read_outline(&state, &f.person, Some(&before_missed.revision)).await;
         assert_applied_outline_matches(&before_missed, &delta, &full, 2, "update_missing");
+        assert_eq!(
+            delta
+                .chapters
+                .iter()
+                .find(|c| c.heading.number == 2)
+                .unwrap()
+                .heading
+                .period_result
+                .as_deref(),
+            Some("update_missing")
+        );
 
         let before_spend = read_outline(&state, &f.person, None).await;
         clock.advance(2 * DAY);
@@ -607,13 +832,16 @@ async fn unsplit_standing_spend_shows_on_each_period_until_split() {
                 .words
                 .contains("not split between day 1 and day 2")
         );
+        let current_standing = current.standing.unwrap();
         assert_eq!(
-            current.standing.unwrap().burn_rate.as_deref(),
+            current_standing.burn_rate.as_deref(),
             Some("spend partly reported")
         );
+        assert_eq!(current_standing.burn_rate_percent, None);
         let history = super::history::history(&state, &f.person, None).await;
         for chapter in &history.items {
             assert!(chapter.heading.spend.is_empty());
+            assert_eq!(chapter.heading.over_budget, None);
             assert!(chapter.events.iter().any(|e| e.words.contains("$25")
                 && e.words.contains("not split between day 1 and day 2")));
         }
@@ -636,19 +864,27 @@ async fn unsplit_standing_spend_shows_on_each_period_until_split() {
             .periods;
         for period in periods.iter().filter(|p| p.number == 1) {
             assert!(period.spend.contains("not split"));
+            assert!(period.spend_amounts.is_empty());
+            assert_eq!(period.over_budget, None);
         }
         spend(&state, &f.agent, 1, Figure::Split(10.0)).await;
-        let period = read(&state, &f.person, "G-1")
-            .await
-            .standing
-            .unwrap()
-            .periods
-            .into_iter()
-            .find(|p| p.number == 1)
-            .unwrap();
-        assert_eq!(period.spend, "$10");
+        assert_period_1_split_ten(&state, &f.person).await;
     })
     .await;
+}
+
+async fn assert_period_1_split_ten(state: &LibraryState, person: &Caller) {
+    let period = read(state, person, "G-1")
+        .await
+        .standing
+        .unwrap()
+        .periods
+        .into_iter()
+        .find(|p| p.number == 1)
+        .unwrap();
+    assert_eq!(period.spend, "$10");
+    assert_eq!(period.spend_amounts[0].amount, 10.0);
+    assert_eq!(period.over_budget, Some(false));
 }
 
 #[tokio::test]
@@ -699,6 +935,12 @@ async fn dropping_standing_goals_preserves_due_boundaries_and_folds_future_perio
             drop_key(&state, &f.person, "G-1").await;
             let history = super::history::history(&state, &f.person, None).await;
             assert_eq!(history.items.len(), 2);
+            assert!(
+                history
+                    .items
+                    .iter()
+                    .all(|c| c.heading.period_result.is_none())
+            );
             let count = |kind: &str| {
                 history
                     .items
@@ -848,6 +1090,10 @@ async fn dropping_after_due_settles_a_closed_standing_period() {
         let goal = read(&state, &f.person, "G-1").await;
         assert_eq!(goal.standing.unwrap().periods[0].result, "held");
         let history = super::history::history(&state, &f.person, None).await;
+        assert_eq!(
+            history.items[1].heading.period_result.as_deref(),
+            Some("held")
+        );
         assert!(
             history
                 .items

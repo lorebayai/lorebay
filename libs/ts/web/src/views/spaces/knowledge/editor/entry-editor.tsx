@@ -18,7 +18,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { ChevronDown, Ellipsis, Folder, X } from "lucide-react";
+import { ChevronDown, Ellipsis, Folder } from "lucide-react";
 import { coverColors, type CoverHue } from "@lorebay/ui/cover";
 import { Icon } from "@lorebay/ui/icon";
 import { Notice } from "@lorebay/ui/notice";
@@ -44,17 +44,20 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face, Modal } from "@lorebay/ui/space-list";
-import { EntryAttachments, type EntryAttachment } from "@lorebay/ui/reading";
+import { EntryAttachments } from "@lorebay/ui/reading";
 import {
   useId,
   useLayoutEffect,
   useRef,
-  type MouseEvent,
   useState,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-import { fileKindIcon } from "../../../../file-kind";
+import {
+  InlineUploadRow,
+  type InlineUploadState,
+} from "../../tasks/task-page/add-file";
+import { fileNameKind } from "../../tasks/task-page/files-model";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
   attachmentKey,
@@ -418,6 +421,9 @@ export function EntryEditor({
   hasSavedDraft = false,
   onDeleteDraft,
   waitingBand,
+  attachmentUpload,
+  onRetryAttachment,
+  onAttachmentChange,
   folderHue = "rules",
 }: {
   header?: (title: ReactNode, options: ReactNode) => ReactNode;
@@ -455,6 +461,9 @@ export function EntryEditor({
   hasSavedDraft?: boolean;
   onDeleteDraft?: () => void;
   waitingBand?: ReactNode;
+  attachmentUpload?: InlineUploadState;
+  onRetryAttachment?: () => void;
+  onAttachmentChange?: (file?: File) => void;
   folderHue?: CoverHue;
 }) {
   const t = useTranslations();
@@ -744,38 +753,34 @@ export function EntryEditor({
       </Select>
     </div>
   );
-  const removeFile = (
-    event: MouseEvent<HTMLElement>,
-    index: number,
-    remove: Partial<Draft>,
-  ) => {
-    const list = event.currentTarget.closest("section")?.parentElement;
+  const uploading = attachmentUpload?.phase === "sending";
+  const attachmentsRef = useRef<HTMLDivElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const removeFileAt = (index: number, remove: Partial<Draft>) => {
+    const list = attachmentsRef.current;
+    const rows = list?.querySelectorAll<HTMLElement>("[data-file-row]") ?? [];
+    const current = rows[index];
+    const next = current?.nextElementSibling as HTMLElement | null;
+    const previous = current?.previousElementSibling as HTMLElement | null;
     flushSync(() => {
       update({ ...draft, ...remove });
     });
-    // The pressed button is gone; keep the keyboard among the files.
-    // A list that emptied is detached, with its old buttons still inside.
-    const left = list?.isConnected ? list.querySelectorAll("button") : [];
-    const next = left[Math.min(index, left.length - 1)];
-    (next ?? optionsTrigger.current)?.focus();
+    // The pressed row is gone; move focus to the next remaining row before falling back.
+    const target = next?.isConnected
+      ? next
+      : previous?.isConnected
+        ? previous
+        : null;
+    (
+      target?.querySelector<HTMLElement>(
+        'button:not([tabindex="-1"]), a[href]',
+      ) ??
+      optionsTrigger.current ??
+      attachButton.current
+    )?.focus();
   };
   const savedFiles = draft.attachments ?? [];
-  const files: (Omit<EntryAttachment, "control"> & {
-    remove: Partial<Draft>;
-  })[] = savedFiles.map((file) => ({
-    id: attachmentKey(file),
-    name: file.name,
-    by: file.by,
-    date: file.date,
-    remove: { attachments: savedFiles.filter((kept) => kept !== file) },
-  }));
-  if (draft.attachmentFile)
-    files.push({
-      id: "new",
-      name: draft.attachmentFile.name,
-      remove: { attachmentFile: undefined },
-    });
-  const attachesFile = canAttach && !draft.attachmentFile;
+  const attachesFile = canAttach && !draft.attachmentFile && !uploading;
   const extraControls = (canSetReviewDate || attachesFile) && (
     <div className={css.editorExtras}>
       {canSetReviewDate && (
@@ -816,14 +821,18 @@ export function EntryEditor({
               const file = event.target.files?.[0];
               if (!file) return;
               setOptionsOpen(false);
+              onAttachmentChange?.(file);
               update({ ...draft, attachmentFile: file });
+              event.target.value = "";
             }}
           />
           <Button
+            ref={attachButton}
             type="button"
             size={size}
             className={css.flushGhost}
             variant="ghost"
+            disabled={uploading}
             onClick={() => attachmentInput.current?.click()}
           >
             {t("web.library.editor.attachFile")}
@@ -1295,25 +1304,47 @@ export function EntryEditor({
         className={css.editorBody}
         required
       />
-      {files.length > 0 && (
-        <div>
+      {(savedFiles.length > 0 || Boolean(draft.attachmentFile)) && (
+        <div ref={attachmentsRef}>
           <EntryAttachments
-            attachments={files.map(({ remove, ...file }, index) => ({
-              ...file,
-              icon: fileKindIcon(file.name),
-              control: (
-                <IconButton
-                  type="button"
-                  icon={X}
-                  size={phone ? "touch" : "md"}
-                  label={t("web.library.editor.removeAttachment", {
-                    name: file.name,
-                  })}
-                  onClick={(event) => {
-                    removeFile(event, index, remove);
-                  }}
+            variant="upload"
+            phone={phone}
+            uploadRow={
+              draft.attachmentFile ? (
+                <InlineUploadRow
+                  file={draft.attachmentFile}
+                  state={attachmentUpload}
+                  phone={phone}
+                  onRetry={uploading ? undefined : onRetryAttachment}
+                  onDismiss={
+                    uploading
+                      ? undefined
+                      : () => {
+                          onAttachmentChange?.(undefined);
+                          removeFileAt(0, { attachmentFile: undefined });
+                        }
+                  }
                 />
-              ),
+              ) : undefined
+            }
+            attachments={savedFiles.map((file, index) => ({
+              id: attachmentKey(file),
+              name: file.name,
+              by: file.by,
+              date: file.date,
+              kind: fileNameKind(file.name),
+              removeAction: uploading
+                ? undefined
+                : {
+                    label: t("web.library.editor.removeAttachment", {
+                      name: file.name,
+                    }),
+                    onSelect: () => {
+                      removeFileAt((draft.attachmentFile ? 1 : 0) + index, {
+                        attachments: savedFiles.filter((kept) => kept !== file),
+                      });
+                    },
+                  },
             }))}
           />
         </div>

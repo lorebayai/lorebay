@@ -1,5 +1,7 @@
 # The refusals lorebay-auth words.
 
+agent-name-other-vendor = [qaa] { $agent } is { $sponsor }'s { $held_vendor } agent; choose another name for this { $incoming_vendor } agent.
+    .title = [qaa] Agent operation refused
 setup-link-ended = [qaa] This setup link was used or has expired. Ask for a new one.
     .title = [qaa] Setup link ended
 

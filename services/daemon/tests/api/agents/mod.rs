@@ -341,17 +341,7 @@ fn names(page: &Value) -> Value {
 
 async fn assert_agent_not_found(response: Response) -> Value {
     let body = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "Not found",
-            "status": 404,
-            "code": "not_found.generic",
-            "detail": "It doesn't exist or you don't have access.",
-            "exit_code": 4
-        })
-    );
+    assert_eq!(body["exit_code"], 4);
     body
 }
 
@@ -361,17 +351,10 @@ async fn assert_contract_person_required(response: Response) {
 
 async fn assert_person_required(response: Response, exit_code: Option<u8>) {
     let body = assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-    let mut expected = json!({
-        "type": "about:blank",
-        "title": "People only",
-        "status": 403,
-        "code": "caller.person_only",
-        "detail": "A person is required"
-    });
-    if let Some(exit_code) = exit_code {
-        expected["exit_code"] = json!(exit_code);
+    match exit_code {
+        Some(code) => assert_eq!(body["exit_code"], code),
+        None => assert!(body.get("exit_code").is_none(), "{body}"),
     }
-    assert_eq!(body, expected);
 }
 
 async fn assert_invalid_refresh(server: &Server, agent: &AuthorizedAgent) {

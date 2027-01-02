@@ -70,6 +70,43 @@ export type FileAction =
   | { kind: "remove" | "correct" | "chapter" }
   | ({ kind: "comments" } & Omit<CommentSend, "text">);
 
+export interface FileDeletePreviewData {
+  number: number;
+  size: number;
+  createdAt: string;
+  checks: readonly {
+    id: string;
+    goal: string;
+    check: string;
+    goalTitle?: string;
+    checkWording?: string;
+  }[];
+  results: readonly {
+    taskId: string;
+    task: string;
+    taskTitle?: string;
+    version: number;
+  }[];
+  pins: readonly {
+    id: string;
+    place: number;
+    byId?: string;
+    byName?: string;
+    byFormer?: boolean;
+  }[];
+}
+
+export type FileDeletePreviewState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | {
+      status: "ready";
+      preview: FileDeletePreviewData;
+      confirmation?: string;
+      changed?: boolean;
+    };
+
 export interface FileTextComparison {
   difference: string | null;
   unavailable?: "deleted" | "too_large" | "not_text";

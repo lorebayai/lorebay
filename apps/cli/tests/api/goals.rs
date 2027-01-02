@@ -60,11 +60,69 @@ async fn goal_set_list_and_show_answer_as_the_web_api() {
         get(&server, "/v1/namespaces/team/goals").await["items"]
     );
     assert_goal_names(&server, &space, &goal).await;
+    assert_standing_goal_and_outline_parity(&server, &space).await;
     assert_json_error(
         &server.run(&["goal", "show", "G-1", "--json"]).await,
         2,
         "cli.usage",
     );
+}
+
+async fn assert_standing_goal_and_outline_parity(server: &Server, space: &str) {
+    let finite_outline = server
+        .run(&["goal", "outline", "G-1", "--space", space, "--json"])
+        .await;
+    assert_success(&finite_outline);
+    let finite_web = get(
+        server,
+        &format!("{}/goals/G-1/outline?text=true", space_path(space)),
+    )
+    .await;
+    assert_eq!(body(&finite_outline), finite_web);
+    assert!(finite_web["chapters"][0].get("spend_amounts").is_none());
+    assert!(finite_web["chapters"][0].get("over_budget").is_none());
+    assert!(finite_web["chapters"][0].get("period_result").is_none());
+
+    let set_standing = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            space,
+            "--title",
+            "Keep builds green",
+            "--outcome",
+            "Main stays deployable",
+            "--check",
+            "CI passes",
+            "--period",
+            "week",
+        ])
+        .await;
+    assert_success(&set_standing);
+    let cli_goal = server
+        .run(&["goal", "show", "G-2", "--space", space, "--json"])
+        .await;
+    assert_success(&cli_goal);
+    let web_goal = get(server, &format!("{}/goals/G-2", space_path(space))).await;
+    assert_eq!(body(&cli_goal), web_goal);
+    assert_eq!(web_goal["standing"]["held_count"], 0);
+    assert_eq!(web_goal["standing"]["settled_count"], 0);
+    assert!(web_goal["standing"]["burn_rate_percent"].is_null());
+
+    let cli_outline = server
+        .run(&["goal", "outline", "G-2", "--space", space, "--json"])
+        .await;
+    assert_success(&cli_outline);
+    let web_outline = get(
+        server,
+        &format!("{}/goals/G-2/outline?text=true", space_path(space)),
+    )
+    .await;
+    assert_eq!(body(&cli_outline), web_outline);
+    assert_eq!(web_outline["chapters"][0]["spend_amounts"], json!([]));
+    assert!(web_outline["chapters"][0].get("over_budget").is_none());
+    assert!(web_outline["chapters"][0].get("period_result").is_none());
 }
 
 async fn assert_goal_names(server: &Server, space: &str, goal: &Value) {

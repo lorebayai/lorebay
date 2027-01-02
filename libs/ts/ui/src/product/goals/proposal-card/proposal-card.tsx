@@ -153,10 +153,10 @@ function ProposalQuote({
   proposal: ProposalContext;
   label?: string;
 }) {
-  const { name, letter, tone } = proposal.agent;
+  const { name, letter, tone, harness } = proposal.agent;
   return (
     <AgentQuote
-      agent={{ name, letter, tone }}
+      agent={{ name, letter, tone, harness }}
       text={proposal.rationale}
       label={label}
       variant="reason"

@@ -310,7 +310,12 @@ export function readOnlyRequest(
     actor: compactOtherParty ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} bareName={ask.bareName} size="md" />
+      <Mark
+        name={ask.who}
+        bareName={ask.bareName}
+        harness={ask.harness}
+        size="md"
+      />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind: ask.kind,
@@ -325,12 +330,7 @@ export function readOnlyRequest(
         compactOtherParty ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name
-            name={ask.who}
-            bareName={ask.bareName}
-            label={ask.name}
-            harness={ask.harness}
-          />
+          <Name name={ask.who} bareName={ask.bareName} label={ask.name} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -457,7 +457,12 @@ export function currentAction(
     actor: view.embedded ? (
       <RecordWaitingMark name={ask.who} harness={ask.harness} />
     ) : (
-      <Mark name={ask.who} bareName={ask.bareName} size="md" />
+      <Mark
+        name={ask.who}
+        bareName={ask.bareName}
+        harness={ask.harness}
+        size="md"
+      />
     ),
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind:
@@ -477,12 +482,7 @@ export function currentAction(
         view.embedded ? (
           <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
         ) : (
-          <Name
-            name={ask.who}
-            bareName={ask.bareName}
-            label={ask.name}
-            harness={ask.harness}
-          />
+          <Name name={ask.who} bareName={ask.bareName} label={ask.name} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
       req: () => <RequestKeyLink ask={ask} view={view} />,
@@ -560,14 +560,14 @@ function reviewBarAction(
   if (!ask || ask.kind !== "verdict") return undefined;
   return {
     id: ask.id,
-    actor: <Mark name={ask.who} size="md" />,
+    actor: <Mark name={ask.who} harness={ask.harness} size="md" />,
     title: ask.title,
     heading: t("web.tasks.taskReview.waitingOnYou"),
     short: ask.title,
     subtitle: t.rich("web.tasks.taskPage.reviewBarLine", {
       hasAge: ask.age ? "yes" : "no",
       age: ask.age ?? "",
-      who: () => <Name name={ask.who} label={ask.name} harness={ask.harness} />,
+      who: () => <Name name={ask.who} label={ask.name} />,
       ageTag: (chunks) => <bdi>{chunks}</bdi>,
     }),
     openLabel: t("web.tasks.taskReview.reviewAct"),
