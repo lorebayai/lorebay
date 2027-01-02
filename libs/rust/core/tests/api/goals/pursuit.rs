@@ -214,6 +214,7 @@ pub(super) async fn drop_key(state: &LibraryState, person: &Caller, key: &str) {
         reason: "Partner pulled out".into(),
         confirm: true,
         revision: None,
+        effects: None,
     };
     state
         .run_write(async |write| drop_goal(write, person, SPACE, key, input).await)

@@ -150,6 +150,7 @@ async fn goal_owner_writes_refuse_everyone_but_the_owner() {
                                 reason: "Done".into(),
                                 confirm: true,
                                 revision: None,
+                                effects: None,
                             },
                         )
                         .await
@@ -363,6 +364,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                         reason: "Partner pulled out".into(),
                         confirm: false,
                         revision: None,
+                        effects: None,
                     },
                 )
                 .await
@@ -390,6 +392,7 @@ async fn drop_goal_previews_then_drops_and_reopen_makes_it_active() {
                         reason: String::new(),
                         confirm: true,
                         revision: None,
+                        effects: None,
                     },
                 )
                 .await
@@ -419,6 +422,7 @@ async fn assert_stale_drop_refused(f: &Fixture, stale: i64) {
                     reason: "Partner pulled out".into(),
                     confirm: true,
                     revision: Some(stale),
+                    effects: None,
                 },
             )
             .await
@@ -443,6 +447,7 @@ pub(super) async fn drop_on(state: &lorebay_core::LibraryState, caller: &Caller)
                     reason: "Partner pulled out".into(),
                     confirm: true,
                     revision: None,
+                    effects: None,
                 },
             )
             .await
@@ -518,6 +523,7 @@ async fn assert_drop_and_reopen(f: &Fixture) {
                         reason: "Again".into(),
                         confirm: true,
                         revision: None,
+                        effects: None,
                     },
                 )
                 .await

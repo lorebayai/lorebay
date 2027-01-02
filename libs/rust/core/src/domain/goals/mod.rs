@@ -2058,7 +2058,7 @@ pub struct GoalGateEdit {
 }
 
 /// Structured counts and pursuer name carried alongside drop preview lines.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct DropEffects {
     pub canceled_tasks: usize,
     pub told_tasks: usize,
@@ -2078,6 +2078,10 @@ pub struct GoalDrop {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub revision: Option<i64>,
+    /// The previewed drop effects; if current effects differ, confirmation returns a fresh preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub effects: Option<DropEffects>,
 }
 
 fn not_target_msg(check: i64) -> Message {

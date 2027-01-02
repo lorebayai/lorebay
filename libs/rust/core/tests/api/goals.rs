@@ -669,6 +669,7 @@ async fn assert_lead_removal_goal_refusals(f: &Fixture, lead: &Caller, priya: &C
                 reason: "Done".into(),
                 confirm: true,
                 revision: None,
+                effects: None,
             };
             drop_goal(w, &ana, SPACE, &dropped.key, input).await
         })
@@ -1059,6 +1060,7 @@ async fn assert_viewer_offer_refusals(
                 reason: "Done".into(),
                 confirm: true,
                 revision: None,
+                effects: None,
             };
             drop_goal(w, ana, SPACE, dropped_key, input).await
         })
