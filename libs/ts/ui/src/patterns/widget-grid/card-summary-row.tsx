@@ -11,7 +11,7 @@ import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import css from "./card-summary-row.module.css";
 
-export type CardSummaryFactTone = "default" | "danger" | "success" | "muted";
+export type CardSummaryFactTone = "danger" | "success" | "muted";
 
 export interface CardSummaryRowProps {
   id?: string;

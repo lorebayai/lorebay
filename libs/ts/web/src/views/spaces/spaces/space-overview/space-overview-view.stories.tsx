@@ -117,17 +117,6 @@ export const FailedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const Gallery: Story = {
-  name: "Widget gallery",
-  args: { state: "gallery" },
-};
-
-export const GalleryPhone: Story = {
-  name: "Widget gallery on a phone",
-  args: { state: "gallery", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const GoalPush: Story = {
   name: "Goal push · deadlines timeline",
   args: { state: "goal-push" },

@@ -6,6 +6,7 @@ import {
   type GoalConfirmation,
 } from "../../api/goal-confirmation";
 import {
+  getGoalHistory,
   getGoalPage,
   makeGoalStanding,
   recordFinding,
@@ -32,6 +33,33 @@ import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
 const id = z.uuidv7();
+const historyInput = z.strictObject({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  goal: z.uuid(),
+  cursor: z.string().min(1),
+});
+
+export async function readGoalHistoryPageAction(
+  input: z.input<typeof historyInput>,
+) {
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("goal_page", await readReleasedSurfaces()))
+        throw new WebApiError(404, "not_found.generic", "problem");
+      const query = historyInput.safeParse(input);
+      if (!query.success)
+        throw new WebApiError(422, "validation.failed", "problem");
+      return call(getGoalHistory, {
+        ...query.data,
+        limit: String(getConfig().lists.rows),
+      });
+    },
+    { messageKey: "web.goalPages.history.loadFailed" },
+  );
+}
+
 const rev = z.number().int().positive();
 const goalBase = z.object({
   namespace: z.string().min(1),

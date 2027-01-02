@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 use chrono::DateTime;
 
 use lorebay_core::{
-    AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
-    PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
-    ResolvedAgentRequestsFacts, ServerWordsInput, SpaceRole, TenantError, VENDORS, VendorSpec,
-    WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
-    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
+    AgentDetailFacts, AgentFinishedTaskFacts, AgentListError, AgentListFacts,
+    AgentListFactsRequest, AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts,
+    CallerError, JOIN_PROMPT_TOOLS, Page, PageOptions, PromptKind, Refusal, RefusalKind,
+    ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordsInput, SpaceRole, TenantError,
+    VENDORS, VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters,
+    folded_words, load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_core::{Caller, tool_base_name};
@@ -262,9 +262,18 @@ pub(crate) struct AgentTaskSpace {
 pub(crate) struct AgentTaskRef {
     pub task_id: String,
     pub key: String,
+    pub title: String,
     #[schema(required = true)]
     pub short_link: Option<String>,
     pub space: AgentTaskSpace,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentFinishedTask {
+    #[serde(flatten)]
+    pub task: AgentTaskRef,
+    pub ended_at: ApiTime,
 }
 
 #[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
@@ -369,6 +378,8 @@ pub(crate) struct ListedAgent {
     /// rows and the ended task on Failed rows.
     #[schema(required = true)]
     pub current_task: Option<AgentTaskRef>,
+    /// Recent `done` tasks in spaces the reader belongs to, newest first (three by default).
+    pub finished_tasks: Vec<AgentFinishedTask>,
     #[schema(required = true)]
     pub last_task_at: Option<ApiTime>,
     pub joined_at: ApiTime,
@@ -2327,6 +2338,7 @@ fn build_listed_agent(
         _ => core.tasks.current.as_ref(),
     }
     .map(map_task_ref);
+    let finished_tasks = map_finished_tasks(&core.tasks.finished)?;
     let vendor = agent_vendor(&agent, index, time.now);
     let (refusal, refusal_values) = agent_refusal(time.catalogs, &agent);
     Ok(ListedAgent {
@@ -2347,6 +2359,7 @@ fn build_listed_agent(
         spaces,
         private_spaces: core.spaces.private_count,
         current_task,
+        finished_tasks,
         last_task_at,
         joined_at: ApiTime(agent.created_at.with_timezone(&chrono::Utc)),
         awaiting_first_space: core.awaiting_first_space,
@@ -2358,13 +2371,25 @@ fn build_listed_agent(
 }
 
 fn map_optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, DbErr> {
-    millis
-        .map(|value| {
-            DateTime::from_timestamp_millis(value)
-                .map(ApiTime)
-                .ok_or_else(|| DbErr::Type(format!("Invalid timestamp millis: {value}")))
+    millis.map(map_time).transpose()
+}
+
+fn map_time(millis: i64) -> Result<ApiTime, DbErr> {
+    DateTime::from_timestamp_millis(millis)
+        .map(ApiTime)
+        .ok_or_else(|| DbErr::Type(format!("Invalid timestamp millis: {millis}")))
+}
+
+fn map_finished_tasks(items: &[AgentFinishedTaskFacts]) -> Result<Vec<AgentFinishedTask>, DbErr> {
+    items
+        .iter()
+        .map(|item| {
+            Ok(AgentFinishedTask {
+                task: map_task_ref(&item.task),
+                ended_at: map_time(item.ended_at)?,
+            })
         })
-        .transpose()
+        .collect()
 }
 
 fn map_agent_spaces(core: &AgentListItemFacts) -> Vec<AgentSpace> {
@@ -2384,6 +2409,7 @@ fn map_task_ref(task: &AgentTaskFacts) -> AgentTaskRef {
     AgentTaskRef {
         task_id: task.task_id.clone(),
         key: task.key.clone(),
+        title: task.title.clone(),
         short_link: task.short_link.clone(),
         space: AgentTaskSpace {
             id: task.space_id.clone(),

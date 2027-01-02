@@ -267,6 +267,7 @@ export function GoalClient({
   }
 
   const liveHref = sceneRouteHref(webBase, scene, "goal_live", goal.key);
+  const historyHref = sceneRouteHref(webBase, scene, "goal_history", goal.key);
   const openLive = liveHref && {
     id: "open_live_view" as const,
     label: t("web.goalPages.page.openLiveView"),
@@ -278,6 +279,17 @@ export function GoalClient({
   const menu = goalHref
     ? [
         ...(openLive ? [openLive] : []),
+        ...(historyHref
+          ? [
+              {
+                id: "history" as const,
+                label: t("web.goalPages.page.historyMenu"),
+                run: () => {
+                  router.push(historyHref);
+                },
+              },
+            ]
+          : []),
         ...(canRepeat
           ? [
               {

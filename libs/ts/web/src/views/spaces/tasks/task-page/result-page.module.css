@@ -484,13 +484,15 @@
 }
 
 .previewClip[data-overflowing]::after {
+  --preview-fade-size: var(--space-2xl);
+
   content: "";
   position: sticky;
   display: block;
   inset-inline: 0;
   inset-block-end: calc(-1 * var(--preview-pad-block));
-  block-size: var(--space-2xl);
-  margin-block-start: calc(-1 * var(--space-2xl));
+  block-size: var(--preview-fade-size);
+  margin-block-start: calc(-1 * var(--preview-fade-size));
   margin-inline: calc(-1 * var(--preview-pad-inline));
   pointer-events: none;
   background: linear-gradient(
@@ -498,6 +500,12 @@
     transparent,
     var(--color-surface-raised)
   );
+}
+
+@media (height < 20rem) {
+  .previewClip[data-overflowing]::after {
+    --preview-fade-size: var(--space-md);
+  }
 }
 
 .expandPreview {

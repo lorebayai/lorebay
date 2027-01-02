@@ -252,7 +252,7 @@ export const getGoalPage = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const chapter = z.object({
+const chapterHeading = z.object({
   number: z.number().int().positive(),
   name: z.string(),
   state: z.enum(["live", "closed"]),
@@ -263,6 +263,42 @@ const chapter = z.object({
   plan_change: z.string(),
   spend: z.array(amount),
   has_failure: z.boolean(),
+});
+
+const goalHistory = z.object({
+  id: z.uuid(),
+  key: z.string(),
+  items: z.array(
+    chapterHeading.extend({
+      events: z.array(
+        z.object({
+          id: z.uuid(),
+          kind: z.string(),
+          chapter: z.number().int().positive(),
+          at: time,
+          by: z.string(),
+          words: z.string(),
+        }),
+      ),
+    }),
+  ),
+  next_cursor: z.string().nullable(),
+});
+
+export type GoalHistory = z.output<typeof goalHistory>;
+
+export const getGoalHistory = {
+  ...getGoalPage,
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+  input: getGoalPage.input.extend({
+    chapter: z.string().optional(),
+    limit: z.string().optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: goalHistory,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const chapter = chapterHeading.extend({
   count: z.number(),
   checks: z.array(goalCheck),
   tasks: z.object({ done: z.number(), failed: z.number(), open: z.number() }),
