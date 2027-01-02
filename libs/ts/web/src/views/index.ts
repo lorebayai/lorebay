@@ -304,7 +304,6 @@ export type {
   HomeGoalChange,
   HomeLayout,
   HomeMode,
-  HomePanel,
   HomeQueue,
   HomeSpace,
   HomeState,

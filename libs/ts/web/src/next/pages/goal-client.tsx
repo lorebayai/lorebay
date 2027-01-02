@@ -342,6 +342,7 @@ export function GoalClient({
         reopening.current = false;
       });
   };
+  const historyHref = sceneRouteHref(webBase, scene, "goal_history", goal.key);
   const openLive = liveHref && {
     id: "open_live_view" as const,
     label: t("web.goalPages.page.openLiveView"),
@@ -369,6 +370,17 @@ export function GoalClient({
                 id: "copy_done_condition" as const,
                 label: t("web.goalPages.page.copyDoneCondition"),
                 run: handleCopyDoneCondition,
+              },
+            ]
+          : []),
+        ...(historyHref
+          ? [
+              {
+                id: "history" as const,
+                label: t("web.goalPages.page.historyMenu"),
+                run: () => {
+                  router.push(historyHref);
+                },
               },
             ]
           : []),

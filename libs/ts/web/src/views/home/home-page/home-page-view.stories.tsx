@@ -147,8 +147,13 @@ export const EditMovedPhone: Story = {
     const dialog = await page.findByRole("dialog", {
       name: "Edit layout",
     });
+    await expect(
+      within(dialog).queryByRole("button", {
+        name: "Reorder \u2068Waiting on you\u2069",
+      }),
+    ).not.toBeInTheDocument();
     const grip = await within(dialog).findByRole("button", {
-      name: "Reorder \u2068Waiting on you\u2069",
+      name: "Reorder \u2068My goals\u2069",
     });
     // The sheet moves focus in after it opens and would take it off the grip.
     await waitFor(() =>
@@ -156,7 +161,9 @@ export const EditMovedPhone: Story = {
     );
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");
-    await expect(dialog).toBeVisible();
+    const switches = within(dialog).getAllByRole("switch");
+    await expect(switches[0]).toHaveAccessibleName("Waiting on you");
+    await expect(switches[2]).toHaveAccessibleName("My goals");
   },
 };
 export const EditChanged: Story = {
@@ -227,18 +234,6 @@ export const Templates: Story = { ...story("templates"), name: "Templates" };
 export const TemplatesPhone: Story = {
   ...story("templates", true),
   name: "Templates on a phone",
-};
-export const Gallery: Story = {
-  ...story("gallery"),
-  name: "Gallery",
-  args: {
-    state: "gallery",
-    homeUpkeep: <SlotPlaceholder name="homeUpkeep" layout="block" />,
-  },
-};
-export const GalleryPhone: Story = {
-  ...story("gallery", true),
-  name: "Gallery on a phone",
 };
 export const Resize: Story = { ...story("resize"), name: "Resize and filter" };
 export const ResizePhone: Story = {
@@ -887,7 +882,6 @@ function ThrowingHomeEdit() {
           editing
             ? {
                 layout: draft,
-                panel: null,
                 saveError:
                   saveAttempts === 1
                     ? "Couldn’t save this change. Try again."
@@ -921,7 +915,6 @@ function ThrowingHomeEdit() {
                   setEditing(false);
                 },
                 onReset: setDraft,
-                onPanelChange: () => undefined,
                 onAdd: () => false,
               }
             : undefined
@@ -979,14 +972,12 @@ function StorageLayoutStory() {
         editing
           ? {
               layout,
-              panel: null,
               onCancel: () => {
                 setEditing(false);
               },
               onItemsChange: () => false,
               onSave: () => false,
               onReset: () => undefined,
-              onPanelChange: () => undefined,
               onAdd: () => false,
             }
           : undefined

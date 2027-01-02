@@ -2,9 +2,11 @@
 
 import { personInitials } from "@lorebay/ui/person-initials";
 import { useLocale, useTimeZone, useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
+import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import {
@@ -578,25 +580,37 @@ export function OverviewClient(props: OverviewClientProps) {
           },
         }
     : undefined;
-  const waitingCardVisible = editor.saved.widgets.some(
-    ({ kind }) => kind === "waiting_on_people",
+  const visibleKinds = editor.editing
+    ? editor.draftKinds
+    : pageWidgets(editor.saved.widgets, navigation.released).map(
+        ({ kind }) => kind,
+      );
+  const mandatoryCards = [
+    ["waiting", "waiting", t("web.spaceOverview.client.waitingOnPeople")],
+    ["tasks", "agents", t("web.spaceOverview.client.atWorkNow")],
+  ] as const;
+  const missingReads = mandatoryCards.filter(
+    ([source, kind]) =>
+      unanswered[source] === "failed" && !visibleKinds.includes(kind),
   );
-  const tasksCardVisible = editor.saved.widgets.some(
-    ({ kind }) => kind === "at_work_now",
-  );
-  const failedMandatory: OverviewSource[] = [];
-  if (unanswered.waiting === "failed" && !waitingCardVisible)
-    failedMandatory.push("waiting");
-  if (unanswered.tasks === "failed" && !tasksCardVisible)
-    failedMandatory.push("tasks");
-  const unansweredNotice = failedMandatory.length ? (
-    <OutcomeLine
-      outcome={{ kind: "failed" }}
-      onRetry={() => {
-        reread(failedMandatory);
-      }}
-    />
-  ) : undefined;
+  const unansweredNotice =
+    missingReads.length > 0 &&
+    missingReads.map(([source, , title]) => (
+      <Notice key={source} tone="danger" role="alert">
+        <span>
+          {t("web.spaceOverview.client.cardLoadFailed", { card: title })}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            reread([source]);
+          }}
+        >
+          {t("web.spaceOverview.client.loadAgain")}
+        </Button>
+      </Notice>
+    ));
   const failedHref =
     answers.tasks && answers.tasks.failedCount > 0
       ? allowedRouteHref(

@@ -40,7 +40,7 @@ export interface GoalCheck {
   defaultSummary?: true;
   observedOn?: string;
   wordingVersion?: string;
-  proof?: { href: string; label: string };
+  proof?: { href: string; label: string; kind?: "file" };
   /** Additional clickable evidence links on the same determining finding. */
   proofLinks?: readonly { href: string; label: string }[];
   /** The proof to look for, where no link holds it. */

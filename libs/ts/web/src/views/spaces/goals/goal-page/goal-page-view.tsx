@@ -223,12 +223,13 @@ function GoalPage(input: GoalPageViewProps) {
     menu: input.menu?.filter(
       ({ id }) =>
         id === "copy_link" ||
-        id === "history" ||
         (id === "open_live_view"
           ? isReleased("live_view", navigation.released)
           : id === "copy_done_condition"
             ? isReleased("copy_done_condition", navigation.released)
-            : canWrite),
+            : id === "history"
+              ? Boolean(sceneRouteHref(webBase, input, "goal_history", goalKey))
+              : canWrite),
     ),
     pin: readerPin(
       isReleased("pins", navigation.released) ? input.pin : undefined,
@@ -499,7 +500,9 @@ function GoalPage(input: GoalPageViewProps) {
     });
   };
 
-  const hasHistory = Boolean(details.history?.length);
+  const hasHistory =
+    Boolean(details.history?.length) &&
+    !menu?.some(({ id }) => id === "history");
   const pin = props.pin;
   const copyLink = menu?.find(({ id }) => id === "copy_link");
   const openHistory = () => {
@@ -892,6 +895,13 @@ function GoalPage(input: GoalPageViewProps) {
         const anchor = event.target.closest("a");
         if (anchor?.target || anchor?.hasAttribute("download")) return;
         const href = link(anchor?.getAttribute("href") ?? undefined);
+        // The check-file redirect needs document navigation to bypass the Files drawer.
+        if (
+          allowedRouteHref(webBase, navigation, href, "goal_check_file", {
+            spaceId,
+          })
+        )
+          return;
         if (href) followRouteLink(event, href, onNavigate);
       }}
     >
